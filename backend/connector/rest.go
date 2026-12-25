@@ -64,15 +64,40 @@ var (
 // restSettings are a declarative read from one HTTPS origin. Authentication
 // goes in Source.Secret, never in the definition.
 type restSettings struct {
-	URL          string      `json:"url"`
-	Auth         string      `json:"auth"`
-	Root         restStream  `json:"root"`
-	Child        *restStream `json:"child,omitempty"`
-	Window       *restWindow `json:"window,omitempty"`
-	RequestLimit int         `json:"request_limit,omitempty"`
+	URL          string         `json:"url"`
+	Auth         string         `json:"auth"`
+	Signature    *restSignature `json:"signature,omitempty"`
+	Token        *restToken     `json:"token,omitempty"`
+	Root         restStream     `json:"root"`
+	Child        *restStream    `json:"child,omitempty"`
+	Window       *restWindow    `json:"window,omitempty"`
+	RequestLimit int            `json:"request_limit,omitempty"`
 	// AllowEmpty takes a root with no rows as the answer. Otherwise it is
 	// refused, since some APIs answer a credential that lost its scope so.
 	AllowEmpty bool `json:"allow_empty,omitempty"`
+}
+
+// restToken is where and how oauth2 exchanges the credential for an access
+// token. It stays on the definition's origin.
+type restToken struct {
+	Path       string `json:"path"`
+	Grant      string `json:"grant"`
+	Scope      string `json:"scope,omitempty"`
+	ClientAuth string `json:"client_auth,omitempty"`
+}
+
+func (t restToken) valid() bool {
+	if t.Grant != "client_credentials" && t.Grant != "refresh_token" ||
+		t.ClientAuth != "" && t.ClientAuth != "basic" && t.ClientAuth != "body" ||
+		!strings.HasPrefix(t.Path, "/") || len(t.Path) > restMaxTarget {
+		return false
+	}
+	for _, segment := range strings.Split(t.Path[1:], "/") {
+		if !restPathSegment.MatchString(segment) || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 type restStream struct {
@@ -99,6 +124,8 @@ type restPagination struct {
 	PageParam            string            `json:"page_param,omitempty"`
 	PagePath             string            `json:"page_path,omitempty"`
 	TotalPages           string            `json:"total_pages,omitempty"`
+	OffsetParam          string            `json:"offset_param,omitempty"`
+	NextLink             string            `json:"next_link,omitempty"`
 }
 
 type restWindow struct {
@@ -106,7 +133,10 @@ type restWindow struct {
 	Column        string `json:"column"`
 	Timezone      string `json:"timezone,omitempty"`
 	CompletedDays bool   `json:"completed_days,omitempty"`
-	location      *time.Location
+	// HistoryStart makes every sync read from this date on, days at a time.
+	HistoryStart string `json:"history_start,omitempty"`
+	history      time.Time
+	location     *time.Location
 }
 
 type restKind struct{ http *http.Client }
@@ -135,8 +165,14 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		return s, invalid("REST definition field url must be an HTTPS origin without a path, query or credentials")
 	}
 	s.URL = "https://" + strings.ToLower(u.Host)
-	if s.Auth != "bearer" && s.Auth != "basic" {
-		return s, invalid("REST definition field auth must be bearer or basic")
+	if s.Auth != "bearer" && s.Auth != "basic" && s.Auth != "oauth2" && s.Auth != "hmac_sha256" {
+		return s, invalid("REST definition field auth must be bearer, basic, oauth2 or hmac_sha256")
+	}
+	if (s.Auth == "oauth2") != (s.Token != nil) || s.Token != nil && !s.Token.valid() {
+		return s, invalid("REST definition field token goes with auth oauth2 and needs a path on the origin in url, a grant of client_credentials or refresh_token and, optionally, client_auth basic or body")
+	}
+	if (s.Auth == "hmac_sha256") != (s.Signature != nil) || s.Signature != nil && !s.Signature.valid() {
+		return s, invalid("REST definition field signature goes with auth hmac_sha256 and needs three different header names: key_header, timestamp_header and signature_header")
 	}
 	if s.RequestLimit < 0 || s.RequestLimit > restMaxPageBudget {
 		return s, invalid("REST request_limit must not exceed %d pages", restMaxPageBudget)
@@ -185,6 +221,12 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		}
 		if s.Child != nil && len(s.Root.Key) != 1 {
 			return s, invalid("REST windows with a child table require a single parent key column")
+		}
+		if w.HistoryStart != "" {
+			w.history, err = time.Parse(time.DateOnly, w.HistoryStart)
+			if err != nil || !w.history.Before(w.today()) || !slices.Contains(s.Root.Key, w.Column) {
+				return s, invalid("set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key")
+			}
 		}
 	}
 	return s, nil
@@ -243,7 +285,7 @@ func (s restStream) validate(at string, parentKey []string) error {
 	}
 	fields := [][2]string{{"rows", s.Rows}, {"cursor_path", s.CursorPath}, {"total_rows", s.TotalRows}}
 	if p := s.Pagination; p != nil {
-		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages})
+		fields = append(fields, [2]string{"pagination.has_more", p.HasMore}, [2]string{"pagination.page_path", p.PagePath}, [2]string{"pagination.total_pages", p.TotalPages}, [2]string{"pagination.next_link", p.NextLink})
 	}
 	for _, field := range fields {
 		if field[1] != "" && !restResponsePath(field[1]) {
@@ -286,10 +328,20 @@ func (s restStream) validate(at string, parentKey []string) error {
 	if p := s.Pagination; p != nil {
 		paged := p.PageParam != "" || p.PagePath != "" || p.TotalPages != ""
 		cursored := len(p.CursorParams) != 0 || p.HasMore != "" || p.AllowBoundaryOverlap
-		if s.CursorParam != "" || paged == cursored ||
+		offset, linked := p.OffsetParam != "", p.NextLink != ""
+		modes := 0
+		for _, mode := range []bool{paged, cursored, offset, linked} {
+			if mode {
+				modes++
+			}
+		}
+		if s.CursorParam != "" || modes != 1 || offset && s.TotalRows == "" ||
 			paged && (p.PageParam == "" || p.PagePath == "" || p.TotalPages == "") ||
 			cursored && (len(p.CursorParams) == 0 || p.HasMore == "") {
-			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages", at)
+			return invalid("REST definition field %s.pagination needs one complete REST pagination mode: cursor_params with has_more, or page_param with page_path and total_pages, offset_param with total_rows, or next_link", at)
+		}
+		if _, used := s.Query[p.OffsetParam]; offset && used {
+			return invalid("the REST offset parameter must not also be in the fixed query")
 		}
 		if _, used := s.Query[p.PageParam]; paged && used {
 			return invalid("the REST page parameter must not also be in the fixed query")
@@ -338,7 +390,7 @@ func restResponsePath(path string) bool {
 func (s restStream) responsePaths() []string {
 	paths := []string{s.Rows, s.CursorPath, s.TotalRows}
 	if p := s.Pagination; p != nil {
-		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages)
+		paths = append(paths, p.HasMore, p.PagePath, p.TotalPages, p.NextLink)
 		paths = slices.AppendSeq(paths, maps.Values(p.CursorParams))
 	}
 	return paths
@@ -396,18 +448,26 @@ func (*restKind) Prepare(src Source) (json.RawMessage, error) {
 			return nil, invalid("REST definition field root.body may nest its objects and lists at most 98 levels deep")
 		}
 	}
-	user, _, basic := strings.Cut(src.Secret, ":")
+	user, password, basic := strings.Cut(src.Secret, ":")
 	if src.Secret == "" || len(src.Secret) > 4096 || strings.ContainsFunc(src.Secret, unicode.IsControl) ||
-		s.Auth == "basic" && (!basic || user == "") ||
+		(s.Auth == "basic" || s.Auth == "hmac_sha256") && (!basic || user == "") ||
+		s.Auth == "hmac_sha256" && password == "" ||
 		s.Auth == "bearer" && strings.ContainsFunc(src.Secret, unicode.IsSpace) {
-		return nil, invalid("enter a read-only bearer token or a basic username:password credential")
+		return nil, invalid("enter a read-only bearer token, a basic username:password credential or a signing key:secret")
+	}
+	if s.Token != nil && !s.Token.takes(src.Secret) {
+		return nil, invalid("enter the oauth2 credential as client_id:client_secret, followed by :refresh_token for that grant")
 	}
 	return settings, nil
 }
 
 func (*restKind) Target(settings json.RawMessage) (string, error) {
 	s, err := parseRESTSettings(settings)
-	return s.URL + " " + s.Auth, err
+	target := s.URL + " " + s.Auth
+	if t := s.Token; t != nil {
+		target += " " + t.Path + " " + t.Grant
+	}
+	return target, err
 }
 
 // RESTWindowChanged reports whether next would mix its rows with those a
@@ -483,12 +543,26 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	r := k.read(src, s)
 	r.testing = true
 	var parent restRow
-	page, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
-		if parent == nil {
-			parent = row
+	probe := func() (restPage, error) {
+		return r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
+			if parent == nil {
+				parent = row
+			}
+			return r.checkDate(row)
+		})
+	}
+	page, err := probe()
+	// The newest rows of a history may lie in any of its parts.
+	if w := s.Window; w != nil && w.HistoryStart != "" {
+		for err == nil && page.rows == 0 && !page.more && r.from.After(w.history) {
+			r.to = r.from
+			if r.from = r.to.AddDate(0, 0, -w.Days); r.from.Before(w.history) {
+				r.from = w.history
+			}
+			page, err = probe()
 		}
-		return r.checkDate(row)
-	})
+		page.totalRows = -1
+	}
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -536,7 +610,8 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		child = writers[s.Child.Name]
 	}
 	r := k.read(src, s)
-	if s.Window != nil {
+	// A read with a history_start holds all there is, so it keeps no older row.
+	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
 			if err := keepUnwrittenBefore(root, r.from, s.Window.Column); err != nil {
 				return nil, err
@@ -565,7 +640,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		key  restRow
 	}
 	var parents []parentRow
-	err = r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+	err = r.walkRoot(ctx, func(row restRow) error {
 		if err := r.checkDate(row); err != nil {
 			return err
 		}
@@ -594,13 +669,45 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if err != nil {
 		return nil, err
 	}
+	// A child that asks for a range has rows in any part of a history. With one
+	// bound or none it is asked once, over all of it: parts would repeat rows.
+	history := s.Window != nil && s.Window.HistoryStart != ""
+	sliced := history && s.Child != nil && s.Child.ranged()
+	end := r.to
+	if history && !sliced {
+		r.from = s.Window.history
+	}
 	for _, parent := range parents {
-		if err := r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
-			if err := item.withParent(s.Root.Key, parent.key); err != nil {
-				return err
-			}
-			return writeRESTRow(child, item)
-		}); err != nil {
+		// The keys of this parent's rows, across the parts.
+		seen := map[[16]byte]bool{}
+		walk := func() error {
+			return r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
+				if sliced {
+					values := make(map[string]any, len(s.Child.Key))
+					for _, column := range s.Child.Key {
+						values[column] = item[column]
+					}
+					key, err := snapshot.KeyHash(s.Child.Key, values)
+					if err != nil {
+						return invalid("REST response has an invalid key")
+					}
+					if seen[key] {
+						return restChanged(s.Child.Name, "it repeats a row key")
+					}
+					seen[key] = true
+				}
+				if err := item.withParent(s.Root.Key, parent.key); err != nil {
+					return err
+				}
+				return writeRESTRow(child, item)
+			})
+		}
+		if sliced {
+			err = r.parts(end, walk)
+		} else {
+			err = walk()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -652,12 +759,16 @@ func restScalar(raw json.RawMessage) string {
 
 // restRead is one sync's or test's read of a definition.
 type restRead struct {
+	token    string // oauth2 only
+	renew    time.Time
 	k        *restKind
 	src      Source
 	settings restSettings
 	from, to time.Time
 	// budget is how many more pages the read may ask for.
 	budget int
+	// sliced is a read of a history in parts, any of which may hold no rows.
+	sliced bool
 	// testing is a test's read, which judges the definition (misfit).
 	testing bool
 	// fields holds the names the rows of each table of plain objects held
@@ -695,7 +806,7 @@ func restBudgetExhausted() error {
 // none), so an API that hides every row from a credential can't empty the
 // tables.
 func (r *restRead) checkEmpty(total int) error {
-	if total == 0 || r.settings.AllowEmpty {
+	if total == 0 || r.sliced || r.settings.AllowEmpty {
 		return nil
 	}
 	return refused(nil, "REST table %s came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer", r.settings.Root.Name)
@@ -727,16 +838,31 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 		r.budget = restPageBudget
 	}
 	if s.Window != nil {
-		y, m, d := time.Now().In(s.Window.location).Date()
-		// Store calendar labels at UTC midnight, like the snapshot writer's
-		// date-only columns. The timezone picks the dates, not the instants.
-		r.to = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-		if !s.Window.CompletedDays {
-			r.to = r.to.AddDate(0, 0, 1)
-		}
+		r.to = s.Window.end()
 		r.from = r.to.AddDate(0, 0, -s.Window.Days)
+		// A history holds nothing older, and an API may refuse to be asked.
+		if s.Window.HistoryStart != "" && r.from.Before(s.Window.history) {
+			r.from = s.Window.history
+		}
 	}
 	return r
+}
+
+// today is the calendar date in the window's timezone, stored at UTC midnight
+// like the snapshot writer's date-only columns: the timezone picks the dates,
+// not the instants.
+func (w *restWindow) today() time.Time {
+	y, m, d := time.Now().In(w.location).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// end is the day after the last one a read asks for now.
+func (w *restWindow) end() time.Time {
+	end := w.today()
+	if !w.CompletedDays {
+		end = end.AddDate(0, 0, 1)
+	}
+	return end
 }
 
 // checkDate checks a root row's date under a window: the read keeps older
@@ -758,6 +884,56 @@ func (r *restRead) checkDate(row restRow) error {
 		return restAgain(r.settings.Root.Name, "has a row dated outside the window it was asked for")
 	}
 	return nil
+}
+
+// walkRoot walks the root: at once, or from history_start on in parts of at
+// most the window's days.
+func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error {
+	s := r.settings
+	if s.Window == nil || s.Window.HistoryStart == "" {
+		return r.walk(ctx, s.Root, s.Root.Path, emit)
+	}
+	rows, end := 0, r.to
+	r.sliced = true
+	if err := r.parts(end, func() error {
+		return r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+			rows++
+			return emit(row)
+		})
+	}); err != nil {
+		return err
+	}
+	r.sliced = false
+	if rows == 0 {
+		return r.checkEmpty(-1)
+	}
+	return nil
+}
+
+// parts calls read for each span of at most window.days days from
+// history_start up to end.
+func (r *restRead) parts(end time.Time, read func() error) error {
+	w := r.settings.Window
+	for start := w.history; start.Before(end); start = r.to {
+		r.from, r.to = start, start.AddDate(0, 0, w.Days)
+		if r.to.After(end) {
+			r.to = end
+		}
+		if err := read(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ranged says whether a stream's request holds both window bounds.
+func (s restStream) ranged() bool {
+	var bounds restBounds
+	for _, value := range s.Query {
+		bounds.string(value)
+	}
+	bounds.body(s.Body)
+	return bounds.foundFrom && bounds.foundTo
 }
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {
@@ -861,27 +1037,51 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			body = bounds.body(body)
 		}
 	}
-	status, header, response, err := fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
-		req, err := http.NewRequest(method, target, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
+	send := func() (int, http.Header, []byte, error) {
+		return fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
+			req, err := http.NewRequest(method, target, bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Accept", "application/json")
+			// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
+			// a rejected credential gets.
+			req.Header.Set("User-Agent", "Helix Foundry")
+			if method == http.MethodPost {
+				req.Header.Set("Content-Type", "application/json")
+				readOnly(req)
+			}
+			switch r.settings.Auth {
+			case "basic":
+				user, password, _ := strings.Cut(r.src.Secret, ":")
+				req.SetBasicAuth(user, password)
+			case "oauth2":
+				req.Header.Set("Authorization", "Bearer "+r.token)
+			case "hmac_sha256":
+				var signed []byte
+				if method == http.MethodPost {
+					signed = body
+				}
+				r.settings.Signature.sign(req, signed, r.src.Secret, time.Now())
+			default:
+				req.Header.Set("Authorization", "Bearer "+r.src.Secret)
+			}
+			return req, nil
+		})
+	}
+	if r.settings.Token != nil && !time.Now().Before(r.renew) {
+		if err := r.signIn(ctx); err != nil {
+			return page, err
 		}
-		req.Header.Set("Accept", "application/json")
-		// Some APIs' firewalls refuse Go's own name as a bot's, with the 403
-		// a rejected credential gets.
-		req.Header.Set("User-Agent", "Helix Foundry")
-		if method == http.MethodPost {
-			req.Header.Set("Content-Type", "application/json")
-			readOnly(req)
+	}
+	status, header, response, err := send()
+	// A token can be revoked before it expires: sign in again, once.
+	if r.settings.Token != nil && err == nil && status == http.StatusUnauthorized {
+		if err := r.signIn(ctx); err != nil {
+			return page, err
 		}
-		if r.settings.Auth == "basic" {
-			user, password, _ := strings.Cut(r.src.Secret, ":")
-			req.SetBasicAuth(user, password)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+r.src.Secret)
-		}
-		return req, nil
-	})
+		status, header, response, err = send()
+	}
 	switch {
 	case ctx.Err() != nil:
 		return page, ctx.Err()
@@ -932,8 +1132,16 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	if err != nil {
 		return page, err
 	}
-	if err := r.pagination(&page, s, at, number); err != nil {
+	if err := r.pagination(&page, s, at, number, path, cursor); err != nil {
 		return page, err
+	}
+	// A linked page must not ask for other rows than the definition does.
+	if p := s.Pagination; p != nil && p.NextLink != "" {
+		for name := range s.Query {
+			if next, ok := page.cursor[name]; ok && !slices.Equal(next, q[name]) {
+				return page, r.misfit(s.Name, "gave a next_link that changes a parameter of the definition's query")
+			}
+		}
 	}
 	if s.TotalRows != "" {
 		page.totalRows = restCount(at[s.TotalRows])
@@ -1041,8 +1249,27 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 }
 
 // pagination reads what page says comes next, at being its response paths.
-func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int) error {
+func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.Result, number int, path string, cursor url.Values) error {
 	switch p := s.Pagination; {
+	case p != nil && p.OffsetParam != "":
+		total := restCount(at[s.TotalRows])
+		if total < 0 {
+			return r.misfit(s.Name, "gave no whole number where total_rows says")
+		}
+		seen, _ := strconv.Atoi(cursor.Get(p.OffsetParam)) // absent on the first page
+		if seen += page.rows; seen < total {
+			if page.rows == 0 {
+				return restChanged(s.Name, "it ran out of rows before its total row count")
+			}
+			page.more = true
+			page.cursor = url.Values{p.OffsetParam: {strconv.Itoa(seen)}}
+		}
+	case p != nil && p.NextLink != "":
+		next, ok := r.nextLink(at[p.NextLink], path)
+		if !ok {
+			return r.misfit(s.Name, "gave a next_link that is not a link to the next page of the same path on this origin")
+		}
+		page.more, page.cursor = next != nil, next
 	case p != nil && p.PageParam != "":
 		echo := restCount(at[p.PagePath])
 		page.totalPages = restCount(at[p.TotalPages])
@@ -1086,6 +1313,45 @@ func (r *restRead) pagination(page *restPage, s restStream, at map[string]gjson.
 		}
 	}
 	return nil
+}
+
+// nextLink reads the query of the next page from a link, or from a list of
+// {rel, href} links. No link ends the read. Only the query is followed: the
+// credential goes to the definition's origin and path alone.
+func (r *restRead) nextLink(value gjson.Result, path string) (url.Values, bool) {
+	if value.IsArray() {
+		list := value.Array()
+		value = gjson.Result{}
+		for _, link := range list {
+			// A list of anything else, or a next without its href, is not the end.
+			rel := link.Get("rel")
+			if !rel.Exists() {
+				return nil, false
+			}
+			if rel.Str == "next" {
+				if value = link.Get("href"); value.Str == "" {
+					return nil, false
+				}
+				break
+			}
+		}
+	}
+	if value.Raw == "" || value.Raw == "null" || value.Type == gjson.String && value.Str == "" {
+		return nil, true
+	}
+	if value.Type != gjson.String || len(value.Str) > restMaxTarget {
+		return nil, false
+	}
+	base, err := url.Parse(r.settings.URL + path)
+	if err != nil {
+		return nil, false
+	}
+	link, err := base.Parse(value.Str)
+	if err != nil || link.Scheme != "https" || !strings.EqualFold(link.Host, base.Host) || link.User != nil || link.EscapedPath() != base.EscapedPath() {
+		return nil, false
+	}
+	query, err := url.ParseQuery(link.RawQuery)
+	return query, err == nil && len(query) > 0
 }
 
 // Counts and page numbers are non-negative JSON integers, not strings or null.

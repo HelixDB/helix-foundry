@@ -1604,6 +1604,7 @@ const googleObjects = [
       "web_view_link",
       "shared",
       "starred",
+      "document_exclusion",
     ],
     312,
   ),
@@ -1827,6 +1828,27 @@ const googlePdfs = [
   };
 });
 
+// The Sheets and Office files in Drive, as google.go writes their text.
+const googleOfficeFiles = [
+  {
+    name: "Supplier terms.xlsx",
+    content: "## Terms\n\nSupplier | Payment days\nGlobex | 14",
+  },
+  {
+    name: "Delivery terms.docx",
+    content: "Globex delivers within 14 days.",
+  },
+].map((f, i) => ({
+  ...f,
+  id: `1mockOffice${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-04T09:00:00.000Z") - i * 41 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -1997,8 +2019,20 @@ const googlePdfStream: MockStream = {
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-    "encrypted or damaged PDF, is kept but has no text to read.",
+    "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+    "says too_large in document_exclusion.",
   mediaType: "application/pdf",
+};
+const googleOfficeStream: MockStream = {
+  name: "office",
+  table: "files",
+  title: "Sheets and Office files",
+  description:
+    "Each Google Sheet, Excel (.xlsx) and Word (.docx) file that the connection's user can open and download " +
+    "in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
+    "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
+    "content was not read.",
+  mediaType: "text/markdown",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -3771,6 +3805,64 @@ export function slackAudiences(src: Source): MockAudiences | string {
   };
 }
 
+// Drive's files, as google.go reads them.
+function googleFileStreams(
+  keeps: ReturnType<typeof googleKeeps>,
+  syncedAt: string,
+) {
+  return [
+    {
+      stream: googleOfficeStream,
+      documents: googleOfficeFiles
+        .filter((f) => keeps(f.folder))
+        .map((f) => {
+          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+          return {
+            externalId: f.id,
+            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+            at: f.modifiedAt,
+            title: f.name,
+            url,
+            text: [
+              `# ${f.name}`,
+              "",
+              `Owner: ${f.owner}`,
+              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${f.id}`,
+              "",
+              f.content,
+              "",
+            ].join("\n"),
+          };
+        }),
+    },
+    {
+      stream: googlePdfStream,
+      documents: googlePdfs
+        .filter((p) => !p.withheld && keeps(p.folder))
+        .map((p) => {
+          const edited = p.name.includes("edited"),
+            at = edited ? syncedAt : p.modifiedAt;
+          return {
+            externalId: p.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version
+            // and a hash of its name, owner and link.
+            version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
+            at,
+            title: p.name,
+            url: p.link,
+            // The file as Drive holds it.
+            text: textPdf(
+              edited
+                ? p.pages.map((page) => [...page, `Edited at ${at}.`])
+                : p.pages,
+            ),
+          };
+        }),
+    },
+  ];
+}
+
 /**
  * The streams `src`'s kind has, each with the documents a sync at `syncedAt`
  * reads into it, newest first, or null when its settings turn it off, or
@@ -3954,30 +4046,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      {
-        stream: googlePdfStream,
-        documents: googlePdfs
-          .filter((p) => !p.withheld && keeps(p.folder))
-          .map((p) => {
-            const edited = p.name.includes("edited"),
-              at = edited ? syncedAt : p.modifiedAt;
-            return {
-              externalId: p.id,
-              // As a Doc's: "1|", the file's modified time, Drive's version
-              // and a hash of its name, owner and link.
-              version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
-              at,
-              title: p.name,
-              url: p.link,
-              // The file as Drive holds it.
-              text: textPdf(
-                edited
-                  ? p.pages.map((page) => [...page, `Edited at ${at}.`])
-                  : p.pages,
-              ),
-            };
-          }),
-      },
+      ...googleFileStreams(keeps, syncedAt),
     ];
   }
   if ("dealhub" in s)
@@ -8402,8 +8471,8 @@ const META_ADS_BREAKDOWN_OPTIONS = [
 // meta_ads.go's probed object tables: those a token containing "nopixels"
 // may not read.
 const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
-// meta_ads.go's metaAdsFromActions, in its order: a product row carries
-// each, then each by attribution window.
+// meta_ads.go's metaAdsFromActions, in its order: a row of a breakdown
+// carries each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
   "purchases",
   "purchase_value",
@@ -8411,6 +8480,9 @@ const META_ADS_PRODUCT_ACTIONS = [
   "initiate_checkout",
   "landing_page_views",
 ];
+const META_ADS_WINDOW_COLUMNS = META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+  ["1d_click", "7d_click", "28d_click", "1d_view"].map((w) => `${m}_${w}`),
+);
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8689,6 +8761,7 @@ const metaAdsObjects = [
         "add_to_cart",
         "initiate_checkout",
         "landing_page_views",
+        ...(breakdowns.length ? META_ADS_WINDOW_COLUMNS : []),
         ...(breakdowns.length
           ? []
           : [
@@ -8742,11 +8815,7 @@ const metaAdsObjects = [
       "cpc",
       "ctr",
       ...META_ADS_PRODUCT_ACTIONS,
-      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
-        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
-          (w) => `${m}_${w}`,
-        ),
-      ),
+      ...META_ADS_WINDOW_COLUMNS,
     ],
     61_240,
   ),
@@ -8768,6 +8837,7 @@ const metaAdsObjects = [
         "cpc",
         "ctr",
         ...META_ADS_PRODUCT_ACTIONS,
+        ...META_ADS_WINDOW_COLUMNS,
       ],
       rows,
     ),
@@ -11020,17 +11090,25 @@ type RestDefinition = {
   allow_empty?: boolean;
   root: RestStream;
   child?: RestStream;
-  window?: { days: number; column: string };
+  window?: {
+    days: number;
+    column: string;
+    timezone?: string;
+    history_start?: string;
+  };
 };
 
 // rest.go's restSettings and restStream, for its unknown fields.
 const restFields = {
-  definition: "url auth root child window request_limit allow_empty".split(" "),
+  definition:
+    "url auth token signature root child window request_limit allow_empty".split(
+      " ",
+    ),
   stream:
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days".split(" "),
+  window: "days column timezone completed_days history_start".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11084,8 +11162,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     url.hash
   )
     return "REST definition field url must be an HTTPS origin without a path, query or credentials";
-  if (!["bearer", "basic"].includes(d.auth))
-    return "REST definition field auth must be bearer or basic";
+  if (!["bearer", "basic", "oauth2", "hmac_sha256"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256";
   if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
     return "REST request_limit must not exceed 10000 pages";
   const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -11109,9 +11187,27 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     if (missing)
       return `REST table ${t.name} must have its key column ${missing} in columns or project`;
   }
+  return restTablesError(d) ?? d;
+}
+
+// rest.go's checks across the tables and the window.
+function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
-  return d;
+  if (!restHistoryStartOk(d))
+    return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of window.history_start.
+function restHistoryStartOk({ window, root }: RestDefinition) {
+  const since = window?.history_start;
+  if (!since) return true;
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+    since < (dayIn(window.timezone || "UTC") || "") &&
+    root.key.includes(window.column)
+  );
 }
 
 // The fixture's tables: one row each, or none for an empty source.
@@ -12070,10 +12166,12 @@ export function prepare(
         !secret ||
         (definition.auth === "basic"
           ? !/^[^:]+:.*$/.test(secret)
-          : /\s/.test(secret))
+          : definition.auth === "hmac_sha256"
+            ? !/^[^:]+:.+$/.test(secret)
+            : /\s/.test(secret))
       )
         return invalid(
-          "enter a read-only bearer token or a basic username:password credential",
+          "enter a read-only bearer token, a basic username:password credential or a signing key:secret",
         );
       return {
         kind,
