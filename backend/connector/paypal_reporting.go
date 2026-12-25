@@ -91,6 +91,7 @@ func (k *paypalKind) Discover(ctx context.Context, src Source) (Discovery, error
 		return Discovery{}, err
 	}
 	d := Discovery{}
+	var summaryErr error
 	for _, t := range paypalTables() {
 		switch t.Name {
 		case paypalTransactions:
@@ -114,15 +115,27 @@ func (k *paypalKind) Discover(ctx context.Context, src Source) (Discovery, error
 			var refusal *RefusedError
 			var auth *AuthError
 			var limit *RateLimitError
-			if !errors.As(err, &refusal) || errors.As(err, &auth) || errors.As(err, &limit) {
+			summary := t.Name == paypalBalanceSummary || t.Name == paypalDailySummary
+			refusedRead := errors.As(err, &refusal)
+			if ctx.Err() != nil || errors.As(err, &auth) || errors.As(err, &limit) || !refusedRead && !summary {
 				return Discovery{}, err
 			}
-			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.Name, Reason: refusal.Message})
+			reason := err.Error()
+			if refusedRead {
+				reason = refusal.Message
+			} else {
+				// An optional summary fails alone, and is tried again.
+				summaryErr, d.Passing = err, append(d.Passing, t.Name)
+			}
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.Name, Reason: reason})
 			continue
 		}
 		d.Tables = append(d.Tables, t)
 	}
 	if len(d.Tables) == 0 {
+		if summaryErr != nil {
+			return Discovery{}, summaryErr
+		}
 		return Discovery{}, refused(nil, "the PayPal app has no reporting or seller disputes read permissions")
 	}
 	return d, nil

@@ -62,11 +62,15 @@ func (s PayPalSettings) window() (time.Time, time.Time, error) {
 		return start, end, invalid("enter a PayPal start date in RFC 3339 (whole seconds)")
 	}
 	// PayPal serves three years; a saved start that has aged out moves up with it.
-	if oldest := now.AddDate(-3, 0, 0).Add(time.Hour).Truncate(time.Second); start.Before(oldest) {
+	oldest := now.AddDate(-3, 0, 0).Add(time.Hour).Truncate(time.Second)
+	if start.Before(oldest) {
 		start = oldest
 	}
 	if s.EndDate != "" {
 		end, err = time.Parse(time.RFC3339, s.EndDate)
+		if err == nil && !end.After(oldest) {
+			return start, end, invalid("the PayPal end date is older than the three years PayPal keeps; choose a later one or leave it blank")
+		}
 	}
 	if err != nil || end.Nanosecond() != 0 || !end.After(start) || end.After(now.Add(-3*time.Hour)) {
 		return start, end, invalid("the PayPal end date must follow the start and be at least three hours ago")

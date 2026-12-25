@@ -1,5 +1,6 @@
 import type {
   AmazonSellerConnectorConfig,
+  PayPalConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -2745,6 +2746,36 @@ export type ConnectionForm =
       workspaces: string;
     };
 
+type PayPalForm = Extract<ConnectionForm, { kind: "paypal" }>;
+
+const emptyPaypalForm = (): PayPalForm => ({
+  kind: "paypal",
+  clientId: "",
+  clientSecret: "",
+  startDate: "",
+  endDate: "",
+});
+
+function paypalForm(form: ConnectionForm, config: object): ConnectionForm {
+  if (!("paypal" in config)) return form;
+  const p = config.paypal as PayPalConnectorConfig;
+  return {
+    ...form,
+    clientId: p.clientId || "",
+    startDate: p.startDate || "",
+    endDate: p.endDate || "",
+  } as PayPalForm;
+}
+
+const paypalConfig = (form: PayPalForm) => ({
+  paypal: {
+    clientId: form.clientId.trim(),
+    clientSecret: form.clientSecret.trim(),
+    startDate: form.startDate.trim(),
+    endDate: form.endDate.trim(),
+  },
+});
+
 export function emptyForm(kind: CredentialKind): ConnectionForm {
   switch (kind) {
     case "stripe":
@@ -2979,13 +3010,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
     case "paypal":
-      return {
-        kind,
-        clientId: "",
-        clientSecret: "",
-        startDate: "",
-        endDate: "",
-      };
+      return emptyPaypalForm();
     case "amazon_seller":
       return {
         kind,
@@ -3383,16 +3408,8 @@ export function formFromConfig(
         endpoint: keys?.endpoint || "",
       };
     }
-    case "paypal": {
-      if (!("paypal" in config)) return form;
-      const p = config.paypal;
-      return {
-        ...form,
-        clientId: p.clientId || "",
-        startDate: p.startDate || "",
-        endDate: p.endDate || "",
-      };
-    }
+    case "paypal":
+      return paypalForm(form, config);
     case "amazon_seller": {
       const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
         .amazonSeller;
@@ -4404,14 +4421,7 @@ export function toConfig(
       return { s3 };
     }
     case "paypal":
-      return {
-        paypal: {
-          clientId: form.clientId.trim(),
-          clientSecret: form.clientSecret.trim(),
-          startDate: form.startDate.trim(),
-          endDate: form.endDate.trim(),
-        },
-      };
+      return paypalConfig(form);
     case "amazon_seller":
       return {
         amazonSeller: {
