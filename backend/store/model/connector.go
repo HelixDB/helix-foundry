@@ -155,7 +155,10 @@ type ConnectorSync struct {
 	RequestedByUserID *string
 	CreatedAt         time.Time
 	StartedAt         *time.Time
-	FinishedAt        *time.Time
+	// WindowStart and WindowEnd are the days a windowed sync reads, both
+	// empty for any other.
+	WindowStart, WindowEnd string
+	FinishedAt             *time.Time
 	// LastProgressAt is when its latest attempt last read rows from the
 	// source (MarkConnectorSyncProgress): nil until it reads one, and while
 	// it is queued.
@@ -209,9 +212,15 @@ type PushedKeep struct{}
 // syncs is never cut short.
 type PushedNotBefore struct{ At time.Time }
 
+// ScheduleRestore is a windowed sync's: it neither moves nor pauses the
+// schedule, and only makes a connector due again whose next sync the
+// scheduler cleared while this one ran.
+type ScheduleRestore struct{}
+
 // PushedAt syncs at At, whatever was scheduled.
 type PushedAt struct{ At time.Time }
 
+func (ScheduleRestore) pushedNext() {}
 func (PushedKeep) pushedNext()      {}
 func (PushedNotBefore) pushedNext() {}
 func (PushedAt) pushedNext()        {}

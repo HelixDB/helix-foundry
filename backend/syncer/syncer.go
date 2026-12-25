@@ -447,6 +447,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
+	if sync.WindowStart != "" {
+		return r.readWindow(ctx, tables, plan, res)
+	}
 	reader, follows := kind.(connector.ChangeReader)
 	// A Pushed kind's rows arrive only through Helix: a change read is the
 	// only way to see them, so the plan's capture methods don't apply.
@@ -1367,6 +1370,59 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		return nil, err
 	}
 	return next, nil
+}
+
+// readWindow reads the sync's days again of the stored daily tables and
+// merges them: every other row and table stays, as does the change cursor.
+func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *foundryplan.Plan, res Result) (Result, error) {
+	reader, ok := r.kind.(connector.WindowReader)
+	from, ferr := time.Parse(time.DateOnly, r.sync.WindowStart)
+	to, terr := time.Parse(time.DateOnly, r.sync.WindowEnd)
+	if !ok || ferr != nil || terr != nil {
+		return res, &Failure{Message: "this source can't sync that window of days", Permanent: true}
+	}
+	var read []connector.Table
+	for _, t := range tables {
+		p := r.previous[t.Name]
+		if p == nil || !reader.Windows(t.Name) {
+			continue
+		}
+		if len(t.Columns) == 0 {
+			_ = json.Unmarshal(p.Columns, &t.Columns) // written by jsonArray, always an array
+			t.PrimaryKey = prevKey(p)
+		}
+		read = append(read, t)
+	}
+	if len(read) == 0 {
+		return res, &Failure{Message: "no daily report has synced yet: sync the connection in full first", Permanent: true}
+	}
+	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
+		columns: map[string][]connector.Column{}}
+	defer w.close()
+	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
+		return r.result(res), classify(err)
+	}
+	if w.err != nil {
+		return r.result(res), retryable(fmt.Errorf("spool changes: %w", w.err))
+	}
+	for _, table := range read {
+		if set := w.sets[table.Name]; set == nil || set.Empty() {
+			r.keep(r.previous[table.Name])
+		} else if err := r.mergeTable(ctx, table, set, w.columns[table.Name]); err != nil {
+			return r.result(res), err
+		}
+	}
+	res = r.result(res)
+	res.Mode = model.ConnectorSyncChanges
+	if len(res.Changed) > 0 && r.s.Refresh != nil {
+		if err := r.s.Refresh.OweFoundryRefreshes(ctx, r.sync.WorkspaceID, r.sync.ConnectorID, r.sync.ID, res.Changed, plan.Sync.RefreshEvery); err != nil {
+			return res, retryable(fmt.Errorf("mark graph refreshes: %w", err))
+		}
+	}
+	if len(r.failed) > 0 {
+		return res, r.tablesFailure(false)
+	}
+	return res, nil
 }
 
 // limitFailure names the limit a table went over, or returns nil: Foundry's

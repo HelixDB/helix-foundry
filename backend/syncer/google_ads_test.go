@@ -35,6 +35,8 @@ type googleAdsAccount struct {
 	keywordFirst string
 	// shopping are the Shopping product rows of every query of them.
 	shopping []string
+	// spans are the date ranges of the queries asked.
+	spans []string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -69,6 +71,9 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		var rows []string
 		days := googleAdsBetween.FindStringSubmatch(body.Query)
+		if days != nil {
+			a.spans = append(a.spans, days[1]+".."+days[2])
+		}
 		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
 		case strings.HasPrefix(from, "customer"):
 			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
@@ -236,6 +241,84 @@ func TestGoogleAdsSyncs(t *testing.T) {
 // attributes to no product, which is kept under its own key, then with a
 // row Helix can't read, which fails that table alone: it keeps what it
 // held, every other table syncs, and the sync isn't retried.
+// A windowed sync reads only its days: they are replaced, every other row
+// stays, as does the change cursor.
+func TestGoogleAdsWindowSync(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(4): 1, googleAdsDay(3): 2, googleAdsDay(2): 3, googleAdsDay(1): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	cursor := string(f.store.connectors["conn-1"].ChangeCursor)
+	clicks := func() []int {
+		var got []int
+		for _, row := range f.snapshotRows(t, "campaign_daily") {
+			var r struct {
+				Clicks int `json:"clicks"`
+			}
+			if err := json.Unmarshal([]byte(row), &r); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, r.Clicks)
+		}
+		slices.Sort(got)
+		return got
+	}
+	for i, edit := range []int{30, 31} {
+		account.mu.Lock()
+		account.clicks = map[string]int{googleAdsDay(4): 90, googleAdsDay(3): 20, googleAdsDay(2): edit, googleAdsDay(1): 91}
+		account.spans = nil
+		account.mu.Unlock()
+		sync := newSync(fmt.Sprintf("window-%d", i))
+		sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := clicks(), []int{1, 4, 20, edit}; !slices.Equal(got, want) {
+			t.Fatalf("clicks = %v, want %v", got, want)
+		}
+		account.mu.Lock()
+		for _, span := range account.spans {
+			if from, to, _ := strings.Cut(span, ".."); from < sync.WindowStart || to > sync.WindowEnd {
+				t.Errorf("asked for %s", span)
+			}
+		}
+		account.mu.Unlock()
+		if now := string(f.store.connectors["conn-1"].ChangeCursor); now != cursor {
+			t.Fatalf("cursor = %s, was %s", now, cursor)
+		}
+	}
+}
+
+// A window wholly before the history start reads nothing, and says so.
+func TestGoogleAdsWindowBeforeHistory(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(800), googleAdsDay(799)
+	_, err := f.syncer.Run(context.Background(), sync)
+	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "window") {
+		t.Fatalf("failure = %+v", fl)
+	}
+}
+
+// Clicks are read a day at a time and have none after today.
+func TestGoogleAdsWindowOfTomorrowsClicks(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	for name := range f.store.tables {
+		if name != "clicks" {
+			delete(f.store.tables, name)
+		}
+	}
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(-1), googleAdsDay(-1)
+	_, err := f.syncer.Run(context.Background(), sync)
+	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "window") {
+		t.Fatalf("failure = %+v", fl)
+	}
+}
+
 func TestGoogleAdsShoppingRows(t *testing.T) {
 	day := googleAdsDay(3)
 	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{day: 4}, shopping: []string{

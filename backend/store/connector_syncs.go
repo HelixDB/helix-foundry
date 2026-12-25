@@ -14,7 +14,8 @@ import (
 )
 
 const connectorSyncColumns = `id, connector_id, workspace_id, status, lease_owner, lease_until, attempts,
-       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, origin, mode`
+       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, origin, mode,
+       window_start, window_end`
 
 // EnqueueConnectorSync queues a sync. ErrConflict means the connector already
 // has a live one; GetActiveConnectorSync returns it.
@@ -27,8 +28,9 @@ func (s *mysqlDB) EnqueueConnectorSync(ctx context.Context, sync *model.Connecto
 		mode = model.ConnectorSyncChanges
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO connector_syncs (id, connector_id, workspace_id, status, active_key, requested_by_user_id, origin, mode)
-VALUES (?, ?, ?, 'queued', 1, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.WorkspaceID, sync.RequestedByUserID, string(origin), string(mode))
+INSERT INTO connector_syncs (id, connector_id, workspace_id, status, active_key, requested_by_user_id, origin, mode, window_start, window_end)
+VALUES (?, ?, ?, 'queued', 1, ?, ?, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.WorkspaceID, sync.RequestedByUserID, string(origin), string(mode),
+		nullString(sync.WindowStart), nullString(sync.WindowEnd))
 	if isDuplicateKey(err) {
 		return ErrConflict
 	}
@@ -111,7 +113,8 @@ FROM connector_syncs WHERE connector_id=? AND active_key=? AND workspace_id=?`+l
 		switch {
 		case live == nil && followUp != nil:
 			return fmt.Errorf("connector %s has follow-up sync %s and no live sync", sync.ConnectorID, followUp.ID)
-		case live != nil && live.StartedAt == nil:
+		// A windowed sync reads only some days, so it answers no request here.
+		case live != nil && live.StartedAt == nil && live.WindowStart == "":
 			answered = live
 		case followUp != nil:
 			answered = followUp
@@ -359,6 +362,12 @@ WHERE id=? AND status='running' AND lease_owner=?`, outcome.RetryAt.UTC(), outco
 	var scheduleArgs, resignedArgs []any
 	switch next := outcome.Schedule; {
 	case next == nil:
+	case next.Pushed == (model.ScheduleRestore{}):
+		schedule = `UPDATE connectors c JOIN connector_syncs s ON s.connector_id = c.id
+SET c.next_sync_at = COALESCE(c.next_sync_at, NOW(6))
+WHERE s.id=? AND c.deleted_at IS NULL AND c.account_broken IS NULL AND c.schedule_paused IS NULL
+AND NOT (c.sync_every_seconds <=> 0)`
+		scheduleArgs = []any{id}
 	case next.Pushed == nil:
 		// An owner who changed the interval during the sync already scheduled
 		// the next one by it; the outcome, worked out from the old one, gives way.
@@ -1068,9 +1077,10 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	var leaseUntil, startedAt, finishedAt, lastProgress sql.NullTime
 	var rowsSynced sql.NullInt64
 	var origin, mode string
+	var windowStart, windowEnd sql.NullString
 	if err := scanner.Scan(&sync.ID, &sync.ConnectorID, &sync.WorkspaceID, &status, &leaseOwner, &leaseUntil,
 		&sync.Attempts, &sync.NextAttemptAt, &errText, &rowsSynced, &requestedBy, &sync.CreatedAt, &startedAt, &finishedAt,
-		&lastProgress, &origin, &mode,
+		&lastProgress, &origin, &mode, &windowStart, &windowEnd,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -1078,6 +1088,7 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 		return nil, err
 	}
 	sync.Status = model.ConnectorSyncStatus(status)
+	sync.WindowStart, sync.WindowEnd = windowStart.String, windowEnd.String
 	sync.Origin, sync.Mode = model.ConnectorSyncOrigin(origin), model.ConnectorSyncMode(mode)
 	if leaseOwner.Valid {
 		sync.LeaseOwner = &leaseOwner.String
