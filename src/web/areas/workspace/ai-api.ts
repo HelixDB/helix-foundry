@@ -121,8 +121,8 @@ export function modelVendor(model: string): Vendor | undefined {
 
 /**
  * What a Founder turn runs at with no effort picked: Foundry's worker runs
- * Claude without thinking ("off"), but for the Claude models it has think all
- * the same (THINKS_UNASKED), which runs as a Low pick does, and the OpenAI wires
+ * Claude without thinking ("off"), but for the models it has think all the
+ * same (THINKS_UNASKED), which run as a Low pick does, and the OpenAI wires
  * sending low ("low"), the knob a Low pick sends, but in no pick's
  * 8,192-token output room, not Low's 16,384, so a small-context server that
  * passes the tool check runs it; a helper's CLI at its own default
@@ -132,12 +132,12 @@ export function modelVendor(model: string): Vendor | undefined {
 export type DefaultEffort = "off" | "low" | "default";
 
 /**
- * Claude's models that can't be told not to think, and Opus 5, which may write
- * a tool call as text when it doesn't, as the backend knows them (llm's
- * claudeThinkingOf).
+ * Claude's models that always think, Sonnet 5.5, which declines more when it
+ * doesn't, and Opus 5, which may then write a tool call as text: those the
+ * backend runs at low effort (llm's claudeThinkingOf).
  */
 const THINKS_UNASKED =
-  /^claude-(opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
+  /^claude-(sonnet-5-5|opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
 
 /** A model a Founder message may pick, as the composer offers it. */
 export type FounderModel = {
@@ -172,7 +172,7 @@ export type FounderModel = {
  *
  * @example
  * founderChoices({ runtime: "api", ai: { default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", default: true }] } });
- * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "off", price: 1 }], default: "claude-sonnet-5-5" }
+ * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "low", price: 1 }], default: "claude-sonnet-5-5" }
  * founderChoices({ runtime: "api", ai: {} }); // undefined
  */
 export function founderChoices(

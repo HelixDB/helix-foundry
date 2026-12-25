@@ -4924,10 +4924,10 @@ message FoundryAgentModel {
 // FoundryAgentEffort is how hard a turn's model reasons, as its person
 // picked it.
 enum FoundryAgentEffort {
-  // No pick: the model's default. Foundry's worker runs Claude without
-  // thinking (some Claude models, at low) and the OpenAI
-  // wires (OpenAI, Azure OpenAI, an OpenAI-compatible server) at low; a
-  // helper runs its CLI's default.
+  // No pick: the model's default. Foundry's worker runs Claude
+  // without thinking or, by the model, at low (Sonnet 5.5, Opus 5 and those
+  // that always think), and the OpenAI wires (OpenAI, Azure OpenAI, an
+  // OpenAI-compatible server) at low; a helper runs its CLI's default.
   FOUNDRY_AGENT_EFFORT_UNSPECIFIED = 0;
   FOUNDRY_AGENT_EFFORT_LOW = 1;
   FOUNDRY_AGENT_EFFORT_MEDIUM = 2;

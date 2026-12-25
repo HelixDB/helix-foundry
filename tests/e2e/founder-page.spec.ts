@@ -1074,7 +1074,7 @@ test("picks the model and effort a message runs on: the thread keeps it, its con
     "Model: claude-sonnet-5-5. Choose the model Founder runs on",
   );
   // The menu: the models, each priced next to the default, then Claude's
-  // efforts (thinking off by default), then Settings › AI models for an owner.
+  // efforts (Sonnet 5.5 at low by default), then Settings › AI models for an owner.
   await chip.click();
   const menu = page.getByRole("menu", { name: /^Model: / });
   await expect(
@@ -1084,8 +1084,11 @@ test("picks the model and effort a message runs on: the thread keeps it, its con
     menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }),
   ).toContainText("2× cost");
   await expect(
-    menu.getByRole("menuitemradio", { name: /^Off/ }),
+    menu.getByRole("menuitemradio", { name: /^Low/ }),
   ).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitemradio", { name: /^Off/ })).toHaveCount(
+    0,
+  );
   await expect(
     menu.getByRole("menuitem", { name: "AI settings" }),
   ).toHaveAttribute("href", "/settings/ai");

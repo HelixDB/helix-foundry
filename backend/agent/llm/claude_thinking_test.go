@@ -23,10 +23,10 @@ import (
 // known, or isn't Claude's, has none.
 func TestClaudeThinkingOf(t *testing.T) {
 	for id, want := range map[string]claudeThinking{
-		"claude-sonnet-5-5":                           claudeBetweenTools,
-		"claude-sonnet-5-5-20261001":                  claudeBetweenTools,
-		"global.anthropic.claude-sonnet-5-5":          claudeBetweenTools,
-		"anthropic.claude-sonnet-5-5-20261001-v1:0":   claudeBetweenTools,
+		"claude-sonnet-5-5":                           claudeLeast,
+		"claude-sonnet-5-5-20261001":                  claudeLeast,
+		"global.anthropic.claude-sonnet-5-5":          claudeLeast,
+		"anthropic.claude-sonnet-5-5-20261001-v1:0":   claudeLeast,
 		"claude-opus-5":                               claudeLeast,
 		"global.anthropic.claude-opus-5":              claudeLeast,
 		"claude-sonnet-5":                             claudeDisabled,
@@ -69,14 +69,14 @@ func TestEveryPricedClaudeHasARule(t *testing.T) {
 // API takes, or to think as little as it can, on the Messages API and through
 // Bedrock alike; with one, it thinks at that effort and nothing else is said.
 func TestNoEffortOnTheWire(t *testing.T) {
-	disabled, between := map[string]any{"type": "disabled"}, map[string]any{"type": "between_tools"}
+	disabled := map[string]any{"type": "disabled"}
 	adaptive, low := map[string]any{"type": "adaptive"}, map[string]any{"effort": "low"}
 	for id, c := range map[string]struct {
 		thinking, output map[string]any
 		// goesBack is whether the model's own thinking is sent back to it.
 		goesBack bool
 	}{
-		"claude-sonnet-5-5": {between, nil, true},
+		"claude-sonnet-5-5": {adaptive, low, true},
 		"claude-haiku-5-5":  {disabled, nil, false},
 		"claude-opus-5":     {adaptive, low, true},
 		"claude-sonnet-5":   {disabled, nil, false},
@@ -164,7 +164,8 @@ func TestRoomForThinkingNoOneAskedFor(t *testing.T) {
 		"always thinks":            {ai.Anthropic{}, "claude-opus-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
 		"always thinks on Bedrock": {ai.Bedrock{Region: "us-east-1"}, "global.anthropic.claude-opus-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
 		"thinks to call tools":     {ai.Anthropic{}, "claude-opus-5", 16384, 200 + 2048, 4096 + 2048, 9000},
-		"between tools":            {ai.Anthropic{}, "claude-sonnet-5-5", 8192, 200, 4096, 6000},
+		"declines less thinking":   {ai.Anthropic{}, "claude-sonnet-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
+		"declines less on Bedrock": {ai.Bedrock{Region: "us-east-1"}, "global.anthropic.claude-sonnet-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
 		"told not to":              {ai.Anthropic{}, "claude-haiku-5-5", 8192, 200, 4096, 6000},
 	} {
 		b, err := NewFor(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: every(ai.Model{Name: c.model, Price: ai.PriceTable{}})}, Key: key},

@@ -20,8 +20,8 @@ import (
 // prompt and tools are cached as one prefix, and the transcript after them,
 // so each step of a turn reads what the step before wrote. With an effort,
 // Claude thinks adaptively at it; without one ("") it is told not to think,
-// or as little as the model can (claudeThinkingOf). Whatever thinking comes
-// back goes back, unchanged, with the calls it made.
+// or to think at low effort, by its model (claudeThinkingOf). Whatever
+// thinking comes back goes back, unchanged, with the calls it made.
 type anthropicModel struct {
 	client anthropic.Client
 	model  string
@@ -130,7 +130,7 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 		params.OutputConfig = anthropic.OutputConfigParam{Effort: m.effort}
 	} else if thinking = claudeThinkingOf(m.model); thinking != claudeUnsaid {
-		// Raw fields: the SDK has no type for between_tools.
+		// As raw fields, which Bedrock takes too (converse.go).
 		params.SetExtraFields(thinking.fields())
 	}
 	for _, t := range r.Tools {

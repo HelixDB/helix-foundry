@@ -30,8 +30,8 @@ import (
 // client reads the same variable, and AWS_ENDPOINT_URL besides.
 //
 // No effort is picked on Bedrock (Offers), so Claude is told not to think, or
-// as little as the model can (claudeThinkingOf); whatever thinking comes back
-// goes back, unchanged, with the calls it made.
+// to think at low effort, by its model (claudeThinkingOf); whatever thinking
+// comes back goes back, unchanged, with the calls it made.
 type converseModel struct {
 	base  string
 	key   string

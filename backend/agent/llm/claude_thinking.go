@@ -9,10 +9,10 @@ import (
 )
 
 // claudeThinking is what a call that no effort was picked for says of
-// Claude's thinking, so that it doesn't think: a closed set, one rule a
-// model (claudeThinkingOf). Leaving the setting out means no thinking to
-// Claude Opus 4.8 and older, and adaptive thinking at the model's default
-// effort to those since, whose API refuses each other's ways to turn it off.
+// Claude's thinking, so that it doesn't think, or thinks little: a closed
+// set, one rule a model (claudeThinkingOf). Leaving the setting out means no
+// thinking to Claude Opus 4.8 and older, and adaptive thinking at the model's
+// default effort, high, to those since.
 type claudeThinking uint8
 
 const (
@@ -21,14 +21,13 @@ const (
 	claudeUnsaid claudeThinking = iota
 	// claudeDisabled sends {"type":"disabled"}.
 	claudeDisabled
-	// claudeBetweenTools sends {"type":"between_tools"}, Claude Sonnet 5.5's
-	// own: it doesn't think, and what it says between tool calls comes back
-	// as thinking blocks, which go back to it unchanged.
-	claudeBetweenTools
 	// claudeLeast sends adaptive thinking at low effort: the least a model
-	// that always thinks takes, and what Claude Opus 5 is asked for though it
-	// takes less, since without thinking it may write a tool call as text,
-	// which ends the reply as its answer.
+	// that always thinks takes, and what two that take less are asked for.
+	// Without thinking, Claude Opus 5 may write a tool call as text, which
+	// ends the reply as its answer. Claude Sonnet 5.5 takes only
+	// {"type":"between_tools"} for less, and told so it declines ordinary work
+	// with files that it does at low effort. That says why it isn't told so,
+	// not how low compares with its default, high.
 	claudeLeast
 )
 
@@ -41,7 +40,7 @@ var claudeID = regexp.MustCompile(`^(?:.*/)?(?:(?:[a-z-]+\.)?anthropic\.)?claude
 // documentation of each. An id that isn't a Claude model's, or one it doesn't
 // know, is claudeUnsaid.
 //
-//	claudeThinkingOf("claude-sonnet-5-5")                // claudeBetweenTools
+//	claudeThinkingOf("claude-haiku-5-5")                 // claudeDisabled
 //	claudeThinkingOf("global.anthropic.claude-opus-5-5") // claudeLeast
 //	claudeThinkingOf("claude-opus-4-8")                  // claudeUnsaid
 func claudeThinkingOf(id string) claudeThinking {
@@ -50,11 +49,9 @@ func claudeThinkingOf(id string) claudeThinking {
 		return claudeUnsaid
 	}
 	switch m[1] {
-	case "sonnet-5-5":
-		return claudeBetweenTools
 	case "sonnet-5", "haiku-5-5":
 		return claudeDisabled
-	case "opus-5", "opus-5-5", "fable-5", "fable-5-1", "fable-5-2", "mythos-5", "mythos-5-1", "mythos-5-2":
+	case "sonnet-5-5", "opus-5", "opus-5-5", "fable-5", "fable-5-1", "fable-5-2", "mythos-5", "mythos-5-1", "mythos-5-2":
 		return claudeLeast
 	default:
 		return claudeUnsaid
@@ -68,8 +65,6 @@ func (t claudeThinking) fields() map[string]any {
 	switch t {
 	case claudeDisabled:
 		return map[string]any{"thinking": map[string]any{"type": "disabled"}}
-	case claudeBetweenTools:
-		return map[string]any{"thinking": map[string]any{"type": "between_tools"}}
 	case claudeLeast:
 		return map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": EffortLow.String()}}
 	default:

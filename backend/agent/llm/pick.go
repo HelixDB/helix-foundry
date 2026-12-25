@@ -10,9 +10,9 @@ import (
 
 // Effort is how hard a Founder turn's model reasons, as its person picked
 // it: a closed set. EffortDefault is no pick: Claude doesn't think, but for
-// the models that always do, which think as little as they take, in Low's
-// room (claudeThinkingOf); and a model the OpenAI wires send the knob is sent
-// low (bind), as before picks, in no pick's room (8192), not Low's.
+// the models that think at low effort all the same, in Low's room
+// (claudeThinkingOf); and a model the OpenAI wires send the knob is sent low
+// (bind), as before picks, in no pick's room (8192), not Low's.
 type Effort uint8
 
 const (
@@ -37,8 +37,8 @@ func (e Effort) String() string {
 }
 
 // MaxOutput is the most one call at e may write: a model's reasoning counts
-// toward it, so more effort is given more room. Without a pick (Claude, or
-// a model sent no knob) it is what the Assistant's tool check asks for
+// toward it, so more effort is given more room. Without a pick (a Claude that
+// doesn't think, or a model sent no knob) it is what the Assistant's tool check asks for
 // (CheckTools), so a model that can't write that much fails the check, not
 // every turn.
 func (e Effort) MaxOutput() int {

@@ -161,9 +161,9 @@ func TestOffered(t *testing.T) {
 }
 
 // A pick reaches the wire: Claude thinks adaptively at the effort picked,
-// and is told not to without one (TestNoEffortOnTheWire); the OpenAI wires reason at the effort picked,
-// else sent low in no pick's room; the output room grows with the effort
-// picked, within the row's limit.
+// and as claudeThinkingOf says without one (TestNoEffortOnTheWire); the
+// OpenAI wires reason at the effort picked, else sent low in no pick's room;
+// the output room grows with the effort picked, within the row's limit.
 func TestNewSendsThePick(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
@@ -172,16 +172,15 @@ func TestNewSendsThePick(t *testing.T) {
 
 	plain, err := New(claude, catalog, Pick{})
 	require.NoError(t, err)
-	assert.Equal(t, 8192, plain.MaxOutput)
+	assert.Equal(t, 16384, plain.MaxOutput, "Sonnet 5.5 thinks unasked: Low's room")
 	params, err := plain.Model.(*anthropicModel).params(Request{MaxOutput: plain.MaxOutput, Messages: []Message{{Role: Assistant, Content: []Block{
 		Reasoning{Writer: plain.Model.(*anthropicModel).writer, Signature: "s", Text: "thought"}, Text{Text: "hi"}}}}})
 	require.NoError(t, err)
-	assert.Nil(t, params.Thinking.OfAdaptive, "no pick: Claude doesn't think")
-	assert.Empty(t, params.OutputConfig.Effort)
-	assert.Equal(t, map[string]any{"thinking": map[string]any{"type": "between_tools"}}, params.ExtraFields(), "it is told not to: left out, it would")
+	assert.Equal(t, map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": "low"}}, params.ExtraFields(),
+		"at low effort: left out, it would think at its default, high")
 	require.Len(t, params.Messages, 1)
 	require.NotNil(t, params.Messages[0].OfAssistant)
-	assert.Len(t, params.Messages[0].OfAssistant.Content, 2, "Sonnet 5.5's words between tool calls come back as thinking, which goes back unchanged")
+	assert.Len(t, params.Messages[0].OfAssistant.Content, 2, "its thinking goes back unchanged")
 
 	high, err := New(claude, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortHigh})
 	require.NoError(t, err)
@@ -266,7 +265,9 @@ func TestNewSendsThePick(t *testing.T) {
 	assert.Equal(t, 8192, b.MaxOutput, "in no pick's room: a 16k server still runs every unpicked turn")
 
 	// Claude that can go without thinking keeps the default room.
-	assert.Equal(t, EffortDefault.MaxOutput(), plain.MaxOutput)
+	b, err = New(claude, catalog, Pick{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, EffortDefault.MaxOutput(), b.MaxOutput)
 }
 
 // A pick of an extra's model runs on the extra's provider, priced by its
