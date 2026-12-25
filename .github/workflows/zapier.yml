@@ -2,7 +2,10 @@
 # Zapier's own check of the app definition, which runs without Zapier's servers.
 name: Zapier
 on:
+  # Pushes only to dev and main: a pull request's
+  # commits run once, on pull_request. Any other branch can be run by hand.
   push:
+    branches: [dev, main]
     paths:
       - integrations/zapier/**
       - contract/foundry-integration.openapi.json
@@ -12,6 +15,7 @@ on:
       - integrations/zapier/**
       - contract/foundry-integration.openapi.json
       - .github/workflows/zapier.yml
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -21,7 +25,8 @@ defaults:
   run:
     working-directory: integrations/zapier
 jobs:
-  check:
+  # Named apart from the site CI's `check`, a required check.
+  zapier-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -34,6 +34,7 @@ Helix Foundry is an open-source AI knowledge graph builder. It turns a company's
 
 - **A company brain for AI agents.** Agents work off the same connected graph your team explores, through the Helix MCP or the Analyst, instead of searching each tool on its own.
 - **An open-source alternative to Palantir Foundry's ontology.** Build an ontology over your own data and run it on Helix Cloud or on your own computer, under Apache 2.0.
+- **A self-hosted knowledge graph with access control.** Role-based access control (RBAC) and directory sync on Helix Cloud, in your own cloud and on-prem, and a fact in the ontology is only visible to people who can see the source it came from. See [Access control](#access-control).
 - **Your data and your model.** Run it locally with Docker and the AI provider you choose, including a local model in Ollama or LM Studio.
 
 ## Get started with your coding agent
@@ -111,9 +112,21 @@ git pull && docker compose up -d --wait   # upgrade to the latest release
 
 Foundry starts again with Docker unless you stopped it. Your data lives in Compose volumes, which `docker compose down` keeps. **Never run `docker compose down -v`** unless you mean to delete everything: it removes your data and the key that seals every password and API key you gave Foundry.
 
-## Security model
+## Access control
 
-The local install is for one person on their own computer. There is no sign-in, so anyone who can reach it controls it.
+Every multi-user Foundry deployment has role-based access control (RBAC) and directory sync: Helix Cloud, your own cloud (bring your own cloud) and on-prem. The local install below is the exception: it is for one person on their own computer and has no sign-in.
+
+- **Roles.** A workspace has owners, admins and members. Owners and admins decide who can see which data.
+- **Directory sync.** Users and teams come from your identity provider, so access follows the groups you already manage instead of being re-entered by hand.
+- **Grants on sources.** Owners and admins grant a member, a team or an agent's key access to the whole workspace, one connector, one table or one document set.
+- **Access that follows the source.** Every fact and relationship in the ontology is traced back to the row or document it came from. A person or agent reads only the part of an ontology that their own and their teams' grants cover, so a fact grounded in a source they cannot see stays hidden from them, including from the Analyst and the Helix MCP.
+- **Agents get their own keys.** An agent's key carries its own grants, so an agent sees no more than you gave it.
+
+This is Foundry's access control. The HelixDB database underneath partitions tenants but has no per-user permissions of its own.
+
+## Security model of the local install
+
+The local install is for one person on their own computer. There is no sign-in, so anyone who can reach it controls it. For more than one person, with roles and access that follows each source, use Helix Cloud or deploy Foundry in your own cloud or on-prem ([Access control](#access-control)).
 
 - The site listens on `127.0.0.1:3000` only and answers only `localhost:3000`. Never expose it through a reverse proxy, tunnel or port forward.
 - The store listens on `127.0.0.1:8333`, for the uploads Foundry signs.
