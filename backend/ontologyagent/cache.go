@@ -278,7 +278,10 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 					if errors.Is(err, snapshot.ErrMissing) {
 						return &MissingSnapshotError{Key: files[w.name], Err: err}
 					}
-					return err
+					if err != nil {
+						return &unreadError{key: files[w.name], err: err}
+					}
+					return nil
 				}
 				select {
 				case <-f.fetched:
@@ -387,6 +390,17 @@ func (e *MissingSnapshotError) Error() string {
 }
 
 func (e *MissingSnapshotError) Unwrap() error { return e.Err }
+
+// unreadError is a download that failed, keeping the object's key so Pinned
+// can name its table.
+type unreadError struct {
+	key string
+	err error
+}
+
+func (e *unreadError) Error() string { return e.err.Error() }
+
+func (e *unreadError) Unwrap() error { return e.err }
 
 // errOverBudget is a call's snapshots larger, decompressed, than MaxBytes.
 var errOverBudget = errors.New("ontologyagent: snapshot over the work budget")
