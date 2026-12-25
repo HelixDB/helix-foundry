@@ -145,6 +145,9 @@ var (
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
+	// metaAdsInteractiveTimeout bounds a request a person waits on: the
+	// site gives up on the answer after 60 seconds. Tests shorten it.
+	metaAdsInteractiveTimeout = 30 * time.Second
 	// metaAdsThrottleWait is the wait of a throttle that names none.
 	metaAdsThrottleWait = time.Minute
 	// metaAdsNow is the clock a read dates its days by. Tests set it.
@@ -1715,11 +1718,18 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
 // (retryBackoff); a rejected token, a refusal and anything else come back
-// at once. A GET that times out is sent again the same way.
+// at once. A sync's GET that times out is sent again the same way.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
 		target += "?" + query.Encode()
+	}
+	client := c.k.http
+	_, waiting := ctx.Value(interactiveKey{}).(time.Time)
+	if waiting {
+		short := *client
+		short.Timeout = metaAdsInteractiveTimeout
+		client = &short
 	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -1740,7 +1750,7 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		// one slow page must not end a read of hours
 		again := func(err error) bool {
 			var timeout net.Error
-			if method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+			if waiting || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
 				!errors.As(err, &timeout) || !timeout.Timeout() {
 				return false
 			}
@@ -1751,7 +1761,7 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 				return true
 			}
 		}
-		res, err := c.k.http.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			if again(err) {
 				continue
