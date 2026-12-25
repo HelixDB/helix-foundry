@@ -12,7 +12,8 @@ import (
 // Claude's thinking, so that it doesn't think, or thinks little: a closed
 // set, one rule a model (claudeThinkingOf). Leaving the setting out means no
 // thinking to Claude Opus 4.8 and older, and adaptive thinking at the model's
-// default effort, high, to those since.
+// default effort to those since: medium on Opus 5.5 and Haiku 5.5, high on
+// the others.
 type claudeThinking uint8
 
 const (
