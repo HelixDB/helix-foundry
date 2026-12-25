@@ -216,6 +216,16 @@ parent, so it needs as many requests as parents times parts; a row it gives in
 two parts fails the read. With one bound it is asked once, from
 `history_start` or through the last day.
 
+Testing a history looks for its newest rows part by part, back from today, in
+at most 24 requests and about 30 seconds. If it has read back to
+`history_start` without a row, the connection is refused unless `allow_empty`
+is set. If it stopped before that, the connection is taken with a warning, whatever
+`allow_empty` says, since the rows may be older: the first sync reads the whole
+history, checks its rows and the child table only then, and still refuses one
+without a row unless `allow_empty` is set. Raise `days` for a test to look
+further back. A history of more parts than `request_limit` is refused, since no
+sync could finish it.
+
 Editing a connection shows its definition indented, its fields in the order
 used here; a report body's own keys may come back in another order and its
 decimals written another way (`1.50` as `1.5`), which changes nothing. An
@@ -231,7 +241,8 @@ A definition holds at most 64 KiB, its indentation and line breaks aside; `<`,
 A report `body` nests at most 98 levels of objects and lists, itself included,
 and holds no number past what a 64-bit float does (about 1.8e308).
 
-Connection testing requests the first root page and at most one child page.
+Connection testing requests the first root page and at most one child page; with
+`history_start` it asks for the first page of up to 24 parts (above).
 A sync reads every page of the root, then each parent's children, and
 replaces the tables only once it has read them all. It counts one logical
 request per root page and per child page across all parents, including

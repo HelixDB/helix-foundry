@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -155,6 +157,114 @@ func TestRESTHistoryDiscoversOlderRows(t *testing.T) {
 	if _, err := kind.Discover(t.Context(), src); err == nil || *asked != 3 {
 		t.Fatalf("an empty history: %d requests, err = %v", *asked, err)
 	}
+}
+
+// restDays is a history of days parts of a day each, whose one row lies on its
+// first day. It counts the requests, each of which takes takes.
+type restDays struct {
+	days, asked int
+	takes       time.Duration
+}
+
+func (h *restDays) first() string {
+	return time.Now().UTC().AddDate(0, 0, -h.days).Format(time.DateOnly)
+}
+
+func (h *restDays) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	h.asked++
+	select {
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	case <-time.After(h.takes):
+	}
+	body := `[]`
+	if r.URL.Query().Get("from") == h.first() {
+		body = `[{"date":"` + h.first() + `"}]`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+func (h *restDays) source(more string) (*restKind, Source) {
+	return &restKind{http: &http.Client{Transport: h}}, Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"https://rows.example","auth":"bearer",` + more + `
+	  "root":{"name":"visits","path":"/visits","key":["date"],"query":{"from":"{from}","to":"{to}"}},
+	  "window":{"days":1,"column":"date","completed_days":true,"history_start":"` + h.first() + `"}}`)}
+}
+
+// A person waits on a test, so it looks back over a history's parts only so
+// often and so long. What it didn't see is no word on whether the history is
+// empty: it is taken with a warning, and a sync reads every part.
+func TestRESTHistoryDiscoveryIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		days, asked int
+		takes, took time.Duration
+		more        string
+		warned      bool
+	}{
+		{"the last part a test asks for", 24, 24, time.Second, 24 * time.Second, "", false},
+		{"more parts than a test asks for", 25, 24, time.Second, 24 * time.Second, "", true},
+		{"which allow_empty changes nothing of", 25, 24, time.Second, 24 * time.Second, `"allow_empty":true,`, true},
+		{"parts that take too long", 10, 4, 9 * time.Second, 30 * time.Second, "", true},
+		{"a first part that takes it all", 10, 1, 35 * time.Second, 35 * time.Second, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := &restDays{days: tc.days, takes: tc.takes}
+				kind, src := h.source(tc.more)
+				began := time.Now()
+				d, err := kind.Discover(t.Context(), src)
+				if err != nil || len(d.Tables) != 1 {
+					t.Fatalf("Discover = %v, %v", d.Tables, err)
+				}
+				if took := time.Since(began); h.asked != tc.asked || took != tc.took {
+					t.Errorf("%d requests in %s, want %d in %s", h.asked, took, tc.asked, tc.took)
+				}
+				if warned := len(d.Warnings) == 1 && strings.Contains(d.Warnings[0], "no rows in the newest part of its history"); warned != tc.warned || !tc.warned && len(d.Warnings) != 0 {
+					t.Errorf("warnings = %q", d.Warnings)
+				}
+				h.asked = 0
+				sink := &historySink{}
+				if _, err := kind.SyncPass(t.Context(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": sink}, nil); err != nil {
+					t.Fatal(err)
+				}
+				if h.asked != tc.days || len(sink.dates) != 1 {
+					t.Errorf("a sync made %d requests for %d parts and read %v", h.asked, tc.days, sink.dates)
+				}
+			})
+		})
+	}
+}
+
+// A history of more parts than request_limit can't be synced, whether or not
+// the test would have come that far.
+func TestRESTHistoryNeedsARequestAPart(t *testing.T) {
+	for limit, fails := range map[string]bool{"49": true, "50": false} {
+		h := &restDays{days: 50}
+		kind, src := h.source(`"request_limit":` + limit + `,`)
+		var fix *InvalidError
+		if _, err := kind.Discover(t.Context(), src); errors.As(err, &fix) != fails || (err != nil) != fails || fails && h.asked != 0 {
+			t.Errorf("request_limit %s: %d requests, err = %v", limit, h.asked, err)
+		}
+		if _, err := kind.SyncPass(t.Context(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": &historySink{}}, nil); errors.As(err, &fix) != fails || (err != nil) != fails {
+			t.Errorf("request_limit %s: a sync = %v", limit, err)
+		}
+	}
+}
+
+// A test its caller gave up on, or ran out of time for, is not one that saw
+// too little.
+func TestRESTHistoryDiscoveryEndsWithItsCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		kind, src := (&restDays{days: 10, takes: 9 * time.Second}).source("")
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		if _, err := kind.Discover(ctx, src); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Discover = %v", err)
+		}
+	})
 }
 
 // A child that filters by the window is asked for every part of the history.

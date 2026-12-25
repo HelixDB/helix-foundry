@@ -50,6 +50,11 @@ const (
 	// reads the whole definition again, on a quota the customer's other
 	// tools share.
 	restMinInterval = time.Hour
+	// restHistoryProbes and restHistoryProbeTime bound how far back a test
+	// looks for a history's first row: a person waits on it, and the site
+	// gives up on its answer after a minute, the child's page included.
+	restHistoryProbes    = 24
+	restHistoryProbeTime = 30 * time.Second
 )
 
 var (
@@ -538,8 +543,14 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	// Probe one root page and (if there is a parent) one child page.
 	r := k.read(src, s)
 	r.testing = true
+	// A sync asks for every part of a history, more than a test looks at.
+	if w := s.Window; w != nil && w.HistoryStart != "" {
+		if days := int(r.to.Sub(w.history) / (24 * time.Hour)); (days+w.Days-1)/w.Days > r.budget {
+			return Discovery{}, restBudgetExhausted()
+		}
+	}
 	var parent restRow
-	probe := func() (restPage, error) {
+	probe := func(ctx context.Context) (restPage, error) {
 		return r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
 			if parent == nil {
 				parent = row
@@ -547,27 +558,46 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 			return r.checkDate(row)
 		})
 	}
-	page, err := probe()
+	looking, stop := context.WithTimeout(ctx, restHistoryProbeTime)
+	defer stop()
+	page, err := probe(ctx)
 	// The newest rows of a history may lie in any of its parts.
+	unseen := false
 	if w := s.Window; w != nil && w.HistoryStart != "" {
-		for err == nil && page.rows == 0 && !page.more && r.from.After(w.history) {
-			r.to = r.from
+		seen := r.from
+		for probes := 1; probes < restHistoryProbes && err == nil && page.rows == 0 && !page.more && seen.After(w.history); probes++ {
+			r.to = seen
 			if r.from = r.to.AddDate(0, 0, -w.Days); r.from.Before(w.history) {
 				r.from = w.history
 			}
-			page, err = probe()
+			if page, err = probe(looking); err == nil {
+				seen = r.from
+			}
+		}
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			err = nil
 		}
 		page.totalRows = -1
+		unseen = seen.After(w.history)
 	}
 	if err != nil {
 		return Discovery{}, err
 	}
-	if page.rows == 0 && !page.more {
+	warnings := page.unlinkedWarnings(s.Root.Name)
+	switch {
+	case page.rows > 0 || page.more:
+	case unseen:
+		// Not the whole history, so no word on whether it is empty: a sync reads
+		// it all, and refuses one without a row unless allow_empty takes it.
+		// Refusing here would only have allow_empty set to get past the test,
+		// which ends that refusal too.
+		warnings = append(warnings, "REST table "+s.Root.Name+" has no rows in the newest part of its history, all a test has time for; "+
+			"a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days")
+	default:
 		if err := r.checkEmpty(page.totalRows); err != nil {
 			return Discovery{}, err
 		}
 	}
-	warnings := page.unlinkedWarnings(s.Root.Name)
 	if parent != nil && s.Child != nil {
 		target, err := restChildPath(*s.Child, s.Root.Key, parent)
 		if err != nil {

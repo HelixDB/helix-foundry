@@ -369,6 +369,39 @@ describe("testing and creating", () => {
     );
   });
 
+  it("looks for a REST history's rows in its newest 24 parts only", () => {
+    const test = (partDays: number, more: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(
+          {
+            ...helpdesk,
+            window: {
+              days: partDays,
+              column: "id",
+              completed_days: true,
+              history_start: new Date(Date.now() - 50 * 86_400_000)
+                .toISOString()
+                .slice(0, 10),
+            },
+            ...more,
+          },
+          "synthetic-empty",
+        ),
+      });
+    // 25 parts of two days are one more than a test asks for.
+    for (const more of [{}, { allow_empty: true }])
+      expect(ok<any>(test(2, more)).discovery.warnings).toEqual([
+        expect.stringMatching(/^REST table tickets has no rows in the newest/),
+      ]);
+    expect(refusal(test(3)).message).toMatch(/^REST table tickets came back/);
+    expect(ok<any>(test(3, { allow_empty: true })).discovery.warnings).toEqual(
+      [],
+    );
+    expect(refusal(test(2, { request_limit: 24 })).message).toMatch(
+      /^REST page budget exhausted/,
+    );
+  });
+
   it("syncs REST tables with their columns, and retries one that changed meanwhile", () => {
     const synced = (credential: string) => {
       const c = create(restConfig(helpdesk, credential));
