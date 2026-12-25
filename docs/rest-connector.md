@@ -196,6 +196,8 @@ the tables only once it has read them all; rows the source no longer returns
 are gone. The window column must be part of `root.key`. Lower `days` if one
 request's answer is over the provider's row limit. A single empty part is
 taken as no rows for those days; a read without any row is refused, as above.
+A child whose request holds a bound is asked once per part for every parent,
+so it needs as many requests as parents times parts.
 
 Editing a connection shows its definition indented, its fields in the order
 used here; a report body's own keys may come back in another order and its

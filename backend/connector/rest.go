@@ -492,12 +492,26 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	r := k.read(src, s)
 	r.testing = true
 	var parent restRow
-	page, err := r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
-		if parent == nil {
-			parent = row
+	probe := func() (restPage, error) {
+		return r.page(ctx, s.Root, s.Root.Path, 1, nil, func(row restRow) error {
+			if parent == nil {
+				parent = row
+			}
+			return r.checkDate(row)
+		})
+	}
+	page, err := probe()
+	// The newest rows of a history may lie in any of its parts.
+	if w := s.Window; w != nil && w.HistoryStart != "" {
+		for err == nil && page.rows == 0 && !page.more && r.from.After(w.history) {
+			r.to = r.from
+			if r.from = r.to.AddDate(0, 0, -w.Days); r.from.Before(w.history) {
+				r.from = w.history
+			}
+			page, err = probe()
 		}
-		return r.checkDate(row)
-	})
+		page.totalRows = -1
+	}
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -604,13 +618,23 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if err != nil {
 		return nil, err
 	}
+	// A child that asks by date has rows in any part of a history.
+	end, sliced := r.to, s.Window != nil && s.Window.HistoryStart != "" && s.Child != nil && s.Child.dated()
 	for _, parent := range parents {
-		if err := r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
-			if err := item.withParent(s.Root.Key, parent.key); err != nil {
-				return err
-			}
-			return writeRESTRow(child, item)
-		}); err != nil {
+		walk := func() error {
+			return r.walk(ctx, *s.Child, parent.path, func(item restRow) error {
+				if err := item.withParent(s.Root.Key, parent.key); err != nil {
+					return err
+				}
+				return writeRESTRow(child, item)
+			})
+		}
+		if sliced {
+			err = r.parts(end, walk)
+		} else {
+			err = walk()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -792,23 +816,45 @@ func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error
 	}
 	rows, end := 0, r.to
 	r.sliced = true
-	for start := s.Window.history; start.Before(end); start = r.to {
-		r.from, r.to = start, start.AddDate(0, 0, s.Window.Days)
-		if r.to.After(end) {
-			r.to = end
-		}
-		if err := r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
+	if err := r.parts(end, func() error {
+		return r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
 			rows++
 			return emit(row)
-		}); err != nil {
-			return err
-		}
+		})
+	}); err != nil {
+		return err
 	}
 	r.sliced = false
 	if rows == 0 {
 		return r.checkEmpty(-1)
 	}
 	return nil
+}
+
+// parts calls read for each span of at most window.days days from
+// history_start up to end.
+func (r *restRead) parts(end time.Time, read func() error) error {
+	w := r.settings.Window
+	for start := w.history; start.Before(end); start = r.to {
+		r.from, r.to = start, start.AddDate(0, 0, w.Days)
+		if r.to.After(end) {
+			r.to = end
+		}
+		if err := read(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dated says whether a stream's request holds a window bound.
+func (s restStream) dated() bool {
+	var bounds restBounds
+	for _, value := range s.Query {
+		bounds.string(value)
+	}
+	bounds.body(s.Body)
+	return bounds.foundFrom || bounds.foundTo
 }
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {

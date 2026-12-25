@@ -139,3 +139,51 @@ func TestRESTHistoryDefinition(t *testing.T) {
 		}
 	}
 }
+
+// A history whose rows all lie before the last part is still one to connect.
+func TestRESTHistoryDiscoversOlderRows(t *testing.T) {
+	kind, src, _ := restHistory(t, "date", func(n int) int {
+		if n < 2 {
+			return http.StatusNoContent // the two newest parts, probed first
+		}
+		return http.StatusOK
+	})
+	if _, err := kind.Discover(t.Context(), src); err != nil {
+		t.Fatal(err)
+	}
+	kind, src, asked := restHistory(t, "date", func(int) int { return http.StatusNoContent })
+	if _, err := kind.Discover(t.Context(), src); err == nil || *asked != 3 {
+		t.Fatalf("an empty history: %d requests, err = %v", *asked, err)
+	}
+}
+
+// A child that filters by the window is asked for every part of the history.
+func TestRESTHistoryReadsChildrenOfEveryPart(t *testing.T) {
+	start := time.Now().UTC().AddDate(0, 0, -70)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("through")
+		rows := []string{}
+		// One parent on the first day, with one child row forty days later.
+		if r.URL.Path == "/orders" {
+			if day := start.Format(time.DateOnly); day >= from && day <= to {
+				rows = append(rows, `{"date":"`+day+`","id":"a"}`)
+			}
+		} else if day := start.AddDate(0, 0, 40).Format(time.DateOnly); day >= from && day <= to {
+			rows = append(rows, `{"line":1}`)
+		}
+		_, _ = io.WriteString(w, `[`+strings.Join(rows, ",")+`]`)
+	}))
+	defer server.Close()
+	kind := &restKind{http: server.Client()}
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"orders","path":"/orders","key":["date"],"query":{"from":"{from}","through":"{through}"}},
+	  "child":{"name":"lines","path":"/orders/{date}/lines","key":["line"],"query":{"from":"{from}","through":"{through}"}},
+	  "window":{"days":30,"column":"date","completed_days":true,"history_start":"` + start.Format(time.DateOnly) + `"}}`)}
+	lines := &rowSink{}
+	if _, err := kind.SyncPass(t.Context(), src, []Table{{Name: "orders"}, {Name: "lines"}}, map[string]RowWriter{"orders": &rowSink{}, "lines": lines}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines.rows) != 1 {
+		t.Fatalf("child rows = %d, want 1", len(lines.rows))
+	}
+}
