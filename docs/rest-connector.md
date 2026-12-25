@@ -272,7 +272,8 @@ source holds.
 ## OAuth 2
 
 For APIs that issue short-lived access tokens, set `auth` to `oauth2` and
-name the token endpoint, which must be on the origin in `url`:
+name the token endpoint, which must be on the origin in `url` (its `path` may
+end in a slash, which is kept):
 
 ```json
 "auth": "oauth2",
@@ -284,6 +285,12 @@ The credential is `client_id:client_secret` for `client_credentials` and
 secret must not contain a colon. The client is sent
 in the form body, or as HTTP basic authentication with `"client_auth": "basic"`.
 A sync renews the token before it expires, and once when a read answers 401.
-Providers that replace the refresh token on every use are not supported, and
-interactive consent is not part of the connector: obtain the refresh token
+Interactive consent is not part of the connector: obtain the refresh token
 from the provider. A refresh token that expires has to be entered again.
+
+Providers that replace the refresh token on every use are not supported: Helix
+stores the one you enter and never a replacement. It can tell only from the
+provider's answer, so testing the connection has used the token by the time it
+is refused, and it may no longer work anywhere else. Get a new one from the
+provider for whatever else needs it, and never share one refresh token between
+Helix and another tool: whichever uses it first can end it for the other.

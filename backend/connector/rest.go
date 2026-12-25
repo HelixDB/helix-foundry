@@ -91,7 +91,8 @@ func (t restToken) valid() bool {
 		!strings.HasPrefix(t.Path, "/") || len(t.Path) > restMaxTarget {
 		return false
 	}
-	for _, segment := range strings.Split(t.Path[1:], "/") {
+	// As in a table's path, a trailing slash is significant.
+	for _, segment := range strings.Split(strings.TrimSuffix(t.Path[1:], "/"), "/") {
 		if !restPathSegment.MatchString(segment) || segment == "." || segment == ".." {
 			return false
 		}

@@ -20,7 +20,8 @@ func (t restToken) takes(secret string) bool {
 
 // signIn exchanges the credential for an access token, good until r.renew.
 // A provider that replaces the refresh token on use is refused: the
-// credential is never rewritten, so the next sync would hold a dead one.
+// credential is never rewritten, so the next sync would hold a dead one. This
+// exchange has used the token by then, which the refusal says.
 func (r *restRead) signIn(ctx context.Context) error {
 	t := r.settings.Token
 	id, rest, _ := strings.Cut(r.src.Secret, ":")
@@ -74,7 +75,8 @@ func (r *restRead) signIn(ctx context.Context) error {
 		return refused(nil, "REST token response holds no access_token")
 	}
 	if next := answer.Get("refresh_token").Str; t.Grant == "refresh_token" && next != "" && next != refresh {
-		return rejectedCredential("REST source", nil, "REST source rotates refresh tokens, which this connector does not support")
+		return rejectedCredential("REST source", nil, "REST source replaces its refresh token on every use, which this connector does not support. "+
+			"The refresh token you entered has now been used and may no longer work: get a new one from the provider for whatever else needs it, and never share one with another tool")
 	}
 	// Renew a minute early. Without expires_in, wait for the source's 401.
 	life := time.Duration(answer.Get("expires_in").Int()) * time.Second
