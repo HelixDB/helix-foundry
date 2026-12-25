@@ -10990,7 +10990,8 @@ type RestDefinition = {
 
 // rest.go's restSettings and restStream, for its unknown fields.
 const restFields = {
-  definition: "url auth root child window request_limit allow_empty".split(" "),
+  definition:
+    "url auth token root child window request_limit allow_empty".split(" "),
   stream:
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
@@ -11049,8 +11050,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     url.hash
   )
     return "REST definition field url must be an HTTPS origin without a path, query or credentials";
-  if (!["bearer", "basic"].includes(d.auth))
-    return "REST definition field auth must be bearer or basic";
+  if (!["bearer", "basic", "oauth2"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic or oauth2";
   if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
     return "REST request_limit must not exceed 10000 pages";
   const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
