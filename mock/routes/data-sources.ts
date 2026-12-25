@@ -26,6 +26,7 @@ import type {
   NotionConnectorConfig,
   KlaviyoConnectorConfig,
   MetaAdsConnectorConfig,
+  PayPalConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
@@ -10217,6 +10218,71 @@ const paypalObjects: ApiObject[] = [
   ),
 ];
 
+function preparePaypal(
+  raw: PayPalConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const clientId = String(raw.clientId || "").trim();
+  const secret = String(raw.clientSecret || "").trim();
+  const startDate = String(raw.startDate || "").trim();
+  const endDate = String(raw.endDate || "").trim();
+  if (!clientId || /[:\r\n]/.test(clientId))
+    return invalid("enter a PayPal app client ID");
+  if (!secret) return invalid("enter the PayPal app client secret");
+  const now = new Date();
+  const earliest = new Date(now);
+  earliest.setUTCFullYear(now.getUTCFullYear() - 3);
+  const latest = now.getTime() - 3 * 3600_000;
+  const start = Date.parse(startDate);
+  const end = endDate ? Date.parse(endDate) : latest;
+  const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+  const iso = (time: number) =>
+    new Date(time).toISOString().replace(".000Z", "Z");
+  if (
+    !dateTime.test(startDate) ||
+    !Number.isFinite(start) ||
+    start <= earliest.getTime()
+  )
+    return invalid(
+      "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+    );
+  if (
+    (endDate && !dateTime.test(endDate)) ||
+    !Number.isFinite(end) ||
+    end <= start ||
+    end > latest
+  )
+    return invalid(
+      "the PayPal end date must follow the start and be at least three hours ago",
+    );
+  return {
+    kind: "paypal",
+    settings: {
+      paypal: {
+        clientId,
+        startDate: iso(start),
+        endDate: endDate ? iso(end) : "",
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
+  if (secret.includes("bad"))
+    return refused(
+      "PayPal rejected the app credentials; check the client ID and secret",
+    );
+  const discovery = apiDiscovery(
+    paypalObjects,
+    {},
+    (name) => name !== "disputes" || !secret.includes("no-disputes"),
+    () => "enable PayPal seller disputes read permission for the app",
+  );
+  return { discovery, settings: s };
+}
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -12027,54 +12093,8 @@ export function prepare(
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
       return prepareTripleWhale(raw, workspaceId);
-    case "paypal": {
-      const clientId = String(raw.clientId || "").trim();
-      const secret = String(raw.clientSecret || "").trim();
-      const startDate = String(raw.startDate || "").trim();
-      const endDate = String(raw.endDate || "").trim();
-      if (!clientId || /[:\r\n]/.test(clientId))
-        return invalid("enter a PayPal app client ID");
-      if (!secret) return invalid("enter the PayPal app client secret");
-      const now = new Date();
-      const earliest = new Date(now);
-      earliest.setUTCFullYear(now.getUTCFullYear() - 3);
-      const latest = now.getTime() - 3 * 3600_000;
-      const start = Date.parse(startDate);
-      const end = endDate ? Date.parse(endDate) : latest;
-      const dateTime =
-        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
-      const iso = (time: number) =>
-        new Date(time).toISOString().replace(".000Z", "Z");
-      if (
-        !dateTime.test(startDate) ||
-        !Number.isFinite(start) ||
-        start <= earliest.getTime()
-      )
-        return invalid(
-          "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
-        );
-      if (
-        (endDate && !dateTime.test(endDate)) ||
-        !Number.isFinite(end) ||
-        end <= start ||
-        end > latest
-      )
-        return invalid(
-          "the PayPal end date must follow the start and be at least three hours ago",
-        );
-      return {
-        kind: "paypal",
-        settings: {
-          paypal: {
-            clientId,
-            startDate: iso(start),
-            endDate: endDate ? iso(end) : "",
-          },
-        },
-        secret,
-        workspaceId,
-      };
-    }
+    case "paypal":
+      return preparePaypal(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12496,19 +12516,7 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
-  if ("paypal" in s) {
-    if (src.secret.includes("bad"))
-      return refused(
-        "PayPal rejected the app credentials; check the client ID and secret",
-      );
-    const discovery = apiDiscovery(
-      paypalObjects,
-      {},
-      (name) => name !== "disputes" || !src.secret.includes("no-disputes"),
-      () => "enable PayPal seller disputes read permission for the app",
-    );
-    return { discovery, settings: s };
-  }
+  if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
