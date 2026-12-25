@@ -222,19 +222,24 @@ type Binding struct {
 	MaxOutput int
 	Window    int
 	// thinks is a model that thinks at low effort though no effort was
-	// picked, since it always does (claudeLeast).
+	// picked (claudeLeast).
 	thinks bool
 }
 
+// leastThinking is the least room beside its answer that a model has which
+// thinks at low effort: a short call's thinking is seldom longer.
+const leastThinking = 2048
+
 // Room is the most a call for an answer of at most answer tokens may write:
-// the answer, and on a model that always thinks, as much beside it as Low
-// gives a turn's thinking, which counts toward the same bound. A caller with
-// a bound of its own asks for it here, and reserves its price.
+// the answer, and on a model that thinks though no effort was picked, half as
+// much beside it, at least leastThinking, since its thinking counts toward the
+// same bound. A caller with a bound of its own asks for it here, and reserves
+// its price, so the room is what such a call needs, not what a turn may take.
 //
 //	Binding{}.Room(200) // 200
 func (b Binding) Room(answer int) int {
 	if b.thinks {
-		return answer + EffortLow.MaxOutput() - EffortDefault.MaxOutput()
+		return answer + max(leastThinking, answer/2)
 	}
 	return answer
 }

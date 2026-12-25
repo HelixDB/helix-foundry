@@ -42,6 +42,7 @@ describe("founderChoices on Foundry's worker", () => {
       agentModels: [
         offer("claude-sonnet-5-5", { default: true }),
         offer("claude-opus-5-5"),
+        offer("claude-opus-5"),
         offer("claude-haiku-5-5"),
       ],
     };
@@ -65,6 +66,16 @@ describe("founderChoices on Foundry's worker", () => {
           defaultEffort: "low",
           // $4 + $20 over $2 + $10.
           price: 2,
+        },
+        {
+          id: "claude-opus-5",
+          label: "claude-opus-5",
+          vendor: "claude",
+          efforts: [...ALL],
+          // It thinks at low too, so that it calls tools rather than writing
+          // them.
+          defaultEffort: "low",
+          price: expect.closeTo(2.5),
         },
         {
           id: "claude-haiku-5-5",

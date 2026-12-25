@@ -2158,7 +2158,7 @@ type FoundryAgentEffort int32
 
 const (
 	// No pick: the model's default. Foundry's worker runs Claude without
-	// thinking (a Claude model that always thinks, at low) and the OpenAI
+	// thinking (some Claude models, at low) and the OpenAI
 	// wires (OpenAI, Azure OpenAI, an OpenAI-compatible server) at low; a
 	// helper runs its CLI's default.
 	FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED FoundryAgentEffort = 0

@@ -27,7 +27,8 @@ func TestClaudeThinkingOf(t *testing.T) {
 		"claude-sonnet-5-5-20261001":                  claudeBetweenTools,
 		"global.anthropic.claude-sonnet-5-5":          claudeBetweenTools,
 		"anthropic.claude-sonnet-5-5-20261001-v1:0":   claudeBetweenTools,
-		"claude-opus-5":                               claudeDisabled,
+		"claude-opus-5":                               claudeLeast,
+		"global.anthropic.claude-opus-5":              claudeLeast,
 		"claude-sonnet-5":                             claudeDisabled,
 		"us.anthropic.claude-haiku-5-5":               claudeDisabled,
 		"claude-opus-5-5":                             claudeLeast,
@@ -77,7 +78,8 @@ func TestNoEffortOnTheWire(t *testing.T) {
 	}{
 		"claude-sonnet-5-5": {between, nil, true},
 		"claude-haiku-5-5":  {disabled, nil, false},
-		"claude-opus-5":     {disabled, nil, false},
+		"claude-opus-5":     {adaptive, low, true},
+		"claude-sonnet-5":   {disabled, nil, false},
 		"claude-opus-5-5":   {adaptive, low, true},
 		"claude-opus-4-8":   {nil, nil, true},
 		"claude-unheard-of": {nil, nil, true},
@@ -147,28 +149,29 @@ func TestNoEffortOnTheWire(t *testing.T) {
 	}
 }
 
-// A model that always thinks has Low's room when no effort is picked, and
-// room beside a caller's own bound, which its thinking counts toward; every
-// other keeps no pick's.
+// A model that thinks with no effort picked has Low's room, and beside a
+// caller's own bound what so short a call's thinking takes; every other keeps
+// no pick's.
 func TestRoomForThinkingNoOneAskedFor(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
 	key := ontologyagent.NewModelKey("k")
 	for name, c := range map[string]struct {
-		provider  ai.Provider
-		model     string
-		room, two int
+		provider               ai.Provider
+		model                  string
+		room, short, long, max int
 	}{
-		"always thinks":            {ai.Anthropic{}, "claude-opus-5-5", 16384, 200 + 8192},
-		"always thinks on Bedrock": {ai.Bedrock{Region: "us-east-1"}, "global.anthropic.claude-opus-5-5", 16384, 200 + 8192},
-		"between tools":            {ai.Anthropic{}, "claude-sonnet-5-5", 8192, 200},
-		"told not to":              {ai.Anthropic{}, "claude-haiku-5-5", 8192, 200},
+		"always thinks":            {ai.Anthropic{}, "claude-opus-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
+		"always thinks on Bedrock": {ai.Bedrock{Region: "us-east-1"}, "global.anthropic.claude-opus-5-5", 16384, 200 + 2048, 4096 + 2048, 9000},
+		"thinks to call tools":     {ai.Anthropic{}, "claude-opus-5", 16384, 200 + 2048, 4096 + 2048, 9000},
+		"between tools":            {ai.Anthropic{}, "claude-sonnet-5-5", 8192, 200, 4096, 6000},
+		"told not to":              {ai.Anthropic{}, "claude-haiku-5-5", 8192, 200, 4096, 6000},
 	} {
 		b, err := NewFor(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: every(ai.Model{Name: c.model, Price: ai.PriceTable{}})}, Key: key},
 			catalog, ai.RoleExtract)
 		require.NoError(t, err, name)
 		assert.Equal(t, c.room, b.MaxOutput, name)
-		assert.Equal(t, c.two, b.Room(200), name)
+		assert.Equal(t, []int{c.short, c.long, c.max}, []int{b.Room(200), b.Room(4096), b.Room(6000)}, name)
 	}
 }
 

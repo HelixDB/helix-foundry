@@ -3069,8 +3069,8 @@ export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
  * pick as choices offer it now, as the backend checks it, so what is sent
  * is never refused for being stale: a model they don't list drops the pick
  * (the default runs), an effort its model doesn't take is dropped, and the
- * default model, or the default effort where it is a level (low: on a
- * Claude model that always thinks, and on the OpenAI wires, which the
+ * default model, or the default effort where it is a level (low: on the
+ * Claude models that think unasked, and on the OpenAI wires, which the
  * backend sends as Low's knob in no pick's 8,192 room, not Low's 16,384),
  * is no pick: the picker's "Low · Default" there is the default.
  *

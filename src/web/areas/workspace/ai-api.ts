@@ -121,8 +121,8 @@ export function modelVendor(model: string): Vendor | undefined {
 
 /**
  * What a Founder turn runs at with no effort picked: Foundry's worker runs
- * Claude without thinking ("off"), but for a Claude model that always thinks
- * (ALWAYS_THINKS), which runs as a Low pick does, and the OpenAI wires
+ * Claude without thinking ("off"), but for the Claude models it has think all
+ * the same (THINKS_UNASKED), which runs as a Low pick does, and the OpenAI wires
  * sending low ("low"), the knob a Low pick sends, but in no pick's
  * 8,192-token output room, not Low's 16,384, so a small-context server that
  * passes the tool check runs it; a helper's CLI at its own default
@@ -132,10 +132,11 @@ export function modelVendor(model: string): Vendor | undefined {
 export type DefaultEffort = "off" | "low" | "default";
 
 /**
- * Claude's models that can't be told not to think, as the backend knows
- * them (llm's claudeThinkingOf).
+ * Claude's models that can't be told not to think, and Opus 5, which may write
+ * a tool call as text when it doesn't, as the backend knows them (llm's
+ * claudeThinkingOf).
  */
-const ALWAYS_THINKS = /^claude-(opus-5-5|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
+const THINKS_UNASKED = /^claude-(opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
 
 /** A model a Founder message may pick, as the composer offers it. */
 export type FounderModel = {
@@ -276,7 +277,7 @@ export function founderChoices(
             ...(several && k && { provider: PROVIDERS[k].title }),
             efforts: efforts(m),
             defaultEffort:
-              k === "FOUNDRY_AI_KIND_ANTHROPIC" && !ALWAYS_THINKS.test(m.id)
+              k === "FOUNDRY_AI_KIND_ANTHROPIC" && !THINKS_UNASKED.test(m.id)
                 ? "off"
                 : "low",
             ...(!!base && c !== undefined && { price: c / base }),

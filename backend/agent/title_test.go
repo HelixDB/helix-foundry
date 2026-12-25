@@ -241,7 +241,7 @@ func TestTitlerKeepsTheFirstLine(t *testing.T) {
 func TestTitlerLeavesRoomForThinking(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
-	for name, room := range map[string]int{"claude-haiku-5-5": titleMaxOutput, "claude-opus-5-5": titleMaxOutput + 8192} {
+	for name, room := range map[string]int{"claude-haiku-5-5": titleMaxOutput, "claude-opus-5-5": titleMaxOutput + 2048} {
 		db, turn := titleFixture()
 		m := &titleModel{answers: []titleAnswer{titled("Renewals in March")}}
 		w, _ := newTitler(db, m, nil)

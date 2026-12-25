@@ -24,8 +24,10 @@ const (
 	// own: it doesn't think, and what it says between tool calls comes back
 	// as thinking blocks, which go back to it unchanged.
 	claudeBetweenTools
-	// claudeLeast sends adaptive thinking at low effort, the least a model
-	// that always thinks takes.
+	// claudeLeast sends adaptive thinking at low effort: the least a model
+	// that always thinks takes, and what Claude Opus 5 is asked for though it
+	// takes less, since without thinking it may write a tool call as text,
+	// which ends the reply as its answer.
 	claudeLeast
 )
 
@@ -49,9 +51,9 @@ func claudeThinkingOf(id string) claudeThinking {
 	switch m[1] {
 	case "sonnet-5-5":
 		return claudeBetweenTools
-	case "opus-5", "sonnet-5", "haiku-5-5":
+	case "sonnet-5", "haiku-5-5":
 		return claudeDisabled
-	case "opus-5-5", "fable-5", "fable-5-1", "fable-5-2", "mythos-5", "mythos-5-1", "mythos-5-2":
+	case "opus-5", "opus-5-5", "fable-5", "fable-5-1", "fable-5-2", "mythos-5", "mythos-5-1", "mythos-5-2":
 		return claudeLeast
 	default:
 		return claudeUnsaid

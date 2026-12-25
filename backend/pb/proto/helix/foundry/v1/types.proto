@@ -4922,7 +4922,7 @@ message FoundryAgentModel {
 // picked it.
 enum FoundryAgentEffort {
   // No pick: the model's default. Foundry's worker runs Claude without
-  // thinking (a Claude model that always thinks, at low) and the OpenAI
+  // thinking (some Claude models, at low) and the OpenAI
   // wires (OpenAI, Azure OpenAI, an OpenAI-compatible server) at low; a
   // helper runs its CLI's default.
   FOUNDRY_AGENT_EFFORT_UNSPECIFIED = 0;

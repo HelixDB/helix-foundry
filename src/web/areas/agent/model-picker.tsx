@@ -97,7 +97,7 @@ export function ModelPicker({
           </MenuItem>
           {model.efforts
             // Low is the default of the OpenAI wires (in no pick's 8k
-            // room) and of a Claude that always thinks: the item above.
+            // room) and of a Claude that thinks unasked: the item above.
             .filter(
               (e) =>
                 !(
