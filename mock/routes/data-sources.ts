@@ -11063,7 +11063,9 @@ type RestDefinition = {
 // rest.go's restSettings and restStream, for its unknown fields.
 const restFields = {
   definition:
-    "url auth token root child window request_limit allow_empty".split(" "),
+    "url auth token signature root child window request_limit allow_empty".split(
+      " ",
+    ),
   stream:
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
@@ -11122,8 +11124,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     url.hash
   )
     return "REST definition field url must be an HTTPS origin without a path, query or credentials";
-  if (!["bearer", "basic", "oauth2"].includes(d.auth))
-    return "REST definition field auth must be bearer, basic or oauth2";
+  if (!["bearer", "basic", "oauth2", "hmac_sha256"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256";
   if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
     return "REST request_limit must not exceed 10000 pages";
   const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -12126,10 +12128,12 @@ export function prepare(
         !secret ||
         (definition.auth === "basic"
           ? !/^[^:]+:.*$/.test(secret)
-          : /\s/.test(secret))
+          : definition.auth === "hmac_sha256"
+            ? !/^[^:]+:.+$/.test(secret)
+            : /\s/.test(secret))
       )
         return invalid(
-          "enter a read-only bearer token or a basic username:password credential",
+          "enter a read-only bearer token, a basic username:password credential or a signing key:secret",
         );
       return {
         kind,

@@ -5776,7 +5776,8 @@ message RESTConnectorConfig {
   // A non-secret JSON definition (origin, auth mode, root table, optional
   // child and date window). See the REST API connector guide.
   string definition_json = 1;
-  // A read-only bearer token, basic username:password or OAuth 2
-  // client_id:client_secret, with :refresh_token for that grant. Write-only.
+  // A read-only bearer token, basic username:password, signing key:secret or
+  // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
+  // Write-only.
   string credential = 2;
 }

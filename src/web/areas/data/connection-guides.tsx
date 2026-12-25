@@ -1551,10 +1551,13 @@ db.createUser({
       </p>
       <p>
         Enter a credential that can only read, never in the definition:{" "}
-        <code>bearer</code> takes a token and <code>basic</code> a{" "}
-        <code>username:password</code>. Foundry sends it to that one public
-        HTTPS origin and never follows a redirect. It reads everything again at
-        most once an hour.
+        <code>bearer</code> takes a token, <code>basic</code> a{" "}
+        <code>username:password</code>, <code>oauth2</code> a{" "}
+        <code>client_id:client_secret</code> (then <code>:refresh_token</code>{" "}
+        for that grant) and <code>hmac_sha256</code>, which signs each request,
+        a <code>key:secret</code> whose secret is never sent. Foundry uses it
+        with that one public HTTPS origin only and never follows a redirect. It
+        reads everything again at most once an hour.
       </p>
     </>
   ),
