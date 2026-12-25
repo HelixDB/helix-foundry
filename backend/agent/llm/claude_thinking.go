@@ -5,6 +5,7 @@ import (
 	"iter"
 	"regexp"
 	"slices"
+	"sync"
 )
 
 // claudeThinking is what a call that no effort was picked for says of
@@ -76,25 +77,46 @@ func (t claudeThinking) fields() map[string]any {
 	}
 }
 
-// thinkingAccepted streams r, and, when Claude refuses it as invalid before a
-// word while it holds writer's own thinking, once more without that thinking.
-// Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 and the models after them may take
-// their thinking back only after the very words it followed, and a transcript
-// may have changed since: its oldest turns left out for room, or a turn
-// another version of the worker went on with. A refused call costs nothing.
-func thinkingAccepted(writer string, r Request, stream func(Request) iter.Seq2[Chunk, error]) iter.Seq2[Chunk, error] {
+// refusedThinking is the thinking a Claude model wrote and then refused to
+// take back, which none of the calls after sends again. Its zero value is
+// ready, and is safe for calls at once.
+type refusedThinking struct{ blocks sync.Map }
+
+// accepted streams r without the thinking refused before, and, when Claude
+// refuses it as invalid before a word while it holds more of writer's own
+// thinking, once more without that. Claude Opus 5.5, Sonnet 5.5, Haiku 5.5
+// and the models after them may take their thinking back only after the very
+// words it followed, and a transcript may have changed since: its oldest
+// turns left out for room, or a turn another version of the worker went on
+// with. A refused call costs nothing but its time.
+func (refused *refusedThinking) accepted(writer string, r Request, stream func(Request) iter.Seq2[Chunk, error]) iter.Seq2[Chunk, error] {
 	own := func(b Block) bool {
 		thought, ok := b.(Reasoning)
 		return ok && thought.Writer == writer
 	}
+	without := func(left func(Block) bool) Request {
+		bare := r
+		bare.Messages = make([]Message, len(r.Messages))
+		for i, m := range r.Messages {
+			bare.Messages[i] = Message{Role: m.Role, Content: slices.DeleteFunc(slices.Clone(m.Content), left)}
+		}
+		return bare
+	}
+	r = without(func(b Block) bool {
+		if !own(b) {
+			return false
+		}
+		_, known := refused.blocks.Load(b)
+		return known
+	})
 	if !slices.ContainsFunc(r.Messages, func(m Message) bool { return slices.ContainsFunc(m.Content, own) }) {
 		return stream(r)
 	}
 	return func(yield func(Chunk, error) bool) {
-		heard, refused := false, false
+		heard, again := false, false
 		for chunk, err := range stream(r) {
 			var failed *Error
-			if refused = !heard && errors.As(err, &failed) && failed.Kind == ErrInvalid; refused {
+			if again = !heard && errors.As(err, &failed) && failed.Kind == ErrInvalid; again {
 				break
 			}
 			heard = true
@@ -102,15 +124,17 @@ func thinkingAccepted(writer string, r Request, stream func(Request) iter.Seq2[C
 				return
 			}
 		}
-		if !refused {
+		if !again {
 			return
 		}
-		bare := r
-		bare.Messages = make([]Message, len(r.Messages))
-		for i, m := range r.Messages {
-			bare.Messages[i] = Message{Role: m.Role, Content: slices.DeleteFunc(slices.Clone(m.Content), own)}
+		for _, m := range r.Messages {
+			for _, b := range m.Content {
+				if own(b) {
+					refused.blocks.Store(b, struct{}{})
+				}
+			}
 		}
-		for chunk, err := range stream(bare) {
+		for chunk, err := range stream(without(own)) {
 			if !yield(chunk, err) {
 				return
 			}

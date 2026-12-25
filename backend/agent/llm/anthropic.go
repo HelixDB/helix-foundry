@@ -26,8 +26,10 @@ type anthropicModel struct {
 	client anthropic.Client
 	model  string
 	effort anthropic.OutputConfigEffort
-	// writer names the model: only its own thinking goes back.
-	writer string
+	// writer names the model: only its own thinking goes back, but for what
+	// it refused.
+	writer  string
+	refused refusedThinking
 }
 
 // newAnthropic is model under key, called through client. The client reads
@@ -43,7 +45,7 @@ func newAnthropic(key, model string, effort anthropic.OutputConfigEffort, timeou
 }
 
 func (m *anthropicModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
-	return thinkingAccepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
+	return m.refused.accepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
 }
 
 func (m *anthropicModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {

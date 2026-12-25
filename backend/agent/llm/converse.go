@@ -36,8 +36,10 @@ type converseModel struct {
 	base  string
 	key   string
 	model string
-	// writer names the model: only its own thinking goes back.
+	// writer names the model: only its own thinking goes back, but for what
+	// it refused.
 	writer  string
+	refused refusedThinking
 	timeout time.Duration
 	client  *http.Client
 }
@@ -77,7 +79,7 @@ func family(model string) string {
 }
 
 func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
-	return thinkingAccepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
+	return m.refused.accepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
 }
 
 func (m *converseModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {

@@ -219,7 +219,7 @@ func TestRefusedThinkingIsLeftOutOnce(t *testing.T) {
 			}
 			var heard []Chunk
 			var failed error
-			for chunk, err := range thinkingAccepted("w", Request{System: "s", Messages: []Message{c.message}}, stream) {
+			for chunk, err := range new(refusedThinking).accepted("w", Request{System: "s", Messages: []Message{c.message}}, stream) {
 				if err != nil {
 					failed = err
 					break
@@ -237,6 +237,52 @@ func TestRefusedThinkingIsLeftOutOnce(t *testing.T) {
 			assert.Len(t, own.Content, 3, "the transcript keeps its thinking")
 		})
 	}
+}
+
+// Thinking a model refused isn't sent again, so a turn whose transcript was
+// shortened pays for one refusal, not one a call; what it thinks since is.
+func TestRefusedThinkingIsNotSentAgain(t *testing.T) {
+	thought := func(text string) Message {
+		return Message{Role: Assistant, Content: []Block{Reasoning{Writer: "w", Signature: "s", Text: text}, ToolUse{ID: text, Name: "x", Input: json.RawMessage(`{}`)}}}
+	}
+	var sent []string
+	stale := []string{"old"}
+	stream := func(r Request) iter.Seq2[Chunk, error] {
+		thoughts := ""
+		for _, m := range r.Messages {
+			for _, b := range m.Content {
+				if thought, ok := b.(Reasoning); ok {
+					thoughts += thought.Text + " "
+				}
+			}
+		}
+		sent = append(sent, thoughts)
+		return func(yield func(Chunk, error) bool) {
+			for _, text := range stale {
+				if strings.Contains(thoughts, text) {
+					yield(nil, &Error{Kind: ErrInvalid, Err: errors.New("thinking blocks cannot be modified")})
+					return
+				}
+			}
+			yield(Text{Text: "a"}, nil)
+		}
+	}
+	var refused refusedThinking
+	call := func(messages ...Message) {
+		for _, err := range refused.accepted("w", Request{Messages: messages}, stream) {
+			require.NoError(t, err)
+		}
+	}
+	call(thought("old"))
+	call(thought("old"), thought("new"))
+	call(thought("old"), thought("new"), thought("newer"))
+	assert.Equal(t, []string{"old ", "", "new ", "new newer "}, sent)
+	// The transcript changed again.
+	stale = append(stale, "new")
+	call(thought("old"), thought("new"), thought("newer"))
+	call(thought("old"), thought("new"), thought("newer"))
+	call(thought("old"), thought("new"), thought("newer"), thought("last"))
+	assert.Equal(t, []string{"new newer ", "", "", "last "}, sent[4:])
 }
 
 // Both wires make that second call.
