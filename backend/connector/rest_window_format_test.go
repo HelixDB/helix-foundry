@@ -10,6 +10,32 @@ import (
 	"time"
 )
 
+type keptSink struct {
+	historySink
+	before time.Time
+}
+
+func (s *keptSink) KeepUnwrittenBefore(at time.Time, _ ...string) error { s.before = at; return nil }
+
+// A rolling window keeps the stored rows older than its first midnight.
+func TestRESTWindowDateTimeKeepsOlderRows(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"results":[{"date":"`+r.URL.Query().Get("start")+`"}]}`)
+	}))
+	t.Cleanup(server.Close)
+	settings := `{"url":"` + server.URL + `","auth":"bearer",
+	  "root":{"name":"visits","path":"/query","rows":"results","key":["date"],"query":{"start":"{from}","end":"{to}"}},
+	  "window":{"days":7,"column":"date","timezone":"Europe/Berlin","format":"rfc3339"}}`
+	sink := &keptSink{}
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(settings)}
+	if _, err := (&restKind{http: server.Client()}).SyncPass(context.Background(), src, []Table{{Name: "visits"}}, map[string]RowWriter{"visits": sink}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.dates) != 1 || sink.before.Format(time.RFC3339) != sink.dates[0] {
+		t.Errorf("keeps rows before %v, asked from %v", sink.before, sink.dates)
+	}
+}
+
 // An API that refuses bare dates is read in parts with date-time bounds, its
 // rows dated at both ends of each part with an offset without a colon.
 func TestRESTWindowDateTimeBounds(t *testing.T) {
