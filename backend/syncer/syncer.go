@@ -1634,9 +1634,10 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			if json.Unmarshal(fields[column], &text) != nil {
 				continue
 			}
-			at, err := time.Parse(time.RFC3339, text)
+			at, err := connector.ParseRowTime(text)
 			if err != nil {
-				at, err = time.Parse(time.DateOnly, text)
+				// A date is that day in the window's timezone, which before carries.
+				at, err = time.ParseInLocation(time.DateOnly, text, w.before.Location())
 			}
 			if err == nil && at.Before(w.before) {
 				return true, nil
