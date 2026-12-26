@@ -1102,6 +1102,12 @@ type FoundrySyncOutput struct {
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	// LastProgressAt is the running attempt's, a time only (no rows).
 	LastProgressAt string `json:"last_progress_at,omitempty" jsonschema:"While it runs, when its attempt last read rows from the source, written at most every 30 seconds while it reads; absent until it has read a row. A sync of millions of rows can run for hours: a recent last_progress_at means it is still reading, not stuck."`
+	// The running attempt's, counts and a table name.
+	TablesTotal     int32  `json:"tables_total,omitempty" jsonschema:"While it runs, the tables a full read reads."`
+	TablesDone      int32  `json:"tables_done,omitempty" jsonschema:"While it runs, how many of them are finished."`
+	CurrentTable    string `json:"current_table,omitempty" jsonschema:"While it runs, the table being read; empty when one pass reads several."`
+	RowsRead        int64  `json:"rows_read,omitempty" jsonschema:"While it runs, rows its attempt has read from the source so far; no total is known."`
+	WaitingOnReport bool   `json:"waiting_on_report,omitempty" jsonschema:"While it runs, true while it waits for the vendor to build a report: no rows arrive then."`
 }
 
 type FoundryTableOutput struct {
@@ -3140,6 +3146,8 @@ func FoundrySync(sync *foundryv1.ConnectorSync) FoundrySyncOutput {
 		out.NextAttemptAt = protoTimestamp(sync.GetNextAttemptAt())
 	case foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING:
 		out.LastProgressAt = protoTimestamp(sync.GetLastProgressAt())
+		out.TablesTotal, out.TablesDone = sync.GetTablesTotal(), sync.GetTablesDone()
+		out.CurrentTable, out.RowsRead, out.WaitingOnReport = sync.GetCurrentTable(), sync.GetRowsRead(), sync.GetWaitingOnReport()
 	}
 	return out
 }

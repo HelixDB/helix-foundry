@@ -843,12 +843,29 @@ export function syncDuration(
  * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }); // ""
  */
 export function syncProgress(
-  s: Pick<ConnectorSync, "status" | "lastProgressAt">,
+  s: Pick<
+    ConnectorSync,
+    | "status"
+    | "lastProgressAt"
+    | "tablesTotal"
+    | "tablesDone"
+    | "currentTable"
+    | "rowsRead"
+    | "waitingOnReport"
+  >,
   now = Date.now(),
 ) {
   if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return "";
   const ago = s.lastProgressAt ? formatRelative(s.lastProgressAt, now) : "";
-  return ago ? `Last progress ${ago}` : "No rows read yet";
+  return [
+    s.tablesTotal ? `${s.tablesDone || 0} of ${s.tablesTotal} tables done` : "",
+    s.currentTable ? `reading ${s.currentTable}` : "",
+    Number(s.rowsRead) ? `${formatNumber(s.rowsRead!)} rows read` : "",
+    s.waitingOnReport ? "waiting for a report" : "",
+    ago ? `Last progress ${ago}` : "No rows read yet",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**

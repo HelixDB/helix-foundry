@@ -108,6 +108,7 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 			return fmt.Errorf("amazon createQuery: the answer has no query id")
 		}
 		deadline := time.Now().Add(amazonReportWait)
+		defer reportWait(ctx)()
 		var q struct {
 			ProcessingStatus string `json:"processingStatus"`
 			DataDocumentID   string `json:"dataDocumentId"`

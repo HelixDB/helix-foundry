@@ -81,7 +81,7 @@ type store interface {
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
-	MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error
+	MarkConnectorSyncProgress(ctx context.Context, id, workerID string, state model.ConnectorSyncState, read bool) error
 }
 
 type planReader interface {
@@ -376,6 +376,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	ctx = connector.WithReportWait(ctx, func(waiting bool) {
+		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
+	})
 	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
@@ -1069,11 +1072,17 @@ func (r *run) readTables(ctx context.Context, src connector.Source, tables []con
 			}
 		}()
 	}
+	done := len(tables) - len(todo)
 	for _, table := range todo {
+		r.progress.update(func(st *model.ConnectorSyncState) {
+			st.TablesTotal, st.TablesDone, st.CurrentTable = len(tables), done, table.Name
+		})
 		if err := r.fullTable(ctx, src, table); err != nil {
 			return err
 		}
+		done++
 	}
+	r.progress.update(func(st *model.ConnectorSyncState) { st.TablesDone, st.CurrentTable = done, "" })
 	return nil
 }
 
@@ -1095,6 +1104,11 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		read = append(read, table)
 	}
+	total, done := len(tables), len(tables)-len(read)
+	tablesDone := func() {
+		r.progress.update(func(st *model.ConnectorSyncState) { st.TablesTotal, st.TablesDone = total, done })
+	}
+	tablesDone()
 	var open []*snapshot.Writer
 	defer func() {
 		for _, w := range open {
@@ -1130,6 +1144,8 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 					return err
 				}
 				over = append(over, table.Name)
+				done++
+				tablesDone()
 			}
 		}
 		failed := func(t connector.Table) bool { return slices.Contains(over, t.Name) }
@@ -1152,6 +1168,8 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
+			done++
+			tablesDone()
 		}
 		return nil
 	}

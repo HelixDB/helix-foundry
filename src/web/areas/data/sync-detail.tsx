@@ -77,6 +77,21 @@ export function SyncDetailDialog({
           { label: "Attempts", value: formatNumber(s.attempts || 0) },
           ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
             ? [
+                ...(s.tablesTotal
+                  ? [
+                      {
+                        label: "Tables done",
+                        value: `${s.tablesDone || 0} of ${s.tablesTotal}`,
+                      },
+                    ]
+                  : []),
+                ...(s.currentTable
+                  ? [{ label: "Reading", value: s.currentTable }]
+                  : []),
+                { label: "Rows read", value: formatNumber(s.rowsRead || 0) },
+                ...(s.waitingOnReport
+                  ? [{ label: "Waiting", value: "For the vendor's report" }]
+                  : []),
                 {
                   label: "Last progress",
                   value: s.lastProgressAt
