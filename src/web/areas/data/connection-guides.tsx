@@ -761,14 +761,13 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         start (two years back if blank), and counts human sessions with browser
         activity (Shopify tells bots apart only from 7 October 2025, so earlier
         days may include them); every sync reads that whole history again.
-        Shopify requires{" "}
-        <code>read_reports</code> and Level 2 protected customer data access
-        even though this report reads only aggregate session counts. Foundry
-        doesn’t read fulfillment orders’ lines yet. A table holds up to
-        2,000,000 rows hosted, and as many as a local install’s{" "}
-        <code>foundry.sync.max_rows_per_table</code> allows: sales, then order
-        lines, reach the cap first. Uninstall the app to revoke Foundry’s
-        access.
+        Shopify requires <code>read_reports</code> and Level 2 protected
+        customer data access even though this report reads only aggregate
+        session counts. Foundry doesn’t read fulfillment orders’ lines yet. A
+        table holds up to 2,000,000 rows hosted, and as many as a local
+        install’s <code>foundry.sync.max_rows_per_table</code> allows: sales,
+        then order lines, reach the cap first. Uninstall the app to revoke
+        Foundry’s access.
       </li>
     </ol>
   ),
