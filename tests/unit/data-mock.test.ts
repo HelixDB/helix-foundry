@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
@@ -1676,7 +1677,16 @@ describe("testing and creating", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));
     const keys = { client_secret: "synthetic-secret", refresh_token: "ada" };
-    const signing = { signing_key_jwe: "jwe", signing_key_private: "key" };
+    const signing = {
+      signing_key_jwe: "jwe",
+      signing_key_private: generateKeyPairSync("ed25519")
+        .privateKey.export({ format: "der", type: "pkcs8" })
+        .toString("base64"),
+    };
+    expect(
+      test(ebay("EBAY_US", { ...keys, ...signing, signing_key_private: "key" }))
+        .message,
+    ).toContain("together");
     expect(test(ebay("EBAY_US", { client_secret: "x" })).message).toBe(
       "enter the eBay client secret and refresh token",
     );

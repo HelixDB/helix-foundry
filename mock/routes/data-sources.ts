@@ -12728,7 +12728,15 @@ export function prepare(
       const grant = ebayGrant(secret);
       if (!grant.client_secret || !grant.refresh_token)
         return invalid("enter the eBay client secret and refresh token");
-      if (!grant.signing_key_jwe !== !grant.signing_key_private)
+      const signingKey = String(grant.signing_key_private || "").replace(
+        /-----(BEGIN|END) PRIVATE KEY-----|\\n|\s/g,
+        "",
+      );
+      if (
+        !grant.signing_key_jwe !== !grant.signing_key_private ||
+        (grant.signing_key_private &&
+          !/^MC4CAQAwBQYDK2VwBCIEI[A-Za-z0-9+/]{43}$/.test(signingKey))
+      )
         return invalid(
           "enter the signing key's JWE and its Ed25519 private key together, as eBay's Key Management API made them",
         );

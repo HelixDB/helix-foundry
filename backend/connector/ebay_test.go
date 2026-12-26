@@ -101,7 +101,7 @@ func TestEbaySignsAndPages(t *testing.T) {
 
 func TestEbayLeavesOutGiftMessages(t *testing.T) {
 	k, src := ebayFake(t, func(string, string) (int, string) {
-		return http.StatusOK, `{"total":1,"orders":[{"orderId":"o","buyer":{"username":"x"},"lineItems":[{"sku":"s","giftDetails":{"message":"m"}}]}]}`
+		return http.StatusOK, `{"total":1,"orders":[{"orderId":"o","buyer":{"username":"x"},"lineItems":[{"sku":"s","giftDetails":{"message":"m"},"itemLocation":{"postalCode":"1"}}]}]}`
 	})
 	var sink rowSink
 	if _, err := k.Sync(t.Context(), src, Table{Name: "orders"}, &sink); err != nil {
@@ -119,6 +119,8 @@ func TestEbayRefusesBrokenAnswers(t *testing.T) {
 	}{
 		"short list": {http.StatusOK, `{"total":5}`},
 		"no total":   {http.StatusOK, `{}`},
+		"null total": {http.StatusOK, `{"total":null}`},
+		"repeated":   {http.StatusOK, `{"total":2,"transactions":[{"transactionId":"t","transactionType":"SALE","bookingEntry":"CREDIT"}]}`},
 		"no key":     {http.StatusOK, `{"total":1,"transactions":[{}]}`},
 		"forbidden":  {http.StatusForbidden, ""},
 	} {
@@ -239,5 +241,37 @@ func TestEbayReadsAPEMKey(t *testing.T) {
 		if _, err := ebayCredentials(string(sealed)); err != nil {
 			t.Errorf("lines ended by %q: %v", sep, err)
 		}
+	}
+}
+
+// A row added between two offset pages repeats one and hides another, and an
+// empty later page is not the end: the window is read again.
+func TestEbayRereadsAShiftedList(t *testing.T) {
+	for name, second := range map[string]string{
+		"repeated": `{"total":2,"payouts":[{"payoutId":"p0"}]}`,
+		"emptied":  "",
+		"swapped":  `{"total":2,"payouts":[{"payoutId":"late"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			k, src := ebayFake(t, func(_, offset string) (int, string) {
+				calls++
+				if calls == 2 {
+					if second == "" {
+						return http.StatusNoContent, ""
+					}
+					return http.StatusOK, second
+				}
+				return http.StatusOK, `{"total":2,"payouts":[{"payoutId":"p` + offset + `"}]}`
+			})
+			src.Settings = json.RawMessage(`{"client_id":"app","marketplace_id":"EBAY_DE","history_start":"` + time.Now().UTC().Format(time.DateOnly) + `"}`)
+			var sink rowSink
+			if _, err := k.Sync(t.Context(), src, Table{Name: "payouts"}, &sink); err != nil {
+				t.Fatal(err)
+			}
+			if len(sink.rows) != 2 || sink.rows[0]["payout_id"] != "p0" || sink.rows[1]["payout_id"] != "p1" {
+				t.Fatalf("rows = %v", sink.rows)
+			}
+		})
 	}
 }

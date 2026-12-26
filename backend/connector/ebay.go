@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ const (
 	ebayIdentityScope    = "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"
 	ebayTimestamp        = "2006-01-02T15:04:05.000Z"
 	maxEbayPages         = 20_000
+	maxEbayReads         = 4
 )
 
 // ebayKind reads one seller's transactions, payouts and orders in monthly
@@ -67,6 +70,8 @@ type ebayColumn struct{ field, column, kind string }
 
 type ebayTable struct {
 	name, path, list, filter, sort, limit, dated string
+	// changed filters by last modification, for rows that change once listed.
+	changed string
 	// signed marks the Finances API, served by its own host.
 	signed bool
 	// years is how far back eBay returns this list.
@@ -166,7 +171,7 @@ var ebayTables = []ebayTable{
 			{"totalFeeDetails", "total_fee_details", "array"},
 			{"transactionCount", "transaction_count", "number"},
 		}},
-	{name: "orders", path: "/order", list: "orders", filter: "creationdate",
+	{name: "orders", path: "/order", list: "orders", filter: "creationdate", changed: "lastmodifieddate",
 		limit: "200", dated: "creation_date", years: 2,
 		key: []string{"order_id"},
 		columns: []ebayColumn{
@@ -393,15 +398,35 @@ func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWrite
 				return table, err
 			}
 		}
-		for from := start; from.Before(end); {
-			to := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
-			if to.After(end) {
-				to = end
+		filters := []string{t.filter}
+		// An older order can still be refunded or cancelled. A history start
+		// drops everything before it, so only the default window looks back.
+		if t.changed != "" && c.settings.HistoryStart == "" {
+			filters = append(filters, t.changed)
+		}
+		written := map[string]bool{}
+		for _, filter := range filters {
+			list := t
+			list.filter = filter
+			for from := start; from.Before(end); {
+				to := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+				if to.After(end) {
+					to = end
+				}
+				rows, err := c.read(ctx, list, from, to)
+				if err != nil {
+					return table, err
+				}
+				for _, row := range rows {
+					if key := t.rowKey(row); !written[key] {
+						written[key] = true
+						if err := w.Write(row); err != nil {
+							return table, err
+						}
+					}
+				}
+				from = to
 			}
-			if err := c.read(ctx, t, from, to, w.Write); err != nil {
-				return table, err
-			}
-			from = to
 		}
 		return table, nil
 	}
@@ -565,41 +590,89 @@ func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, 
 		return nil, 0, err
 	}
 	var out map[string]json.RawMessage
-	var total int
+	var total *int
 	var rows []json.RawMessage
-	if json.Unmarshal(body, &out) != nil || json.Unmarshal(out["total"], &total) != nil || total < 0 ||
-		total > 0 && out[t.list] != nil && json.Unmarshal(out[t.list], &rows) != nil {
+	if json.Unmarshal(body, &out) != nil || json.Unmarshal(out["total"], &total) != nil || total == nil || *total < 0 ||
+		*total > 0 && out[t.list] != nil && json.Unmarshal(out[t.list], &rows) != nil {
 		return nil, 0, refused(nil, "eBay returned a malformed %s page", t.name)
 	}
-	return rows, total, nil
+	return rows, *total, nil
 }
 
-func (c *ebayClient) read(ctx context.Context, t ebayTable, from, to time.Time, write func(map[string]any) error) error {
-	offset := 0
-	for range maxEbayPages {
-		rows, total, err := c.page(ctx, t, from, to, offset)
+// errEbayMoved is a list that changed while its pages were read.
+var errEbayMoved = errors.New("eBay list changed between pages")
+
+// read returns the whole list of one window. Pages are by offset, so a row eBay
+// adds or removes meanwhile shifts them: a repeated key, another total or a
+// short list starts the window over. A removal and an addition show in none of
+// those, so a list of several pages counts once two reads hold the same rows.
+func (c *ebayClient) read(ctx context.Context, t ebayTable, from, to time.Time) ([]map[string]any, error) {
+	before := ""
+	for range maxEbayReads {
+		rows, pages, err := c.pages(ctx, t, from, to)
+		if errors.Is(err, errEbayMoved) {
+			continue
+		}
+		if err != nil || pages == 1 {
+			return rows, err
+		}
+		keys := make([]string, len(rows))
+		for i, row := range rows {
+			keys[i] = t.rowKey(row)
+		}
+		slices.Sort(keys)
+		now := strings.Join(keys, "")
+		if now == before {
+			return rows, nil
+		}
+		before = now
+	}
+	return nil, refused(nil, "eBay's %s list kept changing or ended before its total; Helix will retry", t.name)
+}
+
+func (c *ebayClient) pages(ctx context.Context, t ebayTable, from, to time.Time) ([]map[string]any, int, error) {
+	var out []map[string]any
+	seen := map[string]bool{}
+	first := 0
+	for i := range maxEbayPages {
+		rows, total, err := c.page(ctx, t, from, to, len(out))
 		if err != nil {
-			return err
+			return nil, 0, err
+		}
+		if i == 0 {
+			first = total
+		}
+		if total != first {
+			return nil, 0, errEbayMoved
 		}
 		for _, raw := range rows {
 			row, err := ebayRow(t, raw)
 			if err != nil {
-				return err
+				return nil, 0, err
 			}
-			if err := write(row); err != nil {
-				return err
+			key := t.rowKey(row)
+			if seen[key] {
+				return nil, 0, errEbayMoved
 			}
+			seen[key] = true
+			out = append(out, row)
 		}
-		offset += len(rows)
-		if offset >= total {
-			return nil
+		if len(out) >= total {
+			return out, i + 1, nil
 		}
-		// A short list is not a complete one.
 		if len(rows) == 0 {
-			return refused(nil, "eBay ended the %s list before its total", t.name)
+			return nil, 0, errEbayMoved
 		}
 	}
-	return tableLimit(nil, "eBay %s has more pages than one sync reads", t.name)
+	return nil, 0, tableLimit(nil, "eBay %s has more pages than one sync reads", t.name)
+}
+
+func (t ebayTable) rowKey(row map[string]any) string {
+	parts := make([]any, len(t.key))
+	for i, column := range t.key {
+		parts[i] = row[column]
+	}
+	return fmt.Sprintf("%q", parts)
 }
 
 func ebayRow(t ebayTable, raw json.RawMessage) (map[string]any, error) {
@@ -619,6 +692,7 @@ func ebayRow(t ebayTable, raw json.RawMessage) (map[string]any, error) {
 			for _, item := range items {
 				if object, ok := item.(map[string]any); ok {
 					delete(object, "giftDetails")
+					delete(object, "itemLocation")
 				}
 			}
 		}
