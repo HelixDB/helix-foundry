@@ -71,6 +71,53 @@ func TestPayPalSummaryFailsAlone(t *testing.T) {
 	}
 }
 
+// The seller dispute read is bounded to what PayPal serves, whatever the history
+// start, and a stored dispute created before that cut is kept.
+func TestPayPalClampsTheDisputeStart(t *testing.T) {
+	cut := time.Now().UTC().AddDate(0, 0, -180)
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/oauth2/token":
+			_, _ = io.WriteString(w, `{"access_token":"synthetic"}`)
+		case paypalDisputePath:
+			calls++
+			after, err := time.Parse(time.RFC3339, r.URL.Query().Get("create_time_after"))
+			before, err2 := time.Parse(time.RFC3339, r.URL.Query().Get("create_time_before"))
+			if err != nil || err2 != nil || after.Before(cut) || !before.After(after) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[],"links":[]}`)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	k := &paypalKind{base: server.URL, http: server.Client()}
+	start := time.Now().UTC().AddDate(-2, 0, 0)
+	for _, end := range []string{"", start.AddDate(0, 1, 0).Format(time.RFC3339)} {
+		settings, _ := json.Marshal(PayPalSettings{ClientID: "id", StartDate: start.Format(time.RFC3339), EndDate: end})
+		d, err := k.Discover(t.Context(), Source{Settings: settings, Secret: "s"})
+		if err != nil || !slices.ContainsFunc(d.Tables, func(t Table) bool { return t.Name == paypalDisputes }) {
+			t.Fatalf("end %q: tables = %v, unavailable = %v, err = %v", end, d.Tables, d.Unavailable, err)
+		}
+	}
+	sink := &rowSink{}
+	if err := k.disputes(t.Context(), &paypalAuth{}, start, time.Now().UTC(), sink); err != nil {
+		t.Fatal(err)
+	}
+	kept := fmt.Sprint("before ", time.Now().UTC().AddDate(0, 0, -179).Format(time.DateOnly), " create_time")
+	if sink.window != kept {
+		t.Fatalf("kept %q, want %q", sink.window, kept)
+	}
+	// An end date older than the cut leaves nothing PayPal serves to ask for.
+	calls, sink = 0, &rowSink{}
+	if err := k.disputes(t.Context(), &paypalAuth{}, start, start.AddDate(0, 1, 0), sink); err != nil || calls != 0 || sink.window != kept {
+		t.Fatalf("calls = %d, kept %q, err = %v", calls, sink.window, err)
+	}
+}
+
 // PayPal's money pattern allows forms that are no JSON numbers.
 func TestPayPalMoneyForms(t *testing.T) {
 	for in, want := range map[string]string{".25": "0.25", "-.5": "-0.5", "007.10": "7.10", "0": "0", "-12": "-12"} {
