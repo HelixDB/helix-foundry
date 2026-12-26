@@ -52,6 +52,8 @@ three years moves up with PayPal’s retention, so older rows leave the snapshot
 PayPal lists only disputes updated
 within the last 180 days and offers no parameter to reach further back, so older
 disputes are missing from the snapshot.
+An access token that runs out in the middle of a read is replaced once and the
+request sent again.
 PayPal does not promise the same three-year history for disputes or for the
 separately entitled summary APIs. Compare source coverage before relying on old dates.
 

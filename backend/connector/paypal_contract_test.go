@@ -2,6 +2,8 @@ package connector
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +25,7 @@ func TestPayPalSummariesSendLocale(t *testing.T) {
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
 	for _, name := range []string{paypalBalanceSummary, paypalDailySummary} {
-		if _, err := k.report(t.Context(), "synthetic", name, "2026-01-01", "2026-01-31"); err != nil {
+		if _, err := k.report(t.Context(), &paypalAuth{}, name, "2026-01-01", "2026-01-31"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -82,5 +84,55 @@ func TestPayPalMoneyForms(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"value":"`+in+`","currency_code":"USD"}`), &m); err != nil || m.valid() {
 			t.Errorf("%q was taken", in)
 		}
+	}
+}
+
+// A token that runs out mid-read is replaced once and its request sent again;
+// only the app's own credentials, or a fresh token, refused is permanent.
+func TestPayPalRenewsAnExpiredToken(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		good       string // the token reads take after the first
+		issued     int    // tokens PayPal issues before it refuses the app
+		ok         bool
+		wantTokens int
+	}{
+		{name: "expired", good: "token-2", issued: 2, ok: true, wantTokens: 2},
+		{name: "fresh token refused", good: "none", issued: 9, wantTokens: 2},
+		{name: "app revoked", good: "token-2", issued: 1, wantTokens: 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var tokens int
+			var reads []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/oauth2/token" {
+					if tokens++; tokens > c.issued {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"access_token":"token-%d"}`, tokens)
+					return
+				}
+				reads = append(reads, r.URL.Query().Get("as_of_time"))
+				if bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); bearer != c.good && (bearer != "token-1" || len(reads) > 1) {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"as_of_time":%q,"balances":[{"currency":"USD","total_balance":{"currency_code":"USD","value":"1"}}]}`, r.URL.Query().Get("as_of_time"))
+			}))
+			defer server.Close()
+			k := &paypalKind{base: server.URL, http: server.Client()}
+			end := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+			settings, _ := json.Marshal(PayPalSettings{ClientID: "id", StartDate: end.AddDate(0, 0, -3).Format(time.RFC3339), EndDate: end.Format(time.RFC3339)})
+			w := &rowSink{}
+			_, err := k.Sync(t.Context(), Source{Settings: settings, Secret: "s"}, Table{Name: paypalBalances}, w)
+			var auth *AuthError
+			if tokens != c.wantTokens || c.ok != (err == nil) || !c.ok && !errors.As(err, &auth) {
+				t.Fatalf("tokens = %d, reads = %v, err = %v", tokens, reads, err)
+			}
+			if c.ok && (len(w.rows) != 4 || len(reads) != 5 || reads[1] != reads[2]) {
+				t.Fatalf("rows = %d, reads = %v", len(w.rows), reads)
+			}
+		})
 	}
 }

@@ -129,6 +129,21 @@ func (k *paypalKind) token(ctx context.Context, s PayPalSettings, secret string)
 	return token.AccessToken, nil
 }
 
+// paypalAuth is the app's bearer token and what gets another, since one runs
+// out (about nine hours) or may be revoked in the middle of a long read.
+type paypalAuth struct {
+	settings      PayPalSettings
+	secret, token string
+}
+
+func (k *paypalKind) signIn(ctx context.Context, s PayPalSettings, secret string) (*paypalAuth, error) {
+	token, err := k.token(ctx, s, secret)
+	if err != nil {
+		return nil, err
+	}
+	return &paypalAuth{settings: s, secret: secret, token: token}, nil
+}
+
 // paypalLimited keeps when PayPal said the rate limit lifts.
 func paypalLimited(header http.Header) error {
 	limit := rateLimitOf(header)
@@ -138,14 +153,24 @@ func paypalLimited(header http.Header) error {
 	return refused(limit, "PayPal rate limited the read")
 }
 
-func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, token string) (int, http.Header, []byte, error) {
-	return fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
-		req, err := http.NewRequest(http.MethodGet, k.base+path+"?"+q.Encode(), nil)
-		if err == nil {
-			req.Header = paypalHeaders(token)
+// fetch sends a read, once more under a fresh token when PayPal answers 401:
+// the 401 it returns is one to a fresh token.
+func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, auth *paypalAuth) (int, http.Header, []byte, error) {
+	for renewed := false; ; renewed = true {
+		status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
+			req, err := http.NewRequest(http.MethodGet, k.base+path+"?"+q.Encode(), nil)
+			if err == nil {
+				req.Header = paypalHeaders(auth.token)
+			}
+			return req, err
+		})
+		if err != nil || status != http.StatusUnauthorized || renewed {
+			return status, header, body, err
 		}
-		return req, err
-	})
+		if auth.token, err = k.token(ctx, auth.settings, auth.secret); err != nil {
+			return 0, nil, nil, err
+		}
+	}
 }
 
 type paypalPage struct {
@@ -196,13 +221,13 @@ func (m paypalMoney) valid() bool {
 	return paypalNumber.MatchString(m.Value) && paypalCurrency.MatchString(m.Currency)
 }
 
-func (k *paypalKind) page(ctx context.Context, s PayPalSettings, token string, page, size int) (paypalPage, error) {
+func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAuth, page, size int) (paypalPage, error) {
 	var result paypalPage
 	q := url.Values{
 		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
 		"balance_affecting_records_only": {"N"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
 	}
-	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, token)
+	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, auth)
 	if err != nil {
 		return result, err
 	}
@@ -254,7 +279,7 @@ func paypalTransactionTable() Table {
 	}}
 }
 
-func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, token string, w RowWriter) error {
+func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, auth *paypalAuth, w RowWriter) error {
 	// Inclusive windows overlap at their exact boundary. Only identical rows
 	// from successive windows may be collapsed.
 	var previous map[[2]string]string
@@ -265,7 +290,7 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, tok
 			stop = end
 		}
 		seen := make(map[[2]string]string)
-		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, token, w, previous, seen); err != nil {
+		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, auth, w, previous, seen); err != nil {
 			// Too many rows shows on the first page, before anything is written:
 			// read half the window instead.
 			var limit *TableLimitError
@@ -280,10 +305,10 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, tok
 	return nil
 }
 
-func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, token string, w RowWriter, previous, seen map[[2]string]string) error {
+func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, auth *paypalAuth, w RowWriter, previous, seen map[[2]string]string) error {
 	total := 0
 	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
-		page, err := k.page(ctx, s, token, n, paypalPageSize)
+		page, err := k.page(ctx, s, auth, n, paypalPageSize)
 		if err != nil {
 			return err
 		}

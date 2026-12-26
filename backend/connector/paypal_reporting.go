@@ -24,8 +24,8 @@ func paypalHeaders(token string) http.Header {
 	return http.Header{"Authorization": {"Bearer " + token}, "Paypal-Enforce-Iso8601-Format": {"true"}}
 }
 
-func (k *paypalKind) get(ctx context.Context, token, path, permission string, q url.Values, dst any) error {
-	status, header, body, err := k.fetch(ctx, path, q, token)
+func (k *paypalKind) get(ctx context.Context, auth *paypalAuth, path, permission string, q url.Values, dst any) error {
+	status, header, body, err := k.fetch(ctx, path, q, auth)
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func (k *paypalKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if err != nil {
 		return Discovery{}, err
 	}
-	token, err := k.token(ctx, s, src.Secret)
+	auth, err := k.signIn(ctx, s, src.Secret)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -98,26 +98,26 @@ func (k *paypalKind) Discover(ctx context.Context, src Source) (Discovery, error
 			probe := s
 			probe.StartDate = start.Format(time.RFC3339)
 			probe.EndDate = start.Add(min(end.Sub(start), 31*24*time.Hour)).Format(time.RFC3339)
-			_, err = k.page(ctx, probe, token, 1, 1)
+			_, err = k.page(ctx, probe, auth, 1, 1)
 			var limit *TableLimitError
 			if errors.As(err, &limit) {
 				err = nil
 			} // The table is readable but too large for this window.
 		case paypalBalances:
-			_, err = k.balanceRows(ctx, token, end)
+			_, err = k.balanceRows(ctx, auth, end)
 		case paypalDisputes:
-			_, err = k.disputePage(ctx, token, paypalDisputeQuery(start, end, "1"))
+			_, err = k.disputePage(ctx, auth, paypalDisputeQuery(start, end, "1"))
 		default:
 			day := end.Truncate(24*time.Hour).AddDate(0, 0, -1).Format(time.DateOnly)
-			_, err = k.report(ctx, token, t.Name, day, day)
+			_, err = k.report(ctx, auth, t.Name, day, day)
 		}
 		if err != nil {
 			var refusal *RefusedError
-			var auth *AuthError
+			var rejected *AuthError
 			var limit *RateLimitError
 			summary := t.Name == paypalBalanceSummary || t.Name == paypalDailySummary
 			refusedRead := errors.As(err, &refusal)
-			if ctx.Err() != nil || errors.As(err, &auth) || errors.As(err, &limit) || !refusedRead && !summary {
+			if ctx.Err() != nil || errors.As(err, &rejected) || errors.As(err, &limit) || !refusedRead && !summary {
 				return Discovery{}, err
 			}
 			reason := err.Error()
@@ -150,13 +150,13 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 	if err != nil {
 		return table, err
 	}
-	token, err := k.token(ctx, s, src.Secret)
+	auth, err := k.signIn(ctx, s, src.Secret)
 	if err != nil {
 		return table, err
 	}
 	switch table.Name {
 	case paypalTransactions:
-		err = k.transactions(ctx, start, end, token, w)
+		err = k.transactions(ctx, start, end, auth, w)
 	case paypalBalances:
 		// Stable UTC observations: one sample at the first midnight in range
 		// and each midnight after it. Use the end only for sub-day windows.
@@ -169,7 +169,7 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 		}
 		written := map[any]bool{}
 		for ; !at.After(end); at = at.AddDate(0, 0, 1) {
-			rows, e := k.balanceRows(ctx, token, at)
+			rows, e := k.balanceRows(ctx, auth, at)
 			if e != nil {
 				return table, e
 			}
@@ -185,7 +185,7 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 			}
 		}
 	case paypalDisputes:
-		err = k.disputes(ctx, token, start, end, w)
+		err = k.disputes(ctx, auth, start, end, w)
 	case paypalBalanceSummary, paypalDailySummary:
 		from := start.Truncate(24 * time.Hour)
 		if from.Before(start) {
@@ -197,7 +197,7 @@ func (k *paypalKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 			if to.After(last) {
 				to = last
 			}
-			row, e := k.report(ctx, token, table.Name, from.Format(time.DateOnly), to.Format(time.DateOnly))
+			row, e := k.report(ctx, auth, table.Name, from.Format(time.DateOnly), to.Format(time.DateOnly))
 			if e != nil {
 				return table, e
 			}
@@ -226,7 +226,7 @@ func paypalOptional(s string) any {
 	return s
 }
 
-func (k *paypalKind) balanceRows(ctx context.Context, token string, at time.Time) ([]map[string]any, error) {
+func (k *paypalKind) balanceRows(ctx context.Context, auth *paypalAuth, at time.Time) ([]map[string]any, error) {
 	var out struct {
 		AsOf     string `json:"as_of_time"`
 		Refresh  string `json:"last_refresh_time"`
@@ -238,7 +238,7 @@ func (k *paypalKind) balanceRows(ctx context.Context, token string, at time.Time
 			Withheld  *paypalMoney `json:"withheld_balance"`
 		} `json:"balances"`
 	}
-	if err := k.get(ctx, token, "/v1/reporting/balances", "balances", url.Values{"as_of_time": {at.Format(time.RFC3339)}}, &out); err != nil {
+	if err := k.get(ctx, auth, "/v1/reporting/balances", "balances", url.Values{"as_of_time": {at.Format(time.RFC3339)}}, &out); err != nil {
 		return nil, err
 	}
 	asOf, refresh := paypalTime(out.AsOf), paypalTime(out.Refresh)
@@ -280,9 +280,9 @@ func paypalDisputeQuery(start, end time.Time, size string) url.Values {
 	return url.Values{"create_time_after": {start.Format(time.RFC3339)}, "create_time_before": {end.Format(time.RFC3339)}, "page": {"1"}, "page_size": {size}}
 }
 
-func (k *paypalKind) disputePage(ctx context.Context, token string, q url.Values) (paypalDisputePage, error) {
+func (k *paypalKind) disputePage(ctx context.Context, auth *paypalAuth, q url.Values) (paypalDisputePage, error) {
 	var out paypalDisputePage
-	err := k.get(ctx, token, paypalDisputePath, "seller disputes", q, &out)
+	err := k.get(ctx, auth, paypalDisputePath, "seller disputes", q, &out)
 	if err == nil && out.Items == nil && out.Links == nil {
 		return out, fmt.Errorf("PayPal returned an invalid seller disputes listing")
 	}
@@ -291,11 +291,11 @@ func (k *paypalKind) disputePage(ctx context.Context, token string, q url.Values
 
 var paypalDisputeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func (k *paypalKind) disputes(ctx context.Context, token string, start, end time.Time, w RowWriter) error {
+func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end time.Time, w RowWriter) error {
 	q := paypalDisputeQuery(start, end, "50")
 	pages, seen := map[string]bool{}, map[string]bool{}
 	for page := 1; ; page++ {
-		out, err := k.disputePage(ctx, token, q)
+		out, err := k.disputePage(ctx, auth, q)
 		if err != nil {
 			return err
 		}
@@ -304,7 +304,7 @@ func (k *paypalKind) disputes(ctx context.Context, token string, start, end time
 				return fmt.Errorf("PayPal returned a missing, invalid or repeated dispute id")
 			}
 			seen[item.ID] = true
-			row, err := k.dispute(ctx, token, item.ID)
+			row, err := k.dispute(ctx, auth, item.ID)
 			if err != nil {
 				return err
 			}
@@ -351,7 +351,7 @@ func (k *paypalKind) disputes(ctx context.Context, token string, start, end time
 	}
 }
 
-func (k *paypalKind) dispute(ctx context.Context, token, id string) (map[string]any, error) {
+func (k *paypalKind) dispute(ctx context.Context, auth *paypalAuth, id string) (map[string]any, error) {
 	var out struct {
 		ID      string       `json:"dispute_id"`
 		Created string       `json:"create_time"`
@@ -374,7 +374,7 @@ func (k *paypalKind) dispute(ctx context.Context, token, id string) (map[string]
 			Refund *paypalMoney `json:"amount_refunded"`
 		} `json:"dispute_outcome"`
 	}
-	if err := k.get(ctx, token, paypalDisputePath+"/"+id, "seller disputes", nil, &out); err != nil {
+	if err := k.get(ctx, auth, paypalDisputePath+"/"+id, "seller disputes", nil, &out); err != nil {
 		return nil, err
 	}
 	created, updated := paypalTime(out.Created), paypalTime(out.Updated)
@@ -412,7 +412,7 @@ func (k *paypalKind) dispute(ctx context.Context, token, id string) (map[string]
 	return row, nil
 }
 
-func (k *paypalKind) report(ctx context.Context, token, name, from, to string) (map[string]any, error) {
+func (k *paypalKind) report(ctx context.Context, auth *paypalAuth, name, from, to string) (map[string]any, error) {
 	path := "/v1/reporting/get-balance-net-summary"
 	if name == paypalDailySummary {
 		path = "/v1/reporting/get-daily-summary"
@@ -425,7 +425,7 @@ func (k *paypalKind) report(ctx context.Context, token, name, from, to string) (
 		Currencies []string                                   `json:"currencies"`
 		Summaries  []struct{ Activity, Data json.RawMessage } `json:"summaries"`
 	}
-	if err := k.get(ctx, token, path, name, url.Values{"from_date": {from}, "to_date": {to}, "locale": {"en_US"}}, &out); err != nil {
+	if err := k.get(ctx, auth, path, name, url.Values{"from_date": {from}, "to_date": {to}, "locale": {"en_US"}}, &out); err != nil {
 		return nil, err
 	}
 	row := map[string]any{"from_date": from, "to_date": to}

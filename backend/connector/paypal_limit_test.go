@@ -20,7 +20,7 @@ func TestPayPalKeepsRetryAfter(t *testing.T) {
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
 	_, tokenErr := k.token(t.Context(), PayPalSettings{ClientID: "synthetic"}, "synthetic")
-	_, pageErr := k.page(t.Context(), PayPalSettings{}, "synthetic", 1, 1)
+	_, pageErr := k.page(t.Context(), PayPalSettings{}, &paypalAuth{}, 1, 1)
 	for _, err := range []error{tokenErr, pageErr} {
 		var limit *RateLimitError
 		if !errors.As(err, &limit) || time.Until(limit.Until) < 59*time.Minute {
@@ -41,7 +41,7 @@ func TestPayPalFailsARowRepeatedAcrossPages(t *testing.T) {
 	}))
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
-	err := k.transactionWindow(t.Context(), PayPalSettings{}, "synthetic", &discardRows{}, nil, map[[2]string]string{})
+	err := k.transactionWindow(t.Context(), PayPalSettings{}, &paypalAuth{}, &discardRows{}, nil, map[[2]string]string{})
 	if err == nil || !strings.Contains(err.Error(), "repeated a transaction key") {
 		t.Fatalf("err = %v", err)
 	}
@@ -69,7 +69,7 @@ func TestPayPalFailsAFullDisputeList(t *testing.T) {
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
 	var limit *TableLimitError
-	if err := k.disputes(t.Context(), "synthetic", time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
+	if err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
 		t.Fatalf("page %d, err = %v", page, err)
 	}
 }
@@ -91,7 +91,7 @@ func TestPayPalHalvesAFullWindow(t *testing.T) {
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := k.transactions(t.Context(), start, start.AddDate(0, 0, 31), "synthetic", nil); err != nil || reads != 4 {
+	if err := k.transactions(t.Context(), start, start.AddDate(0, 0, 31), &paypalAuth{}, nil); err != nil || reads != 4 {
 		t.Fatalf("reads = %d, err = %v", reads, err)
 	}
 }
