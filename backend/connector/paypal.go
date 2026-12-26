@@ -182,6 +182,9 @@ type paypalPage struct {
 			ID        string       `json:"transaction_id"`
 			Initiated string       `json:"transaction_initiation_date"`
 			Event     string       `json:"transaction_event_code"`
+			Reference string       `json:"paypal_reference_id"`
+			RefType   string       `json:"paypal_reference_id_type"`
+			Invoice   string       `json:"invoice_id"`
 			Updated   string       `json:"transaction_updated_date"`
 			Status    string       `json:"transaction_status"`
 			Amount    paypalMoney  `json:"transaction_amount"`
@@ -276,6 +279,9 @@ func paypalTransactionTable() Table {
 		{Name: "currency_code", Type: "string"},
 		{Name: "fee", Type: "number", Nullable: true},
 		{Name: "fee_currency_code", Type: "string", Nullable: true},
+		{Name: "paypal_reference_id", Type: "string", Nullable: true},
+		{Name: "paypal_reference_id_type", Type: "string", Nullable: true},
+		{Name: "invoice_id", Type: "string", Nullable: true},
 	}}
 }
 
@@ -331,6 +337,9 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 				"transaction_updated_date": updated.UTC().Format(time.RFC3339Nano),
 				"transaction_status":       nil, "transaction_initiation_date": paypalOptional(paypalTime(tx.Initiated)), "amount": json.Number(tx.Amount.Value), "currency_code": tx.Amount.Currency,
 				"fee": nil, "fee_currency_code": nil,
+				// A refund names its payment, and a payment its order, by these.
+				"paypal_reference_id": paypalOptional(tx.Reference), "paypal_reference_id_type": paypalOptional(tx.RefType),
+				"invoice_id": paypalOptional(tx.Invoice),
 			}
 			if tx.Status != "" {
 				row["transaction_status"] = tx.Status

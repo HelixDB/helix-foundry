@@ -82,7 +82,7 @@ func TestPayPalSnapshot(t *testing.T) {
 				return
 			}
 			if q.Get("start_date") == boundary {
-				fmt.Fprint(w, `{"total_items":1,"total_pages":1,"page":1,"transaction_details":[{"transaction_info":{"transaction_id":"SYN-0","transaction_event_code":"T1107","transaction_amount":{"value":"-10.25","currency_code":"USD"},"transaction_updated_date":"2026-01-01T01:02:03Z"}}]}`)
+				fmt.Fprint(w, `{"total_items":1,"total_pages":1,"page":1,"transaction_details":[{"transaction_info":{"transaction_id":"SYN-0","transaction_event_code":"T1107","transaction_amount":{"value":"-10.25","currency_code":"USD"},"transaction_updated_date":"2026-01-01T01:02:03Z","paypal_reference_id":"SYN-PAY","paypal_reference_id_type":"TXN","invoice_id":"ORDER 7"}}]}`)
 				return
 			}
 			if size != "500" || (page != "1" && page != "2") {
@@ -95,12 +95,13 @@ func TestPayPalSnapshot(t *testing.T) {
 				return
 			}
 			var rows []string
-			count, event, amount, currency := 500, "T0006", "100", "JPY"
+			count, event, amount, currency, links := 500, "T0006", "100", "JPY", ""
 			if page == "2" {
 				count, event, amount, currency = 1, "T1107", "-10.25", "USD"
+				links = `,"paypal_reference_id":"SYN-PAY","paypal_reference_id_type":"TXN","invoice_id":"ORDER 7"`
 			}
 			for i := range count {
-				rows = append(rows, fmt.Sprintf(`{"transaction_info":{"transaction_id":"SYN-%d","transaction_event_code":%q,"transaction_amount":{"value":%q,"currency_code":%q},"transaction_updated_date":"2026-01-01T01:02:03Z"},"payer_info":{"email_address":"omit@example.invalid"}}`, i, event, amount, currency))
+				rows = append(rows, fmt.Sprintf(`{"transaction_info":{"transaction_id":"SYN-%d","transaction_event_code":%q,"transaction_amount":{"value":%q,"currency_code":%q},"transaction_updated_date":"2026-01-01T01:02:03Z"%s},"payer_info":{"email_address":"omit@example.invalid"}}`, i, event, amount, currency, links))
 			}
 			fmt.Fprintf(w, `{"total_items":501,"total_pages":2,"page":%s,"transaction_details":[%s]}`, page, strings.Join(rows, ","))
 		default:
@@ -122,6 +123,9 @@ func TestPayPalSnapshot(t *testing.T) {
 	all := strings.Join(rows, "\n")
 	if len(rows) != 501 || !strings.Contains(all, `"amount":-10.25`) || !strings.Contains(all, `"amount":100`) || !strings.Contains(all, `"currency_code":"JPY"`) || !strings.Contains(all, `"currency_code":"USD"`) || strings.Contains(all, "example.invalid") {
 		t.Fatalf("unexpected transaction snapshot: %d rows", len(rows))
+	}
+	if strings.Count(all, `"invoice_id":"ORDER 7"`) != 1 || strings.Count(all, `"paypal_reference_id":"SYN-PAY","paypal_reference_id_type":"TXN"`) != 1 || strings.Count(all, `"paypal_reference_id":null`) != 500 {
+		t.Fatal("missing a refund's payment and invoice")
 	}
 	balances := strings.Join(f.snapshotRows(t, "balances"), "\n")
 	if !strings.Contains(balances, `"available_balance":0.75`) || !strings.Contains(balances, `"withheld_balance":0.25`) || !strings.Contains(balances, `"currency_code":"JPY"`) {
