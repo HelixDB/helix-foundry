@@ -1661,6 +1661,8 @@ type passKind struct {
 	passes [][]string
 	// failLast ends a pass once every table is read.
 	failLast error
+	// short is told of the table people (connector.Shortfaller).
+	short string
 }
 
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
@@ -1670,6 +1672,9 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 		names = append(names, t.Name)
 	}
 	k.passes = append(k.passes, names)
+	if w, ok := rows["people"].(connector.Shortfaller); ok && k.short != "" {
+		w.Short(k.short)
+	}
 	for _, t := range tables {
 		if notes, ok := k.notes[t.Name]; ok {
 			if err := k.offer(ctx, t.Name, notes, rows[t.Name].Write, docs); err != nil {
@@ -1696,6 +1701,15 @@ func newPassKind(capture connector.Capture) *passKind {
 }
 
 func TestSyncerPass(t *testing.T) {
+	t.Run("publishes a table the source counts more of, and fails naming it", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		kind.short = "table people is incomplete"
+		f := newNoteFixture(t, kind)
+		_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || len(f.store.tables) != 3 {
+			t.Fatalf("failure = %+v, tables = %v", fl, f.store.tables)
+		}
+	})
 	t.Run("reads every table in one pass", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f := newNoteFixture(t, kind)

@@ -533,7 +533,13 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		s.storeAudiences(ctx, c, audienced, *src)
 	}
 	if len(r.failed) > 0 {
-		return res, r.tablesFailure(false)
+		f := r.tablesFailure(false)
+		f.Message = strings.Join(append(r.short, f.Message), "; ")
+		return res, f
+	}
+	if len(r.short) > 0 {
+		message := strings.Join(r.short, "; ")
+		return res, &Failure{Message: message, TablesFailed: true, Err: errors.New(message)}
 	}
 	return res, nil
 }
@@ -801,6 +807,9 @@ type run struct {
 	earlier []string
 	// failed are the tables that failed this attempt alone (failTable).
 	failed []*tableFailure
+	// short says of published tables that the source counts more rows than
+	// this sync read (connector.Shortfaller).
+	short []string
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
 	// spacer is the kind when it spaces its tables' full reads and the plan
@@ -1152,6 +1161,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
+			if why := writers[table.Name].short; why != "" {
+				r.short = append(r.short, why)
+			}
 		}
 		return nil
 	}
@@ -1167,6 +1179,7 @@ type passWriter struct {
 	table string
 	err   error
 	kept  []snapshot.Where
+	short string
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -1190,6 +1203,9 @@ type passWriter struct {
 	// progress notes each row the source gave (run.progress).
 	progress *progress
 }
+
+// Short keeps what the source counts beyond this read (connector.Shortfaller).
+func (w *passWriter) Short(why string) { w.short = why }
 
 // FailTable stops this table alone, as a limit does (connector.TableFailer):
 // limitFailure reads err once the pass ends. A writer that already met a
