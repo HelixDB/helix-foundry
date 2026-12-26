@@ -47,6 +47,21 @@ func TestPayPalFailsARowRepeatedAcrossPages(t *testing.T) {
 	}
 }
 
+// Only balance-affecting entries are asked for: the others repeat one ID and
+// event code with each update.
+func TestPayPalReadsBalanceAffectingEntries(t *testing.T) {
+	asked := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query().Get("balance_affecting_records_only")
+		_, _ = io.WriteString(w, `{"total_items":0,"total_pages":0,"page":1,"transaction_details":[]}`)
+	}))
+	defer server.Close()
+	k := &paypalKind{base: server.URL, http: server.Client()}
+	if _, err := k.page(t.Context(), PayPalSettings{}, &paypalAuth{}, 1, 1); err != nil || asked != "Y" {
+		t.Fatalf("asked = %q, err = %v", asked, err)
+	}
+}
+
 // The disputes list ends at 50 pages; a full last one is not the whole list.
 func TestPayPalFailsAFullDisputeList(t *testing.T) {
 	var page int
@@ -74,6 +89,41 @@ func TestPayPalFailsAFullDisputeList(t *testing.T) {
 	}
 }
 
+// A dispute list or detail PayPal refuses costs only the disputes table.
+func TestPayPalFailsDisputesAlone(t *testing.T) {
+	for _, refused := range []string{paypalDisputePath, paypalDisputePath + "/D1"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == refused {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[{"dispute_id":"D1"}],"links":[]}`)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		var limit *TableLimitError
+		if err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
+			t.Fatalf("%s: err = %v", refused, err)
+		}
+	}
+}
+
+// A rejected token or a spent rate limit is not the disputes table's alone.
+func TestPayPalDisputesFailTheSync(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{})
+		var limit *TableLimitError
+		if err == nil || errors.As(err, &limit) {
+			t.Fatalf("HTTP %d: err = %v", status, err)
+		}
+	}
+}
+
 // A window over the row limit is halved until each part fits.
 func TestPayPalHalvesAFullWindow(t *testing.T) {
 	var reads int
@@ -93,5 +143,26 @@ func TestPayPalHalvesAFullWindow(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := k.transactions(t.Context(), start, start.AddDate(0, 0, 31), &paypalAuth{}, nil); err != nil || reads != 4 {
 		t.Fatalf("reads = %d, err = %v", reads, err)
+	}
+}
+
+// A spent rate limit fails the sync; a refused transactions read costs its
+// table, and neither halves the window.
+func TestPayPalTransactionsFailures(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		var reads int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reads++
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(status)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		err := k.transactions(t.Context(), start, start.AddDate(0, 0, 31), &paypalAuth{}, &discardRows{})
+		var table *TableLimitError
+		if err == nil || errors.As(err, &table) != (status == http.StatusForbidden) || reads != 1 {
+			t.Fatalf("HTTP %d: reads = %d, err = %v", status, reads, err)
+		}
 	}
 }

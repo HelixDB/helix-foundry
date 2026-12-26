@@ -228,7 +228,7 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 	var result paypalPage
 	q := url.Values{
 		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
-		"balance_affecting_records_only": {"N"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
+		"balance_affecting_records_only": {"Y"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
 	}
 	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, auth)
 	if err != nil {
@@ -301,7 +301,7 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, aut
 			// read half the window instead.
 			var limit *TableLimitError
 			if !errors.As(err, &limit) || len(seen) > 0 || stop.Sub(start) < 2*time.Minute {
-				return err
+				return paypalFailure(ctx, paypalTransactions, err)
 			}
 			width = (stop.Sub(start) / 2).Truncate(time.Second)
 			continue
