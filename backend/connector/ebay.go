@@ -78,7 +78,7 @@ type ebayTable struct {
 // Amounts are decimal strings and stay strings: a float would round money.
 var ebayTables = []ebayTable{
 	{name: "transactions", path: "/transaction", list: "transactions", filter: "transactionDate",
-		sort: "transactionDate", limit: "1000", dated: "transaction_date", signed: true, years: 5,
+		limit: "1000", dated: "transaction_date", signed: true, years: 5,
 		key: []string{"transaction_id", "transaction_type", "booking_entry"},
 		columns: []ebayColumn{
 			{"amount.convertedFromCurrency", "amount_converted_from_currency", "string"},

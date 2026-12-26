@@ -58,6 +58,11 @@ func ebayFake(t *testing.T, pages func(path, offset string) (int, string)) (Kind
 				return
 			}
 		}
+		// eBay sorts payouts on request, never transactions.
+		want := map[string]string{"/sell/finances/v1/payout": "payoutDate"}[r.URL.Path]
+		if got := r.URL.Query().Get("sort"); got != want {
+			t.Errorf("%s sort = %q, want %q", r.URL.Path, got, want)
+		}
 		status, body := pages(r.URL.Path, r.URL.Query().Get("offset"))
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
