@@ -215,6 +215,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"shopifyPaymentsAccount":{"balance":` + s.balances + `}}`
 		case strings.HasPrefix(q, "query Payments "):
 			data = `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`
+		case strings.HasPrefix(q, "query OrdersCount"):
+			data = `{"ordersCount":{"count":0}}`
 		case strings.HasPrefix(q, "query Running"):
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):

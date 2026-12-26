@@ -59,6 +59,8 @@ type shopifyStore struct {
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
 	throttled int
+	// ordersCount answers ordersCount for a search query.
+	ordersCount func(query string) int
 	// reportThrottled answers every ShopifyQL call THROTTLED.
 	reportThrottled bool
 	// reportFails answers every ShopifyQL call with these GraphQL errors, or
@@ -229,6 +231,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com",` +
 			`"primaryDomain":{"host":"acme.example"},"currencyCode":"USD","ianaTimezone":"America/New_York",` +
 			`"createdAt":"2020-01-01T00:00:00Z"},"currentAppInstallation":{"accessScopes":[` + strings.Join(scopes, ",") + `]}}`, ""
+	case strings.HasPrefix(q, "query OrdersCount"):
+		return fmt.Sprintf(`{"ordersCount":{"count":%d}}`, s.ordersCount(fmt.Sprint(vars["query"]))), ""
 	case strings.Contains(q, "shopifyqlQuery"):
 		if !slices.Contains(s.scopes, "read_reports") {
 			s.t.Error("ShopifyQL was called without read_reports")
