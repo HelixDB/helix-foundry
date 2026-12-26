@@ -2735,6 +2735,7 @@ describe("credential forms", () => {
       adAccountIds: "",
       historyStart: "",
       productInsights: false,
+      monthlyInvoices: false,
       productMonths: "",
       breakdowns: [],
       catalogIds: "",
@@ -2750,11 +2751,17 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: ["act_1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        monthlyInvoices: false,
         catalogIds: [],
       },
     });
     expect(toConfig(emptyForm("meta_ads"))).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [], catalogIds: [] },
+      metaAds: {
+        apiKey: "",
+        adAccountIds: [],
+        monthlyInvoices: false,
+        catalogIds: [],
+      },
     });
     const stored = {
       metaAds: {
@@ -2813,6 +2820,7 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: [],
         productInsights: true,
+        monthlyInvoices: false,
         catalogIds: [],
       },
     });
@@ -2847,6 +2855,7 @@ describe("credential forms", () => {
         productInsights: true,
         productMonths: 12,
         breakdowns: ["region", "hourly"],
+        monthlyInvoices: false,
         catalogIds: ["4567890123456789", "5678901234567890"],
       },
     });

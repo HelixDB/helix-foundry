@@ -2444,6 +2444,7 @@ export type ConnectionForm =
       // Read catalog product insights too, and how many months of them
       // (blank is 2).
       productInsights: boolean;
+      monthlyInvoices: boolean;
       productMonths: string;
       // More breakdowns, of META_ADS_BREAKDOWNS.
       breakdowns: string[];
@@ -2838,6 +2839,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        monthlyInvoices: false,
         productMonths: "",
         breakdowns: [],
         catalogIds: "",
@@ -3205,6 +3207,7 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        monthlyInvoices: !!m.monthlyInvoices,
         productMonths: m.productMonths ? String(m.productMonths) : "",
         breakdowns: m.breakdowns || [],
         catalogIds: (m.catalogIds || []).join("\n"),
@@ -4149,6 +4152,7 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          monthlyInvoices: form.monthlyInvoices,
           ...(form.productInsights && Number(form.productMonths) > 2
             ? { productMonths: Number(form.productMonths) }
             : {}),

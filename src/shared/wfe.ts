@@ -1736,6 +1736,7 @@ export type MetaAdsConnectorConfig = {
   // Also read catalog product insights (ad_insights_product_daily): each
   // ad's day by product_id, for this month and the one before.
   productInsights?: boolean;
+  monthlyInvoices?: boolean;
   // Months of catalog product insights to read, 2 to 37; 0 or absent is 2.
   // Each day is one report every daily full read builds again.
   productMonths?: number;

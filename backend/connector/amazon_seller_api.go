@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/time/rate"
 )
@@ -634,6 +635,7 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			return err
 		}
 		if doc == "" {
+			log.From(ctx).Warn("amazon: a report was cancelled, so its range reads as no data", "report", spec.String())
 			continue
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
@@ -821,6 +823,20 @@ func (c *amazonClient) reportRows(ctx context.Context, reportType, doc string, e
 	})
 }
 
+// amazonAmount is a settlement report's amount as a number: Amazon writes
+// some currencies with a decimal comma. Text it can't read stays as it is.
+func amazonAmount(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	n, err := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+	if err != nil {
+		return v
+	}
+	return n
+}
+
 // amazonTSV reads one of Amazon's flat files: a header line and a row a
 // line, tab-separated with no quoting, perhaps with a byte order mark and
 // CRLF line ends. Columns are the header's names in snake case
@@ -970,6 +986,11 @@ func (r *amazonRead) settlements(ctx context.Context, since time.Time, read map[
 				settled[id] = true
 			}
 			row["settlement_id"], row["line"], row["report_id"] = id, line, report.ReportID
+			for _, column := range []string{"amount", "total_amount"} {
+				if v, ok := row[column]; ok {
+					row[column] = amazonAmount(v)
+				}
+			}
 			line++
 			return write(row)
 		})

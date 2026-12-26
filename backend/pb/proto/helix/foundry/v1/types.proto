@@ -873,6 +873,8 @@ message MetaAdsConnectorConfig {
   // product_items, whose retailer_id is the shop's own id of an item. The
   // token needs catalog_management and the system user the catalog.
   repeated string catalog_ids = 7;
+  // Read business invoices and credit memos for the selected ad accounts.
+  bool monthly_invoices = 8;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
