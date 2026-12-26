@@ -1,6 +1,10 @@
 package syncer
 
 import (
+	"cmp"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -23,25 +27,86 @@ var (
 	ebayAppID   = "Helix-Test-PRD-" + strings.Repeat("0a", 8)
 	ebayCertID  = "PRD-" + strings.Repeat("1b", 10)
 	ebayRefresh = "v^1.1#i^1#r^1#" + strings.Repeat("Zz09", 12)
+	ebayJWE     = strings.Join([]string{"aGVhZGVy", "a2V5", "aXY", "Y2lwaGVy", "dGFn"}, ".")
 )
 
-// ebayShop is a seller's orders on a fake eBay that a test edits between
-// syncs. The refresh token reads orders alone: every other API answers it
-// as a scope it lacks.
+// ebayShop is a seller's account on a fake eBay that a test edits between
+// syncs. It answers Finances only to requests signed by signedBy, and
+// denied paths and GraphQL fields as scopes the refresh token lacks.
 type ebayShop struct {
-	mu     sync.Mutex
-	orders map[string]map[string]any
+	mu sync.Mutex
+	// user is the seller the refresh token reads.
+	user                                              string
+	orders, disputes, transactions, payouts, feedback map[string]map[string]any
+	// fulfillments are each order's, and graph each post-order search's items.
+	fulfillments map[string][]any
+	graph        map[string][]any
+	denied       map[string]bool
+	signedBy     ed25519.PublicKey
 }
+
+// ebayOrdersAlone is a shop whose refresh token reads orders alone.
+func ebayOrdersAlone() *ebayShop {
+	return &ebayShop{user: "u-77", orders: map[string]map[string]any{}, denied: map[string]bool{
+		"/sell/fulfillment/v1/payment_dispute_summary": true, "/sell/finances/v1/transaction": true, "/sell/finances/v1/payout": true,
+		"/sell/finances/v1/seller_funds_summary": true, "/commerce/feedback/v1/feedback": true, "/commerce/feedback/v1/feedback_rating_summary": true,
+		"sellerOrderReturns": true, "sellerContractCancellations": true, "sellerOrderInquiries": true}}
+}
+
+func ebayStamp(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func ebayMoney(value string) map[string]any { return map[string]any{"value": value, "currency": "EUR"} }
 
 func ebayShopOrder(id string, created, modified time.Time, lines ...string) map[string]any {
 	items := []any{}
 	for _, line := range lines {
-		items = append(items, map[string]any{"lineItemId": line, "title": "Mug", "quantity": 1,
-			"total": map[string]any{"value": "9.99", "currency": "EUR"}})
+		items = append(items, map[string]any{"lineItemId": line, "title": "Mug", "quantity": 1, "total": ebayMoney("9.99")})
 	}
-	return map[string]any{"orderId": id, "creationDate": created.UTC().Format("2006-01-02T15:04:05.000Z"),
-		"lastModifiedDate": modified.UTC().Format("2006-01-02T15:04:05.000Z"), "orderFulfillmentStatus": "NOT_STARTED",
-		"pricingSummary": map[string]any{"total": map[string]any{"value": "9.99", "currency": "EUR"}}, "lineItems": items}
+	return map[string]any{"orderId": id, "creationDate": ebayStamp(created), "lastModifiedDate": ebayStamp(modified),
+		"orderFulfillmentStatus": "NOT_STARTED", "pricingSummary": map[string]any{"total": ebayMoney("9.99")}, "lineItems": items}
+}
+
+// ebayShopTransaction is a transaction with one fee a line item.
+func ebayShopTransaction(id, kind string, at time.Time, fees ...string) map[string]any {
+	charged := []any{}
+	for _, fee := range fees {
+		charged = append(charged, map[string]any{"feeType": fee, "amount": ebayMoney("0.35")})
+	}
+	return map[string]any{"transactionId": id, "transactionType": kind, "transactionStatus": "PAYOUT", "transactionDate": ebayStamp(at),
+		"bookingEntry": "CREDIT", "amount": ebayMoney("9.99"), "orderId": "O1", "payoutId": "P1",
+		"orderLineItems": []any{map[string]any{"lineItemId": "O1-1", "marketplaceFees": charged}}}
+}
+
+// ebayWholeShop is a shop with a row or more in every table.
+func ebayWholeShop() *ebayShop {
+	week := time.Now().AddDate(0, 0, -7)
+	order := ebayShopOrder("O1", week, week, "O1-1")
+	order["fulfillmentHrefs"] = []any{"https://api.ebay.com/sell/fulfillment/v1/order/O1/shipping_fulfillment/F1"}
+	line := map[string]any{"orderLineItemId": "O1-1", "orderReference": map[string]any{"orderId": "O1"}}
+	open := map[string]any{"code": "OPEN", "displayText": "Open"}
+	return &ebayShop{user: "u-77", denied: map[string]bool{},
+		orders: map[string]map[string]any{"O1": order},
+		fulfillments: map[string][]any{"O1": {map[string]any{"fulfillmentId": "F1", "shippedDate": ebayStamp(week),
+			"lineItems": []any{map[string]any{"lineItemId": "O1-1", "quantity": 1}}}}},
+		disputes: map[string]map[string]any{"D1": {"paymentDisputeId": "D1", "orderId": "O1", "openDate": ebayStamp(week), "amount": ebayMoney("9.99")}},
+		transactions: map[string]map[string]any{"T1 SALE": ebayShopTransaction("T1", "SALE", week, "FINAL_VALUE_FEE"),
+			"T1 REFUND": ebayShopTransaction("T1", "REFUND", week.AddDate(0, 0, 1), "FINAL_VALUE_FEE")},
+		payouts:  map[string]map[string]any{"P1": {"payoutId": "P1", "payoutStatus": "SUCCEEDED", "payoutDate": ebayStamp(week), "amount": ebayMoney("9.99")}},
+		feedback: map[string]map[string]any{"FB1": {"feedbackId": "FB1", "feedbackEnteredDate": ebayStamp(week), "commentType": "POSITIVE"}},
+		graph: map[string][]any{
+			"sellerOrderReturns": {map[string]any{"returnId": "R1", "requestedAt": ebayStamp(week), "status": open,
+				"returnLineItems": []any{map[string]any{"returnLineItemId": "RL1", "orderLineItem": line}}}},
+			"sellerContractCancellations": {map[string]any{"cancellationId": "C1", "requestedAt": ebayStamp(week), "status": open,
+				"lineItems": []any{map[string]any{"cancellationLineItemId": "CL1", "orderLineItem": line}}}},
+			"sellerOrderInquiries": {map[string]any{"inquiryId": "I1", "createdAt": ebayStamp(week), "status": open,
+				"lineItems": []any{map[string]any{"inquiryLineItemId": "IL1", "orderLineItem": line}}}},
+		}}
+}
+
+// denyPostOrder takes the post-order scopes away, whose searches a long
+// history makes many of.
+func (s *ebayShop) denyPostOrder() {
+	s.denied["sellerOrderReturns"], s.denied["sellerContractCancellations"], s.denied["sellerOrderInquiries"] = true, true, true
 }
 
 func (s *ebayShop) put(order map[string]any) {
@@ -50,11 +115,59 @@ func (s *ebayShop) put(order map[string]any) {
 	s.orders[order["orderId"].(string)] = order
 }
 
+// signed says r carries signedBy's RFC 9421 signature over eBay's components.
+func (s *ebayShop) signed(r *http.Request) bool {
+	params := strings.TrimPrefix(r.Header.Get("Signature-Input"), "sig1=")
+	signature, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("Signature"), "sig1=:"), ":"))
+	base := "\"x-ebay-signature-key\": " + ebayJWE + "\n\"@method\": GET\n\"@path\": " + r.URL.EscapedPath() +
+		"\n\"@authority\": " + r.Host + "\n\"@signature-params\": " + params
+	return err == nil && r.Header.Get("X-Ebay-Signature-Key") == ebayJWE &&
+		strings.HasPrefix(params, `("x-ebay-signature-key" "@method" "@path" "@authority");created=`) && ed25519.Verify(s.signedBy, []byte(base), signature)
+}
+
+// between keeps the rows whose field is in [from, to], in their names' order.
+// A row with "servedAt" is served by that time instead: a row eBay still
+// served at one sync, whatever its own date.
+func ebayBetween(rows map[string]map[string]any, field, from, to string) []any {
+	a, _ := time.Parse(time.RFC3339, from)
+	b, _ := time.Parse(time.RFC3339, to)
+	out := []any{}
+	for _, name := range slices.Sorted(maps.Keys(rows)) {
+		text, _ := rows[name]["servedAt"].(string)
+		if text == "" {
+			text, _ = rows[name][field].(string)
+		}
+		if at, _ := time.Parse(time.RFC3339, text); !at.Before(a) && !at.After(b) {
+			out = append(out, rows[name])
+		}
+	}
+	return out
+}
+
 func (s *ebayShop) serve(t *testing.T) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		q := r.URL.Query()
+		field, bounds, _ := strings.Cut(q.Get("filter"), ":[")
+		from, to, _ := strings.Cut(strings.TrimSuffix(bounds, "]"), "..")
+		page := func(list string, rows []any) {
+			offset, _ := strconv.Atoi(q.Get("offset"))
+			limit, _ := strconv.Atoi(q.Get("limit"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": len(rows), "pagination": map[string]any{"total": len(rows)},
+				list: rows[min(offset, len(rows)):min(offset+limit, len(rows))]})
+		}
+		if s.denied[r.URL.Path] {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"errors":[{"errorId":1100,"message":"Access denied"}]}`)
+			return
+		}
+		if s.signedBy != nil && strings.HasPrefix(r.URL.Path, "/sell/finances/") && !s.signed(r) {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"errors":[{"errorId":215120,"message":"Signature validation failed"}]}`)
+			return
+		}
 		switch r.URL.Path {
 		case "/identity/v1/oauth2/token":
 			_ = r.ParseForm()
@@ -65,78 +178,129 @@ func (s *ebayShop) serve(t *testing.T) string {
 			}
 			fmt.Fprint(w, `{"access_token":"v^1.1#access","expires_in":7200}`)
 		case "/commerce/identity/v1/user/":
-			fmt.Fprint(w, `{"userId":"u-77","username":"acme-shop","registrationMarketplaceId":"EBAY_DE"}`)
+			fmt.Fprintf(w, `{"userId":%q,"username":"acme-shop","registrationMarketplaceId":"EBAY_DE"}`, s.user)
 		case "/graphql":
-			fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions","extensions":{"code":"UNAUTHORIZED"}}],"data":null}`)
-		case "/sell/fulfillment/v1/order":
-			filter := r.URL.Query().Get("filter")
-			field, bounds, _ := strings.Cut(filter, ":[")
-			from, to, _ := strings.Cut(strings.TrimSuffix(bounds, "]"), "..")
-			a, _ := time.Parse(time.RFC3339, from)
-			b, _ := time.Parse(time.RFC3339, to)
-			name := map[string]string{"creationdate": "creationDate", "lastmodifieddate": "lastModifiedDate"}[field]
-			var rows []map[string]any
-			for _, id := range slices.Sorted(maps.Keys(s.orders)) {
-				at, _ := time.Parse(time.RFC3339, s.orders[id][name].(string))
-				if !at.Before(a) && !at.After(b) {
-					rows = append(rows, s.orders[id])
+			var body struct {
+				Query     string
+				Variables struct {
+					Input struct {
+						InitialPage struct{ Filter map[string]any }
+					}
 				}
 			}
-			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-			page := rows[min(offset, len(rows)):min(offset+limit, len(rows))]
-			_ = json.NewEncoder(w).Encode(map[string]any{"total": len(rows), "orders": page})
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, search, _ := strings.Cut(body.Query, "{ ")
+			search, _, _ = strings.Cut(search, "(")
+			if s.denied[search] {
+				fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions","extensions":{"code":"UNAUTHORIZED"}}],"data":null}`)
+				return
+			}
+			filter := body.Variables.Input.InitialPage.Filter
+			list := map[string]string{"sellerOrderReturns": "orderReturns", "sellerContractCancellations": "contractCancellations",
+				"sellerOrderInquiries": "orderInquiries"}[search]
+			window, _ := filter["dateRange"].(map[string]any)
+			if window == nil {
+				window, _ = filter["createdBetween"].(map[string]any)
+			}
+			rows := map[string]map[string]any{}
+			for i, item := range s.graph[search] {
+				rows[strconv.Itoa(i)] = item.(map[string]any)
+			}
+			items := []any{}
+			if preset, _ := filter["presets"].(string); preset == "" || preset == "CLOSED" {
+				at := map[bool]string{true: "createdAt", false: "requestedAt"}[search == "sellerOrderInquiries"]
+				items = ebayBetween(rows, at, window["startDateTime"].(string), window["endDateTime"].(string))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{search: map[string]any{list: items, "pagination": map[string]any{}}}})
+		case "/sell/fulfillment/v1/order":
+			page("orders", ebayBetween(s.orders, map[string]string{"creationdate": "creationDate", "lastmodifieddate": "lastModifiedDate"}[field], from, to))
+		case "/sell/fulfillment/v1/payment_dispute_summary":
+			page("paymentDisputeSummaries", ebayBetween(s.disputes, "openDate", q.Get("open_date_from"), q.Get("open_date_to")))
+		case "/sell/finances/v1/transaction":
+			page("transactions", ebayBetween(s.transactions, field, from, to))
+		case "/sell/finances/v1/payout":
+			page("payouts", ebayBetween(s.payouts, field, from, to))
+		case "/sell/finances/v1/seller_funds_summary":
+			_ = json.NewEncoder(w).Encode(map[string]any{"totalFunds": ebayMoney("12.50"), "availableFunds": ebayMoney("12.50")})
+		case "/commerce/feedback/v1/feedback":
+			page("feedbackEntries", ebayBetween(s.feedback, "feedbackEnteredDate", "2000-01-01T00:00:00Z", ebayStamp(time.Now())))
+		case "/commerce/feedback/v1/feedback_rating_summary":
+			fmt.Fprint(w, `{"feedbackRatingSummary":[{"ratingSummaryByRatingType":[{"userRoleType":"SELLER","period":{"value":365},`+
+				`"feedbackMetrics":[{"metricName":"AVG","metricValue":4.9},{"metricName":"COUNT","metricValue":12}]}]}]}`)
 		default:
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprint(w, `{"errors":[{"errorId":1100,"message":"Access denied"}]}`)
+			if id, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/shipping_fulfillment"), "/sell/fulfillment/v1/order/"); ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{"fulfillments": s.fulfillments[id]})
+				return
+			}
+			t.Errorf("eBay was asked for %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
 }
 
-func ebayFixture(t *testing.T, code string, shop *ebayShop) fixture {
+// ebayFixture syncs shop on a plan, reading from start, with signingKey (""
+// for none).
+func ebayFixture(t *testing.T, code string, shop *ebayShop, start time.Time, signingKey string) fixture {
 	t.Helper()
-	settings := fmt.Sprintf(`{"client_id":%q,"history_start":%q}`, ebayAppID, time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly))
-	f := newFixture(t, "http://unused", "ebay", settings, plan{code: code})
+	f := newFixture(t, "http://unused", "ebay", ebaySettings(start), plan{code: code})
 	url := shop.serve(t)
 	endpoints := connector.DefaultEndpoints()
 	endpoints.Ebay, endpoints.EbayZ, endpoints.EbayGraphQL = url, url, url+"/graphql"
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	jwe := ""
+	if signingKey != "" {
+		jwe = ebayJWE
+	}
 	conn := f.store.connectors["conn-1"]
 	var err error
-	secret := connector.EbaySecret(ebayCertID, ebayRefresh, "", "")
+	secret := connector.EbaySecret(ebayCertID, ebayRefresh, signingKey, jwe)
 	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(secret), connector.SecretContext("conn-1")); err != nil {
 		t.Fatal(err)
 	}
 	return f
 }
 
+func ebaySettings(start time.Time) string {
+	return fmt.Sprintf(`{"client_id":%q,"history_start":%q}`, ebayAppID, start.UTC().Format(time.DateOnly))
+}
+
+// ebayRows are a table's stored rows as the columns named, sorted.
+func ebayRows(t *testing.T, f fixture, table string, columns ...string) []string {
+	t.Helper()
+	out := []string{}
+	for _, line := range f.snapshotRows(t, table) {
+		var row map[string]any
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		values := make([]string, len(columns))
+		for i, column := range columns {
+			values[i] = fmt.Sprint(row[column])
+		}
+		out = append(out, strings.Join(values, " "))
+	}
+	slices.Sort(out)
+	return out
+}
+
 // TestEbaySyncs runs eBay through the syncer. Free reads every table in
 // full on every sync. Pro reads in full first, then follows orders by
 // their last change: an edited order replaces its line items.
 func TestEbaySyncs(t *testing.T) {
-	long := time.Now().AddDate(0, -3, 0)
+	long, start := time.Now().AddDate(0, -3, 0), time.Now().AddDate(-2, 0, 0)
 	shop := func() *ebayShop {
-		s := &ebayShop{orders: map[string]map[string]any{}}
+		s := ebayOrdersAlone()
 		s.put(ebayShopOrder("O1", long, long, "O1-1", "O1-2"))
 		s.put(ebayShopOrder("O2", long, long, "O2-1"))
 		return s
 	}
 	lines := func(t *testing.T, f fixture) []string {
-		var out []string
-		for _, line := range f.snapshotRows(t, "order_line_items") {
-			var row map[string]any
-			if err := json.Unmarshal([]byte(line), &row); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, fmt.Sprint(row["line_item_id"], " ", row["order_id"]))
-		}
-		slices.Sort(out)
-		return out
+		return ebayRows(t, f, "order_line_items", "line_item_id", "order_id")
 	}
 	t.Run("free reads every table in full on every sync", func(t *testing.T) {
-		f := ebayFixture(t, "free", shop())
+		f := ebayFixture(t, "free", shop(), start, "")
 		for _, id := range []string{"sync-1", "sync-2"} {
 			if res := f.run(t, id); res.Mode != model.ConnectorSyncFull || res.MinEvery != time.Hour {
 				t.Fatalf("%s: mode = %s, min every = %s", id, res.Mode, res.MinEvery)
@@ -152,7 +316,7 @@ func TestEbaySyncs(t *testing.T) {
 	})
 	t.Run("pro follows changed orders between full reads", func(t *testing.T) {
 		s := shop()
-		f := ebayFixture(t, "pro", s)
+		f := ebayFixture(t, "pro", s, start, "")
 		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || f.store.connectors["conn-1"].ChangeCursor == nil {
 			t.Fatalf("mode = %s, cursor = %v", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
 		}
@@ -166,6 +330,96 @@ func TestEbaySyncs(t *testing.T) {
 			t.Fatalf("line items = %v", got)
 		}
 	})
+}
+
+// ebaySigningKey is a Key Management key: its private key as eBay returns
+// it, base64 of PKCS #8 DER, and the public key eBay checks with.
+func ebaySigningKey(t *testing.T) (string, ed25519.PublicKey) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(der), public
+}
+
+// TestEbaySyncsASignedSeller syncs every table of a seller whose Finances
+// eBay answers only when signed: payouts and transactions land with one row
+// a key, and a sync of an unchanged seller changes no table.
+func TestEbaySyncsASignedSeller(t *testing.T) {
+	t.Parallel()
+	key, public := ebaySigningKey(t)
+	shop := ebayWholeShop()
+	shop.signedBy = public
+	start := time.Now().AddDate(0, 0, -20) // one window a search, as eBay's calls are paced
+
+	f := ebayFixture(t, "free", shop, start, key)
+	want := map[string][]string{
+		"orders": {"O1"}, "order_line_items": {"O1-1"}, "shipping_fulfillments": {"F1"}, "shipping_fulfillment_line_items": {"O1-1"},
+		"payment_disputes": {"D1"}, "transactions": {"T1:REFUND", "T1:SALE"}, "transaction_fees": {"T1:REFUND", "T1:SALE"}, "payouts": {"P1"},
+		"seller_funds": {"u-77"}, "returns": {"R1"}, "return_line_items": {"RL1"}, "cancellations": {"C1"}, "cancellation_line_items": {"CL1"},
+		"inquiries": {"I1"}, "inquiry_line_items": {"IL1"}, "feedback": {"FB1"},
+		"feedback_rating_summary": {"DSR_COMMUNICATION", "DSR_ITEM_AS_DESCRIBED", "DSR_SHIPPING_CHARGES", "DSR_SHIPPING_TIME", "ITEM_RATING",
+			"ON_TIME_DELIVERY", "OVERALL_EXPERIENCE"},
+	}
+	column := map[string]string{"orders": "order_id", "shipping_fulfillments": "fulfillment_id", "payment_disputes": "payment_dispute_id",
+		"transactions": "transaction_key", "transaction_fees": "transaction_key", "payouts": "payout_id", "seller_funds": "user_id",
+		"returns": "return_id", "return_line_items": "return_line_item_id", "cancellations": "cancellation_id",
+		"cancellation_line_items": "cancellation_line_item_id", "inquiries": "inquiry_id", "inquiry_line_items": "inquiry_line_item_id",
+		"feedback": "feedback_id", "feedback_rating_summary": "rating_type"}
+	for _, id := range []string{"sync-1", "sync-2"} {
+		res := f.run(t, id)
+		if id != "sync-1" && len(res.Changed) != 0 {
+			t.Fatalf("%s of an unchanged seller changed %v", id, res.Changed)
+		}
+		if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, slices.Sorted(maps.Keys(want))) {
+			t.Fatalf("%s: tables = %v", id, tables)
+		}
+		for table, keys := range want {
+			by := cmp.Or(column[table], "line_item_id")
+			if got := ebayRows(t, f, table, by); !slices.Equal(got, keys) {
+				t.Errorf("%s: %s = %v, want %v", id, table, got, keys)
+			}
+		}
+	}
+
+	t.Run("an unsigned connection reads every other table", func(t *testing.T) {
+		f := ebayFixture(t, "free", shop, start, "")
+		f.run(t, "sync-1")
+		for _, table := range []string{"transactions", "transaction_fees", "payouts", "seller_funds"} {
+			if f.store.tables[table] != nil {
+				t.Errorf("%s synced unsigned", table)
+			}
+		}
+		if len(f.store.tables) != len(want)-4 {
+			t.Errorf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
+}
+
+// TestEbayFollowsARefundWithItsSalesID: a sale and its refund may share an
+// ID, so reading the refund again leaves the older sale's fees.
+func TestEbayFollowsARefundWithItsSalesID(t *testing.T) {
+	t.Parallel()
+	shop := ebayWholeShop()
+	shop.denyPostOrder()
+	shop.transactions["T1 SALE"] = ebayShopTransaction("T1", "SALE", time.Now().AddDate(0, -4, 0), "FINAL_VALUE_FEE", "INTERNATIONAL_FEE")
+	f := ebayFixture(t, "pro", shop, time.Now().AddDate(-2, 0, 0), "")
+	f.run(t, "sync-1")
+	shop.mu.Lock()
+	shop.transactions["T1 REFUND"] = ebayShopTransaction("T1", "REFUND", time.Now().AddDate(0, 0, -6), "REGULATORY_OPERATING_FEE")
+	shop.mu.Unlock()
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	want := []string{"REFUND REGULATORY_OPERATING_FEE", "SALE FINAL_VALUE_FEE", "SALE INTERNATIONAL_FEE"}
+	if got := ebayRows(t, f, "transaction_fees", "transaction_type", "fee_type"); !slices.Equal(got, want) {
+		t.Fatalf("fees = %v, want %v", got, want)
+	}
 }
 
 // TestEbayLiveSyncs syncs a real seller twice on Pro, a full read and a

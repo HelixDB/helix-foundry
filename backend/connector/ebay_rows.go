@@ -164,10 +164,12 @@ func ebayDisputeRow(d map[string]any) map[string]any {
 }
 
 // ebayWriteTransaction writes a Finances transaction and its fees and
-// donations, per line item.
+// donations, per line item. eBay's transaction ID is unique only within its
+// type (a sale and its refund may share one), so the key joins both.
 func ebayWriteTransaction(t map[string]any, write ebayWrite) error {
 	reference := ebayFirst(t, "references")
 	row := map[string]any{
+		"transaction_key":           ebayString(t, "transactionId") + ":" + ebayString(t, "transactionType"),
 		"transaction_id":            ebayValue(t, "transactionId"),
 		"transaction_type":          ebayValue(t, "transactionType"),
 		"transaction_status":        ebayValue(t, "transactionStatus"),
@@ -195,6 +197,7 @@ func ebayWriteTransaction(t map[string]any, write ebayWrite) error {
 		for _, kind := range [...]struct{ field, kind string }{{"marketplaceFees", "marketplace_fee"}, {"donations", "donation"}} {
 			for _, fee := range ebayList(item, kind.field) {
 				if err := write("transaction_fees", map[string]any{
+					"transaction_key":  row["transaction_key"],
 					"transaction_id":   row["transaction_id"],
 					"transaction_type": row["transaction_type"],
 					"transaction_date": row["transaction_date"],

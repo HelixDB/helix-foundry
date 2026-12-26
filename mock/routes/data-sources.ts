@@ -10421,10 +10421,11 @@ const ebayTables: (ApiObject & { scope: string })[] = (
     ],
     [
       "transactions",
-      ["transaction_id", "transaction_type"],
+      ["transaction_key"],
       "sell.finances",
       4120,
       [
+        "transaction_key",
         "transaction_id",
         "transaction_type",
         "transaction_status",
@@ -10438,10 +10439,11 @@ const ebayTables: (ApiObject & { scope: string })[] = (
     ],
     [
       "transaction_fees",
-      ["transaction_id", "transaction_type", "line_item_id", "fee_index"],
+      ["transaction_key", "line_item_id", "fee_index"],
       "sell.finances",
       5480,
       [
+        "transaction_key",
         "transaction_id",
         "transaction_type",
         "transaction_date",
@@ -10600,7 +10602,10 @@ const ebayForeignKeys: Record<string, ConnectorForeignKey[]> = {
   ],
   payment_disputes: [ebayFk("order_id", "orders")],
   transactions: [ebayFk("order_id", "orders"), ebayFk("payout_id", "payouts")],
-  transaction_fees: [ebayFk("line_item_id", "order_line_items")],
+  transaction_fees: [
+    ebayFk("transaction_key", "transactions"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
   returns: [ebayFk("order_id", "orders")],
   return_line_items: [
     ebayFk("return_id", "returns"),

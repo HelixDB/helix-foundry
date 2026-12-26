@@ -132,9 +132,9 @@ func TestEbayChanges(t *testing.T) {
 			}
 		}
 		slices.Sort(upserts)
-		want := []string{"upsert payouts P1", "upsert transaction_fees T1", "upsert transaction_fees T1", "upsert transaction_fees T1",
-			"upsert transaction_fees T1", "upsert transactions T1", "upsert transactions T1"}
-		if !slices.Equal(upserts, want) || !slices.Contains(w.ops, "delete transaction_fees where transaction_id = T1") {
+		want := []string{"upsert payouts P1", "upsert transaction_fees T1:REFUND", "upsert transaction_fees T1:REFUND",
+			"upsert transaction_fees T1:SALE", "upsert transaction_fees T1:SALE", "upsert transactions T1:REFUND", "upsert transactions T1:SALE"}
+		if !slices.Equal(upserts, want) || !slices.Contains(w.ops, "delete transaction_fees where transaction_key = T1:SALE") {
 			t.Fatalf("ops = %q", w.ops)
 		}
 	})

@@ -667,7 +667,7 @@ func TestEbaySync(t *testing.T) {
 		"orders":                  {"O1", "O2", "O3"},
 		"order_line_items":        {"O1-1", "O2-1", "O3-1"},
 		"payment_disputes":        {"D1"},
-		"transactions":            {"T1", "T1", "T2"},
+		"transactions":            {"T1:REFUND", "T1:SALE", "T2:SALE"},
 		"payouts":                 {"P1"},
 		"seller_funds":            {"u-77"},
 		"returns":                 {"R1", "R2"},

@@ -3539,14 +3539,17 @@ describe("testing and creating", () => {
     expect(Object.keys(keys(all))).toHaveLength(17);
     expect(keys(all)).toMatchObject({
       orders: "order_id",
-      transactions: "transaction_id+transaction_type",
-      transaction_fees:
-        "transaction_id+transaction_type+line_item_id+fee_index",
+      transactions: "transaction_key",
+      transaction_fees: "transaction_key+line_item_id+fee_index",
       feedback_rating_summary: "rating_type+user_role+period_days",
     });
     expect(links(all, "transactions")).toEqual([
       "order_id>orders.order_id",
       "payout_id>payouts.payout_id",
+    ]);
+    expect(links(all, "transaction_fees")).toEqual([
+      "transaction_key>transactions.transaction_key",
+      "line_item_id>order_line_items.line_item_id",
     ]);
     // A token without sell.finances, a history start before eBay's two
     // years: no link to payouts, and the warning.
