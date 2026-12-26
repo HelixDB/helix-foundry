@@ -228,7 +228,7 @@ func klaviyoRoute(path string) ([]klaviyoScope, klaviyoFamily) {
 		return []klaviyoScope{klaviyoCampaigns}, klaviyoCampaignCalls
 	case "campaign-values-reports":
 		return []klaviyoScope{klaviyoCampaigns}, klaviyoCampaignReports
-	case "flows", "flow-actions":
+	case "flows", "flow-actions", "flow-messages":
 		return []klaviyoScope{klaviyoFlows}, klaviyoFlowCalls
 	case "flow-series-reports":
 		return []klaviyoScope{klaviyoFlows}, klaviyoFlowReports
@@ -837,7 +837,8 @@ func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	if err != nil {
 		return tables, err
 	}
-	r := klaviyoRead{c: k.client(src), s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{}, rows: rows}
+	r := klaviyoRead{c: k.client(src), s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{}, rows: rows,
+		listed: map[string]bool{}, reported: map[string]string{}}
 	for _, t := range tables {
 		if _, ok := klaviyoTableOf(t.Name); !ok {
 			return tables, invalid("Klaviyo has no table %q", t.Name)
@@ -855,6 +856,9 @@ func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err := r.full(ctx, t.Name); err != nil {
 			return tables, err
 		}
+	}
+	if err := r.unlistedMessages(ctx); err != nil {
+		return tables, err
 	}
 	return tables, r.extras(ctx)
 }
@@ -907,6 +911,10 @@ type klaviyoRead struct {
 	rows      map[string]RowWriter
 	allowance *klaviyoAllowance
 	changes   ChangeWriter
+	// listed are the flow messages this read wrote from their actions'
+	// listings, reported those the flow report names, with their flows.
+	listed   map[string]bool
+	reported map[string]string
 }
 
 // put writes row to table when the read writes it.
@@ -1081,8 +1089,9 @@ var klaviyoSendActions = []string{"send-email", "send-sms", "send-mobile-push", 
 // flows writes the flows filter names (empty: all of them), live and
 // archived (Klaviyo lists archived flows only when asked for them), their
 // actions and their send actions' messages (one listing an action, only
-// when r writes flow_messages); changed replaces each flow's actions and
-// messages in a change read. A flow's actions come included with it; one
+// when r writes flow_messages); changed replaces each flow's actions in a
+// change read, and keeps its messages: daily statistics still name those
+// no listing gives any more. A flow's actions come included with it; one
 // whose actions aren't all included has them listed on their own.
 func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) error {
 	type send struct{ action, flow string }
@@ -1124,10 +1133,8 @@ func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) err
 					return err
 				}
 				if changed {
-					for _, table := range []string{"flow_actions", "flow_messages"} {
-						if err := r.deleteWhere(table, "flow_id", flow.ID); err != nil {
-							return err
-						}
+					if err := r.deleteWhere("flow_actions", "flow_id", flow.ID); err != nil {
+						return err
 					}
 				}
 				ids := flow.many("flow-actions")
@@ -1178,6 +1185,7 @@ func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) err
 					if err := r.put("flow_messages", klaviyoFlowMessageRow(s.action, s.flow, m)); err != nil {
 						return err
 					}
+					r.listed[m.ID] = true
 				}
 				return nil
 			})
@@ -1185,6 +1193,40 @@ func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) err
 			continue // the action was deleted since its flow was listed
 		}
 		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unlistedMessages writes, read by ID, the flow messages the flow report
+// named that no send action listed. One Klaviyo no longer has stays out.
+// A change read's report covers 30 days: older rows stored without their
+// message get it at the next full read, not by spending reports on one now.
+func (r klaviyoRead) unlistedMessages(ctx context.Context) error {
+	if r.write["flow_messages"] == nil {
+		return nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
+		if r.listed[id] {
+			continue
+		}
+		var out struct {
+			Data klaviyoResource `json:"data"`
+		}
+		path := "/api/flow-messages/" + url.PathEscape(id)
+		raw, err := r.c.do(ctx, http.MethodGet, path+"?include=flow-action", nil)
+		if errors.Is(err, errKlaviyoNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return fmt.Errorf("decode klaviyo %s: %w", path, err)
+		}
+		row := klaviyoFlowMessageRow(out.Data.one("flow-action"), r.reported[id], out.Data)
+		if err := r.put("flow_messages", row); err != nil {
 			return err
 		}
 	}
@@ -1853,6 +1895,9 @@ func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 					}
 					if err := r.put("flow_message_daily", row); err != nil {
 						return err
+					}
+					if id := klaviyoText(result.Groupings["flow_message_id"]); id != "" {
+						r.reported[id] = klaviyoText(result.Groupings["flow_id"])
 					}
 				}
 			}

@@ -2659,6 +2659,7 @@ export type ConnectionForm =
       clientId: string;
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
+      historyStart: string;
     }
   | {
       kind: "google_ads";
@@ -2910,7 +2911,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "" };
+      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
     case "google_ads":
       return {
         kind,
@@ -3068,6 +3069,18 @@ function databaseOf(
       : "sqlserver" in config
         ? config.sqlserver
         : undefined;
+}
+
+function shopifyFormFromConfig(
+  form: Extract<ConnectionForm, { kind: "shopify" }>,
+  settings: ShopifyConnectorConfig,
+): ConnectionForm {
+  return {
+    ...form,
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+  };
 }
 
 /**
@@ -3328,10 +3341,11 @@ export function formFromConfig(
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
-    case "shopify": {
-      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
-      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
-    }
+    case "shopify":
+      return shopifyFormFromConfig(
+        form,
+        (config as { shopify: ShopifyConnectorConfig }).shopify,
+      );
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
@@ -3967,6 +3981,7 @@ export function toConfig(
           shop: form.shop.trim(),
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
         },
       };
     case "klaviyo":

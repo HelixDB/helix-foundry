@@ -732,11 +732,16 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns and fulfillments; customers; products,
         variants and inventory; purchase orders; discounts; locations; and
-        Shopify Payments payouts, balance transactions and disputes. It doesn’t
-        read sessions reports (ShopifyQL) or fulfillment orders’ lines yet. A
-        table holds up to 2,000,000 rows hosted, and as many as a local
-        install’s <code>foundry.sync.max_rows_per_table</code> allows: order
-        lines reach the cap first. Uninstall the app to revoke Foundry’s access.
+        Shopify Payments payouts, balance transactions and disputes. The
+        ShopifyQL <code>daily_sessions</code> table reads complete UTC days
+        starting at Sessions history start (two years back if blank); every sync
+        reads that whole history again. Shopify requires{" "}
+        <code>read_reports</code> and Level 2 protected customer data access
+        even though this report reads only aggregate session counts. Foundry
+        doesn’t read fulfillment orders’ lines yet. A table holds up to
+        2,000,000 rows hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
+        the cap first. Uninstall the app to revoke Foundry’s access.
       </li>
     </ol>
   ),
@@ -914,6 +919,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         requests that fail to a minimum, since sevdesk may block a token that
         causes errors. Changed contacts, invoices, orders and vouchers are read
         at each sync; deletions show at the daily full read.
+      </li>
+      <li>
+        Archived bank accounts are synced too (status 0), but sevdesk’s list of
+        transactions leaves theirs out, so Foundry doesn’t have them: don’t read
+        bank transactions as complete history if you archived an account.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
@@ -1100,8 +1110,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file) and PDF (up to 3 MiB) they can open and download becomes a
-        document.
+        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
+        10 MiB) they can open and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -1546,10 +1556,13 @@ db.createUser({
       </p>
       <p>
         Enter a credential that can only read, never in the definition:{" "}
-        <code>bearer</code> takes a token and <code>basic</code> a{" "}
-        <code>username:password</code>. Foundry sends it to that one public
-        HTTPS origin and never follows a redirect. It reads everything again at
-        most once an hour.
+        <code>bearer</code> takes a token, <code>basic</code> a{" "}
+        <code>username:password</code>, <code>oauth2</code> a{" "}
+        <code>client_id:client_secret</code> (then <code>:refresh_token</code>{" "}
+        for that grant) and <code>hmac_sha256</code>, which signs each request,
+        a <code>key:secret</code> whose secret is never sent. Foundry uses it
+        with that one public HTTPS origin only and never follows a redirect. It
+        reads everything again at most once an hour.
       </p>
     </>
   ),
@@ -2668,7 +2681,8 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file) and PDF (up to 3 MiB) you can open becomes a document.
+        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
+        MiB) you can open and download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;
@@ -3301,8 +3315,8 @@ const providerGuides: Record<
         <strong>
           {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
         </strong>{" "}
-        and Source <strong>Custom</strong>, then <strong>Save rules</strong>
-        . Allow <HelixAddresses cidr />
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>.
+        Allow <HelixAddresses cidr />
       </li>
       <li>
         RDS signs its certificates with Amazon’s RDS CA. Download{" "}
