@@ -69,7 +69,7 @@ type shopifyLevel struct {
 // of page nodes at a time for the small ones. path are the fields above
 // its root connection (shopifyPaymentsAccount). since is its change
 // filter, or nil for a group read in full on every sync. adjustments
-// marks the read of refund and return agreements, routed by parent
+// marks the read of an order's agreements and returns, routed by parent
 // (shopifyRouter.adjust), and group its bulk read's groupObjects.
 type shopifyOp struct {
 	name        string
@@ -119,13 +119,12 @@ var shopifyOps = []shopifyOp{
 	// moving updated_at: orders of the two days before the cursor are read again.
 	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 48*time.Hour),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "order_journeys"}},
-	// An order's adjustments: the sales of its refunds' and returns'
-	// agreements (refund_lines; its order agreements' sales are its own
-	// lines, left out), and its returns with their lines. Grouped, so an
-	// order's adjustments follow it.
+	// An order's adjustments: the sales of its agreements (sales; those of
+	// refunds and returns are refund_lines too), and its returns with their
+	// lines. Grouped, so an order's adjustments follow it.
 	{name: "adjustments", bulk: true, group: true, adjustments: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", children: []*shopifyLevel{
-			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: "refund_lines"}}},
+			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: "sales"}}},
 			{field: "returns", typename: "Return", table: "returns",
 				children: []*shopifyLevel{{field: "returnLineItems", table: "return_lines"}}}}}},
 	{name: "customers", bulk: true, since: shopifyDayAfter("updated_at"),
@@ -170,6 +169,9 @@ func (op shopifyOp) tables() []string {
 		}
 	}
 	walk(op.root)
+	if op.adjustments { // the sales level's rows are refund_lines too
+		out = append(out, "refund_lines")
+	}
 	return out
 }
 
@@ -494,9 +496,9 @@ func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error 
 
 // adjust routes an order's adjustments by parent: an order, then its
 // agreements and returns, each followed by its sales or lines (the bulk
-// read groups them so). A sale of a refund's or return's agreement is a
-// refund line, written with its agreement's details; an order agreement's
-// sales, the order's own lines, are left out. A node whose parent the
+// read groups them so). A sale is written with its agreement's details,
+// and one of a refund's or return's agreement is a refund line too. A node
+// whose parent the
 // read hasn't given is refused: the file is out of order.
 func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 	id := shopifyString(n["id"])
@@ -512,14 +514,16 @@ func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 		return nil
 	case r.agreements[parent] != nil:
 		a := r.agreements[parent]
-		switch shopifyString(a["__typename"]) {
-		case "RefundAgreement", "ReturnAgreement":
-		default:
-			return nil
-		}
 		n["agreement"] = map[string]any{"order": r.order, "refund": a["refund"], "return": a["return"], "reason": a["reason"],
 			"happenedAt": a["happenedAt"]}
-		return r.emit("refund_lines", nil, n)
+		if err := r.emit("sales", nil, n); err != nil {
+			return err
+		}
+		switch shopifyString(a["__typename"]) {
+		case "RefundAgreement", "ReturnAgreement":
+			return r.emit("refund_lines", nil, n)
+		}
+		return nil
 	case r.returns[parent]:
 		return r.emit("return_lines", nil, n)
 	}

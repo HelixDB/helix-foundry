@@ -21,12 +21,12 @@ import (
 // 2026-01-01), or a custom app's Admin API access token made in the
 // Shopify admin before then. It reads the store's orders with their lines,
 // shipping lines, transactions, refunds, refunds to the line (the refund
-// and return agreements' sales), returns, fulfillments and their lines, and
-// first and last visits; its abandoned checkouts; customers; products,
-// variants and inventory; purchase orders; discounts; locations; and Shopify
-// Payments balances, payouts, balance transactions and disputes, as far as
-// the app's access scopes and protected customer data access allow. It keeps
-// no documents.
+// and return agreements' sales), every agreement's sales, returns,
+// fulfillments and their lines, and first and last visits; its abandoned
+// checkouts; customers; products, variants and inventory; purchase orders;
+// discounts; locations; and Shopify Payments balances, payouts, balance
+// transactions and disputes, as far as the app's access scopes and protected
+// customer data access allow. It keeps no documents.
 //
 // The large tables come from bulk operations (shopify_bulk.go): one JSONL
 // file per group, which Shopify writes without the paging cap (25,000) or
