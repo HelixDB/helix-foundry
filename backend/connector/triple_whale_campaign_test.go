@@ -84,8 +84,10 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 				spend = "200000000.000002"
 			case "duplicate":
 				secondID = "1"
-			case "unknown channel":
-				channel = "not-a-vendor-channel"
+			case "new channel":
+				channel = "not-yet-listed-channel"
+			case "malformed channel":
+				channel = "a b"
 			case "missing ID":
 				secondID = "null"
 			case "null metric":
@@ -126,7 +128,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		}
 		wantRejected(t, coverage, day)
 	})
-	for _, name := range []string{"ok", "rounding", "large total", "mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "unknown channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
+	for _, name := range []string{"ok", "rounding", "large total", "mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "new channel", "malformed channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
 		t.Run(name, func(t *testing.T) {
 			scenario = name
 			if name == "truncated" {
@@ -142,7 +144,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			var rows, coverage whaleRows
 			err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0, map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage})
 			switch name {
-			case "ok", "rounding", "large total":
+			case "ok", "rounding", "large total", "new channel":
 				if err != nil || len(rows) != 2 || rows[0]["day"] != day || rows[0]["campaign_id"] != "1" ||
 					rows[1]["campaign_id"] != "2" || rows[0]["account_id"] != "42" ||
 					rows[0]["currency"] != currency || rows[0]["timezone"] != "UTC" ||

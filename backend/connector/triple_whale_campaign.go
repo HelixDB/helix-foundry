@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -41,7 +40,6 @@ func tripleWhaleCampaignTables() []Table {
 	return tables
 }
 
-var tripleWhaleCampaignChannels = strings.Fields("adroll rokt amazon applovin openai-ads criteo google-ads linkedin facebook-ads bing mountain outbrain pinterest-ads reddit snapchat-ads stackadapt taboola tiktok-ads twitter-ads vibe walmart-ads")
 var tripleWhaleCampaignID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,160}$`)
 var tripleWhaleMetaAccount = regexp.MustCompile(`^[0-9]{1,160}$`)
 var tripleWhaleCampaignMoney = regexp.MustCompile(`^-?[0-9]{1,38}(\.[0-9]{1,38})?([eE][+-]?[0-9]{1,2})?$`)
@@ -118,7 +116,7 @@ func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 			}
 		}
 		key := [3]string{channel, account, campaign}
-		if input["day"] != day || !slices.Contains(tripleWhaleCampaignChannels, channel) ||
+		if input["day"] != day || !tripleWhaleCampaignID.MatchString(channel) ||
 			!tripleWhaleCampaignID.MatchString(account) || !tripleWhaleCampaignID.MatchString(campaign) || seen[key] {
 			return fmt.Errorf("invalid or duplicate campaign grain")
 		}
