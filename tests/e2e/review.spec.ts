@@ -46,7 +46,11 @@ test("switches between Facts and Ontology, each with its open count, the tab in 
     await reviewLink(page).click();
     await expect(countOf(page, "Ontology")).toHaveText("4", { timeout: 2000 });
   }).toPass({ timeout: 45_000 });
-  await expect(page).toHaveURL(new RegExp(`${O}/review$`));
+  // Facts is no tab in the URL; the walk names its card there once it reads
+  // one, which may be before or after this looks.
+  await expect(page).toHaveURL(
+    new RegExp(`${O}/review(\\?card=[0-9a-f]{64})?$`),
+  );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review");
   await expect(page.getByRole("tab")).toHaveText([/^Facts/, /^Ontology/]);
   await expect(tab(page, "Facts")).toHaveAttribute("aria-selected", "true");

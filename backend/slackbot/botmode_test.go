@@ -798,11 +798,18 @@ func (s *flakyStore) SetFoundrySlackIntakeInput(ctx context.Context, id, owner, 
 // would have; nothing it did twice shows twice.
 func TestBotModeStoreFailuresAreRetried(t *testing.T) {
 	// retried handles row once with method failing: it is queued again,
-	// one failure counted; then everything settles with it healed.
+	// one failure counted; then everything settles with it healed. It
+	// handles rows due until row has failed once, never past it: the
+	// back-off is 50 ms, so handling all that is due could claim row again.
 	retried := func(t *testing.T, w *world, flaky *flakyStore, method, row string) {
 		t.Helper()
 		flaky.set(method, true)
-		w.handle()
+		for w.row(row).failures == 0 {
+			run, err := w.bot.NextIntake(w.ctx)
+			require.NoError(t, err)
+			require.NotNil(t, run, "%s: the row was never handled", method)
+			run(w.ctx)
+		}
 		assert.Equal(t, 1, w.row(row).failures, method)
 		assert.Equal(t, "queued", w.row(row).status, method)
 		flaky.set(method, false)

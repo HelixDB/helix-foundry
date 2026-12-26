@@ -32,7 +32,7 @@ import { ENRICHMENT_SOURCE } from "../../src/web/areas/ontology/enrichment-field
 import { contractErrors } from "../agent-contract";
 import { LoadGraph, type MockNode } from "../graph/store";
 import { compile, evaluate, answer as readAnswer } from "../graph/rules";
-import { viewOf, type View } from "../graph/view";
+import { toldOntology, viewOf, type View } from "../graph/view";
 import {
   fail,
   id,
@@ -47,7 +47,18 @@ import { tracked } from "./workflows";
 import { PROD_STAMP, config, onReset } from "../state";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
-import { ontologyVersion } from "./ontology";
+import { ontologyVersion, splitSubgraphsOn } from "./ontology";
+import { layoutOf } from "../../src/web/areas/ontology/subgraphs";
+import {
+  Routing,
+  resolveScope,
+  anyPick,
+  sameScope,
+  scopeOut,
+  sentScope,
+  type Opening,
+  type SentScope,
+} from "../ask-scope";
 import { aiAskFree, aiModel, aiProvider, aiRefusal } from "./ai";
 import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 
@@ -114,6 +125,23 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // did, without outputs or visuals; `askSpentUsdMicros` is what the month
 // spent before.
 //
+// Of a version split into subgraphs (Contracts by area,
+// ../fixtures/subgraphs.ts), a question reads where its scope says
+// (../ask-scope.ts): the scope it was sent (`scope`: auto, a pick of the
+// version's subgraphs or all, stored and echoed as sent), else its thread's,
+// as the worker resolves it, and all whatever it was sent while
+// `subgraphSplit` is false, which refuses a pick FAILED_PRECONDITION. Its
+// reads need their types open: a start open (route hints, the focused
+// entity's subgraph, a pick's subgraphs, or of all the rest) is the
+// `open_subgraphs` call the model didn't make, recorded after the profile;
+// routed, the model opens what an invoice question needs (billing),
+// `askScopeWiden: true` searching every type first so the open widens;
+// pinned where it can't read them, it ends not_opened. A question no
+// document quote answers reads the first type it may (core's customers),
+// and the invoice queries join an answer only where billing is open. Its
+// result's `scope` says where it read, on every outcome; a version without
+// subgraphs reads everything, and says nothing of it, as before.
+//
 // On a model priced free (`aiAskFree`: an Ollama default, `aiDefaultKind:
 // "ollama"`, or a setting whose ask model is free) a question is charged
 // nothing, as the worker charges it: it reserves nothing once running, its
@@ -132,6 +160,9 @@ type Knobs = {
   askVisuals?: boolean;
   askSpentUsdMicros?: number;
   askGranteeSpentUsdMicros?: number;
+  // A routed question of a version with subgraphs searches every type
+  // before it opens the subgraph it needs, so the open widens.
+  askScopeWiden?: boolean;
 };
 const knobs = config as typeof config & Knobs;
 
@@ -180,6 +211,9 @@ type Script = {
   result: AskResult | null;
   error: string;
   usdMicros: number;
+  // The types its reads name, which a question of a version with subgraphs
+  // must have open (routed), or ends not_opened without (pinned).
+  reads?: string[];
 };
 
 /** A foundry_questions row, with its events. */
@@ -195,6 +229,9 @@ type StoredQuestion = {
   focusJson: string;
   // The day it is answered as of, YYYY-MM-DD; "" for when it was asked.
   validAt: string;
+  // The scope it was sent, as stored (foundry_questions.scope); none
+  // inherits its thread's.
+  scope?: SentScope;
   clientToken: string;
   askedByUserId: string;
   // The principal a grantee asked as (./access.ts); unset for anyone else.
@@ -240,6 +277,7 @@ onReset(() => {
   delete knobs.askVisuals;
   delete knobs.askSpentUsdMicros;
   delete knobs.askGranteeSpentUsdMicros;
+  delete knobs.askScopeWiden;
 });
 
 const live = (q: StoredQuestion) =>
@@ -625,9 +663,14 @@ function profiledOf(o: StoredOntology, g: LoadGraph): AskEvent[] {
   ];
 }
 
-/** Whether a question asks about invoices billed, unpaid or overdue. */
+/**
+ * Whether a question asks about invoices (or bills, a word no subgraph's
+ * names hold, so the engine's start routes it nowhere) billed, unpaid or
+ * overdue.
+ */
 const asksInvoices = (text: string) =>
-  /\binvoices?\b/i.test(text) && /\b(unpaid|overdue|billed)\b/i.test(text);
+  /\b(invoices?|bills?)\b/i.test(text) &&
+  /\b(unpaid|overdue|billed)\b/i.test(text);
 
 /**
  * The agent's answer to a question about invoices billed, unpaid or overdue,
@@ -667,6 +710,7 @@ function invoiceAnswer(o: StoredOntology, loadId: string): Script {
       },
       error: "",
       usdMicros: 11_800,
+      reads: ["Invoice", "Customer"],
     };
   }
   // By the customer's name, then the entities, as the engine orders rows.
@@ -854,6 +898,7 @@ function invoiceAnswer(o: StoredOntology, loadId: string): Script {
     },
     error: "",
     usdMicros: 36_200,
+    reads: ["Invoice", "Customer"],
   };
 }
 
@@ -864,6 +909,9 @@ function answer(
   // A grantee who holds all of the load still asks through a view, offered
   // no helix_query, history_of or changes.
   viewed = false,
+  // The types its reads may name: of a version with subgraphs, those of the
+  // subgraphs open before its first step (Routing.readable).
+  readable: (type: string) => boolean = () => true,
 ): Script {
   const g = new LoadGraph(tenantGraph(o.tenantId), loadId);
   const found = outcome === "cannot_answer" ? undefined : quotedFact(g);
@@ -889,7 +937,9 @@ function answer(
       usdMicros: 4_200,
     };
   if (!found) {
-    const type = [...g.nodes()].find((n) => n.props.entity_key !== undefined);
+    const type = [...g.nodes()].find(
+      (n) => n.props.entity_key !== undefined && readable(n.label),
+    );
     const property = knobs.askGap === "undeclared_property";
     const reason = property
         ? "No property in this ontology records a contract's notice period."
@@ -923,6 +973,7 @@ function answer(
       },
       error: "",
       usdMicros: 21_200,
+      reads: [type?.label || "Contract"],
     };
   }
   const { ev, section, link, subject, object, row } = found;
@@ -984,7 +1035,8 @@ function answer(
     })),
     total: signed.length,
   };
-  const invoices = invoiceQueries(g);
+  // The invoices too, where it may read them.
+  const invoices = readable("Invoice") ? invoiceQueries(g) : undefined;
   // The graph query the model writes itself (a Helix v3 JSON read): the
   // load's entities of the subject's type, counted.
   const helix = invoices ? 10 : 8,
@@ -1063,6 +1115,7 @@ function answer(
       },
       error: budgetMessage(limit),
       usdMicros: ASK_LIMITS.questionUsdMicros,
+      reads: [subject.label, object.label],
     };
   const quote: CitationTarget = {
     quote: {
@@ -1371,6 +1424,7 @@ function answer(
     },
     error: "",
     usdMicros: 73_400,
+    reads: [subject.label, object.label],
   };
 }
 
@@ -1559,6 +1613,7 @@ function partAnswer(
     },
     error: "",
     usdMicros: 21_200,
+    reads: [type],
   };
 }
 
@@ -1576,6 +1631,257 @@ function unpriced(x: Script): Script {
       x.result?.status === "budget_exhausted"
         ? `the question reached its limit of ${ASK_LIMITS.maxSteps} steps or ${ASK_LIMITS.maxWallSecs} seconds, or the model's context window, before an answer; ask something narrower`
         : x.error,
+  };
+}
+
+// ------------------------------------------------- a version with subgraphs
+
+/**
+ * A question of a version with subgraphs that no document quote answers:
+ * the first type it may read, by name, that the load holds entities of
+ * (Contracts by area's core: its customers), listed as rows. Undefined when
+ * it may read none.
+ */
+function rowsAnswer(
+  o: StoredOntology,
+  loadId: string,
+  readable: (type: string) => boolean,
+): Script | undefined {
+  const g = new LoadGraph(tenantGraph(o.tenantId), loadId);
+  const of = (type: string) =>
+    [...g.nodes()]
+      .filter((n) => n.label === type && n.props.entity_key !== undefined)
+      .sort(byEntity);
+  const type = [
+    ...new Set(
+      [...g.nodes()]
+        .filter((n) => !isFoundryLabel("node", n.label))
+        .map((n) => n.label),
+    ),
+  ]
+    .sort()
+    .find((t) => readable(t) && of(t).length);
+  if (type === undefined) return undefined;
+  const LIMIT = 100,
+    entities = of(type);
+  const output: QueryOutput = {
+    kind: "rows",
+    rows: entities
+      .slice(0, LIMIT)
+      .map((n) => ({ cells: [entityCell(n)], edges: [] })),
+    total: entities.length,
+  };
+  const asked = {
+    start: { type },
+    return: { rows: { columns: [{ at: 0 }], limit: LIMIT } },
+  };
+  const ran: OntologyQuery = {
+    start: { type, ids: null, text: null, where: [] },
+    steps: [],
+    filters: [],
+    return: {
+      rows: { columns: [{ at: 0, prop: null }], order_by: null, limit: LIMIT },
+    },
+  };
+  const blocks = [
+    {
+      para: `The load holds ${entities.length} ${type} ${entities.length === 1 ? "entity" : "entities"}; the table lists them [c1].`,
+    },
+  ];
+  const citations: AskCitation[] = [
+    {
+      marker: "c1",
+      evidence_id: "e2",
+      target: { result: { evidence_id: "e2" } },
+    },
+  ];
+  const visuals = knobs.askVisuals !== false;
+  return {
+    events: [
+      ...profiledOf(o, g),
+      call(1, "query", asked),
+      recorded(1, 2, `query: ${output.rows.length} of ${output.total} rows`),
+      call(2, "answer", { blocks, citations }),
+      ended(2, "answer"),
+      { event: "finished" },
+    ],
+    status: "answered",
+    result: {
+      status: "answered",
+      answer: { blocks },
+      citations,
+      queries: [
+        { evidence_id: "e2", query: ran, ...(visuals ? { output } : {}) },
+      ],
+      usage: usage({
+        input: 5_400,
+        cache_read: 3_000,
+        output: 260,
+        usd: 0.0198,
+      }),
+    },
+    error: "",
+    usdMicros: 19_800,
+    reads: [type],
+  };
+}
+
+/** `x` with every evidence id past e1 moved `by` on, as the engine numbers it. */
+function shiftEvidence<T>(x: T, by: number): T {
+  const moved = (id: string) =>
+    id.replace(/\be(\d+)\b/g, (m, n: string) =>
+      Number(n) > 1 ? `e${Number(n) + by}` : m,
+    );
+  const walk = (v: unknown, key = ""): unknown =>
+    Array.isArray(v)
+      ? v.map((x) => walk(x))
+      : v !== null && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]))
+        : typeof v === "string" && (key === "evidence_id" || key === "error")
+          ? moved(v)
+          : v;
+  return by ? (walk(x) as T) : x;
+}
+
+/** `xs` as a sentence lists them: "a", "a and b", "a, b and c". */
+const andList = (xs: readonly string[]) =>
+  xs.length < 2
+    ? xs.join("")
+    : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
+
+/**
+ * A script as the engine runs it on a version with subgraphs (`routing`,
+ * which `start`, its start open, has opened already): the start open as the
+ * `open_subgraphs` call the model didn't make, recorded as e2; then, routed,
+ * the opens of what its reads need (`script.reads`), each by the model
+ * (`route`), or with `askScopeWiden` after a search of every type that found
+ * them there (`widen`); pinned to subgraphs that can't read them, it ends
+ * not_opened instead. Its reads' evidence follows the opens'. An `absent`
+ * ending while a subgraph is unopened is recorded not_opened, as the
+ * engine's gate has it. Every outcome's result says where it read.
+ */
+function routed(
+  script: Script,
+  routing: Routing,
+  start: Opening | undefined,
+  g: LoadGraph,
+): Script {
+  const events: AskEvent[] = [];
+  let evidence = 1;
+  const opened = (callId: string, o: Opening, reason: string) => {
+    evidence += 1;
+    events.push(
+      {
+        event: "tool_call",
+        call_id: callId,
+        tool: "open_subgraphs",
+        input: { subgraphs: o.asked, reason },
+      },
+      {
+        event: "tool_result",
+        call_id: callId,
+        summary: o.summary,
+        evidence_id: `e${evidence}`,
+      },
+    );
+  };
+  // The engine's own open has the tool's name for its call id.
+  if (start) opened("open_subgraphs", start, "start");
+  const missing = [...new Set(script.reads || [])].filter(
+    (t) => !routing.readable(t),
+  );
+  const homes = [
+    ...new Set(missing.flatMap((t) => routing.homeOf(t) ?? [])),
+  ].sort();
+  const at =
+    script.events.findIndex(
+      (e) => e.event === "tool_result" && e.call_id === "load_profile",
+    ) + 1;
+  const profiled = script.events.slice(0, at);
+  if (missing.length && !routing.routed) {
+    // Pinned: it can't open them, so it says where it didn't look.
+    const read = [
+      ...(routing.base === undefined ? [] : [routing.base]),
+      ...("only" in routing.scope ? routing.scope.only : []),
+    ];
+    const reason = `What this question reads (${andList([...new Set(read)])}) holds no ${andList(missing)}.`,
+      gap = `${andList(missing)} ${missing.length === 1 ? "is" : "are"} in ${andList(homes)}, which this question doesn't read.`,
+      kind = "not_opened" as const;
+    return {
+      events: [
+        ...profiled,
+        ...events,
+        call(1, "cannot_answer", { reason, gap, kind }),
+        ended(1, "cannot_answer"),
+        { event: "finished" },
+      ],
+      status: "cannot_answer",
+      result: {
+        status: "cannot_answer",
+        reason,
+        gap,
+        kind,
+        queries: [],
+        usage: usage({ input: 3_600, output: 150, usd: 0.0124 }),
+        scope: routing.record(),
+      },
+      error: "",
+      usdMicros: 12_400,
+    };
+  }
+  if (missing.length) {
+    if (knobs.askScopeWiden) {
+      // A search of every type, whose hits say where they are.
+      const hits = [...g.nodes()].filter((n) =>
+        missing.includes(n.label),
+      ).length;
+      evidence += 1;
+      events.push(
+        {
+          event: "tool_call",
+          call_id: "toolu_s1",
+          tool: "find_entities",
+          input: { by: "text", value: missing[0]!.toLowerCase(), limit: 5 },
+        },
+        {
+          event: "tool_result",
+          call_id: "toolu_s1",
+          summary: `find_entities: ${Math.min(5, hits)} found`,
+          evidence_id: `e${evidence}`,
+        },
+      );
+      routing.found(missing);
+    }
+    opened(
+      "toolu_s2",
+      routing.open(homes),
+      `${andList(missing)} ${missing.length === 1 ? "is" : "are"} in ${andList(homes)}.`,
+    );
+  }
+  const shifted = shiftEvidence(
+    { events: script.events.slice(at), result: script.result },
+    evidence - 1,
+  );
+  // The gate: absent only once nothing that could hold it is unopened.
+  const gated = (e: AskEvent): AskEvent => {
+    const kind = (e as { input?: { kind?: unknown } }).input?.kind;
+    return e.event === "tool_call" &&
+      e.tool === "cannot_answer" &&
+      typeof kind === "string"
+      ? { ...e, input: { ...(e.input as object), kind: routing.ending(kind) } }
+      : e;
+  };
+  const end = shifted.result;
+  const result: AskResult | null = end && {
+    ...(end.status === "cannot_answer" && end.kind
+      ? { ...end, kind: routing.ending(end.kind) }
+      : end),
+    scope: routing.record(),
+  };
+  return {
+    ...script,
+    events: [...profiled, ...events, ...shifted.events.map(gated)],
+    result,
   };
 }
 
@@ -1692,6 +1998,7 @@ const toQuestion = (
   question: q.question,
   focusJson: q.focusJson,
   ...(q.validAt ? { validAt: q.validAt } : {}),
+  ...(q.scope ? { scope: scopeOut(q.scope) } : {}),
   status: q.status,
   resultJson: list ? listed(q.resultJson) : q.resultJson,
   error: q.error,
@@ -1791,6 +2098,10 @@ function focusOf(raw: string): string | undefined {
   );
 }
 
+/** The type of the entity a focus names, when it names one. */
+const focusType = (focusJson: string) =>
+  focusJson ? (JSON.parse(focusJson) as { type?: string }).type : undefined;
+
 /**
  * Asks a question of an ontology's load as the WFE's POST does, checks and
  * refusals in its order (./agent.ts asks through it as the person, as
@@ -1822,6 +2133,10 @@ export function askQuestion(req: MockRequest): MockReply {
       "INVALID_ARGUMENT",
       'focus_json: a focus is {"type", "id"}, {"type"?, "key"} or {"type"?, "name"}: exactly one of id, key and name, an id with its type, a key a string, an integer or an object of them',
     );
+  // A pick of no names, too many or one twice is refused here; one naming
+  // what isn't a subgraph once the version says which are.
+  const sent = sentScope(body.scope);
+  if (sent && "error" in sent) return fail("INVALID_ARGUMENT", sent.error);
   const validAt = body.validAt || "";
   const dayRefusal = validAt ? validAtRefusal(validAt) : undefined;
   if (dayRefusal) return fail("INVALID_ARGUMENT", dayRefusal);
@@ -1832,6 +2147,7 @@ export function askQuestion(req: MockRequest): MockReply {
   if (again)
     return again.question === text &&
       again.validAt === validAt &&
+      sameScope(again.scope, sent) &&
       visible(req, again)
       ? ok({ question: toQuestion(again) } satisfies QuestionResponse)
       : fail(
@@ -1884,28 +2200,132 @@ export function askQuestion(req: MockRequest): MockReply {
       "FAILED_PRECONDITION",
       "you read this load through grants, so it can't be asked as of a date; ask without valid_at",
     );
+  // A pick, against the version of the load it asks (checkScopePick).
+  const version = ontologyVersion(s.o.id, load.versionId);
+  const split = (version?.subgraphs || []).map((sg) => sg.name);
+  const partial = !!req.grantee?.load?.partial;
+  if (sent?.kind === "pick") {
+    if (!splitSubgraphsOn())
+      return fail(
+        "FAILED_PRECONDITION",
+        "choosing subgraphs isn't on for this workspace",
+      );
+    const names = (body.scope as { pick: { subgraphs: string[] } }).pick
+      .subgraphs;
+    // Of part of a load, only among the subgraphs its subgraph grants tell
+    // it of, in one answer for any other, so a pick never probes for the
+    // names of subgraphs of what it doesn't hold.
+    if (partial) {
+      const told = req
+        .grantee!.subgraphs(s.o.id)
+        .filter((n) => split.includes(n));
+      if (!told.length)
+        return fail(
+          "INVALID_ARGUMENT",
+          "you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access",
+        );
+      const hidden = names.find((n) => !told.includes(n));
+      if (hidden !== undefined)
+        return fail(
+          "INVALID_ARGUMENT",
+          `scope.pick names \`${hidden}\`, which is not a subgraph of this ontology you can read`,
+        );
+    }
+    if (!split.length)
+      return fail(
+        "INVALID_ARGUMENT",
+        "this ontology's version has no subgraphs to pick from",
+      );
+    // In the order sent, as the API names the first it lacks.
+    const unknown = names.find((n) => !split.includes(n));
+    if (unknown !== undefined)
+      return fail(
+        "INVALID_ARGUMENT",
+        `scope.pick names \`${unknown}\`; this version's subgraphs are ${split.join(", ")}`,
+      );
+  }
   const refusal = askRefusal(s.m.workspaceId, req.grantee?.principal);
   if (refusal) return refusal;
   const qid = id("q"),
     outcome = knobs.askOutcome || "answered";
   // Of a load it holds only some of, the agent is told what it holds.
-  const def = (ontologyVersion(s.o.id, load.versionId)?.definition || {}) as {
+  const def = (version?.definition || {}) as {
     ontology_toml?: unknown;
     mappings_toml?: unknown;
   };
-  const view = req.grantee?.load?.partial
-    ? viewOf(
-        req.grantee.visibility(s.o.id),
-        String(def.ontology_toml || ""),
-        String(def.mappings_toml || ""),
-      )
+  // Holding part of it, it is told of the subgraphs its subgraph grants
+  // give now, as the worker reads them at each attempt; told of none, it
+  // asks the version whole (toldOntology), so nothing routes or says where.
+  // Told of some, its visibility says which, and the engine names no other:
+  // where what it holds shows another, it asks the version whole too.
+  const told = partial
+    ? req.grantee!.subgraphs(s.o.id).filter((n) => split.includes(n))
     : undefined;
-  // A question about invoices billed, unpaid or overdue reads them alone.
-  const script = view
-    ? partAnswer(s.o, load.id, view, outcome)
-    : outcome === "answered" && asksInvoices(text)
-      ? invoiceAnswer(s.o, load.id)
-      : answer(s.o, load.id, outcome, !!req.grantee);
+  const view =
+    partial && req.grantee
+      ? viewOf(
+          told?.length
+            ? { ...req.grantee.visibility(s.o.id), subgraphs: told }
+            : req.grantee.visibility(s.o.id),
+          toldOntology(String(def.ontology_toml || ""), told || []),
+          String(def.mappings_toml || ""),
+        )
+      : undefined;
+  // Of a version with subgraphs, where it reads: the scope it was sent, or
+  // its thread's, as the worker resolves it (the mock when it is asked, the
+  // worker at each attempt), then the engine's routing of it.
+  const thread = body.threadId
+    ? state.questions.filter(
+        (q) => q.threadId === body.threadId && visible(req, q),
+      )
+    : [];
+  // Holding part of the load, it picks among the subgraphs its grants give.
+  const engine = resolveScope(
+    told?.length === 0 ? [] : split,
+    splitSubgraphsOn(),
+    told ? (n) => told.includes(n) : anyPick,
+    sent,
+    thread.map((q) => ({
+      scope: q.scope,
+      record: q.resultJson
+        ? (JSON.parse(q.resultJson) as AskResult).scope
+        : undefined,
+    })),
+  );
+  const layout =
+    engine &&
+    (view
+      ? layoutOf(view.ontologyToml, view.mappingsToml)
+      : layoutOf(
+          String(def.ontology_toml || ""),
+          String(def.mappings_toml || ""),
+        ));
+  const routing =
+    engine && layout?.kind === "split"
+      ? new Routing(
+          layout,
+          engine,
+          focusType(focusJson),
+          text,
+          view ? view.ontologyToml : String(def.ontology_toml || ""),
+        )
+      : undefined;
+  const start = routing?.start();
+  const readable = (type: string) => !routing || routing.readable(type);
+  const g = new LoadGraph(tenantGraph(s.o.tenantId), load.id);
+  // A question about invoices billed, unpaid or overdue reads them alone;
+  // of a version with subgraphs, one no document quote answers reads the
+  // first type it may.
+  const plain =
+    (view
+      ? partAnswer(s.o, load.id, view, outcome)
+      : outcome === "answered" && asksInvoices(text)
+        ? invoiceAnswer(s.o, load.id)
+        : routing && outcome === "answered" && !quotedFact(g)
+          ? rowsAnswer(s.o, load.id, readable)
+          : undefined) ??
+    answer(s.o, load.id, outcome, !!req.grantee, readable);
+  const script = routing ? routed(plain, routing, start, g) : plain;
   const q: StoredQuestion = {
     id: qid,
     workspaceId: s.m.workspaceId,
@@ -1916,6 +2336,7 @@ export function askQuestion(req: MockRequest): MockReply {
     question: text,
     focusJson,
     validAt,
+    ...(sent ? { scope: sent } : {}),
     clientToken,
     askedByUserId: req.principal.user.id,
     ...(req.grantee ? { grantee: req.grantee.principal } : {}),

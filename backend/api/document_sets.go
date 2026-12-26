@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontologyplan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -29,7 +30,7 @@ const (
 	// a generation gives the agent each set it picks as a source with up to
 	// ontologyagent.MaxSetDocuments documents. A workspace whose ontologies'
 	// sets became its own may hold more; it can't create another then.
-	maxDocumentSets = 20
+	maxDocumentSets = ontologyplan.MaxDocumentSets
 )
 
 // CreateFoundryDocumentSet adds a named set to the workspace, a folder of

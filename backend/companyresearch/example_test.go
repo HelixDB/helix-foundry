@@ -101,3 +101,10 @@ func ExampleResearch_Answered() {
 	// map[q1:The sales team] <nil>
 	// map[] the research asked no question "q7"
 }
+
+func ExampleParseAdvice() {
+	a, _ := companyresearch.ParseAdvice(json.RawMessage(`{"suggest": "plan", "reason": "Sales and support are apart."}`))
+	fmt.Println(a.Plan, a.Reason)
+	// Output:
+	// true Sales and support are apart.
+}

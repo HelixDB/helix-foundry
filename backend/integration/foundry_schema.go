@@ -77,12 +77,22 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "set_current_load", doc: "{load_id}: a ready or partial load, a staged one included, becomes the one the Explorer, Records and questions read."},
 	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing), a staged one included, and deletes what it wrote so far; the current load and version stay as they are. " +
 		"The current load, or one no job is writing, is refused."},
+	{name: "reload_subgraphs", doc: "{load_id, subgraphs, version_id}: brings 1 to 16 subgraphs of the ontology's current load up to their tables' newest sync in place, " +
+		"every other table as the load holds it, then reads the documents the load waits for; a person's, not an agent key's. Only where helix_foundry_get_load lists the load's subgraphs: " +
+		"each says its tables_behind, documents_waiting and why it is blocked, if it is. A subgraph that shares a table with another (shared_with) diffs that one's rows of it too. " +
+		"version_id (optional), the load's remap_version_id, also moves the load to the ontology's current version in place, when the versions differ only inside the subgraphs named and " +
+		"by changes that destroy nothing; otherwise the reload ends saying so. Offer a full load (create_load) instead when a subgraph is blocked, the version enriches people, " +
+		"a table was never synced, the load holds no snapshot of a table, or the reload failed: one that may have written part of its subgraphs queues a full load itself. " +
+		"Refused where reloading a subgraph is off, for a load that is not current or not ready or partial, and while a job of the ontology runs."},
 	{name: "delete_load", doc: "{load_id}: deletes a ready, partial or failed load that is not current, such as a staged load you won't make current, which frees the one staged slot. " +
 		"The current load, or one a job is writing (cancel_load stops that), is refused."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +
 		"Only document routes (extraction.*), rules, constraints and the People enrichment item are edited; an existing type takes new identifiers and new props that People enrichment, a route or a mapping of the edits fills; " +
 		"an existing table mapping takes only new props bound to columns its table already has (put the type with the prop too); a new link is the one People enrichment states or one a route reads. " +
-		"No new type or table mapping, and no other change to a type, link or mapping: generate_ontology builds those on the current version."},
+		"No new type or table mapping, and no other change to a type, link or mapping: generate_ontology builds those on the current version. " +
+		"Only when the version reads split_available, a partition in place of edits, {version_id, partition, dry_run} with partition {subgraphs: {name: {description, uses, exports}}, homes: {types, relations, rules, constraints}}, " +
+		"splits it into subgraphs and changes nothing else: homes.types names every type's subgraph, uses the subgraphs whose exported types each one sees, exports the types of its own that they see. " +
+		"Once the ontology declares subgraphs, a rule or constraint put carries subgraph, the subgraph it belongs to."},
 	{name: "upload_document",
 		doc: "{set_id, name, size_bytes, sha256}: the file's name, ending .md, .markdown, .mdx, .txt, .json, .csv, .tsv, .jsonl, .ndjson, .parquet, .pdf or .vtt; its exact size " +
 			"(at most 1 MiB for Markdown, MDX, text and WebVTT and 3 MiB for the rest, unless the stamp says otherwise); and its lowercase hex SHA-256. " +
@@ -217,6 +227,13 @@ func foundryOperationSchema(s *Service, allows func(string) bool) *jsonschema.Sc
 	schema.Properties["operation"].Enum = names
 	schema.Properties["target"].Description = target
 	schema.Properties["payload"].Description = payloads
+	return schema
+}
+
+// askInputSchema is helix_foundry_ask's input schema, its scope's modes listed.
+func askInputSchema() *jsonschema.Schema {
+	schema := schemaFor[AskFoundryInput]()
+	schema.Properties["scope"].Properties["mode"].Enum = []any{scopeAuto, scopePick, scopeAll}
 	return schema
 }
 

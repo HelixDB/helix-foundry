@@ -90,6 +90,10 @@ const configure = (config: {
   // for, as the backend's Host.SendsMail.
   localMail?: boolean;
   automationsDisabled?: boolean;
+  // Seeds "Contracts by area", split into core and billing and loaded in
+  // full (splitAndLoad); per subgraph, the tables synced since.
+  reloadFixture?: boolean;
+  tablesBehind?: Record<string, number>;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -2408,4 +2412,32 @@ test("records how much an ontology helped an agent, as a hosted Foundry does", a
   await expect(
     page.getByRole("note").filter({ hasText: "Made by the Foundry agent" }),
   ).toContainText("Invoice check");
+});
+
+test("reloads a subgraph of the current load in place", async ({ page }) => {
+  await configure({
+    reloadFixture: true,
+    tablesBehind: { billing: 1 },
+    loadStepMs: 300,
+  });
+  await page.goto("/ontology/ont_acme_areas#loads");
+  const grid = page.getByRole("grid", {
+    name: "Subgraphs of the current load",
+  });
+  const billing = grid.getByRole("row").filter({
+    has: page.locator('[aria-colindex="1"]').getByText("billing", {
+      exact: true,
+    }),
+  });
+  await expect(billing).toContainText("1 table synced since");
+  await page.getByRole("button", { name: "Reload billing" }).click();
+  const dialog = page.getByRole("dialog", { name: "Reload subgraphs of v3?" });
+  await expect(
+    dialog.getByRole("checkbox", { name: /^billing\b/ }),
+  ).toBeChecked();
+  await dialog.getByRole("button", { name: "Reload 1 subgraph" }).click();
+  await expect(billing.locator('[aria-colindex="2"]')).toContainText(
+    "Up to date",
+    { timeout: 20_000 },
+  );
 });

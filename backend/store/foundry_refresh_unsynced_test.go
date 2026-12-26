@@ -116,6 +116,19 @@ func TestFoundryRefreshOfAnUnsyncedMappedTable(t *testing.T) {
 		assert.NotNil(t, c.ontologyNow(t).RefreshDueAt, "synced again, the refresh can succeed")
 	})
 
+	// A version maps a table by its exact name, so one whose name changed by
+	// case alone is as gone as any renamed one.
+	t.Run("a table renamed by case alone is no longer synced", func(t *testing.T) {
+		ctx := context.Background()
+		c, _ := unsyncedFixture(t, "UNSE")
+		ws := c.ontology.WorkspaceID
+		require.NoError(t, c.db.UpsertConnectorTable(ctx, &model.ConnectorTable{ID: id26("CT-UNSE-renamed"), ConnectorID: c.connector.ID, WorkspaceID: ws,
+			TableName: "Customers", Columns: json.RawMessage(`[]`), PrimaryKey: json.RawMessage(`[]`), ForeignKeys: json.RawMessage(`[]`),
+			S3Key: "UNSE-Customers", SyncID: c.sync.ID, SyncedAt: time.Now()}, nil, syncWorker))
+		require.NoError(t, c.db.OweFoundryRefreshes(ctx, ws, c.connector.ID, c.sync.ID, []string{"Customers", "orders"}, time.Millisecond))
+		assert.Nil(t, c.ontologyNow(t).RefreshDueAt, "a sync of another table owes no refresh that can't succeed")
+	})
+
 	// Deleting the connector owes the refresh that says why, once.
 	t.Run("a deleted connector owes the refresh once", func(t *testing.T) {
 		ctx := context.Background()

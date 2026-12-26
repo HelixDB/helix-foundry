@@ -26,7 +26,7 @@
           }
         },
         "rules": {
-          "description": "Counts over the whole revised draft, never only changed items.",
+          "description": "Counts over the whole revised draft, never only changed items. A partition measures\nnothing, so its counts are its parent's: `evaluated` may be less than `count`.",
           "$ref": "#/$defs/RuleCounts"
         },
         "status": {
@@ -75,6 +75,161 @@
     }
   ],
   "$defs": {
+    "Boundary": {
+      "description": "A boundary error's code: which rule of an ontology's subgraphs a finding is about.",
+      "oneOf": [
+        {
+          "description": "A `[subgraphs.<name>]` table whose name can't name a subgraph.",
+          "type": "string",
+          "const": "subgraph_name"
+        },
+        {
+          "description": "More than [`MAX_SUBGRAPHS`] tables.",
+          "type": "string",
+          "const": "too_many_subgraphs"
+        },
+        {
+          "description": "A blank description.",
+          "type": "string",
+          "const": "subgraph_description_empty"
+        },
+        {
+          "description": "A description over [`MAX_SUBGRAPH_DESCRIPTION`] bytes.",
+          "type": "string",
+          "const": "subgraph_description_too_long"
+        },
+        {
+          "description": "`uses` names no declared subgraph.",
+          "type": "string",
+          "const": "unknown_use"
+        },
+        {
+          "description": "`uses` names its own subgraph.",
+          "type": "string",
+          "const": "uses_itself"
+        },
+        {
+          "description": "Subgraphs that use each other in a loop. Reported once a file, for its first loop: from\nthe first subgraph by name that is on a loop, a shortest way back to it, searched\nbreadth first with each subgraph's `uses` in name order.",
+          "type": "string",
+          "const": "uses_cycle"
+        },
+        {
+          "description": "`exports` names something that isn't a type.",
+          "type": "string",
+          "const": "export_not_type"
+        },
+        {
+          "description": "`exports` names a type of another subgraph.",
+          "type": "string",
+          "const": "export_elsewhere"
+        },
+        {
+          "description": "A `subgraph` key that names no declared subgraph.",
+          "type": "string",
+          "const": "unknown_subgraph"
+        },
+        {
+          "description": "A `subgraph` key in an ontology that declares no subgraphs.",
+          "type": "string",
+          "const": "subgraph_without_subgraphs"
+        },
+        {
+          "description": "No `subgraph` key in an ontology that declares subgraphs.",
+          "type": "string",
+          "const": "no_subgraph"
+        },
+        {
+          "description": "A link between types of two subgraphs neither of which uses the other, so it has no\nsubgraph.",
+          "type": "string",
+          "const": "link_unbridged"
+        },
+        {
+          "description": "A link's end in another subgraph, which that subgraph doesn't export.",
+          "type": "string",
+          "const": "end_not_exported"
+        },
+        {
+          "description": "A link that implies a relation of another subgraph.",
+          "type": "string",
+          "const": "implies_across"
+        },
+        {
+          "description": "A relation that implies, or is the inverse of, a relation of another subgraph.",
+          "type": "string",
+          "const": "relation_across"
+        },
+        {
+          "description": "A chain through a link or relation its owner's subgraph can't read.",
+          "type": "string",
+          "const": "chain_step_hidden"
+        },
+        {
+          "description": "A rule or constraint whose body names a type its subgraph can't see, or a link or\nrelation it can't read.",
+          "type": "string",
+          "const": "rule_reads_hidden"
+        },
+        {
+          "description": "A rule or constraint that reads a predicate rules of another subgraph define.",
+          "type": "string",
+          "const": "rule_reads_private"
+        },
+        {
+          "description": "Two rule tables of different subgraphs that define one predicate, on the later by name.",
+          "type": "string",
+          "const": "rule_shares_predicate"
+        },
+        {
+          "description": "A rule that derives a link or a relation of another subgraph.",
+          "type": "string",
+          "const": "rule_foreign_head"
+        },
+        {
+          "description": "A mapping that writes into more than one subgraph. `first` and `second` are the first\nwrites (fills, then creates, then links; by name) into the two subgraphs first by name.",
+          "type": "string",
+          "const": "mapping_spans_subgraphs"
+        },
+        {
+          "description": "A binding that creates a type of another subgraph than its mapping's when it is missing.",
+          "type": "string",
+          "const": "mapping_creates_foreign"
+        },
+        {
+          "description": "A binding that looks up a type its mapping's subgraph can't see.",
+          "type": "string",
+          "const": "mapping_resolves_hidden"
+        },
+        {
+          "description": "An extraction route that writes into more than one subgraph. `first` and `second` are as\na mapping's ([`BoundaryError::MappingSpansSubgraphs`]).",
+          "type": "string",
+          "const": "route_spans_subgraphs"
+        },
+        {
+          "description": "A route type its route's subgraph can't see.",
+          "type": "string",
+          "const": "route_resolves_hidden"
+        },
+        {
+          "description": "An enrichment whose work history link belongs to another subgraph than its type.",
+          "type": "string",
+          "const": "enrichment_spans_subgraphs"
+        },
+        {
+          "description": "A partition's `homes` names something the version doesn't have.",
+          "type": "string",
+          "const": "plan_unknown_item"
+        },
+        {
+          "description": "A relation, rule or constraint a partition leaves out and can't place: nothing it names\nhas a subgraph. Never a type: one left out has [`BoundaryError::NoSubgraph`].",
+          "type": "string",
+          "const": "plan_unplaced"
+        },
+        {
+          "description": "The errors a report left out past its first hundred.",
+          "type": "string",
+          "const": "more"
+        }
+      ]
+    },
     "Card": {
       "description": "The same per-item evidence envelope the `evaluate` tool returns.",
       "type": "object",
@@ -356,6 +511,17 @@
       "description": "A revision finding; item ids remain strings so refused unknown ids can be reported.",
       "type": "object",
       "properties": {
+        "boundary": {
+          "description": "Which boundary between subgraphs it breaks, when it breaks one: the stable code a\nreader acts on, where `message` is for a person.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Boundary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "code": {
           "description": "Machine-readable reason.",
           "$ref": "#/$defs/Code"
@@ -379,7 +545,7 @@
       ]
     },
     "ItemId": {
-      "description": "One item of a draft: a piece of `ontology.toml` or `mappings.toml`, or a competency question\nor gap of the review. Together the items cover both files, each piece in exactly one item:\n\n| Item | Owns |\n|---|---|\n| `type.T` | all of `[types.T]` |\n| `link.l` | `from`, `to`, `description`, `props` and `identity` of `[links.l]` |\n| `link.l.cardinality` | `cardinality = \"one\"` (the default `many` is no item) |\n| `link.l.required` | `required = true` |\n| `link.l.implies.t` | `t` in `implies` |\n| `link.l.inverse_of` | `inverse_of` |\n| `link.l.symmetric`, `link.l.transitive` | `symmetric = true`, `transitive = true` |\n| `link.l.chain.a.b` | the chain `[\"a\", \"b\"]` in `chain` |\n| `relation.r` | `description` of `[relations.r]`; its declarations are `relation.r.implies.t` and so on, as for links |\n| `rule.r`, `constraint.c` | all of `[rules.r]`, `[constraints.c]` |\n| `mapping.m` | all of `[mappings.m]`, its bindings included |\n| `extraction.name` | all of `[extractions.name]`, its document selector, types and links |\n| `enrichment.name` | all of `[enrichments.name]`: People enrichment of one type |\n| `cq.ID`, `gap.ID` | a competency question, a gap (review data, in no file) |\n\nThe file headers (`version`, and `ontology` in `mappings.toml`) belong to no item: the\nharness sets them.",
+      "description": "One item of a draft: a piece of `ontology.toml` or `mappings.toml`, or a competency question\nor gap of the review. Together the items cover both files, each piece in exactly one item:\n\n| Item | Owns |\n|---|---|\n| `subgraph.S` | all of `[subgraphs.S]` |\n| `type.T` | all of `[types.T]` |\n| `link.l` | `from`, `to`, `description`, `props` and `identity` of `[links.l]` |\n| `link.l.cardinality` | `cardinality = \"one\"` (the default `many` is no item) |\n| `link.l.required` | `required = true` |\n| `link.l.implies.t` | `t` in `implies` |\n| `link.l.inverse_of` | `inverse_of` |\n| `link.l.symmetric`, `link.l.transitive` | `symmetric = true`, `transitive = true` |\n| `link.l.chain.a.b` | the chain `[\"a\", \"b\"]` in `chain` |\n| `relation.r` | `description` of `[relations.r]`; its declarations are `relation.r.implies.t` and so on, as for links |\n| `rule.r`, `constraint.c` | all of `[rules.r]`, `[constraints.c]` |\n| `mapping.m` | all of `[mappings.m]`, its bindings included |\n| `extraction.name` | all of `[extractions.name]`, its document selector, types and links |\n| `enrichment.name` | all of `[enrichments.name]`: People enrichment of one type |\n| `cq.ID`, `gap.ID` | a competency question, a gap (review data, in no file) |\n\nThe file headers (`version`, and `ontology` in `mappings.toml`) belong to no item: the\nharness sets them.",
       "type": "string"
     },
     "RuleCounts": {

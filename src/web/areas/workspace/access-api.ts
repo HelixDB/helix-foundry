@@ -16,7 +16,7 @@ import type {
   SetFoundryMemberRestrictedResponse,
 } from "../../../shared/wfe";
 import { api } from "../../api";
-import type { Principal } from "./access-model";
+import type { Principal, SubgraphRef } from "./access-model";
 
 // Settings › Access's WFE calls, and restricted mode's: the workspace's
 // grants, teams and restricted members, who reads what through them, what
@@ -68,26 +68,42 @@ export const keysQuery = (ws: string) => ({
 /**
  * Replaces a principal's grants (none takes them all away), and sets its
  * Usage permission (`workflows` on the wire) when `workflows` is given.
+ * `subgraphs` replaces its subgraph grants only when given (an empty list
+ * takes them all away): a save that didn't touch them leaves them out, so
+ * they stay as they are.
  */
 export const setGrants = (
   ws: string,
   principal: Principal,
   targets: FoundryAccessTarget[],
   workflows?: boolean,
+  subgraphs?: readonly SubgraphRef[],
 ) =>
   api<SetFoundryAccessGrantsResponse>(
     `${access(ws)}/grants`,
-    { principal, targets, workflows } satisfies SetFoundryAccessGrantsRequest,
+    {
+      principal,
+      targets,
+      workflows,
+      ...(subgraphs && { subgraphGrants: { refs: [...subgraphs] } }),
+    } satisfies SetFoundryAccessGrantsRequest,
     "PUT",
   );
 
-/** Who reads an ontology through grants now and wouldn't after `change`. */
-export const previewChange = async (ws: string, change: FoundryAccessChange) =>
-  (
-    await api<PreviewFoundryAccessChangeResponse>(`${access(ws)}:preview`, {
-      change,
-    })
-  ).losses || [];
+/**
+ * Who reads an ontology through grants now and wouldn't after `change`,
+ * and whom a subgraph grant would give more.
+ */
+export const previewChange = async (
+  ws: string,
+  change: FoundryAccessChange,
+) => {
+  const r = await api<PreviewFoundryAccessChangeResponse>(
+    `${access(ws)}:preview`,
+    { change },
+  );
+  return { losses: r.losses || [], gains: r.gains || [] };
+};
 
 /** Restricts a plain member to what grants give, or lifts it. */
 export const setRestricted = (

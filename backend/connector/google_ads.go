@@ -441,6 +441,11 @@ func (t googleAdsTable) floor(today time.Time) time.Time {
 	return googleAdsFloor(today)
 }
 
+// googleAdsImpact is a message Google Ads selects only whole: a query that
+// names a field inside it is refused, so its columns' fields are read from
+// the message in the answer.
+const googleAdsImpact = "recommendation.impact"
+
 // googleAdsMetrics are the metrics of the campaign, ad group, ad and
 // keyword days.
 var googleAdsMetrics = []googleAdsColumn{
@@ -585,7 +590,7 @@ var googleAdsTables = []googleAdsTable{
 			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
 		}},
 	// Google's recommendations as they stand, with what each is expected
-	// to change.
+	// to change (googleAdsImpact).
 	{name: "recommendations", from: "recommendation", key: []string{"recommendation_id"}, columns: []googleAdsColumn{
 		{"recommendation_id", "recommendation.resource_name", googleAdsName}, {"type", "recommendation.type", googleAdsText},
 		{"campaign_id", "recommendation.campaign", googleAdsResourceID}, {"ad_group_id", "recommendation.ad_group", googleAdsResourceID},
@@ -823,8 +828,12 @@ func (t googleAdsTable) since(start, today time.Time, recent int) time.Time {
 func (t googleAdsTable) query(from, to time.Time, limit int) string {
 	var fields []string
 	for _, c := range t.stored() {
-		if c.field != "" && !slices.Contains(fields, c.field) {
-			fields = append(fields, c.field)
+		field := c.field
+		if strings.HasPrefix(field, googleAdsImpact+".") {
+			field = googleAdsImpact
+		}
+		if field != "" && !slices.Contains(fields, field) {
+			fields = append(fields, field)
 		}
 	}
 	var where []string
@@ -1273,9 +1282,10 @@ func googleAdsShown(id string) string {
 
 // call sends one request for customer (the login customer goes with it)
 // and returns the answer whose status is 200, its body still to be read,
-// or an error. A 401 is sent again once under a new token; a 5xx, and a
-// quota or rate limit Google asks to wait out for no longer than a retry
-// sleeps, are retried; a longer one is refused with when it lifts.
+// or an error. A 401 is sent again once under a new token; a 5xx, a
+// connection dropped before the answer (resend), and a quota or rate limit
+// Google asks to wait out for no longer than a retry sleeps, are retried; a
+// longer one is refused with when it lifts. Every call only reads.
 func (c *googleAdsClient) call(ctx context.Context, method, path string, body any, customer string) (*http.Response, error) {
 	var payload []byte
 	if body != nil {
@@ -1303,11 +1313,15 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		if c.login != "" && customer != "" {
 			req.Header.Set("login-customer-id", c.login)
 		}
+		readOnly(req)
 		res, err := c.kind.http.Do(req)
 		switch {
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		case err != nil:
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not reach Google Ads; try again")
 		case res.StatusCode == http.StatusOK:
 			return res, nil
@@ -1315,6 +1329,9 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		out, err := io.ReadAll(io.LimitReader(res.Body, googleAdsErrorBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not read Google Ads' answer; try again")
 		}
 		e := googleAdsFailureOf(res.StatusCode, out)

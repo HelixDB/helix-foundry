@@ -1,0 +1,141 @@
+/* A split ontology's subgraphs in the Ontologies panel (ontologies-panel.tsx):
+   a group under Overview that folds, a row for each with its type count.
+   Apart from ontology.css, which the MCP Apps views bundle whole. */
+.on-panel-subgraphs ul {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 2px 14px;
+  padding: 0;
+  list-style: none;
+}
+.on-panel-fold {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--hf-text-base);
+  text-align: left;
+  cursor: pointer;
+}
+.on-panel-fold svg {
+  flex: none;
+  margin: 0 -2px 0 -4px;
+}
+.on-panel-fold:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.on-panel-subgraphs .hf-subnav-link > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.on-panel-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Make current's warning about a version's unverified subgraphs
+   (make-current.tsx), inside a confirmation. */
+.on-unverified-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.on-unverified-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The Subgraphs tab (version-subgraphs.tsx): a subgraph's hue beside its
+   name, its status with who verified it and when, and its actions. */
+.on-subgraph-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.on-subgraph-status {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+.on-subgraph-status small {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.on-subgraph-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* Reloading subgraphs of the current load (reload.tsx): a row's status with
+   its notes, the Load dialog's checklist, and its read's failure. */
+.on-reload-status {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.3;
+}
+.on-reload-status small {
+  max-width: 100%;
+  font-size: var(--hf-text-xs);
+}
+.on-reload-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.on-reload-row {
+  align-items: flex-start;
+  font-size: var(--hf-text-sm);
+}
+.on-reload-row input {
+  margin-top: 2px;
+}
+.on-reload-row.is-blocked {
+  color: var(--hf-muted);
+}
+.on-reload-row-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.on-reload-row-text small {
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+}
+.on-reload-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* The Load dialog's New load | Reload subgraphs choice, above its body. */
+.on-load-mode {
+  margin-bottom: var(--hf-space-2);
+}
+/* Under an answer (ask.tsx ScopeRow): a subgraph it read that is being
+   reloaded, failed or is partly read. */
+.ak-scope-notes {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}

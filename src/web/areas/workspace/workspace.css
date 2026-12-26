@@ -499,6 +499,62 @@
   margin: 0;
   font-size: var(--hf-text-base);
 }
+/* The grants editor's By subgraph (access-subgraphs.tsx) above its sources. */
+.wk-access-pickers {
+  display: grid;
+  align-content: start;
+  gap: var(--hf-space-2);
+  min-width: 0;
+}
+.wk-access-subgraph-group {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.wk-access-subgraph-group h5 {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  font-weight: 500;
+}
+.wk-access-subgraph-group .wk-note {
+  margin: 0;
+}
+.wk-access-subgraph {
+  align-items: flex-start;
+}
+.wk-access-subgraph > input {
+  margin-top: 3px;
+}
+.wk-access-hue {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-top: 6px;
+  border-radius: 50%;
+}
+.wk-access-source small.wk-access-line,
+.wk-access-held small.wk-access-line {
+  display: block;
+}
+.wk-access-source small.wk-access-state {
+  color: var(--hf-warning-text);
+}
+.wk-access-held {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-1);
+  font-size: var(--hf-text-base);
+}
+.wk-access-held small {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.wk-access-subgraphs .on-card {
+  margin: 4px 0;
+}
+
 .wk-access-source small,
 .wk-access-lacks small {
   color: var(--hf-muted);

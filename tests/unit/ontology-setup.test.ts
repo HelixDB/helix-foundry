@@ -70,6 +70,45 @@ describe("ontologySetup", () => {
     ).toEqual({ step: "explore", state: "todo" });
   });
 
+  it("drafts through a subgraph plan while one is live, its versions included", () => {
+    for (const plan of [
+      { id: "p", state: "proposed" },
+      { id: "p", state: "running", entryName: "core" },
+      { id: "p", state: "holding", holdReason: "review", entryName: "core" },
+    ] as const) {
+      expect(
+        ontologySetup(
+          facts(
+            { livePlan: plan },
+            {
+              versions: [{ id: "v1" }],
+              generations: [
+                generation("ONTOLOGY_GENERATION_STATUS_RUNNING", {
+                  planStep: { planId: "p", entry: 1 },
+                }),
+              ],
+            },
+          ),
+        ),
+      ).toEqual({ step: "draft", state: "planning", plan });
+    }
+    // Once a version is current, the plan's runs don't hold the setup back.
+    expect(
+      ontologySetup(
+        facts({ ...current, livePlan: { id: "p", state: "running" } }),
+      ),
+    ).toEqual({ step: "load", state: "todo" });
+    // A failed proposal fails the draft, saying so as a proposal.
+    const proposal = generation("ONTOLOGY_GENERATION_STATUS_FAILED", {
+      propose: { kind: "draft" },
+    });
+    expect(ontologySetup(facts({}, { generations: [proposal] }))).toEqual({
+      step: "draft",
+      state: "failed",
+      generation: proposal,
+    });
+  });
+
   it("drafts until a generation is live, then shows it running, queued or not", () => {
     for (const status of [
       "ONTOLOGY_GENERATION_STATUS_QUEUED",
