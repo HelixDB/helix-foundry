@@ -270,6 +270,20 @@ func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) jso
 	return encodeJSON(fields)
 }
 
+// WindowReader reads some days of its daily tables again, apart from the
+// change cursor.
+type WindowReader interface {
+	Kind
+	// Windows says table holds rows by day that Window reads.
+	Windows(table string) bool
+	// Scope fingerprints whose rows a full read of src stores. Rows are
+	// merged only into a table stored under the same scope.
+	Scope(src Source) (string, error)
+	// Window replaces the days from to to (both inclusive) of tables, each
+	// one Windows says, with what the source returns, deleting no other row.
+	Window(ctx context.Context, src Source, tables []Table, from, to time.Time, w ChangeWriter) error
+}
+
 // ChangeOverlap is how far a time cursor reaches back before the read that
 // set it: "updated after" filters and clocks are not exact, and a row read
 // twice changes nothing.

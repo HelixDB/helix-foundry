@@ -10268,6 +10268,13 @@
         "followUp": {
           "type": "boolean",
           "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source or a Clay source refuses it\n(FAILED_PRECONDITION): it syncs when pieces arrive."
+        },
+        "windowStart": {
+          "type": "string",
+          "description": "Read only the daily reports' days window_start to window_end (both\ninclusive, YYYY-MM-DD, set together): those days are replaced by what\nthe source returns and every other row and table stays, as do the\nchange cursor and the settings. For a source that has read them in full\nonce; Google Ads takes it (FAILED_PRECONDITION elsewhere). Not with\nfull or follow_up."
+        },
+        "windowEnd": {
+          "type": "string"
         }
       }
     },

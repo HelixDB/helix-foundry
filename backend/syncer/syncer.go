@@ -379,6 +379,18 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
+	if wr, ok := kind.(connector.WindowReader); ok {
+		scope, err := wr.Scope(*src)
+		if err != nil {
+			return res, classify(err)
+		}
+		r.scopes = map[string]string{}
+		for _, t := range tables {
+			if wr.Windows(t.Name) {
+				r.scopes[t.Name] = scope
+			}
+		}
+	}
 	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
@@ -450,6 +462,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
+	if sync.WindowStart != "" {
+		return r.readWindow(ctx, tables, plan, res)
+	}
 	reader, follows := kind.(connector.ChangeReader)
 	// A Pushed kind's rows arrive only through Helix: a change read is the
 	// only way to see them, so the plan's capture methods don't apply.
@@ -465,7 +480,11 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			// every sync, unless the kind Resets it whenever it changed.
 			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
-			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
+			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
+				// Changes never merge into rows of another scope, unless the
+				// full read that would replace them failed: its next is due as
+				// any failed table's is (failTable).
+				r.otherScope(t.Name) && !overLimit(previous[t.Name]))
 		}
 	}
 	r.followed = followed
@@ -803,6 +822,8 @@ func (s *Syncer) plan(ctx context.Context, workspaceID string, kind connector.Ki
 
 // run is one attempt's state: what it read, and the tables it wrote.
 type run struct {
+	// scopes is each windowed table's connector.WindowReader.Scope today.
+	scopes   map[string]string
 	s        *Syncer
 	sync     *model.ConnectorSync
 	kind     connector.Kind
@@ -850,7 +871,8 @@ const (
 	tableUnreadable tableCause = iota
 	// tableOverInFull is a full read that stopped at a limit.
 	tableOverInFull
-	// tableOverInMerge is a merge of changes that went over a limit.
+	// tableOverInMerge is a merge of changes that went over a limit, or one
+	// the stored rows can't take (otherScope).
 	tableOverInMerge
 )
 
@@ -957,6 +979,20 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil
+}
+
+// otherScope reports a stored table whose rows were last read in full under
+// other settings than today's (connector.WindowReader.Scope).
+func (r *run) otherScope(table string) bool {
+	p := r.previous[table]
+	return p != nil && p.SourceScope != r.scopes[table]
+}
+
+// failOtherScope fails alone a table whose stored rows can't take the days
+// just read (otherScope).
+func (r *run) failOtherScope(ctx context.Context, table string) error {
+	return r.failTable(ctx, &tableFailure{table: table, cause: tableOverInMerge, message: fmt.Sprintf(
+		"table %s wasn't updated: its stored days may be of other settings, which only a sync in full replaces", table)})
 }
 
 // overLimit reports a stored table whose last full read stopped at a limit
@@ -1419,6 +1455,8 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		case !followed[table.Name] && r.waits(table.Name):
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
+		case r.otherScope(table.Name):
+			err = r.failOtherScope(ctx, table.Name)
 		case set == nil || set.Empty():
 			r.keep(r.previous[table.Name])
 			err = r.docs.finish(ctx, table.Name, nil, nil)
@@ -1436,6 +1474,73 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		return nil, err
 	}
 	return next, nil
+}
+
+// readWindow reads the sync's days again of the stored daily tables and
+// merges them: every other row and table stays, as does the change cursor.
+// A report stored under other settings fails alone (failOtherScope).
+func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *foundryplan.Plan, res Result) (Result, error) {
+	reader, ok := r.kind.(connector.WindowReader)
+	from, ferr := time.Parse(time.DateOnly, r.sync.WindowStart)
+	to, terr := time.Parse(time.DateOnly, r.sync.WindowEnd)
+	if !ok || ferr != nil || terr != nil {
+		return res, &Failure{Message: "this source can't sync that window of days", Permanent: true}
+	}
+	var read []connector.Table
+	var other []string
+	for _, t := range tables {
+		p := r.previous[t.Name]
+		if p == nil || !reader.Windows(t.Name) {
+			continue
+		}
+		if r.otherScope(t.Name) {
+			other = append(other, t.Name)
+			continue
+		}
+		if len(t.Columns) == 0 {
+			_ = json.Unmarshal(p.Columns, &t.Columns) // written by jsonArray, always an array
+			t.PrimaryKey = prevKey(p)
+		}
+		read = append(read, t)
+	}
+	switch {
+	case len(read) == 0 && len(other) > 0:
+		return res, &Failure{Message: "sync the connection in full first: its stored days may be of other settings", Permanent: true}
+	case len(read) == 0:
+		return res, &Failure{Message: "no daily report has synced yet: sync the connection in full first", Permanent: true}
+	}
+	for _, table := range other {
+		if err := r.failOtherScope(ctx, table); err != nil {
+			return r.result(res), err
+		}
+	}
+	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
+		columns: map[string][]connector.Column{}}
+	defer w.close()
+	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
+		return r.result(res), classify(err)
+	}
+	if w.err != nil {
+		return r.result(res), retryable(fmt.Errorf("spool changes: %w", w.err))
+	}
+	for _, table := range read {
+		if set := w.sets[table.Name]; set == nil || set.Empty() {
+			r.keep(r.previous[table.Name])
+		} else if err := r.mergeTable(ctx, table, set, w.columns[table.Name]); err != nil {
+			return r.result(res), err
+		}
+	}
+	res = r.result(res)
+	res.Mode = model.ConnectorSyncChanges
+	if len(res.Changed) > 0 && r.s.Refresh != nil {
+		if err := r.s.Refresh.OweFoundryRefreshes(ctx, r.sync.WorkspaceID, r.sync.ConnectorID, r.sync.ID, res.Changed, plan.Sync.RefreshEvery); err != nil {
+			return res, retryable(fmt.Errorf("mark graph refreshes: %w", err))
+		}
+	}
+	if len(r.failed) > 0 {
+		return res, r.tablesFailure(false)
+	}
+	return res, nil
 }
 
 // limitFailure names the limit a table went over, or returns nil: Foundry's
@@ -1543,10 +1648,12 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: jsonArray(columns), PrimaryKey: jsonArray(written.PrimaryKey), ForeignKeys: jsonArray(written.ForeignKeys),
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: reconciled, ContentDigest: digest, ReconciledAt: &reconciled,
+		SourceScope: r.scopes[table.Name],
 	}
 	prev := r.previous[table.Name]
 	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
-		if sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
+		// A new scope is recorded below with the snapshot kept.
+		if prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
 			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
@@ -1776,7 +1883,7 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: columns, PrimaryKey: prev.PrimaryKey, ForeignKeys: prev.ForeignKeys,
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: s.now(), ContentDigest: snapshot.Digest(pairs, len(key) > 0),
-		ReconciledAt: reconciledAt,
+		ReconciledAt: reconciledAt, SourceScope: prev.SourceScope,
 	}
 	batch := r.batch(table.Name, model.ConnectorChangesBatch)
 	batch.Inserts, batch.Updates, batch.Deletes = counts.Inserts, counts.Updates, counts.Deletes

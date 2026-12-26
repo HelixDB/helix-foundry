@@ -103,7 +103,7 @@ func (s *connectorStore) EnqueueConnectorFollowUp(_ context.Context, sync *found
 		return x.ConnectorID != sync.ConnectorID || (x.Status != foundrymodel.ConnectorSyncQueued && x.Status != foundrymodel.ConnectorSyncRunning)
 	})
 	switch {
-	case len(live) > 0 && live[0].StartedAt == nil:
+	case len(live) > 0 && live[0].StartedAt == nil && live[0].WindowStart == "":
 		live = live[:1]
 	case len(live) > 1:
 		live = live[1:2]
@@ -2679,6 +2679,39 @@ type followUpFails struct {
 
 func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
 	return nil, s.err
+}
+
+// windowQueuedFirst queues a windowed sync just before a connector update
+// lands, after the update's check for a live sync.
+type windowQueuedFirst struct{ *connectorStore }
+
+func (s windowQueuedFirst) UpdateConnector(ctx context.Context, workspaceID, id string, u foundrymodel.ConnectorUpdate) error {
+	if err := s.EnqueueConnectorSync(ctx, &foundrymodel.ConnectorSync{ID: "window", ConnectorID: id, WorkspaceID: workspaceID,
+		WindowStart: "2026-01-01", WindowEnd: "2026-01-02"}); err != nil {
+		return err
+	}
+	return s.connectorStore.UpdateConnector(ctx, workspaceID, id, u)
+}
+
+// Changed settings still get their full read when a windowed sync slips in.
+func TestSettingsSyncBehindAWindow(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	_, stripeURL := newStripeStub(t)
+	s, store, _ := connectorService(t, stripeURL, freePlan)
+	cfg := stripeConfig("sk_test_x")
+	resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.syncs = nil
+	s.deps.DB = windowQueuedFirst{store}
+	cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: []string{"customers"}}
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: resp.GetConnector().GetId(), Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.syncs) != 2 || store.syncs[1].Mode != foundrymodel.ConnectorSyncFull || store.syncs[1].Origin != foundrymodel.ConnectorSyncSettings {
+		t.Fatalf("syncs = %+v", store.syncs)
+	}
 }
 
 // freeSyncEvery is the Free plan's sync interval under s's catalog.

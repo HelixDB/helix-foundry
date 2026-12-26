@@ -432,10 +432,25 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	if err != nil {
 		return nil, err
 	}
-	// AlreadyExists is a sync queued since the check above; it loads the connector when it starts.
+	// AlreadyExists is a sync queued since the check above. It may read only a
+	// window, so the full read is asked for as a follow-up, which that sync or
+	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		if _, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull); err != nil &&
-			status.Code(err) != codes.AlreadyExists {
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		if status.Code(err) == codes.AlreadyExists {
+			err = nil
+			if !foundrymodel.TakesPieces(stored.Kind) {
+				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+				if userID := actor(ctx).UserID; userID != "" {
+					sync.RequestedByUserID = &userID
+				}
+				if _, followErr := s.deps.DB.EnqueueConnectorFollowUp(ctx, sync); followErr != nil {
+					err = status.Errorf(codes.Internal, "queue connector sync: %v", followErr)
+				}
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
