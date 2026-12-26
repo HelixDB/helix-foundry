@@ -419,7 +419,7 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 		{ebayReturns, func() error { return r.graphPage(ctx, ebayGraphOf[ebayReturns], since, r.now, limit, sample) }},
 		{ebayCancellations, func() error { return r.graphPage(ctx, ebayGraphOf[ebayCancellations], since, r.now, limit, sample) }},
 		{ebayInquiries, func() error { return r.graphPage(ctx, ebayGraphOf[ebayInquiries], since, r.now, limit, sample) }},
-		{ebayFeedback, func() error { return r.feedback(ctx, max(limit, 25), sample) }},
+		{ebayFeedback, func() error { return r.feedback(ctx, max(limit, ebayFeedbackLeast), sample) }},
 		{ebayRatings, func() error { return r.ratings(ctx, ebayRatingTypes[:1], sample) }},
 	}
 	for _, probe := range probes {
@@ -496,13 +496,19 @@ const ebayRereads = 4
 
 // window reads the rows of [from, to), each once. eBay pages by offset, so
 // a row that leaves the range between two pages (an order changed again)
-// hides another from the next one: a window whose total changes, or that
-// gives a row on two pages, is read again whole before any row is written.
-// The next page starts after the rows received, not the rows asked for:
-// eBay may cap a page below its limit (Finances documents both 1,000 and 200).
+// hides another from the next one: a window whose total changes, or whose
+// pages hold fewer different rows than eBay counts, is read again whole
+// before any row is written, and fails if it stays so.
+//
+// eBay may cap a page below the limit asked for (Finances documents both
+// 1,000 and 200), so a first page with more to come sets the limit of the
+// rest: every offset is then a multiple of its limit. Fulfillment documents
+// offsets that aren't, Finances and Feedback say neither, and eBay's Browse
+// API refuses them (error 12515).
 func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, each func(map[string]any) error) error {
+	limit := l.limit
 	for read := 1; ; read++ {
-		rows, total, err := l.page(ctx, from, to, l.limit, 0)
+		rows, total, err := l.page(ctx, from, to, limit, 0)
 		if err != nil {
 			return err
 		}
@@ -517,28 +523,30 @@ func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, 
 		for _, row := range rows {
 			seen[l.id(row)] = true
 		}
-		changed, twice := false, false
-		for offset := len(rows); offset < total && !changed; {
-			page, now, err := l.page(ctx, from, to, l.limit, offset)
+		if len(rows) > 0 && len(rows) < total {
+			limit = min(limit, len(rows))
+		}
+		changed := false
+		for offset := limit; offset < total && !changed; offset += limit {
+			page, now, err := l.page(ctx, from, to, limit, offset)
 			if err != nil {
 				return err
 			}
-			changed = now != total || len(page) == 0
-			offset += len(page)
+			changed = now != total
 			for _, row := range page {
-				if id := l.id(row); seen[id] {
-					twice = true
-				} else {
+				if id := l.id(row); !seen[id] {
 					seen[id] = true
 					rows = append(rows, row)
 				}
 			}
 		}
 		switch {
-		case (changed || twice) && read < ebayRereads:
+		case (changed || len(seen) < total) && read < ebayRereads:
 			continue
 		case changed:
 			return refused(nil, "the account kept changing while Helix read a list from eBay; Helix will retry")
+		case len(seen) < total:
+			return ebayShort(len(seen), total)
 		}
 		for _, row := range rows {
 			if err := each(row); err != nil {
@@ -547,6 +555,12 @@ func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, 
 		}
 		return nil
 	}
+}
+
+// ebayShort is a list whose pages hold fewer different rows than eBay
+// counts in it.
+func ebayShort(got, total int) error {
+	return refused(nil, "eBay gave %d of the %d rows it counts in a list; Helix will retry", got, total)
 }
 
 // ebayID is a row's identity in its list, the field named.
@@ -707,12 +721,17 @@ func (r *ebayRead) funds(ctx context.Context, write ebayWrite) error {
 	return write("seller_funds", row)
 }
 
+// ebayFeedbackLeast is the least limit a page of feedback takes.
+const ebayFeedbackLeast = 25
+
 // feedback reads the feedback the seller received, newest first; limit 0
 // reads it all, else one page of limit. New feedback moves the rest down,
-// onto the next page, so each is written once.
+// onto the next page, so each is written once; feedback removed moves it up,
+// hiding one, so a read that gives fewer than eBay first counted fails. A
+// first page eBay caps sets the limit of the rest, as window's does.
 func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) error {
-	size, seen := cmp.Or(limit, 200), map[string]bool{}
-	for offset := 0; ; {
+	size, counted, seen := cmp.Or(limit, 200), 0, map[string]bool{}
+	for offset := 0; ; offset += size {
 		var page struct {
 			Entries    []map[string]any `json:"feedbackEntries"`
 			Pagination struct {
@@ -734,10 +753,22 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 				return err
 			}
 		}
-		offset += len(page.Entries)
-		if limit > 0 || len(page.Entries) == 0 || offset >= page.Pagination.Total {
-			return nil
+		total := page.Pagination.Total
+		if offset == 0 {
+			counted = total
+			if n := len(page.Entries); n < total {
+				size = max(min(size, n), ebayFeedbackLeast)
+			}
 		}
+		switch {
+		case limit > 0:
+			return nil
+		case offset+size < total && len(page.Entries) > 0:
+			continue
+		case len(seen) < counted:
+			return ebayShort(len(seen), counted)
+		}
+		return nil
 	}
 }
 

@@ -82,7 +82,14 @@ type ebayFake struct {
 	paged func()
 	// most caps a page's rows below the limit asked for, 0 for none.
 	most int
+	// withheld is the ID of a row eBay counts but leaves out of its page.
+	withheld string
 }
+
+// ebayLimits are the least and most limit each list takes, by eBay's OpenAPI
+// documents.
+var ebayLimits = map[string][2]int{"orders": {1, 200}, "paymentDisputeSummaries": {1, 200}, "transactions": {1, 1000},
+	"payouts": {1, 200}, "feedbackEntries": {25, 200}}
 
 func newEbayFake(t *testing.T) *ebayFake {
 	return &ebayFake{t: t, fulfillments: map[string][]map[string]any{}, graph: map[string][]map[string]any{}, forbidden: map[string]bool{},
@@ -119,16 +126,26 @@ func ebayWithin(row map[string]any, field string, from, to string) bool {
 	return !at.Before(a) && !at.After(b)
 }
 
+// page answers one page. It refuses an offset that is no multiple of the
+// limit, as eBay's Browse API does: eBay doesn't say that Finances and
+// Feedback take one.
 func (f *ebayFake) page(w http.ResponseWriter, list string, rows []map[string]any, q url.Values) {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(cmpOr(q.Get("limit"), "50"))
+	if limit < ebayLimits[list][0] || limit > ebayLimits[list][1] || offset%limit != 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"errors":[{"errorId":31000,"message":"Invalid offset %d or limit %d"}]}`, offset, limit)
+		return
+	}
 	if f.most > 0 {
 		limit = min(limit, f.most)
 	}
 	end := min(offset+limit, len(rows))
 	page := []map[string]any{}
 	if offset < len(rows) {
-		page = rows[offset:end]
+		page = slices.DeleteFunc(slices.Clone(rows[offset:end]), func(row map[string]any) bool {
+			return f.withheld != "" && (row["orderId"] == f.withheld || row["feedbackId"] == f.withheld)
+		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"total": len(rows), list: page,
 		"pagination": map[string]any{"total": len(rows)}})
@@ -974,11 +991,27 @@ func TestEbayPages(t *testing.T) {
 	t.Run("pages eBay caps below their limit hide none", func(t *testing.T) {
 		orders()
 		feedback()
+		for i := range 401 {
+			f.transactions = append(f.transactions, ebayTransaction(fmt.Sprintf("T%04d", i), "SALE", 3))
+		}
 		f.most = 90
-		t.Cleanup(func() { f.most = 0 })
-		for table, want := range map[string]int{"orders": 401, "feedback": 250} {
+		t.Cleanup(func() { f.most, f.transactions = 0, nil })
+		for table, want := range map[string]int{"orders": 401, "transactions": 401, "feedback": 250} {
 			if sink, err := read(table); err != nil || len(sink.rows) != want {
 				t.Errorf("read %d of %s, want %d: %v", len(sink.rows), table, want, err)
+			}
+		}
+	})
+
+	t.Run("a row eBay counts but never gives fails the read", func(t *testing.T) {
+		orders()
+		feedback()
+		t.Cleanup(func() { f.withheld = "" })
+		for table, id := range map[string]string{"orders": "O150", "feedback": "FB100"} {
+			f.withheld = id
+			_, err := read(table)
+			if got := refusedMessage(t, err); !strings.Contains(got, "rows it counts in a list") {
+				t.Errorf("%s: Sync = %q", table, got)
 			}
 		}
 	})
@@ -998,6 +1031,21 @@ func TestEbayPages(t *testing.T) {
 		}
 		if got := slices.Compact(ebayColumn(sink.rows, "feedback_id")); len(got) != 250 || len(sink.rows) != 250 {
 			t.Fatalf("read %d feedback in %d rows", len(got), len(sink.rows))
+		}
+	})
+
+	t.Run("feedback removed during the read hides none", func(t *testing.T) {
+		feedback()
+		removed := false
+		f.paged = func() {
+			if !removed { // every later one moves up
+				removed, f.feedback = true, f.feedback[1:]
+			}
+		}
+		t.Cleanup(func() { f.paged = nil })
+		_, err := read("feedback")
+		if got := refusedMessage(t, err); !strings.Contains(got, "249 of the 250 rows it counts in a list") {
+			t.Fatalf("Sync = %q", got)
 		}
 	})
 
