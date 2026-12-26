@@ -2089,6 +2089,11 @@ export type ConnectorSync = {
   // most every 30 seconds while it reads: unset until the attempt reads a
   // row, and while it is queued.
   lastProgressAt?: string | null;
+  tablesTotal?: number;
+  tablesDone?: number;
+  currentTable?: string;
+  rowsRead?: string;
+  waitingOnReport?: boolean;
 };
 
 /** v1ConnectorAccountState */

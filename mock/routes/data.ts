@@ -822,6 +822,14 @@ const toSync = (s: StoredSync): ConnectorSync => {
     finishedAt: s.finishedAt,
     nextAttemptAt:
       s.status === "CONNECTOR_SYNC_STATUS_RUNNING" ? null : s.createdAt,
+    ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
+      ? {
+          tablesTotal: 3,
+          tablesDone: 1,
+          currentTable: "orders",
+          rowsRead: "1200",
+        }
+      : {}),
     lastProgressAt:
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" || Number.isNaN(from)
         ? null
