@@ -12658,6 +12658,14 @@ export function prepare(
         return invalid(
           "enter the eBay App ID and the seller's marketplace ID, such as EBAY_DE",
         );
+      const start = new Date(historyStart + "T00:00:00Z");
+      if (
+        historyStart &&
+        (isNaN(start.getTime()) ||
+          isoDay(start) !== historyStart ||
+          start.getTime() > Date.now())
+      )
+        return invalid("history start must be a past date as YYYY-MM-DD");
       const secret = String(raw.credentialsJson || "").trim();
       const grant = ebayGrant(secret);
       if (!grant.client_secret || !grant.refresh_token)

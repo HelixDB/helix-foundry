@@ -1684,6 +1684,12 @@ describe("testing and creating", () => {
     expect(
       test(ebay("EBAY_US", { ...keys, refresh_token: "bad" })).message,
     ).toContain("renew consent");
+    for (const historyStart of ["2026-02-30", "2999-01-01"]) {
+      const { message } = test({
+        ebay: { ...ebay("EBAY_US", keys).ebay, historyStart },
+      });
+      expect(message).toBe("history start must be a past date as YYYY-MM-DD");
+    }
     // Only an EU or UK seller signs.
     expect(test(ebay("EBAY_DE", keys)).message).toContain(
       "eBay requires a signing key for this seller",
