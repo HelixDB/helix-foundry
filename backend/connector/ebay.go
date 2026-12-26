@@ -383,13 +383,15 @@ func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWrite
 		if err != nil {
 			return table, err
 		}
-		// A day inside eBay's retention, which refuses an older filter.
-		if floor := now.UTC().Truncate(24*time.Hour).AddDate(-t.years, 0, 2); start.Before(floor) {
-			start = floor
-		}
-		// Rows older than the window, or than eBay keeps them, stay.
-		if err := keepUnwrittenBefore(w, start, t.dated); err != nil {
-			return table, err
+		// Rows before the default window, or older than eBay keeps them, stay.
+		// A first day of history eBay still serves is all the person asked for,
+		// so none before it is kept. The floor is a day inside eBay's
+		// retention, which refuses an older filter.
+		if floor := now.UTC().Truncate(24*time.Hour).AddDate(-t.years, 0, 2); c.settings.HistoryStart == "" || start.Before(floor) {
+			start = maxTime(start, floor)
+			if err := keepUnwrittenBefore(w, start, t.dated); err != nil {
+				return table, err
+			}
 		}
 		for from := start; from.Before(end); {
 			to := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)

@@ -17,8 +17,8 @@ import (
 
 var ebayWindow = regexp.MustCompile(`:\[(\S+)\.\.(\S+)\]$`)
 
-// Every table keeps the rows a full read's window no longer reaches, and
-// drops one inside it that eBay stopped listing.
+// Every table keeps the rows the default window no longer reaches, and drops
+// one inside it that eBay stopped listing, or before a first day of history.
 func TestEbayKeepsRowsPastItsWindow(t *testing.T) {
 	now := time.Now().UTC()
 	// Each table's rows, one a page, by how many days ago they are dated.
@@ -102,4 +102,7 @@ func TestEbayKeepsRowsPastItsWindow(t *testing.T) {
 	c.Config = json.RawMessage(settings(""))
 	f.run(t, "ebay-window")
 	check(aged, listed)
+	c.Config = json.RawMessage(settings(now.AddDate(0, 0, -60).Format(time.DateOnly)))
+	f.run(t, "ebay-shorter")
+	check(listed)
 }

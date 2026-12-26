@@ -206,6 +206,14 @@ func TestEbayRetention(t *testing.T) {
 		if got := "before " + time.Now().UTC().AddDate(-want.years, 0, 2).Format(time.DateOnly) + " " + want.dated; sink.window != got {
 			t.Errorf("%s keeps the rows %q, want %q", name, sink.window, got)
 		}
+		// One eBay still serves keeps none before it.
+		served := src
+		served.Settings = json.RawMessage(fmt.Sprintf(`{"client_id":"app","marketplace_id":"EBAY_DE","history_start":%q}`,
+			time.Now().UTC().AddDate(0, 0, -30).Format(time.DateOnly)))
+		var later rowSink
+		if _, err := k.Sync(t.Context(), served, Table{Name: name}, &later); err != nil || later.unwritten {
+			t.Errorf("%s from a first day eBay serves keeps the rows %q: %v", name, later.window, err)
+		}
 	}
 }
 
