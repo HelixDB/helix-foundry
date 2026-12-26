@@ -77,7 +77,7 @@ func (p *progress) write(read bool, change func(*model.ConnectorSyncState)) {
 	ctx, cancel := context.WithTimeout(p.ctx, progressTimeout)
 	defer cancel()
 	if err := p.s.DB.MarkConnectorSyncProgress(ctx, p.sync.ID, leaseOwner(p.sync), p.state, read); err != nil &&
-		!errors.Is(err, foundrystore.ErrNotFound) {
+		!errors.Is(err, foundrystore.ErrNotFound) && p.ctx.Err() == nil {
 		log.From(p.ctx).Warn("recording a sync's progress failed", "sync", p.sync.ID, "err", err)
 	}
 }

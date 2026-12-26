@@ -1326,8 +1326,8 @@ message ConnectorSync {
   int32 tables_done = 16;
   // While it runs, the table being read; empty when one pass reads several.
   string current_table = 17;
-  // While it runs, the rows its attempt has read from the source, written
-  // with last_progress_at.
+  // While it runs, the rows its attempt has read from the source, as of the
+  // last write of its progress, which can be later than last_progress_at.
   int64 rows_read = 18;
   // While it runs, whether it waits for the vendor to build a report.
   bool waiting_on_report = 19;
