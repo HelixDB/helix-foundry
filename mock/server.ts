@@ -25,6 +25,7 @@ import {
   slackAccessRequest,
   slackLinkToken,
 } from "./routes/slack";
+import { handleGmailPage } from "./routes/gmail";
 import { slackFeedPost } from "./routes/data";
 import { handleTeam, teamPrincipal } from "./routes/team";
 import {
@@ -72,7 +73,8 @@ import { handleWorkos } from "./workos";
 // slackTeamTaken, slackEmailMismatch, slackFeedOff, slackScopesOld,
 // slackInstallerMember, slackEventsLimited, slackBackfillMs, slackLossyDays,
 // slackUserSearch, slackSearchApi, slackSearchScopes, slackSearchRevoked,
-// slackConnectUser,
+// slackConnectUser, gmail, gmailOwnProvider, gmailRevoked, gmailNeedsApproval,
+// gmailClockDays,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
 // companyResearchOutcome, auditScanWindow, subgraphSplit, subgraphFixture,
@@ -91,7 +93,8 @@ import { handleWorkos } from "./workos";
 // workspaceId?, guest?, unconfirmed? } is Helix Foundry's message to a
 // person in Slack: a link token and the site's /slack/link URL
 // (./routes/slack.ts). /mock/slack/authorize is Slack's page that asks to
-// add the app.
+// add the app. /mock/google/authorize is Google's, that asks to let Founder
+// read a person's own Gmail (./routes/gmail.ts).
 //
 // POST /__mock/slack/access-request { slackUser, name, workspaceId? } is a
 // Slack user asking to use a local install (./routes/slack.ts). POST
@@ -401,6 +404,7 @@ const server = createServer(async (req, res) => {
     if (handleConnectPage(req, res, url, raw)) return;
     if (handleDirectoryPage(req, res, url)) return;
     if (handleSlackPage(req, res, url, raw)) return;
+    if (handleGmailPage(req, res, url, raw)) return;
     if (handleRelayPage(req, res, url, raw)) return;
     // Foundry's door's reminder routes (ingest.helix-db.com), not the WFE's.
     if (handleReminders(req, res, url, raw)) return;

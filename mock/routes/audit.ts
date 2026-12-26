@@ -17,6 +17,7 @@ import { connectionName } from "./data";
 import { storedDashboard } from "./dashboards";
 import { liveKey } from "./access";
 import { invitations, manages } from "./workspaces";
+import { gmailSignInId } from "./gmail";
 
 // The workspace audit log, as the backend's ListFoundryAuditEvents and
 // ExportFoundryAuditEvents serve it (backend/api/audit_list.go over
@@ -1774,6 +1775,20 @@ const RECORDED: Record<
       resourceType: "agent_key",
       resourceId: req.params.id!,
       resourceName: name,
+    });
+  },
+  // A person's own Gmail: by its sign-in's id, never its address.
+  [`POST ${W}/gmail:finish`]: (req) => () => ({
+    action: "gmail_connected",
+    resourceType: "gmail_account",
+    resourceId: gmailSignInId(req.params.workspaceId!, req.principal.user.id)!,
+  }),
+  [`DELETE ${W}/gmail`]: (req) => {
+    const was = gmailSignInId(req.params.workspaceId!, req.principal.user.id);
+    return () => ({
+      action: "gmail_disconnected",
+      resourceType: "gmail_account",
+      resourceId: was!,
     });
   },
   [`POST ${W}/document-sets`]: () => (body) => ({

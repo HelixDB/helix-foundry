@@ -1577,6 +1577,11 @@ const RULES: Record<string, Rule> = {
   [`POST ${W}/slack/links:preview`]: "workspace",
   [`POST ${W}/slack/links`]: "workspace",
   [`DELETE ${W}/slack/links/{slackUserId}`]: "workspace",
+  // Its own Gmail, which its Founder reads as anyone's does.
+  [`GET ${W}/gmail`]: "workspace",
+  [`POST ${W}/gmail:start`]: "workspace",
+  [`POST ${W}/gmail:finish`]: "workspace",
+  [`DELETE ${W}/gmail`]: "workspace",
 };
 /**
  * The Foundry routes the WFE gates on reading the ontology's database: a
