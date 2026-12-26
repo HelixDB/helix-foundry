@@ -287,7 +287,7 @@ func TestShopifySyncs(t *testing.T) {
 			}
 		})
 		if want := []string{"customers", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
-			"refund_lines", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
+			"refund_lines", "refunds", "sales", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}
 		if got := names(t, f, "orders", "name"); !slices.Equal(got, []string{"1 #1001", "2 #1002"}) {
