@@ -318,7 +318,7 @@ describe("testing and creating", () => {
       ],
       [
         { ...helpdesk, auth: "oauth" },
-        "REST definition field auth must be bearer or basic",
+        "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256",
       ],
       [
         { ...helpdesk, child: { name: "messages", path: child.path } },
@@ -366,6 +366,39 @@ describe("testing and creating", () => {
         ...helpdesk,
         root: { ...helpdesk.root, total_rows: "total" },
       }),
+    );
+  });
+
+  it("looks for a REST history's rows in its newest 24 parts only", () => {
+    const test = (partDays: number, more: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(
+          {
+            ...helpdesk,
+            window: {
+              days: partDays,
+              column: "id",
+              completed_days: true,
+              history_start: new Date(Date.now() - 50 * 86_400_000)
+                .toISOString()
+                .slice(0, 10),
+            },
+            ...more,
+          },
+          "synthetic-empty",
+        ),
+      });
+    // 25 parts of two days are one more than a test asks for.
+    for (const more of [{}, { allow_empty: true }])
+      expect(ok<any>(test(2, more)).discovery.warnings).toEqual([
+        expect.stringMatching(/^REST table tickets has no rows in the newest/),
+      ]);
+    expect(refusal(test(3)).message).toMatch(/^REST table tickets came back/);
+    expect(ok<any>(test(3, { allow_empty: true })).discovery.warnings).toEqual(
+      [],
+    );
+    expect(refusal(test(2, { request_limit: 24 })).message).toMatch(
+      /^REST page budget exhausted/,
     );
   });
 
@@ -2218,7 +2251,12 @@ describe("testing and creating", () => {
       [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
     const token = (word = "") => secret(word, "shp" + "at");
     const app = (word = "", shop = "acme") => ({
-      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+      shopify: {
+        shop,
+        clientId: "abc123",
+        apiKey: secret(word),
+        historyStart: "2025-01-01",
+      },
     });
     const domain =
       "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
@@ -2288,12 +2326,22 @@ describe("testing and creating", () => {
         shop: " https://admin.shopify.com/store/Acme/orders ",
         clientId: " abc123 ",
         apiKey: ` ${secret()}\n`,
+        historyStart: " 2025-01-01 ",
       },
     });
     expect(all.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
-    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.unavailable).toEqual([
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
+    ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
       "shop",
@@ -2333,7 +2381,12 @@ describe("testing and creating", () => {
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
         .config,
     ).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "",
+        apiKey: "",
+        historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
     });
 
     const lacking = (word: string) =>
@@ -2342,7 +2395,9 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual([]);
+    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
+    expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
       expect.stringContaining("only the orders of the last 60 days"),
     ]);
@@ -2357,6 +2412,7 @@ describe("testing and creating", () => {
       "inventory_levels",
       "payouts",
       "balance_transactions",
+      "daily_sessions",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2372,11 +2428,15 @@ describe("testing and creating", () => {
       "returns",
       "return_lines",
       "customers",
+      "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
     ]);
     // A table it can't read takes the links to it away.
     expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
@@ -2399,7 +2459,12 @@ describe("testing and creating", () => {
     const c = create(app(), "Shopify", GLOBEX);
     expect(c.secretHint).toBe("shpss…4f2a");
     expect(c.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);

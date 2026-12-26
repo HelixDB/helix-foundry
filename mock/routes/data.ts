@@ -15,6 +15,7 @@ import type {
   ConnectorSyncStatus,
   DatabaseConnectorConfig,
   ClayConnectorConfig,
+  ShopifyConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
   ListConnectorsResponse,
@@ -903,6 +904,17 @@ const secretFields: Partial<Record<string, string>> = {
   dealhub: "clientSecret",
 };
 
+function shopifyResponseConfig(
+  settings: ShopifyConnectorConfig,
+): ShopifyConnectorConfig {
+  return {
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+    apiKey: "",
+  };
+}
+
 // configToProto: the settings with every write-only field empty, and an API
 // source's fields, learned from its pieces (none for a test).
 function responseConfig(
@@ -981,13 +993,7 @@ function responseConfig(
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
-    return {
-      shopify: {
-        shop: settings.shopify.shop || "",
-        clientId: settings.shopify.clientId || "",
-        apiKey: "",
-      },
-    };
+    return { shopify: shopifyResponseConfig(settings.shopify) };
   if ("tripleWhale" in settings)
     return { tripleWhale: { ...settings.tripleWhale, apiKey: "" } };
   if ("klaviyo" in settings)

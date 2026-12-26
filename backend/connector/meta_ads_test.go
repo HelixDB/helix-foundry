@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -715,6 +716,50 @@ func metaInsight(date, breakdown string, extra map[string]any) map[string]any {
 		row[k] = v
 	}
 	return row
+}
+
+// Every breakdown carries each action metric by attribution window, as the
+// product report does; a window Meta left out stays null.
+func TestMetaAdsBreakdownWindows(t *testing.T) {
+	ctx := context.Background()
+	actions := []any{map[string]any{"action_type": "omni_purchase", "value": "4", "7d_click": "3"}}
+	values := []any{map[string]any{"action_type": "omni_purchase", "value": "80", "7d_click": "60"}}
+	for name, breakdowns := range map[string]map[string]any{
+		"ad_insights_age_gender_daily": {"age": "25-34", "gender": "female"},
+		"ad_insights_country_daily":    {"country": "DE"},
+		"ad_insights_placement_daily":  {"publisher_platform": "facebook", "platform_position": "feed"},
+		"ad_insights_region_daily":     {"region": "Bavaria"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			metaClock(t)
+			f := newMetaFake(t)
+			f.accounts = f.accounts[:1]
+			report, _ := metaAdsReportOf(name)
+			row := metaInsight("2026-12-01", strings.Join(report.breakdowns, ","), map[string]any{"actions": actions, "action_values": values})
+			maps.Copy(row, breakdowns)
+			f.insights = []map[string]any{row}
+			var sink rowSink
+			_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-11-01","breakdowns":["region"]}`), Table{Name: name}, &sink)
+			if err != nil || len(sink.rows) != 1 {
+				t.Fatalf("rows %v, err %v", sink.rows, err)
+			}
+			got := sink.rows[0]
+			for column, want := range map[string]any{"purchases": 4.0, "purchases_7d_click": 3.0, "purchase_value": 80.0,
+				"purchase_value_7d_click": 60.0, "purchases_1d_view": nil, "purchase_value_28d_click": nil} {
+				if v, ok := got[column]; !ok || v != want {
+					t.Errorf("%s = %v (present %v), want %v", column, v, ok, want)
+				}
+			}
+			var declared []string
+			for _, c := range report.columns() {
+				declared = append(declared, c.Name)
+			}
+			slices.Sort(declared)
+			if written := slices.Sorted(maps.Keys(got)); !slices.Equal(written, declared) {
+				t.Errorf("row writes %v, the table declares %v", written, declared)
+			}
+		})
+	}
 }
 
 func TestMetaAdsSyncReports(t *testing.T) {

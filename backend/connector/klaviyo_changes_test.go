@@ -130,11 +130,7 @@ func TestKlaviyoChanges(t *testing.T) {
 			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{day + "T05:00:00+00:00"},
 				"data": []any{map[string]any{"measurements": map[string]any{"count": []any{1.0}, "sum_value": []any{10.0}, "unique": []any{1.0}}}}}}}
 		}
-		f.reports["/api/flow-series-reports"] = func(map[string]any) any {
-			return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{day + "T00:00:00+00:00"},
-				"results": []any{map[string]any{"groupings": map[string]any{"flow_id": "F1", "flow_message_id": "FM1", "send_channel": "email"},
-					"statistics": map[string]any{"opens": []any{4.0}}}}}}}
-		}
+		klaviyoUnlisted(f, day)
 		// An archived flow, updated after the flows' cursor.
 		f.listings["/api/flows"] = append(f.listings["/api/flows"], klaviyoRes("flow", "F2", map[string]any{"name": "Old welcome",
 			"archived": true, "updated": "2024-03-01T00:00:00+00:00"}, nil))
@@ -155,13 +151,15 @@ func TestKlaviyoChanges(t *testing.T) {
 			"upsert segment_members P1/S1",
 			"upsert campaigns C1", "where campaign_audiences campaign_id=C1", "upsert campaign_audiences A1",
 			"upsert campaign_messages M1", "where campaign_variations message_id=M1", "upsert campaign_variations V1",
-			"upsert flows F1", "where flow_actions flow_id=F1", "where flow_messages flow_id=F1",
+			"upsert flows F1", "where flow_actions flow_id=F1",
 			"upsert flow_actions FA1", "upsert flow_actions FA2",
-			"upsert flows F2", "where flow_actions flow_id=F2", "where flow_messages flow_id=F2", // listed as archived
+			"upsert flows F2", "where flow_actions flow_id=F2", // listed as archived
 			"upsert flow_messages FM1",
 			"upsert events E2",
 			"upsert metric_daily MAPI@" + day, "upsert metric_daily MSHOP@" + day, "upsert metric_daily MOPEN@" + day,
-			"upsert flow_message_daily F1/FM1@" + day,
+			"upsert flow_message_daily F1/FM1@" + day, "upsert flow_message_daily F1/FM2@" + day,
+			"upsert flow_message_daily F1/GONE@" + day,
+			"upsert flow_messages FM2",
 		}
 		if !slices.Equal(w.calls, want) {
 			t.Fatalf("calls =\n%s\nwant\n%s", strings.Join(w.calls, "\n"), strings.Join(want, "\n"))

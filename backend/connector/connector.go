@@ -762,7 +762,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// files, go through guard.
 		newShopifyKind(endpoints.Shopify, guard),
 		&klaviyoKind{base: endpoints.Klaviyo, http: saas},
-		&metaAdsKind{base: endpoints.Meta, http: saas},
+		&metaAdsKind{base: endpoints.Meta, http: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		// A search stream of a quarter's search terms may take minutes to send.
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},

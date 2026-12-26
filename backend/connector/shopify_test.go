@@ -15,6 +15,7 @@ import (
 func TestShopifyPrepare(t *testing.T) {
 	k := newShopifyKind(DefaultEndpoints().Shopify, Guard{})
 	secret := "fake-client-secret-0000"
+	defaultStart := time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)
 	for _, c := range []struct {
 		name, settings, secret, want, err string
 	}{
@@ -26,6 +27,14 @@ func TestShopifyPrepare(t *testing.T) {
 			want: `{"shop":"acme.myshopify.com"}`},
 		{name: "a Dev Dashboard app", settings: `{"shop":"acme","client_id":" abc123 "}`, secret: " " + secret + " ",
 			want: `{"shop":"acme.myshopify.com","client_id":"abc123"}`},
+		{name: "an explicit history start", settings: `{"shop":"acme","history_start":" 2025-01-01 "}`, secret: shopifyTestToken,
+			want: `{"shop":"acme.myshopify.com","history_start":"2025-01-01"}`},
+		{name: "an invalid history start", settings: `{"shop":"acme","history_start":"2024-02-30"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
+		{name: "before Shopify retains sessions", settings: `{"shop":"acme","history_start":"2022-09-30"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
+		{name: "a future history start", settings: `{"shop":"acme","history_start":"9999-12-31"}`, secret: shopifyTestToken,
+			err: "the Shopify sessions history start must be a date"},
 		{name: "a custom domain", settings: `{"shop":"shop.acme.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "http", settings: `{"shop":"http://acme.myshopify.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "a port", settings: `{"shop":"https://acme.myshopify.com:8443"}`, secret: shopifyTestToken, err: "not a custom domain"},
@@ -55,6 +64,9 @@ func TestShopifyPrepare(t *testing.T) {
 					t.Fatalf("the error names the secret: %v", err)
 				}
 				return
+			}
+			if !strings.Contains(c.want, `"history_start"`) {
+				c.want = strings.TrimSuffix(c.want, "}") + fmt.Sprintf(`,"history_start":%q}`, defaultStart)
 			}
 			if err != nil || string(got) != c.want {
 				t.Fatalf("Prepare = %s, %v; want %s", got, err, c.want)
@@ -258,7 +270,7 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := tableNames(d); !slices.Equal(got, shopifyAllTables()) || len(d.Unavailable) != 0 || d.Warnings != nil {
+		if got := tableNames(d); !slices.Equal(got, shopifyAllTables()) || len(d.Unavailable) != 1 || reasons(d)["daily_sessions"] != shopifyLacks("read_reports") || d.Warnings != nil {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", got, d.Unavailable, d.Warnings)
 		}
 		for name, want := range map[string]int{"shop": 1, "orders": 1, "order_lines": 1, "order_transactions": 1, "locations": 1,
@@ -279,6 +291,34 @@ func TestShopifyDiscover(t *testing.T) {
 			t.Error("Discover didn't ask for an order's customer")
 		}
 	})
+	t.Run("sessions preview requires report access", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.scopes = append(slices.Clone(s.scopes), "read_reports")
+		k, src := shopifyTestKind(t, s), shopifySource(s)
+		d, err := k.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := findTable(t, d, "daily_sessions")
+		if len(report.Preview) != 2 || !slices.Equal(report.PrimaryKey, []string{"day"}) {
+			t.Fatalf("report discovery = %+v", report)
+		}
+		s.notApproved["daily_sessions"] = true
+		d, err = k.Discover(ctx, src)
+		if err != nil || !strings.Contains(reasons(d)["daily_sessions"], "Level 2 protected customer data") {
+			t.Fatalf("denied report: unavailable = %v, error = %v", d.Unavailable, err)
+		}
+		s.reportParseError = true
+		d, err = k.Discover(ctx, src)
+		if err != nil || !strings.Contains(reasons(d)["daily_sessions"], "could not parse") || len(findTable(t, d, "shop").Preview) != 1 {
+			t.Fatalf("invalid report: unavailable = %v, error = %v", d.Unavailable, err)
+		}
+		s.reportParseError = false
+		s.scopes = []string{"read_reports"}
+		if _, err := k.Discover(ctx, src); err == nil || !strings.Contains(err.Error(), "Level 2 protected customer data") {
+			t.Fatalf("report-only app without approval: %v", err)
+		}
+	})
 	t.Run("a sync's discovery probes protected data and shows nothing", func(t *testing.T) {
 		s := shopifyFullStore(t)
 		s.notApproved["orders"] = true
@@ -288,7 +328,7 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := reasons(d); len(got) != len(shopifyOrderTables) || got["refund_lines"] != shopifyProtected {
+		if got := reasons(d); len(got) != len(shopifyOrderTables)+1 || got["refund_lines"] != shopifyProtected {
 			t.Fatalf("unavailable = %v", got)
 		}
 		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") }) {
@@ -305,7 +345,7 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := reasons(d); len(got) != 1 || got["customers"] != shopifyProtected {
+		if got := reasons(d); len(got) != 2 || got["customers"] != shopifyProtected {
 			t.Fatalf("unavailable = %v", got)
 		}
 		if fks := findTable(t, d, "orders").ForeignKeys; len(fks) != 0 {
@@ -348,6 +388,7 @@ func TestShopifyDiscover(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := reasons(d)
+				delete(got, "daily_sessions") // covered by the missing read_reports check above
 				if len(got) < len(c.unavailable) || len(c.unavailable) == 0 && len(got) != 0 {
 					t.Fatalf("unavailable = %v, want %v", got, c.unavailable)
 				}
@@ -370,7 +411,7 @@ func TestShopifyDiscover(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reasons(d); len(got) != 3 || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
+			if got := reasons(d); len(got) != 4 || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
 				t.Errorf("unavailable = %v, want the payments tables: %s", got, name)
 			}
 		}
@@ -584,6 +625,72 @@ func TestShopifyAnswers(t *testing.T) {
 			t.Fatalf("error = %v, want a RateLimitError hours away", err)
 		}
 	})
+	t.Run("ShopifyQL throttle uses its own retry interval", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.scopes = []string{"read_reports"}
+		s.throttled, s.retryAfterSeconds = 1, 180
+		last := shopifyLastCompleteDay(time.Now())
+		err = c.sessions(ctx, last, last, func(string, map[string]any) error { return nil })
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || time.Until(limit.Until) < 179*time.Second || len(s.queries) != 1 {
+			t.Fatalf("error = %v, calls = %d, want a RateLimitError three minutes away after one call", err, len(s.queries))
+		}
+	})
+	t.Run("a sessions report that stays throttled fails alone", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.reportThrottled, s.scopes = true, append(s.scopes, "read_reports")
+		for _, forSync := range []bool{false, true} {
+			src := shopifySource(s)
+			src.ForSync = forSync
+			d, err := shopifyTestKind(t, s).Discover(ctx, src)
+			// A sync still reads the table, to report its failure.
+			if err != nil || !slices.Contains(tableNames(d), "orders") || slices.Contains(tableNames(d), "daily_sessions") != forSync {
+				t.Fatalf("ForSync=%t: %v, %v", forSync, tableNames(d), err)
+			}
+		}
+	})
+	t.Run("a sessions report Shopify gives no answer for fails alone", func(t *testing.T) {
+		noBackoff(t)
+		for _, fails := range []string{"502", `[{"message":"Internal error","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]`, `"unavailable"`} {
+			s := shopifyFullStore(t)
+			s.reportFails, s.scopes = fails, append(slices.Clone(s.scopes), "read_reports")
+			for _, forSync := range []bool{false, true} {
+				src := shopifySource(s)
+				src.ForSync = forSync
+				d, err := shopifyTestKind(t, s).Discover(ctx, src)
+				if err != nil || !slices.Contains(tableNames(d), "orders") || slices.Contains(tableNames(d), "daily_sessions") != forSync ||
+					!forSync && !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+						return u.Name == "daily_sessions" && strings.HasPrefix(u.Reason, "Shopify ")
+					}) {
+					t.Fatalf("%s, ForSync=%t: %v, %v, %v", fails, forSync, tableNames(d), d.Unavailable, err)
+				}
+			}
+		}
+	})
+	t.Run("a sessions report's writer that fails, or a token refused, is not the report's alone", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.scopes = append(slices.Clone(s.scopes), "read_reports")
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.scopes = s.scopes
+		last := shopifyLastCompleteDay(time.Now())
+		var alone *TableLimitError
+		full := errors.New("disk full")
+		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return full }); !errors.Is(err, full) || errors.As(err, &alone) {
+			t.Fatalf("a failed write = %v", err)
+		}
+		s.unauthorized = 1
+		var auth *AuthError
+		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return nil }); !errors.As(err, &auth) || errors.As(err, &alone) {
+			t.Fatalf("a refused token = %v", err)
+		}
+	})
 	t.Run("a store that can't be reached", func(t *testing.T) {
 		for _, s := range []*shopifyStore{shopifyFullStore(t), shopifyFullStore(t).clientCredentials()} {
 			k := shopifyTestKind(t, s)
@@ -646,7 +753,8 @@ func TestShopifySync(t *testing.T) {
 		check("order_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "quantity": 2, "current_quantity": 1, "tax_total": "1.75",
 			"tax_lines":            []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.5"}, map[string]any{"title": "City", "rate": 0.01, "amount": "0.25"}},
 			"discount_allocations": []any{map[string]any{"amount": "2.00", "type": "DiscountCodeApplication", "code": "WELCOME", "title": nil}}})
-		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": nil, "is_removed": false})
+		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": "1.75", "is_removed": false,
+			"tax_lines": []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.50"}, map[string]any{"title": "City", "rate": 0.05, "amount": "0.25"}}})
 		check("order_transactions", 0, map[string]any{"id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
 			"legacy_id": "11", "amount": "30.00", "currency_code": "USD", "kind": "SALE", "payment_id": "pay-11", "authorization_code": "AUTH-11"})
 		check("refunds", 0, map[string]any{"order_id": "gid://shopify/Order/1", "total_refunded": "10.00", "return_id": nil})
@@ -1182,7 +1290,7 @@ func TestShopifyRecentOrders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(d.Unavailable) != 0 || !slices.Contains(tableNames(d), "refund_lines") || !slices.Equal(d.Warnings, []string{shopifyRecentOrders}) {
+		if len(d.Unavailable) != 1 || d.Unavailable[0].Name != "daily_sessions" || !slices.Contains(tableNames(d), "refund_lines") || !slices.Equal(d.Warnings, []string{shopifyRecentOrders}) {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %q", tableNames(d), d.Unavailable, d.Warnings)
 		}
 	})
