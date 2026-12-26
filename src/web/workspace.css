@@ -420,6 +420,14 @@ textarea {
   outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
   outline-offset: 0;
 }
+/* Focus moved to say "you are here" (a page's heading after a navigation
+   or the skip link, a region focusVisit reaches, a review card's heading, a
+   confirmation) is read out, never ringed: none of it is a control. :root,
+   not .hf-app, for dialogs in <body>; its weight beats the ring above. */
+:root :is(h1, h2, h3, h4, h5, h6, p)[tabindex="-1"]:focus,
+:root [data-focus-visit]:focus {
+  outline: none;
+}
 .hf-sr-only {
   position: absolute;
   width: 1px;
