@@ -827,15 +827,18 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .getByRole("textbox", { name: /^Ad accounts/ })
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
+  const invoices = form.getByRole("checkbox", { name: /^Monthly invoices/ });
+  await expect(invoices).not.toBeChecked();
   await test();
-  // The ten insight and object tables, and the accounts' own objects:
-  // images, videos, pixels and their stats, labels, pages and Instagram
-  // accounts.
-  await expect(
-    form
-      .getByRole("group", { name: "Meta Ads tables to sync" })
-      .locator(".table-selection > .selection-row"),
-  ).toHaveCount(17);
+  const tables = form.getByRole("group", { name: "Meta Ads tables to sync" });
+  await expect(tables.locator(".table-selection > .selection-row")).toHaveCount(
+    17,
+  );
+  const invoiceTable = tables.getByRole("checkbox", { name: /^ad_invoices\b/ });
+  await expect(invoiceTable).toHaveCount(0);
+  await invoices.check();
+  await test();
+  await expect(invoiceTable).toBeChecked();
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -851,9 +854,9 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(17);
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(18);
+  await expect(synced.getByText("ad_invoices", { exact: true })).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -2645,6 +2648,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  await form.getByLabel(/^Sessions history start/).fill("2025-01-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2663,6 +2667,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
+    /daily_sessions: the app lacks the read_reports scope/,
   ]);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "only the orders of the last 60 days",
@@ -2676,6 +2681,9 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
+  expect(
+    bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
+  ).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 

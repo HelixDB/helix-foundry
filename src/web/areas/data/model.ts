@@ -2436,6 +2436,7 @@ export type ConnectionForm =
       // Read catalog product insights too, and how many months of them
       // (blank is 2).
       productInsights: boolean;
+      monthlyInvoices: boolean;
       productMonths: string;
       // More breakdowns, of META_ADS_BREAKDOWNS.
       breakdowns: string[];
@@ -2659,6 +2660,7 @@ export type ConnectionForm =
       clientId: string;
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
+      historyStart: string;
     }
   | {
       kind: "google_ads";
@@ -2792,6 +2794,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        monthlyInvoices: false,
         productMonths: "",
         breakdowns: [],
         catalogIds: "",
@@ -2910,7 +2913,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "" };
+      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
     case "google_ads":
       return {
         kind,
@@ -3070,6 +3073,18 @@ function databaseOf(
         : undefined;
 }
 
+function shopifyFormFromConfig(
+  form: Extract<ConnectionForm, { kind: "shopify" }>,
+  settings: ShopifyConnectorConfig,
+): ConnectionForm {
+  return {
+    ...form,
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+  };
+}
+
 /**
  * A stored connector's settings as its form, for editing. The credential
  * never comes back from the WFE, so it starts blank: left blank, the WFE keeps
@@ -3145,6 +3160,7 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        monthlyInvoices: !!m.monthlyInvoices,
         productMonths: m.productMonths ? String(m.productMonths) : "",
         breakdowns: m.breakdowns || [],
         catalogIds: (m.catalogIds || []).join("\n"),
@@ -3328,10 +3344,11 @@ export function formFromConfig(
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
-    case "shopify": {
-      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
-      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
-    }
+    case "shopify":
+      return shopifyFormFromConfig(
+        form,
+        (config as { shopify: ShopifyConnectorConfig }).shopify,
+      );
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
@@ -3967,6 +3984,7 @@ export function toConfig(
           shop: form.shop.trim(),
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
         },
       };
     case "klaviyo":
@@ -4085,6 +4103,7 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          monthlyInvoices: form.monthlyInvoices,
           ...(form.productInsights && Number(form.productMonths) > 2
             ? { productMonths: Number(form.productMonths) }
             : {}),
