@@ -91,7 +91,7 @@ func (*paypalKind) Prepare(src Source) (json.RawMessage, error) {
 		return nil, err
 	}
 	// Age is checked on save only, so a connection outlives its start date.
-	if start, _ := time.Parse(time.RFC3339, s.StartDate); !start.After(time.Now().AddDate(-3, 0, 0).Add(time.Hour)) {
+	if start, _ := time.Parse(time.RFC3339, s.StartDate); !start.After(time.Now().UTC().AddDate(-3, 0, 0).Add(time.Hour)) {
 		return nil, invalid("enter a PayPal start date within the last three years")
 	}
 	return json.Marshal(s)
