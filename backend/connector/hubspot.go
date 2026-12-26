@@ -839,8 +839,9 @@ func (k *hubspotKind) client(src Source) *hubspotClient {
 }
 
 // do sends one request with the token: a GET of path with query, or with
-// body a POST of it as JSON. A rate limit of the 10-second window, and an
-// outage, are retried (retryBackoff); the account's daily limit is not,
+// body a POST of it as JSON, which only reads too (a search, a batch read).
+// A rate limit of the 10-second window, an outage and a dropped connection
+// (resend) are retried (retryBackoff); the account's daily limit is not,
 // since it lasts until midnight in the account's time zone. A rejected
 // token is refused here, unless it is a signed-in connector's: its token
 // lives 30 minutes, which a large account's read outlasts, so the request
@@ -877,13 +878,20 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		readOnly(req)
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not reach HubSpot; try again")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not read HubSpot's answer; try again")
 		}
 		if limit, ok := hubspotPaceOf(res.Header); ok {

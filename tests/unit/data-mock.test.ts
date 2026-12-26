@@ -168,6 +168,8 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
+      "mollie:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -213,6 +215,8 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
+      "mollie:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -1444,6 +1448,7 @@ describe("testing and creating", () => {
       list_members: "list_id+profile_id",
       campaign_message_stats: "campaign_message_id+send_channel",
       flow_message_daily: "flow_message_id+send_channel+date",
+      flow_message_monthly: "flow_message_id+send_channel+month",
       metric_daily: "metric_id+date",
       metric_channel_daily: "metric_id+date+channel",
       metric_message_monthly: "metric_id+message_id+month",
@@ -1472,6 +1477,7 @@ describe("testing and creating", () => {
       "segment_members: choose the segments whose members to read in the connection's settings",
       "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
       "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     ]);
@@ -1612,6 +1618,44 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain("tw-test-key-a1b2");
+  });
+
+  it("reads a PayPal app's tables with the connector's columns, and refuses as it does", () => {
+    const paypal = (clientSecret: string) => ({
+      paypal: {
+        clientId: "synthetic-client",
+        clientSecret,
+        startDate: new Date(Date.now() - 86400_000)
+          .toISOString()
+          .replace(/\.\d+Z$/, "Z"),
+      },
+    });
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, { config: paypal("bad") }),
+      ),
+    ).toEqual({
+      status: 400,
+      message: "check the PayPal app client ID and secret",
+    });
+    const { id } = create(paypal("synthetic-secret"), "PayPal");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    // Every column the backend's tables declare, and no other.
+    const source = ["paypal.go", "paypal_reporting.go"]
+      .map((file) => readFileSync(`backend/connector/${file}`, "utf8"))
+      .join("\n");
+    const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
+      (m) => m[1]!,
+    );
+    expect(declared).toContain("invoice_id");
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
+    ).toEqual(declared.sort());
+    expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
   });
 
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
@@ -2360,6 +2404,8 @@ describe("testing and creating", () => {
       "product_variants",
       "inventory_items",
       "inventory_levels",
+      "purchase_orders",
+      "purchase_order_lines",
       "locations",
       "discounts",
       "payouts",
