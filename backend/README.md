@@ -29,6 +29,44 @@ The generated code in `pb/gen` is committed. After changing a `.proto` under `pb
 buf generate && buf generate --template buf.internal.gen.yaml
 ```
 
+## PayPal merchant reporting
+
+Connect a live PayPal REST app for one merchant using its client ID and secret.
+Foundry exchanges the secret for an OAuth bearer and otherwise makes only reads.
+The connection test lists each table the app can read and the permissions missing
+from the others:
+
+| Table | PayPal read |
+| --- | --- |
+| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting and other entries; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
+| `balances` | Transaction Search v1 Balances, `reporting/balances/read`. Historical UTC daily observations by currency, with total, available and withheld amounts separate. A sub-day window reads its end observation. |
+| `balance_net_summary`, `daily_summary` | Transaction Search v1, `reporting/dataapiserv/balance-net-activity/read` and `reporting/dataapiserv/daily/read`. Provider summaries for completed UTC dates; separate scopes, not substitutes for balance or transaction rows. |
+| `disputes` | [Customer Disputes v1](https://developer.paypal.com/api/customer-disputes/v1/), `disputes/read-seller`. Pages of dispute IDs and one merchant-view detail per dispute, keyed by dispute ID. |
+
+Set an RFC 3339 history start within PayPal’s rolling three-year transaction
+and balance retention. Omit the end to follow activity through three hours ago,
+the reporting delay. Foundry reads transactions in windows of no more than 31 days,
+500 per page. A window over PayPal’s 10,000-record limit is halved until it
+fits. A connection syncs at most once a day, and a start date that ages past
+three years moves up with PayPal’s retention, so older rows leave the snapshot.
+PayPal lists only disputes updated
+within the last 180 days and offers no parameter to reach further back, so older
+disputes are missing from a first sync. One a sync read stays as last read once
+it ages past those days; one updated within them that PayPal no longer lists goes,
+and a history start within them keeps none. Connect another merchant as its own
+connection: a client ID changed to that merchant’s app would leave the first
+one’s aged disputes in the table.
+An access token that runs out in the middle of a read is replaced once and the
+request sent again.
+PayPal does not promise the same three-year history for disputes or for the
+separately entitled summary APIs. Compare source coverage before relying on old dates.
+
+There is no merchant-wide list for Checkout Orders v2, Payments v2 payment
+details, or payout batches/items. Invoicing, Subscriptions and other product
+APIs have separate app grants and are not merchant reporting tables. PayPal
+payment subjects, notes, payer identities, addresses and dispute messages and
+evidence are not stored. There are no payment, payout or dispute writes.
+
 ## Run it
 
 [`../local`](../local) runs Foundry on one machine: the site, this backend, the ontology agent, MySQL, SeaweedFS and HelixDB. It runs Foundry's release images; with `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in its `.env`, `docker compose build` there builds the site and the backend from this checkout instead. The image's `foundry init-secrets --dir DIR` writes an install's secrets once (the compose file's first service), and `local.secrets_dir` (`HELIX_LOCAL__SECRETS_DIR`) reads them; with no `foundry.ai.default.provider`, `foundry` finds its AI default on the machine (package `ai/detect`).

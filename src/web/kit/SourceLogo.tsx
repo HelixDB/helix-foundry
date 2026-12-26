@@ -101,6 +101,7 @@ const labels: Record<string, string> = {
   google_ads: "Google Ads",
   amazon_seller: "Amazon Seller Central",
   triple_whale: "Triple Whale",
+  paypal: "PayPal",
   sevdesk: "sevdesk",
   dealhub: "DealHub",
   apollo: "Apollo",
@@ -137,6 +138,7 @@ const generic: Record<string, LucideIcon> = {
   // DealHub publishes no logo or brand terms for its marks
   // (public/connectors/README.md).
   dealhub: ReceiptText,
+  paypal: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
 };

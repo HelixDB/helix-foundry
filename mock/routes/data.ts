@@ -910,6 +910,7 @@ const secretFields: Partial<Record<string, string>> = {
   microsoft365: "clientSecret",
   powerbi: "clientSecret",
   dealhub: "clientSecret",
+  paypal: "clientSecret",
 };
 
 function shopifyResponseConfig(
@@ -1018,6 +1019,8 @@ function responseConfig(
     };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
+  if ("paypal" in settings)
+    return { paypal: { ...settings.paypal, clientSecret: "" } };
   if ("amazonSeller" in settings)
     return {
       amazonSeller: {

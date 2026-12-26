@@ -27,6 +27,7 @@ import type {
   KlaviyoConnectorConfig,
   ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  PayPalConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
@@ -329,6 +330,7 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "paypal", displayName: "PayPal", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
@@ -10309,6 +10311,156 @@ function discoverTripleWhale(
   };
 }
 
+// ---------------------------------------------------------------- PayPal
+
+const paypalObjects: ApiObject[] = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_event_code"],
+    [
+      "transaction_id",
+      "transaction_event_code",
+      "transaction_initiation_date",
+      "transaction_updated_date",
+      "transaction_status",
+      "amount",
+      "currency_code",
+      "fee",
+      "fee_currency_code",
+      "paypal_reference_id",
+      "paypal_reference_id_type",
+      "invoice_id",
+    ],
+    3,
+  ),
+  object(
+    "balances",
+    ["as_of_time", "currency_code"],
+    [
+      "as_of_time",
+      "currency_code",
+      "last_refresh_time",
+      "is_primary",
+      "total_balance",
+      "available_balance",
+      "withheld_balance",
+    ],
+    2,
+  ),
+  object(
+    "disputes",
+    "dispute_id",
+    [
+      "dispute_id",
+      "create_time",
+      "update_time",
+      "status",
+      "reason",
+      "dispute_state",
+      "lifecycle_stage",
+      "channel",
+      "amount",
+      "currency_code",
+      "asset_symbol",
+      "asset_quantity",
+      "seller_transaction_ids",
+      "outcome_code",
+      "amount_refunded",
+      "refund_currency_code",
+    ],
+    2,
+  ),
+  object(
+    "balance_net_summary",
+    ["from_date", "to_date"],
+    [
+      "from_date",
+      "to_date",
+      "last_refresh_date",
+      "reconciliation_passed",
+      "balance_summary",
+      "net_activity",
+    ],
+    1,
+  ),
+  object(
+    "daily_summary",
+    ["from_date", "to_date"],
+    ["from_date", "to_date", "currencies", "summaries"],
+    1,
+  ),
+];
+
+const paypalDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+const paypalISO = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function paypalStart(value: string): number | null {
+  const earliest = new Date();
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 3);
+  const start = Date.parse(value);
+  return paypalDateTime.test(value) && start > earliest.getTime()
+    ? start
+    : null;
+}
+
+// An empty end means "up to the latest PayPal serves".
+function paypalEnd(value: string, start: number): number | null {
+  const latest = Date.now() - 3 * 3600_000;
+  if (value && !paypalDateTime.test(value)) return null;
+  const end = value ? Date.parse(value) : latest;
+  return end > start && end <= latest ? end : null;
+}
+
+function preparePaypal(
+  raw: PayPalConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    clientId = trimmed(raw.clientId),
+    secret = trimmed(raw.clientSecret),
+    startDate = trimmed(raw.startDate),
+    endDate = trimmed(raw.endDate);
+  if (!clientId || /[:\r\n]/.test(clientId))
+    return invalid("enter a PayPal app client ID");
+  if (!secret) return invalid("enter the PayPal app client secret");
+  const start = paypalStart(startDate);
+  if (start === null)
+    return invalid(
+      "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+    );
+  const end = paypalEnd(endDate, start);
+  if (end === null)
+    return invalid(
+      "the PayPal end date must follow the start and be at least three hours ago",
+    );
+  return {
+    kind: "paypal",
+    settings: {
+      paypal: {
+        clientId,
+        startDate: paypalISO(start),
+        endDate: endDate ? paypalISO(end) : "",
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
+  if (secret.includes("bad"))
+    return refused("check the PayPal app client ID and secret");
+  const discovery = apiDiscovery(
+    paypalObjects,
+    {},
+    (name) => name !== "disputes" || !secret.includes("no-disputes"),
+    () => "enable PayPal seller disputes read permission for the app",
+  );
+  return { discovery, settings: s };
+}
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -12194,6 +12346,8 @@ export function prepare(
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
       return prepareTripleWhale(raw, workspaceId);
+    case "paypal":
+      return preparePaypal(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12617,6 +12771,7 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -13064,6 +13219,7 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  if (src.kind === "paypal") return "";
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
@@ -13237,6 +13393,7 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           triple_whale: tripleWhaleObjects,
+          paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,

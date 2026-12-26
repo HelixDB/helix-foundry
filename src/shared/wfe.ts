@@ -1148,6 +1148,7 @@ export type ConnectorKindName =
   | "meta_ads"
   | "google_ads"
   | "amazon_seller"
+  | "paypal"
   | "sevdesk"
   | "dealhub"
   | "apollo"
@@ -1803,6 +1804,13 @@ export type AmazonSellerConnectorConfig = {
   // Months a dated report stream's full read asks for, 1 to 18 (unset is 3).
   reportMonths?: number;
 };
+// PayPal merchant reporting; clientSecret is write-only.
+export type PayPalConnectorConfig = {
+  clientId?: string;
+  clientSecret?: string;
+  startDate?: string;
+  endDate?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1986,6 +1994,7 @@ export type ConnectorConfig = (
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
+  | { paypal: PayPalConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }

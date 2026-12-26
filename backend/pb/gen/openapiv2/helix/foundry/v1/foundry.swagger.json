@@ -11218,10 +11218,13 @@
         },
         "tripleWhale": {
           "$ref": "#/definitions/v1TripleWhaleConnectorConfig",
-          "description": "45 and 46 are taken by kinds that have yet to land."
+          "description": "46 is taken by a kind that has yet to land."
         },
         "rest": {
           "$ref": "#/definitions/v1RESTConnectorConfig"
+        },
+        "paypal": {
+          "$ref": "#/definitions/v1PayPalConnectorConfig"
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
@@ -11298,7 +11301,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -21192,6 +21195,27 @@
         }
       },
       "description": "OracleConnectorConfig reads tables of an Oracle Database (12c and later,\non premises or Autonomous) over Oracle Net, as a database user signing in\nwith a password: TCPS (TLS) by default, verified without a wallet."
+    },
+    "v1PayPalConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "Only on input, kept with the connection credentials."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "RFC 3339 history start within the last three years."
+        },
+        "endDate": {
+          "type": "string",
+          "description": "Optional RFC 3339 end, at least three hours ago. Blank follows new data."
+        }
+      },
+      "description": "PayPalConnectorConfig reads a merchant app's reporting data and seller disputes."
     },
     "v1PostHogConnectorConfig": {
       "type": "object",

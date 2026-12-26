@@ -168,6 +168,7 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -213,6 +214,7 @@ describe("connector kinds", () => {
       "google_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
@@ -1614,6 +1616,44 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain("tw-test-key-a1b2");
+  });
+
+  it("reads a PayPal app's tables with the connector's columns, and refuses as it does", () => {
+    const paypal = (clientSecret: string) => ({
+      paypal: {
+        clientId: "synthetic-client",
+        clientSecret,
+        startDate: new Date(Date.now() - 86400_000)
+          .toISOString()
+          .replace(/\.\d+Z$/, "Z"),
+      },
+    });
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, { config: paypal("bad") }),
+      ),
+    ).toEqual({
+      status: 400,
+      message: "check the PayPal app client ID and secret",
+    });
+    const { id } = create(paypal("synthetic-secret"), "PayPal");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    // Every column the backend's tables declare, and no other.
+    const source = ["paypal.go", "paypal_reporting.go"]
+      .map((file) => readFileSync(`backend/connector/${file}`, "utf8"))
+      .join("\n");
+    const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
+      (m) => m[1]!,
+    );
+    expect(declared).toContain("invoice_id");
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
+    ).toEqual(declared.sort());
+    expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
   });
 
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
