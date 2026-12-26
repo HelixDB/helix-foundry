@@ -1655,7 +1655,7 @@ db.createUser({
         refresh token.
       </li>
       <li>
-        Create an Ed25519 signing key with the{" "}
+        For a seller in the EU or the UK, create an Ed25519 signing key with the{" "}
         <a
           href="https://developer.ebay.com/develop/guides/sell/digital-signatures-for-apis"
           target="_blank"
@@ -1663,7 +1663,8 @@ db.createUser({
         >
           Key Management API
         </a>{" "}
-        and keep its JWE and private key; eBay shows the private key once.
+        and keep its JWE and private key; eBay shows the private key once. Other
+        sellers need none.
       </li>
       <li>
         The default is the last 90 days. eBay keeps finance data for five years

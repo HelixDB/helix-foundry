@@ -2546,8 +2546,12 @@ export function ConnectionForm({
               [
                 ["clientSecret", "Cert ID (client secret)"],
                 ["refreshToken", "Refresh token"],
-                ["signingKeyJwe", "Signing key JWE"],
-                ["signingKeyPrivate", "Signing private key"],
+                // eBay asks only these sellers to sign; the pair goes together.
+                ["signingKeyJwe", "Signing key JWE (EU and UK sellers)"],
+                [
+                  "signingKeyPrivate",
+                  "Signing private key (EU and UK sellers)",
+                ],
               ] as const
             ).map(([field, label]) => (
               <label key={field}>
@@ -2558,13 +2562,10 @@ export function ConnectionForm({
                   spellCheck={false}
                   {...(field === "clientSecret" ? keyFocus : {})}
                   required={
-                    credentialRequired ||
-                    !!(
-                      form.clientSecret ||
-                      form.refreshToken ||
-                      form.signingKeyJwe ||
-                      form.signingKeyPrivate
-                    )
+                    !!(form.signingKeyJwe || form.signingKeyPrivate) ||
+                    ((field === "clientSecret" || field === "refreshToken") &&
+                      (credentialRequired ||
+                        !!(form.clientSecret || form.refreshToken)))
                   }
                   placeholder={
                     secretHint

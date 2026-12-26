@@ -1660,6 +1660,54 @@ describe("testing and creating", () => {
     expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
   });
 
+  it("reads an eBay seller's tables with the connector's columns, and refuses as it does", () => {
+    const ebay = (
+      marketplaceId: string,
+      grant: Record<string, string> | null,
+    ) => ({
+      ebay: {
+        clientId: "synthetic-app",
+        marketplaceId,
+        ...(grant ? { credentialsJson: JSON.stringify(grant) } : {}),
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const keys = { client_secret: "synthetic-secret", refresh_token: "ada" };
+    const signing = { signing_key_jwe: "jwe", signing_key_private: "key" };
+    expect(test(ebay("EBAY_US", { client_secret: "x" })).message).toBe(
+      "enter the eBay client secret and refresh token",
+    );
+    expect(
+      test(ebay("EBAY_US", { ...keys, signing_key_jwe: "jwe" })).message,
+    ).toContain("together");
+    expect(
+      test(ebay("EBAY_US", { ...keys, refresh_token: "bad" })).message,
+    ).toContain("renew consent");
+    // Only an EU or UK seller signs.
+    expect(test(ebay("EBAY_DE", keys)).message).toContain(
+      "eBay requires a signing key for this seller",
+    );
+    create(ebay("EBAY_DE", { ...keys, ...signing }), "eBay Germany");
+    const { id } = create(ebay("EBAY_US", keys), "eBay");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    // Every column the backend's tables declare, and no other.
+    const declared = [
+      ...readFileSync("backend/connector/ebay.go", "utf8").matchAll(
+        /\{"[\w.]+", "([a-z_]+)", "(?:string|array|boolean|number)"\}/g,
+      ),
+    ].map((m) => m[1]!);
+    expect(declared).toContain("line_items");
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
+    ).toEqual(declared.sort());
+    expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
+  });
+
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));

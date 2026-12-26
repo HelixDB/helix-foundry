@@ -27,6 +27,7 @@ import type {
   KlaviyoConnectorConfig,
   ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  EbayConnectorConfig,
   PayPalConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
@@ -402,6 +403,33 @@ const object = (
   columns,
   rows,
 });
+
+function ebayGrant(secret: string): Record<string, string> {
+  try {
+    return Object.fromEntries(
+      Object.entries(JSON.parse(secret)).map(([k, v]) => [k, String(v).trim()]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** ebay.go's Discover; eBay asks a marketplace's seller in the EU or the UK to sign. */
+function discoverEbay(s: { ebay: EbayConnectorConfig }, secret: string) {
+  const grant = ebayGrant(secret);
+  if (grant.refresh_token!.includes("bad"))
+    return refused(
+      "eBay rejected the grant; check the app keys and renew consent",
+    );
+  if (
+    /^EBAY_(AT|BE|DE|ES|FR|GB|IE|IT|NL|PL)/.test(s.ebay.marketplaceId || "") &&
+    !grant.signing_key_jwe
+  )
+    return refused(
+      "eBay requires a signing key for this seller, as for every EU and UK seller; create one with its Key Management API and enter it with the client secret and refresh token",
+    );
+  return { discovery: apiDiscovery(ebayObjects, {}, () => true), settings: s };
+}
 
 const ebayObjects = [
   object(
@@ -12623,22 +12651,13 @@ export function prepare(
           "enter the eBay App ID and the seller's marketplace ID, such as EBAY_DE",
         );
       const secret = String(raw.credentialsJson || "").trim();
-      try {
-        const grant = JSON.parse(secret);
-        if (
-          ![
-            "client_secret",
-            "refresh_token",
-            "signing_key_jwe",
-            "signing_key_private",
-          ].every((key) => String(grant?.[key] || "").trim())
-        )
-          throw new Error();
-      } catch {
+      const grant = ebayGrant(secret);
+      if (!grant.client_secret || !grant.refresh_token)
+        return invalid("enter the eBay client secret and refresh token");
+      if (!grant.signing_key_jwe !== !grant.signing_key_private)
         return invalid(
-          "enter the eBay client secret, refresh token, signing key JWE and Ed25519 private key",
+          "enter the signing key's JWE and its Ed25519 private key together, as eBay's Key Management API made them",
         );
-      }
       return {
         kind,
         settings: {
@@ -13081,11 +13100,7 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
-  if ("ebay" in s)
-    return {
-      discovery: apiDiscovery(ebayObjects, {}, () => true),
-      settings: s,
-    };
+  if ("ebay" in s) return discoverEbay(s, src.secret);
   if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);

@@ -12029,7 +12029,7 @@
         },
         "credentialsJson": {
           "type": "string",
-          "description": "Write only: JSON with client_secret, refresh_token, signing_key_jwe and\nsigning_key_private. Omit when updating the settings to keep it."
+          "description": "Write only: JSON with client_secret, refresh_token and, for the EU and UK\nsellers eBay requires signed Finances requests of, signing_key_jwe and\nsigning_key_private. Omit when updating the settings to keep it."
         }
       },
       "description": "EbayConnectorConfig reads one eBay seller's transactions, payouts and orders."

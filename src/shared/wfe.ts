@@ -1749,7 +1749,7 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
-type EbayConnectorConfig = {
+export type EbayConnectorConfig = {
   clientId?: string;
   marketplaceId?: string;
   historyStart?: string;

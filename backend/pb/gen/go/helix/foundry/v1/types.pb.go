@@ -30562,7 +30562,8 @@ type EbayConnectorConfig struct {
 	MarketplaceId string `protobuf:"bytes,2,opt,name=marketplace_id,json=marketplaceId,proto3" json:"marketplace_id,omitempty"`
 	// Optional YYYY-MM-DD. By default the last 90 days are read.
 	HistoryStart string `protobuf:"bytes,3,opt,name=history_start,json=historyStart,proto3" json:"history_start,omitempty"`
-	// Write only: JSON with client_secret, refresh_token, signing_key_jwe and
+	// Write only: JSON with client_secret, refresh_token and, for the EU and UK
+	// sellers eBay requires signed Finances requests of, signing_key_jwe and
 	// signing_key_private. Omit when updating the settings to keep it.
 	CredentialsJson string `protobuf:"bytes,4,opt,name=credentials_json,json=credentialsJson,proto3" json:"credentials_json,omitempty"`
 }

@@ -5829,7 +5829,8 @@ message EbayConnectorConfig {
   string marketplace_id = 2;
   // Optional YYYY-MM-DD. By default the last 90 days are read.
   string history_start = 3;
-  // Write only: JSON with client_secret, refresh_token, signing_key_jwe and
+  // Write only: JSON with client_secret, refresh_token and, for the EU and UK
+  // sellers eBay requires signed Finances requests of, signing_key_jwe and
   // signing_key_private. Omit when updating the settings to keep it.
   string credentials_json = 4;
 }

@@ -41,9 +41,15 @@ func ebayFake(t *testing.T, pages func(path, offset string) (int, string)) (Kind
 		if strings.HasPrefix(r.URL.Path, "/sell/finances/") {
 			m := input.FindStringSubmatch(r.Header.Get("Signature-Input"))
 			signature, err := base64.StdEncoding.DecodeString(strings.Trim(strings.TrimPrefix(r.Header.Get("Signature"), "sig1="), ":"))
+			if len(r.Header.Values("Signature")) == 0 {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"errors":[{"errorId":215001,"message":"Missing x-ebay-signature-key header"}]}`)
+				return
+			}
 			if m == nil || err != nil || !ed25519.Verify(public, []byte("\"x-ebay-signature-key\": synthetic-jwe\n\"@method\": GET\n\"@path\": "+
 				r.URL.Path+"\n\"@authority\": "+r.Host+"\n\"@signature-params\": "+m[1]), signature) {
 				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"errors":[{"errorId":215120,"message":"Signature validation failed"}]}`)
 				return
 			}
 		}
@@ -114,5 +120,63 @@ func TestEbayRefusesBrokenAnswers(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+// eBay asks only EU and UK sellers to sign, and refuses them unsigned.
+func TestEbaySigningKey(t *testing.T) {
+	k, src := ebayFake(t, func(string, string) (int, string) { return http.StatusNoContent, "" })
+	var secret map[string]string
+	if err := json.Unmarshal([]byte(src.Secret), &secret); err != nil {
+		t.Fatal(err)
+	}
+	with := func(jwe, private string) Source {
+		sealed, err := json.Marshal(map[string]string{"client_secret": secret["client_secret"], "refresh_token": secret["refresh_token"],
+			"signing_key_jwe": jwe, "signing_key_private": private})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Source{Secret: string(sealed), Settings: src.Settings}
+	}
+	_, other, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := with("", "")
+	if _, err := k.Prepare(unsigned); err != nil {
+		t.Fatalf("no signing key: %v", err)
+	}
+	var auth *AuthError
+	if _, err := k.Discover(t.Context(), unsigned); !errors.As(err, &auth) || !strings.Contains(err.Error(), "requires a signing key") {
+		t.Fatalf("an EU seller unsigned: %v", err)
+	}
+	if _, err := k.Discover(t.Context(), with("synthetic-jwe", base64.StdEncoding.EncodeToString(der))); !errors.As(err, &auth) || !strings.Contains(err.Error(), "215120") {
+		t.Fatalf("another key's signature: %v", err)
+	}
+	for _, half := range []Source{with("synthetic-jwe", ""), with("", secret["signing_key_private"]), with("synthetic-jwe", "nonsense")} {
+		if _, err := k.Prepare(half); err == nil || !strings.Contains(err.Error(), "together") {
+			t.Fatalf("half a signing key: %v", err)
+		}
+	}
+
+	// A seller eBay asks no signature of is read without one.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/identity/v1/oauth2/token" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"synthetic","token_type":"Bearer","expires_in":7200}`)
+			return
+		}
+		if r.Header.Get("Signature")+r.Header.Get("Signature-Input")+r.Header.Get("x-ebay-signature-key") != "" {
+			t.Errorf("signed %s without a key", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	if _, err := (&ebayKind{api: server.URL, finances: server.URL, http: server.Client()}).Discover(t.Context(), unsigned); err != nil {
+		t.Fatalf("a seller outside the EU and the UK: %v", err)
 	}
 }

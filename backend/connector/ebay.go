@@ -27,8 +27,8 @@ const (
 // ebayKind reads one seller's transactions, payouts and orders in monthly
 // chunks. Buyer names, addresses, notes and gift messages are not read. The
 // whole window is reread for late corrections: 90 days at under 1,000 rows a
-// month takes about 12 requests. Finances requests carry eBay's digital
-// signature, which EU and UK sellers must send.
+// month takes about 12 requests. With a signing key, Finances requests carry
+// eBay's digital signature, which it requires for EU and UK sellers only.
 type ebayKind struct {
 	api, finances string
 	http          *http.Client
@@ -45,7 +45,8 @@ type ebaySecret struct {
 	RefreshToken      string `json:"refresh_token"`
 	SigningKeyJWE     string `json:"signing_key_jwe"`
 	SigningKeyPrivate string `json:"signing_key_private"`
-	key               ed25519.PrivateKey
+	// key is SigningKeyPrivate parsed; nil without one.
+	key ed25519.PrivateKey
 }
 
 type ebayColumn struct{ field, column, kind string }
@@ -245,15 +246,23 @@ func ebaySettingsOf(raw json.RawMessage) (s EbaySettings, err error) {
 
 func ebayCredentials(value string) (ebaySecret, error) {
 	var s ebaySecret
-	bad := invalid("enter the eBay client secret, refresh token, signing key JWE and Ed25519 private key")
 	if json.Unmarshal([]byte(value), &s) != nil {
-		return s, bad
+		return s, invalid("enter the eBay client secret and refresh token")
 	}
-	for _, v := range []*string{&s.ClientSecret, &s.RefreshToken, &s.SigningKeyJWE} {
+	unprintable := func(r rune) bool { return r < ' ' || r > '~' }
+	for _, v := range []*string{&s.ClientSecret, &s.RefreshToken} {
 		*v = strings.TrimSpace(*v)
-		if *v == "" || strings.ContainsFunc(*v, func(r rune) bool { return r < ' ' || r > '~' }) {
-			return s, bad
+		if *v == "" || strings.ContainsFunc(*v, unprintable) {
+			return s, invalid("enter the eBay client secret and refresh token")
 		}
+	}
+	s.SigningKeyJWE, s.SigningKeyPrivate = strings.TrimSpace(s.SigningKeyJWE), strings.TrimSpace(s.SigningKeyPrivate)
+	if s.SigningKeyJWE == "" && s.SigningKeyPrivate == "" {
+		return s, nil
+	}
+	bad := invalid("enter the signing key's JWE and its Ed25519 private key together, as eBay's Key Management API made them")
+	if s.SigningKeyJWE == "" || strings.ContainsFunc(s.SigningKeyJWE, unprintable) {
+		return s, bad
 	}
 	// eBay hands out the key as base64 PKCS #8, with or without PEM lines.
 	var body strings.Builder
@@ -319,8 +328,8 @@ func (t ebayTable) table() Table {
 	return out
 }
 
-// Discover reads yesterday's first page of every list, so a missing scope or a
-// refused signature fails the test rather than a later sync.
+// Discover reads yesterday's first page of every list, so a missing scope, or
+// a signature eBay requires or refuses, fails the test rather than a later sync.
 func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	var d Discovery
 	var c *ebayClient
@@ -431,6 +440,31 @@ func (c *ebayClient) sign(req *http.Request, now time.Time) {
 	req.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(c.secret.key, []byte(base)))+":")
 }
 
+// signatureRefusal is why eBay refused a request over its signature, which
+// its errors 215000 to 215999 are about; nil for any other refusal.
+func (c *ebayClient) signatureRefusal(body []byte) error {
+	var reply struct {
+		Errors []struct {
+			ErrorID int `json:"errorId"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(body, &reply) != nil || len(reply.Errors) == 0 {
+		return nil
+	}
+	switch id := reply.Errors[0].ErrorID; {
+	case id < 215000 || id > 215999:
+		return nil
+	case id == 215002 || id == 215003 || id == 215123:
+		return refused(nil, "eBay could not check the request's signature (error %d); Helix will retry", id)
+	case c.secret.key == nil:
+		return rejectedCredential(c.kind.DisplayName(), nil,
+			"eBay requires a signing key for this seller, as for every EU and UK seller; create one with its Key Management API and enter it with the client secret and refresh token")
+	default:
+		return rejectedCredential(c.kind.DisplayName(), nil,
+			"eBay refused the request's signature (error %d); check that the signing key's JWE and private key were made together, for this app", id)
+	}
+}
+
 // page reads one page and the list's total.
 func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, offset int) ([]json.RawMessage, int, error) {
 	if err := c.access(ctx); err != nil {
@@ -453,7 +487,7 @@ func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, 
 		req.Header.Set("Authorization", "Bearer "+c.token.AccessToken)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("X-EBAY-C-MARKETPLACE-ID", c.settings.MarketplaceID)
-		if t.signed {
+		if t.signed && c.secret.key != nil {
 			c.sign(req, time.Now())
 		}
 		return req, nil
@@ -464,11 +498,16 @@ func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, 
 		}
 		return nil, 0, refused(nil, "eBay could not be reached for %s", t.name)
 	}
+	if status >= http.StatusBadRequest {
+		if err := c.signatureRefusal(body); err != nil {
+			return nil, 0, err
+		}
+	}
 	switch status {
 	case http.StatusNoContent:
 		return nil, 0, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, 0, rejectedCredential(c.kind.DisplayName(), nil, "eBay refused %s (HTTP %d); check the granted scopes and the signing key", t.name, status)
+		return nil, 0, rejectedCredential(c.kind.DisplayName(), nil, "eBay refused %s (HTTP %d); check the granted scopes", t.name, status)
 	case http.StatusTooManyRequests:
 		return nil, 0, refused(&RateLimitError{Until: time.Now().Add(time.Hour)}, "eBay is limiting this app's requests; Helix will retry")
 	case http.StatusOK:

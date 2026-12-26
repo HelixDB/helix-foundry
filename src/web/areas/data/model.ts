@@ -4469,8 +4469,9 @@ export function toConfig(
                 credentialsJson: JSON.stringify({
                   client_secret,
                   refresh_token,
-                  signing_key_jwe,
-                  signing_key_private,
+                  ...(signing_key_jwe || signing_key_private
+                    ? { signing_key_jwe, signing_key_private }
+                    : {}),
                 }),
               }
             : {}),
@@ -4682,7 +4683,7 @@ export function credentialName(form: ConnectionForm): string {
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
     case "ebay":
-      return "the client secret, refresh token and signing key";
+      return "the client secret and refresh token";
     case "google_ads":
       return form.auth === "oauth"
         ? "the client secret and refresh token"
@@ -4720,12 +4721,7 @@ export function hasCredential(form: ConnectionForm) {
     case "bigquery":
       return !!form.serviceAccountKey.trim();
     case "ebay":
-      return [
-        form.clientSecret,
-        form.refreshToken,
-        form.signingKeyJwe,
-        form.signingKeyPrivate,
-      ].every((part) => part.trim());
+      return !!(form.clientSecret.trim() && form.refreshToken.trim());
     case "google_ads":
       return form.auth === "oauth"
         ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
