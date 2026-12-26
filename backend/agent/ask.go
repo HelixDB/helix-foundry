@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -96,6 +97,10 @@ type asker struct {
 	// reach is the turn's: a restricted member and a bot ask their own
 	// questions, and relay no generation's.
 	reach Reach
+	// marked is that the thread read its person's Gmail (turnRun.marked): it
+	// relays none either, whose answers go to the draft. nil for a helper's
+	// turn, which reads no mail.
+	marked *atomic.Bool
 }
 
 // register adds toolAskPerson to server, for a person's turn: an
@@ -118,6 +123,8 @@ func (a asker) register(server *mcp.Server) {
 			switch {
 			case (len(in.Questions) > 0) == (in.Generation != nil):
 				return refused("Ask your own questions or relay a generation's: exactly one of questions and generation.")
+			case in.Generation != nil && a.marked != nil && a.marked.Load():
+				return refused("This conversation read the person's email, so it relays no draft's questions: they can answer them on the generation's page in Foundry, or in a new chat.")
 			case in.Generation != nil && a.reach != ReachWorkspace:
 				return refused("This person can't answer a draft's questions: an owner or admin answers them on the generation's page in Foundry.")
 			case in.Generation != nil:

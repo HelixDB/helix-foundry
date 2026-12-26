@@ -78,7 +78,7 @@ func TestAReadOnlyTurnOnlyReadsAndAsks(t *testing.T) {
 	for _, tool := range h.model.requests[0].Tools {
 		offered = append(offered, tool.Name)
 	}
-	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), func(n string) bool { return n == toolSlackSearch }), offered)
+	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), personalTool), offered)
 	assert.Contains(t, toolResultOf(t, h, 1).Content, "No tool named")
 	assert.False(t, toolResultOf(t, h, 2).IsError, "it reads")
 	assert.Empty(t, h.backend.created)
@@ -129,6 +129,6 @@ func TestAHelpersReadOnlyTurn(t *testing.T) {
 	for _, tool := range listed.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), func(n string) bool { return n == toolSlackSearch }), names)
+	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), personalTool), names)
 	assert.Nil(t, db.thread("thread1").Granted, "the whole view's thread")
 }

@@ -25,6 +25,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/config"
+	"github.com/helixdb/helix-foundry/backend/gmail"
+	"github.com/helixdb/helix-foundry/backend/gmailuser"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -48,6 +50,10 @@ const (
 	// wakeEvery is how often it wakes threads whose held messages a click
 	// that never finished left waiting.
 	wakeEvery = 30 * time.Second
+	// sweepMailEvery is how often it erases threads that read Gmail, at most
+	// maxSweptMail each time.
+	sweepMailEvery = time.Minute
+	maxSweptMail   = 100
 )
 
 type Deps struct {
@@ -66,7 +72,8 @@ type Deps struct {
 	Databases ports.Databases `optional:"true"`
 	// People says who is still a member of a workspace, which Founder's
 	// search of Slack as a person asks each time (foundry.slack.user_search);
-	// required while that is on.
+	// required while that is on. So does its reading of their Gmail
+	// (foundry.gmail).
 	People ports.People `optional:"true"`
 }
 
@@ -102,6 +109,14 @@ type Task struct {
 	titles titler
 	// held wakes threads whose held messages wait on a click that stopped.
 	held heldWaker
+	// mail erases the threads that read a person's Gmail once their sign-in
+	// is gone or 30 days have passed; nil without a store.
+	mail mailSweeper
+}
+
+// mailSweeper erases what of Founder's reading of Gmail is due; the store.
+type mailSweeper interface {
+	SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 }
 
 // heldWaker queues the held messages of threads a click that never
@@ -119,6 +134,10 @@ func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Agent
 	t := &Task{deps: d, cfg: cfg, automations: d.Cfg.Foundry.Automations, workerID: id.NewWorkerID(), now: time.Now,
 		slots: make(chan struct{}, max(cfg.Concurrency, 1))}
+	if d.DB != nil {
+		// Whether or not Founder or Gmail is on: what they left is still due.
+		t.mail = d.DB
+	}
 	if !cfg.Enabled {
 		return t, nil
 	}
@@ -161,6 +180,12 @@ func New(d Deps) (*Task, error) {
 		}
 		runner.SlackSearch = slackuser.Search{DB: d.DB, People: d.People, Keys: resolver.Keyring, Slack: client, API: api}
 	}
+	if g := d.Cfg.Foundry.Gmail; g.On() {
+		if d.People == nil || resolver.Keyring == nil {
+			return nil, errors.New("foundry-agent-worker: foundry.gmail needs the host's people and the connectors' keyring")
+		}
+		runner.Mail = gmailuser.Mail{Workspaces: g, DB: d.DB, People: d.People, Keys: resolver.Keyring, Google: gmail.New(g.ClientID, g.ClientSecret, g.SiteURL)}
+	}
 	t.runner = runner
 	return t, nil
 }
@@ -170,9 +195,15 @@ func (t *Task) Name() string { return Name }
 // Start claims turns every PollInterval while it has a free slot, and, on
 // ticks of their own, writes due automation suggestions, a few at a time,
 // and wakes threads whose held messages a stopped click left waiting
-// (wakeHeld); off, it only serves its health listener.
+// (wakeHeld); off, it only serves its health listener. On or off, it erases
+// what of Founder's reading of Gmail is due (sweepMail).
 func (t *Task) Start(ctx context.Context) error {
 	return t.worker.Run(ctx, Name, t.cfg.HTTP.Listen, t.deps.Health, t.deps.Logger, func(ctx context.Context) error {
+		var sweeping sync.WaitGroup
+		defer sweeping.Wait()
+		if t.mail != nil {
+			sweeping.Go(func() { tasks.Tick(ctx, sweepMailEvery, t.sweepMail) })
+		}
 		if !t.cfg.Enabled {
 			<-ctx.Done()
 			return nil
@@ -214,6 +245,19 @@ func (t *Task) claim() model.FoundryAgentClaim {
 func (t *Task) wakeHeld(ctx context.Context) {
 	if _, err := t.held.WakeHeldFoundryAgentThreads(ctx, t.now().Add(-model.FoundryAgentExecutingFor)); err != nil {
 		log.From(ctx).Error("wake held agent threads failed", "err", err)
+	}
+}
+
+// sweepMail erases the threads that read a person's Gmail and are due, whose
+// sign-in is gone or that first read it 30 days ago, and the sign-ins that
+// ended a week ago.
+func (t *Task) sweepMail(ctx context.Context) {
+	erased, err := t.mail.SweepFoundryGmail(ctx, maxSweptMail)
+	if erased > 0 {
+		log.From(ctx).Info("erased threads that read Gmail", "threads", erased)
+	}
+	if err != nil {
+		log.From(ctx).Error("erasing threads that read Gmail failed", "err", err)
 	}
 }
 
@@ -276,17 +320,21 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 			t.running.Go(func() { t.titles.Write(ctx, turn) })
 		}
 	default:
-		t.fail(ctx, turn, spent, err, ctx.Err() != nil)
+		t.fail(ctx, turn, a, spent, err, ctx.Err() != nil)
 	}
 }
 
 // fail settles an attempt that failed: for good when its failure is
 // permanent or its attempts are spent, after it says why; else a retry, which
-// gives its attempt back when the worker is stopping.
-func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, spent model.FoundryAgentTurnOutcome, err error, stopping bool) {
+// gives its attempt back when the worker is stopping. The error of a turn whose
+// thread read mail is logged by its class (agent.LogError).
+func (t *Task) fail(ctx context.Context, turn *model.FoundryAgentTurn, a *agent.Attempt, spent model.FoundryAgentTurnOutcome, err error, stopping bool) {
 	var f *agent.Failure
 	if !errors.As(err, &f) {
 		f = &agent.Failure{Message: "Founder couldn't finish; Helix will retry", Err: err}
+	}
+	if a.MailRead {
+		err = agent.LogError(err)
 	}
 	log.From(ctx).Warn("agent turn attempt failed", "permanent", f.Permanent, "stopping", stopping, "err", err)
 	retryAt := t.now().Add(t.cfg.RetryBackoff)
