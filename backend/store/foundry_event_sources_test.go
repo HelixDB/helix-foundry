@@ -926,7 +926,11 @@ func TestEventSourceTextField(t *testing.T) {
 			// names the waiter as the thread of the lock it makes explicit.
 			var finishConn, finishTrx uint64
 			require.NoError(t, finish.QueryRowContext(ctx, `SELECT CONNECTION_ID()`).Scan(&finishConn))
-			require.NoError(t, root.QueryRowContext(ctx, `SELECT trx_id FROM information_schema.innodb_trx WHERE trx_mysql_thread_id=?`,
+			// From the locks it holds: information_schema.innodb_trx answers
+			// from a cache up to 100 ms old, which the last round's read may
+			// have filled before this transaction began.
+			require.NoError(t, root.QueryRowContext(ctx, `SELECT DISTINCT l.ENGINE_TRANSACTION_ID FROM performance_schema.data_locks l
+JOIN performance_schema.threads t ON t.THREAD_ID=l.THREAD_ID WHERE t.PROCESSLIST_ID=?`,
 				finishConn).Scan(&finishTrx))
 
 			changed := make(chan error, 1)

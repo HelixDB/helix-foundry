@@ -174,7 +174,11 @@ func (a *sevdeskAccount) serve() string {
 		if q.Get("limit") == "" {
 			a.t.Errorf("%s asked without a limit", r.URL)
 		}
-		matched := slices.DeleteFunc(slices.Clone(rows), func(row map[string]any) bool { return !a.matches(row, q) })
+		matched := slices.DeleteFunc(slices.Clone(rows), func(row map[string]any) bool {
+			// sevdesk lists archived check accounts (status 0) with status=0 only.
+			archived := path == "/CheckAccount" && q.Get("status") != "0" && row["status"] == "0"
+			return archived || !a.matches(row, q)
+		})
 		// sevdesk sorts by date; ids descending stand in for it here.
 		sort.SliceStable(matched, func(i, j int) bool { return atoi(matched[i]["id"]) > atoi(matched[j]["id"]) })
 		limit, _ := strconv.Atoi(q.Get("limit"))
@@ -1396,6 +1400,21 @@ type brokenSink struct{ rowSink }
 var errBrokenSink = errors.New("disk full")
 
 func (brokenSink) Write(map[string]any) error { return errBrokenSink }
+
+func TestSevdeskArchivedCheckAccounts(t *testing.T) {
+	a := newSevdeskAccount(t)
+	for id, status := range map[int]string{1: "100", 2: "0", 3: "100"} {
+		a.put("/CheckAccount", sevdeskDoc("CheckAccount", id, 1_700_000_000, 1_700_000_000, map[string]any{"status": status}))
+	}
+	sevdeskSmallPages(t, 2)
+	rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "check_accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := sevdeskIDs(rows); !slices.Equal(ids, []string{"1", "2", "3"}) {
+		t.Fatalf("check_accounts = %v, want the archived account 2 once beside 1 and 3", ids)
+	}
+}
 
 func TestSevdeskReferenced(t *testing.T) {
 	position := func(id int, fields map[string]any) map[string]any {
