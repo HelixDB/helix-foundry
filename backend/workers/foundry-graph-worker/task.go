@@ -588,9 +588,10 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case f.Conflict && t.now().Sub(*job.StartedAt) <= conflictWait:
 		// Jittered, so two jobs that collided don't come due together again.
+		// The write reached the database, so a streak of indexes still building
+		// ends.
 		retryAt := t.now().Add(busyRetry + rand.N(busyRetry))
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
-		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case f.Uncounted:
 		since := t.now()
 		if job.IndexesPendingSince != nil {

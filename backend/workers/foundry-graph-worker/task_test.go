@@ -2681,13 +2681,16 @@ func TestLoadOutcomes(t *testing.T) {
 	t.Run("clears the index streak on any other outcome", func(t *testing.T) {
 		for name, setup := range map[string]func(*harness){
 			"a counted retry": func(h *harness) { h.agent.extract = extractResult(`{"status":"store_failed","error":"no"}`) },
-			"a success":       func(*harness) {},
+			"a write conflict": func(h *harness) {
+				h.agent.extract = extractResult(`{"status":"store_failed","error":"{\"error\":\"transaction_conflict\",\"retryable\":true}"}`)
+			},
+			"a success": func(*harness) {},
 		} {
 			h := newHarness(t)
 			setup(h)
 			job := loadJob()
 			since := h.task.now().Add(-time.Hour)
-			job.IndexesPendingSince = &since
+			job.StartedAt, job.IndexesPendingSince = &since, &since
 			outcome := h.run(t, job)
 			if outcome.IndexesPendingSince != nil {
 				t.Fatalf("%s: indexes pending since %v, want it cleared", name, outcome.IndexesPendingSince)
