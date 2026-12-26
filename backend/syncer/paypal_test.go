@@ -141,7 +141,7 @@ func TestPayPalSnapshot(t *testing.T) {
 		t.Fatal("replay changed the snapshot")
 	}
 	daily := f.snapshotRows(t, "daily_summary")
-	for i, why := range []string{"page 2", "10000", "read permission", "10000"} {
+	for i, why := range []string{"table transactions can't be synced", "10000", "read permission", "10000"} {
 		mode.Store(int32(i + 1))
 		_, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("paypal-failure-%d", i)))
 		if err == nil || !strings.Contains(err.Error(), why) {

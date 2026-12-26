@@ -316,7 +316,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
 		page, err := k.page(ctx, s, auth, n, paypalPageSize)
 		if err != nil {
-			return err
+			return tableAlone(ctx, paypalTransactions, err)
 		}
 		if n == 1 {
 			total = *page.TotalItems

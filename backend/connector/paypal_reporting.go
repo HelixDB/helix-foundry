@@ -317,7 +317,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 	for page := 1; ; page++ {
 		out, err := k.disputePage(ctx, auth, q)
 		if err != nil {
-			return err
+			return tableAlone(ctx, paypalDisputes, err)
 		}
 		for _, item := range out.Items {
 			if !paypalDisputeID.MatchString(item.ID) || seen[item.ID] {
@@ -326,7 +326,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 			seen[item.ID] = true
 			row, err := k.dispute(ctx, auth, item.ID)
 			if err != nil {
-				return err
+				return tableAlone(ctx, paypalDisputes, err)
 			}
 			if err = w.Write(row); err != nil {
 				return err
