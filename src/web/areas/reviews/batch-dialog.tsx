@@ -112,7 +112,6 @@ export function BatchDialog({
       meanwhile: keys.length - results.length,
     });
   };
-  const sending = stage.kind === "sending";
   return (
     <Dialog
       title="Accept all like this"
@@ -122,8 +121,14 @@ export function BatchDialog({
           : undefined
       }
       size="lg"
-      // While sending, closing stops what hasn't gone yet.
-      onClose={sending ? () => stop.current?.abort() : onClose}
+      onClose={onClose}
+      // While sending, closing stops what hasn't gone yet, and the dialog
+      // stays to say what was saved, what wasn't, and to take it back.
+      beforeClose={() => {
+        if (stage.kind !== "sending") return true;
+        stop.current?.abort();
+        return false;
+      }}
       footer={
         stage.kind === "choose" ? (
           <>

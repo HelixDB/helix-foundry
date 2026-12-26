@@ -116,7 +116,8 @@ type ReadStore interface {
 	ListConnectorChangeBatches(ctx context.Context, workspaceID, syncID string) ([]*model.ConnectorChangeBatch, error)
 	ListConnectorChangeBatchesAfter(ctx context.Context, workspaceID, connectorID, table string, afterSeq, toSeq int64) ([]*model.ConnectorChangeBatch, error)
 	ListExpiredChangeBatches(ctx context.Context, before time.Time, limit int) ([]*model.ConnectorChangeBatch, error)
-	ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error)
+	ListReplacedSnapshots(ctx context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+		[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error)
 	ListPinnedSnapshotKeys(ctx context.Context) ([]string, error)
 	ListConnectorDocuments(ctx context.Context, workspaceID, setID, after string, limit int) ([]model.ConnectorDocument, error)
 	ListFoundryDocumentPurges(ctx context.Context, before time.Time, limit int) ([]*model.FoundryDocumentPurge, error)
@@ -152,6 +153,7 @@ type ReadStore interface {
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
 	GetCurrentOntologyVersion(ctx context.Context, ontologyID string) (*model.OntologyVersion, error)
 	ListOntologyVersions(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyVersion, error)
+	NewestFinishedOntologyVersion(ctx context.Context, ontologyID string) (string, error)
 	GetActiveOntologyGeneration(ctx context.Context, ontologyID string) (*model.OntologyGeneration, error)
 	ListDueFoundryRefreshes(ctx context.Context, afterDue time.Time, afterID string, limit int) ([]*model.FoundryOntology, error)
 	ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error)
@@ -199,6 +201,7 @@ type ReadStore interface {
 	// Foundry document sets, documents and the Data layout, per workspace
 	GetFoundryDocumentSet(ctx context.Context, workspaceID, id string) (*model.FoundryDocumentSet, error)
 	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
+	ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error)
 	GetFoundryDocument(ctx context.Context, workspaceID, id string) (*model.FoundryDocument, error)
 	CountFoundryDocuments(ctx context.Context, workspaceID string, pendingSince time.Time) (int, error)
 	CountFoundryDocumentsInSets(ctx context.Context, workspaceID string, setIDs []string) (int, error)
@@ -469,6 +472,7 @@ type Store interface {
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
 	CancelConnectorSync(ctx context.Context, workspaceID, id string, next *time.Time, refreshEvery time.Duration) (*model.ConnectorSync, error)
 	RequeueConnectorSync(ctx context.Context, id, workerID string) error
+	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error

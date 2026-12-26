@@ -109,10 +109,11 @@ func TestShopifyLive(t *testing.T) {
 	}
 	t.Run("lists every table, or why it can't be read", func(t *testing.T) {
 		listed := append(tableNames(d), unavailableNames(d)...)
-		if slices.Sort(listed); !slices.Equal(listed, slices.Sorted(slices.Values(shopifyAllTables()))) {
+		if slices.Sort(listed); !slices.Equal(listed, slices.Sorted(slices.Values(append(shopifyAllTables(), shopifySessions)))) {
 			t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
 		}
-		if want := account.Details.Unavailable; want != nil && !slices.Equal(slices.Sorted(slices.Values(unavailableNames(d))), slices.Sorted(slices.Values(want))) {
+		unavailableObjects := slices.DeleteFunc(unavailableNames(d), func(name string) bool { return name == shopifySessions })
+		if want := account.Details.Unavailable; want != nil && !slices.Equal(slices.Sorted(slices.Values(unavailableObjects)), slices.Sorted(slices.Values(want))) {
 			t.Fatalf("unavailable = %v, want %v", d.Unavailable, want)
 		}
 		// A preview reads a few of each read's nodes, so only the tables
@@ -143,6 +144,9 @@ func TestShopifyLive(t *testing.T) {
 		}
 		ids := map[string]map[any]bool{}
 		for name, rows := range full {
+			if name == shopifySessions {
+				continue // aggregate rows are keyed by calendar day, not object ID
+			}
 			ids[name] = map[any]bool{}
 			for _, row := range rows {
 				if id, _ := row["id"].(string); !strings.HasPrefix(id, "gid://shopify/") {

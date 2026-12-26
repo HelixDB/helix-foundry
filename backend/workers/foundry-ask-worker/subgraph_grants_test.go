@@ -68,7 +68,7 @@ func TestSubgraphGranteePicks(t *testing.T) {
 
 // billingGrantee is the part harness's question asked by a key that holds
 // only billing's subgraph of a version split into billing (Stripe's
-// customers) and core (a deals table of a connector gone).
+// customers) and core (a deals table of the CRM).
 func billingGrantee(t *testing.T) (*harness, *model.FoundryQuestion) {
 	t.Helper()
 	h, q := partHarness(t)
@@ -103,7 +103,7 @@ source = %q
 type = "Deal"
 props = { stage = "stage" }
 missing = "create"
-`, ontologyagent.TableSourceID("conn-1", "customers"), ontologyagent.TableSourceID("conn-gone", "deals"))})
+`, ontologyagent.TableSourceID("conn-1", "customers"), ontologyagent.TableSourceID("conn-crm", "deals"))})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,8 @@ type foundryStore struct {
 	// sets are the live document sets, oldest first.
 	sets      []*foundrymodel.FoundryDocumentSet
 	documents []*foundrymodel.FoundryDocument
+	// liveSetsRead counts ListFoundryLiveDocumentSetIDs's calls.
+	liveSetsRead int
 	// members are each load's documents.
 	members map[string][]string
 	// reads is what completing or moving a document answers; fans what they were handed.
@@ -170,6 +172,16 @@ func (s *foundryStore) ListFoundryDocumentSets(ctx context.Context, workspaceID 
 		}
 	}
 	return out, nil
+}
+
+func (s *foundryStore) ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error) {
+	s.liveSetsRead++
+	sets, err := s.ListFoundryDocumentSets(ctx, workspaceID)
+	var ids []string
+	for _, set := range sets {
+		ids = append(ids, set.ID)
+	}
+	return ids, err
 }
 
 // setDocuments counts a set's documents that are not deleted.

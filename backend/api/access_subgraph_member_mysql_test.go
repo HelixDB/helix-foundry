@@ -30,9 +30,14 @@ type memberSplit struct {
 	db                   foundrystore.Store
 	ws, ontology, loadID string
 	conn                 string
+	// set is an uploaded set both subgraphs read, file billing's table file
+	// of it and doc a document core's route read there; "" for none (files).
+	set, file, doc string
 }
 
-func newMemberSplit(t *testing.T) memberSplit {
+// newMemberSplit makes the split; files has core's route read an uploaded
+// set that holds a table file of billing's too, both in the current load.
+func newMemberSplit(t *testing.T, files bool) memberSplit {
 	t.Helper()
 	db, st := auditTxStore(t)
 	ctx := context.Background()
@@ -42,16 +47,39 @@ func newMemberSplit(t *testing.T) memberSplit {
 	o := &foundrymodel.FoundryOntology{ID: id.New(), WorkspaceID: m.ws, Name: "Split", ProjectID: id.New(), TenantID: id.New(), ClientToken: id.New()}
 	require.NoError(t, st.CreateFoundryOntology(ctx, o))
 	m.ontology = o.ID
+	require.NoError(t, st.CreateConnector(ctx, &foundrymodel.Connector{ID: m.conn, WorkspaceID: m.ws, Kind: "postgres", Name: "Shop",
+		Config: json.RawMessage(`{}`), SecretCiphertext: []byte{1}, SecretKeyID: "k1", SecretHint: "…1"}))
 
 	tables := []string{"customers", "invoices", "payments"}
 	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: m.ws, OntologyID: o.ID}
 	for _, table := range tables {
 		gen.Input.Tables = append(gen.Input.Tables, foundrymodel.OntologyGenerationTable{ConnectorID: m.conn, Table: table, SyncID: id.New()})
 	}
+	scope := []string{}
+	if files {
+		m.set, m.file, m.doc = id.New(), id.New(), id.New()
+		scope = []string{m.set}
+		_, err := db.Exec(`INSERT INTO foundry_document_sets (id, workspace_id, name, description, live_key) VALUES (?, ?, 'General', '', 1)`, m.set, m.ws)
+		require.NoError(t, err)
+		for _, d := range []struct{ id, name, media string }{{m.file, "invoices.csv", "text/csv"}, {m.doc, "notes.md", "text/markdown"}} {
+			_, err := db.Exec(`INSERT INTO foundry_documents (id, workspace_id, set_id, name, media_type, size_bytes, sha256, client_token, status, s3_key, uploaded_at)
+VALUES (?, ?, ?, ?, ?, 1, ?, ?, 'uploaded', ?, NOW(6))`, d.id, m.ws, m.set, d.name, d.media, fmt.Sprintf("%064s", d.id), id.New(), "documents/"+d.id)
+			require.NoError(t, err)
+		}
+		gen.Input.Documents = []foundrymodel.OntologyGenerationDocument{{ID: m.file, SetID: m.set}}
+	}
 	require.NoError(t, st.EnqueueOntologyGeneration(ctx, gen, 10))
+	write := func(mapping, source, typ string) string {
+		return fmt.Sprintf("[mappings.%[1]s]\nsource = %[2]q\n[mappings.%[1]s.bind.it]\ntype = %[3]q\nprops = { name = \"name\" }\nmissing = \"create\"\n", mapping, source, typ)
+	}
 	bind := func(mapping, table, typ string) string {
-		return fmt.Sprintf("[mappings.%[1]s]\nsource = %[2]q\n[mappings.%[1]s.bind.it]\ntype = %[3]q\nprops = { name = \"name\" }\nmissing = \"create\"\n",
-			mapping, ontologyagent.TableSourceID(m.conn, table), typ)
+		return write(mapping, ontologyagent.TableSourceID(m.conn, table), typ)
+	}
+	mappings := bind("customers", "customers", "Account") + bind("invoices", "invoices", "Invoice") +
+		bind("payers", "payments", "Account") + bind("payments", "payments", "Invoice")
+	if files {
+		mappings += write("invoice_file", m.file, "Invoice") +
+			fmt.Sprintf("[extractions.notes]\ndocuments = [%q]\n[extractions.notes.types.Account]\nprops = [\"name\"]\n", m.set)
 	}
 	def, err := json.Marshal(ontologyagent.Definition{Format: "agent_bundle", Status: ontologyagent.StatusDone, OntologyTOML: `
 [subgraphs.core]
@@ -70,11 +98,10 @@ subgraph = "billing"
 description = "A bill."
 props = { id = "string", name = "string" }
 key = ["id"]
-`, MappingsTOML: bind("customers", "customers", "Account") + bind("invoices", "invoices", "Invoice") +
-		bind("payers", "payments", "Account") + bind("payments", "payments", "Invoice")})
+`, MappingsTOML: mappings})
 	require.NoError(t, err)
 	v := &foundrymodel.OntologyVersion{ID: id.New(), WorkspaceID: m.ws, OntologyID: o.ID, Source: foundrymodel.OntologySourceGenerated,
-		Format: foundrymodel.OntologyFormatAgentBundle, GenerationID: &gen.ID, Definition: def, DocumentSetIDs: &[]string{},
+		Format: foundrymodel.OntologyFormatAgentBundle, GenerationID: &gen.ID, Definition: def, DocumentSetIDs: &scope,
 		Subgraphs: []foundrymodel.OntologyVersionSubgraph{{Name: "billing", Types: 1}, {Name: "core", Types: 1}}}
 	require.NoError(t, st.CreateOntologyVersion(ctx, v))
 	// A load of it that finished ready and is current, as a load job leaves it.
@@ -90,6 +117,10 @@ key = ["id"]
 	} {
 		_, err := db.Exec(stmt.query, stmt.args...)
 		require.NoError(t, err, stmt.query)
+	}
+	if files {
+		_, err := db.Exec(`INSERT INTO foundry_load_documents (load_id, document_id, set_id) VALUES (?, ?, ?)`, m.loadID, m.doc, m.set)
+		require.NoError(t, err)
 	}
 	return m
 }
@@ -139,7 +170,7 @@ func (f failingSubgraphTxStore) SetFoundryAccessSubgraphGrants(ctx context.Conte
 // on their own or through a team.
 func TestASubgraphMemberOnTheStore(t *testing.T) {
 	ctx := context.Background()
-	m := newMemberSplit(t)
+	m := newMemberSplit(t, false)
 	const owner, ada, bea, cy, raw = "user-1", "user-ada", "user-bea", "user-cy", "user-raw"
 	s, _ := accessService(t)
 	s.deps.DB = m.db
@@ -352,4 +383,65 @@ func TestASubgraphMemberOnTheStore(t *testing.T) {
 		assert.Empty(t, held(user(raw)))
 		assert.False(t, restricted(raw))
 	})
+}
+
+// Billing's table file of a set core's route reads is deleted, the load
+// holding its rows still: core's grantee, who read nothing of the set while
+// the file was there, reads nothing of it after, and a holder of both reads
+// what they read before. Access still shows owners the set shared.
+func TestADeletedTableFileLeavesItsSetShared(t *testing.T) {
+	ctx := context.Background()
+	m := newMemberSplit(t, true)
+	const owner, core, both = "user-1", "user-core", "user-both"
+	s, _ := accessService(t)
+	s.deps.DB = m.db
+	s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+	s.deps.People = memberPeople{owner: {Role: ports.RoleOwner, RawAccess: true}, core: {Role: ports.RoleMember}, both: {Role: ports.RoleMember}}
+	read := &fakeFoundryRead{result: `{"asked_at":"2026-12-22","results":[{"ok":{"kind":"view","ontology_toml":"","mappings_toml":"","partial":["Account"]}}]}`}
+	s.deps.FoundryRead = read
+	conn, as := served(t, s)
+	client := foundryv1.NewFoundryServiceClient(conn)
+	asOwner := as(ports.Actor{Source: ports.SourceUser, UserID: owner, WorkspaceID: m.ws})
+	for userID, names := range map[string][]string{core: {"core"}, both: {"core", "billing"}} {
+		list := &foundryv1.FoundrySubgraphGrantList{}
+		for _, name := range names {
+			list.Refs = append(list.Refs, &foundryv1.FoundrySubgraphRef{OntologyId: m.ontology, Subgraph: name})
+		}
+		_, err := client.SetFoundryAccessGrants(asOwner, &foundryv1.SetFoundryAccessGrantsRequest{WorkspaceId: m.ws,
+			Principal: principalToProto(access.Principal{Kind: access.PrincipalUser, ID: userID}), SubgraphGrants: list})
+		require.NoError(t, err)
+	}
+	// sees is the visibility the agent is sent for userID's read.
+	sees := func(userID string) string {
+		t.Helper()
+		read.requests = nil
+		_, err := client.ReadFoundryGraph(as(ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: m.ws}),
+			&foundryv1.ReadFoundryGraphRequest{WorkspaceId: m.ws, OntologyId: m.ontology, LoadId: m.loadID, ReadsJson: `[{"entity":{"type":"Account","id":"a-1"}}]`})
+		require.NoError(t, err)
+		require.NotEmpty(t, read.requests)
+		return read.requests[len(read.requests)-1].GetVisibilityJson()
+	}
+	// shared are the subgraphs Access lists as reading the set together.
+	shared := func() []string {
+		t.Helper()
+		listed, err := client.ListFoundryAccess(asOwner, &foundryv1.ListFoundryAccessRequest{WorkspaceId: m.ws})
+		require.NoError(t, err)
+		require.Len(t, listed.GetOntologies(), 1)
+		for _, src := range listed.GetOntologies()[0].GetSubgraphs()[0].GetShared() {
+			if src.GetTarget().GetDocumentSetId() == m.set {
+				return src.GetSubgraphs()
+			}
+		}
+		return nil
+	}
+	before, beforeBoth := sees(core), sees(both)
+	require.NotContains(t, before, m.file)
+	require.NotContains(t, before, m.set, "the set is billing's too")
+	require.Empty(t, beforeBoth, "both hold the whole load, which is read as it is")
+
+	require.NoError(t, m.db.DeleteFoundryDocument(ctx, m.ws, m.file))
+
+	assert.Equal(t, before, sees(core), "core alone: the file's rows are in the load still")
+	assert.Equal(t, beforeBoth, sees(both), "a holder of both keeps what it read")
+	assert.Equal(t, []string{"billing", "core"}, shared())
 }

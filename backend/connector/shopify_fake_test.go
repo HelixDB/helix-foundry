@@ -26,7 +26,8 @@ var (
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
 	"read_inventory", "read_locations", "read_discounts", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
-	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts"}
+	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
+	"read_inventory_purchase_orders"}
 
 // shopifyFakeOp is a bulk read the fake store started: its read's name
 // (shopifyOp.name), text, grouping and the answers it gives in turn.
@@ -55,11 +56,18 @@ type shopifyStore struct {
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
 	throttled int
+	// reportThrottled answers every ShopifyQL call THROTTLED.
+	reportThrottled bool
+	// reportFails answers every ShopifyQL call with these GraphQL errors, or
+	// HTTP 502 when it is "502".
+	reportFails       string
+	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
 
-	scopes      []string
-	notApproved map[string]bool // "orders" or "customers": Shopify withholds them
+	scopes           []string
+	notApproved      map[string]bool // "orders" or "customers": Shopify withholds them
+	reportParseError bool
 	// old are orders created more than 60 days ago, by id: without
 	// read_all_orders, Shopify leaves them and their children out of every
 	// bulk read of orders.
@@ -70,7 +78,13 @@ type shopifyStore struct {
 	probes         int
 	noPayments     bool
 	deniedPayments bool
-	customer       string // the probe's customer node, JSON; "" for none
+	// purchaseOrders are the pages of purchase orders, purchaseLines the
+	// second page of an order's lines.
+	purchaseOrders     []string
+	purchaseLines      string
+	deniedPurchases    bool
+	forbiddenPurchases bool
+	customer           string // the probe's customer node, JSON; "" for none
 
 	// bulk are each read's file, full and changed (a read with a filter);
 	// ends how each of its next reads ends (COMPLETED once they run out),
@@ -143,7 +157,7 @@ func (s *shopifyStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case strings.HasPrefix(r.URL.Path, "/bulk/"):
 		s.download(w, r)
-	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json":
+	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json", r.URL.Path == "/admin/api/"+shopifyPurchaseVersion+"/graphql.json":
 		s.graphql(w, r)
 	default:
 		s.t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -162,7 +176,10 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	q := body.Query
 	s.queries = append(s.queries, q)
-	w.Header().Set("X-Shopify-API-Version", shopifyVersion)
+	if strings.Contains(q, "PurchaseOrder") != strings.Contains(r.URL.Path, shopifyPurchaseVersion) {
+		s.t.Errorf("%s asked of %s", q, r.URL.Path)
+	}
+	w.Header().Set("X-Shopify-API-Version", strings.Split(r.URL.Path, "/")[3])
 	if r.Header.Get("X-Shopify-Access-Token") != s.token || s.unauthorized > 0 {
 		s.unauthorized = max(s.unauthorized-1, 0)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -178,9 +195,9 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.throttled > 0 {
 		s.throttled--
-		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],`+
+		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","retryAfterSeconds":%d}}],`+
 			`"extensions":{"cost":{"requestedQueryCost":50,"actualQueryCost":null,"throttleStatus":`+
-			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.restore)
+			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.retryAfterSeconds, s.restore)
 		return
 	}
 	data, errs := s.answer(q, body.Variables)
@@ -207,6 +224,25 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com",` +
 			`"primaryDomain":{"host":"acme.example"},"currencyCode":"USD","ianaTimezone":"America/New_York",` +
 			`"createdAt":"2020-01-01T00:00:00Z"},"currentAppInstallation":{"accessScopes":[` + strings.Join(scopes, ",") + `]}}`, ""
+	case strings.Contains(q, "shopifyqlQuery"):
+		if !slices.Contains(s.scopes, "read_reports") {
+			s.t.Error("ShopifyQL was called without read_reports")
+		}
+		if s.reportThrottled {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]`
+		}
+		if s.reportFails != "" {
+			return `{"shopifyqlQuery":null}`, s.reportFails
+		}
+		if s.reportParseError {
+			return `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`, ""
+		}
+		if s.notApproved["daily_sessions"] {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
+		}
+		now := time.Now().UTC()
+		first, last := now.AddDate(0, 0, -2).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		return fmt.Sprintf(`{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},{"name":"sessions","dataType":"INTEGER"}],"rows":[{"day":%q,"sessions":"0"},{"day":%q,"sessions":"6"}]}}}`, first, last), ""
 	case strings.HasPrefix(q, "query Probe") && strings.Contains(q, "customer { id }"):
 		if s.notApproved["orders"] {
 			return `{"orders":null}`, `[{"message":"This app is not approved to access the Customer object.","extensions":{"code":"ACCESS_DENIED"}}]`
@@ -220,6 +256,32 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"customers":{"edges":[]}}`, ""
 		}
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
+	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Field 'inventoryPurchaseOrders' doesn't exist on type 'QueryRoot'","extensions":{"code":"undefinedField"}}]`
+	case strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `{"inventoryPurchaseOrders":{"nodes":[]}}`, ""
+	case strings.HasPrefix(q, "query PurchaseOrders("):
+		if strings.Count(q, "nodes { id ") != 2 {
+			s.t.Errorf("purchase orders and lines asked without their ids: %s", q)
+		}
+		page := 0
+		if after, ok := vars["after"].(string); ok {
+			page, _ = strconv.Atoi(after)
+		}
+		if page >= len(s.purchaseOrders) {
+			return `{"inventoryPurchaseOrders":{"nodes":[],"pageInfo":{"hasNextPage":false}}}`, ""
+		}
+		return s.purchaseOrders[page], ""
+	case strings.HasPrefix(q, "query PurchaseOrderLines("):
+		if !strings.Contains(q, "nodes { id ") {
+			s.t.Errorf("order lines asked without their ids: %s", q)
+		}
+		if vars["id"] != "gid://shopify/InventoryPurchaseOrder/801" || vars["after"] != "l" {
+			s.t.Errorf("order lines asked with %v", vars)
+		}
+		return s.purchaseLines, ""
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -488,7 +550,7 @@ func shopifyLines(lines ...string) string { return strings.Join(lines, "\n") + "
 func shopifyFullStore(t *testing.T) *shopifyStore {
 	s := newShopifyStore(t)
 	s.bulk["orders"] = shopifyLines(
-		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,`+
+		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,"taxesIncluded":true,`+
 			`"customer":{"id":"gid://shopify/Customer/7"},"totalPriceSet":{"shopMoney":{"amount":"30.00"},"presentmentMoney":{"amount":"27.50"}},`+
 			`"tags":["vip"],"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE","status":"SUCCESS",`+
 			`"paymentId":"pay-11","authorizationCode":"AUTH-11","amountSet":{"shopMoney":{"amount":"30.00","currencyCode":"USD"}},"fees":[]}],`+
@@ -499,7 +561,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.5"}}},{"title":"City","rate":0.01,"priceSet":{"shopMoney":{"amount":"0.25"}}}],`+
 			`"discountAllocations":[{"allocatedAmountSet":{"shopMoney":{"amount":"2.00"}},"discountApplication":{"__typename":"DiscountCodeApplication","code":"WELCOME"}}],`+
 			`"__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[],"__parentId":"gid://shopify/Order/1"}`,
+		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.50"}}},{"title":"City","rate":0.05,"priceSet":{"shopMoney":{"amount":"0.25"}}}],"__parentId":"gid://shopify/Order/1"}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","name":"#1002","updatedAt":"2026-12-02T00:00:00Z","transactions":[],"refunds":[],"fulfillments":[]}`,
 	)
 	s.bulk["adjustments"] = shopifyLines(
@@ -536,6 +598,18 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"associatedOrder":{"id":"gid://shopify/Order/1"},"associatedPayout":{"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID"},` +
 			`"__parentId":"gid://shopify/ShopifyPaymentsAccount/1"}`,
 	)
+	line := func(id, quantity int) string {
+		return fmt.Sprintf(`{"id":"gid://shopify/InventoryPurchaseOrderLineItem/%d","totalQuantity":%d,`+
+			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"}}`, id, quantity)
+	}
+	order := func(id int, lines string, moreLines bool, next string) string {
+		return fmt.Sprintf(`{"inventoryPurchaseOrders":{"nodes":[{"id":"gid://shopify/InventoryPurchaseOrder/%d","status":"ORDERED",`+
+			`"estimatedArrival":"2026-12-01","destination":{"location":{"id":"gid://shopify/Location/5"}},"origin":null,`+
+			`"lineItems":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"l"}}}],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}`,
+			id, lines, moreLines, next != "", next)
+	}
+	s.purchaseOrders = []string{order(801, line(1, 4), true, "1"), order(802, line(3, 6), false, "")}
+	s.purchaseLines = `{"node":{"lineItems":{"nodes":[` + line(2, 5) + `],"pageInfo":{"hasNextPage":false}}}}`
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
 		`"lineItems":{"edges":[{"node":{"__typename":"LineItem","id":"gid://shopify/LineItem/21","sku":"MUG"}}]},` +

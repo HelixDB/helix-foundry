@@ -1,5 +1,6 @@
 import {
   Braces,
+  ChartNoAxesCombined,
   Database,
   FileUp,
   Globe2,
@@ -99,6 +100,7 @@ const labels: Record<string, string> = {
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
   amazon_seller: "Amazon Seller Central",
+  triple_whale: "Triple Whale",
   sevdesk: "sevdesk",
   dealhub: "DealHub",
   apollo: "Apollo",
@@ -130,6 +132,8 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  // No licensed Triple Whale logo is vendored (public/connectors/README.md).
+  triple_whale: ChartNoAxesCombined,
   // DealHub publishes no logo or brand terms for its marks
   // (public/connectors/README.md).
   dealhub: ReceiptText,

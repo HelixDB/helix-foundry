@@ -676,6 +676,9 @@ func TestStepInputRefusals(t *testing.T) {
 			says: "isn't the ontology agent's draft"},
 		"head not JSON": {change: func(fx *fixture) { fx.head.Definition = json.RawMessage(`{`) },
 			says: "version 2, which this step builds on, can't be read"},
+		"head stopped early": {change: func(fx *fixture) {
+			fx.head.Definition = json.RawMessage(strings.Replace(string(fx.head.Definition), `"status":"done"`, `"status":"budget_exhausted"`, 1))
+		}, says: "version 2's draft stopped before it finished"},
 		"head without a version": {change: func(fx *fixture) { fx.head.Definition = headDefinition("[subgraphs.core]\n", headMappings()) },
 			says: "names no version"},
 		"head mappings unreadable": {change: func(fx *fixture) { fx.head.Definition = headDefinition(headOntology, "[mappings") },

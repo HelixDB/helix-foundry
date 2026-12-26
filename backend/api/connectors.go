@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -349,6 +350,12 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			prepared, err := kind.Prepare(src)
 			if err != nil {
 				return nil, connectorError(ctx, err)
+			}
+			// A rolling snapshot retains old rows; don't combine them with
+			// rows read under a different report definition or origin.
+			if kind.Name() == "rest" && connector.RESTWindowChanged(current.Config, prepared) {
+				return nil, status.Error(codes.InvalidArgument,
+					"a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else")
 			}
 			was, errWas := targeted.Target(current.Config)
 			now, errNow := targeted.Target(prepared)
@@ -928,7 +935,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -938,7 +945,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
 		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights(),
-			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds()}
+			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds(), MonthlyInvoices: m.GetMonthlyInvoices()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
@@ -950,6 +957,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart(), ExtraTables: a.GetExtraTables(), ReportMonths: int(a.GetReportMonths())}
+	case *foundryv1.ConnectorConfig_TripleWhale:
+		tw := k.TripleWhale
+		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart())}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
@@ -957,6 +968,15 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
 		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
+	case *foundryv1.ConnectorConfig_Rest:
+		name, secret = "rest", k.Rest.GetCredential()
+		definition := []byte(k.Rest.GetDefinitionJson())
+		var syntax *json.SyntaxError
+		if errors.As(json.Unmarshal(definition, new(json.RawMessage)), &syntax) {
+			return nil, connector.Source{}, false, status.Errorf(codes.InvalidArgument,
+				"the REST definition is not valid JSON; check line %d", 1+bytes.Count(definition[:min(syntax.Offset, int64(len(definition)))], []byte("\n")))
+		}
+		settings = json.RawMessage(definition)
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
@@ -1245,7 +1265,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings
@@ -1263,7 +1283,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
-			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs,
+			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs, MonthlyInvoices: m.MonthlyInvoices,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings
@@ -1282,6 +1302,12 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 			ExtraTables: a.ExtraTables, ReportMonths: int32(a.ReportMonths),
 		}}}, nil
+	case "triple_whale":
+		var tw connector.TripleWhaleSettings
+		if err := json.Unmarshal(settings, &tw); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart}}}, nil
 	case "sevdesk":
 		var sv connector.SevdeskSettings
 		if err := json.Unmarshal(settings, &sv); err != nil {
@@ -1297,6 +1323,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
 			Host: d.Host, ClientId: d.ClientID}}}, nil
+	case "rest":
+		definition, err := connector.RESTDefinition(settings)
+		if err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{
+			Rest: &foundryv1.RESTConnectorConfig{DefinitionJson: definition},
+		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
@@ -1518,6 +1552,9 @@ func exclusionAllowed(kind connector.Kind, cfg *foundryv1.ConnectorConfig) error
 	}
 	if cfg.GetSlack().GetHelixApp() != nil {
 		return status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
+	}
+	if kind.Name() == "rest" {
+		return status.Error(codes.InvalidArgument, "REST chooses its related tables in its definition")
 	}
 	if _, pushed := kind.(connector.Pushed); pushed {
 		return status.Errorf(codes.InvalidArgument, "%s connections have no tables to leave out", kind.DisplayName())

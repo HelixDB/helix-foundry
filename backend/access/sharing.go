@@ -140,12 +140,11 @@ type SourceKind interface {
 // Sharing is what one reader reads of a workspace's connectors: which of
 // them are live, and, by connector id, what the sources of those that report
 // their permissions share with it. A live connector it doesn't name as such
-// is none of those: grants alone say what of it is read. A workspace grant
-// (TargetWorkspace) gives only a live connector's tables and sets: a deleted
-// connector's grants and its source's permissions go with it, but a load
-// still holds its tables and its documents keep its sets. The zero Sharing
-// knows no connector live, so a workspace grant gives no connector's table or
-// set under it, and narrows nothing else.
+// is none of those: grants alone say what of it is read. No grant gives a
+// table or a set of a connector it doesn't name live: a deleted connector's
+// source's permissions go with it, but a load still holds its tables and its
+// documents keep its sets. The zero Sharing knows no connector live, so
+// grants give no connector's table or set under it.
 type Sharing struct {
 	live  map[string]bool
 	reach map[string]SourceReach

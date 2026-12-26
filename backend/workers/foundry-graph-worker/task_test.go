@@ -2577,6 +2577,28 @@ func TestLoadOutcomes(t *testing.T) {
 		}
 	})
 
+	// A load larger than one attempt's time goes on while each attempt
+	// writes something new; one that only skips stored chunks gives up.
+	t.Run("keeps the attempt of a timeout that wrote a new chunk", func(t *testing.T) {
+		for chunk, uncounted := range map[string]bool{"loaded": true, "already_loaded": false} {
+			h := newHarness(t)
+			h.task.cfg.Timeout = 300 * time.Millisecond
+			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+				if err := stream.Send(&agentv1.IngestEvent{Kind: &agentv1.IngestEvent_EventJson{EventJson: `{"event":"chunk","report":{"rows":2,"outcome":"` + chunk + `"}}`}}); err != nil {
+					return err
+				}
+				<-stream.Context().Done()
+				return stream.Context().Err()
+			}
+			job := loadJob()
+			job.Attempts = h.task.cfg.MaxAttempts
+			outcome := h.run(t, job)
+			if (outcome.RetryAt != nil) != uncounted || outcome.Uncounted != uncounted || (outcome.Status == model.FoundryGraphJobFailed) == uncounted {
+				t.Fatalf("%s: outcome = %+v", chunk, outcome)
+			}
+		}
+	})
+
 	// An ended job may queue what follows it: the worker names the jobs,
 	// bounds an extract by this month's budget and says how many loads stay.
 	t.Run("hands an ended job's next jobs their ids, the month's budget and the loads kept", func(t *testing.T) {
