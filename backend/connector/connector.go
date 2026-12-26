@@ -652,6 +652,8 @@ type Endpoints struct {
 	Meta string
 	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
 	GoogleAds string
+	// MicrosoftAds is the Reporting API root; delegated tokens use MicrosoftLogin.
+	MicrosoftAds string
 	// AmazonSeller is the Selling Partner API's root, "{region}" where the
 	// region goes (na, eu, fe); tests give one without it, which every
 	// region's requests reach. AmazonLWA is Login with Amazon's token
@@ -695,6 +697,7 @@ func DefaultEndpoints() Endpoints {
 		BigQuery:    "https://bigquery.googleapis.com",
 		GoogleAds:   "https://googleads.googleapis.com",
 
+		MicrosoftAds:   "https://reporting.api.bingads.microsoft.com",
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
@@ -778,6 +781,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A search stream of a quarter's search terms may take minutes to send.
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
+		&microsoftAdsKind{base: endpoints.MicrosoftAds, login: endpoints.MicrosoftLogin, http: saas, files: guard.HTTPClient(), pollEvery: 10 * time.Second},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
 		&paypalKind{base: endpoints.PayPal, http: saas},

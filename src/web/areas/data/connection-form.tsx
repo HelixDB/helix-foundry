@@ -1878,7 +1878,10 @@ export function ConnectionForm({
                         {label}
                         <small>
                           {about}
-                          {amazonDated(table) ? " · monthly" : ""}
+                          {amazonDated(table) &&
+                          table !== "fba_inventory_ledger"
+                            ? " · monthly"
+                            : ""}
                         </small>
                       </span>
                     </label>
@@ -2510,6 +2513,87 @@ export function ConnectionForm({
             secretHint={secretHint}
             shopifyMoved={shopifyMoved}
           />
+        )}
+        {form.kind === "microsoft_ads" && (
+          <>
+            <label className="span2">
+              Entra application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Manager customer ID
+              <input
+                required
+                inputMode="numeric"
+                pattern="[1-9][0-9]*"
+                readOnly={editing}
+                value={form.customerId}
+                onChange={(e) => update("customerId", e.target.value)}
+              />
+            </label>
+            <label>
+              Advertiser account ID
+              <input
+                required
+                inputMode="numeric"
+                pattern="[1-9][0-9]*"
+                readOnly={editing}
+                value={form.accountId}
+                onChange={(e) => update("accountId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              First day of history (optional)
+              <input
+                type="date"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            {(
+              [
+                ["clientSecret", "Client secret"],
+                ["refreshToken", "Refresh token"],
+                ["developerToken", "Developer token"],
+              ] as const
+            ).map(([field, label]) => (
+              <label key={field}>
+                {label}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  {...(field === "clientSecret" ? keyFocus : {})}
+                  required={
+                    credentialRequired ||
+                    !!(
+                      form.clientSecret ||
+                      form.refreshToken ||
+                      form.developerToken
+                    )
+                  }
+                  placeholder={
+                    secretHint
+                      ? "Leave all three blank to keep credentials"
+                      : undefined
+                  }
+                  value={form[field]}
+                  onChange={(e) => update(field, e.target.value)}
+                />
+              </label>
+            ))}
+            <p className="span2 muted small">
+              A refresh token lasts about 90 days and Foundry can’t renew it.
+              Enter a new one before then, with the client secret and developer
+              token, or syncs stop.
+            </p>
+          </>
         )}
         {form.kind === "google_ads" && (
           <>
