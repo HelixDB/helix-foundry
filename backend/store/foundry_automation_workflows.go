@@ -185,12 +185,13 @@ ON DUPLICATE KEY UPDATE reason=VALUES(reason), at=NOW(6)`, ontologyID, string(mo
 	return full
 }
 
-// finishFoundryAutomationWorkflowRuns finishes the open workflow runs the
-// automation runs runs selects (with arg) started, with answer, queueing
-// with assess the assessments of those that made a call to the ontology:
-// inside the transaction that ends those runs, which holds them.
-func (s *mysqlDB) finishFoundryAutomationWorkflowRuns(ctx context.Context, runs string, arg any, answer string, assess bool) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_workflow_runs WHERE automation_run_id IN (`+runs+`) AND status='open' FOR UPDATE`, arg)
+// finishFoundryAutomationWorkflowRuns finishes the open workflow runs that
+// automation runs started, with answer, queueing with assess the assessments
+// of those that made a call to the ontology: inside the transaction that
+// ends those runs, which holds them.
+func (s *mysqlDB) finishFoundryAutomationWorkflowRuns(ctx context.Context, runs []string, answer string, assess bool) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_workflow_runs
+WHERE automation_run_id IN (`+idPlaceholders(len(runs))+`) AND status='open' FOR UPDATE`, toAnySlice(runs)...)
 	if err != nil {
 		return err
 	}

@@ -33,7 +33,7 @@ const offer = (
 ): FoundryAgentModel => ({ id, label: id, efforts: [...ALL], ...more });
 
 describe("founderChoices on Foundry's worker", () => {
-  it("offers Helix's Claude with thinking off by default, priced next to the default", () => {
+  it("offers Helix's Claude at low where the model thinks unasked and off where it doesn't, priced next to the default", () => {
     const ai: FoundryAi = {
       default: {
         kind: "FOUNDRY_AI_KIND_ANTHROPIC",
@@ -42,6 +42,7 @@ describe("founderChoices on Foundry's worker", () => {
       agentModels: [
         offer("claude-sonnet-5-5", { default: true }),
         offer("claude-opus-5-5"),
+        offer("claude-opus-5"),
         offer("claude-haiku-5-5"),
       ],
     };
@@ -53,7 +54,8 @@ describe("founderChoices on Foundry's worker", () => {
           label: "claude-sonnet-5-5",
           vendor: "claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // Without thinking it declines more: with no effort picked, at low.
+          defaultEffort: "low",
           price: 1,
         },
         {
@@ -61,9 +63,20 @@ describe("founderChoices on Foundry's worker", () => {
           label: "claude-opus-5-5",
           vendor: "claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // It always thinks: with no effort picked, at low.
+          defaultEffort: "low",
           // $4 + $20 over $2 + $10.
           price: 2,
+        },
+        {
+          id: "claude-opus-5",
+          label: "claude-opus-5",
+          vendor: "claude",
+          efforts: [...ALL],
+          // It thinks at low too, so that it calls tools rather than writing
+          // them.
+          defaultEffort: "low",
+          price: expect.closeTo(2.5),
         },
         {
           id: "claude-haiku-5-5",
@@ -256,7 +269,8 @@ describe("founderChoices beside the default", () => {
           vendor: "claude",
           provider: "Claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // Without thinking it declines more: with no effort picked, at low.
+          defaultEffort: "low",
           price: 1,
         },
         {
@@ -265,7 +279,8 @@ describe("founderChoices beside the default", () => {
           vendor: "claude",
           provider: "Claude",
           efforts: [...ALL],
-          defaultEffort: "off",
+          // It always thinks: with no effort picked, at low.
+          defaultEffort: "low",
           price: 2,
         },
         {

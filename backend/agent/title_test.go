@@ -235,3 +235,40 @@ func TestTitlerKeepsTheFirstLine(t *testing.T) {
 		})
 	}
 }
+
+// A title on a model that thinks unasked is bounded, and its price held,
+// with room for that thinking, which counts toward the same bound: the
+// budget that holds exactly its calls at their most takes it, and one a
+// millionth short doesn't.
+func TestTitlerLeavesRoomForThinking(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	for name, room := range map[string]int{
+		"claude-haiku-5-5": titleMaxOutput, "claude-opus-5-5": titleMaxOutput + 2048, "claude-sonnet-5-5": titleMaxOutput + 2048,
+	} {
+		choice := ai.Model{Name: name, Price: ai.PriceTable{}}
+		bound, err := llm.NewFor(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Draft: choice, Ask: choice, Extract: choice, Verify: choice}}},
+			catalog, ai.RoleExtract)
+		require.NoError(t, err)
+		write := func(monthly func(worst int64) int64) (*titleModel, bool) {
+			db, turn := titleFixture()
+			m := &titleModel{answers: []titleAnswer{titled("Renewals in March")}}
+			w, _ := newTitler(db, m, nil)
+			w.Models = func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) {
+				b := bound
+				b.Model = m
+				return b, nil
+			}
+			system, user := TitlePrompt(turn.Input)
+			prompt := int64((len(system)+len(user)+len(titleToolSchema))/3 + 1)
+			w.Monthly = monthly(titleCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}))
+			return m, w.Write(context.Background(), turn)
+		}
+		m, wrote := write(func(worst int64) int64 { return worst })
+		require.True(t, wrote, name)
+		assert.Equal(t, room, m.requests[0].MaxOutput, name)
+		m, wrote = write(func(worst int64) int64 { return worst - 1 })
+		assert.False(t, wrote, name)
+		assert.Empty(t, m.requests, name)
+	}
+}

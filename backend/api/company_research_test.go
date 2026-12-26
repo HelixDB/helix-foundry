@@ -240,6 +240,27 @@ func TestResearchFoundryCompany(t *testing.T) {
 	assert.Contains(t, model.requests[1].Messages[0].Content[0].(llm.Text).Text, "guess from the domain alone")
 }
 
+// On a model that thinks though no effort is asked for, a research has room
+// for that beside its answer, and reserves it.
+func TestResearchLeavesRoomForThinking(t *testing.T) {
+	s, store, model, _ := researchService(t, researchAnswer{tool: companyresearch.ResearchTool, input: acmeResearch})
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	b, err := llm.NewFor(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{},
+		Models: ai.Roles{Extract: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}}}, catalog, ai.RoleExtract)
+	require.NoError(t, err)
+	b.Model = model
+	s.deps.ResearchModels = func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) { return b, nil }
+	_, err = research(s, site("user-ada"), "acme.com")
+	require.NoError(t, err)
+	require.Len(t, model.requests, 1)
+	req := model.requests[0]
+	const room = companyresearch.ResearchMaxOutput + 2048
+	assert.Equal(t, room, req.MaxOutput)
+	prompt := len(req.System) + len(req.Messages[0].Content[0].(llm.Text).Text) + len(companyresearch.ResearchSchema)
+	assert.Equal(t, 2*b.Pricer.Micros(llm.Usage{In: int64(prompt/3 + 1), Out: room}), store.limits[0].WorstUSDMicros)
+}
+
 func TestResearchFoundryCompanyRefusals(t *testing.T) {
 	s, store, model, _ := researchService(t, researchAnswer{tool: companyresearch.ResearchTool, input: acmeResearch})
 	for name, ctx := range map[string]context.Context{

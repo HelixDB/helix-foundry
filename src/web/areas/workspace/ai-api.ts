@@ -121,13 +121,23 @@ export function modelVendor(model: string): Vendor | undefined {
 
 /**
  * What a Founder turn runs at with no effort picked: Foundry's worker runs
- * Claude without thinking ("off") and the OpenAI wires sending low ("low"),
- * the knob a Low pick sends, but in no pick's 8,192-token output room, not
- * Low's 16,384, so a small-context server that passes the tool check runs
- * it; a helper's CLI at its own default ("default"). The picker folds Low
- * into no pick on those wires: its "Low · Default" is that 8k default.
+ * Claude without thinking ("off"), but for the models it has think all the
+ * same (THINKS_UNASKED), which run as a Low pick does, and the OpenAI wires
+ * sending low ("low"), the knob a Low pick sends, but in no pick's
+ * 8,192-token output room, not Low's 16,384, so a small-context server that
+ * passes the tool check runs it; a helper's CLI at its own default
+ * ("default"). The picker folds Low into no pick wherever it is low: its
+ * "Low · Default" is that default.
  */
 export type DefaultEffort = "off" | "low" | "default";
+
+/**
+ * Claude's models that always think, Sonnet 5.5, which declines more when it
+ * doesn't, and Opus 5, which may then write a tool call as text: those the
+ * backend runs at low effort (llm's claudeThinkingOf).
+ */
+const THINKS_UNASKED =
+  /^claude-(sonnet-5-5|opus-5(-5)?|(fable|mythos)-5(-[12])?)(-\d{8})?$/;
 
 /** A model a Founder message may pick, as the composer offers it. */
 export type FounderModel = {
@@ -162,7 +172,7 @@ export type FounderModel = {
  *
  * @example
  * founderChoices({ runtime: "api", ai: { default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", default: true }] } });
- * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "off", price: 1 }], default: "claude-sonnet-5-5" }
+ * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "low", price: 1 }], default: "claude-sonnet-5-5" }
  * founderChoices({ runtime: "api", ai: {} }); // undefined
  */
 export function founderChoices(
@@ -267,7 +277,10 @@ export function founderChoices(
             ...(v && { vendor: v }),
             ...(several && k && { provider: PROVIDERS[k].title }),
             efforts: efforts(m),
-            defaultEffort: k === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
+            defaultEffort:
+              k === "FOUNDRY_AI_KIND_ANTHROPIC" && !THINKS_UNASKED.test(m.id)
+                ? "off"
+                : "low",
             ...(!!base && c !== undefined && { price: c / base }),
           };
         }),
