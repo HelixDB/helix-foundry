@@ -153,6 +153,7 @@ func TestPayPalTransactionsFailures(t *testing.T) {
 		var reads int
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			reads++
+			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(status)
 		}))
 		defer server.Close()
