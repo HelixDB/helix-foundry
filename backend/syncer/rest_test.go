@@ -98,12 +98,15 @@ func TestRESTFailuresRetryOrPause(t *testing.T) {
 	}
 	numberedPages := []string{page(`{"id":1}`, 1, 2, 2), page(`{"id":2}`, 2, 2, 2)}
 	cursorPages := []string{`{"data":[{"id":1}],"next":"2"}`, `{"data":[{"id":2}],"next":null}`}
+	const linked = `"pagination":{"next_link":"next"}`
+	linkedPages := []string{`{"data":[{"id":1}],"next":"/tickets?page=2"}`, `{"data":[{"id":2}],"next":null}`}
 	for _, tc := range []struct {
 		name, root string
 		good, bad  []string
 		want       string
 		permanent  bool
 	}{
+		{"a later linked page fails", linked, linkedPages, []string{linkedPages[0], `{"error":"busy"}`}, "without an array of rows", false},
 		{"a row moves to the next page", numbered, numberedPages, []string{numberedPages[0], page(`{"id":1}`, 2, 2, 2)}, "changed while Helix read it (it repeats a row key)", false},
 		{"the total changes", numbered, numberedPages, []string{numberedPages[0], page(`{"id":2}`, 2, 2, 3)}, "total row count changed", false},
 		{"the page count changes", numbered, numberedPages, []string{numberedPages[0], page(`{"id":2}`, 2, 3, 2)}, "total page count changed", false},

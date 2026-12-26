@@ -763,7 +763,8 @@ type GraphConfig struct {
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
 	// agent's internal error (INTERNAL) gets at most
-	// ontologyagent.InternalAttempts.
+	// ontologyagent.InternalAttempts. An attempt that reaches Timeout after
+	// writing a new chunk doesn't count.
 	MaxAttempts int `koanf:"max_attempts"`
 	// RetryBackoff is the first retry's wait, doubling after. It must exceed
 	// twice the agent's Helix timeout, so a write that timed out has settled.
