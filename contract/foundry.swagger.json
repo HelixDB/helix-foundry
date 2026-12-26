@@ -10268,6 +10268,13 @@
         "followUp": {
           "type": "boolean",
           "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source or a Clay source refuses it\n(FAILED_PRECONDITION): it syncs when pieces arrive."
+        },
+        "windowStart": {
+          "type": "string",
+          "description": "Read only the daily reports' days window_start to window_end (both\ninclusive, YYYY-MM-DD, set together): those days are replaced by what\nthe source returns and every other row and table stays, as do the\nchange cursor and the settings. For a source that has read them in full\nonce; Google Ads takes it (FAILED_PRECONDITION elsewhere). Not with\nfull or follow_up."
+        },
+        "windowEnd": {
+          "type": "string"
         }
       }
     },
@@ -10696,7 +10703,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), and the Selling Partner Insights streams seller_feedback\nand seller_performance. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
+          "description": "Optional tables to read, none by default: transaction_breakdowns\n(each transaction's fees and charges, a row each), the FBA report\nstreams fba_fee_estimates, fba_inventory_ledger (daily by the country\nthe stock is in), storage_fees, long_term_storage_fees,\nstorage_overage_fees, reimbursements, removal_orders,\nremoval_shipments, stranded_inventory and replacements (North America\nand India), and the Selling Partner Insights streams seller_feedback\nand seller_performance. Each report stream adds reports to every full\nread, at Amazon's pace of about one a minute."
         },
         "reportMonths": {
           "type": "integer",
@@ -11228,9 +11235,11 @@
         "mollie": {
           "$ref": "#/definitions/v1MollieConnectorConfig"
         },
+        "microsoftAds": {
+          "$ref": "#/definitions/v1MicrosoftAdsConnectorConfig"
+        },
         "ebay": {
-          "$ref": "#/definitions/v1EbayConnectorConfig",
-          "description": "49 is taken by a kind that has yet to land."
+          "$ref": "#/definitions/v1EbayConnectorConfig"
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
@@ -11307,7 +11316,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, ebay, amazon_seller, paypal, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
+          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, microsoft_ads, ebay, amazon_seller, paypal, triple_whale,\nsevdesk, dealhub, apollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -14772,6 +14781,11 @@
         "paused": {
           "type": "boolean",
           "description": "Whether the set's syncs write no documents now: it holds some, and work\nno person started can spend no more extracting it this UTC month (its\nallowance, its workspace's for all its API sources, or the workspace's\nmonth's share for such work is spent). The graph keeps the pieces it\nextracted; the newest wait for next month, or for a load a person\nstarts, and a sync a person starts still writes them. False for a set\nwithout an allowance."
+        },
+        "overCap": {
+          "type": "string",
+          "format": "int64",
+          "description": "Documents the last full read of this stream offered past its limit.\nA sync of changes leaves this count alone."
         }
       },
       "description": "FoundryDocumentSetConnector is the connector and stream a set holds the\ndocuments of: one set per connector and stream, for as long as the\nconnector lives. The set and its documents are the connector's: changing\nor deleting the set, and uploading, moving or deleting its documents, is\nFAILED_PRECONDITION; what it holds changes with the connection's\nsettings. Its name is the stream's title (\"Notes\"), and the user calls it\n\"\u003cconnector_name\u003e / \u003cname\u003e\". It takes no place among the workspace's\ndocument sets or their names, and its documents none in the workspace's\nuploads; a generation's pick of sets counts it."
@@ -19988,6 +20002,29 @@
       },
       "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
     },
+    "v1MicrosoftAdsConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "customerId": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD. By default the last 90 settled days are read."
+        },
+        "credentialsJson": {
+          "type": "string",
+          "description": "Write only: JSON with client_secret, refresh_token and developer_token.\nOmit when updating the settings to retain the existing credential."
+        }
+      },
+      "description": "MicrosoftAdsConnectorConfig reads daily campaign performance for one\nMicrosoft Advertising account through Reporting v13."
+    },
     "v1MollieConnectorConfig": {
       "type": "object",
       "properties": {
@@ -21714,7 +21751,7 @@
           "description": "First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years\nbefore the day the connector is saved. It does not bound other tables."
         }
       },
-      "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns\nand fulfillments; customers; products, variants and inventory;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."
+      "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns,\nfulfillments and their lines, and first and last visits; abandoned\ncheckouts; customers; products, variants and inventory; purchase orders;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."
     },
     "v1SlackAppCredential": {
       "type": "object",

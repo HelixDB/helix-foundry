@@ -27,7 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
-import { errorText, number } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
@@ -73,6 +73,7 @@ import {
   documentFolders,
   documentOf,
   rowKeyAction,
+  setLimitNotice,
   treeRows,
   type SetFolder,
 } from "./model";
@@ -460,11 +461,9 @@ function SetItem({
     [deleting, setDeleting] = useState(false);
   const label = setLabel(s),
     held = s.documents ?? documents.length,
-    max = s.connector?.maxDocuments,
     hint = [
       plural(held, "document"),
-      // At its cap, older ones at the source aren't here.
-      max && held >= max ? `Keeps the newest ${number(max)}` : "",
+      setLimitNotice(s, held),
       readersText(label, s.readBy || [], name),
       s.description,
     ]

@@ -61,8 +61,8 @@ message ConnectorKind {
   // stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, ebay, amazon_seller, paypal, triple_whale, sevdesk, dealhub,
-  // apollo, rest, clay or events.
+  // meta_ads, google_ads, microsoft_ads, ebay, amazon_seller, paypal, triple_whale,
+  // sevdesk, dealhub, apollo, rest, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -786,8 +786,9 @@ message ConvexConnectorConfig {
 
 // ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
 // API (2026-10), its large tables with bulk operations: its orders with
-// their lines, shipping lines, transactions, refunds (to the line), returns
-// and fulfillments; customers; products, variants and inventory;
+// their lines, shipping lines, transactions, refunds (to the line), returns,
+// fulfillments and their lines, and first and last visits; abandoned
+// checkouts; customers; products, variants and inventory; purchase orders;
 // discounts; locations; and Shopify Payments payouts, balance transactions
 // and disputes, as far as the app's access scopes and protected customer
 // data access allow. Plans that follow changes read orders, customers and
@@ -941,7 +942,8 @@ message AmazonSellerConnectorConfig {
   string history_start = 6;
   // Optional tables to read, none by default: transaction_breakdowns
   // (each transaction's fees and charges, a row each), the FBA report
-  // streams fba_fee_estimates, storage_fees, long_term_storage_fees,
+  // streams fba_fee_estimates, fba_inventory_ledger (daily by the country
+  // the stock is in), storage_fees, long_term_storage_fees,
   // storage_overage_fees, reimbursements, removal_orders,
   // removal_shipments, stranded_inventory and replacements (North America
   // and India), and the Selling Partner Insights streams seller_feedback
@@ -1062,7 +1064,7 @@ message ConnectorConfig {
     RESTConnectorConfig rest = 48;
     PayPalConnectorConfig paypal = 45;
     MollieConnectorConfig mollie = 46;
-    // 49 is taken by a kind that has yet to land.
+    MicrosoftAdsConnectorConfig microsoft_ads = 49;
     EbayConnectorConfig ebay = 50;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
@@ -2526,6 +2528,9 @@ message FoundryDocumentSetConnector {
   // starts, and a sync a person starts still writes them. False for a set
   // without an allowance.
   bool paused = 8;
+  // Documents the last full read of this stream offered past its limit.
+  // A sync of changes leaves this count alone.
+  int64 over_cap = 9;
 }
 
 // FoundryDocumentSetReader is an ontology that reads a document set.
@@ -5834,4 +5839,17 @@ message EbayConnectorConfig {
   // sellers eBay requires signed Finances requests of, signing_key_jwe and
   // signing_key_private. Omit when updating the settings to keep it.
   string credentials_json = 4;
+}
+
+// MicrosoftAdsConnectorConfig reads daily campaign performance for one
+// Microsoft Advertising account through Reporting v13.
+message MicrosoftAdsConnectorConfig {
+  string client_id = 1;
+  string customer_id = 2;
+  string account_id = 3;
+  // Optional YYYY-MM-DD. By default the last 90 settled days are read.
+  string history_start = 4;
+  // Write only: JSON with client_secret, refresh_token and developer_token.
+  // Omit when updating the settings to retain the existing credential.
+  string credentials_json = 5;
 }

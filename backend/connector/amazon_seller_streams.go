@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 // The amazon_seller kind's optional tables (settings.extra_tables): a flat
 // table of every transaction's fee breakdowns, and report streams Amazon
-// builds for fees, storage, reimbursements, removals, stranded inventory,
+// builds for fees, storage, inventory, reimbursements, removals,
 // replacements and the seller's service metrics. None is read until the
 // owner chooses it, so a connector that chooses none asks Amazon for no
 // more than before.
@@ -26,13 +27,21 @@ import (
 // months before the first sync for more history). A snapshot stream is
 // what Amazon reports now: one report a read, and a change read asks for
 // it again once a day. Change reads ask for a dated stream's current and
-// previous month once a day.
+// previous month once a day, but for the inventory ledger's: it is read in
+// full again once a day, so it can fail alone (ledger).
 //
 // Each chosen stream adds its reports to every full read, at Amazon's pace
 // of about one a minute: report_months a dated stream and one a snapshot
 // stream (amazonFirstReadWarning counts them). The breakdowns read no
 // report: they read Finances' listTransactions a second time, whose quota
 // is its own.
+//
+// The inventory ledger names no marketplace: a row is a day's stock of a
+// SKU in the country it is in (location), which for a European seller may
+// be one of another marketplace. Amazon doesn't say whether a report asked
+// for one of a region's marketplaces holds the others' stock too, so it is
+// asked once for all of them, and a row is known by what it holds: asked
+// for one at a time, the same stock could count once a marketplace.
 
 // amazonSpan is how a report stream covers time.
 type amazonSpan int
@@ -47,6 +56,7 @@ const (
 
 const (
 	amazonFeePreview        = "GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA"
+	amazonLedger            = "GET_LEDGER_SUMMARY_VIEW_DATA"
 	amazonStorageFees       = "GET_FBA_STORAGE_FEE_CHARGES_DATA"
 	amazonLongTermStorage   = "GET_FBA_FULFILLMENT_LONGTERM_STORAGE_FEE_CHARGES_DATA"
 	amazonStorageOverage    = "GET_FBA_OVERAGE_FEE_CHARGES_DATA"
@@ -125,9 +135,16 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 		}
 		return []amazonReportSpec{spec}
 	}
+	first := amazonMonthOf(from)
+	if t.report == amazonLedger {
+		// Whole days only: the history start's to yesterday, UTC.
+		first, now = maxTime(first, r.historyStart), now.UTC().Truncate(24*time.Hour)
+	}
 	var specs []amazonReportSpec
-	for _, m := range amazonMonths(from, now) {
-		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: m[0], End: m[1]})
+	for _, m := range amazonMonths(first, now) {
+		if start := maxTime(first, m[0]); start.Before(m[1]) {
+			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: start, End: m[1]})
+		}
 	}
 	return specs
 }
@@ -135,10 +152,24 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 // stream writes a stream's rows from from to now: a dated row with its
 // month, each key once.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
-	dedupe, ids := amazonDedupe(t.key, write), r.ids()
-	return r.client.reports(ctx, r.streamSpecs(t, from, now), func(spec amazonReportSpec, row map[string]any) error {
+	dedupe, ids, specs := amazonDedupe(t.key, write), r.ids(), r.streamSpecs(t, from, now)
+	return r.client.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+		dated := spec.Start
+		if spec.Type == amazonLedger {
+			day, ok := amazonLedgerDay(amazonString(row["date"]))
+			switch {
+			case !ok || day.Before(spec.Start.AddDate(0, 0, -1)) || day.After(spec.End):
+				return refused(nil, "Amazon's report %s has a row without a day of its range; Helix will retry", spec)
+			case day.Before(specs[0].Start) || !day.Before(specs[len(specs)-1].End):
+				return nil // before the history start, or today, not over yet
+			}
+			// Amazon closes a day at a marketplace's midnight, so a range in
+			// UTC may give the day before or after it. The first report to
+			// give a day writes it: the month's own may leave its last one out.
+			dated, row["date"] = day, day.Format(time.DateOnly)
+		}
 		if t.span == amazonMonthly {
-			row["month"] = spec.Start.Format(time.DateOnly)
+			row["month"] = amazonMonthOf(dated).Format(time.DateOnly)
 		}
 		if m, ok := row["marketplace_id"].(string); ok && !slices.Contains(ids, m) {
 			return nil // a marketplace the connector doesn't read
@@ -150,6 +181,55 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 		}
 		return dedupe(spec, row)
 	})
+}
+
+// ledger writes the inventory ledger's last report_months. A day Amazon
+// leaves out is never a day without stock, and what it means depends on
+// where it is:
+//   - before Amazon's first day, or with no day at all, the seller had no
+//     stock with Amazon yet (or a report was cancelled): the stored rows
+//     from before it stay;
+//   - after its last day, Amazon has yet to publish it, often for two or
+//     three days: a later read gets it;
+//   - between two of its days, the answer is incomplete. The table fails
+//     alone and keeps what it held, and is read again.
+func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w RowWriter) error {
+	if err := keepUnwritten(w); err != nil {
+		return err
+	}
+	given := map[string]bool{}
+	var stopped error
+	err := r.stream(ctx, t, r.streamFloor(now), now, func(row map[string]any) error {
+		given[amazonString(row["date"])] = true
+		stopped = w.Write(row)
+		return stopped
+	})
+	if stopped != nil {
+		return stopped // the writer's failure, not Amazon's
+	}
+	if err != nil || len(given) == 0 {
+		return tableAlone(ctx, t.name, err)
+	}
+	days := slices.Sorted(maps.Keys(given))
+	first, _ := time.Parse(time.DateOnly, days[0]) // written by stream
+	for i, day := range days {
+		if want := first.AddDate(0, 0, i).Format(time.DateOnly); day != want {
+			return tableAlone(ctx, t.name, refused(nil, "Amazon's inventory ledger skips %s, though it gives days before and after; Helix will read it again", want))
+		}
+	}
+	return keepUnwrittenBefore(w, first, "date")
+}
+
+// amazonLedgerDay is a ledger row's day, which Amazon writes month first in
+// every marketplace (11/30/2025). A day-first date is refused, not guessed
+// at: 01/02 would read as either.
+func amazonLedgerDay(raw string) (time.Time, bool) {
+	for _, layout := range []string{"1/2/2006", time.DateOnly} {
+		if day, err := time.Parse(layout, raw); err == nil {
+			return day, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // replacementsServed is whether Amazon serves the replacements report to
