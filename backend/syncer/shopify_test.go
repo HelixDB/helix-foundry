@@ -599,6 +599,7 @@ func TestShopifyShortOrders(t *testing.T) {
 	now := time.Now().UTC()
 	last := time.Date(now.Year(), now.Month()-1, 15, 12, 0, 0, 0, time.UTC)
 	before := last.AddDate(0, -1, 0)
+	open := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	store := func() *shopifyFakeStore {
 		return &shopifyFakeStore{
 			orders:    map[int]shopifyObject{1: {"#1001", before}, 2: {"#1002", last}, 3: {"#1003", last}},
@@ -716,7 +717,7 @@ func TestShopifyShortOrders(t *testing.T) {
 		"a count that isn't exact":            func(s *shopifyFakeStore) { s.atLeast = true },
 		"a test order":                        func(s *shopifyFakeStore) { s.test[3] = true },
 		"an app without read_all_orders":      func(s *shopifyFakeStore) { s.recent = true },
-		"an order of the month still open":    func(s *shopifyFakeStore) { s.orders[3] = shopifyObject{"#1003", now} },
+		"an order of the month still open":    func(s *shopifyFakeStore) { s.orders[3] = shopifyObject{"#1003", open} },
 		"an order deleted while the read ran": func(s *shopifyFakeStore) { s.omitted = nil; s.gone = 3 },
 		"an old order imported while the read ran": func(s *shopifyFakeStore) {
 			s.orders[3] = shopifyObject{"#1003", now}
