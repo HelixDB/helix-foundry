@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -93,6 +94,53 @@ func TestAmazonSellerLedger(t *testing.T) {
 			f.streams = map[string]string{amazonLedger: amazonLedgerFile([]amazonLedgerRow{{tc.date, "DE", "SKU-1", 1}})}
 			if rows, err := read(t, f); err == nil || !strings.Contains(err.Error(), tc.want) || len(rows) != 0 {
 				t.Fatalf("rows = %q, %v; want %q", rows, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestAmazonSellerLedgerDays: days Amazon leaves out at either end, or a
+// report without any, are no failure and drop nothing stored from before;
+// one it skips between two others fails this table alone.
+func TestAmazonSellerLedgerDays(t *testing.T) {
+	amazonNoPace(t)
+	const name = "fba_inventory_ledger"
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	day := func(n int) string { return today.AddDate(0, 0, n).Format(time.DateOnly) }
+	extra := `,"history_start":"` + day(-40) + `","extra_tables":["` + name + `"]`
+	k := newAmazonFake(t).kind()
+	if k.Capture(Source{}, name) != CaptureFull || k.FullReadEvery(name) != 24*time.Hour || k.FullReadEvery("marketplaces") != 0 || k.FullReadEvery("storage_fees") != 0 {
+		t.Fatal("the ledger alone is read in full once a day")
+	}
+	for _, tc := range []struct {
+		name, status string
+		days         []int
+		window, want string
+	}{
+		{name: "every day but the last three", days: []int{-6, -5, -4}, window: "before " + day(-6) + " date"},
+		{name: "stock that started mid-window", days: []int{-3, -2, -1}, window: "before " + day(-3) + " date"},
+		{name: "no rows"},
+		{name: "cancelled", status: "CANCELLED"},
+		{name: "a skipped day", days: []int{-6, -5, -3, -2}, want: "table fba_inventory_ledger can't be synced: Amazon's inventory ledger skips " + day(-4)},
+		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: Amazon could not build"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAmazonFake(t)
+			f.status[amazonLedger] = tc.status
+			for _, n := range tc.days {
+				f.ledger = append(f.ledger, amazonLedgerRow{today.AddDate(0, 0, n).Format("01/02/2006"), "DE", "SKU-1", 1})
+			}
+			k, sink := f.kind(), &rowSink{}
+			_, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: name}, sink)
+			if tc.want != "" {
+				var limit *TableLimitError
+				if !errors.As(err, &limit) || !limit.Passing || !strings.HasPrefix(limit.Message, tc.want) {
+					t.Fatalf("err = %v; want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || len(sink.rows) != len(tc.days) || !sink.unwritten || sink.window != tc.window {
+				t.Fatalf("%d rows, kept %t %q, %v; want %q", len(sink.rows), sink.unwritten, sink.window, err, tc.window)
 			}
 		})
 	}
