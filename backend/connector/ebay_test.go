@@ -710,7 +710,7 @@ func TestEbayDiscover(t *testing.T) {
 
 	t.Run("credentials eBay rejects", func(t *testing.T) {
 		for _, c := range []struct{ secret, want string }{
-			{EbaySecret(ebayTestCertID, ebayTestRefresh+"x", "", ""), "rejected the refresh token"},
+			{EbaySecret(ebayTestCertID, ebayTestRefresh+"x", "", ""), "Get a new one with eBay's authorization code grant"},
 			{EbaySecret(ebayTestCertID+"x", ebayTestRefresh, "", ""), "rejected the App ID or Cert ID"},
 		} {
 			src := ebaySource(t, k, "", "")

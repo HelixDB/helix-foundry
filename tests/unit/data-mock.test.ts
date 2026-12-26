@@ -3494,11 +3494,11 @@ describe("testing and creating", () => {
       ],
       [
         { refreshToken: "AgAAAA" + "x".repeat(30) },
-        "that is an Auth'n'Auth token; enter an OAuth refresh token (v^1.1#…) from the keyset's User Tokens page",
+        "that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
       ],
       [
         { refreshToken: "v^1.1#short" },
-        "enter the OAuth refresh token (v^1.1#…) the keyset's User Tokens page gives",
+        "enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
       ],
       [
         { signingPrivateKey: "mock-key" },
@@ -3517,7 +3517,7 @@ describe("testing and creating", () => {
     expect(test(seller({ refreshToken: token("bad") }))).toEqual({
       status: 400,
       message:
-        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password. Get a new one from the keyset's User Tokens page and enter it with the Cert ID",
+        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, and the token eBay's User Tokens page shows is only an access token. Get a new one with eBay's authorization code grant and enter it with the Cert ID",
     });
     expect(test(seller({ clientSecret: cert("bad") })).message).toBe(
       "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys",

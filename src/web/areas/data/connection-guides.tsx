@@ -74,6 +74,18 @@ const REST_EXAMPLE = `{
   }
 }`;
 
+/** The scopes the eBay connector reads with (ebay.go's), after their prefix. */
+const EBAY_SCOPES = [
+  "commerce.identity.readonly",
+  "sell.fulfillment.readonly",
+  "sell.payment.dispute",
+  "sell.finances",
+  "commerce.feedback.readonly",
+  "sell.return.read",
+  "sell.cancellation.read",
+  "sell.inquiry.read",
+];
+
 // A guide's commands to run, with a Copy button in their corner: copying
 // them whole is what each step asks for.
 function Code({
@@ -1803,60 +1815,85 @@ db.createUser({
       </li>
     </ol>
   ),
-  ebay: () => (
-    <ol>
-      <li>
-        Foundry reads as an app of your own. Sign in to the{" "}
-        <External href="https://developer.ebay.com/my/keys">
-          eBay Developers Program
-        </External>{" "}
-        (joining is free) and create a <strong>Production</strong> keyset: its{" "}
-        <strong>App ID (Client ID)</strong> and{" "}
-        <strong>Cert ID (Client Secret)</strong> go above. A Sandbox keyset
-        (with <code>SBX</code> in its IDs) reads no real seller.
-      </li>
-      <li>
-        On the keyset’s <strong>User Tokens</strong> page, choose{" "}
-        <strong>Get a Token from eBay via Your Application</strong>, add an eBay
-        redirect URL (RuName) if it asks for one, sign in as the seller and
-        agree (
-        <External href="https://developer.ebay.com/api-docs/static/oauth-tokens.html">
-          eBay’s guide
-        </External>
-        ). Copy the <strong>refresh token</strong> (<code>v^1.1#…</code>), not
-        the access token, which lasts two hours.
-      </li>
-      <li>
-        Foundry reads with these scopes, which the token must hold:{" "}
-        <code>commerce.identity.readonly</code> (always),{" "}
-        <code>sell.fulfillment.readonly</code> (orders and shipping),{" "}
-        <code>sell.payment.dispute</code> (payment disputes),{" "}
-        <code>sell.finances</code> (transactions, payouts and funds),{" "}
-        <code>commerce.feedback.readonly</code> (feedback),{" "}
-        <code>sell.return.read</code>, <code>sell.cancellation.read</code> and{" "}
-        <code>sell.inquiry.read</code> (returns, cancellations and inquiries).
-        Each starts with <code>https://api.ebay.com/oauth/api_scope/</code>.
-        Tables whose scope the token lacks aren’t read; the test says which.
-        Foundry only reads: eBay offers no read-only scope for disputes or
-        Finances, but Foundry never changes either.
-      </li>
-      <li>
-        For a seller based in the EU or the UK, eBay’s Finances API answers only
-        signed requests. Create a signing key with the{" "}
-        <External href="https://developer.ebay.com/api-docs/developer/key-management/overview.html">
-          Key Management API
-        </External>{" "}
-        (<code>ED25519</code>), and enter its private key, which eBay shows
-        once, and its JWE under <strong>Signing key</strong>.
-      </li>
-      <li>
-        The refresh token lasts 18 months, and changing the seller’s eBay
-        username or password ends it. Then get a new one the same way, and edit
-        this connection to enter it with the Cert ID. Foundry never stores a
-        buyer’s name, address, email or username.
-      </li>
-    </ol>
-  ),
+  ebay: (form) => {
+    const id = (form.kind === "ebay" && form.clientId.trim()) || "",
+      // As eBay makes them: no other text goes into an address or a command.
+      appId = /^[\w-]+$/.test(id) ? id : "YOUR_APP_ID";
+    return (
+      <ol>
+        <li>
+          Foundry reads as an app of your own. Sign in to the{" "}
+          <External href="https://developer.ebay.com/my/keys">
+            eBay Developers Program
+          </External>{" "}
+          (joining is free) and create a <strong>Production</strong> keyset: its{" "}
+          <strong>App ID (Client ID)</strong> and{" "}
+          <strong>Cert ID (Client Secret)</strong> go below. eBay turns it on
+          once you subscribe to its{" "}
+          <External href="https://developer.ebay.com/marketplace-account-deletion">
+            account deletion notifications
+          </External>{" "}
+          or it exempts you. A Sandbox keyset (with <code>SBX</code> in its IDs)
+          reads no real seller.
+        </li>
+        <li>
+          On the keyset’s <strong>User Tokens</strong> page, under{" "}
+          <strong>Get a Token from eBay via Your Application</strong>, add an
+          eBay redirect URL with OAuth enabled and copy its RuName. The token
+          this page shows lasts two hours and isn’t the one to enter.
+        </li>
+        <li>
+          Open this address with your RuName in it, sign in as the seller and
+          agree. It asks for the scopes Foundry reads with:{" "}
+          <code>commerce.identity.readonly</code> (always),{" "}
+          <code>sell.fulfillment.readonly</code> (orders and shipping),{" "}
+          <code>sell.payment.dispute</code> (payment disputes),{" "}
+          <code>sell.finances</code> (transactions, payouts and funds),{" "}
+          <code>commerce.feedback.readonly</code> (feedback),{" "}
+          <code>sell.return.read</code>, <code>sell.cancellation.read</code> and{" "}
+          <code>sell.inquiry.read</code> (returns, cancellations and inquiries).
+          Take out any your keyset isn’t granted: its tables aren’t read, and
+          the test says which. Foundry only reads: eBay offers no read-only
+          scope for disputes or Finances, but Foundry never changes either.
+          <Code what="the address">
+            {`https://auth.ebay.com/oauth2/authorize?client_id=${appId}&redirect_uri=YOUR_RUNAME&response_type=code&scope=${EBAY_SCOPES.map(
+              (s) =>
+                encodeURIComponent(`https://api.ebay.com/oauth/api_scope/${s}`),
+            ).join("%20")}`}
+          </Code>
+        </li>
+        <li>
+          eBay then opens your redirect URL with <code>code=…</code> in its
+          address, good for five minutes. Exchange it as it stands there (up to
+          the next <code>&amp;</code>), entering the Cert ID as the password
+          curl asks for, and paste the answer’s <code>refresh_token</code> (
+          <code>v^1.1#…</code>) below (
+          <External href="https://developer.ebay.com/api-docs/static/oauth-authorization-code-grant.html">
+            eBay’s guide
+          </External>
+          ).
+          <Code what="the command">
+            {`curl https://api.ebay.com/identity/v1/oauth2/token -u '${appId}' -d grant_type=authorization_code -d redirect_uri=YOUR_RUNAME -d 'code=THE_CODE'`}
+          </Code>
+        </li>
+        <li>
+          For a seller based in the EU or the UK, eBay’s Finances API answers
+          only signed requests. Create a signing key with the{" "}
+          <External href="https://developer.ebay.com/api-docs/developer/key-management/overview.html">
+            Key Management API
+          </External>{" "}
+          (<code>ED25519</code>), and enter its private key, which eBay shows
+          once, and its JWE under <strong>Signing key</strong>.
+        </li>
+        <li>
+          The refresh token lasts 18 months, and changing the seller’s eBay
+          username or password ends it. Then get a new one the same way, and
+          edit this connection to enter it with the Cert ID. Foundry never
+          stores a buyer’s name, address, email or username.
+        </li>
+      </ol>
+    );
+  },
   amazon_seller: () => (
     <ol>
       <li>

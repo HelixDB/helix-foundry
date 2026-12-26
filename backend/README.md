@@ -376,7 +376,7 @@ The backfill's other outcomes: `busy` (another replica had the slot) and `deferr
 
 ## eBay
 
-Connect with a seller's own Production keyset: its App ID and Cert ID, and a user refresh token with the [scopes](https://developer.ebay.com/develop/guides/sell/authorization) the form's guide lists. eBay's refresh token lasts 18 months and ends when the seller changes their username or password; Foundry can't renew it, so the connection pauses until a new one is entered. An edit takes a new token of the same seller only: rows eBay no longer serves are kept, and two sellers' never mix.
+Connect with a seller's own Production keyset: its App ID and Cert ID, and a user refresh token with the [scopes](https://developer.ebay.com/develop/guides/sell/authorization) the form's guide lists. eBay's User Tokens page shows only a two-hour access token: the refresh token comes from its authorization code grant, whose address and command the guide gives. It lasts 18 months and ends when the seller changes their username or password; Foundry can't renew it, so the connection pauses until a new one is entered. An edit takes a new token of the same seller only: rows eBay no longer serves are kept, and two sellers' never mix.
 
 - Finances answers sellers domiciled in the EU or the UK only to requests signed with a key of eBay's [Key Management API](https://developer.ebay.com/develop/guides/sell/digital-signatures-for-apis) (Ed25519 or RSA). Without one, their `transactions`, `transaction_fees`, `payouts` and `seller_funds` are unavailable; other sellers need none.
 - `transactions` are keyed by `transaction_key`, eBay's transaction ID and type: a sale and its refund may share an ID. Amounts are the decimal strings eBay sends, each with its currency.

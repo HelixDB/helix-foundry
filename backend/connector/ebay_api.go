@@ -127,8 +127,9 @@ func (c *ebayClient) accessToken(ctx context.Context) (string, error) {
 		c.acct.mu.Unlock()
 		return answer.AccessToken, nil
 	case answer.Error == "invalid_grant":
-		return "", rejectedCredential("eBay", nil, "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password. "+
-			"Get a new one from the keyset's User Tokens page and enter it with the Cert ID")
+		return "", rejectedCredential("eBay", nil, "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, "+
+			"and the token eBay's User Tokens page shows is only an access token. "+
+			"Get a new one with eBay's authorization code grant and enter it with the Cert ID")
 	case answer.Error == "invalid_client" || answer.Error == "unauthorized_client" || status == http.StatusUnauthorized:
 		return "", rejectedCredential("eBay", nil, "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys")
 	case answer.Error == "invalid_scope":
@@ -273,7 +274,7 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 			c.forget(token)
 			continue
 		case status == http.StatusUnauthorized:
-			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token from the keyset's User Tokens page")
+			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token with eBay's authorization code grant")
 		case status == http.StatusForbidden:
 			return &ebayScopeError{message: cmp.Or(message, "access denied")}
 		case status == http.StatusTooManyRequests:
@@ -957,7 +958,7 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 			c.forget(token)
 			continue
 		case status == http.StatusUnauthorized:
-			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token from the keyset's User Tokens page")
+			return rejectedCredential("eBay", nil, "eBay rejected the access token the refresh token gave; get a new refresh token with eBay's authorization code grant")
 		case status == http.StatusForbidden:
 			return &ebayScopeError{message: "access denied"}
 		case status == http.StatusTooManyRequests:

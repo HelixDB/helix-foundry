@@ -265,9 +265,9 @@ func ebaySecretOf(secret string) (ebaySecret, error) {
 	case len(c.ClientSecret) > 200 || strings.ContainsFunc(c.ClientSecret, isSpaceOrControl):
 		return c, invalid("enter the keyset's Cert ID (Client Secret) as eBay shows it")
 	case strings.HasPrefix(c.RefreshToken, "AgAAAA"):
-		return c, invalid("that is an Auth'n'Auth token; enter an OAuth refresh token (v^1.1#…) from the keyset's User Tokens page")
+		return c, invalid("that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives")
 	case len(c.RefreshToken) < 20 || len(c.RefreshToken) > 8000 || strings.ContainsFunc(c.RefreshToken, isSpaceOrControl):
-		return c, invalid("enter the OAuth refresh token (v^1.1#…) the keyset's User Tokens page gives")
+		return c, invalid("enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives")
 	case (c.SigningKey == "") != (c.SigningJWE == ""):
 		return c, invalid("enter the signing key's private key and its JWE together")
 	}
