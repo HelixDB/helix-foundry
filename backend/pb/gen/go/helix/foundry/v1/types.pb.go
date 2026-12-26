@@ -3566,6 +3566,7 @@ type ConnectorKind struct {
 	// (foundry.slack.feed).
 	//
 	// Types that are assignable to Setup:
+	//
 	//	*ConnectorKind_S3
 	//	*ConnectorKind_Github
 	//	*ConnectorKind_Slack
@@ -3905,6 +3906,7 @@ type S3ConnectorConfig struct {
 	// A test fills it in when empty; optional with an endpoint.
 	Region string `protobuf:"bytes,3,opt,name=region,proto3" json:"region,omitempty"`
 	// Types that are assignable to Auth:
+	//
 	//	*S3ConnectorConfig_Role
 	//	*S3ConnectorConfig_Keys
 	Auth isS3ConnectorConfig_Auth `protobuf_oneof:"auth"`
@@ -4729,6 +4731,7 @@ type SlackConnectorConfig struct {
 	// an empty bot_token for one with a token.
 	//
 	// Types that are assignable to Credential:
+	//
 	//	*SlackConnectorConfig_BotToken
 	//	*SlackConnectorConfig_HelixApp
 	Credential isSlackConnectorConfig_Credential `protobuf_oneof:"credential"`
@@ -6098,6 +6101,7 @@ type RedshiftConnectorConfig struct {
 	// Empty means public.
 	Schema string `protobuf:"bytes,4,opt,name=schema,proto3" json:"schema,omitempty"`
 	// Types that are assignable to Auth:
+	//
 	//	*RedshiftConnectorConfig_Password
 	//	*RedshiftConnectorConfig_Role
 	Auth isRedshiftConnectorConfig_Auth `protobuf_oneof:"auth"`
@@ -6392,6 +6396,7 @@ type DatabricksConnectorConfig struct {
 	// taken too.
 	WarehouseId string `protobuf:"bytes,2,opt,name=warehouse_id,json=warehouseId,proto3" json:"warehouse_id,omitempty"`
 	// Types that are assignable to Auth:
+	//
 	//	*DatabricksConnectorConfig_Oauth
 	//	*DatabricksConnectorConfig_Token
 	Auth isDatabricksConnectorConfig_Auth `protobuf_oneof:"auth"`
@@ -8073,6 +8078,7 @@ type ConnectorConfig struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*ConnectorConfig_Stripe
 	//	*ConnectorConfig_Workos
 	//	*ConnectorConfig_Posthog
@@ -10908,6 +10914,7 @@ type FoundryLoadMove struct {
 	// The version the load was read at before the call.
 	FromVersionId string `protobuf:"bytes,2,opt,name=from_version_id,json=fromVersionId,proto3" json:"from_version_id,omitempty"`
 	// Types that are assignable to Outcome:
+	//
 	//	*FoundryLoadMove_Moved
 	//	*FoundryLoadMove_Kept
 	Outcome isFoundryLoadMove_Outcome `protobuf_oneof:"outcome"`
@@ -11257,6 +11264,7 @@ type OntologyPlanSource struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Source:
+	//
 	//	*OntologyPlanSource_Table
 	//	*OntologyPlanSource_File
 	//	*OntologyPlanSource_Set
@@ -12843,6 +12851,7 @@ type OntologyEdit struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Edit:
+	//
 	//	*OntologyEdit_Put
 	//	*OntologyEdit_Remove
 	Edit isOntologyEdit_Edit `protobuf_oneof:"edit"`
@@ -13225,6 +13234,7 @@ type OntologyRevision struct {
 	// Neither until the revision ends, and neither in lists.
 	//
 	// Types that are assignable to Result:
+	//
 	//	*OntologyRevision_ResultJson
 	//	*OntologyRevision_ResultWithheld
 	Result isOntologyRevision_Result `protobuf_oneof:"result"`
@@ -17711,6 +17721,7 @@ type FoundryQuestionScope struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Mode:
+	//
 	//	*FoundryQuestionScope_Auto_
 	//	*FoundryQuestionScope_Pick_
 	//	*FoundryQuestionScope_All_
@@ -19138,6 +19149,7 @@ type FoundryReviewChoice struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Choice:
+	//
 	//	*FoundryReviewChoice_Resolve
 	//	*FoundryReviewChoice_Prop
 	//	*FoundryReviewChoice_Release
@@ -19375,6 +19387,7 @@ type FoundryPropValue struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Value:
+	//
 	//	*FoundryPropValue_Null
 	//	*FoundryPropValue_Text
 	//	*FoundryPropValue_Integer
@@ -19497,6 +19510,7 @@ type FoundryResolveChoice struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Target:
+	//
 	//	*FoundryResolveChoice_EntityKey
 	//	*FoundryResolveChoice_NotInData
 	Target isFoundryResolveChoice_Target `protobuf_oneof:"target"`
@@ -20225,6 +20239,7 @@ type FoundryReviewCard struct {
 	// The facts its decisions write.
 	Facts int32 `protobuf:"varint,4,opt,name=facts,proto3" json:"facts,omitempty"`
 	// Types that are assignable to Card:
+	//
 	//	*FoundryReviewCard_Name
 	//	*FoundryReviewCard_Claim
 	//	*FoundryReviewCard_Value
@@ -20846,6 +20861,7 @@ type FoundryReviewDraw struct {
 	Link       string             `protobuf:"bytes,5,opt,name=link,proto3" json:"link,omitempty"`
 	Confidence *float64           `protobuf:"fixed64,6,opt,name=confidence,proto3,oneof" json:"confidence,omitempty"`
 	// Types that are assignable to Drawn:
+	//
 	//	*FoundryReviewDraw_Held
 	//	*FoundryReviewDraw_Quote
 	Drawn isFoundryReviewDraw_Drawn `protobuf_oneof:"drawn"`
@@ -21084,6 +21100,7 @@ type FoundryReviewRecheck struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Of:
+	//
 	//	*FoundryReviewRecheck_Decision
 	//	*FoundryReviewRecheck_Label
 	Of isFoundryReviewRecheck_Of `protobuf_oneof:"of"`
@@ -21164,6 +21181,7 @@ type FoundryAIProvider struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*FoundryAIProvider_Anthropic
 	//	*FoundryAIProvider_Openai
 	//	*FoundryAIProvider_AzureOpenai
@@ -21647,6 +21665,7 @@ type FoundryAIModel struct {
 
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Types that are assignable to Price:
+	//
 	//	*FoundryAIModel_Table
 	//	*FoundryAIModel_TableAs
 	//	*FoundryAIModel_Rates
@@ -23774,6 +23793,7 @@ type FoundryHealFindingState struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to State:
+	//
 	//	*FoundryHealFindingState_Open
 	//	*FoundryHealFindingState_Covered
 	//	*FoundryHealFindingState_Moving
@@ -25826,6 +25846,7 @@ type FoundryWorkflowAccess struct {
 	Seq int32                  `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
 	At  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
 	// Types that are assignable to Access:
+	//
 	//	*FoundryWorkflowAccess_Read
 	//	*FoundryWorkflowAccess_Question
 	//	*FoundryWorkflowAccess_Send
