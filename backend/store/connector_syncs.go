@@ -705,9 +705,10 @@ WHERE connector_id=? AND table_name=?`, syncID, reconciled, connectorID, table)
 // (ErrNotFound otherwise); the snapshot and the sync that wrote it stay as
 // they are. A nil at owes the table a reconcile: a sync kept its snapshot
 // while the connector's change cursor moved on, or wrote one the source
-// counts more rows than, so the next sync reads it in full. A time is a full read that stopped at a limit then: its next
-// is a reconcile interval away, and reconciled_at after synced_at says the
-// table's last full read stopped at a limit until a sync writes it again.
+// counts more rows than, so the next sync reads it in full. A time is a
+// full read that stopped at a limit then: its next is a reconcile interval
+// away, and reconciled_at after synced_at says the table's last full read
+// stopped at a limit until a sync writes it again.
 func (s *mysqlDB) SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error {
 	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=?

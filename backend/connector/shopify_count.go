@@ -70,5 +70,5 @@ func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read m
 	if len(short) == 0 {
 		return ""
 	}
-	return "table orders may be incomplete by month of processed_at: " + strings.Join(short, ", ")
+	return "the orders read may be incomplete by month of processed_at: " + strings.Join(short, ", ")
 }

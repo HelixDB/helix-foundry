@@ -465,12 +465,21 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	// The orders read, by month of processed_at (shortOrders). Without
-	// read_all_orders the kept rows are not read again, so there is nothing
-	// to count against.
-	var months map[string]int
-	if _, ok := rows["orders"].(Shortfaller); ok && c.granted("read_all_orders") {
-		months = map[string]int{}
+	// The orders read, by month of processed_at (shortOrders), for the
+	// tables of that read: an order it leaves out takes its lines and the
+	// rest with it, and each table's full read may come due without orders.
+	// Without read_all_orders the kept rows are not read again, so there is
+	// nothing to count against.
+	months := map[string]int{}
+	var checked []Shortfaller
+	if op, _ := shopifyOpOf("orders"); c.granted("read_all_orders") {
+		for _, t := range op.tables() {
+			if w, ok := rows[t].(Shortfaller); ok {
+				checked = append(checked, w)
+			}
+		}
+	}
+	if len(checked) > 0 {
 		plain := write
 		write = func(table string, row map[string]any) error {
 			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
@@ -516,14 +525,10 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	// Last, so a slow count takes no table's time.
-	if months != nil {
+	if len(checked) > 0 {
 		if why := c.shortOrders(ctx, began, months); why != "" {
-			// An order left out took its rows of the same read with it.
-			op, _ := shopifyOpOf("orders")
-			for _, t := range op.tables() {
-				if w, ok := rows[t].(Shortfaller); ok {
-					w.Short(why)
-				}
+			for _, w := range checked {
+				w.Short(why)
 			}
 		}
 	}

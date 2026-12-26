@@ -607,7 +607,7 @@ func TestShopifyShortOrders(t *testing.T) {
 			shipped:   true, omitted: map[int]bool{3: true}, test: map[int]bool{}, processed: map[int]time.Time{},
 		}
 	}
-	message := "table orders may be incomplete by month of processed_at: " + last.Format("2006-01") + " (Shopify counts 2, 1 read)"
+	message := "the orders read may be incomplete by month of processed_at: " + last.Format("2006-01") + " (Shopify counts 2, 1 read)"
 	// short runs a sync that ends short of an order.
 	short := func(t *testing.T, f fixture, id string) Result {
 		t.Helper()
@@ -681,6 +681,30 @@ func TestShopifyShortOrders(t *testing.T) {
 			s.mu.Unlock()
 		}
 		if got := rows(t, f); !slices.Equal(got, []int{8, 8, 8, 8}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	// Each table's full read comes due on its own, but reads the orders whole.
+	t.Run("the orders' lines read without them are held against the count too", func(t *testing.T) {
+		s := store()
+		s.omitted = nil
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		at := f.store.tables["order_lines"].ReconciledAt.Add(-25 * time.Hour)
+		f.store.tables["order_lines"].ReconciledAt = &at
+		s.mu.Lock()
+		s.omitted = map[int]bool{3: true}
+		s.mu.Unlock()
+		short(t, f, "sync-2")
+		if got := rows(t, f); !slices.Equal(got, []int{3, 2, 3, 3}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+		s.mu.Lock()
+		s.omitted = nil
+		s.mu.Unlock()
+		f.run(t, "sync-3")
+		if got := rows(t, f); !slices.Equal(got, []int{3, 3, 3, 3}) {
 			t.Fatalf("%v hold %v rows", tables, got)
 		}
 	})

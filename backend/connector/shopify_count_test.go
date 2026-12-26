@@ -15,7 +15,7 @@ func (s *shortSink) Short(why string) { s.why = why }
 
 // A full read of orders is held against Shopify's count, month by month.
 func TestShopifyOrdersCount(t *testing.T) {
-	const prefix = "table orders may be incomplete by month of processed_at: "
+	const prefix = "the orders read may be incomplete by month of processed_at: "
 	for name, tc := range map[string]struct {
 		counts map[string]int // by the start of the query
 		want   string
