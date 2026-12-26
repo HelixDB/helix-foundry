@@ -25,6 +25,8 @@ func TestShopifyOrdersCount(t *testing.T) {
 		"orders before the first read, and a month with none read": {
 			map[string]int{"processed_at:<": 4, "processed_at:>='2026-11": 1},
 			prefix + "before 2026-10 (Shopify counts 4, 0 read), 2026-11 (Shopify counts 1, 0 read)"},
+		"a count that fails":                     {map[string]int{"processed_at:<": -1}, ""},
+		"a count that fails after a short month": {map[string]int{"processed_at:>='2026-10": 3, "processed_at:>='2026-11": -1}, prefix + "2026-10 (Shopify counts 3, 2 read)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shopifyFullStore(t)

@@ -401,7 +401,9 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
 // leaves out was deleted, and goes. The fulfillments' lines and the sessions
-// report come last, and one that fails, fails alone (TableFailer).
+// report come last, and one that fails, fails alone (TableFailer). With
+// read_all_orders, the orders read are then held against Shopify's count of
+// them (shortOrders).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -463,15 +465,15 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	// The orders read, by month of processed_at. Without read_all_orders the
-	// kept rows are not read again, so there is nothing to count against.
+	// The orders read, by month of processed_at (shortOrders). Without
+	// read_all_orders the kept rows are not read again, so there is nothing
+	// to count against.
 	var months map[string]int
-	check, _ := rows["orders"].(Shortfaller)
-	if check != nil && asked["orders"] && c.granted("read_all_orders") {
+	if _, ok := rows["orders"].(Shortfaller); ok && c.granted("read_all_orders") {
 		months = map[string]int{}
 		plain := write
 		write = func(table string, row map[string]any) error {
-			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 {
+			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
 				months[at[:7]]++
 			}
 			return plain(table, row)
@@ -487,11 +489,6 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], write, nil)
 	if err != nil {
 		return tables, err
-	}
-	if months != nil {
-		if err := c.compareOrders(ctx, began, months, check); err != nil {
-			return tables, err
-		}
 	}
 	if asked[shopifyFulfillmentLines] {
 		err := c.lines(ctx, fulfillments, write)
@@ -516,6 +513,12 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 		if err != nil {
 			return tables, err
+		}
+	}
+	// Last, so a slow count takes no table's time.
+	if months != nil {
+		if why := c.shortOrders(ctx, began, months); why != "" {
+			rows["orders"].(Shortfaller).Short(why)
 		}
 	}
 	return tables, nil
