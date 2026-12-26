@@ -11238,6 +11238,9 @@
         "microsoftAds": {
           "$ref": "#/definitions/v1MicrosoftAdsConnectorConfig"
         },
+        "ebay": {
+          "$ref": "#/definitions/v1EbayConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
           "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a REST connection, whose definition\nnames its tables): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
@@ -11313,7 +11316,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,\ndealhub, apollo, rest, clay or events."
+          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, microsoft_ads, ebay, amazon_seller, paypal, triple_whale,\nsevdesk, dealhub, apollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -12017,6 +12020,28 @@
           "description": "A name for the ontology, at most 60 characters."
         }
       }
+    },
+    "v1EbayConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The app's App ID."
+        },
+        "marketplaceId": {
+          "type": "string",
+          "description": "The seller's marketplace, such as EBAY_DE."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD. By default the last 90 days are read."
+        },
+        "credentialsJson": {
+          "type": "string",
+          "description": "Write only: JSON with client_secret, refresh_token and, for the EU and UK\nsellers eBay requires signed Finances requests of, signing_key_jwe and\nsigning_key_private. Omit when updating the settings to keep it."
+        }
+      },
+      "description": "EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.\nAn update whose refresh token reads another seller is refused."
     },
     "v1EventSourceCapacity": {
       "type": "object",

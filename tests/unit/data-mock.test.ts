@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
@@ -166,6 +167,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "ebay:true",
       "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
@@ -214,6 +216,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "ebay:true",
       "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
@@ -1654,6 +1657,79 @@ describe("testing and creating", () => {
       (m) => m[1]!,
     );
     expect(declared).toContain("invoice_id");
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
+    ).toEqual(declared.sort());
+    expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
+  });
+
+  it("reads an eBay seller's tables with the connector's columns, and refuses as it does", () => {
+    const ebay = (
+      marketplaceId: string,
+      grant: Record<string, string> | null,
+    ) => ({
+      ebay: {
+        clientId: "synthetic-app",
+        marketplaceId,
+        ...(grant ? { credentialsJson: JSON.stringify(grant) } : {}),
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const keys = { client_secret: "synthetic-secret", refresh_token: "ada" };
+    const signing = {
+      signing_key_jwe: "jwe",
+      signing_key_private: generateKeyPairSync("ed25519")
+        .privateKey.export({ format: "der", type: "pkcs8" })
+        .toString("base64"),
+    };
+    expect(
+      test(ebay("EBAY_US", { ...keys, ...signing, signing_key_private: "key" }))
+        .message,
+    ).toContain("together");
+    expect(test(ebay("EBAY_US", { client_secret: "x" })).message).toBe(
+      "enter the eBay client secret and refresh token",
+    );
+    expect(
+      test(ebay("EBAY_US", { ...keys, signing_key_jwe: "jwe" })).message,
+    ).toContain("together");
+    expect(
+      test(ebay("EBAY_US", { ...keys, refresh_token: "bad" })).message,
+    ).toContain("renew consent");
+    for (const historyStart of ["2026-02-30", "2999-01-01"]) {
+      const { message } = test({
+        ebay: { ...ebay("EBAY_US", keys).ebay, historyStart },
+      });
+      expect(message).toBe("history start must be a past date as YYYY-MM-DD");
+    }
+    // Only an EU or UK seller signs.
+    expect(test(ebay("EBAY_DE", keys)).message).toContain(
+      "eBay requires a signing key for this seller",
+    );
+    create(ebay("EBAY_DE", { ...keys, ...signing }), "eBay Germany");
+    const { id } = create(ebay("EBAY_US", keys), "eBay");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    // A new token of the same seller, never another's.
+    const edit = (refresh_token: string) =>
+      call("PATCH", `${base()}/connectors/${id}`, {
+        config: ebay("EBAY_US", { ...keys, refresh_token }),
+      });
+    ok(edit("ada-renewed"));
+    expect(refusal(edit("other")).message).toContain("another eBay seller");
+    expect(
+      test(ebay("EBAY_US", { ...keys, refresh_token: "noidentity" })).message,
+    ).toContain("commerce.identity.readonly");
+    // Every column the backend's tables declare, and no other.
+    const declared = [
+      ...readFileSync("backend/connector/ebay.go", "utf8").matchAll(
+        /\{"[\w.]+", "([a-z_]+)", "(?:string|array|boolean|number)"\}/g,
+      ),
+    ].map((m) => m[1]!);
+    expect(declared).toContain("line_items");
     expect(
       synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
     ).toEqual(declared.sort());

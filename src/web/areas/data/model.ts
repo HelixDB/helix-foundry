@@ -101,6 +101,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "klaviyo",
   "meta_ads",
   "google_ads",
+  "ebay",
   "microsoft_ads",
   "amazon_seller",
   "triple_whale",
@@ -1775,6 +1776,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "ebay",
+    "eBay",
+    "Transactions, fees, payouts and orders of one eBay seller account",
+    "applications",
+  ],
+  [
     "microsoft_ads",
     "Microsoft Ads",
     "Daily campaign performance, spend and conversions for a Microsoft Advertising account",
@@ -2715,6 +2722,16 @@ export type ConnectionForm =
       historyStart: string;
     }
   | {
+      kind: "ebay";
+      clientId: string;
+      marketplaceId: string;
+      historyStart: string;
+      clientSecret: string;
+      refreshToken: string;
+      signingKeyJwe: string;
+      signingKeyPrivate: string;
+    }
+  | {
       kind: "microsoft_ads";
       clientId: string;
       customerId: string;
@@ -3014,6 +3031,17 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
       return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+    case "ebay":
+      return {
+        kind,
+        clientId: "",
+        marketplaceId: "",
+        historyStart: "",
+        clientSecret: "",
+        refreshToken: "",
+        signingKeyJwe: "",
+        signingKeyPrivate: "",
+      };
     case "microsoft_ads":
       return {
         kind,
@@ -3462,6 +3490,15 @@ export function formFromConfig(
         form,
         (config as { shopify: ShopifyConnectorConfig }).shopify,
       );
+    case "ebay": {
+      if (!("ebay" in config)) return form;
+      const {
+        clientId = "",
+        marketplaceId = "",
+        historyStart = "",
+      } = config.ebay;
+      return { ...form, clientId, marketplaceId, historyStart };
+    }
     case "microsoft_ads": {
       if (!("microsoftAds" in config)) return form;
       const {
@@ -4470,6 +4507,33 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "ebay": {
+      const client_secret = form.clientSecret.trim(),
+        refresh_token = form.refreshToken.trim(),
+        signing_key_jwe = form.signingKeyJwe.trim(),
+        signing_key_private = form.signingKeyPrivate.trim();
+      return {
+        ebay: {
+          clientId: form.clientId.trim(),
+          marketplaceId: form.marketplaceId.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
+          ...(client_secret ||
+          refresh_token ||
+          signing_key_jwe ||
+          signing_key_private
+            ? {
+                credentialsJson: JSON.stringify({
+                  client_secret,
+                  refresh_token,
+                  ...(signing_key_jwe || signing_key_private
+                    ? { signing_key_jwe, signing_key_private }
+                    : {}),
+                }),
+              }
+            : {}),
+        },
+      };
+    }
     case "microsoft_ads": {
       const client_secret = form.clientSecret.trim(),
         refresh_token = form.refreshToken.trim(),
@@ -4696,6 +4760,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
+    case "ebay":
+      return "the client secret and refresh token";
     case "microsoft_ads":
       return "the client secret, refresh token and developer token";
     case "google_ads":
@@ -4734,6 +4800,8 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "ebay":
+      return !!(form.clientSecret.trim() && form.refreshToken.trim());
     case "microsoft_ads":
       return [form.clientSecret, form.refreshToken, form.developerToken].every(
         (part) => part.trim(),
@@ -4833,6 +4901,8 @@ export function suggestedName(
     }
     case "klaviyo":
       return "Klaviyo";
+    case "ebay":
+      return "eBay";
     case "microsoft_ads":
       return form.accountId.trim()
         ? `Microsoft Ads (${form.accountId.trim()})`
@@ -5019,6 +5089,7 @@ export function sourceSummary(c: Connector): string {
     return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
+  if ("ebay" in config) return config.ebay.marketplaceId || "";
   if ("microsoftAds" in config) {
     return config.microsoftAds.accountId
       ? `Account ${config.microsoftAds.accountId}`

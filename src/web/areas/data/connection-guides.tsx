@@ -1638,6 +1638,44 @@ db.createUser({
       </li>
     </ol>
   ),
+  ebay: () => (
+    <ol>
+      <li>
+        Create production keys in the{" "}
+        <a
+          href="https://developer.ebay.com/my/keys"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          eBay developer account
+        </a>{" "}
+        and add a redirect URL name (RuName).
+      </li>
+      <li>
+        Sign in as the seller and consent to <code>sell.finances</code>,{" "}
+        <code>sell.fulfillment.readonly</code> and{" "}
+        <code>commerce.identity.readonly</code>, which says whose account it is,
+        then exchange the code for a refresh token. One connection reads one
+        seller.
+      </li>
+      <li>
+        For a seller in the EU or the UK, create an Ed25519 signing key with the{" "}
+        <a
+          href="https://developer.ebay.com/develop/guides/sell/digital-signatures-for-apis"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Key Management API
+        </a>{" "}
+        and keep its JWE and private key; eBay shows the private key once. Other
+        sellers need none.
+      </li>
+      <li>
+        The default is the last 90 days. eBay keeps finance data for five years
+        and orders for two.
+      </li>
+    </ol>
+  ),
   microsoft_ads: () => (
     <ol>
       <li>

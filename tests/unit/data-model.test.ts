@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   Connector,
   ConnectorSync,
+  EbayConnectorConfig,
   EventsConnectorConfig,
   FoundryDocumentSet,
   ListFoundryEventBatchesResponse,
@@ -164,6 +165,7 @@ describe("kinds and roles", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "ebay",
       "microsoft_ads",
       "amazon_seller",
       "triple_whale",
@@ -4305,6 +4307,38 @@ describe("credential forms", () => {
         database: "app",
       } as ConnectionForm),
     ).toBe("app");
+  });
+
+  it("sends eBay's signing key only when there is one", () => {
+    const form = {
+      ...emptyForm("ebay"),
+      clientId: " app ",
+      marketplaceId: "EBAY_US",
+      clientSecret: " secret ",
+      refreshToken: "token",
+    } as Extract<ConnectionForm, { kind: "ebay" }>;
+    const sent = (form: ConnectionForm) => {
+      const { ebay } = toConfig(form) as { ebay: EbayConnectorConfig };
+      return ebay.credentialsJson && JSON.parse(ebay.credentialsJson);
+    };
+    expect(hasCredential(form)).toBe(true);
+    expect(sent(form)).toEqual({
+      client_secret: "secret",
+      refresh_token: "token",
+    });
+    expect(
+      sent({ ...form, signingKeyJwe: "jwe", signingKeyPrivate: "key" }),
+    ).toEqual({
+      client_secret: "secret",
+      refresh_token: "token",
+      signing_key_jwe: "jwe",
+      signing_key_private: "key",
+    });
+    expect(hasCredential({ ...form, refreshToken: " " })).toBe(false);
+    // All blank keeps the stored credential.
+    expect(sent({ ...form, clientSecret: "", refreshToken: "" })).toBe(
+      undefined,
+    );
   });
 });
 

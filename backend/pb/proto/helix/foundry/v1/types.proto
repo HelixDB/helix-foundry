@@ -61,8 +61,8 @@ message ConnectorKind {
   // stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,
-  // dealhub, apollo, rest, clay or events.
+  // meta_ads, google_ads, microsoft_ads, ebay, amazon_seller, paypal, triple_whale,
+  // sevdesk, dealhub, apollo, rest, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -1065,6 +1065,7 @@ message ConnectorConfig {
     PayPalConnectorConfig paypal = 45;
     MollieConnectorConfig mollie = 46;
     MicrosoftAdsConnectorConfig microsoft_ads = 49;
+    EbayConnectorConfig ebay = 50;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -5823,6 +5824,21 @@ message RESTConnectorConfig {
   // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
   // Write-only.
   string credential = 2;
+}
+
+// EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.
+// An update whose refresh token reads another seller is refused.
+message EbayConnectorConfig {
+  // The app's App ID.
+  string client_id = 1;
+  // The seller's marketplace, such as EBAY_DE.
+  string marketplace_id = 2;
+  // Optional YYYY-MM-DD. By default the last 90 days are read.
+  string history_start = 3;
+  // Write only: JSON with client_secret, refresh_token and, for the EU and UK
+  // sellers eBay requires signed Finances requests of, signing_key_jwe and
+  // signing_key_private. Omit when updating the settings to keep it.
+  string credentials_json = 4;
 }
 
 // MicrosoftAdsConnectorConfig reads daily campaign performance for one

@@ -52,6 +52,7 @@ import {
   amazonSecretPair,
   discover,
   documentStreams,
+  ebaySeller,
   hint,
   kinds,
   mongoURI,
@@ -904,6 +905,7 @@ const secretFields: Partial<Record<string, string>> = {
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
   google_ads: "credentialsJson",
+  ebay: "credentialsJson",
   microsoft_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
@@ -1019,6 +1021,8 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("ebay" in settings)
+    return { ebay: { credentialsJson: "", ...settings.ebay } };
   if ("microsoftAds" in settings)
     return { microsoftAds: { credentialsJson: "", ...settings.microsoftAds } };
   if ("googleAds" in settings)
@@ -2278,6 +2282,14 @@ export const dataRoutes: MockRoute[] = [
                 "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
               );
           }
+          if (
+            c.kind === "ebay" &&
+            ebaySeller(tested.source.secret) !== ebaySeller(c.source.secret)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "this refresh token reads another eBay seller; create a new connection for that seller",
+            );
           if (
             c.kind === "microsoft_ads" &&
             target(tested.source.settings) !== target(c.source.settings)

@@ -2514,6 +2514,74 @@ export function ConnectionForm({
             shopifyMoved={shopifyMoved}
           />
         )}
+        {form.kind === "ebay" && (
+          <>
+            <label>
+              App ID (client ID)
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              Marketplace ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="EBAY_DE"
+                value={form.marketplaceId}
+                onChange={(e) => update("marketplaceId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              First day of history (optional)
+              <input
+                type="date"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            {(
+              [
+                ["clientSecret", "Cert ID (client secret)"],
+                ["refreshToken", "Refresh token"],
+                // eBay asks only these sellers to sign; the pair goes together.
+                ["signingKeyJwe", "Signing key JWE (EU and UK sellers)"],
+                [
+                  "signingKeyPrivate",
+                  "Signing private key (EU and UK sellers)",
+                ],
+              ] as const
+            ).map(([field, label]) => (
+              <label key={field}>
+                {label}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  {...(field === "clientSecret" ? keyFocus : {})}
+                  required={
+                    !!(form.signingKeyJwe || form.signingKeyPrivate) ||
+                    ((field === "clientSecret" || field === "refreshToken") &&
+                      (credentialRequired ||
+                        !!(form.clientSecret || form.refreshToken)))
+                  }
+                  placeholder={
+                    secretHint
+                      ? "Leave all four blank to keep credentials"
+                      : undefined
+                  }
+                  value={form[field]}
+                  onChange={(e) => update(field, e.target.value)}
+                />
+              </label>
+            ))}
+          </>
+        )}
         {form.kind === "microsoft_ads" && (
           <>
             <label className="span2">

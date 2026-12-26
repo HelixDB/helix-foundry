@@ -373,6 +373,10 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if err != nil {
 			return nil, err
 		}
+		if kind.Name() == "ebay" && connector.EbaySellerChanged(current.Config, settings) {
+			return nil, status.Error(codes.InvalidArgument,
+				"this refresh token reads another eBay seller; create a new connection for that seller")
+		}
 		discovery = &d
 		excluded, err := excludedTables(kind, config, d, current.ExcludedTables)
 		if err != nil {
@@ -973,6 +977,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
 		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart(),
 			RecentDays: int(g.GetRecentDays())}
+	case *foundryv1.ConnectorConfig_Ebay:
+		e := k.Ebay
+		name, secret = "ebay", strings.TrimSpace(e.GetCredentialsJson())
+		settings = connector.EbaySettings{ClientID: e.GetClientId(), MarketplaceID: e.GetMarketplaceId(), HistoryStart: e.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_MicrosoftAds:
 		m := k.MicrosoftAds
 		name, secret = "microsoft_ads", strings.TrimSpace(m.GetCredentialsJson())
@@ -1325,6 +1333,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
 			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart, RecentDays: int32(g.RecentDays),
+		}}}, nil
+	case "ebay":
+		var e connector.EbaySettings
+		if err := json.Unmarshal(settings, &e); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: e.ClientID, MarketplaceId: e.MarketplaceID, HistoryStart: e.HistoryStart,
 		}}}, nil
 	case "microsoft_ads":
 		var m connector.MicrosoftAdsSettings

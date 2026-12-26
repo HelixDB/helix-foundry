@@ -662,6 +662,19 @@ function details(
       },
     );
   }
+  if (config && "ebay" in config) {
+    items.push(
+      {
+        label: "Marketplace ID",
+        value: config.ebay.marketplaceId || "",
+        mono: true,
+      },
+      {
+        label: "History from",
+        value: config.ebay.historyStart || "Last 90 days",
+      },
+    );
+  }
   if (config && "microsoftAds" in config) {
     const m = config.microsoftAds;
     items.push(

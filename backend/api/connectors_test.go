@@ -2053,6 +2053,82 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestEbayConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	want := &foundryv1.EbayConnectorConfig{ClientId: "fixture-app", MarketplaceId: "EBAY_DE", HistoryStart: "2025-01-01"}
+	input := proto.CloneOf(want)
+	input.CredentialsJson = `{"client_secret":"fixture-client"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: input}})
+	if err != nil || kind.Name() != "ebay" || secretless || src.Secret != input.CredentialsJson {
+		t.Fatalf("eBay credential did not reach the connector: %v", err)
+	}
+	out, err := configToProto(kind.Name(), src.Settings)
+	if err != nil || !proto.Equal(out.GetEbay(), want) {
+		t.Fatal("returned configuration did not match the non-secret settings")
+	}
+}
+
+// A connection keeps the rows from before its window, so an edit takes a new
+// refresh token of the same seller and refuses another seller's.
+func TestEbayKeepsItsSeller(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/identity/v1/oauth2/token":
+			fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":7200}`, r.FormValue("refresh_token"))
+		case "/commerce/identity/v1/user/":
+			seller, _, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "-")
+			if seller == "unscoped" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			fmt.Fprintf(w, `{"userId":%q}`, seller)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.Ebay, endpoints.EbayFinances = server.URL, server.URL
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(token, historyStart string) *foundryv1.ConnectorConfig {
+		e := &foundryv1.EbayConnectorConfig{ClientId: "fixture-app", MarketplaceId: "EBAY_US", HistoryStart: historyStart}
+		if token != "" {
+			e.CredentialsJson = fmt.Sprintf(`{"client_secret":"fixture-secret","refresh_token":%q}`, token)
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: e}}
+	}
+	create := func(token string) (*foundryv1.ConnectorResponse, error) {
+		return s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "eBay", Config: config(token, "")})
+	}
+	if _, err := create("unscoped-1"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "commerce.identity.readonly") {
+		t.Fatalf("a consent without the identity scope: %v", err)
+	}
+	created, err := create("ada-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(token, historyStart string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(token, historyStart)})
+		return err
+	}
+	if err := change("ada-2", ""); err != nil {
+		t.Fatalf("a new token of the same seller: %v", err)
+	}
+	before := string(store.rows[id].SecretCiphertext)
+	if err := change("eve-1", ""); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "another eBay seller") {
+		t.Fatalf("another seller's token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) != before {
+		t.Fatal("a refused edit stored another seller's token")
+	}
+	if err := change("", "2026-01-01"); err != nil {
+		t.Fatalf("an edit that keeps the credential: %v", err)
+	}
+}
+
 func TestMicrosoftAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	want := &foundryv1.MicrosoftAdsConnectorConfig{

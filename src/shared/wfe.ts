@@ -1147,6 +1147,7 @@ export type ConnectorKindName =
   | "triple_whale"
   | "meta_ads"
   | "google_ads"
+  | "ebay"
   | "microsoft_ads"
   | "amazon_seller"
   | "paypal"
@@ -1749,6 +1750,14 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
+export type EbayConnectorConfig = {
+  clientId?: string;
+  marketplaceId?: string;
+  historyStart?: string;
+  /** Write only. */
+  credentialsJson?: string;
+};
+
 type MicrosoftAdsConnectorConfig = {
   clientId?: string;
   customerId?: string;
@@ -2004,6 +2013,7 @@ export type ConnectorConfig = (
   | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
+  | { ebay: EbayConnectorConfig }
   | { microsoftAds: MicrosoftAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { paypal: PayPalConnectorConfig }
