@@ -1112,9 +1112,27 @@ func TestEbayRefusals(t *testing.T) {
 			}
 			f.mu.Unlock()
 			t.Cleanup(func() { f.mu.Lock(); f.status, f.graphErr = map[string]int{}, ""; f.mu.Unlock() })
-			_, err := k.Discover(context.Background(), src)
+			tested := src
+			tested.ForSync = false
+			_, err := k.Discover(context.Background(), tested)
 			if got := refusedMessage(t, err); !strings.Contains(got, c.want) {
-				t.Fatalf("Discover = %q, want %q", got, c.want)
+				t.Fatalf("a test's Discover = %q, want %q", got, c.want)
+			}
+			d, err := k.Discover(context.Background(), src)
+			if strings.Contains(c.want, "limiting") {
+				if got := refusedMessage(t, err); !strings.Contains(got, c.want) {
+					t.Fatalf("a sync's Discover = %q, want %q", got, c.want)
+				}
+				return
+			}
+			// One list's failure leaves a sync the others.
+			if err != nil || len(d.Unavailable) == 0 || len(d.Passing) != len(d.Unavailable) || len(d.Tables)+len(d.Unavailable) != len(ebayTables) {
+				t.Fatalf("a sync's Discover = %v, unavailable %v, passing %v", err, d.Unavailable, d.Passing)
+			}
+			for _, u := range d.Unavailable {
+				if !strings.Contains(u.Reason, c.want) {
+					t.Errorf("%s is unavailable: %q, want %q", u.Name, u.Reason, c.want)
+				}
 			}
 		})
 	}

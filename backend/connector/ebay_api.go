@@ -348,17 +348,40 @@ func (c *ebayClient) identity(ctx context.Context) (ebayUser, error) {
 	return u, nil
 }
 
+// ebayOneLists says whether err, met reading one of eBay's lists, is that
+// list's and no other's (oneTables), and why in the customer's words. A
+// spent limit, which the sync waits out, and a signature eBay refuses are
+// every list's.
+func ebayOneLists(ctx context.Context, err error) (why string, alone bool) {
+	var (
+		limited *RateLimitError
+		sig     *ebaySignatureError
+		scope   *ebayScopeError
+	)
+	why, alone = oneTables(ctx, err)
+	switch {
+	case !alone || errors.As(err, &limited) || errors.As(err, &sig):
+		return "", false
+	case errors.As(err, &scope):
+		return scope.Error(), true
+	}
+	return strings.TrimSuffix(why, "; try again"), true
+}
+
 // ebayProbes are what Discover learned: why each group can't be read (empty
-// for one that can) and a test's sample rows.
+// for one that can), which of those eBay may well give next time, and a
+// test's sample rows.
 type ebayProbes struct {
 	why     map[ebayGroup]string
+	passing map[ebayGroup]bool
 	preview map[string][]map[string]any
 }
 
 // probe asks each group's read for one page, a few at a time. Previews are
-// only a test's.
+// only a test's, which any failure but a group's own refusal fails; a sync
+// goes on without a list eBay fails alone (ebayOneLists).
 func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error) {
-	p := &ebayProbes{why: map[ebayGroup]string{}, preview: map[string][]map[string]any{}}
+	p := &ebayProbes{why: map[ebayGroup]string{}, passing: map[ebayGroup]bool{}, preview: map[string][]map[string]any{}}
 	limit := 1
 	if preview {
 		limit = 5
@@ -439,7 +462,11 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 			case errors.As(err, &sig):
 				return rejectedCredential("eBay", nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
 			case err != nil:
-				return err
+				why, alone := ebayOneLists(ctx, err)
+				if preview || !alone {
+					return err
+				}
+				p.why[probe.group], p.passing[probe.group] = why, true
 			}
 			return nil
 		})

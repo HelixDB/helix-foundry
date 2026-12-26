@@ -221,7 +221,9 @@ const releaseTimeout = 30 * time.Second
 //     Re-discover with it, which also proves it still works.
 //     A table in scope (chosen, or synced before when none is chosen) that the
 //     source now cannot read fails rather than vanishing, alone (failTable),
-//     as does one whose name MySQL takes as another's it reads.
+//     as does one that never synced where the kind says so
+//     (Discovery.PassingFails), and one whose name MySQL takes as another's
+//     it reads.
 //  4. Read in full or read changes (readMode); in full when a stream
 //     catches up on what a paused sync skipped (Allowances). A full read
 //     compares each table with its snapshot; a change read merges into it,
@@ -406,7 +408,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			waiting++
 			continue
 		}
-		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && wasSynced {
+		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && (wasSynced || passing && discovery.PassingFails) {
 			reason := u.Reason
 			if reason == "" {
 				reason = "the connection cannot read it"

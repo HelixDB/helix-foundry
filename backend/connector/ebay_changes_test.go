@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -80,7 +81,8 @@ func TestEbayChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	var c ebayCursor
-	if err := json.Unmarshal(start.Cursor, &c); err != nil || c.User != "u-77" || len(c.Tables) != 2 || time.Since(c.Tables["orders"]) < ebayOverlap {
+	if err := json.Unmarshal(start.Cursor, &c); err != nil || c.User != "u-77" || time.Since(c.Tables["orders"]) < ebayOverlap ||
+		!slices.Equal(slices.Sorted(maps.Keys(c.Tables)), []string{"orders", "payouts", "transaction_fees", "transactions"}) {
 		t.Fatalf("Start = %s, %v", start.Cursor, err)
 	}
 
@@ -104,7 +106,7 @@ func TestEbayChanges(t *testing.T) {
 			t.Fatalf("ops = %q, resets %v", w.ops, w.resets)
 		}
 		var nc ebayCursor
-		if json.Unmarshal(next, &nc) != nil || nc.User != "u-77" || len(nc.Tables) != len(names) {
+		if json.Unmarshal(next, &nc) != nil || nc.User != "u-77" || time.Since(nc.Tables["orders"]) > time.Hour {
 			t.Fatalf("next = %s", next)
 		}
 	})
@@ -152,10 +154,10 @@ func TestEbayChanges(t *testing.T) {
 
 	t.Run("a table without a cursor is reset", func(t *testing.T) {
 		w := &ebayChanges{}
-		if _, err := k.Changes(ctx, src, ebayTablesNamed("orders", "payouts"), ebayCursorJSON(t, "u-77", time.Now(), "orders"), w); err != nil {
+		if _, err := k.Changes(ctx, src, ebayTablesNamed("orders", "payouts"), ebayCursorJSON(t, "u-77", time.Now(), "payouts"), w); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(w.resets, []string{"payouts"}) {
+		if !slices.Equal(w.resets, []string{"orders"}) {
 			t.Fatalf("resets = %v", w.resets)
 		}
 	})
