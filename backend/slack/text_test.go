@@ -1,8 +1,10 @@
 package slack_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/helixdb/helix-foundry/backend/gmail"
 	"github.com/helixdb/helix-foundry/backend/slack"
 )
 
@@ -116,6 +119,36 @@ func TestText(t *testing.T) {
 	require.Equal(t, 9, s.Text("a & b").Len())
 }
 
+// A Gmail thread's address, exactly as Foundry writes one, is a link named
+// without the person's address; every other Gmail address, a prefilled email's
+// above all, stays in code. The table is the one the gmail package and the
+// site hold their rule to.
+func TestTextLinksGmailThreads(t *testing.T) {
+	raw, err := os.ReadFile("../gmail/testdata/links.json")
+	require.NoError(t, err)
+	var links []struct {
+		Link  string `json:"link"`
+		Opens bool   `json:"opens"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &links))
+	s, opened := site(t), 0
+	for _, l := range links {
+		// Text reads a word at a time, so a link's trailing newline isn't its own.
+		if strings.TrimSpace(l.Link) != l.Link {
+			continue
+		}
+		got := s.Text("see (" + l.Link + ").").String()
+		check(t, got)
+		if l.Opens {
+			opened++
+			require.Equal(t, "see (<"+l.Link+"|Open in Gmail>).", got)
+		} else {
+			require.NotContains(t, got, "<", l.Link)
+		}
+	}
+	require.Positive(t, opened)
+}
+
 func TestCompose(t *testing.T) {
 	s := site(t)
 	require.Equal(t, "*a &amp; b*", slack.Bold(s.Text("a & b")).String())
@@ -136,7 +169,7 @@ var (
 )
 
 // check fails unless out is safe mrkdwn, read the way Slack reads it: no
-// special mention, every link to the site or a Slack permalink, every entity one of the three,
+// special mention, every link to the site, a Slack permalink or a Gmail thread, every entity one of the three,
 // every code span closed (inline on one line), and nothing outside code
 // that reads as a URL or a domain.
 func check(t testing.TB, out string) {
@@ -173,9 +206,9 @@ func check(t testing.TB, out string) {
 			end := strings.IndexByte(rest, '>')
 			require.Greater(t, end, 0, out)
 			target, _, _ := strings.Cut(rest[1:end], "|")
-			// A link goes to the site, or to a Slack message's permalink
-			// exactly as ParsePermalink writes it.
-			if permalink, ok := slack.ParsePermalink(target); !strings.HasPrefix(target, "@") && (!ok || permalink != target) {
+			// A link goes to the site, to a Slack message's permalink exactly
+			// as ParsePermalink writes it, or to a Gmail thread.
+			if permalink, ok := slack.ParsePermalink(target); !strings.HasPrefix(target, "@") && (!ok || permalink != target) && !gmail.IsThreadLink(target) {
 				u, err := url.Parse(strings.ReplaceAll(target, "&amp;", "&"))
 				require.NoError(t, err, out)
 				require.Equal(t, "https", u.Scheme, out)
