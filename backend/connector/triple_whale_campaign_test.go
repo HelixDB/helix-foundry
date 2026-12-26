@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -174,11 +175,13 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 	}
 }
 
-// Whatever stops the campaign report on a later day, spend and attribution
-// load and every day is marked rejected.
+// A campaign report refused, broken or slow on a later day leaves spend and
+// attribution to load and marks every day rejected. A rejected key or a rate
+// limit fails the whole sync.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	// 0: the report stalls until the sync's time runs short.
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, 0} {
+		whole := status == http.StatusUnauthorized || status == http.StatusTooManyRequests
 		f := &fakeWhale{rows: map[string][]string{
 			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
 			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
@@ -190,7 +193,6 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 				case r.Period.StartDate == "2026-01-31" && status == 0:
 					time.Sleep(2 * time.Second)
 				case r.Period.StartDate == "2026-01-31":
-					w.Header().Set("Retry-After", "3600")
 					w.WriteHeader(status)
 				case strings.Contains(r.Query, "GROUP BY"):
 					fmt.Fprint(w, `[{"day":"2026-01-30","channel":"google-ads","account_id":"a","campaign_id":1,`+oneRow+`}]`)
@@ -205,6 +207,14 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 		defer cancel()
 		err := f.kind(t).read(ctx, whaleSource("2026-01-30"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
 			map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
+		if whole {
+			var auth *AuthError
+			var limit *RateLimitError
+			if !errors.As(err, &auth) && !errors.As(err, &limit) || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
+				t.Errorf("HTTP %d: error %v, %d spend rows", status, err, len(spend))
+			}
+			continue
+		}
 		if err != nil || len(spend) != 1 || len(attribution) != 1 {
 			t.Fatalf("HTTP %d: base tables: %d and %d rows, %v", status, len(spend), len(attribution), err)
 		}

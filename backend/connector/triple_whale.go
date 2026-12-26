@@ -449,8 +449,7 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		}
 		start = next
 	}
-	// Only now, so a campaign report's rate limit costs no other table; and
-	// in three quarters of the time left, so a slow one leaves time to publish.
+	// In three quarters of the time left, so a slow report leaves time to publish.
 	reading := ctx
 	if deadline, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -467,10 +466,14 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		if err == nil {
 			continue
 		}
-		// A refused key fails the reports before this one; here it costs
-		// only the campaign tables.
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// A rejected key and a spent rate limit are the whole sync's.
+		var auth *AuthError
+		var limit *RateLimitError
+		if errors.As(err, &auth) || errors.As(err, &limit) {
+			return err
 		}
 		c.campaignErr = err
 		break
@@ -763,7 +766,8 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	case status == http.StatusForbidden:
 		return nil, refused(nil, "Triple Whale refused the shop ID %q; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com", c.s.ShopID)
 	case status == http.StatusTooManyRequests:
-		return nil, refused(rateLimitOf(header), "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
+		limit := cmp.Or(rateLimitOf(header), error(&RateLimitError{Until: time.Now().Add(time.Minute)}))
+		return nil, refused(limit, "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
 	case status >= http.StatusInternalServerError:
 		return nil, refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
 			what, status, c.s.ShopID)
