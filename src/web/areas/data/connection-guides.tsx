@@ -1828,6 +1828,14 @@ db.createUser({
         months before as first read, so each one ticked adds a few reports, and
         a few minutes, to every full read.
       </li>
+      <li>
+        The FBA inventory ledger shows each day’s opening stock, movements and
+        closing stock by FNSKU, merchant SKU, disposition and the country the
+        stock is in, which may be one you don’t sell in. Amazon publishes a day
+        up to a few days late, so the newest ones arrive with later syncs. If it
+        skips a day between two others, Foundry keeps the ledger as it was and
+        reads it again, while the other tables sync.
+      </li>
     </ol>
   ),
   snowflake: () => (

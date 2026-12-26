@@ -3823,6 +3823,12 @@ export const AMAZON_OPTIONAL_TABLES = [
     "snapshot",
   ],
   [
+    "fba_inventory_ledger",
+    "FBA inventory ledger",
+    "Each day's stock and movements by country, SKU and disposition",
+    "dated",
+  ],
+  [
     "storage_fees",
     "Storage fees",
     "Monthly storage fees by FNSKU and fulfilment centre",

@@ -1878,7 +1878,10 @@ export function ConnectionForm({
                         {label}
                         <small>
                           {about}
-                          {amazonDated(table) ? " · monthly" : ""}
+                          {amazonDated(table) &&
+                          table !== "fba_inventory_ledger"
+                            ? " · monthly"
+                            : ""}
                         </small>
                       </span>
                     </label>

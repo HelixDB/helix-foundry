@@ -9965,6 +9965,12 @@ const amazonTables: {
   ...(
     [
       ["fba_fee_estimates", ["sku", "amazon_store"], "snapshot", 96],
+      [
+        "fba_inventory_ledger",
+        ["date", "location", "fnsku", "msku", "disposition", "store"],
+        "dated",
+        4500,
+      ],
       ["storage_fees", ["month", "fnsku", "fulfillment_center"], "dated", 240],
       [
         "long_term_storage_fees",

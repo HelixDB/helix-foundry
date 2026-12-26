@@ -3317,7 +3317,7 @@ describe("testing and creating", () => {
       },
     });
     expect(test(seller({ extraTables: ["orders"] })).message).toBe(
-      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
     );
     expect(
       test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
@@ -3329,6 +3329,7 @@ describe("testing and creating", () => {
             "seller_performance",
             "transaction_breakdowns",
             "replacements",
+            "fba_inventory_ledger",
             "storage_fees",
           ],
           reportMonths: 6,
@@ -3339,6 +3340,7 @@ describe("testing and creating", () => {
     expect(chosen.config.amazonSeller).toMatchObject({
       extraTables: [
         "transaction_breakdowns",
+        "fba_inventory_ledger",
         "storage_fees",
         "replacements",
         "seller_performance",
@@ -3347,6 +3349,7 @@ describe("testing and creating", () => {
     });
     expect(keys(chosen)).toMatchObject({
       transaction_breakdowns: "transaction_id+line+breakdown",
+      fba_inventory_ledger: "date+location+fnsku+msku+disposition+store",
       storage_fees: "month+fnsku+fulfillment_center",
     });
     expect(chosen.discovery.unavailable).toEqual([
