@@ -1660,6 +1660,56 @@ describe("testing and creating", () => {
     expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
   });
 
+  it("refuses a Microsoft Ads grant and first day as microsoft_ads.go does, and reads its columns", () => {
+    const day = (ago: number) =>
+      new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const microsoftAds = (
+      grant: Record<string, string> = {},
+      historyStart = "",
+    ) => ({
+      microsoftAds: {
+        clientId: "01234567-89ab-cdef-0123-456789abcdef",
+        customerId: "101",
+        accountId: "202",
+        historyStart,
+        credentialsJson: JSON.stringify({
+          client_secret: "synthetic-secret",
+          refresh_token: "synthetic-refresh",
+          developer_token: "synthetic-developer",
+          ...grant,
+        }),
+      },
+    });
+    const test = (config: unknown) =>
+      call("POST", `${base()}/connectors:test`, { config });
+    const source = readFileSync("backend/connector/microsoft_ads.go", "utf8")
+      // A string Go joins over two lines, as one.
+      .replaceAll(/" ?\+\n\s*"/g, "");
+    for (const config of [
+      microsoftAds({ refresh_token: "expired-refresh" }),
+      microsoftAds({ client_secret: "bad-secret" }),
+      microsoftAds({}, day(1)),
+      microsoftAds({}, "2026-02-30"),
+    ]) {
+      const { status, message } = refusal(test(config));
+      expect(status).toBe(400);
+      expect(source).toContain(message);
+    }
+    ok(test(microsoftAds({}, day(2))));
+
+    const { id } = create(microsoftAds(), "Microsoft Ads");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)),
+    ).toEqual(
+      [...source.matchAll(/\{"[A-Za-z]+", "([a-z_]+)", "/g)].map((m) => m[1]!),
+    );
+  });
+
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));

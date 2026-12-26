@@ -2766,6 +2766,14 @@ test("connects Microsoft Ads without returning its delegated credential", async 
   ] as const;
   for (const [label, value] of secrets)
     await form.getByLabel(label, { exact: true }).fill(value);
+  await expect(form).toContainText("A refresh token lasts about 90 days");
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  await refresh.fill("msads-expired");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "get a new refresh token and enter it with the client secret and developer token",
+  );
+  await refresh.fill("msads-fixture-refresh");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(
     form.getByRole("checkbox", { name: /^campaign_daily\b/ }),

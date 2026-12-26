@@ -12482,6 +12482,17 @@ export function prepare(
           "enter the Entra application ID and numeric Microsoft Advertising customer and account IDs",
         );
       }
+      const start = new Date(historyStart + "T00:00:00Z"),
+        settled = isoDay(new Date(Date.now() - 2 * 86_400_000));
+      if (
+        historyStart &&
+        (isNaN(start.getTime()) ||
+          isoDay(start) !== historyStart ||
+          historyStart > settled)
+      )
+        return invalid(
+          "history start must be YYYY-MM-DD and at least two days ago",
+        );
       const secret = String(raw.credentialsJson || "").trim();
       try {
         const grant = JSON.parse(secret);
@@ -12941,11 +12952,29 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
-  if ("microsoftAds" in s)
+  if ("microsoftAds" in s) {
+    // A refresh token containing "expired" is past its 90 days, and a client
+    // secret containing "bad" is refused, as microsoft_ads.go says each.
+    const grant = JSON.parse(src.secret);
+    if (grant.client_secret.includes("bad"))
+      return {
+        ...refused(
+          "Microsoft doesn't accept this application ID and client secret, or the secret expired; check them and enter them again",
+        ),
+        rejected: true,
+      };
+    if (grant.refresh_token.includes("expired"))
+      return {
+        ...refused(
+          "Microsoft no longer accepts the refresh token: one lasts about 90 days, less if it is revoked; get a new refresh token and enter it with the client secret and developer token",
+        ),
+        rejected: true,
+      };
     return {
       discovery: apiDiscovery(microsoftAdsObjects, {}, () => true),
       settings: s,
     };
+  }
   if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
@@ -13398,8 +13427,8 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   }
   if (src.kind === "paypal") return "";
-  // The refresh token's prefix and last four characters, as
   if (src.kind === "microsoft_ads") return "Microsoft Ads OAuth";
+  // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
     const token = amazonSecretPair(src.secret).refreshToken;
