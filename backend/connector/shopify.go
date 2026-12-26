@@ -241,6 +241,15 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
+	if why["purchase_orders"] == "" {
+		reason, err := c.purchaseOrderAccess(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyPurchaseTables {
+			why[t] = reason
+		}
+	}
 	var customer shopifyNode
 	if why["customers"] == "" {
 		reason, node, err := c.firstCustomer(ctx)

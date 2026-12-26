@@ -104,31 +104,33 @@ export function UsagePage() {
             ) : (
               placeholder(DAILY_HEIGHT)
             )}
-            <table className="hf-sr-only">
-              <caption>AI spend by UTC day this month</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Day</th>
-                  {DAY_TASKS.map((t) => (
-                    <th key={t.key} scope="col">
-                      {t.label}
-                    </th>
-                  ))}
-                  <th scope="col">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(days.kind === "days" ? days.days : []).map((d) => (
-                  <tr key={d.day}>
-                    <th scope="row">{d.label}</th>
+            <div className="hf-sr-only">
+              <table>
+                <caption>AI spend by UTC day this month</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
                     {DAY_TASKS.map((t) => (
-                      <td key={t.key}>{formatUsd(d[t.key])}</td>
+                      <th key={t.key} scope="col">
+                        {t.label}
+                      </th>
                     ))}
-                    <td>{formatUsd(d.total)}</td>
+                    <th scope="col">Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(days.kind === "days" ? days.days : []).map((d) => (
+                    <tr key={d.day}>
+                      <th scope="row">{d.label}</th>
+                      {DAY_TASKS.map((t) => (
+                        <td key={t.key}>{formatUsd(d[t.key])}</td>
+                      ))}
+                      <td>{formatUsd(d.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="wk-note">{daysNote(month)}</p>
           </>
         )}
@@ -149,31 +151,33 @@ export function UsagePage() {
         ) : (
           placeholder(capChartHeight(TASKS.length))
         )}
-        <table className="hf-sr-only">
-          <caption>Spend against each monthly cap</caption>
-          <thead>
-            <tr>
-              <th scope="col">Task</th>
-              <th scope="col">Spent</th>
-              <th scope="col">Held for questions running</th>
-              <th scope="col">Monthly cap</th>
-              <th scope="col">Used</th>
-            </tr>
-          </thead>
-          <tbody>
-            {bars.map((b) => (
-              <tr key={b.task}>
-                <th scope="row">
-                  {b.within ? `${b.label}, part of Loads` : b.label}
-                </th>
-                <td>{formatUsd(b.spent)}</td>
-                <td>{formatUsd(b.held)}</td>
-                <td>{formatUsd(b.cap)}</td>
-                <td>{b.status}</td>
+        <div className="hf-sr-only">
+          <table>
+            <caption>Spend against each monthly cap</caption>
+            <thead>
+              <tr>
+                <th scope="col">Task</th>
+                <th scope="col">Spent</th>
+                <th scope="col">Held for questions running</th>
+                <th scope="col">Monthly cap</th>
+                <th scope="col">Used</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {bars.map((b) => (
+                <tr key={b.task}>
+                  <th scope="row">
+                    {b.within ? `${b.label}, part of Loads` : b.label}
+                  </th>
+                  <td>{formatUsd(b.spent)}</td>
+                  <td>{formatUsd(b.held)}</td>
+                  <td>{formatUsd(b.cap)}</td>
+                  <td>{b.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Panel>
       <p className="wk-note">
         Spend on your own model key counts too. Drafting an ontology records

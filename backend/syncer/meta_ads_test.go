@@ -30,8 +30,10 @@ type metaAdsBusiness struct {
 	spend map[string]string
 	// products is how many catalog products an ad's day has, 2 when 0.
 	products int
-	runs     []url.Values
-	reports  []string // "<breakdowns>|<since>..<until>", as started
+	// fail is the breakdowns of the reports that fail to start, "" none.
+	fail    string
+	runs    []url.Values
+	reports []string // "<breakdowns>|<since>..<until>", as started
 }
 
 func (b *metaAdsBusiness) serve(t *testing.T) string {
@@ -62,6 +64,9 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			list(`{"id":"a1","adset_id":"s1","campaign_id":"c1","account_id":"1","creative":{"id":"cr1"},"name":"Hero"}`)
 		case path == "/":
 			_, _ = w.Write([]byte(`{"cr1":{"id":"cr1","account_id":"1","name":"Hero","body":"Shop now"}}`))
+		case path == "/act_1/insights" && b.fail != "" && r.PostForm.Get("breakdowns") == b.fail:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":100,"message":"no"}}`))
 		case path == "/act_1/insights":
 			b.runs = append(b.runs, r.PostForm)
 			var span struct{ Since, Until string }
@@ -253,6 +258,42 @@ func TestMetaAdsBreakdownSyncs(t *testing.T) {
 	rows := strings.Join(f.snapshotRows(t, "ad_insights_region_daily"), "\n")
 	if strings.Count(rows, `"region":"Berlin"`) != 2 || strings.Count(rows, `"spend":2.5`) != 3 || strings.Contains(rows, `"spend":1.5`) {
 		t.Fatalf("region rows = %s", rows)
+	}
+}
+
+// TestMetaAdsFullReadResumes retries a full read that failed at a later
+// table: the tables read in full are kept, the rest are read.
+func TestMetaAdsFullReadResumes(t *testing.T) {
+	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00", metaAdsDay(-1): "1.50"}, fail: "country"}
+	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q}`, metaAdsDay(-60)), b)
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err == nil {
+		t.Fatal("the read did not fail")
+	}
+	b.took()
+	b.mu.Lock()
+	b.fail = ""
+	b.mu.Unlock()
+	// date the first attempt's cursor back, to tell it from the retry's
+	c := f.store.connectors["conn-1"]
+	since := `"since":"` + metaAdsDay(0) + `"`
+	first := `"since":"` + metaAdsDay(-3) + `"`
+	if !strings.Contains(string(c.ChangeCursor), since) {
+		t.Fatalf("cursor = %s", c.ChangeCursor)
+	}
+	c.ChangeCursor = json.RawMessage(strings.Replace(string(c.ChangeCursor), since, first, 1))
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || len(f.store.tables) != len(metaAdsTableNames) {
+		t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+	}
+	took := strings.Join(b.took(), " ")
+	// of the two reports without a breakdown only ad_actions_daily is left
+	if !strings.Contains(took, "country|") || strings.Count(" "+took, " |") != 1 || strings.Contains(took, "age,gender|") {
+		t.Fatalf("reports = %v", took)
+	}
+	if got := string(c.ChangeCursor); !strings.Contains(got, first) || connector.FullReadResumeOf(c.ChangeCursor) != nil {
+		t.Fatalf("cursor = %s", got)
+	}
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
 	}
 }
 
