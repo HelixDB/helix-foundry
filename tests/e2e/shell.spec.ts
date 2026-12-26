@@ -1072,16 +1072,17 @@ test("a page's heading takes the focus after a navigation, with no ring", async 
   await page.keyboard.press("Enter");
   const heading = page.getByRole("heading", { level: 1, name: "Appearance" });
   await expect(heading).toBeFocused();
-  expect(
-    await heading.evaluate((h) => getComputedStyle(h).outlineStyle),
-  ).toBe("none");
+  expect(await heading.evaluate((h) => getComputedStyle(h).outlineStyle)).toBe(
+    "none",
+  );
   // The skip link focuses it the same way.
   await page.goto("/settings/members");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Enter");
   const members = page.getByRole("heading", { level: 1, name: "Members" });
+  await expect(members).toBeVisible();
+  await page.locator(".hf-skip").focus();
+  await page.keyboard.press("Enter");
   await expect(members).toBeFocused();
-  expect(
-    await members.evaluate((h) => getComputedStyle(h).outlineStyle),
-  ).toBe("none");
+  expect(await members.evaluate((h) => getComputedStyle(h).outlineStyle)).toBe(
+    "none",
+  );
 });
