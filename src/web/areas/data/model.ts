@@ -101,6 +101,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "klaviyo",
   "meta_ads",
   "google_ads",
+  "microsoft_ads",
   "amazon_seller",
   "triple_whale",
   "paypal",
@@ -1774,6 +1775,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "microsoft_ads",
+    "Microsoft Ads",
+    "Daily campaign performance, spend and conversions for a Microsoft Advertising account",
+    "applications",
+  ],
+  [
     "amazon_seller",
     "Amazon Seller Central",
     "Orders, finances and fees, inventory, listings, returns, reimbursements and sales and traffic",
@@ -2708,6 +2715,16 @@ export type ConnectionForm =
       historyStart: string;
     }
   | {
+      kind: "microsoft_ads";
+      clientId: string;
+      customerId: string;
+      accountId: string;
+      historyStart: string;
+      clientSecret: string;
+      refreshToken: string;
+      developerToken: string;
+    }
+  | {
       kind: "google_ads";
       // Both credentials stay in the form; `auth` says which is sent: a
       // JSON key (a service account's, or authorized-user JSON) or the
@@ -2997,6 +3014,17 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
       return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+    case "microsoft_ads":
+      return {
+        kind,
+        clientId: "",
+        customerId: "",
+        accountId: "",
+        historyStart: "",
+        clientSecret: "",
+        refreshToken: "",
+        developerToken: "",
+      };
     case "google_ads":
       return {
         kind,
@@ -3434,6 +3462,16 @@ export function formFromConfig(
         form,
         (config as { shopify: ShopifyConnectorConfig }).shopify,
       );
+    case "microsoft_ads": {
+      if (!("microsoftAds" in config)) return form;
+      const {
+        clientId = "",
+        customerId = "",
+        accountId = "",
+        historyStart = "",
+      } = config.microsoftAds;
+      return { ...form, clientId, customerId, accountId, historyStart };
+    }
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
@@ -4432,6 +4470,28 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "microsoft_ads": {
+      const client_secret = form.clientSecret.trim(),
+        refresh_token = form.refreshToken.trim(),
+        developer_token = form.developerToken.trim();
+      return {
+        microsoftAds: {
+          clientId: form.clientId.trim(),
+          customerId: form.customerId.trim(),
+          accountId: form.accountId.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
+          ...(client_secret || refresh_token || developer_token
+            ? {
+                credentialsJson: JSON.stringify({
+                  client_secret,
+                  refresh_token,
+                  developer_token,
+                }),
+              }
+            : {}),
+        },
+      };
+    }
     case "google_ads": {
       // An OAuth grant is sent whole or not at all: a blank one keeps the
       // stored credential, and the form requires every part once one is set.
@@ -4636,6 +4696,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
+    case "microsoft_ads":
+      return "the client secret, refresh token and developer token";
     case "google_ads":
       return form.auth === "oauth"
         ? "the client secret and refresh token"
@@ -4672,6 +4734,10 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "microsoft_ads":
+      return [form.clientSecret, form.refreshToken, form.developerToken].every(
+        (part) => part.trim(),
+      );
     case "google_ads":
       return form.auth === "oauth"
         ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
@@ -4767,6 +4833,10 @@ export function suggestedName(
     }
     case "klaviyo":
       return "Klaviyo";
+    case "microsoft_ads":
+      return form.accountId.trim()
+        ? `Microsoft Ads (${form.accountId.trim()})`
+        : "Microsoft Ads";
     case "google_ads": {
       const ids = form.customerIds.split(/[\s,]+/).filter(Boolean);
       return ids.length === 1
@@ -4949,6 +5019,11 @@ export function sourceSummary(c: Connector): string {
     return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
+  if ("microsoftAds" in config) {
+    return config.microsoftAds.accountId
+      ? `Account ${config.microsoftAds.accountId}`
+      : "";
+  }
   if ("googleAds" in config) {
     const g = config.googleAds,
       ids = g.customerIds || [];

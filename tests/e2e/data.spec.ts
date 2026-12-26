@@ -2749,6 +2749,56 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 
+test("connects Microsoft Ads without returning its delegated credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=microsoft_ads");
+  const form = addData(page);
+  await form
+    .getByLabel("Entra application (client) ID")
+    .fill("01234567-89ab-cdef-0123-456789abcdef");
+  await form.getByLabel("Manager customer ID").fill("101");
+  await form.getByLabel("Advertiser account ID").fill("202");
+  const secrets = [
+    ["Client secret", "msads-fixture-client"],
+    ["Refresh token", "msads-fixture-refresh"],
+    ["Developer token", "msads-fixture-developer"],
+  ] as const;
+  for (const [label, value] of secrets)
+    await form.getByLabel(label, { exact: true }).fill(value);
+  await expect(form).toContainText("A refresh token lasts about 90 days");
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  await refresh.fill("msads-expired");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "get a new refresh token and enter it with the client secret and developer token",
+  );
+  await refresh.fill("msads-fixture-refresh");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByRole("checkbox", { name: /^campaign_daily\b/ }),
+  ).toBeChecked();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(header(page)).toContainText("Account 202");
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Microsoft Ads" });
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveValue("202");
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveAttribute(
+    "readonly",
+    "",
+  );
+  for (const [label, value] of secrets) {
+    await expect(edit.getByLabel(label, { exact: true })).toHaveValue("");
+    expect(bodies.join(" ")).not.toContain(value);
+  }
+});
+
 test("connects Google Ads with an OAuth client, its manager account and its history", async ({
   page,
 }) => {
