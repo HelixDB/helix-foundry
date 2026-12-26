@@ -301,7 +301,7 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, aut
 			// read half the window instead.
 			var limit *TableLimitError
 			if !errors.As(err, &limit) || len(seen) > 0 || stop.Sub(start) < 2*time.Minute {
-				return err
+				return paypalFailure(ctx, paypalTransactions, err)
 			}
 			width = (stop.Sub(start) / 2).Truncate(time.Second)
 			continue
@@ -316,7 +316,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
 		page, err := k.page(ctx, s, auth, n, paypalPageSize)
 		if err != nil {
-			return tableAlone(ctx, paypalTransactions, err)
+			return err
 		}
 		if n == 1 {
 			total = *page.TotalItems

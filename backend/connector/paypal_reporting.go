@@ -301,14 +301,14 @@ func (k *paypalKind) disputePage(ctx context.Context, auth *paypalAuth, q url.Va
 
 var paypalDisputeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// paypalDisputesFailure keeps a failed disputes read to its own table,
-// except a spent rate limit, which is the whole sync's.
-func paypalDisputesFailure(ctx context.Context, err error) error {
+// paypalFailure keeps a failed read to its own table, except a spent rate
+// limit, which is the whole sync's.
+func paypalFailure(ctx context.Context, table string, err error) error {
 	var limit *RateLimitError
 	if errors.As(err, &limit) {
 		return err
 	}
-	return tableAlone(ctx, paypalDisputes, err)
+	return tableAlone(ctx, table, err)
 }
 
 func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end time.Time, w RowWriter) error {
@@ -327,7 +327,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 	for page := 1; ; page++ {
 		out, err := k.disputePage(ctx, auth, q)
 		if err != nil {
-			return paypalDisputesFailure(ctx, err)
+			return paypalFailure(ctx, paypalDisputes, err)
 		}
 		for _, item := range out.Items {
 			if !paypalDisputeID.MatchString(item.ID) || seen[item.ID] {
@@ -336,7 +336,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 			seen[item.ID] = true
 			row, err := k.dispute(ctx, auth, item.ID)
 			if err != nil {
-				return paypalDisputesFailure(ctx, err)
+				return paypalFailure(ctx, paypalDisputes, err)
 			}
 			if err = w.Write(row); err != nil {
 				return err

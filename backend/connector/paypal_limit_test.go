@@ -145,3 +145,23 @@ func TestPayPalHalvesAFullWindow(t *testing.T) {
 		t.Fatalf("reads = %d, err = %v", reads, err)
 	}
 }
+
+// A spent rate limit fails the sync; a refused transactions read costs its
+// table, and neither halves the window.
+func TestPayPalTransactionsFailures(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		var reads int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reads++
+			w.WriteHeader(status)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		err := k.transactions(t.Context(), start, start.AddDate(0, 0, 31), &paypalAuth{}, &discardRows{})
+		var table *TableLimitError
+		if err == nil || errors.As(err, &table) != (status == http.StatusForbidden) || reads != 1 {
+			t.Fatalf("HTTP %d: reads = %d, err = %v", status, reads, err)
+		}
+	}
+}

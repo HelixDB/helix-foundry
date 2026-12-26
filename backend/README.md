@@ -50,7 +50,7 @@ the reporting delay. Foundry reads transactions in windows of no more than 31 da
 fits. A connection syncs at most once a day, and a start date that ages past
 three years moves up with PayPal’s retention, so older rows leave the snapshot.
 PayPal lists only disputes updated
-within the last 180 days and offers no parameter to reach further back, so older
+within the last 180 days and Foundry asks by creation date, so older
 disputes are missing from a first sync. A sync asks for none created before those
 days: one it read earlier stays as last read, so its status, amount and outcome
 no longer update. One created within them that PayPal no longer lists goes,
