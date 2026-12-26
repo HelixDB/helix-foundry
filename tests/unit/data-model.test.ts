@@ -2570,27 +2570,36 @@ describe("credential forms", () => {
       shop: "",
       clientId: "",
       apiKey: "",
+      historyStart: "",
     });
     const form = {
       ...emptyForm("shopify"),
       shop: " https://admin.shopify.com/store/Acme ",
       clientId: " abc123 ",
       apiKey: " fake-client-secret-0000\n",
+      historyStart: " 2025-01-01 ",
     } as ConnectionForm;
     expect(toConfig(form)).toEqual({
       shopify: {
         shop: "https://admin.shopify.com/store/Acme",
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
+        historyStart: "2025-01-01",
       },
     });
     const stored = {
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     };
     expect(formFromConfig("shopify", stored)).toEqual({
       ...emptyForm("shopify"),
       shop: "acme.myshopify.com",
       clientId: "abc123",
+      historyStart: "2025-01-01",
     });
     expect(formFromConfig("shopify", { shopify: {} })).toEqual(
       emptyForm("shopify"),
