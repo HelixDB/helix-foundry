@@ -1292,6 +1292,38 @@
   gap: var(--hf-space-2);
 }
 
+/* Connectors › Gmail (./gmail-page.tsx): what connecting means, one term a
+   row, then the button they lead to. */
+.dc-gmail-terms {
+  display: grid;
+  gap: var(--hf-space-15);
+  margin: 0;
+}
+.dc-gmail-terms > div {
+  display: grid;
+  gap: 2px;
+}
+.dc-gmail-terms dt {
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.dc-gmail-terms dd,
+.dc-gmail-note {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+.dc-gmail-connect {
+  display: grid;
+  justify-items: start;
+  gap: var(--hf-space-1);
+  margin-top: var(--hf-space-2);
+}
+.dc-gmail-connect p {
+  margin: 0;
+}
+
 /* A read table file's row count, its icon beside it. */
 .dc-rows-read {
   display: flex;

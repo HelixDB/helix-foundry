@@ -53,7 +53,9 @@ const DataRoutes = area(data, "DataRoutes"),
 // GitHub returns once Helix Foundry's GitHub App is installed: the Data
 // area's.
 const ConnectCallback = area(data, "ConnectCallback"),
-  ConnectGitHub = area(data, "ConnectGitHub");
+  ConnectGitHub = area(data, "ConnectGitHub"),
+  // Google's return from the caller's own Gmail sign-in (hosted).
+  GmailConnected = area(data, "GmailConnected");
 
 // The onboarding's wizard, in place of a page it doesn't offer. The Helix
 // MCP's connector links (/data?add=<kind>, with the sign-in an agent
@@ -110,12 +112,13 @@ function ToAgents() {
 // documents in place, the pages of the ontology it creates (they open
 // before the list has it), Settings, for the plan a database connection
 // needs, the callback of a sign-in started from the wizard, Founder in
-// Slack (/data/slack) and Slack's return and link pages (hosted), and a
+// Slack (/data/slack) and Slack's return and link pages (hosted), the
+// caller's own Gmail (/data/gmail) and Google's return from it (hosted), and a
 // partner app's request to read the
 // workspace (/oauth/authorize, where offered). One table either way, so a page open as
 // the first ontology arrives stays mounted. A grantee (restricted to what
 // source grants give) is never onboarding, and stays on Ask, its
-// ontologies' overviews, Slack's link page and Founder in Slack
+// ontologies' overviews, Slack's link page, Founder in Slack and its Gmail
 // (granteeRedirect). Where the user's role has Ask Hidden (Settings ›
 // Roles), / opens the first section it has.
 export function WorkspaceRoutes({
@@ -148,7 +151,11 @@ export function WorkspaceRoutes({
       <Route
         path="/data/*"
         element={
-          pathname === "/data/slack" ? <DataRoutes /> : offered(<DataRoutes />)
+          pathname === "/data/slack" || pathname === "/data/gmail" ? (
+            <DataRoutes />
+          ) : (
+            offered(<DataRoutes />)
+          )
         }
       />
       {onboarding && <Route path="/ontology" element={<ToOnboarding />} />}
@@ -161,6 +168,9 @@ export function WorkspaceRoutes({
       <Route path="/automations/*" element={<ToAgents />} />
       <Route path="/settings/*" element={<SettingsRoutes />} />
       <Route path="/slack/*" element={<SlackRoutes />} />
+      {!SELF_HOSTED && (
+        <Route path="/gmail/connected" element={<GmailConnected />} />
+      )}
       {!SELF_HOSTED && <Route path="/relay/*" element={<RelayRoutes />} />}
       {partnerApps && <Route path="/oauth/*" element={<OAuthRoutes />} />}
       <Route path="/connect/callback" element={<ConnectCallback />} />

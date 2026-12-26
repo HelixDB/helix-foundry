@@ -9,6 +9,8 @@ export const dataPaths = {
   // One Connectors page's connections: Databases, Applications or Slack
   // (with Founder in Slack).
   dataCategory: (category: ConnectorCategory) => "/data/" + category,
+  // The caller's own Gmail, which Founder reads for them alone (hosted).
+  dataGmail: () => "/data/gmail",
   // The document sets, and each set's documents in the section's panel.
   dataDocuments: () => "/data/documents",
   // The new-connector page, or one kind's form (bound to the sign-in an
