@@ -189,6 +189,12 @@ func (e *ebaySignatureError) Error() string {
 	return fmt.Sprintf("eBay refused the request's signature (error %d)", e.id)
 }
 
+// ebaySignInError is a call that got no access token to go with: every
+// list's failure, whichever list the call was for.
+type ebaySignInError struct{ error }
+
+func (e *ebaySignInError) Unwrap() error { return e.error }
+
 // ebayErrors are a REST answer's errors, as eBay writes them.
 type ebayErrors struct {
 	Errors []struct {
@@ -233,7 +239,7 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 	for retried := false; ; retried = true {
 		token, err := c.accessToken(ctx)
 		if err != nil {
-			return err
+			return &ebaySignInError{err}
 		}
 		if err := awaitTurn(ctx, c.acct.limit); err != nil {
 			return err
@@ -350,17 +356,18 @@ func (c *ebayClient) identity(ctx context.Context) (ebayUser, error) {
 
 // ebayOneLists says whether err, met reading one of eBay's lists, is that
 // list's and no other's (oneTables), and why in the customer's words. A
-// spent limit, which the sync waits out, and a signature eBay refuses are
-// every list's.
+// spent limit, which the sync waits out, a sign-in that fails and a
+// signature eBay refuses are every list's.
 func ebayOneLists(ctx context.Context, err error) (why string, alone bool) {
 	var (
 		limited *RateLimitError
 		sig     *ebaySignatureError
+		signIn  *ebaySignInError
 		scope   *ebayScopeError
 	)
 	why, alone = oneTables(ctx, err)
 	switch {
-	case !alone || errors.As(err, &limited) || errors.As(err, &sig):
+	case !alone || errors.As(err, &limited) || errors.As(err, &sig) || errors.As(err, &signIn):
 		return "", false
 	case errors.As(err, &scope):
 		return scope.Error(), true
@@ -981,7 +988,7 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 	for retried := false; ; retried = true {
 		token, err := c.accessToken(ctx)
 		if err != nil {
-			return err
+			return &ebaySignInError{err}
 		}
 		if err := awaitTurn(ctx, c.acct.limit); err != nil {
 			return err

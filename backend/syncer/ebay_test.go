@@ -649,6 +649,54 @@ func TestEbayFailsOneListAlone(t *testing.T) {
 		}
 	})
 
+	t.Run("a sync that fails reads no list again for one that failed alone", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		shop.downInFull = map[string]int{payouts: http.StatusBadRequest, feedback: http.StatusTooManyRequests}
+		reads := 0
+		shop.asked = func(path string) {
+			if path == orders {
+				reads++
+			}
+		}
+		f := ebayFixture(t, "free", shop, month, "")
+		_, err := f.syncer.Run(t.Context(), newSync("sync-1"))
+		if got := failure(t, err); got.TablesFailed || !ebayWaits(err) {
+			t.Fatalf("failure = %+v", got)
+		}
+		if reads != 2 { // the probe's page and the read's
+			t.Fatalf("asked for the orders %d times", reads)
+		}
+	})
+
+	t.Run("a list that stays down is read in full once it is back", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		f := ebayFixture(t, "pro", shop, year, "")
+		f.run(t, "sync-1")
+		f.run(t, "sync-2")
+		shop.set(func() {
+			shop.down = map[string]int{transactions: http.StatusBadGateway, orders: http.StatusBadRequest}
+			// Older than the 60 days a change read restates.
+			shop.transactions["T0"] = ebayShopTransaction("T0", "SALE", time.Now().AddDate(0, 0, -100), "FEE")
+			shop.orders["O2"] = ebayShopOrder("O2", month, time.Now().Add(-2*time.Hour), "O2-1")
+		})
+		down := append([]string{"transactions", "transaction_fees"}, orderTables...)
+		fails(t, f, "sync-3", down...)
+		fails(t, f, "sync-4", down...)
+		shop.set(func() { shop.down = nil })
+		f.run(t, "sync-5")
+		if got := ebayRows(t, f, "transactions", "transaction_key"); !slices.Equal(got, []string{"T0:SALE", "T1:REFUND", "T1:SALE"}) {
+			t.Fatalf("transactions = %v", got)
+		}
+		if got := ebayRows(t, f, "orders", "order_id"); !slices.Equal(got, []string{"O1", "O2"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		if res := f.run(t, "sync-6"); res.Mode != model.ConnectorSyncChanges || len(res.Changed) != 0 {
+			t.Fatalf("sync-6 = %+v", res)
+		}
+	})
+
 	t.Run("a first sync no list answers fails", func(t *testing.T) {
 		t.Parallel()
 		shop := ebayOrdersAlone()
@@ -675,6 +723,14 @@ func TestEbayFailsOneListAlone(t *testing.T) {
 			{"a rejected token", "", func(s *ebayShop, _ func()) { s.down = map[string]int{feedback: http.StatusUnauthorized} }, true, nil},
 			{"a token rejected mid-read", "", func(s *ebayShop, _ func()) { s.downInFull = map[string]int{feedback: http.StatusUnauthorized} }, true, nil},
 			{"a wrong signing key", key, func(s *ebayShop, _ func()) { s.signedBy = other }, true, nil},
+			{"a sign-in eBay fails mid-read", "", func(s *ebayShop, _ func()) {
+				s.downInFull = map[string]int{feedback: http.StatusUnauthorized}
+				s.asked = func(path string) {
+					if path == orders {
+						s.down = map[string]int{"/identity/v1/oauth2/token": http.StatusServiceUnavailable}
+					}
+				}
+			}, false, nil},
 			{"a cancelled sync", "", func(s *ebayShop, cancel func()) {
 				s.downInFull = map[string]int{feedback: http.StatusBadRequest}
 				reads := 0

@@ -492,9 +492,11 @@ func (k *ebayKind) SyncDocuments(ctx context.Context, src Source, table Table, r
 // ones stored.
 //
 // A list eBay fails alone (ebayOneLists) fails its own tables, and the
-// others go on. The orders' fails the read where change reads follow it:
-// the cursor taken before this read is past what the stored rows hold, and
-// nothing would read what changed between until the next full read.
+// others go on; the syncer is told once all are read, since it reads a pass
+// that also fails again, without the tables it was told of. The orders'
+// fails the read where change reads follow it: the cursor taken before this
+// read is past what the stored rows hold, and nothing would read what
+// changed between until the next full read.
 // Finances' change reads begin 60 days back, so its tables miss nothing.
 func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	r, err := k.read(ctx, src)
@@ -564,6 +566,7 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			return tables, err
 		}
 	}
+	failed := map[string]*TableLimitError{}
 	for _, g := range []ebayGroup{ebayOrders, ebayDisputes, ebayTransactions, ebayPayouts, ebayFunds, ebayReturns,
 		ebayCancellations, ebayInquiries, ebayFeedback, ebayRatings} {
 		if !groups[g] {
@@ -599,13 +602,15 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			if t.group != g || !asked[t.name] {
 				continue
 			}
-			out, ok := rows[t.name].(TableFailer)
-			if !ok {
+			if _, ok := rows[t.name].(TableFailer); !ok {
 				return tables, err
 			}
-			if err := out.FailTable(&TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", t.name, why), Err: err, Passing: true}); err != nil {
-				return tables, err
-			}
+			failed[t.name] = &TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", t.name, why), Err: err, Passing: true}
+		}
+	}
+	for table, why := range failed {
+		if err := rows[table].(TableFailer).FailTable(why); err != nil {
+			return tables, err
 		}
 	}
 	return tables, nil
