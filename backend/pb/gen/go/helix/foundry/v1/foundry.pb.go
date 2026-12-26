@@ -1974,6 +1974,7 @@ type UpdateFoundryAIRequest struct {
 
 	WorkspaceId string `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	// Types that are assignable to Choice:
+	//
 	//	*UpdateFoundryAIRequest_UseDefault
 	//	*UpdateFoundryAIRequest_Provider
 	Choice isUpdateFoundryAIRequest_Choice `protobuf_oneof:"choice"`
@@ -5718,6 +5719,7 @@ type RunOntologyPlanRequest struct {
 	// The plan's revision the caller read.
 	Revision int32 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
 	// Types that are assignable to Action:
+	//
 	//	*RunOntologyPlanRequest_Confirm
 	//	*RunOntologyPlanRequest_Continue
 	//	*RunOntologyPlanRequest_Pause
@@ -11416,6 +11418,7 @@ type FoundryReviewSettleResult struct {
 
 	ReviewId string `protobuf:"bytes,1,opt,name=review_id,json=reviewId,proto3" json:"review_id,omitempty"`
 	// Types that are assignable to Result:
+	//
 	//	*FoundryReviewSettleResult_Decision
 	//	*FoundryReviewSettleResult_Refused
 	Result isFoundryReviewSettleResult_Result `protobuf_oneof:"result"`
@@ -11962,6 +11965,7 @@ type SettleFoundryReviewLabelRequest struct {
 	WorkspaceId string `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	OntologyId  string `protobuf:"bytes,2,opt,name=ontology_id,json=ontologyId,proto3" json:"ontology_id,omitempty"`
 	// Types that are assignable to Subject:
+	//
 	//	*SettleFoundryReviewLabelRequest_Fact
 	//	*SettleFoundryReviewLabelRequest_DecisionId
 	//	*SettleFoundryReviewLabelRequest_ReviewId
@@ -13234,6 +13238,7 @@ type FoundryAccessChange struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Change:
+	//
 	//	*FoundryAccessChange_LoadVersion_
 	//	*FoundryAccessChange_DeleteConnector
 	//	*FoundryAccessChange_MoveDocument_
@@ -15549,6 +15554,7 @@ type SendFoundryAgentMessageRequest struct {
 	// Required with answers: the thread of the turn they answer.
 	ThreadId string `protobuf:"bytes,2,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
 	// Types that are assignable to Input:
+	//
 	//	*SendFoundryAgentMessageRequest_Text
 	//	*SendFoundryAgentMessageRequest_Answers
 	Input       isSendFoundryAgentMessageRequest_Input `protobuf_oneof:"input"`
@@ -20064,6 +20070,7 @@ type FinishFoundrySlackInstallRequest struct {
 	// its Settings › Slack as its ErrorInfo's metadata return_to.
 	//
 	// Types that are assignable to Answer:
+	//
 	//	*FinishFoundrySlackInstallRequest_Code
 	//	*FinishFoundrySlackInstallRequest_Error
 	Answer isFinishFoundrySlackInstallRequest_Answer `protobuf_oneof:"answer"`
@@ -20849,6 +20856,7 @@ type FinishFoundrySlackUserSearchRequest struct {
 	// refused FOUNDRY_SLACK_CANCELLED.
 	//
 	// Types that are assignable to Answer:
+	//
 	//	*FinishFoundrySlackUserSearchRequest_Code
 	//	*FinishFoundrySlackUserSearchRequest_Error
 	Answer isFinishFoundrySlackUserSearchRequest_Answer `protobuf_oneof:"answer"`
