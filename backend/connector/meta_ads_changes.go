@@ -128,3 +128,15 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 	}
 	return next, nil
 }
+
+// KeepsFullRead keeps an insights table read for the same accounts and
+// history start. Catalog product insights are read again: no change read
+// covers them.
+func (k *metaAdsKind) KeepsFullRead(saved, fresh json.RawMessage, table string) bool {
+	var a, b metaAdsCursor
+	if json.Unmarshal(saved, &a) != nil || json.Unmarshal(fresh, &b) != nil {
+		return false
+	}
+	r, ok := metaAdsReportOf(table)
+	return ok && !r.products && a.HistoryStart == b.HistoryStart && slices.Equal(a.Accounts, b.Accounts) && slices.Contains(a.Tables, table)
+}
