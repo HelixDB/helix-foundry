@@ -5248,6 +5248,14 @@ func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unknown := func(fields map[string]any) string {
+		fields["status"], fields["error"] = "outcome_unknown", conflict
+		out, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
 	for name, tc := range map[string]struct {
 		job   func() *model.FoundryGraphJob
 		setup func(*harness)
@@ -5255,6 +5263,23 @@ func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
 		"ingest": {loadJob, func(h *harness) {
 			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
 				return ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+		"extract": {extractJob, func(h *harness) {
+			h.agent.extract = func(_ string, stream agentv1.Agent_ExtractServer) error {
+				return extractEvents(stream, []string{`{"event":"extract_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+		"extract, outcome unknown": {extractJob, func(h *harness) {
+			h.agent.extract = func(_ string, stream agentv1.Agent_ExtractServer) error {
+				return extractEvents(stream, []string{`{"event":"extract_started","contract_version":"4.27.0"}`},
+					unknown(map[string]any{"doc_id": "doc-a"}))
+			}
+		}},
+		"ingest, outcome unknown": {loadJob, func(h *harness) {
+			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+				return ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`},
+					unknown(map[string]any{"mapping": "m", "pass": "create", "chunk": 0}))
 			}
 		}},
 		"delete load": {deleteJob, func(h *harness) {
