@@ -401,12 +401,14 @@ func ebayTransaction(id, kind string, days int) map[string]any {
 // ebayEverything gives the fake one or two rows of every table.
 func ebayEverything(f *ebayFake) {
 	f.orders = []map[string]any{ebayOrder("O1", 3, 1, true), ebayOrder("O2", 200, 150, true), ebayOrder("O3", 400, 400, false)}
+	ebayAt(f.orders[1], "pricingSummary", "total").(map[string]any)["currency"] = "GBP"
 	f.fulfillments["O1"] = []map[string]any{{"fulfillmentId": "FO1", "shippedDate": ebayDays(2), "shippingCarrierCode": "DHL",
 		"shipmentTrackingNumber": "TRACK1", "lineItems": []any{map[string]any{"lineItemId": "O1-1", "quantity": 2}}}}
 	f.fulfillments["O2"] = []map[string]any{{"fulfillmentId": "FO2", "lineItems": []any{map[string]any{"lineItemId": "O2-1", "quantity": 1}}}}
 	f.disputes = []map[string]any{{"paymentDisputeId": "D1", "orderId": "O1", "paymentDisputeStatus": "OPEN", "reason": "ITEM_NOT_RECEIVED",
 		"openDate": ebayDays(2), "buyerUsername": "buyer-jane", "amount": map[string]any{"value": "24.99", "currency": "EUR"}}}
 	f.transactions = []map[string]any{ebayTransaction("T1", "SALE", 3), ebayTransaction("T1", "REFUND", 2), ebayTransaction("T2", "SALE", 500)}
+	f.transactions[2]["totalFeeAmount"] = map[string]any{"value": "3.10", "currency": "GBP"}
 	f.payouts = []map[string]any{{"payoutId": "P1", "payoutStatus": "SUCCEEDED", "payoutDate": ebayDays(1), "amount": map[string]any{"value": "22.10", "currency": "EUR"},
 		"payoutInstrument": map[string]any{"instrumentType": "BANK", "accountLastFourDigits": "1234"}, "transactionCount": 2}}
 	f.feedback = []map[string]any{{"feedbackId": "FB1", "feedbackEnteredDate": ebayDays(1), "commentType": "POSITIVE",
@@ -738,6 +740,19 @@ func TestEbaySync(t *testing.T) {
 	if o1["total"] != "24.99" || o1["currency"] != "EUR" || o1["ship_to_country"] != "DE" || o1["payment_method"] != "EBAY" {
 		t.Errorf("order row = %v", o1)
 	}
+	// A buyer abroad pays in their currency, the seller is paid in theirs.
+	o2 := sinks["orders"].rows[slices.IndexFunc(sinks["orders"].rows, func(r map[string]any) bool { return r["order_id"] == "O2" })]
+	if o2["currency"] != "GBP" || o2["total_due_seller"] != "22.10" || o2["total_due_seller_currency"] != "EUR" {
+		t.Errorf("a foreign order's row = %v", o2)
+	}
+	t2 := sinks["transactions"].rows[slices.IndexFunc(sinks["transactions"].rows, func(r map[string]any) bool { return r["transaction_key"] == "T2:SALE" })]
+	if t2["currency"] != "EUR" || t2["total_fee_amount"] != "3.10" || t2["total_fee_currency"] != "GBP" {
+		t.Errorf("a foreign sale's row = %v", t2)
+	}
+	fee := sinks["transaction_fees"].rows[0]
+	if fee["fee_basis_amount"] != "24.99" || fee["fee_basis_currency"] != "EUR" {
+		t.Errorf("a fee's row = %v", fee)
+	}
 	summary := sinks["feedback_rating_summary"].rows[0]
 	if summary["period_days"] != float64(90) || ebayAt(summary, "metrics", "AVG") != 4.9 || ebayAt(summary, "distribution", "5") != float64(12) {
 		t.Errorf("rating summary = %v", summary)
@@ -750,6 +765,12 @@ func TestEbaySync(t *testing.T) {
 			}
 		}
 	}
+	// A seller without funds has none, in no currency.
+	f.refuses = map[string][2]int{"/sell/finances/v1/seller_funds_summary": {http.StatusNoContent, 0}}
+	if row := ebayPass(t, k, src)["seller_funds"].rows[0]; row["currency"] != nil || row["total_funds"] != nil {
+		t.Errorf("no funds = %v", row)
+	}
+	f.refuses = nil
 	// Stored rows from before eBay's windows are kept.
 	orders := time.Now().UTC().AddDate(-2, 0, 1).Format(time.DateOnly)
 	fulfillments := time.Now().UTC().AddDate(0, 0, -90).Format(time.DateOnly)

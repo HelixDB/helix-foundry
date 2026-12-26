@@ -678,7 +678,7 @@ func (r *ebayRead) funds(ctx context.Context, write ebayWrite) error {
 	if err := r.client.get(ctx, true, "/sell/finances/v1/seller_funds_summary", nil, true, &f); err != nil {
 		return err
 	}
-	row := map[string]any{"user_id": r.user.UserID, "currency": ebayString(f, "totalFunds", "currency")}
+	row := map[string]any{"user_id": r.user.UserID, "currency": ebayValue(f, "totalFunds", "currency")}
 	for col, field := range map[string]string{"available_funds": "availableFunds", "funds_on_hold": "fundsOnHold",
 		"processing_funds": "processingFunds", "total_funds": "totalFunds"} {
 		row[col] = ebayValue(f, field, "value")

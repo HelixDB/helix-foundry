@@ -1,9 +1,11 @@
 package connector
 
 // The rows eBay's answers make. Amounts stay the decimal strings eBay sends,
-// in the row's currency column. No buyer's name, username, address, email,
-// phone or note is stored: a buyer shows only as the country an order ships
-// to.
+// in the row's currency column, or in their own (<amount>_currency) where
+// eBay may give another: an order's total is in its buyer's currency, what
+// it owes the seller in the seller's. No buyer's name, username, address,
+// email, phone or note is stored: a buyer shows only as the country an order
+// ships to.
 
 // ebayAt is the value at path in v, nil when any step is missing.
 func ebayAt(v any, path ...string) any {
@@ -59,37 +61,40 @@ func ebayWriteOrder(o map[string]any, write ebayWrite) error {
 	start := ebayFirst(o, "fulfillmentStartInstructions")
 	payment := ebayFirst(o, "paymentSummary", "payments")
 	row := map[string]any{
-		"order_id":                 ebayValue(o, "orderId"),
-		"created_at":               ebayValue(o, "creationDate"),
-		"last_modified_at":         ebayValue(o, "lastModifiedDate"),
-		"order_fulfillment_status": ebayValue(o, "orderFulfillmentStatus"),
-		"order_payment_status":     ebayValue(o, "orderPaymentStatus"),
-		"cancel_state":             ebayValue(o, "cancelStatus", "cancelState"),
-		"cancelled_at":             ebayValue(o, "cancelStatus", "cancelledDate"),
-		"sales_record_reference":   ebayValue(o, "salesRecordReference"),
-		"seller_id":                ebayValue(o, "sellerId"),
-		"currency":                 ebayValue(o, "pricingSummary", "total", "currency"),
-		"total":                    ebayValue(o, "pricingSummary", "total", "value"),
-		"price_subtotal":           ebayValue(o, "pricingSummary", "priceSubtotal", "value"),
-		"price_discount":           ebayValue(o, "pricingSummary", "priceDiscount", "value"),
-		"delivery_cost":            ebayValue(o, "pricingSummary", "deliveryCost", "value"),
-		"delivery_discount":        ebayValue(o, "pricingSummary", "deliveryDiscount", "value"),
-		"tax":                      ebayValue(o, "pricingSummary", "tax", "value"),
-		"fee":                      ebayValue(o, "pricingSummary", "fee", "value"),
-		"adjustment":               ebayValue(o, "pricingSummary", "adjustment", "value"),
-		"total_due_seller":         ebayValue(o, "paymentSummary", "totalDueSeller", "value"),
-		"total_marketplace_fee":    ebayValue(o, "totalMarketplaceFee", "value"),
-		"total_fee_basis_amount":   ebayValue(o, "totalFeeBasisAmount", "value"),
-		"ebay_collect_and_remit":   ebayScalar(o, "ebayCollectAndRemitTax"),
-		"payment_method":           ebayValue(payment, "paymentMethod"),
-		"payment_status":           ebayValue(payment, "paymentStatus"),
-		"payment_date":             ebayValue(payment, "paymentDate"),
-		"fulfillment_type":         ebayValue(start, "fulfillmentInstructionsType"),
-		"shipping_carrier_code":    ebayValue(start, "shippingStep", "shippingCarrierCode"),
-		"shipping_service_code":    ebayValue(start, "shippingStep", "shippingServiceCode"),
-		"ship_to_country":          ebayValue(start, "shippingStep", "shipTo", "contactAddress", "countryCode"),
-		"min_estimated_delivery":   ebayValue(start, "minEstimatedDeliveryDate"),
-		"max_estimated_delivery":   ebayValue(start, "maxEstimatedDeliveryDate"),
+		"order_id":                       ebayValue(o, "orderId"),
+		"created_at":                     ebayValue(o, "creationDate"),
+		"last_modified_at":               ebayValue(o, "lastModifiedDate"),
+		"order_fulfillment_status":       ebayValue(o, "orderFulfillmentStatus"),
+		"order_payment_status":           ebayValue(o, "orderPaymentStatus"),
+		"cancel_state":                   ebayValue(o, "cancelStatus", "cancelState"),
+		"cancelled_at":                   ebayValue(o, "cancelStatus", "cancelledDate"),
+		"sales_record_reference":         ebayValue(o, "salesRecordReference"),
+		"seller_id":                      ebayValue(o, "sellerId"),
+		"currency":                       ebayValue(o, "pricingSummary", "total", "currency"),
+		"total":                          ebayValue(o, "pricingSummary", "total", "value"),
+		"price_subtotal":                 ebayValue(o, "pricingSummary", "priceSubtotal", "value"),
+		"price_discount":                 ebayValue(o, "pricingSummary", "priceDiscount", "value"),
+		"delivery_cost":                  ebayValue(o, "pricingSummary", "deliveryCost", "value"),
+		"delivery_discount":              ebayValue(o, "pricingSummary", "deliveryDiscount", "value"),
+		"tax":                            ebayValue(o, "pricingSummary", "tax", "value"),
+		"fee":                            ebayValue(o, "pricingSummary", "fee", "value"),
+		"adjustment":                     ebayValue(o, "pricingSummary", "adjustment", "value"),
+		"total_due_seller":               ebayValue(o, "paymentSummary", "totalDueSeller", "value"),
+		"total_due_seller_currency":      ebayValue(o, "paymentSummary", "totalDueSeller", "currency"),
+		"total_marketplace_fee":          ebayValue(o, "totalMarketplaceFee", "value"),
+		"total_marketplace_fee_currency": ebayValue(o, "totalMarketplaceFee", "currency"),
+		"total_fee_basis_amount":         ebayValue(o, "totalFeeBasisAmount", "value"),
+		"total_fee_basis_currency":       ebayValue(o, "totalFeeBasisAmount", "currency"),
+		"ebay_collect_and_remit":         ebayScalar(o, "ebayCollectAndRemitTax"),
+		"payment_method":                 ebayValue(payment, "paymentMethod"),
+		"payment_status":                 ebayValue(payment, "paymentStatus"),
+		"payment_date":                   ebayValue(payment, "paymentDate"),
+		"fulfillment_type":               ebayValue(start, "fulfillmentInstructionsType"),
+		"shipping_carrier_code":          ebayValue(start, "shippingStep", "shippingCarrierCode"),
+		"shipping_service_code":          ebayValue(start, "shippingStep", "shippingServiceCode"),
+		"ship_to_country":                ebayValue(start, "shippingStep", "shipTo", "contactAddress", "countryCode"),
+		"min_estimated_delivery":         ebayValue(start, "minEstimatedDeliveryDate"),
+		"max_estimated_delivery":         ebayValue(start, "maxEstimatedDeliveryDate"),
 	}
 	if err := write("orders", row); err != nil {
 		return err
@@ -174,25 +179,28 @@ func ebayTransactionKey(t map[string]any) string {
 func ebayWriteTransaction(t map[string]any, write ebayWrite) error {
 	reference := ebayFirst(t, "references")
 	row := map[string]any{
-		"transaction_key":           ebayTransactionKey(t),
-		"transaction_id":            ebayValue(t, "transactionId"),
-		"transaction_type":          ebayValue(t, "transactionType"),
-		"transaction_status":        ebayValue(t, "transactionStatus"),
-		"transaction_date":          ebayValue(t, "transactionDate"),
-		"booking_entry":             ebayValue(t, "bookingEntry"),
-		"amount":                    ebayValue(t, "amount", "value"),
-		"currency":                  ebayValue(t, "amount", "currency"),
-		"order_id":                  ebayValue(t, "orderId"),
-		"payout_id":                 ebayValue(t, "payoutId"),
-		"sales_record_reference":    ebayValue(t, "salesRecordReference"),
-		"fee_type":                  ebayValue(t, "feeType"),
-		"total_fee_amount":          ebayValue(t, "totalFeeAmount", "value"),
-		"total_fee_basis_amount":    ebayValue(t, "totalFeeBasisAmount", "value"),
-		"ebay_collected_tax_amount": ebayValue(t, "eBayCollectedTaxAmount", "value"),
-		"payments_entity":           ebayValue(t, "paymentsEntity"),
-		"transaction_memo":          ebayValue(t, "transactionMemo"),
-		"reference_id":              ebayValue(reference, "referenceId"),
-		"reference_type":            ebayValue(reference, "referenceType"),
+		"transaction_key":             ebayTransactionKey(t),
+		"transaction_id":              ebayValue(t, "transactionId"),
+		"transaction_type":            ebayValue(t, "transactionType"),
+		"transaction_status":          ebayValue(t, "transactionStatus"),
+		"transaction_date":            ebayValue(t, "transactionDate"),
+		"booking_entry":               ebayValue(t, "bookingEntry"),
+		"amount":                      ebayValue(t, "amount", "value"),
+		"currency":                    ebayValue(t, "amount", "currency"),
+		"order_id":                    ebayValue(t, "orderId"),
+		"payout_id":                   ebayValue(t, "payoutId"),
+		"sales_record_reference":      ebayValue(t, "salesRecordReference"),
+		"fee_type":                    ebayValue(t, "feeType"),
+		"total_fee_amount":            ebayValue(t, "totalFeeAmount", "value"),
+		"total_fee_currency":          ebayValue(t, "totalFeeAmount", "currency"),
+		"total_fee_basis_amount":      ebayValue(t, "totalFeeBasisAmount", "value"),
+		"total_fee_basis_currency":    ebayValue(t, "totalFeeBasisAmount", "currency"),
+		"ebay_collected_tax_amount":   ebayValue(t, "eBayCollectedTaxAmount", "value"),
+		"ebay_collected_tax_currency": ebayValue(t, "eBayCollectedTaxAmount", "currency"),
+		"payments_entity":             ebayValue(t, "paymentsEntity"),
+		"transaction_memo":            ebayValue(t, "transactionMemo"),
+		"reference_id":                ebayValue(reference, "referenceId"),
+		"reference_type":              ebayValue(reference, "referenceType"),
 	}
 	if err := write("transactions", row); err != nil {
 		return err
@@ -202,18 +210,19 @@ func ebayWriteTransaction(t map[string]any, write ebayWrite) error {
 		for _, kind := range [...]struct{ field, kind string }{{"marketplaceFees", "marketplace_fee"}, {"donations", "donation"}} {
 			for _, fee := range ebayList(item, kind.field) {
 				if err := write("transaction_fees", map[string]any{
-					"transaction_key":  row["transaction_key"],
-					"transaction_id":   row["transaction_id"],
-					"transaction_type": row["transaction_type"],
-					"transaction_date": row["transaction_date"],
-					"line_item_id":     ebayValue(item, "lineItemId"),
-					"fee_index":        index,
-					"kind":             kind.kind,
-					"fee_type":         ebayValue(fee, "feeType"),
-					"amount":           ebayValue(fee, "amount", "value"),
-					"currency":         ebayValue(fee, "amount", "currency"),
-					"fee_memo":         ebayValue(fee, "feeMemo"),
-					"fee_basis_amount": ebayValue(item, "feeBasisAmount", "value"),
+					"transaction_key":    row["transaction_key"],
+					"transaction_id":     row["transaction_id"],
+					"transaction_type":   row["transaction_type"],
+					"transaction_date":   row["transaction_date"],
+					"line_item_id":       ebayValue(item, "lineItemId"),
+					"fee_index":          index,
+					"kind":               kind.kind,
+					"fee_type":           ebayValue(fee, "feeType"),
+					"amount":             ebayValue(fee, "amount", "value"),
+					"currency":           ebayValue(fee, "amount", "currency"),
+					"fee_memo":           ebayValue(fee, "feeMemo"),
+					"fee_basis_amount":   ebayValue(item, "feeBasisAmount", "value"),
+					"fee_basis_currency": ebayValue(item, "feeBasisAmount", "currency"),
 				}); err != nil {
 					return err
 				}
