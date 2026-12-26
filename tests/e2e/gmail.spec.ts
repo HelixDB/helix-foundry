@@ -224,6 +224,35 @@ test("a sign-in Google ended says so, and signs in again", async ({
   await expect(panelOf(page, "Connected")).toBeVisible();
 });
 
+test("a read that fails says so with Retry, and never sends the person away", async ({
+  page,
+}) => {
+  await mock.configure({ gmail: true });
+  await signIn(page);
+  await toGoogle(page);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(panelOf(page, "Connected")).toBeVisible();
+
+  const reads = "**/papi/v1/workspaces/ws_acme/foundry/gmail";
+  let refused = 0;
+  await page.route(reads, (route) => {
+    refused++;
+    return route.fulfill({
+      status: 503,
+      json: { code: 14, message: "Helix is away" },
+    });
+  });
+  await page.goto("/data/gmail");
+  await expect(page.getByText("Couldn’t read your Gmail sign-in")).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(refused).toBeGreaterThan(0);
+  await expect(page).toHaveURL(/\/data\/gmail$/);
+  await page.unroute(reads);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(panelOf(page, "Connected")).toContainText("ada@example.com");
+});
+
 test("a restricted member connects their own", async ({ page }) => {
   await mock.configure({ gmail: true });
   await signIn(page, "eve@example.com");

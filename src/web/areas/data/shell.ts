@@ -64,9 +64,14 @@ export const dataShell: AreaShell = {
                   "Slack’s connections and Founder in Slack",
                 ],
               ]),
-          // The caller's own, where the workspace offers it (hosted).
+          // The caller's own, where the workspace offers it (hosted). A read
+          // of it that fails takes no other page with it.
           ...(!SELF_HOSTED &&
-          showsGmail(await gmailQuery(workspaceId).queryFn())
+          showsGmail(
+            await gmailQuery(workspaceId)
+              .queryFn()
+              .catch(() => undefined),
+          )
             ? [["Gmail", paths.dataGmail(), "Your own email, for Founder"]]
             : []),
           ["Documents", paths.dataDocuments(), "Document sets and uploads"],

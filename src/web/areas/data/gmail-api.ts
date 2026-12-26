@@ -60,8 +60,9 @@ export const showsGmail = (view: GmailView | undefined): boolean =>
   !!view && (view.offer !== "off" || view.kind === "kept");
 
 /**
- * The caller's Gmail. A refusal of the route (a WFE without it) reads as
- * off; a session that ended still signs out.
+ * The caller's Gmail. A route refused (403) or missing (404, 501: a WFE
+ * without it) reads as off. Any other failure is thrown, so one bad answer
+ * leaves what was read before, rather than saying that Gmail isn't offered.
  */
 export const gmailQuery = (ws: string) => ({
   queryKey: [ws, "gmail"],
@@ -69,7 +70,7 @@ export const gmailQuery = (ws: string) => ({
     try {
       return gmailView((await api<FoundryGmailResponse>(path(ws))).gmail);
     } catch (e) {
-      if (e instanceof ApiError && e.status !== 401)
+      if (e instanceof ApiError && [403, 404, 501].includes(e.status))
         return { offer: "off", kind: "none" };
       throw e;
     }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import type { FoundryGmail } from "@/shared/wfe";
 import { api, ApiError } from "@/web/api";
 import { trackBeforeLeaving, trackEvent } from "@/web/analytics";
@@ -125,20 +126,41 @@ describe("what the page shows", () => {
     expect(await q.queryFn()).toMatchObject({ kind: "kept" });
     expect(call).toHaveBeenCalledWith(PATH);
     for (const e of [
+      new ApiError("permission denied", 403, 7),
       new ApiError("not found", 404, 5),
       new ApiError("unimplemented", 501, 12),
     ]) {
       call.mockRejectedValueOnce(e);
       expect(await q.queryFn()).toEqual({ offer: "off", kind: "none" });
     }
-    // A session that ended, or the network, isn't the route's refusal.
+    // A session that ended, a busy or failing WFE or the network isn't the
+    // route's refusal.
     for (const e of [
       new ApiError("signed out", 401, 16),
+      new ApiError("too many requests", 429, 8),
+      new ApiError("internal", 500, 13),
+      new ApiError("away", 503, 14),
       new TypeError("Failed to fetch"),
     ]) {
       call.mockRejectedValueOnce(e);
       await expect(q.queryFn()).rejects.toBe(e);
     }
+  });
+
+  it("keeps a sign-in it read through a read that fails", async () => {
+    const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      }),
+      q = gmailQuery("ws_1");
+    call.mockResolvedValueOnce({ gmail: CONNECTED });
+    await client.fetchQuery(q);
+    call.mockRejectedValueOnce(new ApiError("away", 503, 14));
+    await client.refetchQueries({ queryKey: q.queryKey, type: "all" });
+    expect(client.getQueryState(q.queryKey)).toMatchObject({
+      status: "error",
+      data: { kind: "kept", live: true, address: ADDRESS },
+    });
+    client.clear();
   });
 });
 
