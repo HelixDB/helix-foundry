@@ -25,6 +25,8 @@ const (
 	microsoftAdsPath     = "/Reporting/v13/GenerateReport/"
 	microsoftAdsZipLimit = 64 << 20
 	microsoftAdsCSVLimit = 256 << 20
+	// microsoftAdsMinInterval is the least time between two scheduled syncs.
+	microsoftAdsMinInterval = 24 * time.Hour
 	// microsoftAdsTestTime bounds a test, inside the 60s the site waits for one.
 	microsoftAdsTestTime = 40 * time.Second
 )
@@ -56,6 +58,11 @@ type microsoftAdsSecret struct {
 func (*microsoftAdsKind) Name() string        { return "microsoft_ads" }
 func (*microsoftAdsKind) DisplayName() string { return "Microsoft Ads" }
 func (*microsoftAdsKind) Hint(string) string  { return "Microsoft Ads OAuth" }
+
+// MinInterval keeps every Microsoft Ads connector to one scheduled sync a
+// day: a day's figures are read once it has settled, so a day adds one day,
+// and every sync asks for each month of the history again.
+func (*microsoftAdsKind) MinInterval(Source) time.Duration { return microsoftAdsMinInterval }
 
 func microsoftAdsID(value string) bool {
 	id, err := strconv.ParseInt(value, 10, 64)

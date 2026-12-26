@@ -320,6 +320,12 @@ func TestMicrosoftAdsSignInRefusals(t *testing.T) {
 	}
 }
 
+func TestMicrosoftAdsMinInterval(t *testing.T) {
+	if got := (&microsoftAdsKind{}).MinInterval(Source{}); got != 24*time.Hour {
+		t.Fatalf("MinInterval = %s", got)
+	}
+}
+
 // Stored days stand only before what a sync could read: the default window's
 // first day, or the first Microsoft's 36 months still hold.
 func TestMicrosoftAdsKeepsEarlierDays(t *testing.T) {
