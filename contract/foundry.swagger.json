@@ -11582,7 +11582,7 @@
         "rowsRead": {
           "type": "string",
           "format": "int64",
-          "description": "While it runs, the rows its attempt has read from the source, written\nwith last_progress_at."
+          "description": "While it runs, the rows its attempt has read from the source, as of the\nlast write of its progress, which can be later than last_progress_at."
         },
         "waitingOnReport": {
           "type": "boolean",
