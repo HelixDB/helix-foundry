@@ -41,7 +41,8 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 					if tokens > 1 {
 						wantRefresh = "rotated-refresh"
 					}
-					if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != wantRefresh || r.FormValue("client_secret") != "synthetic-secret" {
+					if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != wantRefresh || r.FormValue("client_secret") != "synthetic-secret" ||
+						r.FormValue("scope") != "https://ads.microsoft.com/msads.manage" {
 						t.Error("not a delegated refresh exchange")
 					}
 					fmt.Fprintf(w, `{"access_token":"synthetic-%d","refresh_token":"rotated-refresh","token_type":"Bearer","expires_in":3600}`, tokens)
@@ -259,6 +260,63 @@ func TestMicrosoftAdsDiscover(t *testing.T) {
 	defer cancel()
 	if _, err := kind.Discover(ctx, src); !strings.Contains(refusedMessage(t, err), "took too long") {
 		t.Fatalf("a hung service: %v", err)
+	}
+}
+
+func TestMicrosoftAdsRateLimits(t *testing.T) {
+	for _, limited := range []string{"token", "submit", "poll"} {
+		for retryAfter, want := range map[string]time.Duration{"3600": time.Hour, "": time.Minute} {
+			t.Run(limited+" "+retryAfter, func(t *testing.T) {
+				calls := 0
+				answers := map[string]http.HandlerFunc{limited: func(w http.ResponseWriter, _ *http.Request) {
+					calls++
+					if retryAfter != "" {
+						w.Header().Set("Retry-After", retryAfter)
+					}
+					w.WriteHeader(http.StatusTooManyRequests)
+				}}
+				if limited != "poll" {
+					answers["poll"] = http.NotFound
+				}
+				kind, src := microsoftAdsAnswers(t, answers["token"], answers["submit"], answers["poll"])
+				var sink rowSink
+				_, err := kind.Sync(Interactive(t.Context()), src, microsoftAdsTable(), &sink)
+				liftsIn(t, err, want)
+				if calls != 1 {
+					t.Fatalf("%d calls, want the limit handed back at once", calls)
+				}
+			})
+		}
+	}
+}
+
+func TestMicrosoftAdsSignInRefusals(t *testing.T) {
+	for name, c := range map[string]struct {
+		status   int
+		body     string
+		want     string
+		rejected bool
+	}{
+		"a refresh token past its life": {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"AADSTS700082"}`,
+			"get a new refresh token", true},
+		"an expired client secret": {http.StatusUnauthorized, `{"error":"invalid_client","error_description":"AADSTS7000222"}`,
+			"application ID and client secret", true},
+		"an app that is gone": {http.StatusBadRequest, `{"error":"unauthorized_client","error_description":"AADSTS700016"}`,
+			"application ID and client secret", true},
+		"anything else": {http.StatusBadRequest, `{"error":"interaction_required"}`, "(interaction_required)", false},
+		"no JSON":       {http.StatusNotImplemented, `<html>`, "(HTTP 501)", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind, src := microsoftAdsAnswers(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, c.body)
+			}, nil, http.NotFound)
+			_, err := kind.Discover(t.Context(), src)
+			var rejected *AuthError
+			if got := refusedMessage(t, err); !strings.Contains(got, c.want) || errors.As(err, &rejected) != c.rejected {
+				t.Fatalf("err = %q, rejected %t; want %q, %t", got, !c.rejected, c.want, c.rejected)
+			}
+		})
 	}
 }
 

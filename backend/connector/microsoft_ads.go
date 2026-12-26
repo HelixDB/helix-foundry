@@ -4,10 +4,12 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -16,8 +18,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/oauth2"
 )
 
 const (
@@ -212,8 +212,8 @@ type microsoftAdsClient struct {
 	kind     *microsoftAdsKind
 	settings MicrosoftAdsSettings
 	secret   microsoftAdsSecret
-	oauth    oauth2.Config
-	token    *oauth2.Token
+	token    string
+	expires  time.Time
 }
 
 func (k *microsoftAdsKind) client(src Source) (*microsoftAdsClient, error) {
@@ -225,67 +225,94 @@ func (k *microsoftAdsKind) client(src Source) (*microsoftAdsClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &microsoftAdsClient{kind: k, settings: s, secret: secret, oauth: oauth2.Config{
-		ClientID: s.ClientID, ClientSecret: secret.ClientSecret, Scopes: []string{microsoftAdsScope},
-		Endpoint: oauth2.Endpoint{TokenURL: k.login + "/common/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams},
-	}, token: &oauth2.Token{RefreshToken: secret.RefreshToken}}, nil
+	return &microsoftAdsClient{kind: k, settings: s, secret: secret}, nil
 }
 
+// access holds an access token with time left. Microsoft answers each
+// refresh with a new refresh token and leaves the old one valid, so the
+// stored one, which a connector can't replace, works until its own life
+// ends, about 90 days after it was issued.
 func (c *microsoftAdsClient) access(ctx context.Context) error {
-	if c.token.AccessToken != "" && (c.token.Expiry.IsZero() || time.Until(c.token.Expiry) > entraTokenMargin) {
+	if c.token != "" && time.Until(c.expires) > entraTokenMargin {
 		return nil
 	}
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.kind.http)
-	token, err := c.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: c.token.RefreshToken}).Token()
-	if err != nil {
-		var reply *oauth2.RetrieveError
-		if errors.As(err, &reply) && (reply.ErrorCode == "invalid_grant" || reply.ErrorCode == "invalid_client") {
-			return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft rejected the delegated grant; check the app and renew consent")
+	form := url.Values{"grant_type": {"refresh_token"}, "client_id": {c.settings.ClientID}, "client_secret": {c.secret.ClientSecret},
+		"refresh_token": {c.secret.RefreshToken}, "scope": {microsoftAdsScope}}
+	status, header, body, err := fetchLimited(ctx, c.kind.http, time.Minute, nil, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodPost, c.kind.login+"/common/oauth2/v2.0/token", strings.NewReader(form.Encode()))
+		if err != nil {
+			return nil, err
 		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		readOnly(req)
+		return req, nil
+	})
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return refused(nil, "Microsoft Ads could not refresh its delegated access token")
+		return refused(nil, "Microsoft's sign-in could not be reached")
 	}
-	c.token = token
-	return nil
+	var reply struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int64  `json:"expires_in"`
+		Error        string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &reply) // an answer without them is judged by its status
+	switch {
+	case status == http.StatusOK && reply.AccessToken != "":
+		c.token, c.expires = reply.AccessToken, time.Now().Add(time.Duration(reply.ExpiresIn)*time.Second)
+		c.secret.RefreshToken = cmp.Or(reply.RefreshToken, c.secret.RefreshToken)
+		return nil
+	case status == http.StatusTooManyRequests:
+		return microsoftAdsLimited(header)
+	case reply.Error == "invalid_grant":
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft no longer accepts the refresh token: one lasts about 90 days, "+
+			"less if it is revoked; get a new refresh token and enter it with the client secret and developer token")
+	case reply.Error == "invalid_client" || reply.Error == "unauthorized_client":
+		return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft doesn't accept this application ID and client secret, or the secret expired; check them and enter them again")
+	}
+	return refused(nil, "Microsoft did not issue an access token (%s)", cmp.Or(reply.Error, fmt.Sprint("HTTP ", status)))
+}
+
+// microsoftAdsLimited keeps when Microsoft said the rate limit lifts; it
+// counts calls over a minute when it says nothing.
+func microsoftAdsLimited(header http.Header) error {
+	limit := rateLimitOf(header)
+	if limit == nil {
+		limit = &RateLimitError{Until: time.Now().Add(time.Minute)}
+	}
+	return refused(limit, "Microsoft Ads is limiting this user's calls; Helix will retry once it lifts")
 }
 
 func (c *microsoftAdsClient) call(ctx context.Context, action string, payload, out any) error {
 	poll := action == "Poll"
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 	for attempt := 0; ; attempt++ {
 		if err := c.access(ctx); err != nil {
 			return err
 		}
-		endpoint := c.kind.base + microsoftAdsPath + action
-		header := make(http.Header)
-		header.Set("Authorization", "Bearer "+c.token.AccessToken)
-		header.Set("CustomerId", c.settings.CustomerID)
-		header.Set("CustomerAccountId", c.settings.AccountID)
-		header.Set("DeveloperToken", c.secret.DeveloperToken)
-		var status int
-		var data []byte
-		var err error
-		if poll {
-			body, encodeErr := json.Marshal(payload)
-			if encodeErr != nil {
-				return encodeErr
+		status, header, data, err := fetchLimited(ctx, c.kind.http, time.Minute, nil, func() (*http.Request, error) {
+			req, err := http.NewRequest(http.MethodPost, c.kind.base+microsoftAdsPath+action, bytes.NewReader(body))
+			if err != nil {
+				return nil, err
 			}
-			header.Set("Content-Type", "application/json")
-			status, _, data, err = fetchLimited(ctx, c.kind.http, time.Minute, nil, func() (*http.Request, error) {
-				req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
-				if err != nil {
-					return nil, err
-				}
-				req.Header = header.Clone()
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+c.token)
+			req.Header.Set("CustomerId", c.settings.CustomerID)
+			req.Header.Set("CustomerAccountId", c.settings.AccountID)
+			req.Header.Set("DeveloperToken", c.secret.DeveloperToken)
+			// An interrupted Submit is not replayed: the service can already
+			// have allocated a job and does not deduplicate it.
+			if poll {
 				readOnly(req)
-				return req, nil
-			})
-		} else {
-			// A refused or interrupted Submit is not replayed: the service
-			// can already have allocated a job and does not deduplicate it.
-			status, data, err = postJSON(ctx, c.kind.http, endpoint, header, payload)
-		}
+			}
+			return req, nil
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -293,12 +320,14 @@ func (c *microsoftAdsClient) call(ctx context.Context, action string, payload, o
 			return refused(nil, "Microsoft Ads report %s could not be reached", action)
 		}
 		if poll && status == http.StatusUnauthorized && attempt == 0 {
-			c.token.AccessToken = ""
+			c.token = ""
 			continue
 		}
 		switch status {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return rejectedCredential(c.kind.DisplayName(), nil, "Microsoft Ads refused report %s (HTTP %d); check account access and developer token", action, status)
+		case http.StatusTooManyRequests:
+			return microsoftAdsLimited(header)
 		case http.StatusOK:
 			if json.Unmarshal(data, out) != nil {
 				return refused(nil, "Microsoft Ads returned invalid report %s JSON", action)
@@ -348,6 +377,8 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 	if err != nil {
 		return err
 	}
+	waited := reportWait(ctx)
+	defer waited()
 	for {
 		var out struct {
 			ReportRequestStatus struct {
@@ -364,6 +395,7 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 			if status.ReportDownloadUrl == "" {
 				return nil
 			} // documented no data
+			waited()
 			return c.download(ctx, status.ReportDownloadUrl, start, end, write)
 		case "Pending":
 			select {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +128,27 @@ func TestMicrosoftAdsKeepsDaysPastItsWindow(t *testing.T) {
 	f.run(t, "msads-shorter")
 	if got, want := stored(), (map[string]string{restated: "3.50"}); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("first day of history = %v, want %v", got, want)
+	}
+}
+
+// A refresh token past its life pauses the connector, saying to enter a new
+// one, and leaves the table as it was.
+func TestMicrosoftAdsRefreshTokenRunsOut(t *testing.T) {
+	expired := false
+	f := microsoftAdsFixture(t, map[string]string{time.Now().UTC().AddDate(0, 0, -5).Format(time.DateOnly): "1.00"},
+		func(w http.ResponseWriter, _ *http.Request) {
+			if expired {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":"invalid_grant","error_description":"AADSTS700082: The refresh token has expired due to inactivity."}`)
+				return
+			}
+			fmt.Fprint(w, `{"access_token":"fixture-token","expires_in":3600}`)
+		})
+	f.run(t, "msads-valid")
+	before := f.snapshotRows(t, "campaign_daily")
+	expired = true
+	f.refuses(t, "msads-expired", "lasts about 90 days", true)
+	if got := f.snapshotRows(t, "campaign_daily"); len(before) != 1 || !slices.Equal(got, before) {
+		t.Fatalf("rows = %v, want %v", got, before)
 	}
 }
