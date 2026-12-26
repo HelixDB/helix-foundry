@@ -69,13 +69,7 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	gateway := &helixgateway.Client{
-		HTTP:             helixgateway.NewHTTPClient(helixTimeoutSecs*time.Second+5*time.Second, 0),
-		ProvisionerKey:   d.Cfg.Host.GatewayKey,
-		Keyless:          d.Cfg.Host.Local,
-		MaxResponseBytes: graphproxy.MaxResponseBytes,
-	}
-	proxy, err := graphproxy.ServeReadOnly(gateway, admissionWait)
+	proxy, err := graphproxy.ServeReadOnly(newGateway(d.Cfg), admissionWait)
 	if err != nil {
 		_ = agent.Close()
 		return nil, fmt.Errorf("foundry-read: %w", err)
@@ -94,6 +88,18 @@ func New(d Deps) (*Service, error) {
 		titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: time.Now,
 	})
 	return &Service{ep: ep, proxy: proxy, agent: agent}, nil
+}
+
+// newGateway is the proxy's client, which waits for a Helix request longer
+// than a read lets it take (readBudget).
+func newGateway(cfg *config.Config) *helixgateway.Client {
+	_, secs := readBudget(cfg.Foundry.Ask)
+	return &helixgateway.Client{
+		HTTP:             helixgateway.NewHTTPClient(time.Duration(secs)*time.Second+5*time.Second, 0),
+		ProvisionerKey:   cfg.Host.GatewayKey,
+		Keyless:          cfg.Host.Local,
+		MaxResponseBytes: graphproxy.MaxResponseBytes,
+	}
 }
 
 func (s *Service) Name() string { return Name }

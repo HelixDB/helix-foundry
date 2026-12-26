@@ -24,6 +24,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -1928,17 +1929,17 @@ func TestShopifyConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	secret := "fake-client-secret-0000"
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{
-		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n"}}})
+		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n", HistoryStart: " 2025-01-01 "}}})
 	if err != nil || kind.Name() != "shopify" || kind.DisplayName() != "Shopify" || secretless || src.Secret != secret {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123"}` || kind.Hint(src.Secret) != "…0000" {
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2025-01-01"}` || kind.Hint(src.Secret) != "…0000" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("shopify", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-		Shop: "acme.myshopify.com", ClientId: "abc123"}}}
+		Shop: "acme.myshopify.com", ClientId: "abc123", HistoryStart: "2025-01-01"}}}
 	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
@@ -1989,26 +1990,28 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real token.
 	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
-	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
-		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true,
-			ProductMonths: 6, Breakdowns: []string{"hourly", "region"}, CatalogIds: []string{"5502", "5501"}}}})
+	var config foundryv1.ConnectorConfig
+	if err := protojson.Unmarshal([]byte(`{"metaAds":{"apiKey":" `+token+`\n","adAccountIds":["act_20","10 ","20"],"historyStart":"2022-06-01","productInsights":true,"productMonths":6,"breakdowns":["hourly","region"],"catalogIds":["5502","5501"],"monthlyInvoices":true}}`), &config); err != nil {
+		t.Fatal(err)
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &config)
 	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
 	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true,"product_months":6,`+
-		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"]}` || kind.Hint(src.Secret) != "…WXYZ" {
+		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"],"monthly_invoices":true}` || kind.Hint(src.Secret) != "…WXYZ" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("meta_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true, ProductMonths: 6,
-		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}}}}
+		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}, MonthlyInvoices: true}}}
 	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
-	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() {
-		t.Fatalf("a connector without the choice reads products: (%v, %v)", got, err)
+	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() || got.GetMetaAds().GetMonthlyInvoices() {
+		t.Fatalf("a connector without the choices reads products or invoices: (%v, %v)", got, err)
 	}
 	if _, err := configToProto("meta_ads", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")
