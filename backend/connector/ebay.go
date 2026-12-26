@@ -368,6 +368,10 @@ func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWrite
 		if floor := now.UTC().Truncate(24*time.Hour).AddDate(-t.years, 0, 2); start.Before(floor) {
 			start = floor
 		}
+		// Rows older than the window, or than eBay keeps them, stay.
+		if err := keepUnwrittenBefore(w, start, t.dated); err != nil {
+			return table, err
+		}
 		for from := start; from.Before(end); {
 			to := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 			if to.After(end) {
@@ -378,8 +382,7 @@ func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWrite
 			}
 			from = to
 		}
-		// Rows older than the window, or than eBay keeps them, stay.
-		return table, keepUnwrittenBefore(w, start, t.dated)
+		return table, nil
 	}
 	return table, invalid("unknown eBay table %q", table.Name)
 }

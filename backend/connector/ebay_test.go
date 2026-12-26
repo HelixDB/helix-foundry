@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ebayFake(t *testing.T, pages func(path, offset string) (int, string)) (Kind, Source) {
@@ -178,5 +179,24 @@ func TestEbaySigningKey(t *testing.T) {
 	defer server.Close()
 	if _, err := (&ebayKind{api: server.URL, finances: server.URL, http: server.Client()}).Discover(t.Context(), unsigned); err != nil {
 		t.Fatalf("a seller outside the EU and the UK: %v", err)
+	}
+}
+
+// A history start before what eBay keeps is read, and kept from, a day
+// inside its retention.
+func TestEbayRetention(t *testing.T) {
+	k, src := ebayFake(t, func(string, string) (int, string) { return http.StatusNoContent, "" })
+	src.Settings = json.RawMessage(`{"client_id":"app","marketplace_id":"EBAY_DE","history_start":"2015-01-01"}`)
+	for name, want := range map[string]struct {
+		years int
+		dated string
+	}{"transactions": {5, "transaction_date"}, "payouts": {5, "payout_date"}, "orders": {2, "creation_date"}} {
+		var sink rowSink
+		if _, err := k.Sync(t.Context(), src, Table{Name: name}, &sink); err != nil {
+			t.Fatal(err)
+		}
+		if got := "before " + time.Now().UTC().AddDate(-want.years, 0, 2).Format(time.DateOnly) + " " + want.dated; sink.window != got {
+			t.Errorf("%s keeps the rows %q, want %q", name, sink.window, got)
+		}
 	}
 }
