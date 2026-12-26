@@ -1529,9 +1529,6 @@ func TestShopifyPaymentsBalances(t *testing.T) {
 			rows[1]["currency_code"] != "EUR" || rows[1]["amount"] != "9007199254740993.01" {
 			t.Fatalf("balances = %v", rows)
 		}
-		if _, err := time.Parse(time.RFC3339Nano, shopifyString(rows[0]["observed_at"])); err != nil || rows[0]["observed_at"] != rows[1]["observed_at"] {
-			t.Errorf("want one observation time for both balances: %v", rows)
-		}
 		s.balances = `[{"amount":"-12.345","currencyCode":"USD"}]`
 		if got := read(); len(got) != 1 || got[0]["id"] != rows[0]["id"] || got[0]["amount"] != "-12.345" || k.Capture(src, name) != CaptureFull {
 			t.Fatalf("replacement snapshot = %v", got)

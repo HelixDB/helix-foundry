@@ -548,10 +548,9 @@ func (c *shopifyClient) balances(ctx context.Context, write func(string, map[str
 		}
 		seen[item.Currency] = true
 	}
-	observed := time.Now().UTC().Format(time.RFC3339Nano)
 	table := shopifyTableNamed("payments_balances")
 	for _, item := range data.Account.Balance {
-		row := table.row(shopifyNode{"amount": item.Amount, "currencyCode": item.Currency, "observedAt": observed})
+		row := table.row(shopifyNode{"amount": item.Amount, "currencyCode": item.Currency})
 		if err := write(table.name, row); err != nil {
 			return err
 		}
