@@ -84,8 +84,9 @@ import (
 // catalog_management permission and the catalog assigned to the system
 // user.
 var (
-	_ Kind         = (*metaAdsKind)(nil)
-	_ ChangeReader = (*metaAdsKind)(nil)
+	_ Kind            = (*metaAdsKind)(nil)
+	_ ChangeReader    = (*metaAdsKind)(nil)
+	_ FullReadResumer = (*metaAdsKind)(nil)
 )
 
 // metaAdsVersion is the Graph API version every path names.

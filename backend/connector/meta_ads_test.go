@@ -1337,3 +1337,24 @@ func products(t *testing.T) metaAdsReport {
 	}
 	return r
 }
+
+func TestMetaAdsKeepsFullRead(t *testing.T) {
+	cursor := func(history, account string, tables ...string) json.RawMessage {
+		return encodeJSON(metaAdsCursor{Accounts: []string{account}, HistoryStart: history, Since: "2026-01-01", Tables: tables})
+	}
+	const daily, country = "ad_insights_daily", "ad_insights_country_daily"
+	saved := cursor("2020-01-01", "1", daily)
+	for name, c := range map[string]struct {
+		fresh json.RawMessage
+		want  bool
+	}{
+		"same":          {cursor("2020-01-01", "1", daily), true},
+		"history start": {cursor("2021-01-01", "1", daily), false},
+		"account":       {cursor("2020-01-01", "2", daily), false},
+		"added table":   {cursor("2020-01-01", "1", daily, country), false},
+	} {
+		if got := (&metaAdsKind{}).KeepsFullRead(saved, c.fresh, daily); got != c.want {
+			t.Errorf("%s: keeps = %v", name, got)
+		}
+	}
+}
