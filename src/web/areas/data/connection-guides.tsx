@@ -730,7 +730,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
-        transactions, refunds, returns and fulfillments; customers; products,
+        transactions, refunds, returns, sales and fulfillments; customers; products,
         variants and inventory; discounts; locations; and Shopify Payments
         payouts, balance transactions and disputes. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete UTC days starting at

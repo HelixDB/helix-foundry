@@ -531,7 +531,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	s.bulk["adjustments"] = shopifyLines(
 		`{"__typename":"Order","id":"gid://shopify/Order/1"}`,
 		`{"__typename":"OrderAgreement","id":"gid://shopify/SalesAgreement/61","reason":"ORDER","happenedAt":"2026-11-01T00:00:00Z","__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ProductSale","id":"gid://shopify/Sale/71","quantity":2,"lineItem":{"id":"gid://shopify/LineItem/21"},"__parentId":"gid://shopify/SalesAgreement/61"}`,
+		`{"__typename":"ProductSale","id":"gid://shopify/Sale/71","actionType":"ORDER","lineType":"PRODUCT","quantity":2,"totalAmount":{"shopMoney":{"amount":"30.00"}},"lineItem":{"id":"gid://shopify/LineItem/21"},"__parentId":"gid://shopify/SalesAgreement/61"}`,
 		`{"__typename":"RefundAgreement","id":"gid://shopify/SalesAgreement/62","reason":"REFUND","happenedAt":"2026-11-03T00:00:00Z",`+
 			`"refund":{"id":"gid://shopify/Refund/31"},"__parentId":"gid://shopify/Order/1"}`,
 		`{"__typename":"ProductSale","id":"gid://shopify/Sale/72","actionType":"RETURN","lineType":"PRODUCT","quantity":-1,`+

@@ -730,7 +730,7 @@ func TestShopifySync(t *testing.T) {
 			counts[name] = len(rows)
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
-			"fulfillments": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
+			"fulfillments": 1, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
 			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
@@ -763,6 +763,11 @@ func TestShopifySync(t *testing.T) {
 		check("refund_lines", 0, map[string]any{"id": "gid://shopify/Sale/72", "order_id": "gid://shopify/Order/1", "refund_id": "gid://shopify/Refund/31",
 			"return_id": nil, "agreement_id": "gid://shopify/SalesAgreement/62", "agreement_reason": "REFUND", "happened_at": "2026-11-03T00:00:00Z",
 			"line_item_id": "gid://shopify/LineItem/21", "quantity": -1, "total_amount": "-10.00", "action_type": "RETURN"})
+		check("sales", 0, map[string]any{"id": "gid://shopify/Sale/71", "order_id": "gid://shopify/Order/1", "refund_id": nil,
+			"agreement_id": "gid://shopify/SalesAgreement/61", "agreement_reason": "ORDER", "happened_at": "2026-11-01T00:00:00Z",
+			"line_type": "PRODUCT", "quantity": 2, "total_amount": "30.00"})
+		check("sales", 1, map[string]any{"id": "gid://shopify/Sale/72", "refund_id": "gid://shopify/Refund/31",
+			"happened_at": "2026-11-03T00:00:00Z", "total_amount": "-10.00"})
 		check("returns", 0, map[string]any{"order_id": "gid://shopify/Order/1", "name": "#1001-R1", "total_quantity": 1})
 		check("return_lines", 0, map[string]any{"return_id": "gid://shopify/Return/81", "line_item_id": "gid://shopify/LineItem/21",
 			"return_reason": "size-too-small", "return_reason_name": "Size too small"})
@@ -1006,7 +1011,7 @@ func TestShopifyChanges(t *testing.T) {
 		for _, table := range all {
 			want := CaptureFull
 			if slices.Contains([]string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-				"refund_lines", "returns", "return_lines", "customers", "products", "product_variants", "payouts",
+				"refund_lines", "sales", "returns", "return_lines", "customers", "products", "product_variants", "payouts",
 				"balance_transactions"}, table) {
 				want = CaptureCursor
 			}
@@ -1041,7 +1046,8 @@ func TestShopifyChanges(t *testing.T) {
 			"delete orders gid://shopify/Order/3", "cascade order_lines order_id=gid://shopify/Order/3",
 			"cascade shipping_lines order_id=gid://shopify/Order/3", "cascade order_transactions order_id=gid://shopify/Order/3",
 			"cascade refunds order_id=gid://shopify/Order/3", "cascade fulfillments order_id=gid://shopify/Order/3",
-			"cascade refund_lines order_id=gid://shopify/Order/3", "cascade returns order_id=gid://shopify/Order/3",
+			"cascade refund_lines order_id=gid://shopify/Order/3", "cascade sales order_id=gid://shopify/Order/3",
+			"cascade returns order_id=gid://shopify/Order/3",
 			"delete customers gid://shopify/Customer/9"}
 		if len(w.log) < len(deletes) || !slices.Equal(w.log[:len(deletes)], deletes) {
 			t.Fatalf("log = %q", w.log)

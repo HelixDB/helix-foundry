@@ -101,7 +101,7 @@ func shopifyParent(name string) shopifyColumn {
 }
 
 // shopifyAgreement is a column of a sale's agreement, which the read of
-// adjustments puts beside the sale as "agreement" (shopifyAdjustments).
+// adjustments puts beside the sale as "agreement" (shopifyRouter.adjust).
 func shopifyAgreement(name, path string) shopifyColumn {
 	return shopifyColumn{name: name, typ: "string", path: "agreement." + path, sel: "-"}
 }
@@ -291,10 +291,26 @@ func (t shopifyTree) String() string {
 	return strings.Join(parts, " ")
 }
 
+// shopifySaleKeys and shopifySaleColumns are a sale's, in refund_lines
+// and sales.
+var shopifySaleKeys = []ForeignKey{foreignKey("order_id", "orders", "id"), foreignKey("refund_id", "refunds", "id"),
+	foreignKey("return_id", "returns", "id"), foreignKey("line_item_id", "order_lines", "id"),
+	foreignKey("shipping_line_id", "shipping_lines", "id")}
+
+var shopifySaleColumns = []shopifyColumn{shopifyID, shopifyAgreement("order_id", "order"), shopifyAgreement("refund_id", "refund.id"),
+	shopifyAgreement("return_id", "return.id"), shopifyParent("agreement_id"), shopifyAgreement("agreement_reason", "reason"),
+	shopifyAgreement("happened_at", "happenedAt"),
+	shopifyStr("action_type", "actionType"), shopifyStr("line_type", "lineType"),
+	{name: "line_item_id", typ: "string", path: "lineItem.id", sel: "... on ProductSale { lineItem { id } }"},
+	{name: "shipping_line_id", typ: "string", path: "shippingLine.id", sel: "... on ShippingLineSale { shippingLine { id } }"},
+	shopifyNum("quantity", "quantity"), shopifyMoney("total_amount", "totalAmount"), shopifyMoney("total_tax", "totalTaxAmount"),
+	shopifyMoney("total_discount_before_taxes", "totalDiscountAmountBeforeTaxes"),
+	shopifyMoney("total_discount_after_taxes", "totalDiscountAmountAfterTaxes")}
+
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
 var shopifyOrderTables = []string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-	"refund_lines", "returns", "return_lines"}
+	"refund_lines", "sales", "returns", "return_lines"}
 
 // shopifyTables are the tables, in the order Discover lists them. Ids are
 // Shopify's global ids (gid://shopify/Order/123), as bulk files link
@@ -363,20 +379,11 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("delivered_at", "deliveredAt"), shopifyStr("estimated_delivery_at", "estimatedDeliveryAt"),
 			shopifyStr("location_id", "location.id"), shopifyStr("service", "service.serviceName"),
 			{name: "tracking", path: "trackingInfo", sel: "trackingInfo { company number url }"}}},
-	// A refund line is a sale of a refund's or a return's agreement:
-	// written with its agreement's columns (shopifyAdjustments).
-	{name: "refund_lines", fks: []ForeignKey{foreignKey("order_id", "orders", "id"), foreignKey("refund_id", "refunds", "id"),
-		foreignKey("return_id", "returns", "id"), foreignKey("line_item_id", "order_lines", "id"),
-		foreignKey("shipping_line_id", "shipping_lines", "id")},
-		columns: []shopifyColumn{shopifyID, shopifyAgreement("order_id", "order"), shopifyAgreement("refund_id", "refund.id"),
-			shopifyAgreement("return_id", "return.id"), shopifyParent("agreement_id"), shopifyAgreement("agreement_reason", "reason"),
-			shopifyAgreement("happened_at", "happenedAt"),
-			shopifyStr("action_type", "actionType"), shopifyStr("line_type", "lineType"),
-			{name: "line_item_id", typ: "string", path: "lineItem.id", sel: "... on ProductSale { lineItem { id } }"},
-			{name: "shipping_line_id", typ: "string", path: "shippingLine.id", sel: "... on ShippingLineSale { shippingLine { id } }"},
-			shopifyNum("quantity", "quantity"), shopifyMoney("total_amount", "totalAmount"), shopifyMoney("total_tax", "totalTaxAmount"),
-			shopifyMoney("total_discount_before_taxes", "totalDiscountAmountBeforeTaxes"),
-			shopifyMoney("total_discount_after_taxes", "totalDiscountAmountAfterTaxes")}},
+	// A refund line is a sale of a refund's or a return's agreement; sales
+	// holds every agreement's. Both are written with their agreement's
+	// columns (shopifyRouter.adjust).
+	{name: "refund_lines", fks: shopifySaleKeys, columns: shopifySaleColumns},
+	{name: "sales", fks: shopifySaleKeys, columns: shopifySaleColumns},
 	{name: "returns", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("order_id"), shopifyStr("name", "name"), shopifyStr("status", "status"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("closed_at", "closedAt"), shopifyNum("total_quantity", "totalQuantity")}},
