@@ -1114,6 +1114,16 @@ type SyncConnectorOperation struct {
 func (o SyncConnectorOperation) CanonicalPayload() []byte { return []byte("{}") }
 func (o SyncConnectorOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SyncConnector(ctx, o.req)
+	if status.Code(err) == codes.AlreadyExists {
+		// A sync is live: answer the one that reads the source from now on.
+		followUp, followErr := s.Actions.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), Id: o.req.GetId(), FollowUp: true,
+		})
+		// A source that takes pieces has no follow-up: it keeps the first answer.
+		if status.Code(followErr) != codes.FailedPrecondition {
+			response, err = followUp, followErr
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
