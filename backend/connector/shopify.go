@@ -518,7 +518,13 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	// Last, so a slow count takes no table's time.
 	if months != nil {
 		if why := c.shortOrders(ctx, began, months); why != "" {
-			rows["orders"].(Shortfaller).Short(why)
+			// An order left out took its rows of the same read with it.
+			op, _ := shopifyOpOf("orders")
+			for _, t := range op.tables() {
+				if w, ok := rows[t].(Shortfaller); ok {
+					w.Short(why)
+				}
+			}
 		}
 	}
 	return tables, nil
