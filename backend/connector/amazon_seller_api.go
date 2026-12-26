@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/time/rate"
 )
@@ -634,6 +635,7 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			return err
 		}
 		if doc == "" {
+			log.From(ctx).Warn("amazon: a report was cancelled, so its range reads as no data", "report", spec.String())
 			continue
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })

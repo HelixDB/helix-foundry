@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/time/rate"
 )
@@ -967,8 +969,14 @@ func TestAmazonSellerSync(t *testing.T) {
 	t.Run("a report Amazon cancels had no data; one that failed refuses", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
-		if rows, err := amazonSync(t, f, "", "order_items"); err != nil || len(rows) != 0 {
-			t.Fatalf("rows = %v, %v", rows, err)
+		var logs bytes.Buffer
+		k, sink := f.kind(), &rowSink{}
+		ctx := log.Into(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 0 {
+			t.Fatalf("rows = %v, %v", sink.rows, err)
+		}
+		if want := "report was cancelled, so its range reads as no data\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
+			t.Fatalf("logs = %s", logs.String())
 		}
 		f.status[amazonOrdersByDate] = "FATAL"
 		_, err := amazonSync(t, f, "", "order_items")
