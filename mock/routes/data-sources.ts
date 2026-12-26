@@ -31,6 +31,7 @@ import type {
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
+  EbayConnectorConfig,
   DealhubConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
@@ -127,6 +128,17 @@ import { layout, type Listed } from "./data-files";
 //   "refused" one Triple Whale won't take (403), and a key containing
 //   "limited" is past its rate limit: each fails the test. "bad" is
 //   rejected as above. Both tables' tests carry their rows.
+//   An eBay seller (ebay.go) reads through a production keyset: an App ID
+//   with -SBX-, a Cert ID starting SBX- or an Auth'n'Auth token (AgAAAA…)
+//   is refused as the backend refuses them. A refresh token containing
+//   "bad" is rejected, as is a Cert ID containing "bad"; a refresh token
+//   containing "nofinance" lacks sell.finances (transactions,
+//   transaction_fees, payouts and seller_funds), "noreturns"
+//   sell.return.read (returns and return_line_items), and "euseller" a seller
+//   in the EU, whose Finances tables need a signing key; one containing
+//   "otherseller" reads another seller, which an edit refuses. A signing key
+//   containing "bad" isn't one eBay made. A history start over two years
+//   back is warned of as the backend warns.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -201,6 +213,7 @@ import { layout, type Listed } from "./data-files";
 //   Shopify Payments (balances, payouts, balance transactions and disputes can't be
 //   read), "hidden" reads customers without their names (the test warns),
 //   and "nothing" has none of the scopes Helix reads with (the test fails).
+//   Its sales table is read only with `sales` on.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -337,6 +350,7 @@ export const kinds: MockKind[] = [
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
   { name: "rest", displayName: "REST API", requiresPro: true },
+  { name: "ebay", displayName: "eBay", requiresPro: false },
   { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
@@ -7586,6 +7600,17 @@ const shopifyObjects: [
       ["shipping_line_id", "shipping_lines"],
     ],
   ],
+  [
+    "sales",
+    3310,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+      ["shipping_line_id", "shipping_lines"],
+    ],
+  ],
   ["returns", 23, [["order_id", "orders"]]],
   [
     "return_lines",
@@ -7662,6 +7687,7 @@ const shopifyOrderTables = [
   "fulfillments",
   "fulfillment_lines",
   "refund_lines",
+  "sales",
   "returns",
   "return_lines",
 ];
@@ -7778,6 +7804,7 @@ function prepareShopify(
       shopify: {
         ...store,
         ...(clientId ? { clientId } : {}),
+        ...(raw.sales === true ? { sales: true } : {}),
       },
     },
     secret,
@@ -7828,9 +7855,9 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
 // protected customer data (orders and customers can't be read),
 // "nopayments" is a store without Shopify Payments, "hidden" reads
 // customers without their names (a warning), and "nothing" has none of the
-// scopes Helix reads with.
+// scopes Helix reads with. The sales table is there only when it is chosen.
 function discoverShopify(
-  s: { shop?: string; clientId?: string },
+  s: ShopifyConnectorConfig,
   secret: string,
 ): ConnectorDiscovery | SourceError {
   const shop = s.shop || "";
@@ -7858,7 +7885,7 @@ function discoverShopify(
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
-    shopifyTables(),
+    shopifyTables().filter((t) => t.name !== "sales" || s.sales),
     Object.fromEntries(
       shopifyObjects.map(([name, , links]) => [
         name,
@@ -10328,6 +10355,467 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- eBay
+
+// ebay.go's tables, in ebayTables' order, with the columns its rows write
+// and the scope (after ebayScopePrefix) the read that fills them needs.
+const EBAY_SCOPE_PREFIX = "https://api.ebay.com/oauth/api_scope/";
+const ebayTables: (ApiObject & { scope: string })[] = (
+  [
+    [
+      "orders",
+      ["order_id"],
+      "sell.fulfillment.readonly",
+      1840,
+      [
+        "order_id",
+        "created_at",
+        "last_modified_at",
+        "order_fulfillment_status",
+        "order_payment_status",
+        "currency",
+        "total",
+        "total_due_seller",
+        "total_due_seller_currency",
+        "total_marketplace_fee",
+        "total_marketplace_fee_currency",
+        "ship_to_country",
+      ],
+    ],
+    [
+      "order_line_items",
+      ["line_item_id"],
+      "sell.fulfillment.readonly",
+      2310,
+      [
+        "line_item_id",
+        "order_id",
+        "order_created_at",
+        "legacy_item_id",
+        "sku",
+        "title",
+        "quantity",
+        "currency",
+        "total",
+      ],
+    ],
+    [
+      "shipping_fulfillments",
+      ["order_id", "fulfillment_id"],
+      "sell.fulfillment.readonly",
+      212,
+      [
+        "order_id",
+        "fulfillment_id",
+        "order_created_at",
+        "shipped_at",
+        "shipping_carrier_code",
+        "shipment_tracking_number",
+      ],
+    ],
+    [
+      "shipping_fulfillment_line_items",
+      ["order_id", "fulfillment_id", "line_item_id"],
+      "sell.fulfillment.readonly",
+      268,
+      ["order_id", "fulfillment_id", "line_item_id", "order_created_at"],
+    ],
+    [
+      "payment_disputes",
+      ["payment_dispute_id"],
+      "sell.payment.dispute",
+      9,
+      [
+        "payment_dispute_id",
+        "order_id",
+        "status",
+        "reason",
+        "open_date",
+        "closed_date",
+        "amount",
+        "currency",
+      ],
+    ],
+    [
+      "transactions",
+      ["transaction_key"],
+      "sell.finances",
+      4120,
+      [
+        "transaction_key",
+        "transaction_id",
+        "transaction_type",
+        "transaction_status",
+        "transaction_date",
+        "booking_entry",
+        "amount",
+        "currency",
+        "order_id",
+        "payout_id",
+      ],
+    ],
+    [
+      "transaction_fees",
+      ["transaction_key", "line_item_id", "fee_index"],
+      "sell.finances",
+      5480,
+      [
+        "transaction_key",
+        "transaction_id",
+        "transaction_type",
+        "transaction_date",
+        "line_item_id",
+        "fee_index",
+        "kind",
+        "fee_type",
+        "amount",
+        "currency",
+      ],
+    ],
+    [
+      "payouts",
+      ["payout_id"],
+      "sell.finances",
+      104,
+      [
+        "payout_id",
+        "payout_status",
+        "payout_date",
+        "amount",
+        "currency",
+        "transaction_count",
+      ],
+    ],
+    [
+      "seller_funds",
+      ["user_id"],
+      "sell.finances",
+      1,
+      [
+        "user_id",
+        "total_funds",
+        "processing_funds",
+        "available_funds",
+        "funds_on_hold",
+        "currency",
+      ],
+    ],
+    [
+      "returns",
+      ["return_id"],
+      "sell.return.read",
+      46,
+      [
+        "return_id",
+        "order_id",
+        "requested_at",
+        "closed_at",
+        "requester",
+        "status",
+      ],
+    ],
+    [
+      "return_line_items",
+      ["return_line_item_id"],
+      "sell.return.read",
+      48,
+      [
+        "return_line_item_id",
+        "return_id",
+        "line_item_id",
+        "order_id",
+        "requested_quantity",
+        "reason",
+      ],
+    ],
+    [
+      "cancellations",
+      ["cancellation_id"],
+      "sell.cancellation.read",
+      31,
+      [
+        "cancellation_id",
+        "kind",
+        "order_id",
+        "requested_at",
+        "requester",
+        "reason",
+        "status",
+      ],
+    ],
+    [
+      "cancellation_line_items",
+      ["cancellation_line_item_id"],
+      "sell.cancellation.read",
+      33,
+      [
+        "cancellation_line_item_id",
+        "cancellation_id",
+        "line_item_id",
+        "order_id",
+        "requested_quantity",
+        "cancelled_quantity",
+      ],
+    ],
+    [
+      "inquiries",
+      ["inquiry_id"],
+      "sell.inquiry.read",
+      14,
+      ["inquiry_id", "kind", "order_id", "created_at", "initiator", "status"],
+    ],
+    [
+      "inquiry_line_items",
+      ["inquiry_line_item_id"],
+      "sell.inquiry.read",
+      14,
+      [
+        "inquiry_line_item_id",
+        "inquiry_id",
+        "line_item_id",
+        "order_id",
+        "quantity",
+      ],
+    ],
+    [
+      "feedback",
+      ["feedback_id"],
+      "commerce.feedback.readonly",
+      1290,
+      [
+        "feedback_id",
+        "entered_at",
+        "comment_type",
+        "comment_text",
+        "line_item_id",
+        "listing_id",
+        "listing_title",
+      ],
+    ],
+    [
+      "feedback_rating_summary",
+      ["rating_type", "user_role", "period_days"],
+      "commerce.feedback.readonly",
+      7,
+      ["rating_type", "user_role", "period_days", "metrics", "distribution"],
+    ],
+  ] as [string, string[], string, number, string[]][]
+).map(([name, key, scope, rows, columns]) => ({
+  ...object(name, key, columns, rows),
+  scope,
+}));
+const ebayFk = (column: string, table: string, referenced = column) => ({
+  column,
+  referencedTable: table,
+  referencedColumn: referenced,
+});
+// ebayForeignKeys.
+const ebayForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  order_line_items: [ebayFk("order_id", "orders")],
+  shipping_fulfillments: [ebayFk("order_id", "orders")],
+  shipping_fulfillment_line_items: [
+    ebayFk("order_id", "orders"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  payment_disputes: [ebayFk("order_id", "orders")],
+  transactions: [ebayFk("order_id", "orders"), ebayFk("payout_id", "payouts")],
+  transaction_fees: [
+    ebayFk("transaction_key", "transactions"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  returns: [ebayFk("order_id", "orders")],
+  return_line_items: [
+    ebayFk("return_id", "returns"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  cancellations: [ebayFk("order_id", "orders")],
+  cancellation_line_items: [
+    ebayFk("cancellation_id", "cancellations"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  inquiries: [ebayFk("order_id", "orders")],
+  inquiry_line_items: [
+    ebayFk("inquiry_id", "inquiries"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  feedback: [ebayFk("line_item_id", "order_line_items")],
+};
+// ebay.go's isSpaceOrControl, on any rune.
+const ebayNoSpace = (v: string) => [...v].some((c) => c <= " " || c === "\x7f");
+
+// ebay.go's Prepare and ebaySecretOf, in their words; the secret is stored
+// as their JSON, as EbaySecret seals it.
+function prepareEbay(
+  raw: EbayConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const clientId = String(raw.clientId || "").trim();
+  if (!clientId)
+    return invalid(
+      "enter the keyset's App ID (Client ID), under Application Keys",
+    );
+  if (clientId.includes("-SBX-"))
+    return invalid(
+      "that is a Sandbox App ID; enter your Production keyset's App ID",
+    );
+  if (clientId.length > 200 || ebayNoSpace(clientId))
+    return invalid(
+      "enter the keyset's App ID as eBay shows it, under Application Keys",
+    );
+  const today = utcMidnight(new Date());
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
+  else {
+    const start = new Date(historyStart + "T00:00:00Z");
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+      isNaN(start.getTime()) ||
+      isoDay(start) !== historyStart
+    )
+      return invalid("enter the history start as a date, YYYY-MM-DD");
+    if (start > today)
+      return invalid("the history start can't be in the future");
+    if (historyStart < "2015-01-01")
+      return invalid("the history start can't be before 2015-01-01");
+  }
+  const secret = {
+    client_secret: String(raw.clientSecret || "").trim(),
+    refresh_token: String(raw.refreshToken || "").trim(),
+    signing_key: String(raw.signingPrivateKey || "").trim(),
+    signing_jwe: String(raw.signingJwe || "").trim(),
+  };
+  const { client_secret: cert, refresh_token: token } = secret;
+  if (
+    !secret.client_secret &&
+    !token &&
+    !secret.signing_key &&
+    !secret.signing_jwe
+  )
+    return invalid("enter the keyset's Cert ID and the refresh token");
+  if (!cert || !token)
+    return invalid(
+      "enter the Cert ID and the refresh token together: a change to any secret needs both",
+    );
+  if (cert.startsWith("SBX-"))
+    return invalid(
+      "that is a Sandbox Cert ID; enter your Production keyset's Cert ID",
+    );
+  if (cert.length > 200 || ebayNoSpace(cert))
+    return invalid(
+      "enter the keyset's Cert ID (Client Secret) as eBay shows it",
+    );
+  if (token.startsWith("AgAAAA"))
+    return invalid(
+      "that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+    );
+  if (token.length < 20 || token.length > 8000 || ebayNoSpace(token))
+    return invalid(
+      "enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+    );
+  if (!secret.signing_key !== !secret.signing_jwe)
+    return invalid("enter the signing key's private key and its JWE together");
+  if (secret.signing_key) {
+    if (secret.signing_key.includes("bad"))
+      return invalid(
+        "the signing key isn't a private key eBay's Key Management API made; paste its privateKey as returned",
+      );
+    if (
+      secret.signing_jwe.split(".").length !== 5 ||
+      ebayNoSpace(secret.signing_jwe)
+    )
+      return invalid(
+        "enter the signing key's JWE as the Key Management API returned it (five parts joined by dots)",
+      );
+  }
+  return {
+    kind: "ebay",
+    settings: { ebay: { clientId, historyStart } },
+    secret: JSON.stringify(
+      Object.fromEntries(Object.entries(secret).filter(([, v]) => v)),
+    ),
+    workspaceId,
+  };
+}
+
+/** The stored eBay secret, as the config's fields name them. */
+export function ebaySecretParts(secret: string) {
+  try {
+    const p = JSON.parse(secret) as Record<string, string | undefined>;
+    return {
+      clientSecret: p.client_secret || "",
+      refreshToken: p.refresh_token || "",
+      signingPrivateKey: p.signing_key || "",
+      signingJwe: p.signing_jwe || "",
+    };
+  } catch {
+    return {
+      clientSecret: "",
+      refreshToken: "",
+      signingPrivateKey: "",
+      signingJwe: "",
+    };
+  }
+}
+
+/** The seller a stored eBay secret reads, which an edit never changes. */
+export const ebaySeller = (secret: string) =>
+  ebaySecretParts(secret).refreshToken.includes("otherseller")
+    ? "other-shop"
+    : "acme-shop";
+
+// ebay.go's Discover and ebayWarnings, in their words.
+function discoverEbay(
+  s: EbayConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const parts = ebaySecretParts(secret);
+  if (parts.refreshToken.includes("bad"))
+    return {
+      ...refused(
+        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, and the token eBay's User Tokens page shows is only an access token. Get a new one with eBay's authorization code grant and enter it with the Cert ID",
+      ),
+      rejected: true,
+    };
+  if (parts.clientSecret.includes("bad"))
+    return {
+      ...refused(
+        "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys",
+      ),
+      rejected: true,
+    };
+  const lacks = new Set([
+    ...(parts.refreshToken.includes("nofinance") ? ["sell.finances"] : []),
+    ...(parts.refreshToken.includes("noreturns") ? ["sell.return.read"] : []),
+  ]);
+  const unsigned =
+    parts.refreshToken.includes("euseller") && !parts.signingPrivateKey;
+  const why = (name: string) => {
+    const t = ebayTables.find((t) => t.name === name)!;
+    if (lacks.has(t.scope))
+      return `the refresh token lacks the ${EBAY_SCOPE_PREFIX}${t.scope} scope; grant it to the keyset and enter a new refresh token`;
+    if (unsigned && t.scope === "sell.finances")
+      return "eBay requires signed Finances requests for sellers in the EU and the UK; create a signing key with eBay's Key Management API and enter its private key and JWE";
+    return "";
+  };
+  const d = apiDiscovery(ebayTables, ebayForeignKeys, (n) => !why(n), why);
+  if (forSync) return d;
+  const today = utcMidnight(new Date()),
+    start = s.historyStart || "",
+    orders = isoDay(yearsBack(today, 2)),
+    finances = isoDay(yearsBack(today, 5));
+  const cases = new Date(today);
+  cases.setUTCMonth(cases.getUTCMonth() - 18);
+  return start < orders
+    ? {
+        ...d,
+        warnings: [
+          `the history start is before what eBay serves: orders are read from ${orders}, returns, cancellations, inquiries and payment disputes from ${isoDay(cases)}, and Finances from ${start < finances ? finances : start}`,
+        ],
+      }
+    : d;
+}
+
 // ---------------------------------------------------------------- Triple Whale
 
 // triple_whale.go's Discover: its tables, keys and columns.
@@ -12566,6 +13054,8 @@ export function prepare(
       return prepareTripleWhale(raw, workspaceId);
     case "paypal":
       return preparePaypal(raw, workspaceId);
+    case "ebay":
+      return prepareEbay(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -13015,6 +13505,10 @@ export function discover(
   if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("ebay" in s) {
+    const d = discoverEbay(s.ebay, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -13471,6 +13965,13 @@ export function hint(src: Source) {
     const token = amazonSecretPair(src.secret).refreshToken;
     return token.length < 12 ? "…" : "Atzr|…" + token.slice(-4);
   }
+  // ebay.go's Hint: the refresh token's prefix and last four characters.
+  if (src.kind === "ebay") {
+    const token = ebaySecretParts(src.secret).refreshToken;
+    return token.length < 12
+      ? "…"
+      : (token.startsWith("v^1.1#") ? "v^1.1#" : "") + "…" + token.slice(-4);
+  }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -13662,6 +14163,7 @@ export function syncTables(
           amazon_seller: amazonTables.map((t) =>
             object(t.name, t.key, [], t.rows),
           ),
+          ebay: ebayTables,
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day

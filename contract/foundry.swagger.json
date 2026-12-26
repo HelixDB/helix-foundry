@@ -11238,6 +11238,9 @@
         "microsoftAds": {
           "$ref": "#/definitions/v1MicrosoftAdsConnectorConfig"
         },
+        "ebay": {
+          "$ref": "#/definitions/v1EbayConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
           "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a REST connection, whose definition\nnames its tables): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
@@ -11313,7 +11316,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,\ndealhub, apollo, rest, clay or events."
+          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,\ndealhub, apollo, rest, ebay, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -12017,6 +12020,36 @@
           "description": "A name for the ontology, at most 60 characters."
         }
       }
+    },
+    "v1EbayConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The keyset's App ID (Client ID), a production one (no -SBX-)."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "The keyset's Cert ID (Client Secret); write-only."
+        },
+        "refreshToken": {
+          "type": "string",
+          "description": "The user refresh token the seller's consent gave the keyset (v^1.1#…),\nwith the scopes the guide lists; write-only. It lasts 18 months, and a\nchange of the seller's eBay username or password ends it."
+        },
+        "signingPrivateKey": {
+          "type": "string",
+          "description": "The private key of a Key Management API signing key (ED25519 or RSA, PEM\nor base64); write-only. Finances answers sellers domiciled in the EU or\nthe UK only to requests it signs. Sent with signing_jwe, or neither."
+        },
+        "signingJwe": {
+          "type": "string",
+          "description": "The signing key's JWE (the x-ebay-signature-key header); write-only."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of history, YYYY-MM-DD; empty is two years before the\nconnector was made. eBay serves orders 2 years back, returns,\ncancellations, inquiries and payment disputes 18 months and Finances 5\nyears, whatever this says."
+        }
+      },
+      "description": "EbayConnectorConfig reads an eBay seller account through the seller's own\nproduction keyset: orders with their line items and shipping fulfillments,\npayment disputes, Finances transactions with their fees, payouts, the\nseller's funds, returns, cancellations and item-not-received\ninquiries with their line items, and the feedback the seller received with\nits rating summaries. No buyer's name, address, email or username is\nstored."
     },
     "v1EventSourceCapacity": {
       "type": "object",
@@ -21724,6 +21757,10 @@
         "historyStart": {
           "type": "string",
           "description": "First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years\nbefore the day the connector is saved. It does not bound other tables."
+        },
+        "sales": {
+          "type": "boolean",
+          "description": "Also sync sales: one row per sale of every order's agreements, its\norder's, edits', refunds' and returns'. The largest table: a store with\nmore sales than one table may hold fails that table alone."
         }
       },
       "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns,\nfulfillments and their lines, and first and last visits; abandoned\ncheckouts; customers; products, variants and inventory; purchase orders;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."

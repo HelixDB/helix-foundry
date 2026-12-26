@@ -373,6 +373,10 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if err != nil {
 			return nil, err
 		}
+		if kind.Name() == "ebay" && connector.EbaySellerChanged(current.Config, settings) {
+			return nil, status.Error(codes.InvalidArgument,
+				"this refresh token reads another eBay seller; create a new connection for that seller")
+		}
 		discovery = &d
 		excluded, err := excludedTables(kind, config, d, current.ExcludedTables)
 		if err != nil {
@@ -957,7 +961,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart(), Sales: s.GetSales()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -1010,6 +1014,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = json.RawMessage(definition)
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
+	case *foundryv1.ConnectorConfig_Ebay:
+		e := k.Ebay
+		// The secrets are one credential: all blank keep the stored one, and a part alone is refused by Prepare.
+		name, secret = "ebay", connector.EbaySecret(e.GetClientSecret(), e.GetRefreshToken(), e.GetSigningPrivateKey(), e.GetSigningJwe())
+		settings = connector.EbaySettings{ClientID: e.GetClientId(), HistoryStart: e.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1298,7 +1307,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart, Sales: s.Sales,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings
@@ -1382,6 +1391,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
+	case "ebay":
+		var e connector.EbaySettings
+		if err := json.Unmarshal(settings, &e); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: e.ClientID, HistoryStart: e.HistoryStart}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {
