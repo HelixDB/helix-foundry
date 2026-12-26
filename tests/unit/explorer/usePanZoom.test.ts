@@ -6,6 +6,8 @@ import {
   createPanZoom,
   FIT_MAX_SCALE,
   fitTransform,
+  GLIDE_MIN_SPEED,
+  glideAt,
   interpolateTransform,
   MAX_SCALE,
   MIN_SCALE,
@@ -137,5 +139,47 @@ describe("createPanZoom", () => {
     pz.animateTo({ tx: 7, ty: 8, scale: 3 }, { viewport, animate: false });
     expect(pz.isAnimating()).toBe(false);
     expect(pz.transformRef.current).toEqual({ tx: 7, ty: 8, scale: 3 });
+  });
+
+  it("glides a released pan on, slowing to a stop where momentum carries it", () => {
+    const pz = createPanZoom(() => {});
+    pz.glide(1000, -500);
+    expect(pz.isAnimating()).toBe(true);
+    // 1000 px/s carries about 500 px.
+    expect(pz.destination().tx).toBeCloseTo(499.5, 0);
+    expect(pz.destination().ty).toBeCloseTo(-249.75, 0);
+    expect(pz.step(0)).toBe(true);
+    expect(pz.transformRef.current.tx).toBe(0);
+    pz.step(100);
+    const early = pz.transformRef.current.tx;
+    // It leaves at the release's speed: about 100 px in the first 100 ms.
+    expect(early).toBeGreaterThan(80);
+    expect(early).toBeLessThan(100);
+    let t = 100;
+    while (pz.step((t += 16)) && t < 10_000);
+    expect(pz.isAnimating()).toBe(false);
+    expect(pz.transformRef.current.tx).toBeGreaterThan(450);
+    expect(pz.transformRef.current.tx).toBeLessThanOrEqual(500);
+    expect(t).toBeLessThan(3000);
+  });
+
+  it("doesn't glide a slow release, and any input stops a glide where it is", () => {
+    const pz = createPanZoom(() => {});
+    pz.glide(GLIDE_MIN_SPEED - 1, 0);
+    expect(pz.isAnimating()).toBe(false);
+    pz.glide(2000, 0);
+    pz.step(0);
+    pz.step(50);
+    const at = pz.transformRef.current.tx;
+    pz.cancelAnimation();
+    expect(pz.step(500)).toBe(false);
+    expect(pz.transformRef.current.tx).toBe(at);
+  });
+
+  it("works out a glide in closed form", () => {
+    expect(glideAt(1000, 0, 0).dx).toBeCloseTo(0);
+    expect(glideAt(1000, 0, 0).done).toBe(false);
+    expect(glideAt(1000, 0, Infinity).dx).toBeCloseTo(499.5, 1);
+    expect(glideAt(1000, 0, Infinity).done).toBe(true);
   });
 });

@@ -39,6 +39,9 @@ export type TileState =
       unfilled: Unfilled[];
       ontologyId: string;
       loadId: string;
+      // What it drew before a new read (a new load, an edited tile), shown
+      // until the read lands.
+      reading: boolean;
     };
 
 const HEIGHT = 248;
@@ -107,6 +110,7 @@ function Drawn({
   return (
     <>
       <AskVisual
+        busy={state.reading}
         output={state.output}
         query={state.query}
         hint={{ kind: tile.visual.kind, title: tile.title }}

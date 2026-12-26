@@ -2,6 +2,7 @@ import {
   StrictMode,
   Suspense,
   lazy,
+  useContext,
   useEffect,
   useState,
   type ReactNode,
@@ -11,6 +12,7 @@ import {
   Navigate,
   Route,
   Routes,
+  UNSAFE_LocationContext as LocationContext,
   useLocation,
   useNavigate,
 } from "react-router-dom";
@@ -18,8 +20,8 @@ import {
   QueryClient,
   QueryClientProvider,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
-import { X } from "lucide-react";
 import { LOCAL, SELF_HOSTED, TEAM } from "../shared/deployment";
 import type { WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
@@ -30,9 +32,10 @@ import {
   trackEvent,
   workspaceOpened,
 } from "./analytics";
-import { ApiError } from "./api";
-import { Button, SkeletonText } from "./kit";
+import { ApiError, errorText } from "./api";
+import { Button, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
+import { ShellSkeleton } from "./shell/shell-skeleton";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
 import { WorkspaceRoutes } from "./routes";
@@ -52,18 +55,14 @@ import { rolesQuery } from "./areas/workspace/roles-api";
 import { PageScope } from "./areas/workspace/roles-access";
 import { ontologyQueries } from "./areas/ontology/queries";
 import { captureCallback, tabStorage } from "./areas/data/sign-ins";
-import {
-  Loading,
-  WorkspaceContext,
-  type ShellUser,
-  type ShellWorkspace,
-} from "./ui";
+import { WorkspaceContext, type ShellUser, type ShellWorkspace } from "./ui";
 import {
   chooseWorkspace,
   chosenWorkspace,
   shellUser,
   shellWorkspaces,
   whoamiQuery,
+  workspacesBesideWhoami,
   workspacesQuery,
 } from "./workspaces";
 
@@ -132,20 +131,57 @@ function GateError({
 // a grantee sees only Ask and the ontologies its grants cover, never the
 // onboarding. If it can't be read, the user is taken as no grantee: the WFE
 // still refuses what a grantee can't do.
-function WorkspaceApp({
-  workspaces,
-  current,
-  user,
-  onSwitch,
-  notify,
-}: {
+type WorkspaceAppProps = {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
   user: ShellUser;
   onSwitch: (id: string) => void;
   notify: (text: string, error?: boolean) => void;
-}) {
+};
+
+// Switching workspaces keeps the shell: the one left stays on screen, its
+// page dimmed and busy, until the one chosen is read, then gives way. Only
+// the first workspace of a visit opens on the shell's skeleton. The one left
+// keeps the URL it was on: the switch goes to the new workspace's home at
+// once, and the old workspace's routes must not follow it there (they would
+// redirect it to their own last ontology, or onboarding, and report a page
+// view of it). The router's location context is always provided here, the
+// router's own while ready, so the shell never remounts across a switch.
+function WorkspaceApp(props: WorkspaceAppProps) {
+  const { current } = props;
+  const routed = useContext(LocationContext);
+  const list = useQuery(ontologyQueries.list(current.id)),
+    access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL }),
+    roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL });
+  const ready = !(
+    list.isPending ||
+    (!LOCAL && (access.isPending || roles.isPending))
+  );
+  const [kept, setKept] = useState<{
+    workspace: ShellWorkspace;
+    routed: typeof routed;
+  } | null>(null);
+  if (ready && (kept?.workspace !== current || kept.routed !== routed))
+    setKept({ workspace: current, routed });
+  const shown = ready ? { workspace: current, routed } : kept;
+  if (!shown) return <ShellSkeleton />;
+  return (
+    <LocationContext.Provider value={shown.routed}>
+      <WorkspaceView {...props} current={shown.workspace} switching={!ready} />
+    </LocationContext.Provider>
+  );
+}
+
+function WorkspaceView({
+  workspaces,
+  current,
+  user,
+  onSwitch,
+  notify,
+  switching = false,
+}: WorkspaceAppProps & { switching?: boolean }) {
   const location = useLocation();
+  // Read by WorkspaceApp before this shows, so these come from the cache.
   const list = useQuery(ontologyQueries.list(current.id)),
     access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL }),
     // What each role may do (Settings › Roles), before the shell shows a
@@ -165,11 +201,7 @@ function WorkspaceApp({
     if (onboarding) trackEvent("onboarding_shown");
   }, [onboarding, current.id]);
   if (list.isPending || (!LOCAL && (access.isPending || roles.isPending)))
-    return (
-      <div className="hf-center">
-        <Loading />
-      </div>
-    );
+    return <ShellSkeleton />;
   return (
     <WorkspaceContext.Provider
       value={{
@@ -188,6 +220,7 @@ function WorkspaceApp({
         current={current}
         user={user}
         onSwitch={onSwitch}
+        switching={switching}
       >
         {/* A local or team build signs no connector in through Helix, so
             no account can break, and a grantee reads no connectors. */}
@@ -224,14 +257,19 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
     navigate = useNavigate();
   const list = useQuery(workspacesQuery);
   const [chosen, setChosen] = useState(chosenWorkspace);
-  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(
-    null,
-  );
+  const qc = useQueryClient();
+  // The workspace this browser last chose is read beside the list, not
+  // after it (WorkspaceApp takes it from the cache). One the user has left
+  // is read for nothing, and refused.
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 6000);
-    return () => clearTimeout(timer);
-  }, [toast]);
+    const ws = chosenWorkspace();
+    if (!ws) return;
+    void qc.prefetchQuery(ontologyQueries.list(ws));
+    if (LOCAL) return;
+    void qc.prefetchQuery(myAccessQuery(ws));
+    void qc.prefetchQuery(rolesQuery(ws));
+  }, [qc]);
+  const toasts = useToasts();
   // A link may name its workspace (?workspace=<id>, as the Helix MCP's
   // connector links do, or its slug, as an emailed invitation does). One the
   // user belongs to opens and is remembered; the parameter then leaves the
@@ -260,9 +298,8 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       chooseWorkspace(found.id);
       setChosen(found.id);
     } else
-      setToast({
-        text: "That link is for a workspace you aren’t a member of.",
-        error: true,
+      toasts.notify("That link is for a workspace you aren’t a member of.", {
+        tone: "error",
       });
     const params = new URLSearchParams(location.search);
     params.delete("workspace");
@@ -276,12 +313,12 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       },
       { replace: true, state: location.state },
     );
-  }, [linked, list.data, me, location, navigate]);
+  }, [linked, list.data, me, location, navigate, toasts]);
   if (list.isPending)
     return (
-      <Centered>
-        <Loading />
-      </Centered>
+      <div className="hf-app">
+        <ShellSkeleton />
+      </div>
     );
   if (list.error)
     return (
@@ -321,19 +358,10 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
         current={selected}
         user={user}
         onSwitch={choose}
-        notify={(text, error = false) => setToast({ text, error })}
+        notify={(text, error = false) =>
+          toasts.notify(text, { tone: error ? "error" : "info" })
+        }
       />
-      {toast && (
-        <div
-          role={toast.error ? "alert" : "status"}
-          className={"hf-toast" + (toast.error ? " is-error" : "")}
-        >
-          <span>{toast.text}</span>
-          <button aria-label="Dismiss" onClick={() => setToast(null)}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
       <StarPrompt />
     </div>
   );
@@ -343,12 +371,16 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
 // decides.
 function Authenticated() {
   const location = useLocation();
-  const me = useQuery(whoamiQuery);
+  const me = useQuery(whoamiQuery),
+    qc = useQueryClient();
+  // The workspaces are read beside the session, not after it: SignedIn
+  // takes them from the cache (and reads them again if this failed).
+  useEffect(() => void qc.prefetchQuery(workspacesBesideWhoami), [qc]);
   if (me.isPending)
     return (
-      <Centered>
-        <Loading />
-      </Centered>
+      <div className="hf-app">
+        <ShellSkeleton />
+      </div>
     );
   if (me.error instanceof ApiError && me.error.status === 401 && LOCAL)
     return (
@@ -365,7 +397,7 @@ function Authenticated() {
     SELF_HOSTED
   )
     return (
-      <GateError text={me.error.message} retry={() => void me.refetch()} />
+      <GateError text={errorText(me.error)} retry={() => void me.refetch()} />
     );
   if (me.error instanceof ApiError && me.error.status === 401)
     return (
@@ -400,74 +432,77 @@ export default function FoundryApp() {
     <StrictMode>
       <QueryClientProvider client={client}>
         <BrowserRouter>
-          <Routes>
-            <Route
-              path="/login"
-              element={
-                LOCAL ? (
-                  <Navigate to="/" replace />
-                ) : TEAM ? (
-                  <TeamSignInPage />
-                ) : (
-                  <SignInPage />
-                )
-              }
-            />
-            {/* A team build signs in with its company's identity provider
+          {/* Notifications, for every page (kit/Toaster.tsx). */}
+          <Toaster>
+            <Routes>
+              <Route
+                path="/login"
+                element={
+                  LOCAL ? (
+                    <Navigate to="/" replace />
+                  ) : TEAM ? (
+                    <TeamSignInPage />
+                  ) : (
+                    <SignInPage />
+                  )
+                }
+              />
+              {/* A team build signs in with its company's identity provider
                 only: no email codes, accounts or passwords of its own. */}
-            <Route
-              path="/login/verify"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <VerifyEmailPage />
-                )
-              }
-            />
-            {/* An emailed invitation sent from Foundry (./invited.tsx). */}
-            <Route
-              path="/login/invited"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <InvitedPage />
-                )
-              }
-            />
-            <Route
-              path="/login/sign-up"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <SignUpPage />
-                )
-              }
-            />
-            <Route
-              path="/login/forgot"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <ForgotPasswordPage />
-                )
-              }
-            />
-            <Route
-              path="/login/reset"
-              element={
-                SELF_HOSTED ? (
-                  <Navigate to={LOCAL ? "/" : "/login"} replace />
-                ) : (
-                  <ResetPasswordPage />
-                )
-              }
-            />
-            <Route path="*" element={<Authenticated />} />
-          </Routes>
+              <Route
+                path="/login/verify"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <VerifyEmailPage />
+                  )
+                }
+              />
+              {/* An emailed invitation sent from Foundry (./invited.tsx). */}
+              <Route
+                path="/login/invited"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <InvitedPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/sign-up"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <SignUpPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/forgot"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <ForgotPasswordPage />
+                  )
+                }
+              />
+              <Route
+                path="/login/reset"
+                element={
+                  SELF_HOSTED ? (
+                    <Navigate to={LOCAL ? "/" : "/login"} replace />
+                  ) : (
+                    <ResetPasswordPage />
+                  )
+                }
+              />
+              <Route path="*" element={<Authenticated />} />
+            </Routes>
+          </Toaster>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>

@@ -30,6 +30,12 @@
     gap: 24px;
   }
 }
+/* Room for a step's words on one line ("Connecting to the database"). */
+@container data-feed (min-width: 840px) {
+  .feed-grid {
+    grid-template-columns: 236px minmax(0, 1fr);
+  }
+}
 .feed-steps {
   list-style: none;
   margin: 0;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,6 +21,7 @@ import type {
   DashboardSpec,
   DashboardTile,
   FoundryOntology,
+  ListDashboardsResponse,
   VisualKind,
 } from "../../../shared/wfe";
 import {
@@ -33,15 +34,15 @@ import {
   MenuSeparator,
   Page,
   PageHeader,
+  RelativeTime,
   Select,
+  Skeleton,
   SkeletonText,
   Tag,
   cx,
   formatDate,
-  formatRelative,
-  useNow,
 } from "../../kit";
-import { ApiError, sentence } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { ontologyPaths } from "../ontology/paths";
 import { ontologyQueries } from "../ontology/queries";
@@ -138,6 +139,35 @@ function useTileStates(spec: DashboardSpec | undefined) {
   const results = useQueries({
     queries: reads.map((r) => dashboardQueries.read(ws, r)),
   });
+  // What each tile last drew. A new current load, or a tile edited, added
+  // or removed, is a new read (useQueries gives it an observer of its own,
+  // with no earlier data to hold): until it lands, a tile of the same
+  // ontology keeps its drawing, rather than going back to a skeleton.
+  const lastDrawn = useRef(
+    new Map<string, Extract<TileState, { kind: "drawn" }>>(),
+  );
+  useEffect(() => {
+    const ids = new Set(tiles.map((t) => t.id));
+    for (const id of lastDrawn.current.keys())
+      if (!ids.has(id)) lastDrawn.current.delete(id);
+    reads.forEach((read, i) => {
+      const data = results[i]?.data;
+      if (!data) return;
+      for (const t of read.tiles) {
+        const d = data.get(t.id);
+        if (d?.kind === "drawn")
+          lastDrawn.current.set(t.id, {
+            kind: "drawn",
+            output: d.output,
+            query: d.query,
+            unfilled: d.unfilled,
+            ontologyId: read.ontologyId,
+            loadId: read.loadId,
+            reading: false,
+          });
+      }
+    });
+  });
   return (t: DashboardTile): TileState => {
     // A list that failed before it was ever read (a refetch that fails
     // keeps the last list).
@@ -145,7 +175,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
       return ontologies.isError
         ? {
             kind: "failed",
-            message: ontologies.error.message,
+            message: errorText(ontologies.error),
             retry: () => void ontologies.refetch(),
           }
         : { kind: "waiting" };
@@ -154,11 +184,16 @@ function useTileStates(spec: DashboardSpec | undefined) {
     const i = reads.findIndex((r) => r.tiles.some((x) => x.id === t.id));
     const read = reads[i],
       result = results[i];
-    if (!read || !result || result.isPending) return { kind: "waiting" };
+    if (!read || !result || result.isPending) {
+      const kept = lastDrawn.current.get(t.id);
+      return kept?.ontologyId === t.ontology_id
+        ? { ...kept, reading: true }
+        : { kind: "waiting" };
+    }
     if (result.isError)
       return {
         kind: "failed",
-        message: result.error.message,
+        message: errorText(result.error),
         retry: () => void result.refetch(),
       };
     const drawn = result.data.get(t.id);
@@ -171,6 +206,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
       unfilled: drawn.unfilled,
       ontologyId: read.ontologyId,
       loadId: read.loadId,
+      reading: false,
     };
   };
 }
@@ -179,8 +215,7 @@ export function DashboardPage() {
   const { dashboardId = "" } = useParams();
   const { id: ws, notify } = useWorkspace(),
     qc = useQueryClient(),
-    navigate = useNavigate(),
-    now = useNow(60_000);
+    navigate = useNavigate();
   const read = useQuery(dashboardQueries.dashboard(ws, dashboardId));
   const d = read.data?.dashboard;
   const spec = useMemo(
@@ -196,13 +231,29 @@ export function DashboardPage() {
     [deleting, setDeleting] = useState(false),
     [busy, setBusy] = useState(false);
   const crumbs = [{ label: "Dashboards", to: paths.dashboards() }];
-  if (read.isPending)
+  if (read.isPending) {
+    // Named and described from the list the library already read.
+    const listed = qc
+      .getQueryData<ListDashboardsResponse>(dashboardQueries.list(ws).queryKey)
+      ?.dashboards?.find((x) => x.id === dashboardId);
     return (
       <Page width="wide">
-        <PageHeader breadcrumbs={crumbs} title="Dashboard" />
+        <PageHeader
+          breadcrumbs={[
+            ...crumbs,
+            { label: listed?.name || <Skeleton width={96} /> },
+          ]}
+          title={listed?.name || undefined}
+          loading={{
+            subtitle: listed?.description ? 1 : undefined,
+            meta: true,
+            actions: true,
+          }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
+  }
   if (!d)
     return (
       <Page width="wide">
@@ -214,7 +265,7 @@ export function DashboardPage() {
               ? "There’s no such dashboard"
               : "Couldn’t open the dashboard"
           }
-          text={read.error?.message}
+          text={errorText(read.error)}
           action={
             <>
               <Button onClick={() => void read.refetch()}>Retry</Button>
@@ -292,7 +343,7 @@ export function DashboardPage() {
       if (dashboardRefusal(e) === "FOUNDRY_DASHBOARD_CHANGED") {
         setChanged(true);
         void read.refetch();
-      } else setError(sentence((e as Error).message));
+      } else setError(errorText(e));
     } finally {
       setSaving(false);
     }
@@ -317,7 +368,7 @@ export function DashboardPage() {
           "Someone changed this dashboard since you opened it. Look it over, then try again.",
           true,
         );
-      } else notify(sentence((e as Error).message), true);
+      } else notify(errorText(e), true);
     } finally {
       setBusy(false);
     }
@@ -330,11 +381,7 @@ export function DashboardPage() {
       {link && (
         <Tag tone={link.live ? "info" : "warning"}>{linkText(link)}</Tag>
       )}
-      {d.updatedAt && (
-        <span title={formatDate(d.updatedAt)}>
-          Edited {formatRelative(d.updatedAt, now)}
-        </span>
-      )}
+      {d.updatedAt && <RelativeTime value={d.updatedAt} prefix="Edited " />}
     </>
   );
   const actions = editing ? (
@@ -496,13 +543,14 @@ export function DashboardPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${d.name}?`}
+          title={`Delete “${d.name}”?`}
           description={
             d.share
               ? "Its tiles go for everyone in the workspace, and its public link stops showing anything. The data they read stays."
               : "Its tiles go for everyone in the workspace. The data they read stays."
           }
           confirmLabel="Delete dashboard"
+          permanent
           tone="danger"
           pending={busy}
           onCancel={() => setDeleting(false)}
@@ -519,7 +567,7 @@ export function DashboardPage() {
               notify(`Deleted ${d.name}.`);
               navigate(paths.dashboards());
             } catch (e) {
-              notify((e as Error).message, true);
+              notify(errorText(e), true);
               setDeleting(false);
             } finally {
               setBusy(false);

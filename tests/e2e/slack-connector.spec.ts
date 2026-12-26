@@ -92,9 +92,11 @@ test("connects Slack through Helix's app from its form, adding the app to Slack 
   await days.fill("30");
   await connect.click();
   // The connection's page takes the form's place, and says so.
-  await expect(page.locator(".hf-toast")).toContainText(
-    "Connected. Helix Foundry is reading the channels’ history",
-  );
+  await expect(
+    page.locator(".hf-toast").filter({
+      hasText: "Connected. Helix Foundry is reading the channels’ history",
+    }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   // Pushed: Slack sends its messages, so there is no Sync.
   await expect(header(page)).toContainText(

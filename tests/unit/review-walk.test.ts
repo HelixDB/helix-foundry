@@ -10,6 +10,7 @@ import {
   batchOf,
   batchReason,
   batchTakes,
+  tickRange,
   changedElsewhere,
   current,
   decides,
@@ -1090,5 +1091,25 @@ describe("linkedNow and notLinked", () => {
     // Nothing to undo of a choice no longer this walk's.
     expect(after.undo).toEqual([["b"]]);
     expect(after.at).toBe(4);
+  });
+});
+
+describe("tickRange", () => {
+  const keys = ["a", "b", "c", "d"];
+  it("sets every card from the anchor to the one clicked", () => {
+    expect(tickRange(keys, new Set(["c"]), "a", "c", false)).toEqual(
+      new Set(["a", "b", "c"]),
+    );
+    expect(
+      tickRange(keys, new Set(["a", "b", "c", "d"]), "d", "b", true),
+    ).toEqual(new Set(["a"]));
+  });
+  it("is the one card without an anchor still listed", () => {
+    expect(tickRange(keys, new Set(), undefined, "b", false)).toEqual(
+      new Set(["b"]),
+    );
+    expect(tickRange(keys, new Set(["b"]), "gone", "b", true)).toEqual(
+      new Set(),
+    );
   });
 });

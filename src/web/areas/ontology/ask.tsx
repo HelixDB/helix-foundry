@@ -17,7 +17,9 @@ import {
   ArrowDown,
   ArrowUp,
   Ban,
+  Boxes,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -34,24 +36,37 @@ import {
 } from "lucide-react";
 import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
-import type { FoundryQuestion, QuestionBudget } from "../../../shared/wfe";
+import type {
+  AskQuestionRequest,
+  AskScopeRecord,
+  FoundryQuestion,
+  FoundryQuestionScope,
+  ListQuestionsResponse,
+  QuestionBudget,
+} from "../../../shared/wfe";
 import {
   Button,
   ButtonLink,
   Dialog,
+  DropdownMenu,
   EmptyState,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
   Skeleton,
   SkeletonText,
   Tag,
   cx,
-  formatRelative,
+  formatDate,
+  RelativeTime,
   plural,
   useMedia,
   useTitle,
+  formatKeys,
 } from "../../kit";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, composing, useWorkspace } from "../../ui";
 import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
@@ -67,7 +82,7 @@ import {
   useReadAccess,
   useReadsPart,
 } from "../explore/graph-reader";
-import { PartNote } from "../explore/part-note";
+import { PartNote, ReadSubgraphs } from "../explore/part-note";
 import type { Naming } from "../explore/naming";
 import { useNaming } from "../explore/use-naming";
 import {
@@ -97,6 +112,7 @@ import {
   isEnding,
   isLiveQuestion,
   knownOf,
+  notFoundIn,
   queryText,
   questionFocus,
   questionValidAt,
@@ -105,17 +121,28 @@ import {
   refusalText,
   resultLabel,
   resultText,
+  scopeLine,
+  scopeOptions,
+  scopeRequest,
+  readNames,
+  scopeTags,
+  searchRest,
+  searchRestRequest,
   sourceCard,
   stepHeading,
   stepInput,
+  threadScope,
   todayUtc,
   workedFor,
   threadsOf,
   type AnswerPart,
   type AskStep,
   type AskStream,
+  type AskSuggestion,
   type CitationContext,
   type QuestionView,
+  type ScopeChoice,
+  type ScopeOption,
 } from "./ask-model";
 import {
   LoadNotice,
@@ -124,7 +151,12 @@ import {
   NothingLoaded,
   useLoadSelection,
 } from "./load-selection";
-import { generationPicks, loadVersion, withLoad } from "./model";
+import {
+  generationKind,
+  generationPicks,
+  loadVersion,
+  withLoad,
+} from "./model";
 import { Callout } from "./parts";
 import { ProductionCard } from "./production";
 import {
@@ -149,6 +181,8 @@ import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
 import { PinVisual } from "../dashboards/pin-visual";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
+import { Ticked } from "./reload";
+import { scopeReloadNotes } from "./reload-model";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 
@@ -192,11 +226,6 @@ import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 const PAGE = FOUNDER ? "Questions" : "Analyst";
 
 const askable = (status?: string) => status === "ready" || status === "partial";
-// How a shortcut is written: "⌘" on Apple devices, "Ctrl+" elsewhere.
-const MOD =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? "⌘"
-    : "Ctrl+";
 // How close to the end of the conversation counts as at its newest answer.
 const NEAR = 72;
 
@@ -204,6 +233,171 @@ const NEAR = 72;
 function focusOf(param: string | null): EntityRef | undefined {
   const e = param ? parseEntityId(param) : undefined;
   return e && { type: e.type, id: "key" in e ? e.key : e.name };
+}
+
+/**
+ * Where the Analyst's questions of a load may read: the subgraphs of the
+ * version the load is read at (`names`, in name order; empty for a version
+ * without them; for one who reads part of the load through grants, those
+ * its subgraph grants give anything of, which they pick among as anyone
+ * picks, so a thread they picked in keeps its pick), and the control's choices
+ * (scopeOptions: none while the names are read, for a version without
+ * subgraphs, and while choosing them is off, so no control).
+ */
+export type ScopeSetup = {
+  names: readonly string[];
+  options: ScopeOption[];
+  // The names are known, or there is no control to wait for.
+  settled: boolean;
+};
+
+/**
+ * The scope control's setup for questions about the load read at
+ * `versionId`. The names come from the version's row of the versions list,
+ * else from the version itself: one past the list's 100, and every
+ * grantee's, who may read only the load's version (projected, for one who
+ * reads part of it). Nothing is read while choosing subgraphs is off.
+ * While the loads list is read (`loadPending`), which load is asked isn't
+ * known yet, so neither are its names: the setup isn't settled, and a
+ * `?subgraph=` link opened afresh waits for them rather than being dropped.
+ */
+function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
+  const { id: ws, grantee } = useWorkspace(),
+    { id: o, ontology } = useOntology();
+  const on = !!ontology.subgraphScopes && !!versionId;
+  const list = useQuery({
+    ...ontologyQueries.versions(ws, o),
+    enabled: on && !grantee,
+  });
+  const row = list.data?.versions?.find((v) => v.id === versionId);
+  const own = useQuery({
+    ...ontologyQueries.version(ws, o, versionId),
+    enabled: on && (grantee || (list.isSuccess && !row) || list.isError),
+  });
+  const version = row ?? own.data?.version;
+  const names = useMemo(
+    () => (version?.subgraphs || []).map((s) => s.name),
+    [version],
+  );
+  return useMemo(
+    () => ({
+      names,
+      options: version ? scopeOptions(names, !!ontology.subgraphScopes) : [],
+      settled:
+        !ontology.subgraphScopes ||
+        (!loadPending && (!versionId || !!version || own.isError)),
+    }),
+    [
+      names,
+      version,
+      ontology.subgraphScopes,
+      loadPending,
+      versionId,
+      own.isError,
+    ],
+  );
+}
+
+/** A new thread's scope until the asker chooses: it routes. */
+const AUTO: ScopeChoice = { kind: "auto" };
+
+/** Whether two choices are the same scope. */
+const sameChoice = (a: ScopeChoice, b: ScopeChoice) =>
+  a.kind === b.kind &&
+  (a.kind !== "pick" ||
+    (b.kind === "pick" && a.subgraphs.join("\0") === b.subgraphs.join("\0")));
+
+/** `choice` when the control offers it, else null. */
+const offered = (
+  choice: ScopeChoice | null,
+  scope: ScopeSetup,
+): ScopeChoice | null =>
+  choice && scope.options.some((o) => sameChoice(o.choice, choice))
+    ? choice
+    : null;
+
+/**
+ * The pick `?subgraph=<name>` preselects (a subgraph's Ask about it), once
+ * the control offers it. A name it doesn't offer (the version lacks it, the
+ * asker can't pick, or there is no control) is taken out of the URL with a
+ * `replace`, as useSubgraphParam does; while the names are read it waits.
+ */
+function useSubgraphPreset(scope: ScopeSetup): ScopeChoice | undefined {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get("subgraph");
+  const preset = scope.options.find(
+    (o) => o.choice.kind === "pick" && o.choice.subgraphs[0] === raw,
+  )?.choice;
+  const stray = raw !== null && scope.settled && !preset;
+  useEffect(() => {
+    if (stray)
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.delete("subgraph");
+          return next;
+        },
+        { replace: true },
+      );
+  }, [stray]);
+  return preset;
+}
+
+/**
+ * The scope control in the conversation's bar: what the next question reads
+ * (`value`), and the choices: Auto, All subgraphs, then each subgraph alone
+ * under Only. Nothing when there are no choices. Choosing another reports
+ * its kind (analyst_scope_chosen), never the subgraphs it names.
+ */
+function ScopeControl({
+  options,
+  value,
+  onChange,
+}: {
+  options: readonly ScopeOption[];
+  value: ScopeChoice | null;
+  onChange: (choice: ScopeChoice) => void;
+}) {
+  if (!options.length || !value) return null;
+  const line = scopeLine(value);
+  const item = (o: ScopeOption) => (
+    <MenuItem
+      key={o.label}
+      checked={sameChoice(o.choice, value)}
+      onSelect={() => {
+        if (!sameChoice(o.choice, value))
+          trackEvent("analyst_scope_chosen", { scope: o.choice.kind });
+        onChange(o.choice);
+      }}
+    >
+      {o.label}
+    </MenuItem>
+  );
+  const only = options.filter((o) => o.group === "Only");
+  return (
+    <DropdownMenu
+      label={`Subgraphs: ${line}`}
+      align="end"
+      className="ak-scope-control"
+      triggerClassName="hf-btn hf-btn--secondary hf-btn--sm"
+      trigger={
+        <>
+          <Boxes size={14} aria-hidden />
+          <span className="ak-scope-value">{line}</span>
+          <ChevronDown size={14} aria-hidden />
+        </>
+      }
+    >
+      {options.filter((o) => o.group !== "Only").map(item)}
+      {only.length > 0 && (
+        <>
+          <MenuSeparator />
+          <MenuLabel>Only</MenuLabel>
+          {only.map(item)}
+        </>
+      )}
+    </DropdownMenu>
+  );
 }
 
 export function AskPage() {
@@ -215,6 +409,9 @@ export function AskPage() {
   // The day a new thread is answered as of; empty for now. Its follow-ups
   // keep it (ThreadView).
   const [asOf, setAsOf] = useState("");
+  // The question being asked, shown at once in the heading's place until
+  // its thread opens.
+  const [sending, setSending] = useState<string | null>(null);
   const selection = useLoadSelection();
   const list = useQuery({
     ...questionQueries.list(ws, o),
@@ -237,7 +434,19 @@ export function AskPage() {
     ...ontologyQueries.version(ws, o, load?.versionId || ""),
     enabled: !!load?.versionId && list.data !== undefined && !threads.length,
   }).data?.version;
-  const suggestions = useMemo(() => askSuggestions(version), [version]);
+  // Where a question of a version with subgraphs reads: the control's
+  // choices, and a new thread's choice, preselected by `?subgraph=`.
+  const scope = useScopeSetup(load?.versionId || "", selection.pending);
+  const [picked, setChosen] = useState<ScopeChoice | null>(null);
+  // A choice the load's version can't take (another load was chosen since)
+  // is no choice.
+  const chosen = offered(picked, scope),
+    preset = useSubgraphPreset(scope);
+  const choice = chosen ?? preset ?? AUTO;
+  const suggestions = useMemo(
+    () => askSuggestions(version, scope.options.length ? choice : undefined),
+    [version, scope.options.length, choice],
+  );
   useTitle(view.kind === "thread" ? undefined : PAGE);
   const setThread = (id: string) =>
     setParams(
@@ -245,6 +454,7 @@ export function AskPage() {
         const next = new URLSearchParams(p);
         next.delete("focus");
         next.delete("new");
+        next.delete("subgraph");
         if (id) next.set("thread", id);
         else next.delete("thread");
         return next;
@@ -301,6 +511,7 @@ export function AskPage() {
         load={load}
         budget={list.data?.budget}
         picker={picker}
+        scope={scope}
         notice={
           <>
             <PartNote />
@@ -326,7 +537,16 @@ export function AskPage() {
     );
   return (
     <div className="ak-chat">
-      <ChatBar onBack={threads.length > 0 ? () => setThread("") : undefined}>
+      <ChatBar
+        onBack={threads.length > 0 ? () => setThread("") : undefined}
+        scope={
+          <ScopeControl
+            options={scope.options}
+            value={choice}
+            onChange={setChosen}
+          />
+        }
+      >
         {picker}
         {/* A grantee asks through its grants, which the engine reads nothing as of a date through. */}
         {!grantee && <AsOfPicker value={asOf} onChange={setAsOf} />}
@@ -334,16 +554,36 @@ export function AskPage() {
       <div className="ak-scroll">
         <div className="ak-start">
           <LoadNotice selection={selection} />
-          <h1 className="ak-hello">
-            What do you want to know about {ontologyName(ontology)}?
-          </h1>
+          {sending ? (
+            <PendingQuestion
+              question={sending}
+              focus={focus}
+              validAt={(!grantee && asOf) || undefined}
+            />
+          ) : (
+            <h1 className="ak-hello">
+              What do you want to know about {ontologyName(ontology)}?
+            </h1>
+          )}
           <PartNote />
           <Composer
             load={load}
             focus={focus}
             validAt={(!grantee && asOf) || undefined}
-            suggestions={suggestions}
-            onAsked={(q) => setThread(q.threadId || q.id)}
+            scope={
+              scope.options.length
+                ? scopeRequest(choice, chosen !== null || !!preset)
+                : undefined
+            }
+            suggestions={sending ? [] : suggestions}
+            onSending={setSending}
+            onAsked={(q) => {
+              setSending(null);
+              // The choice was this thread's: the next new thread routes
+              // until its asker chooses, as a follow-up's choice clears.
+              setChosen(null);
+              setThread(q.threadId || q.id);
+            }}
           />
         </div>
       </div>
@@ -383,22 +623,26 @@ function AsOfPicker({
  * The conversation's slim bar: on a narrow screen, where the threads are a
  * page of their own, the way back; the thread's title, and a tag after it
  * (Founder's page marks an Analyst thread so); and the Ontology and Load
- * pickers. Getting started's card hangs under it (a local install
- * has no Helix MCP, so no card). Founder's page has it too.
+ * pickers, then the scope control (`scope`, a slot only the Analyst's page
+ * fills: Founder's composer has none). Getting started's card hangs under it
+ * (a local install has no Helix MCP, so no card). Founder's page has it too.
  */
 export function ChatBar({
   title,
   tag,
   onBack,
+  scope,
   children,
 }: {
   title?: string;
   tag?: string;
   onBack?: () => void;
+  scope?: ReactNode;
   children: ReactNode;
 }) {
   // Its prompt has an agent read the database: not for who reads through grants.
-  const reads = useReadAccess();
+  const reads = useReadAccess(),
+    { ontology } = useOntology();
   return (
     <>
       <header className="ak-bar">
@@ -421,7 +665,9 @@ export function ChatBar({
           <span className="ak-bar-title" />
         )}
         {tag && <Tag>{tag}</Tag>}
+        <ReadSubgraphs ontology={ontology} />
         {children}
+        {scope}
       </header>
       {!SELF_HOSTED && reads === "database" && <ProductionCard />}
     </>
@@ -436,7 +682,11 @@ export type Load =
  * A thread's questions, oldest first, following the newest answer unless
  * scrolled up, and the follow-up composer pinned under them. `readOnly`
  * (Founder's page, for an Analyst thread from before it): no composer, but
- * a note that Founder goes on from here, with New chat.
+ * a note that Founder goes on from here, with New chat. `scope` (only the
+ * Analyst's page passes it): the scope control in the bar, whose value is
+ * what the next question reads (threadScope) until the asker changes it,
+ * and Search the rest on the questions that offer it, sent as the
+ * follow-up composer sends, so a refusal shows under it.
  */
 export function ThreadView({
   thread,
@@ -446,6 +696,7 @@ export function ThreadView({
   picker,
   notice,
   onBack,
+  scope,
   readOnly = false,
 }: {
   thread: string;
@@ -456,6 +707,7 @@ export function ThreadView({
   picker: ReactNode;
   notice: ReactNode;
   onBack: () => void;
+  scope?: ScopeSetup;
   readOnly?: boolean;
 }) {
   const { id: ws } = useWorkspace(),
@@ -465,12 +717,24 @@ export function ThreadView({
   const questions = threadsOf(list.data?.questions || [])[0]?.questions || [];
   const first = questions[0],
     last = questions[questions.length - 1];
+  // The follow-up's scope: as the thread left it, until the asker changes
+  // it; each question sent (Search the rest's too) clears the change.
+  const asker = useAsker();
+  const [picked, setChosen] = useState<ScopeChoice | null>(null);
+  const chosen = scope ? offered(picked, scope) : null;
+  const inherited = scope?.options.length
+    ? threadScope(questions, scope.names)
+    : null;
+  const choice = chosen ?? inherited;
+  const control = scope && (
+    <ScopeControl options={scope.options} value={choice} onChange={setChosen} />
+  );
   // A thread is answered as of its questions' day: follow-ups keep it.
   const validAt = questionValidAt(last);
   const tag = readOnly
     ? "Earlier question"
     : validAt
-      ? `As of ${validAt}`
+      ? `As of ${formatDate(validAt, false)}`
       : undefined;
   useTitle(first?.question);
   // A narrow screen's way back to the threads; Founder's page has none (its
@@ -484,6 +748,14 @@ export function ThreadView({
     stick = useRef(true),
     top = useRef(0),
     [away, setAway] = useState(false);
+  // A follow-up being asked shows at the end at once, until the list holds
+  // it (its id, once asked).
+  const [sending, setSending] = useState<{
+    question: string;
+    id?: string;
+  } | null>(null);
+  const pending =
+    sending && !questions.some((q) => q.id === sending.id) ? sending : null;
   const toEnd = (smooth = false) =>
     scroller.current?.scrollTo({
       top: scroller.current.scrollHeight,
@@ -513,6 +785,7 @@ export function ThreadView({
           title={list.isPending ? title : undefined}
           tag={tag}
           onBack={back}
+          scope={list.isPending ? undefined : control}
         >
           {picker}
         </ChatBar>
@@ -529,7 +802,7 @@ export function ThreadView({
               title={
                 list.isError ? "Couldn’t read this thread" : "No such thread"
               }
-              text={list.error?.message}
+              text={errorText(list.error)}
               action={
                 <Button onClick={onBack}>
                   {readOnly ? "Back to Founder" : "New thread"}
@@ -542,7 +815,12 @@ export function ThreadView({
     );
   return (
     <div className="ak-chat">
-      <ChatBar title={first.question || "Thread"} tag={tag} onBack={back}>
+      <ChatBar
+        title={first.question || "Thread"}
+        tag={tag}
+        onBack={back}
+        scope={readOnly ? undefined : control}
+      >
         {picker}
       </ChatBar>
       <div
@@ -573,8 +851,38 @@ export function ThreadView({
         >
           {notice}
           {questions.map((q) => (
-            <QuestionCard key={q.id} question={q} budget={budget} />
+            <QuestionCard
+              key={q.id}
+              question={q}
+              budget={budget}
+              {...(scope && !readOnly
+                ? {
+                    searchBusy: asker.pending || isLiveQuestion(last),
+                    onSearchRest: (
+                      asked: FoundryQuestion,
+                      placement: SearchTheRest["placement"],
+                    ) =>
+                      void asker
+                        .send(
+                          searchRestRequest(asked, thread, crypto.randomUUID()),
+                        )
+                        .then((sent) => {
+                          if (!sent) return;
+                          trackEvent("question_searched_rest", { placement });
+                          setChosen(null);
+                          stick.current = true;
+                        }),
+                  }
+                : {})}
+            />
           ))}
+          {pending && (
+            <PendingQuestion
+              question={pending.question}
+              focus={questionFocus(last)}
+              validAt={validAt}
+            />
+          )}
         </div>
       </div>
       <div className="ak-dock">
@@ -610,8 +918,16 @@ export function ThreadView({
             focus={questionFocus(last)}
             validAt={validAt}
             busy={isLiveQuestion(last)}
-            onAsked={() => {
+            asker={asker}
+            scope={choice ? scopeRequest(choice, chosen !== null) : undefined}
+            onSending={(question) => {
+              if (question) stick.current = true;
+              setSending(question === null ? null : { question });
+            }}
+            onAsked={(q) => {
+              setChosen(null);
               stick.current = true;
+              setSending((s) => s && { ...s, id: q.id });
             }}
           />
         )}
@@ -830,6 +1146,56 @@ function useSeen(ref: RefObject<Element | null>) {
 }
 
 /**
+ * A question just asked, while the WFE takes it: shown at once where its
+ * card will be, as the card looks while queued (what was asked, then the
+ * reply starting), until the list holds the question.
+ */
+function PendingQuestion({
+  question,
+  focus,
+  validAt,
+}: {
+  question: string;
+  focus?: EntityRef;
+  validAt?: string;
+}) {
+  const [at] = useState(() => new Date().toISOString());
+  return (
+    <article className="ak-turn" aria-label={`Question: ${question}`} aria-busy>
+      <h2 className="ak-question">
+        <span className="hf-sr-only">You asked: </span>
+        <span>{question}</span>
+      </h2>
+      <p className="ak-question-meta">
+        {focus && `About ${focus.type} ${focus.id} · `}
+        {validAt && (
+          <>
+            As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+            {" · "}
+          </>
+        )}
+        <RelativeTime value={at} />
+      </p>
+      <div className="ak-reply">
+        <Avatar />
+        <div className="ak-reply-body">
+          <section className="ak-trace is-working">
+            <div className="ak-trace-head">
+              <button type="button" className="ak-trace-toggle" disabled>
+                <span className="ak-trace-status" role="status">
+                  <span className="ak-trace-dot" aria-hidden />
+                  Starting…
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
  * One question as a turn of the conversation: what was asked, then the
  * reply: its steps, then how it ended. An ended question from a list has
  * no outputs: once it is near the view and its answer has visuals, or a
@@ -838,6 +1204,11 @@ function useSeen(ref: RefObject<Element | null>) {
  * (`asked`), which the conversation shows already, and the avatar
  * (`avatar`); there it says no time of its own (its turn's footer does).
  * In the dock (`compact`) its sources show as chips only, no cards.
+ * On a version with subgraphs, Tags under its outcome say where it read,
+ * wherever it shows. Search the rest (asking it again of every subgraph,
+ * searchRest) shows only where it is given `onSearchRest`: the Analyst's
+ * thread, never Founder's or the sample's, whose agent or tour asks again
+ * itself. `searchBusy` holds it while another question is being asked.
  */
 export function QuestionCard({
   question: listed,
@@ -845,15 +1216,23 @@ export function QuestionCard({
   asked = true,
   avatar = true,
   compact = false,
+  onSearchRest,
+  searchBusy = false,
 }: {
   question: FoundryQuestion;
   budget?: QuestionBudget | null;
   asked?: boolean;
   avatar?: boolean;
   compact?: boolean;
+  onSearchRest?: (
+    q: FoundryQuestion,
+    placement: SearchTheRest["placement"],
+  ) => void;
+  searchBusy?: boolean;
 }) {
   const { id: ws, notify } = useWorkspace(),
-    { id: o } = useOntology(),
+    { id: o, ontology } = useOntology(),
+    access = useReadAccess(),
     qc = useQueryClient(),
     // The Founder turn it is shown in, whose rail shows its steps.
     turnTrace = useTurnTrace();
@@ -894,6 +1273,29 @@ export function QuestionCard({
     [read, listed, budget, first],
   );
   const citations = view.kind === "answered" ? view.result.citations : [];
+  // Where it read, on a version with subgraphs: its route names the steps
+  // that opened subgraphs, and its Tags.
+  const where = "result" in view && view.result ? view.result.scope : undefined;
+  const loads = useQuery({
+    ...ontologyQueries.loads(ws, o),
+    enabled: !!onSearchRest,
+  });
+  const placement = onSearchRest
+    ? searchRest(q, {
+        surface: "analyst",
+        subgraphScopes: !!ontology.subgraphScopes,
+        canAsk: access !== "none",
+        loads: loads.data?.loads,
+      })
+    : "none";
+  const searchTheRest =
+    placement === "none"
+      ? undefined
+      : {
+          placement,
+          busy: searchBusy,
+          onSearch: () => onSearchRest?.(q, placement),
+        };
   // The cited entities are named as their pages name them, once near the
   // view: a long thread doesn't read the names of every answer it holds.
   const { named, naming, ...links } = useCitations(
@@ -934,7 +1336,7 @@ export function QuestionCard({
         queryKey: [ws, "ontology", o, "questions"],
       });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setCancelling(false);
     }
@@ -1031,7 +1433,7 @@ export function QuestionCard({
               <div className="ak-call-head">
                 <StepMark step={s} live={live} />
                 <span className="ak-call-what">
-                  <strong>{stepHeading(s)}</strong>
+                  <strong>{stepHeading(s, where)}</strong>
                 </span>
               </div>
             </li>
@@ -1040,14 +1442,14 @@ export function QuestionCard({
           <>
             <StepMark step={s} live={live} />
             <code className="ak-call-tool">{s.tool || "result"}</code>
-            <span className="ak-call-what" title={stepHeading(s)}>
+            <span className="ak-call-what" title={stepHeading(s, where)}>
               {t?.path ??
                 said ??
                 (graph !== undefined
                   ? "A graph query"
                   : s.tool === "answer"
                     ? "Drafted an answer"
-                    : stepHeading(s))}
+                    : stepHeading(s, where))}
             </span>
             {result && <span className="ak-call-result">{result}</span>}
             {opens && (
@@ -1059,7 +1461,7 @@ export function QuestionCard({
           <li
             key={i}
             id={evidence && stepId(evidence)}
-            aria-label={`Step ${i + 1}: ${stepHeading(s)}`}
+            aria-label={`Step ${i + 1}: ${stepHeading(s, where)}`}
             className={cx(
               "ak-call",
               s.result
@@ -1185,7 +1587,7 @@ export function QuestionCard({
           <span className="ak-trace-now">
             {(current.query && queryText(current.query).path) ??
               stepInput(current, known) ??
-              stepHeading(current)}
+              stepHeading(current, where)}
           </span>
         </>
       ) : worked ? (
@@ -1234,8 +1636,14 @@ export function QuestionCard({
           </h2>
           <p className="ak-question-meta">
             {focus && `About ${focus.type} ${focus.id} · `}
-            {validAt && `As of ${validAt} · `}
-            {formatRelative(q.createdAt || "")}
+            {validAt && (
+              <>
+                As of{" "}
+                <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+                {" · "}
+              </>
+            )}
+            <RelativeTime value={q.createdAt || ""} />
           </p>
         </>
       )}
@@ -1301,6 +1709,8 @@ export function QuestionCard({
             reading={reading}
             compact={compact}
             embedded={!asked}
+            record={where}
+            searchTheRest={searchTheRest}
           />
         </div>
       </div>
@@ -1308,7 +1718,94 @@ export function QuestionCard({
   );
 }
 
-/** How an ended question ended, under its steps; nothing while it runs. */
+/** Search the rest as a question offers it: how, and what it does. */
+type SearchTheRest = {
+  placement: "primary" | "secondary";
+  busy: boolean;
+  onSearch: () => void;
+};
+
+/** Search the rest: the question asked again of every subgraph. */
+function SearchRestButton({ search }: { search: SearchTheRest }) {
+  return (
+    <Button
+      size="sm"
+      variant={search.placement === "primary" ? "primary" : "secondary"}
+      icon={Boxes}
+      disabled={search.busy}
+      title="Ask this again of every subgraph"
+      onClick={search.onSearch}
+    >
+      Search the rest
+    </Button>
+  );
+}
+
+/**
+ * Where a question of a version with subgraphs read, under its outcome: a
+ * Tag per subgraph it read (Widened once it widened, or All subgraphs), and
+ * an answer's secondary Search the rest, for one that left some unopened.
+ * Nothing for a version without subgraphs.
+ */
+function ScopeRow({
+  record,
+  search,
+  loadId,
+}: {
+  record?: AskScopeRecord | null;
+  search?: SearchTheRest;
+  loadId?: string;
+}) {
+  const { id: ws, grantee } = useWorkspace(),
+    { id: o } = useOntology();
+  const tags = scopeTags(record),
+    secondary = search?.placement === "secondary" ? search : undefined;
+  // A subgraph it read whose current-load row is reloading, failed or
+  // partly read: said under the Tags, from the loads the page reads anyway.
+  const named = record && record.mode !== "all" ? readNames(record) : [];
+  const loads = useQuery({
+    ...ontologyQueries.loads(ws, o),
+    enabled: named.length > 0 && !grantee,
+  });
+  const notes = scopeReloadNotes(
+    named,
+    loads.data?.loads?.find((l) => l.current),
+    loadId,
+  );
+  if (!tags.length && !secondary) return null;
+  return (
+    <div className="ak-scope">
+      {tags.length > 0 && (
+        <ul className="ak-scope-tags" aria-label="Subgraphs read">
+          {tags.map((t) => (
+            <li key={`${t.kind}:${t.label}`}>
+              <Tag icon={t.kind === "subgraph" ? undefined : Boxes}>
+                {t.label}
+              </Tag>
+            </li>
+          ))}
+        </ul>
+      )}
+      {secondary && <SearchRestButton search={secondary} />}
+      {notes.length > 0 && (
+        <ul className="ak-scope-notes">
+          {notes.map((n) => (
+            <li key={n}>
+              <Ticked text={n} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * How an ended question ended, under its steps; nothing while it runs. On a
+ * version with subgraphs, where it read follows (ScopeRow), and one not
+ * found in what it read (`not_opened`) says where it looked and offers
+ * Search the rest, never a new draft: what it needs may be in the rest.
+ */
 function Outcome({
   q,
   view,
@@ -1320,6 +1817,8 @@ function Outcome({
   reading,
   compact,
   embedded,
+  record,
+  searchTheRest,
 }: {
   q: FoundryQuestion;
   view: QuestionView;
@@ -1331,12 +1830,17 @@ function Outcome({
   reading: boolean;
   compact: boolean;
   embedded: boolean;
+  record?: AskScopeRecord | null;
+  searchTheRest?: SearchTheRest;
 }) {
   const { id: o } = useOntology(),
     { grantee, role } = useWorkspace(),
     // Drafting a version is Ontologies' to change (Settings › Roles).
     drafts = useAreaAccess("ontologies") === "edit",
     readsPart = useReadsPart();
+  const where = (
+    <ScopeRow record={record} search={searchTheRest} loadId={q.loadId} />
+  );
   switch (view.kind) {
     case "waiting":
     case "held":
@@ -1355,32 +1859,61 @@ function Outcome({
       );
     case "failed":
       return (
-        <Callout
-          icon={CircleAlert}
-          tone="danger"
-          title="It couldn’t answer"
-          text={
-            <>
-              <SettingsLinked text={view.error} />
-            </>
-          }
-        />
+        <>
+          <Callout
+            icon={CircleAlert}
+            tone="danger"
+            title="It couldn’t answer"
+            text={
+              <>
+                <SettingsLinked text={view.error} />
+              </>
+            }
+          />
+          {where}
+        </>
       );
     case "budget_exhausted": {
       const stop = budgetStop(view.result.limit, budget);
       return (
-        <Callout
-          icon={Gauge}
-          tone="danger"
-          title={stop.headline}
-          text={stop.text}
-        />
+        <>
+          <Callout
+            icon={Gauge}
+            tone="danger"
+            title={stop.headline}
+            text={stop.text}
+          />
+          {where}
+        </>
       );
     }
     case "cannot_answer": {
       const gap = view.result.kind,
         // A property or link the ontology lacks: owners and admins add it.
         missing = gapDraft(q.question || "", view.result);
+      if (gap === "not_opened")
+        return (
+          <>
+            <Callout
+              icon={SearchX}
+              tone="muted"
+              title={CANNOT_ANSWER_LABELS.not_opened}
+              text={
+                <>
+                  {notFoundIn(record)}{" "}
+                  {view.result.reason || "What it read doesn’t say."}
+                  {searchTheRest?.placement === "primary" && (
+                    <span className="ak-draft">
+                      <SearchRestButton search={searchTheRest} />
+                    </span>
+                  )}
+                </>
+              }
+            />
+            {where}
+            {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
+          </>
+        );
       // Graded as an answer is: that it couldn't answer may be wrong.
       return (
         <>
@@ -1420,6 +1953,7 @@ function Outcome({
               </>
             }
           />
+          {where}
           {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
         </>
       );
@@ -1436,6 +1970,7 @@ function Outcome({
           reading={reading}
           compact={compact}
           embedded={embedded}
+          where={where}
         />
       );
   }
@@ -1461,6 +1996,7 @@ function Answer({
   reading,
   compact,
   embedded,
+  where,
 }: {
   q: FoundryQuestion;
   view: Extract<QuestionView, { kind: "answered" }>;
@@ -1471,6 +2007,8 @@ function Answer({
   reading: boolean;
   compact?: boolean;
   embedded?: boolean;
+  // Where it read (ScopeRow), after its text and visuals.
+  where?: ReactNode;
 }) {
   const result = view.result;
   const { blocks, sources } = answerView(
@@ -1528,7 +2066,11 @@ function Answer({
       {!compact && cited.length > 0 && (
         <SourceCards sources={cited} onShowStep={showStep} />
       )}
-      {validAt && <p className="ak-answer-asof">As of {validAt}</p>}
+      {validAt && (
+        <p className="ak-answer-asof">
+          As of <time dateTime={validAt}>{formatDate(validAt, false)}</time>
+        </p>
+      )}
       {placed.map((after, i) => (
         <Fragment key={i}>
           {shown.has(i) && block(shown.get(i)!)}
@@ -1565,6 +2107,7 @@ function Answer({
           })}
         </Fragment>
       ))}
+      {where}
       {!embedded && (
         <AnswerFoot
           text={answerCopy(blocks)}
@@ -1579,8 +2122,9 @@ function Answer({
 /**
  * Add <property or link> to the ontology: Generate, its goal saying what the
  * question lacked, reading what the current version reads: the connectors
- * and API sources of the generation that drafted it (a revision's or a
- * version without one leaves Generate's defaults) and its sets. Disabled
+ * and API sources of the generation that drafted it (a draft or a subgraph
+ * plan's step; a revision's or a version without one leaves Generate's
+ * defaults) and its sets. Disabled
  * until those are read; one that can't be read leaves Generate's default.
  */
 function GapDraft({
@@ -1616,11 +2160,17 @@ function GapDraft({
         {draft.label}
       </Button>
     );
+  // What drafted the version read sources: a draft, or a subgraph plan's
+  // step (its tables are every source the plan's steps have read so far).
+  const drafts =
+    g && (generationKind(g) === "draft" || generationKind(g) === "step")
+      ? g
+      : undefined;
   const picks =
     v && connectors.data && sets.data
       ? generationPicks(
           {
-            tables: g && !g.revision ? g.tables : [],
+            tables: drafts?.tables ?? [],
             documentSetIds: v.documentSetIds,
           },
           connectors.data.connectors || [],
@@ -1635,11 +2185,10 @@ function GapDraft({
         goal: draft.goal,
         ...(picks && {
           documentSetIds: picks.documentSetIds,
-          ...(g &&
-            !g.revision && {
-              connectorIds: picks.connectorIds,
-              eventSources: picks.eventSources,
-            }),
+          ...(drafts && {
+            connectorIds: picks.connectorIds,
+            eventSources: picks.eventSources,
+          }),
         }),
       })}
       onClick={() => trackEvent("gap_draft_opened", { kind: draft.kind })}
@@ -1649,10 +2198,58 @@ function GapDraft({
   );
 }
 
+/** What asks a question, and its last send: pending, or why it was refused. */
+type Asker = {
+  send: (request: AskQuestionRequest) => Promise<FoundryQuestion | undefined>;
+  pending: boolean;
+  error: unknown;
+};
+
+/**
+ * Sends questions, one at a time: the question asked, or undefined once the
+ * WFE refused it (`error` says why). It joins its thread's list in place, read
+ * again behind it, so the thread shows what was asked at once.
+ */
+function useAsker(): Asker {
+  const { id: ws } = useWorkspace(),
+    { id: o } = useOntology(),
+    qc = useQueryClient();
+  const [pending, setPending] = useState(false),
+    [error, setError] = useState<unknown>(null);
+  const send = async (request: AskQuestionRequest) => {
+    setPending(true);
+    setError(null);
+    try {
+      const r = await askQuestion(ws, o, request);
+      void recordQuestionAsked();
+      qc.setQueryData<ListQuestionsResponse>(
+        questionQueries.list(ws, o, r.question.threadId || r.question.id)
+          .queryKey,
+        (was) =>
+          was?.questions?.some((q) => q.id === r.question.id)
+            ? was
+            : { ...was, questions: [...(was?.questions || []), r.question] },
+      );
+      void qc.invalidateQueries({
+        queryKey: [ws, "ontology", o, "questions"],
+      });
+      return r.question;
+    } catch (e) {
+      setError(e);
+      return undefined;
+    } finally {
+      setPending(false);
+    }
+  };
+  return { send, pending, error };
+}
+
 /**
  * Asks a question: a new thread (optionally about one entity) or, docked
  * under a thread, a follow-up in `thread`. Only a ready or partial load can
- * be asked about.
+ * be asked about. `scope` is sent as it is (undefined: the thread's);
+ * `asker`, when given, is the thread's, which Search the rest sends through
+ * too, so its refusal shows here.
  */
 // The composer where the user's role may ask: at View in the Analyst
 // (Settings › Roles) the page reads, and says why it asks nothing.
@@ -1671,7 +2268,10 @@ function AskComposer({
   validAt,
   busy,
   docked,
+  scope,
+  asker: shared,
   suggestions = [],
+  onSending,
   onAsked,
 }: {
   load: Load;
@@ -1681,18 +2281,21 @@ function AskComposer({
   validAt?: string;
   busy?: boolean;
   docked?: boolean;
-  // Questions under the box that a click asks at once.
-  suggestions?: string[];
+  scope?: FoundryQuestionScope;
+  asker?: Asker;
+  // Questions under the box that a click asks at once, each with the
+  // subgraph it came from on a version with subgraphs.
+  suggestions?: AskSuggestion[];
+  // The question being asked, as it is sent (shown at once, before the
+  // WFE answers), and null once it failed (its text back in the box).
+  onSending?: (question: string | null) => void;
   onAsked?: (q: FoundryQuestion) => void;
 }) {
-  const { id: ws } = useWorkspace(),
-    { id: o } = useOntology(),
-    qc = useQueryClient();
+  const own = useAsker(),
+    { send, pending, error } = shared ?? own;
   const [text, setText] = useState(""),
     [about, setAbout] = useState(focus),
-    [token, setToken] = useState(() => crypto.randomUUID()),
-    [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(null);
+    [token, setToken] = useState(() => crypto.randomUUID());
   // Locally, questions wait for an AI provider: the WFE refuses them until
   // an owner chooses one.
   const aiReady = useAiConfigured();
@@ -1701,31 +2304,41 @@ function AskComposer({
   const ready = !!load && askable(load.status);
   const length = [...text.trim()].length,
     tooLong = length > MAX_QUESTION;
+  // What the Ask button and the suggestions wait for; ⌘Enter submits the
+  // form whatever the button says, so submit checks it too.
+  const canAsk = ready && !busy && aiReady !== false;
+  // The question shows at once (onSending) and the box empties; the WFE's
+  // question then joins its thread's list in place, read again behind it.
+  // A refusal puts the text back and says why, with the same client token,
+  // so asking again is the same question.
   const submit = async (question = text.trim()) => {
-    if (!load) return;
-    setPending(true);
-    setError(null);
-    try {
-      const r = await askQuestion(ws, o, {
-        loadId: load.id,
-        question,
-        ...(thread ? { threadId: thread } : {}),
-        ...(about ? { focusJson: JSON.stringify(about) } : {}),
-        ...(validAt ? { validAt } : {}),
-        clientToken: token,
-      });
-      setText("");
-      setToken(crypto.randomUUID());
-      void recordQuestionAsked();
-      await qc.invalidateQueries({
-        queryKey: [ws, "ontology", o, "questions"],
-      });
-      onAsked?.(r.question);
-    } catch (e) {
-      setError(e);
-    } finally {
-      setPending(false);
+    if (
+      !load ||
+      !canAsk ||
+      pending ||
+      !question ||
+      [...question].length > MAX_QUESTION
+    )
+      return;
+    const typed = question === text.trim();
+    if (typed) setText("");
+    onSending?.(question);
+    const asked = await send({
+      loadId: load.id,
+      question,
+      ...(thread ? { threadId: thread } : {}),
+      ...(about ? { focusJson: JSON.stringify(about) } : {}),
+      ...(validAt ? { validAt } : {}),
+      ...(scope ? { scope } : {}),
+      clientToken: token,
+    });
+    if (!asked) {
+      if (typed) setText((now) => now || question);
+      onSending?.(null);
+      return;
     }
+    setToken(crypto.randomUUID());
+    onAsked?.(asked);
   };
   // The load as the area names it: "the current load (v3)", or "the v3 load".
   const named =
@@ -1741,10 +2354,11 @@ function AskComposer({
         ? `${named!.charAt(0).toUpperCase() + named!.slice(1)} can’t be asked about until it’s written.`
         : busy
           ? "You can ask a follow-up once this answer is ready."
-          : `Answers from ${named}${validAt ? ` as of ${validAt}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${MOD}Enter to ask`;
+          : `Answers from ${named}${validAt ? ` as of ${formatDate(validAt, false)}` : ""}${thread ? ", using this thread’s earlier answers" : ""} · ${formatKeys("mod+Enter")} to ask`;
   return (
     <form
       className="ag-composer"
+      data-toast-avoid
       aria-label={thread ? "Ask a follow-up" : "Ask a question"}
       aria-busy={pending || undefined}
       onSubmit={(e) => {
@@ -1793,7 +2407,11 @@ function AskComposer({
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (
+              e.key === "Enter" &&
+              (e.metaKey || e.ctrlKey) &&
+              !composing(e)
+            ) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }
@@ -1804,14 +2422,7 @@ function AskComposer({
           className="ag-send"
           aria-label="Ask"
           title="Ask"
-          disabled={
-            pending ||
-            !ready ||
-            busy ||
-            !text.trim() ||
-            tooLong ||
-            aiReady === false
-          }
+          disabled={pending || !canAsk || !text.trim() || tooLong}
         >
           {pending ? (
             <LoaderCircle size={17} className="hf-spin" aria-hidden />
@@ -1826,7 +2437,7 @@ function AskComposer({
       <AiRefusal action="Asking questions" error={error} ready={aiReady}>
         {!!error && (
           <p className="ag-status is-error" role="alert">
-            <SettingsLinked text={sentence((error as Error).message)} />
+            <SettingsLinked text={errorText(error)} />
           </p>
         )}
       </AiRefusal>
@@ -1836,16 +2447,17 @@ function AskComposer({
           role="group"
           aria-label="Suggested questions"
         >
-          {suggestions.map((q) => (
+          {suggestions.map((s) => (
             <button
-              key={q}
+              key={s.question}
               type="button"
               className="ak-suggestion"
-              disabled={pending || !ready || busy || aiReady === false}
-              onClick={() => void submit(q)}
+              disabled={pending || !canAsk}
+              onClick={() => void submit(s.question)}
             >
               <CornerDownRight size={14} aria-hidden />
-              <span>{q}</span>
+              <span>{s.question}</span>
+              {s.subgraph && <Tag>{s.subgraph}</Tag>}
             </button>
           ))}
         </div>
@@ -1874,7 +2486,8 @@ export function AskDrawer({
     { id: o } = useOntology();
   const loads = useQuery(ontologyQueries.loads(ws, o));
   const load = loads.data?.loads?.find((l) => l.id === loadId);
-  const [asked, setAsked] = useState<FoundryQuestion | null>(null);
+  const [asked, setAsked] = useState<FoundryQuestion | null>(null),
+    [sending, setSending] = useState<string | null>(null);
   const live = useQuery({
     ...questionQueries.question(ws, o, asked?.id || ""),
     enabled: !!asked,
@@ -1902,7 +2515,15 @@ export function AskDrawer({
             </ButtonLink>
           </>
         ) : (
-          <Composer load={load} focus={focus} onAsked={setAsked} />
+          <>
+            {sending && <PendingQuestion question={sending} focus={focus} />}
+            <Composer
+              load={load}
+              focus={focus}
+              onSending={setSending}
+              onAsked={setAsked}
+            />
+          </>
         )}
       </div>
     </Dialog>

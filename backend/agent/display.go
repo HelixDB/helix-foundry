@@ -581,6 +581,10 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		// A card has no shape for a split: a person makes one on the version's page.
+		if p.Partition != nil {
+			return nil, status.Error(codes.FailedPrecondition, "split an ontology on its version's Subgraphs tab in Foundry")
+		}
 		out := ReviseDisplay{Ontology: ontology, Version: version(p.VersionID), DryRun: p.DryRun, Edits: make([]EditDisplay, 0, len(p.Edits))}
 		for _, e := range p.Edits {
 			if e.Put != nil {

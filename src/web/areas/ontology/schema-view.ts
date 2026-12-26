@@ -11,44 +11,77 @@ export type Point = [number, number];
 export const ZOOM = { min: 0.2, max: 2 } as const;
 /** Room kept between the schema and the frame's edges. */
 export const PAD = 24;
+/**
+ * The strip the zoom toolbar takes at the frame's foot, kept clear below
+ * PAD, so the toolbar never covers a card at rest.
+ */
+export const TOOLBAR = 44;
 
 const clampK = (k: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, k));
 
 /**
- * The whole schema filling the frame, centred: as large as the frame's
- * tighter side allows, within ZOOM.
+ * The whole schema filling the frame, centred above the toolbar's strip: as
+ * large as the frame's tighter side allows, within ZOOM.
  *
  * @example
- * fit({ w: 1000, h: 500 }, { w: 524, h: 400 }) // { x: 24, y: 81, k: 0.476 }
+ * fit({ w: 1000, h: 500 }, { w: 524, h: 444 }) // { x: 24, y: 81, k: 0.476 }
  */
 export function fit(content: Size, frame: Size): View {
   const k = clampK(
-    Math.min((frame.w - 2 * PAD) / content.w, (frame.h - 2 * PAD) / content.h),
+    Math.min(
+      (frame.w - 2 * PAD) / content.w,
+      (frame.h - 2 * PAD - TOOLBAR) / content.h,
+    ),
   );
   return clamp({ x: PAD, y: PAD, k }, content, frame);
 }
 
 /**
- * Keeps the schema where it can be read: along an axis it fits, centred;
- * along one it overflows, its edges no further in than PAD, as a scrolled
- * box's are. A pan that clamp() undoes is one the frame can't make, so the
- * page may scroll instead.
+ * Where the schema may rest at scale `k`, per axis: its least and most
+ * translation. Along an axis it fits, both are the centred place; along one
+ * it overflows, its edges come no further in than PAD (and its foot no
+ * further up than the toolbar's strip), as a scrolled box's are.
  *
  * @example
- * clamp({ x: 500, y: 0, k: 1 }, { w: 1000, h: 100 }, { w: 400, h: 300 })
+ * limits(1, { w: 1000, h: 100 }, { w: 400, h: 344 })
+ * // { x: [-624, 24], y: [100, 100] }
+ */
+export function limits(
+  k: number,
+  content: Size,
+  frame: Size,
+): { x: Point; y: Point } {
+  const axis = (size: number, room: number): Point => {
+    const drawn = size * k;
+    if (drawn + 2 * PAD <= room)
+      return [(room - drawn) / 2, (room - drawn) / 2];
+    return [room - drawn - PAD, PAD];
+  };
+  return {
+    x: axis(content.w, frame.w),
+    y: axis(content.h, frame.h - TOOLBAR),
+  };
+}
+
+/** Whether a drag can move the schema along each axis at scale `k`. */
+export function pans(k: number, content: Size, frame: Size) {
+  const { x, y } = limits(k, content, frame);
+  return { x: x[0] < x[1], y: y[0] < y[1] };
+}
+
+/**
+ * Keeps the schema where it can be read, within its limits(). A pan that
+ * clamp() undoes is one the frame can't make, so the page may scroll
+ * instead.
+ *
+ * @example
+ * clamp({ x: 500, y: 0, k: 1 }, { w: 1000, h: 100 }, { w: 400, h: 344 })
  * // { x: 24, y: 100, k: 1 }: the left edge PAD in, the height centred
  */
 export function clamp(v: View, content: Size, frame: Size): View {
-  const axis = (at: number, size: number, room: number) => {
-    const drawn = size * v.k;
-    if (drawn + 2 * PAD <= room) return (room - drawn) / 2;
-    return Math.min(PAD, Math.max(room - drawn - PAD, at));
-  };
-  return {
-    x: axis(v.x, content.w, frame.w),
-    y: axis(v.y, content.h, frame.h),
-    k: v.k,
-  };
+  const { x, y } = limits(v.k, content, frame),
+    hold = (at: number, [lo, hi]: Point) => Math.min(hi, Math.max(lo, at));
+  return { x: hold(v.x, x), y: hold(v.y, y), k: v.k };
 }
 
 /**
@@ -71,10 +104,10 @@ export function zoomAt(v: View, k: number, at: Point): View {
 /**
  * The view that shows `box` (in the schema's units) whole, moving as little
  * as it can, or `v` itself when it already does: a card the keyboard
- * reaches comes into view.
+ * reaches comes into view, above the toolbar's strip.
  *
  * @example
- * reveal({ x: 0, y: 0, k: 1 }, { x: 900, y: 0, w: 200, h: 100 }, { w: 1000, h: 500 })
+ * reveal({ x: 0, y: 0, k: 1 }, { x: 900, y: 0, w: 200, h: 100 }, { w: 1000, h: 544 })
  * // { x: -124, y: 24, k: 1 }
  */
 export function reveal(
@@ -92,7 +125,7 @@ export function reveal(
   };
   return {
     x: axis(v.x, box.x, box.w, frame.w),
-    y: axis(v.y, box.y, box.h, frame.h),
+    y: axis(v.y, box.y, box.h, frame.h - TOOLBAR),
     k: v.k,
   };
 }

@@ -14,6 +14,11 @@ import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { config, db, resetState } from "../../mock/state";
+import {
+  AREAS_ONTOLOGY,
+  AREAS_SPLIT,
+  seedSubgraphFixture,
+} from "../../mock/fixtures/subgraphs";
 
 // The mock's audit log behaves as the backend's ListFoundryAuditEvents and
 // ExportFoundryAuditEvents (backend/api/audit_list.go over
@@ -514,6 +519,91 @@ describe("mock audit log", () => {
       ).status,
     ).toBe(403);
     expect((await newest()).id).toBe(before);
+  });
+
+  it("records a subgraph plan's writes and a subgraph's verification, as the backend's catalog keeps them", async () => {
+    seedSubgraphFixture();
+    const O = `${W}/ontologies/${AREAS_ONTOLOGY}`;
+    const plan: wfe.DraftPlan = {
+      goal: "Refunds.",
+      entries: [
+        {
+          name: "refunds",
+          description: "Refunds of invoices.",
+          uses: ["core"],
+          sources: [
+            { table: { connectorId: "conn_acme_stripe", table: "refunds" } },
+          ],
+          mode: "draft",
+        },
+      ],
+    };
+    const newest = async () => ((await list()).body as Page).events![0]!;
+    const created = await call("POST", `${O}/plans`, { plan });
+    expect(created.status).toBe(200);
+    const id = created.body.plan.id as string;
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_CREATED",
+      area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+      resource: {
+        type: "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN",
+        id,
+        ontologyId: AREAS_ONTOLOGY,
+      },
+      count: 1,
+    });
+    // Revision 0 is proto3's unset: it isn't kept.
+    expect((await newest()).fields ?? {}).toEqual({});
+    const updated = await call("PATCH", `${O}/plans/${id}`, {
+      revision: 0,
+      plan,
+    });
+    expect(updated.status).toBe(200);
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
+      resource: { id },
+      count: 1,
+    });
+    const cancelled = await call("POST", `${O}/plans/${id}:run`, {
+      revision: updated.body.plan.revision,
+      cancel: {},
+    });
+    expect(cancelled.status).toBe(200);
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
+      resource: { id },
+      fields: { action: "cancel", revision: "1" },
+    });
+    // A refused run records nothing.
+    const before = (await newest()).id;
+    expect(
+      (
+        await call("POST", `${O}/plans/${id}:run`, {
+          revision: cancelled.body.plan.revision,
+          cancel: {},
+        })
+      ).status,
+    ).toBe(400);
+    expect((await newest()).id).toBe(before);
+
+    const version = (await call("GET", `${O}/versions/${AREAS_SPLIT}`)).body
+      .version as wfe.OntologyVersion;
+    const core = version.subgraphs!.find((s) => s.name === "core")!;
+    const verified = await call(
+      "POST",
+      `${O}/versions/${AREAS_SPLIT}/subgraphs/core:verify`,
+      { digest: core.digest },
+    );
+    expect(verified.status).toBe(200);
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
+      resource: {
+        type: "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_VERSION",
+        id: AREAS_SPLIT,
+        ontologyId: AREAS_ONTOLOGY,
+      },
+      fields: { name: "core", digest: core.digest },
+    });
   });
 });
 

@@ -3,6 +3,7 @@ package filesource_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/filesource"
 )
@@ -65,6 +66,16 @@ func ExampleMerge() {
 	// id integer false
 	// amount float false
 	// note string true
+}
+
+func ExampleNormalize() {
+	out, _ := filesource.Normalize([]byte(`[ "cut \ud83d", 1e400, 9007199254740993 ]`))
+	fmt.Println(string(out))
+	_, err := filesource.Normalize([]byte(strings.Repeat("[", 64) + strings.Repeat("]", 64)))
+	fmt.Println(errors.Is(err, filesource.ErrTooDeep), err)
+	// Output:
+	// ["cut �","1e400",9007199254740993]
+	// true nested more than 64 levels deep
 }
 
 func ExampleError() {

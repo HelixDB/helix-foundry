@@ -2852,9 +2852,9 @@ const QUESTION_LIVE = ["queued", "running"];
 /**
  * A question as helix_foundry_ask and helix_foundry_get_question give it
  * (integration.FoundryQuestionOutput): its result's queries without their
- * outputs, as lists give it. It has no earlier_attempts_usd_micros, which the
- * backend leaves out when no earlier attempt was charged: the mock never
- * tries a question twice.
+ * outputs, as lists give it, and the scope it was sent. It has no
+ * earlier_attempts_usd_micros, which the backend leaves out when no earlier
+ * attempt was charged: the mock never tries a question twice.
  */
 function questionOutput(q: FoundryQuestion) {
   const status = q.status || "queued";
@@ -2864,6 +2864,13 @@ function questionOutput(q: FoundryQuestion) {
     thread_id: q.threadId || q.id,
     load_id: q.loadId || "",
     question: q.question || "",
+    // The scope it was sent, as the MCP says it; none kept its thread's.
+    ...(q.scope && {
+      scope:
+        "pick" in q.scope
+          ? { mode: "pick", subgraphs: q.scope.pick.subgraphs }
+          : { mode: "auto" in q.scope ? "auto" : "all" },
+    }),
     status,
     done: !QUESTION_LIVE.includes(status),
     ...(q.resultJson && {

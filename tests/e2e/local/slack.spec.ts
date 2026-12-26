@@ -143,7 +143,7 @@ test("links to Helix, adds Slack through it, and lets the owner choose who uses 
   await people.getByRole("button", { name: "Remove U0BEA" }).click();
   await page
     .getByRole("dialog", { name: "Remove U0BEA?" })
-    .getByRole("button", { name: "Remove" })
+    .getByRole("button", { name: "Remove person" })
     .click();
   await expect(people.getByRole("listitem")).toHaveCount(1);
 

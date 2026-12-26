@@ -1,9 +1,9 @@
 import { useId } from "react";
-import { Copy, KeyRound, ShieldCheck } from "lucide-react";
+import { KeyRound, ShieldCheck } from "lucide-react";
 import type { S3ConnectorSetup } from "../../../shared/wfe";
-import { Button, cx } from "../../kit";
+import { CopyButton, cx } from "../../kit";
 import { External, sqlIdent } from "./connection-guides";
-import { Policy, useCopy } from "./connection-s3";
+import { Policy } from "./connection-s3";
 import {
   redshiftEndpoint,
   redshiftPermissionsPolicy,
@@ -40,8 +40,7 @@ export function RedshiftFields({
   keyFocus: { "data-autofocus"?: string };
   onChange: (patch: Partial<RedshiftForm>) => void;
 }) {
-  const copy = useCopy(),
-    ids = useId(),
+  const ids = useId(),
     roleOn = !!setup?.principalArn,
     endpoint = redshiftEndpoint(form.host),
     user = redshiftRoleUser(form.roleArn),
@@ -199,15 +198,15 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO ${user};`
                 className="hf-mono"
                 value={setup.externalId || ""}
               />
-              <Button
+              <CopyButton
                 size="sm"
                 variant="ghost"
-                icon={Copy}
+                text={setup.externalId || ""}
+                what="the external ID"
                 aria-label="Copy external ID"
-                onClick={() => void copy(setup.externalId || "", "external ID")}
               >
                 Copy
-              </Button>
+              </CopyButton>
             </div>
             <small className="muted">
               Unique to this workspace. Your role’s trust policy must require

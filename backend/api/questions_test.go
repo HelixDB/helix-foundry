@@ -104,6 +104,10 @@ func (s *questionStore) GetFoundryQuestion(_ context.Context, ontologyID, id str
 }
 
 func (s *questionStore) GetFoundryQuestionByClientToken(_ context.Context, ontologyID, token string) (*foundrymodel.FoundryQuestion, error) {
+	if s.tokenMisses > 0 {
+		s.tokenMisses--
+		return nil, foundrystore.ErrNotFound
+	}
 	for _, q := range s.questions {
 		if q.OntologyID == ontologyID && *q.ClientToken == token {
 			copied := *q
@@ -390,6 +394,222 @@ func TestAskFoundryQuestion(t *testing.T) {
 		store.refusal = foundrystore.ErrNotFound
 		if _, err := ask(s, "c1", "Who?"); status.Code(err) != codes.NotFound {
 			t.Fatalf("workspace gone: %v", err)
+		}
+	})
+}
+
+// A question's scope is stored as sent and answered back; a pick only where
+// choosing subgraphs is on, of the asked load's version's subgraphs.
+func TestAskFoundryQuestionScope(t *testing.T) {
+	auto := func(r *foundryv1.AskFoundryQuestionRequest) {
+		r.Scope = &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Auto_{Auto: &foundryv1.FoundryQuestionScope_Auto{}}}
+	}
+	all := func(r *foundryv1.AskFoundryQuestionRequest) {
+		r.Scope = &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_All_{All: &foundryv1.FoundryQuestionScope_All{}}}
+	}
+	pick := func(names ...string) func(*foundryv1.AskFoundryQuestionRequest) {
+		return func(r *foundryv1.AskFoundryQuestionRequest) {
+			r.Scope = &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Pick_{
+				Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: names}}}
+		}
+	}
+	// ver-1, the current load's version, is split; ver-0, load-0's, is whole.
+	split := func(t *testing.T, flag bool) (*Service, *questionStore) {
+		t.Helper()
+		s, store := questionService(t)
+		store.versions = append(store.versions,
+			&foundrymodel.OntologyVersion{ID: "ver-0", OntologyID: "ont-1", Version: 1},
+			&foundrymodel.OntologyVersion{ID: "ver-1", OntologyID: "ont-1", Version: 2, Subgraphs: []foundrymodel.OntologyVersionSubgraph{
+				{Name: "billing", Types: 2}, {Name: "core", Types: 3}, {Name: "usage", Types: 1}}})
+		s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = flag
+		return s, store
+	}
+	refused := func(t *testing.T, err error, code codes.Code, want string) {
+		t.Helper()
+		if status.Code(err) != code || status.Convert(err).Message() != want {
+			t.Fatalf("%v; want %s %q", err, code, want)
+		}
+	}
+	const pickNames = "scope.pick names 1 to 16 subgraphs, each once"
+
+	t.Run("stores none, auto and all as sent, whatever the flag and version", func(t *testing.T) {
+		for _, flag := range []bool{false, true} {
+			s, store := split(t, flag)
+			for i, c := range []struct {
+				load   string
+				mutate func(*foundryv1.AskFoundryQuestionRequest)
+				want   foundrymodel.QuestionScope
+			}{
+				{"load-1", func(*foundryv1.AskFoundryQuestionRequest) {}, nil},
+				{"load-1", auto, foundrymodel.ScopeAuto{}},
+				{"load-1", all, foundrymodel.ScopeAll{}},
+				{"load-0", auto, foundrymodel.ScopeAuto{}},
+				{"load-0", all, foundrymodel.ScopeAll{}},
+			} {
+				resp, err := ask(s, fmt.Sprintf("c%d", i), "Who?", c.mutate, func(r *foundryv1.AskFoundryQuestionRequest) { r.LoadId = c.load })
+				if err != nil {
+					t.Fatalf("flag %t, %d: %v", flag, i, err)
+				}
+				if stored := store.questions[i].Scope; !foundrymodel.SameQuestionScope(stored, c.want) {
+					t.Fatalf("flag %t, %d: stored %#v, want %#v", flag, i, stored, c.want)
+				}
+				if got, want := resp.GetQuestion().GetScope(), questionScopeToProto(c.want); !proto.Equal(got, want) {
+					t.Fatalf("flag %t, %d: answered %v, want %v", flag, i, got, want)
+				}
+			}
+		}
+	})
+
+	t.Run("stores a pick of the version's subgraphs, sorted", func(t *testing.T) {
+		s, store := split(t, true)
+		resp, err := ask(s, "c1", "Who pays?", pick("usage", "billing"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.GetQuestion().GetScope().GetPick().GetSubgraphs(); !reflect.DeepEqual(got, []string{"billing", "usage"}) {
+			t.Fatalf("answered %v", got)
+		}
+		stored, ok := store.questions[0].Scope.(foundrymodel.ScopePick)
+		if !ok || !reflect.DeepEqual(stored.Subgraphs(), []string{"billing", "usage"}) {
+			t.Fatalf("stored %#v", store.questions[0].Scope)
+		}
+		got, err := s.GetFoundryQuestion(ports.WithActor(context.Background(), person),
+			&foundryv1.GetFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: resp.GetQuestion().GetId()})
+		if err != nil || !proto.Equal(got.GetQuestion().GetScope(), resp.GetQuestion().GetScope()) {
+			t.Fatalf("get = (%v, %v)", got.GetQuestion().GetScope(), err)
+		}
+		listed, err := s.ListFoundryQuestions(ports.WithActor(context.Background(), person),
+			&foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(listed.GetQuestions()) != 1 || !proto.Equal(listed.GetQuestions()[0].GetScope(), resp.GetQuestion().GetScope()) {
+			t.Fatalf("list = (%+v, %v)", listed, err)
+		}
+		// Every subgraph, as a follow-up in the thread.
+		again, err := ask(s, "c2", "And usage?", pick("usage", "core", "billing"),
+			func(r *foundryv1.AskFoundryQuestionRequest) { r.ThreadId = resp.GetQuestion().GetId() })
+		if err != nil || len(again.GetQuestion().GetScope().GetPick().GetSubgraphs()) != 3 {
+			t.Fatalf("follow-up = (%+v, %v)", again, err)
+		}
+	})
+
+	t.Run("refuses a scope with no mode, or a pick of no names, too many or a repeat, before anything", func(t *testing.T) {
+		// Even with the flag off, and before the ontology is read.
+		s, store := split(t, false)
+		seventeen := make([]string, foundrymodel.MaxSubgraphs+1)
+		for i := range seventeen {
+			seventeen[i] = fmt.Sprintf("s%02d", i)
+		}
+		for name, c := range map[string]struct {
+			mutate func(*foundryv1.AskFoundryQuestionRequest)
+			want   string
+		}{
+			"no mode":   {func(r *foundryv1.AskFoundryQuestionRequest) { r.Scope = &foundryv1.FoundryQuestionScope{} }, errScopeNoMode.Error()},
+			"no names":  {pick(), pickNames},
+			"seventeen": {pick(seventeen...), pickNames},
+			"a repeat":  {pick("core", "billing", "core"), pickNames},
+			"empty pick": {func(r *foundryv1.AskFoundryQuestionRequest) {
+				r.Scope = &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Pick_{}}
+			}, pickNames},
+		} {
+			_, err := ask(s, "c-"+name, "Who?", c.mutate, func(r *foundryv1.AskFoundryQuestionRequest) { r.OntologyId = "ont-404" })
+			refused(t, err, codes.InvalidArgument, c.want)
+		}
+		if len(store.questions) != 0 {
+			t.Fatalf("queued %d", len(store.questions))
+		}
+	})
+
+	t.Run("refuses a pick where choosing subgraphs is off", func(t *testing.T) {
+		s, store := split(t, false)
+		_, err := ask(s, "c1", "Who?", pick("billing"))
+		refused(t, err, codes.FailedPrecondition, "choosing subgraphs isn't on for this workspace")
+		if len(store.questions) != 0 {
+			t.Fatalf("queued %d", len(store.questions))
+		}
+	})
+
+	t.Run("refuses a pick the asked load's version can't take", func(t *testing.T) {
+		s, store := split(t, true)
+		const list = "this version's subgraphs are billing, core, usage"
+		for name, c := range map[string]struct {
+			mutate []func(*foundryv1.AskFoundryQuestionRequest)
+			want   string
+		}{
+			// load-0 is of ver-0, whole, though the current version is split.
+			"a whole version": {[]func(*foundryv1.AskFoundryQuestionRequest){pick("billing"),
+				func(r *foundryv1.AskFoundryQuestionRequest) { r.LoadId = "load-0" }}, "this ontology's version has no subgraphs to pick from"},
+			"an unknown name": {[]func(*foundryv1.AskFoundryQuestionRequest){pick("billing", "sales")}, "scope.pick names `sales`; " + list},
+			// A name no subgraph may have is told the version's list, not the rule.
+			"a name that isn't one": {[]func(*foundryv1.AskFoundryQuestionRequest){pick("Billing")}, "scope.pick names `Billing`; " + list},
+			"a reserved name":       {[]func(*foundryv1.AskFoundryQuestionRequest){pick("core", "all")}, "scope.pick names `all`; " + list},
+		} {
+			_, err := ask(s, "c-"+name, "Who?", c.mutate...)
+			refused(t, err, codes.InvalidArgument, c.want)
+		}
+		// A version the store can't read is no answer the asker can act on.
+		store.versions = store.versions[:1]
+		_, err := ask(s, "c-gone", "Who?", pick("billing"))
+		if status.Code(err) != codes.Internal {
+			t.Fatalf("a version that can't be read: %v", err)
+		}
+		if len(store.questions) != 0 {
+			t.Fatalf("queued %d", len(store.questions))
+		}
+	})
+
+	t.Run("a version declaring a name no subgraph may have is refused in the pick's words", func(t *testing.T) {
+		s, store := split(t, true)
+		store.versions[1].Subgraphs = append(store.versions[1].Subgraphs, foundrymodel.OntologyVersionSubgraph{Name: "Odd"})
+		_, err := ask(s, "c1", "Who?", pick("Odd"))
+		refused(t, err, codes.InvalidArgument, `scope.pick names "Odd", which is not a subgraph's name`)
+	})
+
+	// The same click again is the same question only with the same scope,
+	// compared by value: a pick sent in another order is the same pick.
+	t.Run("replays a client token only with the same scope", func(t *testing.T) {
+		s, store := split(t, true)
+		first, err := ask(s, "c1", "Who?", pick("usage", "billing"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := ask(s, "c1", "Who?", pick("billing", "usage"))
+		if err != nil || again.GetQuestion().GetId() != first.GetQuestion().GetId() {
+			t.Fatalf("replay = (%+v, %v)", again, err)
+		}
+		const used = "client_token was already used for another question"
+		for name, mutate := range map[string]func(*foundryv1.AskFoundryQuestionRequest){
+			"none":                  func(*foundryv1.AskFoundryQuestionRequest) {},
+			"auto":                  auto,
+			"all":                   all,
+			"another pick":          pick("billing"),
+			"a pick that isn't one": pick("Billing"),
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := ask(s, "c1", "Who?", mutate)
+				refused(t, err, codes.InvalidArgument, used)
+			})
+		}
+		plain, err := ask(s, "c2", "Who?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := ask(s, "c2", "Who?"); err != nil || again.GetQuestion().GetId() != plain.GetQuestion().GetId() {
+			t.Fatalf("replay of none = (%+v, %v)", again, err)
+		}
+		_, err = ask(s, "c2", "Who?", auto)
+		refused(t, err, codes.InvalidArgument, used)
+
+		// The race: the lookup misses, the insert conflicts, and the winner is
+		// read again; only the same scope is it.
+		store.tokenMisses = 1
+		if raced, err := ask(s, "c1", "Who?", pick("billing", "usage")); err != nil || raced.GetQuestion().GetId() != first.GetQuestion().GetId() ||
+			len(raced.GetQuestion().GetScope().GetPick().GetSubgraphs()) != 2 {
+			t.Fatalf("raced = (%+v, %v)", raced, err)
+		}
+		store.tokenMisses = 1
+		_, err = ask(s, "c1", "Who?", all)
+		refused(t, err, codes.InvalidArgument, used)
+		if len(store.questions) != 2 {
+			t.Fatalf("queued %d", len(store.questions))
 		}
 	})
 }

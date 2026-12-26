@@ -2,7 +2,7 @@ import type {
   DirectoryIssue,
   DirectoryIssueKind,
   DirectoryState,
-  FoundryAccessGrant,
+  FoundryPrincipal,
   FoundryTeam,
   WorkspaceDirectory,
 } from "../../../shared/wfe";
@@ -238,12 +238,13 @@ export function issueGroups(
 }
 
 /**
- * Synced teams that hold no sources yet: until they do, being on one limits
- * no one, so the Teams tab asks for them first.
+ * Synced teams that hold no sources yet, of either kind (a source grant or
+ * a subgraph grant, `grants` holding both): until they do, being on one
+ * limits no one, so the Teams tab asks for them first.
  */
 export function teamsWithoutSources(
   teams: readonly FoundryTeam[],
-  grants: readonly FoundryAccessGrant[],
+  grants: readonly { principal?: FoundryPrincipal }[],
 ): FoundryTeam[] {
   const holding = new Set(
     grants

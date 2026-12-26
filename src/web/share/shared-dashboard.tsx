@@ -141,7 +141,10 @@ export function SharedDashboardPage({
               <div className="db-public-meta">
                 <span>
                   <Clock size={13} aria-hidden />
-                  As of {formatDate(shown.publishedAt)}
+                  As of{" "}
+                  <time dateTime={shown.publishedAt}>
+                    {formatDate(shown.publishedAt, true, { zone: true })}
+                  </time>
                 </span>
               </div>
             </div>

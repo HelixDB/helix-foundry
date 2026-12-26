@@ -63,6 +63,20 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 		mode = foundrymodel.ConnectorSyncFull
 	}
 	origin := foundrymodel.ConnectorSyncManual
+	from, to := req.GetWindowStart(), req.GetWindowEnd()
+	if from != "" || to != "" {
+		first, ferr := time.Parse(time.DateOnly, from)
+		last, lerr := time.Parse(time.DateOnly, to)
+		switch {
+		case ferr != nil || lerr != nil || last.Before(first):
+			return nil, status.Error(codes.InvalidArgument, "window_start and window_end are both YYYY-MM-DD, the first no later than the second")
+		case req.GetFull() || req.GetFollowUp():
+			return nil, status.Error(codes.InvalidArgument, "a sync of a window of days is neither full nor a follow-up")
+		}
+		if _, ok := kind.(connector.WindowReader); !ok {
+			return nil, status.Error(codes.FailedPrecondition, "this source can't sync a window of days")
+		}
+	}
 	if req.GetFollowUp() {
 		if foundrymodel.TakesPieces(c.Kind) {
 			return nil, status.Error(codes.FailedPrecondition, "this source syncs when pieces arrive; it takes no follow-up sync")
@@ -90,7 +104,7 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 		}
 		origin = foundrymodel.ConnectorSyncEvents
 	}
-	stored, err := s.queueConnectorSync(ctx, c, origin, mode)
+	stored, err := s.queueConnectorSync(ctx, c, origin, mode, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +112,11 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 }
 
 func (s *Service) queueConnectorSync(ctx context.Context, c *foundrymodel.Connector,
-	origin foundrymodel.ConnectorSyncOrigin, mode foundrymodel.ConnectorSyncMode) (*foundrymodel.ConnectorSync, error) {
+	origin foundrymodel.ConnectorSyncOrigin, mode foundrymodel.ConnectorSyncMode, window ...string) (*foundrymodel.ConnectorSync, error) {
 	sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID, Origin: origin, Mode: mode}
+	if len(window) == 2 {
+		sync.WindowStart, sync.WindowEnd = window[0], window[1]
+	}
 	if userID := actor(ctx).UserID; userID != "" {
 		sync.RequestedByUserID = &userID
 	}
@@ -278,6 +295,12 @@ func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {
 	// A running attempt's due time is past and says nothing of the attempt.
 	if sync.Status != foundrymodel.ConnectorSyncRunning {
 		out.NextAttemptAt = timestamppb.New(sync.NextAttemptAt)
+	}
+	// The state is of the running attempt only.
+	if sync.Status == foundrymodel.ConnectorSyncRunning {
+		st := sync.State
+		out.TablesTotal, out.TablesDone = int32(st.TablesTotal), int32(st.TablesDone)
+		out.CurrentTable, out.RowsRead, out.WaitingOnReport = st.CurrentTable, st.RowsRead, st.WaitingOnReport
 	}
 	if sync.LastProgressAt != nil {
 		out.LastProgressAt = timestamppb.New(*sync.LastProgressAt)

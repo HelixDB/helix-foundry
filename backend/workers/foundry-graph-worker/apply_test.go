@@ -48,12 +48,13 @@ func TestApply(t *testing.T) {
 		// The sources are read as sent: a Source is written, never read.
 		var req struct {
 			ontologyagent.IngestRequest
+			Reload  string            `json:"reload"`
 			Sources []json.RawMessage `json:"sources"`
 		}
 		if err := json.Unmarshal([]byte(ingests[0]), &req); err != nil {
 			t.Fatal(err)
 		}
-		if req.Reload != ontologyagent.ReloadDiff || req.Load != "load-0" || req.RequestID != "job-4" || len(req.Sources) != 1 {
+		if req.Reload != "diff" || req.Load != "load-0" || req.RequestID != "job-4" || len(req.Sources) != 1 {
 			t.Fatalf("ingest request = %s", ingests[0])
 		}
 		if pins := h.store.pins["job-4"]; len(pins) != 1 || pins[0] != firstPin {

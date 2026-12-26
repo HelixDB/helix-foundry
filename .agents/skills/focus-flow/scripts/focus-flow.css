@@ -1,0 +1,104 @@
+/* focus-flow.css — the pieces of keyboard accessibility that are drawn: the one gliding ring the
+   runtime places on its own layer, the skip link that appears on the first Tab, the kbd chips and
+   tooltips that show each action's key, the ? sheet of shortcuts, the screen-reader-only live region,
+   and the development overlay that marks where focus was lost. Pair it with focus-flow.js.
+   Use the classes as they are, or copy the rules onto your own components and keep the tokens.
+
+   The ring's look (2 px, a 2 px gap, the ink or brand colour, the element's own radius) is
+   interaction-states' rule; this file reads its tokens (--ix-ring, --ix-ring-width,
+   --ix-ring-offset) first, so both skills draw the same ring. What this file adds is that the ring
+   is one element that moves, instead of one outline per element.
+
+   Markup:
+   <a class="ff-skip" href="#main">Skip to content</a>          first thing in <body>
+   <main id="main"><h1>Members</h1>…</main>                       skip() and routes() land on the h1 */
+
+:root {
+  --ff-ring: var(--ix-ring, var(--ix-ink, oklch(0.56 0.18 258)));
+  --ff-ring-width: var(--ix-ring-width, 2px);
+  --ff-ring-offset: var(--ix-ring-offset, 2px);
+  --ff-out: cubic-bezier(.2, 0, 0, 1);       /* the glide, the appear, the skip link coming in */
+  --ff-in: cubic-bezier(.4, 0, 1, 1);        /* things leaving */
+  --ff-skip-bg: var(--primary, oklch(0.21 0 0));
+  --ff-skip-ink: var(--primary-foreground, oklch(0.985 0 0));
+  --ff-lost: var(--destructive, oklch(0.577 0.245 27.325));
+}
+
+/* The ring. The runtime sets its translate, width, height and border-radius from the focused
+   element (grown by the offset and the width) and glides them; the radius follows each corner.
+   An element can ask for its own offset (--ff-offset: -4px draws it inside, for rows flush with a
+   frame) or its own radius (--ff-radius, for text with no radius of its own). */
+.ff-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2147483646; }
+.ff-layer[data-ff-fixed] { position: fixed; }
+.ff-ring { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; opacity: 0;
+  border: var(--ff-ring-width) solid var(--ff-ring); }
+@property --ff-radius { syntax: "<length>"; inherits: false; initial-value: -1px; }      /* -1px: use the element's own */
+@property --ff-offset { syntax: "<length>"; inherits: false; initial-value: -999px; }    /* -999px: use --ff-ring-offset */
+:where(h1, h2, h3, h4, h5, h6, [role="heading"], main, [role="main"], section, [role="region"]) { --ff-radius: 6px; }
+
+/* While the gliding ring is on, the per-element ring steps aside. Its outline stays, transparent,
+   so forced-colors mode (which drops the layer below) still draws one in the system colour. */
+@media not (forced-colors: active) {
+  :root[data-ff-ring] :focus-visible { outline-color: transparent !important; --ix-focus: 0 0 0 0 transparent, 0 0 0 0 transparent; }
+}
+@media (forced-colors: active) { .ff-ring { display: none; } }
+
+/* Skip link: the first focusable thing on the page, invisible until the first Tab, then a solid
+   button in the top-left corner, above everything. It comes in from 8 px above in 180 ms and leaves
+   in 120 ms. Opacity, not display or visibility, so it stays focusable and in the accessibility
+   tree; no pointer events while it's hidden, so it never catches an invisible click. */
+.ff-skip { position: fixed; top: 12px; left: 12px; z-index: 2147483647; display: inline-flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 14px; border-radius: calc(var(--radius, 0.625rem) - 2px); background: var(--ff-skip-bg); color: var(--ff-skip-ink);
+  font: 500 14px/20px var(--ff-font, inherit); text-decoration: none; white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .12), 0 8px 24px -8px rgb(0 0 0 / .3);
+  opacity: 0; translate: 0 -8px; pointer-events: none;
+  transition: opacity 120ms var(--ff-in), translate 120ms var(--ff-in); }
+.ff-skip:focus { opacity: 1; translate: 0 0; pointer-events: auto;
+  transition: opacity 180ms var(--ff-out), translate 180ms var(--ff-out); }
+
+/* Targets that only take focus from script (a heading after a route change, an empty state after
+   the last delete) get tabindex="-1" for the visit. They show the ring only for keyboard users,
+   which :focus-visible already decides; for a pointer user nothing is drawn. */
+[data-ff-temp]:focus:not(:focus-visible) { outline: none; }
+
+/* Key hints. A chip per key (hint(el, "e")), quiet, in tabular figures, sized to the text it sits in;
+   inside a tooltip it inverts with it. The tooltip comes after 400 ms of hover and at once on keyboard
+   focus, and never covers the control. */
+.ff-kbd { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
+.ff-kbd kbd, .ff-sheet kbd { display: inline-grid; place-items: center; min-width: 1.6em; height: 1.6em; padding: 0 .35em; border-radius: 5px;
+  font: 500 .78em/1 var(--ff-font, inherit); font-variant-numeric: tabular-nums; color: var(--muted-foreground, oklch(0.538 0 0));
+  background: color-mix(in oklab, currentColor 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 14%, transparent), inset 0 -1px 0 color-mix(in oklab, currentColor 10%, transparent); }
+.ff-then, .ff-or { margin: 0 4px; font-size: .78em; color: var(--muted-foreground, oklch(0.538 0 0)); }
+[aria-keyshortcuts] { position: relative; }
+.ff-tip { position: absolute; left: 50%; top: calc(100% + 8px); z-index: 20; display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px 4px 8px; border-radius: 7px;
+  background: var(--ff-skip-bg); color: var(--ff-skip-ink); font: 500 12px/16px var(--ff-font, inherit); white-space: nowrap; pointer-events: none;
+  opacity: 0; translate: -50% -4px; transition: opacity 120ms var(--ff-in), translate 120ms var(--ff-in); }
+.ff-tip .ff-kbd kbd { color: inherit; background: rgb(255 255 255 / .14); box-shadow: none; }
+@media (hover: hover) { [aria-keyshortcuts]:hover > .ff-tip { opacity: 1; translate: -50% 0; transition: opacity 160ms var(--ff-out) 400ms, translate 160ms var(--ff-out) 400ms; } }
+[aria-keyshortcuts]:focus-visible > .ff-tip { opacity: 1; translate: -50% 0; transition: opacity 160ms var(--ff-out), translate 160ms var(--ff-out); }
+
+/* The ? sheet: a modal (sheet() opens it with modal()), groups in columns, one row per action with its
+   keys right-aligned, and the off switch for single-key shortcuts at the foot. */
+.ff-sheet { position: fixed; left: 50%; top: 12vh; translate: -50% 0; z-index: 2147483645; width: min(640px, calc(100vw - 32px)); max-height: 76vh; overflow: auto;
+  padding: 20px 22px 16px; border-radius: 14px; background: var(--popover, oklch(0.998 0 0)); color: var(--foreground, oklch(0.175 0 0));
+  box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 8%, transparent), 0 24px 56px -16px rgb(0 0 0 / .3); font: 400 13px/20px var(--ff-font, inherit); }
+.ff-sheet[hidden] { display: none; }
+.ff-sheet h2 { margin: 0 0 14px; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -.012em; }
+.ff-sheet-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px 24px; }
+.ff-sheet h3 { margin: 0 0 6px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--muted-foreground, oklch(0.538 0 0)); }
+.ff-sheet dl { margin: 0; display: grid; gap: 2px; }
+.ff-sheet dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.ff-sheet dd { margin: 0; display: inline-flex; align-items: center; gap: 2px; }
+.ff-sheet-foot { margin: 14px 0 0; padding-top: 12px; box-shadow: inset 0 1px 0 color-mix(in oklab, currentColor 8%, transparent); font-size: 12px; color: var(--muted-foreground, oklch(0.538 0 0)); }
+.ff-sheet-foot button { font: inherit; color: var(--foreground, oklch(0.175 0 0)); text-decoration: underline; text-underline-offset: 2px; background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* Live region and other screen-reader-only text. */
+.ff-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* watch(): where focus was lost, for 1.6 s, in development only. */
+.ff-lost { border: 2px dashed var(--ff-lost); border-radius: 6px; background: color-mix(in oklab, var(--ff-lost) 8%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-skip, .ff-skip:focus, .ff-tip { transition: none !important; translate: -50% 0; }
+  .ff-skip, .ff-skip:focus { translate: 0 0; }
+}

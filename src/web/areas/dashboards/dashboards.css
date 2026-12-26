@@ -228,11 +228,13 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--hf-space-2);
 }
+/* A row's tiles share its height: each tile's visual fills it, its foot
+   kept at the bottom. */
 .db-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--hf-space-2);
-  align-items: start;
+  align-items: stretch;
 }
 .db-row--2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -257,9 +259,29 @@
   gap: 8px;
   min-width: 0;
 }
+.db-tile:not(.is-editing) {
+  grid-template-rows: 1fr;
+  grid-auto-rows: auto;
+}
 .db-tile > .ak-visual,
 .db-tile .ak-visual-wait {
   margin: 0;
+}
+.db-tile > .ak-visual {
+  display: flex;
+  flex-direction: column;
+}
+.db-tile > .ak-visual > .ak-visual-foot {
+  margin-top: auto;
+}
+/* A tile drawn from the read before while a new one lands: quieter once it
+   takes long enough to notice. */
+.db-tile > .ak-visual {
+  transition: opacity 160ms var(--hf-ease);
+}
+.db-tile > .ak-visual[aria-busy="true"] {
+  opacity: 0.6;
+  transition-delay: 200ms;
 }
 /* A tile with nothing to draw: its title and why. */
 .db-tile-why {
@@ -284,14 +306,18 @@
   max-width: 720px;
   margin-bottom: var(--hf-space-3);
 }
+/* Its fields, the tile and the read: the tile takes the height a taller
+   neighbour in the row gives, never the fields. */
 .db-tile.is-editing {
+  grid-template-rows: auto 1fr auto;
+  align-content: start;
   padding: 10px;
   border: 1px dashed var(--hf-border-strong);
   border-radius: var(--hf-radius-lg);
 }
 .db-tile-edit {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 16rem);
   gap: 8px;
 }
 .db-tile-edit .hf-field {
@@ -352,6 +378,12 @@
 
 /* The Share menu's trigger is a primary button: the kit's menu trigger
    resets a button's fill and colour, so they are set again here. */
+/* The Share menu's headers say who a link reaches: in full, never cut. */
+.db-share-menu .hf-menu-header small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
 .db-share-trigger.hf-btn--primary {
   background: var(--hf-ink);
   color: var(--hf-on-ink);

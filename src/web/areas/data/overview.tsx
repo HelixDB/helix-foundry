@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cable, MessageSquarePlus, Plus, SearchX, Upload } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
-import { number } from "../../api";
+import { number, errorText } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import {
@@ -13,26 +13,33 @@ import {
   EmptyState,
   Page,
   PageHeader,
+  RelativeTime,
   SearchInput,
   Section,
+  Skeleton,
   SourceLogo,
   StatusBadge,
   connectorLabel,
-  formatDate,
-  formatRelative,
   plural,
+  NoValue,
+  useIntentPrefetch,
 } from "../../kit";
 import {
   documentQueries,
   documentSetQueries,
 } from "../documents/documents-api";
 import { KindTile, useAddableKinds, useKindCounts } from "./connect-data";
-import { connectorsQuery } from "./data-api";
+import {
+  connectorQuery,
+  connectorSyncsQuery,
+  connectorsQuery,
+} from "./data-api";
 import {
   catalogSlug,
   catalogTitle,
   connectionsIn,
   connectorBadge,
+  featuredFirst,
   lastSyncedAt,
   rowTotal,
   type ConnectorCategory,
@@ -127,7 +134,10 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
         title={title}
         subtitle={subtitle}
         meta={
-          connectors.data && (
+          // Held while the totals load, so the grid never moves down.
+          !connectors.data ? (
+            <Skeleton width={180} />
+          ) : (
             <>
               <span>{plural(all.length, "connection")}</span>
               <span>
@@ -186,14 +196,14 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           <EmptyState
             icon={Cable}
             title="Couldn’t load your connections"
-            text={connectors.error?.message}
+            text={errorText(connectors.error)}
             action={
               <Button onClick={() => void connectors.refetch()}>Retry</Button>
             }
           />
         ) : connectors.data && !all.length ? (
           <EmptyState
-            icon={Cable}
+            illustration="no-connections"
             title={
               category
                 ? `No ${title.toLowerCase()} connected`
@@ -240,13 +250,27 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
           title="Add more data sources"
           id="dt-add"
           actions={
-            <ButtonLink variant="ghost" size="sm" to={paths.newConnector()}>
+            <ButtonLink
+              variant="ghost"
+              size="sm"
+              to={paths.newConnector()}
+              aria-label={`Browse all ${plural(kinds.length, "kind")}`}
+            >
               Browse all
+              {!category && kinds.length > 8 && (
+                <span className="hf-num dt-browse-count"> {kinds.length}</span>
+              )}
             </ButtonLink>
           }
         >
-          <div className="dc-tiles dc-tiles--compact" role="list">
-            {kinds.map((k) => (
+          <div
+            className={`dc-tiles dc-tiles--compact${category ? "" : " dc-tiles--short"}`}
+            role="list"
+          >
+            {/* Every kind, featured first; a phone shows the first eight of
+                the overview's, Browse all the rest. A category's page is its
+                catalog, so keeps them all. */}
+            {(category ? kinds : featuredFirst(kinds)).map((k) => (
               <div role="listitem" key={catalogSlug(k)}>
                 <KindTile
                   entry={k}
@@ -276,6 +300,16 @@ export function ConnectionsGrid({
   loading?: boolean;
   onOpen: (c: Connector) => void;
 }) {
+  const { id, grantee } = useWorkspace(),
+    qc = useQueryClient(),
+    // A connection's page and its syncs are read while the pointer rests on
+    // its name (a grantee reads no connection's page).
+    intent = useIntentPrefetch(),
+    prefetch = (c: Connector) => () => {
+      if (grantee) return;
+      void qc.prefetchQuery(connectorQuery(id, c.id));
+      void qc.prefetchQuery(connectorSyncsQuery(id, c.id));
+    };
   return (
     <DataGrid<ConnectionRow>
       label="Connections"
@@ -285,26 +319,30 @@ export function ConnectionsGrid({
       rowHeight={44}
       maxHeight={520}
       onRowClick={onOpen}
+      typeIcons={false}
+      // On a phone the name stays put while the rest scroll under it, and
+      // the columns it can do without (Kind, Tables, Created) give way.
+      pinFirst
       columns={[
         {
           key: "nameText",
           label: "Name",
           width: 190,
+          grow: true,
           render: (c) => (
             <span className="dt-grid-name">
               <SourceLogo source={c.kind} size={24} />
               <Link
                 to={paths.connection(c.id)}
-                className="on-row-link dc-clip"
-                title={c.nameText}
-                onClick={(e) => e.stopPropagation()}
+                className="on-row-link hf-grid-text"
+                {...intent(prefetch(c))}
               >
                 {c.nameText}
               </Link>
             </span>
           ),
         },
-        { key: "kindText", label: "Kind", width: 120 },
+        { key: "kindText", label: "Kind", width: 120, hideBelow: 720 },
         {
           key: "statusText",
           label: "Status",
@@ -324,7 +362,13 @@ export function ConnectionsGrid({
             );
           },
         },
-        { key: "tableCount", label: "Tables", width: 90, type: "integer" },
+        {
+          key: "tableCount",
+          label: "Tables",
+          width: 90,
+          type: "integer",
+          hideBelow: 560,
+        },
         {
           key: "records",
           label: "Records",
@@ -338,27 +382,16 @@ export function ConnectionsGrid({
           width: 120,
           type: "timestamp",
           render: (c) =>
-            c.syncedAt ? (
-              <span title={formatDate(c.syncedAt)}>
-                {formatRelative(c.syncedAt)}
-              </span>
-            ) : (
-              "—"
-            ),
+            c.syncedAt ? <RelativeTime value={c.syncedAt} /> : <NoValue />,
         },
         {
           key: "createdAt",
           label: "Created",
           width: 110,
           type: "timestamp",
+          hideBelow: 800,
           render: (c) =>
-            c.createdAt ? (
-              <span title={formatDate(c.createdAt)}>
-                {formatRelative(c.createdAt)}
-              </span>
-            ) : (
-              "—"
-            ),
+            c.createdAt ? <RelativeTime value={c.createdAt} /> : <NoValue />,
         },
       ]}
     />

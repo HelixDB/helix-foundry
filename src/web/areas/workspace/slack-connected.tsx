@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, MessageSquare, TriangleAlert } from "lucide-react";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { tabStorage } from "../data/sign-ins";
 import { ButtonLink, EmptyState, Page, PageHeader, useTitle } from "../../kit";
 import { paths } from "../../paths";
@@ -88,11 +88,11 @@ export function SlackConnectedPage() {
           { replace: true },
         );
       },
-      (e: Error) =>
+      (e: unknown) =>
         setPhase({
           kind: "failed",
           title: "Your Slack wasn’t connected",
-          text: sentence(e.message),
+          text: errorText(e),
         }),
     );
   }, []);

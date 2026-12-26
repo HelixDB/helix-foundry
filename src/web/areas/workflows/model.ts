@@ -915,3 +915,72 @@ export function runShown(r: FoundryWorkflowRun, q: RunQuery): boolean {
     )
   );
 }
+
+/** A chart's y scale from zero: its top and its ticks, a nice step apart. */
+export type ChartDomain = { top: number; ticks: number[] };
+
+/**
+ * The y scale for values up to `max`, from zero: 3 to 6 ticks a nice step
+ * apart (1, 2, 2.5 or 5 times a power of ten; whole steps for counts), with
+ * 4% headroom over the data. It holds `held`, the scale on screen, while the
+ * data still fits it and fills more than 60% of it, so a refetch or a window
+ * that changes little moves only the data, never the axis.
+ *
+ *     heldDomain(37, undefined, true) // { top: 40, ticks: [0, 10, 20, 30, 40] }
+ *     heldDomain(30, { top: 40, ticks: [0, 10, 20, 30, 40] }, true) // held
+ *     heldDomain(12, { top: 40, ticks: [0, 10, 20, 30, 40] }, true)
+ *     // { top: 15, ticks: [0, 5, 10, 15] }
+ */
+export function heldDomain(
+  max: number,
+  held: ChartDomain | undefined,
+  whole: boolean,
+): ChartDomain {
+  if (held && max <= held.top && max > 0.6 * held.top) return held;
+  const want = Math.max(max, 0) * 1.04 || 1;
+  const raw = want / 4,
+    power = 10 ** Math.floor(Math.log10(raw));
+  const step =
+    [1, 2, 2.5, 5, 10]
+      .map((m) => m * power)
+      .find((s) => s >= raw && (!whole || Number.isInteger(s))) ?? 10 * power;
+  const size = whole ? Math.max(step, 1) : step;
+  const count = Math.max(1, Math.ceil(want / size - 1e-9));
+  // Rounded through the step's own decimals, so 0.1 * 3 reads 0.3.
+  const ticks = Array.from(
+    { length: count + 1 },
+    (_, i) => +(i * size).toPrecision(12),
+  );
+  return { top: ticks.at(-1)!, ticks };
+}
+
+/**
+ * The days of a daily chart to label, chosen by date rather than by place,
+ * so windows of 7, 30 and 90 days share their labels and a shared one stays
+ * where the eye was: every day, every other day, Mondays, every other
+ * Monday, then the 1st of each month (each set inside the next), the
+ * smallest whose labels sit at least 64px apart on a plot `width` px wide,
+ * none within 14px of its edges. Dates are UTC days ("2026-12-14").
+ *
+ *     dayTicks(["2026-12-14", …30 days], 600) // the Mondays among them
+ */
+export function dayTicks(dates: readonly string[], width: number) {
+  const n = dates.length;
+  if (!n) return [];
+  const span = (width > 0 ? width : 640) / n;
+  // Days since 1970-01-05, a Monday.
+  const day = (d: string) => Math.round((Date.parse(d) - 345_600_000) / 864e5);
+  const steps: [number, (d: string) => boolean][] = [
+    [1, () => true],
+    [2, (d) => day(d) % 2 === 0],
+    [7, (d) => day(d) % 7 === 0],
+    [14, (d) => day(d) % 14 === 0],
+    [30, (d) => d.endsWith("-01")],
+  ];
+  const [, keep] =
+    steps.find(([k]) => k * span >= 64) ?? steps[steps.length - 1]!;
+  return dates.filter((d, i) => {
+    const x = (i + 0.5) * span;
+    return keep(d) && x >= 14 && x <= n * span - 14;
+  });
+}

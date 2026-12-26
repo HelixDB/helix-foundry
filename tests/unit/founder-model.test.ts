@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_MIN_WIDTH,
+  SIDE_SHARE_DEFAULT,
   THREADS_POLL_MS,
   founderParams,
   founderSide,
   founderThreads,
   founderView,
-  shortAgo,
+  sideShareBounds,
+  storedSideShare,
   threadsPollMs,
 } from "@/web/areas/ontology/founder-model";
 
@@ -211,50 +214,25 @@ describe("how often the sidebar reads Founder's threads", () => {
   });
 });
 
-describe("when a thread last changed, as its row says it", () => {
-  const now = new Date(2026, 11, 7, 12).getTime();
-  const ago = (ms: number) => shortAgo(new Date(now - ms).toISOString(), now);
-  const minute = 60_000,
-    hour = 60 * minute,
-    day = 24 * hour;
-
-  it("does as its examples say", () => {
-    expect(shortAgo(new Date(2026, 11, 7, 11, 55).toISOString(), now)).toBe(
-      "5m",
-    );
-    expect(shortAgo(new Date(2026, 11, 7, 10).toISOString(), now)).toBe("2h");
-    expect(shortAgo(new Date(2026, 10, 16, 12).toISOString(), now)).toBe("3w");
-    expect(shortAgo(new Date(2026, 10, 2, 12).toISOString(), now)).toBe(
-      "2 Nov",
-    );
-    expect(shortAgo(new Date(2025, 10, 25, 12).toISOString(), now)).toBe(
-      "25 Nov 2025",
-    );
+describe("the side chat's share of the two", () => {
+  it("leaves each chat its least width", () => {
+    expect(sideShareBounds(1000)).toEqual([36, 64]);
+    const [lo, hi] = sideShareBounds(900);
+    expect((lo / 100) * 900).toBeCloseTo(CHAT_MIN_WIDTH, 0);
+    expect(((100 - hi) / 100) * 900).toBeCloseTo(CHAT_MIN_WIDTH, 0);
   });
 
-  it("says now under a minute, and for a time ahead of the clock", () => {
-    expect(ago(0)).toBe("now");
-    expect(ago(59_999)).toBe("now");
-    expect(ago(-5 * minute)).toBe("now");
+  it("is half each with no room for both, or nothing measured", () => {
+    expect(sideShareBounds(700)).toEqual([50, 50]);
+    expect(sideShareBounds(0)).toEqual([50, 50]);
   });
 
-  it("counts whole minutes, hours, days and weeks at each edge", () => {
-    expect(ago(minute)).toBe("1m");
-    expect(ago(hour - 1)).toBe("59m");
-    expect(ago(hour)).toBe("1h");
-    expect(ago(day - 1)).toBe("23h");
-    expect(ago(day)).toBe("1d");
-    expect(ago(7 * day - 1)).toBe("6d");
-    expect(ago(7 * day)).toBe("1w");
-    expect(ago(28 * day - 1)).toBe("3w");
-  });
-
-  it("names the day from four weeks", () => {
-    expect(ago(28 * day)).toBe("9 Nov");
-  });
-
-  it("says nothing without a time it can read", () => {
-    expect(shortAgo("", now)).toBe("");
-    expect(shortAgo("yesterday", now)).toBe("");
+  it("reads what this browser kept, between 10 and 90, else half", () => {
+    expect(storedSideShare("")).toBe(SIDE_SHARE_DEFAULT);
+    expect(storedSideShare("62.5")).toBe(62.5);
+    expect(storedSideShare("3")).toBe(10);
+    expect(storedSideShare("400")).toBe(90);
+    for (const bad of [" ", "half", "50%", "NaN"])
+      expect(storedSideShare(bad)).toBe(SIDE_SHARE_DEFAULT);
   });
 });

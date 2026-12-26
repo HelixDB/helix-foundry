@@ -330,6 +330,9 @@ type fakeSTS struct {
 	roles  map[string]trust
 	allow  map[string][]string // role to the workspaces its trust names
 	expiry time.Duration
+	// lives are the next customer sessions' lifetimes, in order; past
+	// them a session lasts expiry.
+	lives  []time.Duration
 	issued int
 }
 
@@ -371,6 +374,9 @@ func (f *fakeSTS) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	behaviour, allowed, expiry := f.roles[call.roleARN], f.allow[call.roleARN], f.expiry
+	if call.roleARN != testConnectorRole && !call.isProbe() && len(f.lives) > 0 {
+		expiry, f.lives = f.lives[0], f.lives[1:]
+	}
 	f.issued++
 	issued := f.issued
 	f.mu.Unlock()

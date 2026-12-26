@@ -11,7 +11,7 @@ import type {
   FoundrySlackLink,
 } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -25,7 +25,7 @@ import {
   formatDate,
 } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 import { connectorKindsQuery } from "../data/data-api";
 import { ChoiceCard } from "./choice-card";
 import { initials } from "./people";
@@ -148,12 +148,11 @@ function SlackSettings({
     return (
       <Panel title="Slack app">
         <div className="wk-pad">
-          <p role="alert" className="hf-form-error">
-            Couldn’t read Slack’s setting. {query.error?.message}
-          </p>
-          <Button size="sm" onClick={() => void query.refetch()}>
-            Retry
-          </Button>
+          <LoadFailed
+            what="Slack’s setting"
+            error={query.error}
+            retry={query.refetch}
+          />
         </div>
       </Panel>
     );
@@ -248,7 +247,7 @@ function NotInstalled({
       window.location.assign(await startSlackInstall(id));
     } catch (e) {
       installFailed(installFailure(e));
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };
@@ -322,7 +321,7 @@ function Installed({
       window.location.assign(await startSlackInstall(id));
     } catch (e) {
       installFailed(installFailure(e));
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setReinstalling(false);
     }
   };
@@ -335,7 +334,7 @@ function Installed({
       setConfirm(false);
       notify(`Helix Foundry is disconnected from ${team}`);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -504,7 +503,7 @@ function IdentityMode({
       );
       setAsking(undefined);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -625,7 +624,7 @@ function SharedBot({
       );
       setWidening(false);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -847,7 +846,7 @@ function UnlinkDialog({
       );
       onDone();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -899,12 +898,11 @@ function LinkedPeople({ mode }: { mode: SlackMode }) {
         </div>
       ) : links.error ? (
         <div className="wk-pad">
-          <p role="alert" className="hf-form-error">
-            Couldn’t read who is linked. {links.error.message}
-          </p>
-          <Button size="sm" onClick={() => void links.refetch()}>
-            Retry
-          </Button>
+          <LoadFailed
+            what="who is linked"
+            error={links.error}
+            retry={links.refetch}
+          />
         </div>
       ) : links.data.length ? (
         <ul className="wk-members" aria-label="Linked people" data-replay-block>

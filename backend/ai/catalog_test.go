@@ -3,6 +3,8 @@ package ai
 import (
 	"slices"
 	"testing"
+
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
 // rates is e's rates alone, as the price tests compare them.
@@ -304,6 +306,36 @@ func TestCatalog(t *testing.T) {
 		}}
 		if got := c.Unpriced(s); len(got) != 1 || got[0] != RoleExtract {
 			t.Fatalf("Unpriced() = %v, want GovCloud's extract model", got)
+		}
+	})
+
+	// What a model is metered at, whichever way it is priced: what a plan's
+	// cap is worked out from.
+	t.Run("rates a model as the agent's meter does", func(t *testing.T) {
+		c, _ := VendoredCatalog()
+		row := func(kind Kind, name string) ontologyagent.Rates {
+			e, ok := c.Lookup(kind, name)
+			if !ok {
+				t.Fatalf("no row for %s %s", kind, name)
+			}
+			return ontologyagent.Rates{Input: e.Input, Output: e.Output}
+		}
+		dearest, _ := c.Dearest(KindOpenAI)
+		for name, tc := range map[string]struct {
+			kind  Kind
+			model Model
+			want  ontologyagent.Rates
+		}{
+			"its row":           {KindAnthropic, Model{Name: "claude-opus-5-5", Price: PriceTable{}}, row(KindAnthropic, "claude-opus-5-5")},
+			"a profile's model": {KindBedrock, Model{Name: "eu.anthropic.claude-opus-5-5", Price: PriceTable{}}, row(KindBedrock, "eu.anthropic.claude-opus-5-5")},
+			"another's row":     {KindAzureOpenAI, Model{Name: "drafts", Price: PriceTableAs{Model: "gpt-6.1-sol"}}, row(KindOpenAI, "gpt-6.1-sol")},
+			"no row":            {KindOpenAI, Model{Name: "gpt-new", Price: PriceTable{}}, ontologyagent.Rates{Input: dearest.Input, Output: dearest.Output}},
+			"the owner's":       {KindCohere, Model{Name: "command-a", Price: PriceRates{Input: 2_500, Output: 10_000}}, ontologyagent.Rates{Input: 2_500, Output: 10_000}},
+			"free":              {KindOllama, Model{Name: "qwen3", Price: PriceFree{}}, ontologyagent.Rates{}},
+		} {
+			if got := c.Rates(tc.kind, tc.model); got != tc.want {
+				t.Errorf("%s: Rates() = %+v, want %+v", name, got, tc.want)
+			}
 		}
 	})
 

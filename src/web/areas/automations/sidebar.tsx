@@ -5,17 +5,17 @@ import { Plus } from "lucide-react";
 import type { FoundryAutomation } from "../../../shared/wfe";
 import {
   ButtonLink,
+  RelativeTime,
   SkeletonText,
   StatusDot,
   cx,
-  formatRelative,
-  useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationPaths as paths, openAutomation } from "./paths";
 import { automationsUnavailable } from "./model";
 import { automationQueries } from "./queries";
 import { automationStatus } from "./parts";
+import { errorText } from "../../api";
 
 // The Agents section's list, in the shell's sidebar under the sections on
 // every /agents page (shell.ts), above the threads: its head, "Agents" with
@@ -26,8 +26,7 @@ import { automationStatus } from "./parts";
 
 export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws } = useWorkspace(),
-    { pathname } = useLocation(),
-    now = useNow(60_000);
+    { pathname } = useLocation();
   const list = useQuery(automationQueries.list(ws));
   const open = openAutomation(pathname),
     all = list.data?.automations || [];
@@ -48,9 +47,11 @@ export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
             <span>{a.name || "Untitled"}</span>
           </span>
           <small>
-            {a.lastRun?.createdAt
-              ? `Ran ${formatRelative(a.lastRun.createdAt, now)}`
-              : "Never run"}
+            {a.lastRun?.createdAt ? (
+              <RelativeTime value={a.lastRun.createdAt} prefix="Ran " />
+            ) : (
+              "Never run"
+            )}
           </small>
         </Link>
       </li>
@@ -81,7 +82,7 @@ export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
           <p className="au-note">Agents aren’t available here.</p>
         ) : list.isError ? (
           <p className="au-note" role="alert">
-            Couldn’t read the agents: {list.error.message}{" "}
+            Couldn’t read the agents. {errorText(list.error)}{" "}
             <button
               type="button"
               className="au-retry"

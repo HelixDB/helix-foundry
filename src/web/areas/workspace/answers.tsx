@@ -16,9 +16,10 @@ import type {
   UpdateAnswerSettingsRequest,
 } from "../../../shared/wfe";
 import { SELF_HOSTED } from "../../../shared/deployment";
-import { api } from "../../api";
+import { api, errorText } from "../../api";
 import {
   Button,
+  Field,
   KeyValue,
   Panel,
   Segmented,
@@ -27,7 +28,7 @@ import {
   formatDate,
 } from "../../kit";
 import { formatNumber } from "../../kit/util";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 
 // Settings › Threads' Answers: how the workspace's answers read, in every build. The
 // ontology agent writes every answer (the Analyst's, Founder's and agents'
@@ -101,12 +102,11 @@ export function AnswersTab() {
   if (!s)
     return (
       <Panel title={title} subtitle={subtitle}>
-        <p role="alert" className="hf-form-error">
-          Couldn’t read the setting. {query.error?.message}
-        </p>
-        <Button size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <LoadFailed
+          what="the setting"
+          error={query.error}
+          retry={query.refetch}
+        />
       </Panel>
     );
   return (
@@ -185,14 +185,14 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
       );
       notify("Answer settings saved");
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
   };
   return (
     <>
-      <div className="hf-field">
+      <div className="hf-field wk-field-first">
         <span>Language</span>
         <Select
           label="Language"
@@ -206,24 +206,26 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
         </small>
       </div>
       {choice === OTHER && (
-        <label className="hf-field">
-          <span>Language tag</span>
+        <Field
+          label="Language tag"
+          hint={
+            typed.trim()
+              ? tagValid && languageLabel(canonicalLanguage(typed)!)
+              : "A BCP 47 tag, such as fr or pt-BR."
+          }
+          error={
+            !!typed.trim() &&
+            !tagValid &&
+            "That isn’t a known language’s tag, such as fr or pt-BR."
+          }
+        >
           <input
             value={typed}
             placeholder="e.g. fr-CA"
             disabled={pending}
-            aria-invalid={!!typed.trim() && !tagValid}
-            aria-describedby="wk-answer-tag-hint"
             onChange={(e) => setTyped(e.target.value)}
           />
-          <small id="wk-answer-tag-hint">
-            {typed.trim() && !tagValid
-              ? "That isn’t a known language’s tag, such as fr or pt-BR."
-              : typed.trim()
-                ? languageLabel(canonicalLanguage(typed)!)
-                : "A BCP 47 tag, such as fr or pt-BR."}
-          </small>
-        </label>
+        </Field>
       )}
       <div className="hf-field">
         <span>Length</span>
@@ -242,25 +244,24 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
         </fieldset>
         <small>{LENGTH_HINT[length]}</small>
       </div>
-      <label className="hf-field">
-        <span>Style note</span>
+      <Field
+        label="Style note"
+        hint={`Optional, in your own words. ${formatNumber(MAX_INSTRUCTION - chars)} characters left.`}
+        error={
+          chars > MAX_INSTRUCTION
+            ? `${formatNumber(chars - MAX_INSTRUCTION)} characters too long.`
+            : !!noteRefusal &&
+              "Keep the note to one line, without control characters."
+        }
+      >
         <textarea
           rows={3}
           value={instruction}
           placeholder="e.g. Use our product names, and amounts in euros."
           disabled={pending}
-          aria-invalid={!!noteRefusal}
-          aria-describedby="wk-answer-note-hint"
           onChange={(e) => setInstruction(e.target.value)}
         />
-        <small id="wk-answer-note-hint">
-          {chars > MAX_INSTRUCTION
-            ? `${formatNumber(chars - MAX_INSTRUCTION)} characters too long.`
-            : noteRefusal
-              ? "Keep the note to one line, without control characters."
-              : `Optional, in your own words. ${formatNumber(MAX_INSTRUCTION - chars)} characters left.`}
-        </small>
-      </label>
+      </Field>
       <label className="checkbox">
         <input
           type="checkbox"

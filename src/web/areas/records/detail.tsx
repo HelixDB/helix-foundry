@@ -32,12 +32,12 @@ import {
   provenanceText,
   snippet,
   UNDATED,
-  valueText,
   type EntityRow,
   type Evidence,
 } from "../explore/model";
 import type { Scope } from "../explore/load-scope";
 import type { Naming } from "../explore/naming";
+import { PropValue } from "../explore/prop-value";
 import { readQueries, startingOf } from "../explore/reads";
 import { DatabaseStarting } from "../explore/starting";
 import { useGraphReader } from "../explore/graph-reader";
@@ -45,6 +45,7 @@ import { ENRICHMENT_SOURCE } from "../ontology/enrichment-fields";
 import { useOntology } from "../ontology/scope";
 import { useSources } from "../ontology/sources";
 import { detailProps, fieldName } from "./model";
+import { errorText } from "../../api";
 
 // One record of the ontology's database, in a drawer over Records: its
 // properties, its links out and in by link name with the other ends'
@@ -135,7 +136,7 @@ export function RecordDetail({
           {!identity
             ? "That isn’t a record’s address: the link may be cut short."
             : query.error
-              ? `Couldn’t read it: ${query.error.message}`
+              ? `Couldn’t read it. ${errorText(query.error)}`
               : "It isn’t in the ontology’s database: nothing loaded holds it, or the database changed outside Foundry."}
         </p>
         {query.error && (
@@ -203,6 +204,7 @@ export function RecordDetail({
   return (
     <Dialog
       title={title}
+      initialFocus="heading"
       description={
         e ? (
           <>
@@ -249,7 +251,12 @@ export function RecordDetail({
               items={detailProps(naming, t, e.type, e.props).map(
                 ([label, value]) => ({
                   label: fieldName(label),
-                  value: valueText(value),
+                  value: (
+                    <PropValue
+                      value={value}
+                      type={t?.props.find((p) => p.name === label)?.type}
+                    />
+                  ),
                 }),
               )}
             />
@@ -275,7 +282,7 @@ export function RecordDetail({
                   evidence.error && (
                     <p role="alert" className="on-error-text">
                       Couldn’t read what states these links:{" "}
-                      {evidence.error.message}
+                      {errorText(evidence.error)}
                     </p>
                   )
                 )}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -350,9 +351,20 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			if err != nil {
 				return nil, connectorError(ctx, err)
 			}
+			// A rolling snapshot retains old rows; don't combine them with
+			// rows read under a different report definition or origin.
+			if kind.Name() == "rest" && connector.RESTWindowChanged(current.Config, prepared) {
+				return nil, status.Error(codes.InvalidArgument,
+					"a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else")
+			}
 			was, errWas := targeted.Target(current.Config)
 			now, errNow := targeted.Target(prepared)
 			moved = errWas != nil || errNow != nil || was != now
+		}
+		// Microsoft Ads retains rows beyond Reporting's history window. They
+		// must never carry over from a different advertiser account.
+		if moved && kind.Name() == "microsoft_ads" {
+			return nil, status.Error(codes.InvalidArgument, "create a new connection to change the Microsoft Ads account")
 		}
 		if kept && moved {
 			return nil, status.Error(codes.InvalidArgument, "these settings connect to a different server; enter the credential again")
@@ -425,10 +437,25 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	if err != nil {
 		return nil, err
 	}
-	// AlreadyExists is a sync queued since the check above; it loads the connector when it starts.
+	// AlreadyExists is a sync queued since the check above. It may read only a
+	// window, so the full read is asked for as a follow-up, which that sync or
+	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		if _, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull); err != nil &&
-			status.Code(err) != codes.AlreadyExists {
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		if status.Code(err) == codes.AlreadyExists {
+			err = nil
+			if !foundrymodel.TakesPieces(stored.Kind) {
+				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+				if userID := actor(ctx).UserID; userID != "" {
+					sync.RequestedByUserID = &userID
+				}
+				if _, followErr := s.deps.DB.EnqueueConnectorFollowUp(ctx, sync); followErr != nil {
+					err = status.Errorf(codes.Internal, "queue connector sync: %v", followErr)
+				}
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -738,6 +765,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		secret   string
 	)
 	switch k := cfg.GetKind().(type) {
+	case *foundryv1.ConnectorConfig_Mollie:
+		name, settings, secret = "mollie", struct{}{}, strings.TrimSpace(k.Mollie.GetApiKey())
 	case *foundryv1.ConnectorConfig_Stripe:
 		name, settings, secret = "stripe", connector.StripeSettings{}, strings.TrimSpace(k.Stripe.GetApiKey())
 	case *foundryv1.ConnectorConfig_Workos:
@@ -928,7 +957,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -937,17 +966,32 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_MetaAds:
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
-		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights()}
+		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights(),
+			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds(), MonthlyInvoices: m.GetMonthlyInvoices()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
-		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart()}
+		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart(),
+			RecentDays: int(g.GetRecentDays())}
+	case *foundryv1.ConnectorConfig_MicrosoftAds:
+		m := k.MicrosoftAds
+		name, secret = "microsoft_ads", strings.TrimSpace(m.GetCredentialsJson())
+		settings = connector.MicrosoftAdsSettings{ClientID: m.GetClientId(), CustomerID: m.GetCustomerId(),
+			AccountID: m.GetAccountId(), HistoryStart: m.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_AmazonSeller:
 		a := k.AmazonSeller
 		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
 		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
-			HistoryStart: a.GetHistoryStart()}
+			HistoryStart: a.GetHistoryStart(), ExtraTables: a.GetExtraTables(), ReportMonths: int(a.GetReportMonths())}
+	case *foundryv1.ConnectorConfig_TripleWhale:
+		tw := k.TripleWhale
+		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart())}
+	case *foundryv1.ConnectorConfig_Paypal:
+		p := k.Paypal
+		name, secret = "paypal", strings.TrimSpace(p.GetClientSecret())
+		settings = connector.PayPalSettings{ClientID: p.GetClientId(), StartDate: p.GetStartDate(), EndDate: p.GetEndDate()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
@@ -955,6 +999,15 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
 		settings = connector.DealhubSettings{Host: d.GetHost(), ClientID: d.GetClientId()}
+	case *foundryv1.ConnectorConfig_Rest:
+		name, secret = "rest", k.Rest.GetCredential()
+		definition := []byte(k.Rest.GetDefinitionJson())
+		var syntax *json.SyntaxError
+		if errors.As(json.Unmarshal(definition, new(json.RawMessage)), &syntax) {
+			return nil, connector.Source{}, false, status.Errorf(codes.InvalidArgument,
+				"the REST definition is not valid JSON; check line %d", 1+bytes.Count(definition[:min(syntax.Offset, int64(len(definition)))], []byte("\n")))
+		}
+		settings = json.RawMessage(definition)
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
 	case *foundryv1.ConnectorConfig_Ebay:
@@ -995,6 +1048,8 @@ func databaseSettings(c *foundryv1.DatabaseConnectorConfig) connector.DatabaseSe
 // can never carry a credential.
 func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	switch kind {
+	case "mollie":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{}}}, nil
 	case "stripe":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Stripe{Stripe: &foundryv1.StripeConnectorConfig{}}}, nil
 	case "workos":
@@ -1248,7 +1303,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings
@@ -1266,6 +1321,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
+			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs, MonthlyInvoices: m.MonthlyInvoices,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings
@@ -1273,7 +1329,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
-			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart,
+			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart, RecentDays: int32(g.RecentDays),
+		}}}, nil
+	case "microsoft_ads":
+		var m connector.MicrosoftAdsSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: m.ClientID, CustomerId: m.CustomerID, AccountId: m.AccountID, HistoryStart: m.HistoryStart,
 		}}}, nil
 	case "amazon_seller":
 		var a connector.AmazonSellerSettings
@@ -1282,6 +1346,21 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
+			ExtraTables: a.ExtraTables, ReportMonths: int32(a.ReportMonths),
+		}}}, nil
+	case "triple_whale":
+		var tw connector.TripleWhaleSettings
+		if err := json.Unmarshal(settings, &tw); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart}}}, nil
+	case "paypal":
+		var p connector.PayPalSettings
+		if err := json.Unmarshal(settings, &p); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Paypal{Paypal: &foundryv1.PayPalConnectorConfig{
+			ClientId: p.ClientID, StartDate: p.StartDate, EndDate: p.EndDate,
 		}}}, nil
 	case "sevdesk":
 		var sv connector.SevdeskSettings
@@ -1298,6 +1377,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Dealhub{Dealhub: &foundryv1.DealhubConnectorConfig{
 			Host: d.Host, ClientId: d.ClientID}}}, nil
+	case "rest":
+		definition, err := connector.RESTDefinition(settings)
+		if err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Rest{
+			Rest: &foundryv1.RESTConnectorConfig{DefinitionJson: definition},
+		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
 	case "ebay":
@@ -1344,21 +1431,14 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 	plan := s.planOrFree(ctx, c.WorkspaceID)
 	src := connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID}
 	var reader connector.ChangeReader
-	var floor time.Duration
-	var pushed bool
 	if catalog := s.deps.ConnectorCatalog; catalog != nil {
 		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
 			reader, _ = kind.(connector.ChangeReader)
-			_, pushed = kind.(connector.Pushed)
-			if f, ok := kind.(connector.IntervalFloor); ok {
-				floor = f.MinInterval(src)
-			}
 		}
 	}
-	out.Schedule, out.CdcStatus = scheduleToProto(c, plan, floor), cdcStatusToProto(c.ChangeCursor)
-	if pushed {
-		out.Schedule.EverySeconds, out.Schedule.EffectiveEverySeconds = 0, 0
-	}
+	var pushed bool
+	out.Schedule, pushed = s.connectorSchedule(c, plan)
+	out.CdcStatus = cdcStatusToProto(c.ChangeCursor)
 	if c.Kind == foundrymodel.ConnectorKindSlack {
 		settings, err := slackSettingsOf(c.Config)
 		if err != nil {
@@ -1442,6 +1522,26 @@ func (s *Service) scheduleUpdate(ctx context.Context, workspaceID string, every 
 	return &foundrymodel.ConnectorScheduleUpdate{SyncEverySeconds: &seconds, NextSyncAt: &next}, nil
 }
 
+// connectorSchedule is c's schedule on plan, after its kind's floor, and
+// whether its kind is pushed: it syncs as its source sends, with no interval.
+func (s *Service) connectorSchedule(c *foundrymodel.Connector, plan *foundryplan.Plan) (*foundryv1.ConnectorSchedule, bool) {
+	var floor time.Duration
+	var pushed bool
+	if catalog := s.deps.ConnectorCatalog; catalog != nil {
+		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
+			_, pushed = kind.(connector.Pushed)
+			if f, ok := kind.(connector.IntervalFloor); ok {
+				floor = f.MinInterval(connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID})
+			}
+		}
+	}
+	out := scheduleToProto(c, plan, floor)
+	if pushed {
+		out.EverySeconds, out.EffectiveEverySeconds = 0, 0
+	}
+	return out, pushed
+}
+
 // scheduleToProto shows the owner's choice as the API encodes it (0 the
 // plan's interval, -1 manual only) and the interval in force under plan and
 // the kind's floor, as the sync worker schedules it.
@@ -1513,6 +1613,9 @@ func exclusionAllowed(kind connector.Kind, cfg *foundryv1.ConnectorConfig) error
 	}
 	if cfg.GetSlack().GetHelixApp() != nil {
 		return status.Error(codes.InvalidArgument, slackAppReadsEveryTable)
+	}
+	if kind.Name() == "rest" {
+		return status.Error(codes.InvalidArgument, "REST chooses its related tables in its definition")
 	}
 	if _, pushed := kind.(connector.Pushed); pushed {
 		return status.Errorf(codes.InvalidArgument, "%s connections have no tables to leave out", kind.DisplayName())

@@ -10,6 +10,8 @@ import {
   STOP_TEXT,
   accountText,
   agentRefusal,
+  streamWords,
+  wordPace,
   answerBlocks,
   autoState,
   cardState,
@@ -2193,5 +2195,47 @@ describe("a pending switch to a subscription", () => {
       "{}",
     ])
       expect(parsePendingSwitch(raw)).toBeUndefined();
+  });
+});
+
+describe("streamWords", () => {
+  it("holds back a word that may still grow", () => {
+    expect(streamWords("Hel", false)).toEqual([]);
+    expect(streamWords("Hello wor", false)).toEqual(["Hello"]);
+    expect(streamWords("Hello world ", false)).toEqual(["Hello", " world"]);
+  });
+  it("shows it all once the text is final", () => {
+    expect(streamWords("Hello wor", true)).toEqual(["Hello", " wor"]);
+    expect(streamWords("", true)).toEqual([]);
+  });
+  it("keeps the whitespace before each word, line breaks too", () => {
+    expect(streamWords("  Hi\n\nthere", true)).toEqual(["  Hi", "\n\nthere"]);
+    expect(streamWords("a b c", true).join("")).toBe("a b c");
+  });
+  it("shows a run with no space in pieces, never between a pair's halves", () => {
+    const run = "😀".repeat(30);
+    expect(streamWords(run, false)).toEqual(["😀".repeat(24)]);
+    expect(streamWords(run, true)).toEqual(["😀".repeat(24), "😀".repeat(6)]);
+    expect(streamWords("x".repeat(48), false)).toEqual([
+      "x".repeat(24),
+      "x".repeat(24),
+    ]);
+  });
+  it("never changes a word once it shows as the text grows", () => {
+    const text = "The quick brown fox jumps over the lazy dog.";
+    const final = streamWords(text, true);
+    for (let n = 0; n <= text.length; n++) {
+      const shown = streamWords(text.slice(0, n), false);
+      expect(final.slice(0, shown.length)).toEqual(shown);
+    }
+  });
+});
+
+describe("wordPace", () => {
+  it("speeds up as words wait, down to 6 ms", () => {
+    expect(wordPace(1)).toBe(38);
+    expect(wordPace(10)).toBe(20);
+    expect(wordPace(17)).toBe(6);
+    expect(wordPace(100)).toBe(6);
   });
 });

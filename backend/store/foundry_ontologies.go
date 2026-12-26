@@ -132,8 +132,12 @@ WHERE ontology_id=? AND turn_state IS NOT NULL`, id); err != nil {
 		// and its runs. A run in flight loses its lease at its next renewal.
 		// So do its automation suggestions: a write in flight finds its row
 		// gone and records only what it spent. Their ledger stays, so the
-		// month's spend and the hour's queues still count them.
-		for _, table := range []string{"foundry_heal_findings", "foundry_heal_runs", "foundry_automation_suggestions"} {
+		// month's spend and the hour's queues still count them. Its subgraph
+		// plans and reviews go too: its live step was ended above, and the
+		// generations keep what they spent. So do the subgraph grants that
+		// name it: none can give anything any more.
+		for _, table := range []string{"foundry_heal_findings", "foundry_heal_runs", "foundry_automation_suggestions", "foundry_ontology_plans",
+			"foundry_ontology_subgraph_reviews", "foundry_access_subgraph_grants"} {
 			if _, err := tx.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE ontology_id=?`, id); err != nil {
 				return fmt.Errorf("delete the ontology's %s: %w", table, err)
 			}
@@ -373,10 +377,12 @@ WHERE o.id=?`, ontologyID).Scan(&format, &raw, &input)
 		if !slices.Contains(mapped, model.TableSourceID(t.ConnectorID, t.Table)) {
 			continue
 		}
+		// By the exact name, as the source id has it: MySQL alone would take
+		// Tickets for tickets.
 		var synced bool
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connector_tables t
 JOIN connectors c ON c.id = t.connector_id AND c.deleted_at IS NULL
-WHERE t.connector_id=? AND t.table_name=?)`, t.ConnectorID, t.Table).Scan(&synced); err != nil {
+WHERE t.connector_id=? AND t.table_name=? AND CAST(t.table_name AS BINARY)=CAST(? AS BINARY))`, t.ConnectorID, t.Table, t.Table).Scan(&synced); err != nil {
 			return nil, fmt.Errorf("read whether table %s of connector %s is synced: %w", t.Table, t.ConnectorID, err)
 		}
 		if !synced {

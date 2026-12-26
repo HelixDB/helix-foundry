@@ -11,6 +11,7 @@ import {
 import {
   comparableSchema,
   reviseDefinition,
+  splitDefinition,
 } from "../../mock/routes/ontology-revise";
 import {
   editItems,
@@ -208,6 +209,8 @@ describe("Revise contract mock", () => {
     expect(read.revision).toEqual({
       parentVersionId: "ver_seed_3",
       dryRun: false,
+      // By edits, not a partition.
+      split: false,
       resultWithheld: true,
     });
     // A revised version's items go without their cards, and say so.
@@ -776,4 +779,293 @@ it("retains full-draft declaration counts and refuses pending evidence", () => {
   expect(refused.status).toBe("refused");
   expect(refused).not.toHaveProperty("rules");
   expect(refused).not.toHaveProperty("definition");
+});
+
+describe("Revise on a version split into subgraphs", () => {
+  // The contracts draft without the rules that read contracts and invoices
+  // together, its route only finding customers, cut three ways: agreements
+  // and billing both use core, and neither uses the other.
+  const ontology = toml.parse(fixture.ontology_toml) as Record<string, any>;
+  delete ontology.rules.contract_invoices;
+  delete ontology.rules.under_contract;
+  delete ontology.constraints;
+  const parent = {
+    ...fixture,
+    rules: { count: 2, evaluated: 2 },
+    ontology_toml: toml.stringify(ontology),
+    mappings_toml: fixture.mappings_toml.replace(
+      '[extractions.contracts.types.Customer]\nprops = ["currency"]\n',
+      "[extractions.contracts.types.Customer]\n",
+    ),
+  };
+  const cut = splitDefinition(parent, {
+    subgraphs: {
+      core: { description: "Customers.", exports: ["Customer"] },
+      agreements: {
+        description: "The contracts signed with customers.",
+        uses: ["core"],
+        exports: ["Contract"],
+      },
+      billing: {
+        description: "The invoices customers are billed.",
+        uses: ["core"],
+      },
+    },
+    homes: {
+      types: { Contract: "agreements", Customer: "core", Invoice: "billing" },
+    },
+  });
+  const definition = cut.definition!;
+
+  it("starts from a clean split", () => {
+    expect(parent.mappings_toml).not.toBe(fixture.mappings_toml);
+    expect(cut).toMatchObject({
+      status: "revised",
+      findings: [],
+      rules: { count: 2, evaluated: 2 },
+    });
+    expect(readAgentBundle(definition).layout).toMatchObject({
+      kind: "split",
+      bridges: ["billed_to", "signed_with"],
+      problems: [],
+    });
+  });
+
+  it("refuses a put or a remove of a subgraph: they change with a partition", () => {
+    const r = reviseDefinition(
+      definition,
+      [
+        {
+          put: {
+            itemId: "subgraph.core",
+            toml: '[subgraphs.core]\ndescription = "Everyone."\n',
+          },
+        },
+        route,
+      ],
+      "none",
+    );
+    expect(r.status).toBe("refused");
+    expect(r.findings).toEqual([
+      {
+        code: "EditNotAllowed",
+        item_id: "subgraph.core",
+        message:
+          "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads; subgraphs change with a partition.",
+      },
+    ]);
+  });
+
+  it("refuses a new link whose ends' subgraphs don't use each other, as Validation with its boundary", () => {
+    const edits: wfe.OntologyEdit[] = [
+      {
+        put: {
+          itemId: "link.agreed_invoice",
+          toml: '[links.agreed_invoice]\nfrom = "Contract"\nto = "Invoice"\ndescription = "The contract names the invoice."\n',
+        },
+      },
+      {
+        put: {
+          itemId: "extraction.contracts",
+          toml: '[extractions.contracts]\ndocuments = ["set_acme_general"]\nlinks = ["signed_with", "agreed_invoice"]\n\n[extractions.contracts.types.Contract]\ncreate = true\nprops = ["signed_on", "term_months"]\n\n[extractions.contracts.types.Customer]\n\n[extractions.contracts.types.Invoice]\n',
+        },
+      },
+    ];
+    // On the whole parent the same edits are fine.
+    expect(reviseDefinition(parent, edits, "none").status).toBe("revised");
+    expect(reviseDefinition(definition, edits, "none")).toEqual({
+      status: "refused",
+      cards: [],
+      findings: [
+        {
+          code: "Validation",
+          boundary: "link_unbridged",
+          item_id: "link.agreed_invoice",
+          message:
+            "link `agreed_invoice` joins `Contract` (`agreements`) and `Invoice` (`billing`), and neither subgraph uses the other: add `billing` to `uses` of `agreements`, or move one of the types",
+        },
+        {
+          code: "Validation",
+          boundary: "route_resolves_hidden",
+          item_id: "extraction.contracts",
+          message:
+            "route `contracts` of subgraph `agreements` resolves `Invoice`: `agreements` does not use `billing`: add `billing` to `uses` of `agreements`, or take `Invoice` out of the route",
+        },
+      ],
+    });
+  });
+
+  // The L2 contract's acceptance step 8: a rule or constraint edit carries
+  // its subgraph once the version declares subgraphs.
+  const RULE =
+      'description = "A customer is invoiced once an invoice bills it, whatever its status."\ndatalog = "invoiced(c) :- billed_to(i, c)."\n',
+    CHECK =
+      'description = "Invoices have an amount."\nseverity = "warn"\ndatalog = "violation(i) :- Invoice(i), i.amount_due = null."\n';
+  const putOf = (itemId: string, toml: string): wfe.OntologyEdit => ({
+    put: { itemId, toml },
+  });
+
+  it("refuses a rule or constraint put without its subgraph as Validation, with the boundary", () => {
+    for (const [itemId, toml, what] of [
+      ["rule.invoiced", `[rules.invoiced]\n${RULE}`, "rule"],
+      ["constraint.amounts", `[constraints.amounts]\n${CHECK}`, "constraint"],
+    ] as const)
+      expect(
+        reviseDefinition(definition, [putOf(itemId, toml)], "none"),
+      ).toEqual({
+        status: "refused",
+        cards: [],
+        findings: [
+          {
+            code: "Validation",
+            boundary: "no_subgraph",
+            item_id: itemId,
+            message: `${what} \`${itemId.split(".")[1]}\` has no \`subgraph\`: every type, relation, rule and constraint names one once the ontology declares subgraphs; add \`subgraph = "<name>"\``,
+          },
+        ],
+      });
+  });
+
+  it("refuses one that names a subgraph the version doesn't declare", () => {
+    const r = reviseDefinition(
+      definition,
+      [
+        putOf(
+          "rule.invoiced",
+          `[rules.invoiced]\nsubgraph = "biling"\n${RULE}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r).toEqual({
+      status: "refused",
+      cards: [],
+      findings: [
+        {
+          code: "Validation",
+          boundary: "unknown_subgraph",
+          item_id: "rule.invoiced",
+          message:
+            "rule `invoiced` names subgraph `biling`, which is not declared: declare `[subgraphs.biling]`, or name one of agreements, billing, core",
+        },
+      ],
+    });
+  });
+
+  it("takes a put that carries its subgraph: a constraint is revised into it", () => {
+    const r = reviseDefinition(
+      definition,
+      [
+        putOf(
+          "constraint.amounts",
+          `[constraints.amounts]\nsubgraph = "billing"\n${CHECK}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r.status).toBe("revised");
+    const { layout } = readAgentBundle(r.definition);
+    expect(layout).toMatchObject({ kind: "split", problems: [] });
+    expect(
+      layout.kind === "split" && layout.homes.constraints.get("amounts"),
+    ).toBe("billing");
+    // A rule that carries it gets past the boundary too: what stops it is
+    // only the mock, which measures no derived rule.
+    expect(
+      reviseDefinition(
+        definition,
+        [
+          putOf(
+            "rule.invoiced",
+            `[rules.invoiced]\nsubgraph = "billing"\n${RULE}`,
+          ),
+        ],
+        "none",
+      ).findings.filter((f) => f.code !== "no_comparable_load"),
+    ).toEqual([
+      {
+        code: "Evaluation",
+        item_id: "rule.invoiced",
+        message:
+          "Mock has no load evaluator; derived rules require measurements.",
+      },
+    ]);
+  });
+
+  it("moves a constraint to another subgraph, and refuses where it can't read", () => {
+    const at = (subgraph: string) =>
+      reviseDefinition(
+        definition,
+        [
+          putOf(
+            "constraint.amounts",
+            `[constraints.amounts]\nsubgraph = "${subgraph}"\n${CHECK}`,
+          ),
+        ],
+        "none",
+      );
+    // Agreements doesn't use billing, whose Invoice the constraint reads.
+    expect(at("agreements")).toMatchObject({
+      status: "refused",
+      findings: [
+        {
+          code: "Validation",
+          boundary: "rule_reads_hidden",
+          item_id: "constraint.amounts",
+          message:
+            "constraint `amounts` of subgraph `agreements` reads `Invoice`: `agreements` does not use `billing`: add `billing` to `uses` of `agreements`, or move the constraint",
+        },
+      ],
+    });
+  });
+
+  it("refuses a put that names a subgraph on a version that declares none", () => {
+    const r = reviseDefinition(
+      parent,
+      [
+        putOf(
+          "constraint.amounts",
+          `[constraints.amounts]\nsubgraph = "billing"\n${CHECK}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r).toEqual({
+      status: "refused",
+      cards: [],
+      findings: [
+        {
+          code: "Validation",
+          boundary: "subgraph_without_subgraphs",
+          item_id: "constraint.amounts",
+          message:
+            "constraint `amounts` names subgraph `billing`, but the ontology declares no subgraphs: remove the `subgraph` key",
+        },
+      ],
+    });
+    // Without the key it is revised, as it always was.
+    expect(
+      reviseDefinition(
+        parent,
+        [putOf("constraint.amounts", `[constraints.amounts]\n${CHECK}`)],
+        "none",
+      ).status,
+    ).toBe("revised");
+  });
+
+  it("revises an edit that stays inside its boundaries, and keeps the split", () => {
+    // Its route, reading every set.
+    const everySet: wfe.OntologyEdit = {
+      put: {
+        itemId: "extraction.contracts",
+        toml: '[extractions.contracts]\ndocuments = "all"\nlinks = ["signed_with"]\n\n[extractions.contracts.types.Contract]\ncreate = true\nprops = ["signed_on", "term_months"]\n\n[extractions.contracts.types.Customer]\n',
+      },
+    };
+    const r = reviseDefinition(definition, [everySet], "none");
+    expect(r.status).toBe("revised");
+    expect(readAgentBundle(r.definition).layout).toMatchObject({
+      kind: "split",
+      problems: [],
+    });
+  });
 });

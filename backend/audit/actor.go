@@ -188,7 +188,7 @@ var workerLabels = [...]string{
 	WorkerAccounts:    "Accounts",
 	WorkerGraph:       "Graph",
 	WorkerOntology:    "Ontology",
-	WorkerAutomations: "Automations",
+	WorkerAutomations: "Agents",
 	WorkerSlack:       "Slack",
 	WorkerAgentHosts:  "Founder helpers",
 }

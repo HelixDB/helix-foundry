@@ -61,6 +61,10 @@ export type MockGrantee = {
   reads: (documentId: string) => boolean;
   holds: (documentId: string, ontologyId?: string) => boolean;
   visibility: (ontologyId: string) => Visibility;
+  // The subgraphs of an ontology its subgraph grants (its own and its
+  // teams') give anything of now: those it is told of while it holds part
+  // of the ontology's load (granteeSubgraphs).
+  subgraphs: (ontologyId: string) => string[];
   // The part of the admitted ontology's load it holds, to keep with a
   // question; whether its grants still hold such a part.
   seen: (ontologyId: string) => MockSeen;
@@ -74,6 +78,9 @@ export type MockGrantee = {
 export type MockSeen = {
   tables: { connectorId: string; table: string }[];
   sets: { setId: string; connectorId: string }[];
+  // The sets of the documents the value decisions it read came from
+  // (access.Part.DecisionSets): its answer carries those values.
+  decisionSets: { setId: string; connectorId: string }[];
   enrichment: boolean;
   uncoverable: boolean;
   items: { connectorId: string; item: string }[];

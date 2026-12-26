@@ -1,0 +1,586 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+type whaleRows []map[string]any
+
+func (w *whaleRows) Write(row map[string]any) error {
+	*w = append(*w, row)
+	return nil
+}
+func (w *whaleRows) WriteJSON([]byte) error { panic("expected typed rows") }
+
+type whaleRequest struct {
+	ShopID, Currency, Query string
+	Period                  struct{ StartDate, EndDate string }
+}
+
+var (
+	whaleModelRE = regexp.MustCompile(`model = '([^']+)'`)
+	whalePageRE  = regexp.MustCompile(`LIMIT (\d+) OFFSET (\d+)$`)
+)
+
+func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_count") }
+
+// report is the attribution model the query reads, or "" for spend.
+func (r whaleRequest) report() string {
+	if strings.Contains(r.Query, "pixel_joined_tvf") {
+		return ""
+	}
+	return whaleModelRE.FindStringSubmatch(r.Query)[1]
+}
+
+// fakeWhale answers as Triple Whale's SQL API over the rows it holds, by
+// report ("" for spend, else the attribution model).
+type fakeWhale struct {
+	rows     map[string][]string
+	replyCap int
+	requests []whaleRequest
+	// before, when set, may answer a request itself (true) or change the rows.
+	before func(w http.ResponseWriter, r whaleRequest) bool
+}
+
+func (f *fakeWhale) kind(t *testing.T) *tripleWhaleKind {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req whaleRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.Method != http.MethodPost ||
+			r.URL.Path != "/api/v2/orcabase/api/sql" || r.Header.Get("x-api-key") != "fake-key" {
+			t.Errorf("unexpected request: %s %s %+v, %v", r.Method, r.URL.Path, req, err)
+		}
+		if strings.Contains(req.Query, "linear_weight") {
+			t.Errorf("asked for a column Pixel Orders doesn't document: %s", req.Query)
+		}
+		f.requests = append(f.requests, req)
+		if f.before != nil && f.before(w, req) {
+			return
+		}
+		days := map[string]int{}
+		var rows []string
+		for _, row := range f.rows[req.report()] {
+			var fields struct{ Day string }
+			if err := json.Unmarshal([]byte(row), &fields); err != nil {
+				t.Errorf("fixture %s: %v", row, err)
+			}
+			if fields.Day >= req.Period.StartDate && fields.Day <= req.Period.EndDate {
+				days[fields.Day]++
+				rows = append(rows, row)
+			}
+		}
+		if req.control() {
+			rows = nil
+			for day, n := range days {
+				rows = append(rows, fmt.Sprintf(`{"day":%q,"row_count":"%d"}`, day, n))
+			}
+		} else {
+			page := whalePageRE.FindStringSubmatch(req.Query)
+			if page == nil || !strings.Contains(req.Query, " ORDER BY 1, 2, ") {
+				t.Errorf("a page without an order: %s", req.Query)
+			}
+			limit, _ := strconv.Atoi(page[1])
+			offset, _ := strconv.Atoi(page[2])
+			if f.replyCap > 0 {
+				limit = min(limit, f.replyCap)
+			}
+			slices.Sort(rows)
+			rows = rows[min(offset, len(rows)):min(offset+limit, len(rows))]
+		}
+		fmt.Fprintf(w, `{"success":true,"data":[%s]}`, strings.Join(rows, ","))
+	}))
+	t.Cleanup(server.Close)
+	backoff, pace := retryBackoff, tripleWhalePace
+	retryBackoff, tripleWhalePace = func(int, string) time.Duration { return 0 }, rate.Inf
+	t.Cleanup(func() { retryBackoff, tripleWhalePace = backoff, pace })
+	return &tripleWhaleKind{base: server.URL, http: server.Client()}
+}
+
+func whaleSource(history string) Source {
+	return Source{Secret: "fake-key", Settings: json.RawMessage(
+		fmt.Sprintf(`{"shop_id":"example.myshopify.com","currency":"JPY","timezone":"Asia/Tokyo","history_start":%q}`, history))}
+}
+
+func whaleSpend(day, channel, account, amount string) string {
+	return fmt.Sprintf(`{"day":%q,"spend_channel":%q,"spend_account":%q,"amount":%s}`, day, channel, account, amount)
+}
+
+func whaleTouch(day, order, campaign, revenue, orders string) string {
+	return fmt.Sprintf(`{"day":%q,"order_id":%q,"channel":"facebook-ads","campaign_id":null,"campaign_name":%q,"adset_id":null,"adset_name":null,`+
+		`"ad_id":null,"ad_name":null,"click_ts":null,"is_new_customer":1,"order_currency":"USD","order_revenue":%s,"orders_quantity":%s}`,
+		day, order, campaign, revenue, orders)
+}
+
+// read reads the days from history to 2026-01-31 (the shop's today is 2026-02-01).
+func (k *tripleWhaleKind) testRead(src Source) (spend, attribution whaleRows, err error) {
+	err = k.read(context.Background(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+		map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution})
+	return spend, attribution, err
+}
+
+func whaleColumn(rows whaleRows, model, column string) []any {
+	var out []any
+	for _, row := range rows {
+		if row["model"] == model {
+			out = append(out, row[column])
+		}
+	}
+	return out
+}
+
+// An order of 10 with two touches, as Triple Whale documents each model's
+// rows: Linear All's are already each touch's share, Triple Attribution's
+// each carry the whole order.
+func TestTripleWhaleRevenueByModel(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{
+		"First Click":        {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")},
+		"Last Click":         {whaleTouch("2026-01-31", "o1", "b", `"10.00"`, `"1"`)},
+		"Linear All":         {whaleTouch("2026-01-31", "o1", "a", "5.00", "0.5"), whaleTouch("2026-01-31", "o1", "b", "5.00", "0.5")},
+		"Triple Attribution": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1"), whaleTouch("2026-01-31", "o1", "b", "10.00", "1")},
+	}}
+	k := f.kind(t)
+	_, rows, err := k.testRead(whaleSource("2026-01-31"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type n = json.Number
+	for model, want := range map[string][3][]any{ // attributed_revenue, attributed_orders, full_order_revenue
+		"First Click":        {{n("10.00")}, {n("1")}, {nil}},
+		"Last Click":         {{n("10.00")}, {n("1")}, {nil}},
+		"Linear All":         {{n("5.00"), n("5.00")}, {n("0.5"), n("0.5")}, {nil, nil}},
+		"Triple Attribution": {{nil, nil}, {nil, nil}, {n("10.00"), n("10.00")}},
+	} {
+		got := [3][]any{whaleColumn(rows, model, "attributed_revenue"), whaleColumn(rows, model, "attributed_orders"), whaleColumn(rows, model, "full_order_revenue")}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s revenue = %v, want %v", model, got, want)
+		}
+	}
+	d, err := k.Discover(context.Background(), Source{ForSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var columns []string
+	for _, c := range d.Tables[1].Columns {
+		columns = append(columns, c.Name)
+	}
+	for _, row := range rows {
+		for name := range row {
+			if !slices.Contains(columns, name) {
+				t.Errorf("a row holds %s, which Discover doesn't list", name)
+			}
+		}
+		if len(row) != len(columns) || row["is_new_customer"] != true || row["currency"] != "JPY" || row["timezone"] != "Asia/Tokyo" {
+			t.Errorf("row = %v, want every column of %v", row, columns)
+		}
+	}
+	if !slices.Equal(d.Tables[0].PrimaryKey, []string{"shop_id", "account_id", "channel", "day"}) ||
+		!slices.Equal(d.Tables[1].PrimaryKey, []string{"shop_id", "day", "order_id", "model", "touch_key"}) {
+		t.Errorf("keys = %v, %v", d.Tables[0].PrimaryKey, d.Tables[1].PrimaryKey)
+	}
+}
+
+// Rows alike in everything Triple Whale says of them are touches of their
+// own: each keeps a key, the same at every read, across pages of a day too.
+func TestTripleWhaleAlikeTouchesKeepTheirOwnKeys(t *testing.T) {
+	saved := tripleWhalePage
+	tripleWhalePage = 3
+	defer func() { tripleWhalePage = saved }()
+	alike := whaleTouch("2026-01-31", "o1", "a", "2.00", "0.2")
+	f := &fakeWhale{rows: map[string][]string{"Linear All": {alike, alike, alike, alike, whaleTouch("2026-01-31", "o1", "a", "2.01", "0.2")}}}
+	k := f.kind(t)
+	_, first, err := k.testRead(whaleSource("2026-01-31"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[any]bool{}
+	for _, row := range first {
+		keys[row["touch_key"]] = true
+	}
+	if len(first) != 5 || len(keys) != 5 {
+		t.Fatalf("%d rows with %d keys, want 5 of each: %v", len(first), len(keys), first)
+	}
+	slices.Reverse(f.rows["Linear All"])
+	if _, again, err := k.testRead(whaleSource("2026-01-31")); err != nil || !reflect.DeepEqual(first, again) {
+		t.Fatalf("a replay numbered its touches otherwise: %v, %v", again, err)
+	}
+}
+
+// A window over a page is split to its days, and a day over a page is read
+// in pages, also when Triple Whale sends fewer rows than a page asks for.
+func TestTripleWhaleSplitsAndPages(t *testing.T) {
+	saved := tripleWhalePage
+	tripleWhalePage = 10
+	defer func() { tripleWhalePage = saved }()
+	for _, replyCap := range []int{0, 4} {
+		f := &fakeWhale{replyCap: replyCap, rows: map[string][]string{}}
+		for i := range 37 {
+			f.rows["First Click"] = append(f.rows["First Click"], whaleTouch("2026-01-20", fmt.Sprintf("o%02d", i), "a", "1", "1"))
+		}
+		f.rows["First Click"] = append(f.rows["First Click"], whaleTouch("2026-01-03", "early", "a", "1", "1"), whaleTouch("2026-01-31", "late", "a", "1", "1"))
+		_, rows, err := f.kind(t).testRead(whaleSource("2026-01-01"))
+		orders := map[any]bool{}
+		for _, row := range rows {
+			orders[row["order_id"]] = true
+		}
+		if err != nil || len(rows) != 39 || len(orders) != 39 {
+			t.Fatalf("cap %d: %d rows of %d orders, want 39: %v", replyCap, len(rows), len(orders), err)
+		}
+	}
+}
+
+// A day of a busy shop is over 1 MiB of rows, which is no failure.
+func TestTripleWhaleReadsALargeDay(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{}}
+	name := strings.Repeat("n", 400)
+	for i := range 4_000 {
+		f.rows["Linear All"] = append(f.rows["Linear All"], whaleTouch("2026-01-31", strconv.Itoa(i), name, "1", "1"))
+	}
+	if _, rows, err := f.kind(t).testRead(whaleSource("2026-01-31")); err != nil || len(rows) != 4_000 {
+		t.Fatalf("%d rows: %v", len(rows), err)
+	}
+}
+
+// Direct has no ad account and no spend; what a null account did spend is
+// kept, and a null amount of an account is none.
+func TestTripleWhaleRowsWithoutAnAccountOrChannel(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{
+		"": {whaleSpend("2026-01-31", "Direct", "", "0"), whaleSpend("2026-01-31", "organic", "", "null"), whaleSpend("2026-01-31", "tiktok-ads", "", `"3.5"`),
+			whaleSpend("2026-01-31", "", "act_2", "4"), whaleSpend("2026-01-31", "facebook-ads", "act_1", "null")},
+		"First Click": {`{"day":"2026-01-31","order_id":"o1","channel":null,"order_revenue":null,"orders_quantity":1}`,
+			`{"day":"2026-01-31","order_id":"o2","channel":"Direct","order_revenue":7,"orders_quantity":1,"is_new_customer":false}`},
+	}}
+	spend, attribution, err := f.kind(t).testRead(whaleSource("2026-01-31"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, row := range spend {
+		got[fmt.Sprint(row["account_id"], " ", row["channel"])] = row["amount"]
+	}
+	if want := map[string]any{"(none) tiktok-ads": json.Number("3.5"), "act_2 (none)": json.Number("4"), "act_1 facebook-ads": json.Number("0")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("spend = %v, want %v", got, want)
+	}
+	if len(attribution) != 2 || attribution[0]["channel"] != "Direct" && attribution[1]["channel"] != "Direct" ||
+		!slices.Contains(whaleColumn(attribution, "First Click", "channel"), any(tripleWhaleNone)) ||
+		!slices.Contains(whaleColumn(attribution, "First Click", "attributed_revenue"), nil) {
+		t.Errorf("attribution = %v", attribution)
+	}
+}
+
+// A row that comes between a window's count and its rows, or between two
+// pages, has the window read again; one that keeps moving fails the read,
+// and nothing is written.
+func TestTripleWhaleReadsAMovedWindowAgain(t *testing.T) {
+	saved := tripleWhalePage
+	tripleWhalePage = 3
+	defer func() { tripleWhalePage = saved }()
+	for _, moves := range []int{1, 100} {
+		f := &fakeWhale{rows: map[string][]string{"": {whaleSpend("2026-01-31", "search", "a", "1")}}}
+		for i := range 5 {
+			f.rows["First Click"] = append(f.rows["First Click"], whaleTouch("2026-01-31", fmt.Sprintf("o%d", i), "a", "1", "1"))
+		}
+		f.before = func(_ http.ResponseWriter, r whaleRequest) bool {
+			if r.report() == "First Click" && !r.control() && moves > 0 && !strings.HasSuffix(r.Query, "OFFSET 0") {
+				moves--
+				f.rows["First Click"] = append(f.rows["First Click"], whaleTouch("2026-01-31", fmt.Sprintf("n%d", moves), "a", "1", "1"))
+			}
+			return false
+		}
+		lasting := moves > 1
+		spend, attribution, err := f.kind(t).testRead(whaleSource("2026-01-31"))
+		if !lasting {
+			if err != nil || len(spend) != 1 || len(attribution) != 6 {
+				t.Fatalf("a window that moved once: %d and %d rows, %v", len(spend), len(attribution), err)
+			}
+			continue
+		}
+		var refusal *RefusedError
+		if !errors.As(err, &refusal) || len(spend)+len(attribution) != 0 ||
+			refusal.Message != "Triple Whale's order_attribution report (First Click) for 2026-01-31 kept changing while Helix read it, 4 times, so Helix kept what it had; Helix will retry" {
+			t.Fatalf("a window that keeps moving: %d and %d rows, %v", len(spend), len(attribution), err)
+		}
+	}
+}
+
+func TestTripleWhaleRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   string
+		auth   bool
+	}{
+		"rejected key": {401, `{"message":"Invalid API key fake-key"}`, "Triple Whale rejected the API key; check that it hasn't expired " +
+			"(keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one", true},
+		"refused shop": {403, `{"message":"Access token is required"}`,
+			`Triple Whale refused the shop ID "example.myshopify.com"; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com`, false},
+		"unknown shop": {500, `{"message":"secret detail"}`, `Triple Whale failed its daily_spend report for 2026-01-31 (HTTP 500); check that the shop ID ` +
+			`"example.myshopify.com" is a store this API key's account has connected, else Helix will retry`, false},
+		"rate limit": {429, `[]`, "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts", false},
+		"unknown column": {400, `{"success":false,"message":"Code: 47. Unknown identifier; secret detail"}`,
+			"Triple Whale refused Helix's query for its daily_spend report for 2026-01-31 (HTTP 400, code 47)", false},
+		"another refusal": {400, `{"message":"Code: 123456. secret detail"}`, "Triple Whale refused Helix's query for its daily_spend report for 2026-01-31 (HTTP 400)", false},
+		"unsuccessful":    {200, `{"success":false,"message":"secret detail"}`, "Triple Whale did not run its daily_spend report for 2026-01-31; Helix will retry", false},
+		"null":            {200, `null`, "Triple Whale sent its daily_spend report for 2026-01-31 with an answer Helix can't read; Helix will retry", false},
+		"null row":        {200, `[null]`, "Triple Whale sent its daily_spend report for 2026-01-31 with an answer Helix can't read; Helix will retry", false},
+		"cut short":       {200, `[{"day":"2026-01-31"`, "Triple Whale sent its daily_spend report for 2026-01-31 with an answer Helix can't read; Helix will retry", false},
+		"no count":        {200, `[{"day":"2026-01-31"}]`, "Triple Whale sent its daily_spend report for 2026-01-31 with a day's row count Helix can't read; Helix will retry", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeWhale{before: func(w http.ResponseWriter, _ whaleRequest) bool {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+				return true
+			}}
+			spend, attribution, err := f.kind(t).testRead(whaleSource("2026-01-31"))
+			var refusal *RefusedError
+			var auth *AuthError
+			if !errors.As(err, &refusal) || refusal.Message != tc.want || errors.As(err, &auth) != tc.auth {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+			if len(spend)+len(attribution) != 0 {
+				t.Errorf("a refused read wrote rows: %v %v", spend, attribution)
+			}
+		})
+	}
+	// A row that can't be read names what, never the value.
+	for report, tc := range map[string][2]string{
+		"":            {whaleSpend("2026-01-31", "search", "a", `"secret"`), "an amount"},
+		"First Click": {whaleTouch("2026-01-31", "", "a", "1", "1"), "an order without its ID"},
+		"Last Click":  {`{"day":"2026-01-31","order_id":"o1","orders_quantity":1}`, "an amount"},
+	} {
+		f := &fakeWhale{rows: map[string][]string{report: {tc[0]}}}
+		_, _, err := f.kind(t).testRead(whaleSource("2026-01-31"))
+		var refusal *RefusedError
+		if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "with "+tc[1]+" Helix can't read") {
+			t.Errorf("%q: %v, want a refusal naming %s", report, err, tc[1])
+		}
+	}
+}
+
+func TestTripleWhalePrepareAndInterval(t *testing.T) {
+	k := &tripleWhaleKind{}
+	if got := k.MinInterval(Source{}); got != time.Hour {
+		t.Errorf("MinInterval = %v, want an hour", got)
+	}
+	settings, err := k.Prepare(Source{Secret: "key", Settings: json.RawMessage(`{"shop_id":" example.myshopify.com ","currency":"USD","timezone":"UTC"}`)})
+	var s TripleWhaleSettings
+	if err == nil {
+		err = json.Unmarshal(settings, &s)
+	}
+	if want := time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly); err != nil || s.HistoryStart != want || s.ShopID != "example.myshopify.com" {
+		t.Errorf("settings = %+v, %v; want a year of history from %s", s, err, want)
+	}
+	for settings, want := range map[string]string{
+		`{"shop_id":"","currency":"USD","timezone":"UTC"}`:                                       "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+		`{"shop_id":"a/b","currency":"USD","timezone":"UTC"}`:                                    "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+		`{"shop_id":"a.example","currency":"usd","timezone":"UTC"}`:                              "enter the reporting currency as a three-letter uppercase code, such as USD",
+		`{"shop_id":"a.example","currency":"USD","timezone":"Mars/Base"}`:                        "enter the shop's IANA time zone (for example America/New_York)",
+		`{"shop_id":"a.example","currency":"USD","timezone":"UTC","history_start":"1999-12-31"}`: "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+		`{"shop_id":"a.example","currency":"USD","timezone":"UTC","history_start":"2999-01-01"}`: "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+		`{"shop":"a.example"}`: "Triple Whale takes a shop ID, currency, shop time zone and history start",
+	} {
+		var refusal *InvalidError
+		if _, err := k.Prepare(Source{Secret: "key", Settings: json.RawMessage(settings)}); !errors.As(err, &refusal) || refusal.Message != want {
+			t.Errorf("Prepare(%s) = %v, want %q", settings, err, want)
+		}
+	}
+	for _, key := range []string{"", " ", "two keys"} {
+		if _, err := k.Prepare(Source{Secret: key, Settings: settings}); err == nil {
+			t.Errorf("took the key %q", key)
+		}
+	}
+}
+
+// A test reads yesterday, shows its rows and counts the whole history three
+// months a query. A count Triple Whale fails leaves its table without an
+// estimate and fails no test.
+func TestTripleWhaleDiscover(t *testing.T) {
+	yesterday, old := whaleDaysAgo(t, 1), whaleDaysAgo(t, 150)
+	f := &fakeWhale{rows: map[string][]string{
+		"":            {whaleSpend(yesterday, "search", "a", "1"), whaleSpend(old, "search", "a", "1")},
+		"Linear All":  {whaleTouch(yesterday, "o1", "a", "1", "1"), whaleTouch(old, "o2", "a", "1", "1"), whaleTouch(old, "o3", "a", "1", "1")},
+		"First Click": {whaleTouch(yesterday, "o1", "a", "1", "1")},
+	}}
+	k := f.kind(t)
+	for _, failing := range []bool{false, true} {
+		f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+			first, _ := time.Parse(time.DateOnly, r.Period.StartDate)
+			last, _ := time.Parse(time.DateOnly, r.Period.EndDate)
+			if last.Sub(first) > 92*24*time.Hour {
+				t.Errorf("a query over %s to %s", r.Period.StartDate, r.Period.EndDate)
+			}
+			if !failing || r.report() != "Linear All" || first.Equal(last) {
+				return false
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		d, err := k.Discover(context.Background(), whaleSource(whaleDaysAgo(t, 366)))
+		if err != nil || len(d.Tables[0].Preview) != 1 || len(d.Tables[1].Preview) != 2 || d.Tables[0].EstimatedRows == nil || *d.Tables[0].EstimatedRows != 2 {
+			t.Fatalf("tables = %+v, %v", d.Tables, err)
+		}
+		if rows := d.Tables[1].EstimatedRows; failing && rows != nil || !failing && (rows == nil || *rows != 4) {
+			t.Errorf("failing counts %v: order_attribution's estimate = %v", failing, rows)
+		}
+	}
+}
+
+// whaleDaysAgo is a day of whaleSource's shop, which is in Tokyo.
+func whaleDaysAgo(t *testing.T, days int) string {
+	t.Helper()
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return time.Now().In(zone).AddDate(0, 0, -days).Format(time.DateOnly)
+}
+
+// A table over a limit is asked for no further month: its writer gets the
+// row that went over, and the other table is read whole.
+func TestTripleWhaleStopsAtALimit(t *testing.T) {
+	for want, limits := range map[int]Limits{4: {MaxRows: 3}, 1: {MaxBytes: 300}} {
+		f := &fakeWhale{rows: map[string][]string{}}
+		for month := time.Date(2025, 8, 1, 0, 0, 0, 0, time.UTC); month.Before(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)); month = month.AddDate(0, 1, 0) {
+			day := month.Format(time.DateOnly)
+			f.rows[""] = append(f.rows[""], whaleSpend(day, "search", "a", "1"))
+			f.rows["First Click"] = append(f.rows["First Click"], whaleTouch(day, "o1", "a", "1", "1"), whaleTouch(day, "o2", "a", "1", "1"))
+		}
+		// The spend's 6 rows are over the limit too, so it is read apart.
+		src := whaleSource("2025-08-01")
+		k := f.kind(t)
+		spend, _, err := k.testRead(src)
+		if err != nil || len(spend) != 6 {
+			t.Fatalf("%d spend rows: %v", len(spend), err)
+		}
+		f.requests, src.Limits = nil, limits
+		_, attribution, err := k.testRead(src)
+		if err != nil || len(attribution) != want {
+			t.Errorf("limits %+v: %d rows, want %d: %v", limits, len(attribution), want, err)
+		}
+		for _, r := range f.requests {
+			if r.report() != "" && r.Period.StartDate > "2025-09-01" {
+				t.Errorf("limits %+v: asked for %s from %s, past the limit", limits, r.report(), r.Period.StartDate)
+			}
+		}
+	}
+}
+
+// A table is followed only from a day it was sized and fits, from 90 days
+// before that day, whatever was stored since; else it is sized or, known
+// over a limit that day, read in full.
+func TestTripleWhaleChanges(t *testing.T) {
+	day := func(days int) string { return whaleDaysAgo(t, days) }
+	src := whaleSource(day(200))
+	settings, _, _, err := tripleWhaleDates(src, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		sized  tripleWhaleSized
+		limits Limits
+		want   tripleWhaleSized
+		// upserts are the rows a change read gives; none for a table it resets.
+		upserts int
+		// asks is whether anything is asked of Triple Whale.
+		asks bool
+	}{
+		"never sized":              {want: tripleWhaleSized{day(0), true}, asks: true},
+		"sized today":              {sized: tripleWhaleSized{day(0), true}, want: tripleWhaleSized{day(0), true}, upserts: 1, asks: true},
+		"sized 30 days ago":        {sized: tripleWhaleSized{day(30), true}, want: tripleWhaleSized{day(30), true}, upserts: 2, asks: true},
+		"sized 31 days ago":        {sized: tripleWhaleSized{day(31), true}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"sized in days to come":    {sized: tripleWhaleSized{day(-2), true}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"over since today":         {sized: tripleWhaleSized{day(0), false}, want: tripleWhaleSized{day(0), false}},
+		"over since yesterday":     {sized: tripleWhaleSized{day(1), false}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"over the rows":            {limits: Limits{MaxRows: 2, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(0), false}, asks: true},
+		"over the bytes":           {limits: Limits{MaxRows: 100, MaxBytes: 1_000}, want: tripleWhaleSized{day(0), false}, asks: true},
+		"as many rows as may be":   {limits: Limits{MaxRows: 3, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(0), true}, asks: true},
+		"outgrown since it fitted": {sized: tripleWhaleSized{day(30), true}, limits: Limits{MaxRows: 2, MaxBytes: 1 << 20}, want: tripleWhaleSized{day(30), true}, upserts: 2, asks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{"First Click": {whaleTouch(day(2), "new", "a", "1", "1"),
+				whaleTouch(day(119), "between", "a", "1", "1"), whaleTouch(day(150), "old", "a", "1", "1")}}}
+			prev := tripleWhaleCursorOf(settings)
+			if tc.sized.Day != "" {
+				prev.Sized = map[string]tripleWhaleSized{"order_attribution": tc.sized}
+			}
+			cursor, err := json.Marshal(prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := src
+			src.Limits = tc.limits
+			w := newAmazonChanges()
+			raw, err := f.kind(t).Changes(context.Background(), src, []Table{{Name: "order_attribution"}}, cursor, w)
+			var next tripleWhaleCursor
+			if err == nil {
+				err = json.Unmarshal(raw, &next)
+			}
+			if err != nil || next.Sized["order_attribution"] != tc.want {
+				t.Fatalf("cursor = %s, %v; want %+v", raw, err, tc.want)
+			}
+			if got := len(w.rows["order_attribution"]); got != tc.upserts || slices.Equal(w.resets, []string{"order_attribution"}) != (tc.upserts == 0) {
+				t.Errorf("%d upserts, resets = %v; want %d", got, w.resets, tc.upserts)
+			}
+			if tc.upserts > 0 {
+				first, _ := time.Parse(time.DateOnly, tc.want.Day)
+				if want := "order_attribution.day=" + first.AddDate(0, 0, -90).Format(time.DateOnly); w.deletes[0] != want ||
+					w.deletes[len(w.deletes)-1] != "order_attribution.day="+day(1) {
+					t.Errorf("replaced %s to %s, want from %s to yesterday", w.deletes[0], w.deletes[len(w.deletes)-1], want)
+				}
+			} else if len(w.deletes) > 0 {
+				t.Errorf("a table read in full had days deleted: %v", w.deletes)
+			}
+			if (len(f.requests) > 0) != tc.asks {
+				t.Errorf("%d requests, want any: %v", len(f.requests), tc.asks)
+			}
+		})
+	}
+	other := settings
+	other.Currency = "USD"
+	cursor, err := json.Marshal(tripleWhaleCursorOf(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cursor := range []string{string(cursor), `"unreadable"`} {
+		if _, err := (&tripleWhaleKind{}).Changes(context.Background(), src, nil, json.RawMessage(cursor), newAmazonChanges()); !errors.Is(err, ErrCursorExpired) {
+			t.Errorf("cursor %s: %v, want it expired", cursor, err)
+		}
+	}
+}
+
+// Two years start at two queries a report and month: 240.
+func TestTripleWhaleFullHistoryBudget(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{}}
+	for month := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); month.Year() < 2026; month = month.AddDate(0, 1, 0) {
+		day := month.Format(time.DateOnly)
+		f.rows[""] = append(f.rows[""], whaleSpend(day, "search", "a", "42.125"))
+		for _, r := range tripleWhaleReports[1:] {
+			f.rows[r.model] = append(f.rows[r.model], whaleTouch(day, "o1", "a", "10", "1"))
+		}
+	}
+	var spend, attribution whaleRows
+	err := f.kind(t).read(context.Background(), whaleSource("2024-01-01"), time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC), 0,
+		map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution})
+	if err != nil || len(spend) != 24 || len(attribution) != 96 || len(f.requests) != 240 {
+		t.Fatalf("%d requests, %d spend and %d attribution rows: %v", len(f.requests), len(spend), len(attribution), err)
+	}
+	for _, r := range f.requests {
+		if day := r.Period.StartDate; !strings.HasSuffix(day, "-01") || day[:7] != r.Period.EndDate[:7] {
+			t.Errorf("not a calendar month: %+v", r.Period)
+		}
+	}
+}

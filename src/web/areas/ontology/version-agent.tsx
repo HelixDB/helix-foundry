@@ -2,9 +2,9 @@ import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Boxes,
   Check,
   CircleHelp,
-  Copy,
   FileText,
   KeyRound,
   ListChecks,
@@ -18,7 +18,7 @@ import type {
   FoundryDocumentSet,
 } from "../../../shared/wfe";
 import {
-  Button,
+  CopyButton,
   ButtonLink,
   DataGrid,
   EmptyState,
@@ -48,6 +48,7 @@ import {
   type Graph,
   type SourceCell,
 } from "./model";
+import { VERDICT_TEXT } from "./edit-model";
 import { Prose } from "./prose";
 import { useOntology } from "./scope";
 import type { Sources } from "./sources";
@@ -173,6 +174,11 @@ export function AgentTypes({
     ? bundle.enrichments.value[0]
     : undefined;
   const filled = new Set(enrichment?.props.map(([p]) => p));
+  // A split version's types say their subgraph, and whether it exports them.
+  const { layout } = bundle;
+  const exported = new Set(
+    layout.kind === "split" ? layout.subgraphs.flatMap((s) => s.exports) : [],
+  );
   return (
     <TypeCards
       sources={sources}
@@ -183,6 +189,10 @@ export function AgentTypes({
           description: t.description,
           badges: (
             <>
+              {layout.kind === "split" && layout.homes.types.has(t.name) && (
+                <Tag icon={Boxes}>{layout.homes.types.get(t.name)}</Tag>
+              )}
+              {exported.has(t.name) && <Tag tone="info">Exported</Tag>}
               {t.key.length ? (
                 <Tag tone="accent" icon={KeyRound}>
                   {t.key.join(", ")}
@@ -277,6 +287,9 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
   if (!bundle.ontology.ok)
     return <ParseProblem file="ontology.toml" error={bundle.ontology.error} />;
   const { links } = bundle.ontology.value;
+  // A split version's links say where they live (derived from their ends,
+  // never written) and which join two subgraphs.
+  const { layout } = bundle;
   return (
     <DataGrid
       label="Links"
@@ -284,6 +297,9 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
         ...l,
         endpoints: `${l.from} → ${l.to}`,
         why: bundle.items[`link.${l.name}`]?.rationale || "",
+        subgraph:
+          (layout.kind === "split" && layout.homes.links.get(l.name)) || "",
+        bridge: layout.kind === "split" && layout.bridges.includes(l.name),
       }))}
       getRowKey={(r) => r.name}
       rowHeight={44}
@@ -306,6 +322,21 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
             </span>
           ),
         },
+        ...(layout.kind === "split"
+          ? [
+              {
+                key: "subgraph",
+                label: "Subgraph",
+                width: 150,
+                render: (r: { subgraph: string; bridge: boolean }) => (
+                  <span className="on-endpoints">
+                    <span className="hf-mono">{r.subgraph || "—"}</span>
+                    {r.bridge && <Tag tone="info">Bridge</Tag>}
+                  </span>
+                ),
+              },
+            ]
+          : []),
         {
           key: "cardinality",
           label: "Cardinality",
@@ -689,6 +720,7 @@ const severityTone = {
   warn: "warning",
   info: "info",
 } as const;
+const SEVERITY_TEXT = { block: "Blocks", warn: "Warns", info: "Informs" };
 /** `evidenceWithheld`: the WFE sent the items without their evidence cards. */
 export function AgentRules({
   bundle,
@@ -720,7 +752,10 @@ export function AgentRules({
               <header>
                 <h3 className="hf-mono">{r.name}</h3>
                 {bundle.items[`rule.${r.name}`]?.verdict && (
-                  <Tag>{bundle.items[`rule.${r.name}`]!.verdict}</Tag>
+                  <Tag>
+                    {VERDICT_TEXT[bundle.items[`rule.${r.name}`]!.verdict!] ??
+                      bundle.items[`rule.${r.name}`]!.verdict}
+                  </Tag>
                 )}
               </header>
               {bundle.items[`rule.${r.name}`]?.card != null && (
@@ -751,9 +786,15 @@ export function AgentRules({
             <section key={c.name} className="on-item">
               <header>
                 <h3 className="hf-mono">{c.name}</h3>
-                <Tag tone={severityTone[c.severity]}>{c.severity}</Tag>
+                <Tag tone={severityTone[c.severity]}>
+                  {SEVERITY_TEXT[c.severity]}
+                </Tag>
                 {bundle.items[`constraint.${c.name}`]?.verdict && (
-                  <Tag>{bundle.items[`constraint.${c.name}`]!.verdict}</Tag>
+                  <Tag>
+                    {VERDICT_TEXT[
+                      bundle.items[`constraint.${c.name}`]!.verdict!
+                    ] ?? bundle.items[`constraint.${c.name}`]!.verdict}
+                  </Tag>
                 )}
               </header>
               {bundle.items[`constraint.${c.name}`]?.card != null && (
@@ -1006,7 +1047,6 @@ export function AgentQuestions({
 
 /** The two files as the agent wrote them. */
 export function AgentToml({ bundle }: { bundle: AgentBundle }) {
-  const { notify } = useWorkspace();
   const [file, setFile] = useState("ontology");
   const source =
       file === "mappings" ? bundle.mappingsToml : bundle.ontologyToml,
@@ -1024,18 +1064,9 @@ export function AgentToml({ bundle }: { bundle: AgentBundle }) {
             { value: "mappings", label: "mappings.toml" },
           ]}
         />
-        <Button
-          size="sm"
-          icon={Copy}
-          onClick={() =>
-            navigator.clipboard
-              .writeText(source)
-              .then(() => notify(`Copied ${name}.`))
-              .catch(() => notify(`Couldn’t copy ${name}.`, true))
-          }
-        >
+        <CopyButton size="sm" text={source} what={name}>
           Copy
-        </Button>
+        </CopyButton>
       </div>
       {!parsed.ok && <ParseProblem file={name} error={parsed.error} raw />}
       <pre className="on-code on-code--file" aria-label={name}>

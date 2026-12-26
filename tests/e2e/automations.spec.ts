@@ -102,13 +102,29 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   const tell = step("tell", "notify", { message: "Hi" }, 150);
   const morning = await make(page, "Morning check", [manual, tell]);
   const evening = await make(page, "Evening check", [manual, tell]);
+  // The chart counts by the browser's day, so the two recent runs, 2h
+  // apart, go on one: 1h and 3h ago once the page's day is past 03:10,
+  // else that many whole hours before its midnight, in the day before.
+  const sinceMidnight = await page.evaluate(() => {
+    const now = new Date();
+    return (
+      now.getTime() -
+      new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    );
+  });
+  const margin = 10 * 60_000;
+  const shift =
+    sinceMidnight > 3 * HOUR + margin
+      ? 0
+      : Math.ceil((sinceMidnight + margin) / HOUR) * HOUR;
+  const hoursAgo = (n: number) => `${n + shift / HOUR}h ago`;
   await mock.pastRuns(morning, [
-    { status: "succeeded", ago: HOUR, usdMicros: 30_000 },
+    { status: "succeeded", ago: shift + HOUR, usdMicros: 30_000 },
     { status: "failed", ago: 2 * DAY },
   ]);
   await mock.pastRuns(evening, [
     { status: "succeeded", ago: 10 * DAY },
-    { status: "cancelled", ago: 3 * HOUR },
+    { status: "cancelled", ago: shift + 3 * HOUR },
   ]);
   await page.goto("/settings/observability");
   const stat = (label: string) =>
@@ -123,7 +139,7 @@ test("Settings › Observability counts the agents' runs of the last days, and t
     "SucceededFailedOther (live, cancelled or skipped)",
   );
   await expect(
-    page.getByRole("img", {
+    page.getByRole("table", {
       name: /^Runs by day, .+: 3 runs, 1 succeeded, 1 failed, 1 other\. The busiest day was .+, with 2\.$/,
     }),
   ).toBeVisible();
@@ -138,11 +154,11 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   const list = page.getByRole("navigation", { name: "Agents" });
   const item = (name: string) =>
     list.getByRole("link", { name: new RegExp(name) });
-  await expect(item("Morning check")).toContainText("Ran 1h ago");
+  await expect(item("Morning check")).toContainText(`Ran ${hoursAgo(1)}`);
   await expect(item("Morning check").getByRole("img")).toHaveAccessibleName(
     "Live",
   );
-  await expect(item("Evening check")).toContainText("Ran 3h ago");
+  await expect(item("Evening check")).toContainText(`Ran ${hoursAgo(3)}`);
   // Each is one link, current on its pages; its runs are on its Runs tab,
   // not under it.
   await expect(list.getByRole("button")).toHaveCount(0);
@@ -153,7 +169,7 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   await page.goto(`/agents/${evening}?tab=runs`);
   const runs = page.getByRole("list", { name: "Runs" });
   await expect(runs.getByRole("link")).toHaveText([
-    /Cancelled · 3h ago/,
+    new RegExp(`Cancelled · ${hoursAgo(3)}`),
     /Succeeded · /,
   ]);
   // A run opens on its agent's canvas, its agent current in the sidebar.
@@ -981,7 +997,7 @@ test("the Live switch approves a waiting agent and pauses it; spaces are no chan
   await page.getByRole("button", { name: "Delete agent" }).click();
   await page
     .getByRole("dialog", { name: "Delete “Invoice count”?" })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("button", { name: "Delete agent" })
     .click();
   await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(page.getByRole("navigation", { name: "Agents" })).toContainText(
@@ -1241,7 +1257,9 @@ test("emails when reviews wait in the current load: once, again after the count 
     .getByRole("button", { name: "Reject" })
     .first()
     .click();
-  await expect(page.locator(".rv-toast")).toContainText("Rejected.");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Rejected." }),
+  ).toBeVisible();
   await page.goto(`/agents/${id}?tab=runs`);
   await expect(fired).toHaveCount(1);
   await uploadInData(page, [
@@ -1946,4 +1964,63 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
   await expect(
     inspector(page).getByRole("list", { name: "What it works on" }),
   ).toContainText("Customer contracts");
+});
+
+test("sizes the inspector and the runs list by their edges, keeps them, and leaves the canvas its least width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const id = await make(page, "Widths", [
+    manual,
+    step("tell", "notify", { message: "Hi" }, 150),
+  ]);
+  await page.goto(`/agents/${id}?tab=runs`);
+  const runsList = page.getByRole("complementary", { name: "Its runs" }),
+    side = inspector(page).getByRole("separator", {
+      name: "Resize inspector",
+    }),
+    runs = runsList.getByRole("separator", { name: "Resize runs" }),
+    stage = async () => (await page.locator(".au-stage").boundingBox())!.width,
+    now = async (handle: typeof side) =>
+      Number(await handle.getAttribute("aria-valuenow"));
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(runs).toHaveAttribute("aria-valuetext", "Runs 300 pixels");
+
+  // Each widens to its bound or until the canvas keeps 360px, whichever
+  // comes first: the runs list to its 420, then the inspector short of 560.
+  await runs.focus();
+  await page.keyboard.press("End");
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await side.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => now(side)).toBeGreaterThan(360);
+  expect(await now(side)).toBeLessThan(560);
+  expect(await stage()).toBeGreaterThanOrEqual(359);
+
+  // A drag of the runs list's edge follows the pointer; Escape puts it back.
+  const box = (await runs.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 80, y, { steps: 2 });
+  await expect(runs).toHaveAttribute("aria-valuenow", "340");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "420");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 120, y, { steps: 2 });
+  await page.mouse.up();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+
+  // This browser keeps both; a double-click takes one back to its default.
+  const kept = await now(side);
+  await page.reload();
+  await expect(runs).toHaveAttribute("aria-valuenow", "300");
+  await expect(side).toHaveAttribute("aria-valuenow", String(kept));
+  await side.dblclick();
+  await expect(side).toHaveAttribute("aria-valuenow", "360");
 });

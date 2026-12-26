@@ -36,8 +36,9 @@ import type {
   FoundryWorkflowRun,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   DataGrid,
@@ -48,6 +49,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   StatusBadge,
@@ -55,7 +57,6 @@ import {
   cx,
   formatDate,
   formatNumber,
-  formatRelative,
   useNow,
   useTitle,
   type Crumb,
@@ -120,15 +121,6 @@ function useCrumbs(): Crumb[] {
     { label: ontologyName(ontology), to: paths.ontology(o) },
     { label: "Usage", to: paths.workflows(o) },
   ];
-}
-
-function useCopy() {
-  const { notify } = useWorkspace();
-  return (text: string, what: string) =>
-    navigator.clipboard
-      .writeText(text)
-      .then(() => notify(`Copied the ${what}.`))
-      .catch(() => notify(`Couldn’t copy the ${what}.`, true));
 }
 
 /**
@@ -273,7 +265,7 @@ export function WorkflowsPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the use cases"
-          text={list.error?.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
         {dialog}
@@ -301,7 +293,7 @@ export function WorkflowsPage() {
         <RefreshFailed query={list} />
         {!workflows.length ? (
           <EmptyState
-            icon={Workflow}
+            illustration="use-cases"
             title="No use cases yet"
             text={
               canManage(role)
@@ -319,7 +311,11 @@ export function WorkflowsPage() {
               ) : (data.totals?.runs || 0) > 0 ? (
                 <>
                   <ImpactCards state={insights} data={data} />
-                  <TrendPanel data={data} metric={insights.metric} />
+                  <TrendPanel
+                    key={insights.metric === "runs" ? "bars" : "line"}
+                    data={data}
+                    metric={insights.metric}
+                  />
                 </>
               ) : (
                 <EmptyState
@@ -342,12 +338,14 @@ export function WorkflowsPage() {
                 getRowKey={(w) => w.id}
                 onRowClick={(w) => navigate(paths.workflow(o, w.id))}
                 rowHeight={60}
+                typeIcons={false}
                 columns={[
                   {
                     key: "name",
                     label: "Use case",
                     type: "string",
                     width: 220,
+                    grow: true,
                     render: (w) => (
                       <span className="wf-row-name">
                         <Link
@@ -423,7 +421,7 @@ export function WorkflowsPage() {
                     label: "Claims grounded",
                     type: "string",
                     align: "right",
-                    width: 120,
+                    width: 160,
                     sortValue: (w) =>
                       INSIGHT_METRICS.backed.value(
                         segments.get(w.id)?.totals,
@@ -436,7 +434,7 @@ export function WorkflowsPage() {
                     label: "Misleading",
                     type: "string",
                     align: "right",
-                    width: 100,
+                    width: 124,
                     sortValue: (w) =>
                       verdictRuns(segments.get(w.id)?.totals, "misleading"),
                     render: (w) => {
@@ -448,7 +446,6 @@ export function WorkflowsPage() {
                         <Link
                           className="wf-alert-link"
                           to={`${paths.workflow(o, w.id)}?verdict=misleading`}
-                          onClick={(e) => e.stopPropagation()}
                         >
                           {formatNumber(n)}
                         </Link>
@@ -461,11 +458,15 @@ export function WorkflowsPage() {
                     key: "lastRunAt",
                     label: "Last run",
                     type: "string",
-                    width: 100,
+                    width: 110,
                     sortValue: (w) => w.lastRunAt || "",
                     render: (w) => (
                       <span className="on-muted">
-                        {w.lastRunAt ? formatRelative(w.lastRunAt) : "Never"}
+                        {w.lastRunAt ? (
+                          <RelativeTime value={w.lastRunAt} />
+                        ) : (
+                          "Never"
+                        )}
                       </span>
                     ),
                   },
@@ -515,7 +516,7 @@ function NewWorkflowDialog({
             });
             onCreated(workflow);
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
@@ -574,8 +575,7 @@ export function WorkflowPage() {
   const own = partial.includes(o);
   const crumbs = useCrumbs(),
     navigate = useNavigate(),
-    qc = useQueryClient(),
-    copy = useCopy();
+    qc = useQueryClient();
   const workflow = useQuery(workflowQueries.workflow(ws, o, workflowId));
   const insights = useInsights(workflowId);
   // A gap or suggestion narrowing the runs to those that named it.
@@ -624,7 +624,7 @@ export function WorkflowPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the use case"
-          text={workflow.error?.message}
+          text={errorText(workflow.error)}
           action={
             <Button onClick={() => void workflow.refetch()}>Retry</Button>
           }
@@ -642,16 +642,14 @@ export function WorkflowPage() {
   const ran = Number(w.runs || 0) > 0;
   const data = insights.query.data;
   const copyPrompt = (
-    <Button
+    <CopyButton
       size="sm"
-      icon={Copy}
-      onClick={() => {
-        trackEvent("workflow_prompt_copied");
-        void copy(prompt, "prompt");
-      }}
+      text={prompt}
+      what="the prompt"
+      onCopied={() => trackEvent("workflow_prompt_copied")}
     >
       Copy prompt
-    </Button>
+    </CopyButton>
   );
   const connection = (
     <>
@@ -662,12 +660,12 @@ export function WorkflowPage() {
             value: (
               <span className="wf-id">
                 <code>{w.id}</code>
-                <Button
+                <CopyButton
                   size="sm"
                   variant="ghost"
-                  icon={Copy}
+                  text={w.id}
+                  what="the use case ID"
                   aria-label="Copy use case ID"
-                  onClick={() => void copy(w.id, "use case ID")}
                 />
               </span>
             ),
@@ -741,9 +739,10 @@ export function WorkflowPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${w.name}?`}
+          title={`Delete “${w.name}”?`}
           description="Its runs and what they recorded go with it. An agent still using its ID can’t start runs any more."
           confirmLabel="Delete use case"
+          permanent
           tone="danger"
           pending={pending}
           onCancel={() => setDeleting(false)}
@@ -761,7 +760,7 @@ export function WorkflowPage() {
               });
               navigate(paths.workflows(o));
             } catch (err) {
-              setDeleteError((err as Error).message);
+              setDeleteError(errorText(err));
               setPending(false);
             }
           }}
@@ -893,7 +892,7 @@ function WorkflowRuns({
           icon={Workflow}
           title={runs.error ? "Couldn’t load the runs" : "No runs yet"}
           text={
-            runs.error?.message ||
+            errorText(runs.error) ||
             (automation
               ? "Once a run of the agent uses this ontology, it shows here."
               : "Once the agent starts a run with this use case’s ID, it shows here.")
@@ -962,7 +961,11 @@ function WorkflowRuns({
                           : "—"}
                       </span>
                       <span className="wf-run-at">
-                        {r.startedAt ? formatRelative(r.startedAt) : "—"}
+                        {r.startedAt ? (
+                          <RelativeTime value={r.startedAt} />
+                        ) : (
+                          "—"
+                        )}
                       </span>
                       <span className="wf-run-toggle">
                         {a && (
@@ -1114,7 +1117,7 @@ export function WorkflowRunPage() {
         <EmptyState
           icon={Workflow}
           title="Couldn’t load the run"
-          text={run.error?.message}
+          text={errorText(run.error)}
           action={<Button onClick={() => void run.refetch()}>Retry</Button>}
         />
       </Page>
@@ -1160,7 +1163,7 @@ export function WorkflowRunPage() {
                   : "Nothing recorded"
               }
               text={
-                accesses.error?.message ||
+                errorText(accesses.error) ||
                 (r.status === "open"
                   ? "Calls the agent makes with this run’s ID show here as it makes them."
                   : "The agent made no Foundry call with this run’s ID.")
@@ -1319,7 +1322,7 @@ function AssessmentPanel({
             done,
           );
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorText(err));
         } finally {
           setPending(false);
         }

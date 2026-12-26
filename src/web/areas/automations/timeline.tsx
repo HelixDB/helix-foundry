@@ -174,7 +174,7 @@ export function Timeline({
                 key={m.at}
                 className="au-wf-mark"
                 style={{ left: `${m.at * 100}%` }}
-                data-edge={i === 0 ? "start" : m.at > 0.9 ? "end" : undefined}
+                data-edge={i === 0 ? "start" : m.at > 0.97 ? "end" : undefined}
               >
                 {m.text}
               </span>

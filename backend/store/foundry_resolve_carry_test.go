@@ -530,7 +530,10 @@ func TestFoundryLoadMadeCurrentLocksTheJobFirst(t *testing.T) {
 	require.NoError(t, err)
 	var conn, trx uint64
 	require.NoError(t, worker.QueryRowContext(ctx, `SELECT CONNECTION_ID()`).Scan(&conn))
-	require.NoError(t, root.QueryRowContext(ctx, `SELECT trx_id FROM information_schema.innodb_trx WHERE trx_mysql_thread_id=?`, conn).Scan(&trx))
+	// From the locks it holds: information_schema.innodb_trx answers from a
+	// cache up to 100 ms old, which may be from before this transaction began.
+	require.NoError(t, root.QueryRowContext(ctx, `SELECT DISTINCT l.ENGINE_TRANSACTION_ID FROM performance_schema.data_locks l
+JOIN performance_schema.threads t ON t.THREAD_ID=l.THREAD_ID WHERE t.PROCESSLIST_ID=?`, conn).Scan(&trx))
 
 	made := make(chan error, 1)
 	go func() {

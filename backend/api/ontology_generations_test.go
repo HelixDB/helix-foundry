@@ -1320,6 +1320,12 @@ func TestGenerateOntologyContinue(t *testing.T) {
 			"taken meanwhile": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
 				st.enqueueErr = foundrystore.ErrNotContinuable
 			}, codes.FailedPrecondition},
+			// A capped plan step whose plan ended keeps its state: only its
+			// plan goes on from it.
+			"a plan's step": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
+				st.generations[0].Input.Plan = &foundrymodel.OntologyPlanStep{PlanID: "plan-1", Entry: 1, Mode: foundrymodel.PlanStepDraft}
+				st.generations[0].Input.Scope = &foundrymodel.OntologyScope{Subgraph: "sales"}
+			}, codes.FailedPrecondition},
 		} {
 			s, store := generationService(t, 50)
 			store.generations = []*foundrymodel.OntologyGeneration{stopped()}

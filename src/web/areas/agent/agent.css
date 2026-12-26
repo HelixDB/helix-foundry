@@ -67,8 +67,9 @@
 .ag-who {
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 /* The speaker and a tag beside it (Slack, for a turn sent from Slack). */
@@ -137,12 +138,36 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* The text the model is writing, ending in a caret while it writes: a
-   glyph joined to the last word, so it never wraps alone. */
+/* The text the model is writing (LiveText), word by word: each word fades
+   in from a soft blur. It ends in a caret, a glyph joined to the last word
+   so it never wraps alone: steady while words come, pulsing only while it
+   waits for more, fading once the text is whole. */
+.ag-word {
+  animation: ag-word-in 360ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@keyframes ag-word-in {
+  from {
+    opacity: 0;
+    filter: blur(0.2em);
+  }
+}
 .ag-live::after {
   content: "\2060\258D";
+  /* No words for a screen reader, where the browser takes alt text. */
+  content: "\2060\258D" / "";
   color: var(--hf-muted);
+  transition: opacity 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+.ag-live.is-waiting::after {
   animation: hf-pulse 1s ease-in-out infinite;
+}
+.ag-live.is-ending::after {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-word {
+    animation: none;
+  }
 }
 
 /* What the person asked, their turn's heading: a bubble on the right. */
@@ -740,6 +765,7 @@ summary.ag-work-head:focus-visible {
   white-space: nowrap;
 }
 .ag-chip-drop {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -759,6 +785,14 @@ summary.ag-work-head:focus-visible {
 .ag-strip .ag-chip-drop {
   width: 20px;
   height: 20px;
+}
+/* A finger's target: 32px around the 20 to 22px button. */
+@media (pointer: coarse) {
+  .ag-chip-drop::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 32px) / 2));
+  }
 }
 .ag-chip-drop:focus-visible,
 .ag-send:focus-visible {
@@ -791,7 +825,8 @@ summary.ag-work-head:focus-visible {
 .ag-input:focus,
 .ag-input:focus-visible {
   border: 0;
-  outline: none;
+  /* The composer's box shows the focus; forced colors draw this instead. */
+  outline: 2px solid transparent;
 }
 .ag-input::placeholder {
   color: var(--hf-muted);
@@ -859,10 +894,13 @@ summary.ag-work-head:focus-visible {
   list-style: none;
   overflow: hidden;
 }
+/* Its tag, its text and its actions in columns, so a second line of text
+   starts under the first rather than under the tag. The tag and the first
+   line sit on the 28px actions' centre line. */
 .ag-queued {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--hf-space-1);
   min-width: 0;
   padding: 5px 6px 5px 12px;
@@ -872,7 +910,7 @@ summary.ag-work-head:focus-visible {
 }
 .ag-queued-text {
   display: -webkit-box;
-  margin: 0;
+  margin: 4px 0;
   overflow: hidden;
   color: var(--hf-text-2);
   font-size: var(--hf-text-sm);
@@ -890,7 +928,7 @@ summary.ag-work-head:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-right: 2px;
+  margin-top: 5px;
   padding: 0 7px;
   border-radius: var(--hf-radius-pill);
   background: var(--hf-sunken);
@@ -902,6 +940,7 @@ summary.ag-work-head:focus-visible {
 }
 .ag-queued-acts {
   display: flex;
+  align-self: center;
   gap: 2px;
 }
 /* A queued message in place: its field, ringed while it has the focus. */
@@ -933,7 +972,7 @@ summary.ag-work-head:focus-visible {
 .ag-queued-input:focus,
 .ag-queued-input:focus-visible {
   border: 0;
-  outline: none;
+  outline: 2px solid transparent;
 }
 .ag-queued-foot {
   display: flex;

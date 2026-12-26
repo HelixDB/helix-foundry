@@ -304,11 +304,20 @@ type StoredSet = {
   description: string;
   createdAt: string;
   // The connector and stream whose documents it holds, and the stream's
-  // keepNewest (MockStream); none for a set a person made.
-  connector?: { connectorId: string; stream: string; keepNewest?: number };
+  // keepNewest (MockStream), with how many documents its last sync left out
+  // at the limit; none for a set a person made.
+  connector?: {
+    connectorId: string;
+    stream: string;
+    keepNewest?: number;
+    overCap?: number;
+  };
 };
 // In creation order: oldest first.
 const sets = new Map<string, StoredSet>();
+// The connector each set deleted with its connector belonged to, as the
+// backend's deleted rows still say.
+const deletedSets = new Map<string, string>();
 export const MAX_SET_NAME = 120,
   MAX_SET_DESCRIPTION = 1000,
   MAX_SETS = 20,
@@ -643,6 +652,19 @@ export function readTableFiles(
 }
 
 /**
+ * An uploaded document of the workspace by id, for a plan step's checks:
+ * its name and whether it was read as a table; undefined for one deleted
+ * or never uploaded.
+ */
+export function uploadedFile(workspaceId: string, id: string) {
+  const d = documents.get(id);
+  if (!d || d.workspaceId !== workspaceId || d.status !== "uploaded")
+    return undefined;
+  const r = readOf(d);
+  return { name: d.name, readAsTable: !!r?.ok && "rows" in r };
+}
+
+/**
  * How many uploaded text documents `setIds` hold: Markdown, MDX and text,
  * and PDFs whose text is read.
  */
@@ -718,7 +740,7 @@ export function loadDocuments(loadId: string) {
  */
 export function documentSet(documentId: string) {
   const setId = documents.get(documentId)?.setId || "";
-  return { setId, connectorId: sets.get(setId)?.connector?.connectorId || "" };
+  return { setId, connectorId: setConnector(setId) };
 }
 /**
  * For ./access.ts: a connector's document's stream and its row's key
@@ -732,9 +754,21 @@ export function documentSource(documentId: string) {
     ? { stream, externalId: d.source.externalId }
     : undefined;
 }
-/** For ./access.ts: a set's connector, if a connector owns it. */
+/**
+ * For ./access.ts: the set a subgraph's table file is in now, or was deleted
+ * in; undefined for one that never was.
+ */
+export function fileAt(documentId: string) {
+  const d = documents.get(documentId);
+  return d?.setId ? { setId: d.setId, deleted: !live(d) } : undefined;
+}
+/**
+ * For ./access.ts: a set's connector, if a connector owns it, or owned it
+ * when both were deleted: a load still holds the set's documents then, and
+ * they are no uploads.
+ */
 export const setConnector = (setId: string) =>
-  sets.get(setId)?.connector?.connectorId || "";
+  sets.get(setId)?.connector?.connectorId || deletedSets.get(setId) || "";
 /** For ./access.ts: every document a load holds, by id. */
 export const loadDocumentIds = (loadId: string) => [
   ...(members.get(loadId)?.keys() || []),
@@ -923,6 +957,7 @@ function toSet(s: StoredSet): FoundryDocumentSet {
             ? { maxMonthSystemUsdMicros: String(allowance.max) }
             : {}),
           paused: !!allowance?.paused,
+          overCap: String(s.connector.overCap || 0),
         }
       : null,
   };
@@ -1163,7 +1198,8 @@ function documentName(title: string, externalId: string) {
  * first sync with the stream's title and description (each sync that
  * writes it says them again), which keeps the
  * first `documentsPerStream` documents offered (the newest; an id offered
- * again counts once), or the stream's keepNewest. One held at the same
+ * again counts once), or the stream's keepNewest, and counts the rest
+ * (overCap; none for a stream turned off). One held at the same
  * version is kept, and in a keepNewest stream takes the offered time, so a
  * piece sent again as it was moves up in place; a new version with the same
  * text changes it in place; new text is a new document that replaces it;
@@ -1230,8 +1266,13 @@ export function writeConnectorDocuments(
     );
     const kept = new Set<string>(),
       added: StoredDocument[] = [];
+    let over = 0;
     for (const doc of offered || []) {
-      if (kept.has(doc.externalId) || kept.size >= max) continue;
+      if (kept.has(doc.externalId)) continue;
+      if (kept.size >= max) {
+        over++;
+        continue;
+      }
       kept.add(doc.externalId);
       const was = held.get(doc.externalId);
       if (was?.source?.version === doc.version) {
@@ -1270,6 +1311,7 @@ export function writeConnectorDocuments(
       contents.set(d.id, bytes);
       added.push(d);
     }
+    set.connector!.overCap = over;
     for (const [externalId, d] of held)
       if (!kept.has(externalId)) removeSourceDocument(d);
     const readers = workspaceOntologies(workspaceId).sort(
@@ -1296,6 +1338,7 @@ export function dropConnectorDocuments(connectorId: string) {
       for (const d of documents.values())
         if (d.setId === s.id && live(d)) removeSourceDocument(d);
       sets.delete(s.id);
+      deletedSets.set(s.id, connectorId);
     }
 }
 
@@ -2242,6 +2285,7 @@ const FIXTURES: {
 onReset(() => {
   documents.clear();
   sets.clear();
+  deletedSets.clear();
   contents.clear();
   reads.clear();
   waking.clear();

@@ -93,7 +93,7 @@ func (s *agentStore) GetOntologyVersion(_ context.Context, _, id string) (*found
 }
 
 func (s *agentStore) GetFoundryLoad(_ context.Context, _, id string) (*foundrymodel.FoundryLoad, error) {
-	return &foundrymodel.FoundryLoad{ID: id, VersionID: "ver-1", Version: 1, Status: foundrymodel.FoundryLoadReady,
+	return &foundrymodel.FoundryLoad{ID: id, VersionID: "ver-1", Version: 1, MarkerVersion: 1, Status: foundrymodel.FoundryLoadReady,
 		CreatedAt: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, nil
 }
 

@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Copy, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
-import { Button } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { CopyButton, Button } from "../../kit";
 import {
   DATABASE_DEFAULTS,
   atlassianSite,
@@ -52,6 +51,54 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+/** The guide to a REST connector's definition, in the public repository. */
+const REST_DOCS =
+  "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md";
+/** Every part but the origin is as a real one: a root, its paging, a child. */
+const REST_EXAMPLE = `{
+  "url": "https://api.example.com",
+  "auth": "bearer",
+  "root": {
+    "name": "tickets",
+    "path": "/v1/tickets",
+    "rows": "data",
+    "key": ["id"],
+    "cursor_path": "next",
+    "cursor_param": "cursor"
+  },
+  "child": {
+    "name": "messages",
+    "path": "/v1/tickets/{id}/messages",
+    "rows": "data",
+    "key": ["id"]
+  }
+}`;
+
+// A guide's commands to run, with a Copy button in their corner: copying
+// them whole is what each step asks for.
+function Code({
+  children,
+  what = "the commands",
+}: {
+  children: string;
+  what?: string;
+}) {
+  return (
+    <div className="dc-code">
+      <pre>{children}</pre>
+      <CopyButton
+        size="sm"
+        variant="ghost"
+        className="dc-code-copy"
+        text={children}
+        what={what}
+      >
+        Copy
+      </CopyButton>
+    </div>
+  );
+}
+
 // Helix's outbound addresses (as /32s with `cidr`), ending a sentence with
 // `end` and a Copy button; where the stamp names none, words for them. A
 // local build reaches a hosted database from this computer's own public
@@ -63,7 +110,6 @@ function HelixAddresses({
   cidr?: boolean;
   end?: string;
 }) {
-  const { notify } = useWorkspace();
   if (LOCAL) return <>this computer’s public IP address{end}</>;
   if (TEAM)
     return (
@@ -83,19 +129,15 @@ function HelixAddresses({
         </span>
       ))}
       {end}{" "}
-      <Button
+      <CopyButton
         size="sm"
         variant="ghost"
-        icon={Copy}
-        onClick={() =>
-          navigator.clipboard
-            .writeText(shown.join(", "))
-            .then(() => notify("Copied Helix’s addresses."))
-            .catch(() => notify("Couldn’t copy the addresses.", true))
-        }
+        className="dc-inline-copy"
+        text={shown.join(", ")}
+        what="Helix’s addresses"
       >
         Copy
-      </Button>
+      </CopyButton>
     </>
   );
 }
@@ -529,22 +571,40 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: each ad account, its campaigns, ad sets, ads and
-        creatives, and each ad’s daily results (spend, impressions, clicks,
-        reach and purchases, also by age and gender, country and placement, and
-        every action by type), archived and deleted ads included, as Ads Manager
-        shows them under each ad set’s attribution setting. Every sync reads the
-        last 30 days again, since Meta revises them for 28 days. Meta serves
-        only the last 37 months; Foundry keeps the days it has read after that.
-        Remove the system user, or its token, to revoke Foundry’s access.
+        creatives, its images, videos, pixels, labels, Pages and Instagram
+        accounts, and each ad’s daily results (spend, impressions, clicks,
+        reach, purchases and video watch depth, also by age and gender, country
+        and placement, and every action by type), archived and deleted ads
+        included, as Ads Manager shows them under each ad set’s attribution
+        setting. Every sync reads the last 30 days again, since Meta revises
+        them for 28 days. Meta serves only the last 37 months; Foundry keeps the
+        days it has read after that. Remove the system user, or its token, to
+        revoke Foundry’s access.
       </li>
       <li>
         For catalog ads (Advantage+ catalog ads), tick{" "}
         <strong>Catalog product insights</strong> to also sync each ad’s daily
         results by product ID, with its attribution setting and each attribution
-        window, for this month and the one before, read again once a day. If
-        Meta returns its most products for one ad on a day, that table keeps
-        what it held rather than store an incomplete day, and the other tables
-        still sync.
+        window, for this month and the one before (or up to 37 months), read
+        again once a day. If Meta returns its most products for one ad on a day,
+        that table keeps what it held rather than store an incomplete day, and
+        the other tables still sync. To map product IDs to your catalog’s items,
+        assign the system user the catalog under{" "}
+        <strong>Data sources › Catalogs</strong>, generate its token with{" "}
+        <code>catalog_management</code> too, and enter the catalog’s ID below.
+      </li>
+      <li>
+        If Meta bills your business by monthly invoice, tick{" "}
+        <strong>Monthly invoices</strong> to sync invoices and credit memos from
+        the configured history start. The token must have access to billing data
+        for the business. Foundry skips documents that also bill unselected ad
+        accounts, because Meta does not split the total by account. Card
+        receipts and PDFs are not included.
+      </li>
+      <li>
+        Under <strong>Breakdowns</strong>, tick region, device or hour of day to
+        sync each ad’s daily results by it too. Meta builds one report for each,
+        so each one ticked makes syncs take longer.
       </li>
     </ol>
   ),
@@ -631,9 +691,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         scopes, leave the redirect URLs empty and click <strong>Release</strong>
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
-        <code>read_inventory</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code> and, for Shopify Payments,{" "}
-        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
+        , <code>read_locations</code>, <code>read_discounts</code> and, for
+        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
@@ -678,13 +738,63 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
-        transactions, refunds, returns and fulfillments; customers; products,
-        variants and inventory; discounts; locations; and Shopify Payments
-        payouts, balance transactions and disputes. It doesn’t read sessions
-        reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up
-        to 2,000,000 rows hosted, and as many as a local install’s{" "}
+        transactions, refunds, returns, fulfillments and their lines, and visit
+        attribution; customers; products, variants and inventory; purchase
+        orders; abandoned checkouts; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it. The
+        ShopifyQL <code>daily_sessions</code> table reads complete UTC days
+        starting at Sessions history start (two years back if blank); every sync
+        reads that whole history again. Shopify requires{" "}
+        <code>read_reports</code> and Level 2 protected customer data access
+        even though this report reads only aggregate session counts. Foundry
+        doesn’t read fulfillment orders’ lines yet. A table holds up to
+        2,000,000 rows hosted, and as many as a local install’s{" "}
         <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
         the cap first. Uninstall the app to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
+  triple_whale: () => (
+    <ol>
+      <li>
+        In Triple Whale, open <strong>Data → APIs</strong> and click{" "}
+        <strong>Generate API Key</strong> (
+        <External href="https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys">
+          Triple Whale’s guide
+        </External>
+        ). Any scope works, so leave out <strong>Customer PII: Read</strong> and
+        every Write scope. Triple Whale shows the key once.
+      </li>
+      <li>
+        A key expires after 90 days unless you choose otherwise there. When it
+        does, syncs pause until you paste a new one in Edit connection.
+      </li>
+      <li>
+        Copy the shop ID from Triple Whale’s address, after{" "}
+        <code>shop-id=</code>. It looks like <code>example.myshopify.com</code>.
+      </li>
+      <li>
+        Enter the currency to report amounts in and the shop’s time zone, such
+        as <code>America/New_York</code>.
+      </li>
+      <li>
+        Foundry reads ad spend by day, and the orders each ad is credited with
+        under First Click, Last Click, Linear All and Triple Attribution, up to
+        yesterday. It reads no customer details.
+      </li>
+      <li>
+        The four models count the same orders, so compare them and never add
+        them together. Within one of the first three, add up{" "}
+        <code>attributed_revenue</code>. Triple Attribution repeats the whole
+        order on every row, as <code>full_order_revenue</code>, so its channels
+        add up to more than the shop’s revenue.
+      </li>
+      <li>
+        A year of history is read unless you choose a first day. Orders take at
+        least four rows each and a table holds at most 2,000,000, so a shop with
+        over about 1,300 orders a day needs a later first day. The test counts
+        the rows.
       </li>
     </ol>
   ),
@@ -702,22 +812,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
         <strong>Create</strong>. A Custom key works too with Read access to
-        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics and
-        Events (<code>accounts:read</code>, <code>profiles:read</code>,{" "}
-        <code>lists:read</code>, <code>segments:read</code>,{" "}
-        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
-        <code>metrics:read</code>, <code>events:read</code>); tables whose scope
-        it lacks aren’t read.
+        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics, Events,
+        Coupons and Coupon Codes (<code>accounts:read</code>,{" "}
+        <code>profiles:read</code>, <code>lists:read</code>,{" "}
+        <code>segments:read</code>, <code>campaigns:read</code>,{" "}
+        <code>flows:read</code>, <code>metrics:read</code>,{" "}
+        <code>events:read</code>, <code>coupons:read</code>,{" "}
+        <code>coupon-codes:read</code>); tables whose scope it lacks aren’t
+        read.
       </li>
       <li>
         Copy the key (<code>pk_…</code>, shown once) and paste it below. Foundry
         only reads: the account, profiles with their consent, lists and their
         members, segments, campaigns with their audiences, messages and
-        variations, flows with their actions and messages, metrics, and the
-        events of the metrics you choose (Placed Order unless you name others).
-        It also reads daily statistics: each campaign message’s, each flow
-        message’s by day, each metric’s count and value by day, and the chosen
-        segments’ membership by day.
+        variations, flows with their actions and messages, metrics, coupons and
+        their codes, and the events of the metrics you choose (Placed Order
+        unless you name others). It also reads statistics: each campaign
+        message’s, each flow message’s by day and by month (the latest 36
+        months), each metric’s count and value by day and by the channel it is
+        attributed to, each message’s email metrics and attributed orders by
+        month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.
@@ -785,6 +899,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  mollie: () => (
+    <>
+      <p>
+        Create an{" "}
+        <External href="https://docs.mollie.com/reference/authentication">
+          advanced access token
+        </External>{" "}
+        in Mollie at organization level (not limited to one payment profile).
+        For settlement reconciliation, grant <code>settlements.read</code>,{" "}
+        <code>payments.read</code>, <code>refunds.read</code>,{" "}
+        <code>balances.read</code> and <code>profiles.read</code>, plus{" "}
+        <code>invoices.read</code> for Mollie’s invoices to you. Paste the token
+        below, then test the connection.
+      </p>
+      <p>
+        The test shows the tables the token can read and the scopes needed for
+        the others. Open and next are observations, not additional payouts.
+      </p>
+    </>
+  ),
   sevdesk: () => (
     <ol>
       <li>
@@ -804,13 +938,22 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Paste it below. Foundry only reads: contacts with their addresses, email
-        and phone entries and DATEV accounts, invoices, credit notes, orders and
-        vouchers with their positions, bank accounts and their transactions,
-        which documents each transaction was booked against, the booking
-        accounts, sevdesk’s tax rules, parts and tags. It syncs at most hourly
-        and keeps its requests that fail to a minimum, since sevdesk may block a
-        token that causes errors. Changed contacts, invoices, orders and
-        vouchers are read at each sync; deletions show at the daily full read.
+        and phone entries, custom fields, categories and DATEV accounts,
+        invoices, credit notes, orders and vouchers with their positions, the
+        documents’ file names (never the files), bank accounts with their
+        balance at each month’s end and their transactions, which documents each
+        transaction was booked against, the rules that mark transactions
+        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
+        tags and the account’s own details (its default currency is the one
+        every accounting sum is in). It syncs at most hourly and keeps its
+        requests that fail to a minimum, since sevdesk may block a token that
+        causes errors. Changed contacts, invoices, orders and vouchers are read
+        at each sync; deletions show at the daily full read.
+      </li>
+      <li>
+        Archived bank accounts are synced too (status 0), but sevdesk’s list of
+        transactions leaves theirs out, so Foundry doesn’t have them: don’t read
+        bank transactions as complete history if you archived an account.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
@@ -986,19 +1129,19 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           " (the key’s client_id)"
         )}{" "}
         with these scopes:
-        <pre>
+        <Code>
           {[
             "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/calendar.readonly",
             "https://www.googleapis.com/auth/admin.directory.user.readonly",
           ].join(",")}
-        </pre>
+        </Code>
       </li>
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file) and PDF (up to 3 MiB) they can open and download becomes a
-        document.
+        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
+        10 MiB) they can open and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -1066,7 +1209,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
             Microsoft’s guide
           </External>
           ):
-          <pre>{m365SiteGrant(form)}</pre>
+          <Code>{m365SiteGrant(form)}</Code>
         </li>
       )}
       <li>
@@ -1174,7 +1317,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   postgres: (form) => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
-      <pre>{readOnlyUser(sqlForm(form))}</pre>
+      <Code>{readOnlyUser(sqlForm(form))}</Code>
       {form.kind === "postgres" && form.cdc && (
         <PostgresLog form={sqlForm(form)} />
       )}
@@ -1184,7 +1327,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   mysql: (form) => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
-      <pre>{readOnlyUser(sqlForm(form))}</pre>
+      <Code>{readOnlyUser(sqlForm(form))}</Code>
       {form.kind === "mysql" && form.cdc && (
         <p>
           Change data capture also needs the binary log on, with{" "}
@@ -1220,8 +1363,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
               </External>
               ):
             </p>
-            <pre>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
-GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
+            <Code>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
+GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</Code>
             <p>
               Allow Helix’s addresses under the server’s{" "}
               <strong>Networking</strong> › <strong>Firewall rules</strong> (
@@ -1239,10 +1382,10 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
               (on Azure SQL Managed Instance, run <code>CREATE LOGIN</code> in{" "}
               <code>master</code>):
             </p>
-            <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+            <Code>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
 USE ${sqlForm(form).database};
 CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
-GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
+GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</Code>
             {mi ? (
               <p>
                 On the Managed Instance’s <strong>Security</strong> ›{" "}
@@ -1363,12 +1506,12 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
         </External>
         ):
       </p>
-      <pre>{`use admin
+      <Code>{`use admin
 db.createUser({
   user: "foundry",
   pwd: passwordPrompt(),
   roles: [{ role: "read", db: "app" }]
-})`}</pre>
+})`}</Code>
       <p>
         Paste the connection string here; a password in it is taken out and kept
         apart. Each collection becomes a table keyed by <code>_id</code>, its
@@ -1427,6 +1570,32 @@ db.createUser({
       )}
     </>
   ),
+  rest: () => (
+    <>
+      <p>
+        The definition says where the API is and where its rows are. This one
+        reads <code>GET https://api.example.com/v1/tickets</code>, whose answer
+        holds the tickets in <code>data</code> and the next page’s cursor in{" "}
+        <code>next</code> (<code>null</code> on the last), and then each
+        ticket’s messages:
+      </p>
+      <Code what="the example">{REST_EXAMPLE}</Code>
+      <p>
+        <External href={REST_DOCS}>The REST API guide</External> has numbered
+        pages, reports, rows without names, date windows and every field.
+      </p>
+      <p>
+        Enter a credential that can only read, never in the definition:{" "}
+        <code>bearer</code> takes a token, <code>basic</code> a{" "}
+        <code>username:password</code>, <code>oauth2</code> a{" "}
+        <code>client_id:client_secret</code> (then <code>:refresh_token</code>{" "}
+        for that grant) and <code>hmac_sha256</code>, which signs each request,
+        a <code>key:secret</code> whose secret is never sent. Foundry uses it
+        with that one public HTTPS origin only and never follows a redirect. It
+        reads everything again at most once an hour.
+      </p>
+    </>
+  ),
   convex: () => (
     <ol>
       <li>
@@ -1469,6 +1638,58 @@ db.createUser({
       </li>
     </ol>
   ),
+  microsoft_ads: () => (
+    <ol>
+      <li>
+        Give the delegated Microsoft Advertising user the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/account-hierarchy-permissions#user-roles-permissions"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Viewer role
+        </a>{" "}
+        on the advertiser account.
+      </li>
+      <li>
+        Register an{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/authentication-oauth-register"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Entra web app
+        </a>{" "}
+        with the redirect URI <code>http://localhost:31544</code> and obtain the
+        user's consent for <code>https://ads.microsoft.com/msads.manage</code>{" "}
+        and <code>offline_access</code>. Enter the client secret and the user's
+        refresh token.
+      </li>
+      <li>
+        Plan to enter a new refresh token about every 90 days: Microsoft ends
+        one 90 days after it was issued, however often it is used, and Foundry
+        can’t renew it. Obtain it the same way and enter it in Edit connection
+        with the client secret and developer token. Once it runs out, syncs stop
+        until you do, and what was read stays.
+      </li>
+      <li>
+        Copy the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/get-started#get-developer-token"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          production developer token
+        </a>{" "}
+        and the numeric customer and advertiser account IDs.
+      </li>
+      <li>
+        It syncs once a day. The default is 90 settled days, ending two days
+        ago; earlier days stay as they were last read. Microsoft keeps 36 months
+        of daily campaign reports.
+      </li>
+    </ol>
+  ),
   google_ads: (form) => {
     const oauth = form.kind === "google_ads" && form.auth === "oauth";
     return (
@@ -1476,11 +1697,14 @@ db.createUser({
         <p>
           Helix reads through the Google Ads API with your own Google
           credential, so it needs no developer token: the accounts, campaigns,
-          ad groups, ads, keywords and conversion actions, and their daily
-          metrics, search terms (Performance Max’s too) and conversions. It
-          syncs at most hourly, and each sync reads the last 30 days again,
-          since conversions arrive late. Google Ads serves 37 months of daily
-          data: days before that are kept only from earlier syncs.
+          ad groups, ads, keywords, conversion actions, assets, bidding
+          strategies, audiences, recommendations and budgets, and their daily
+          metrics (by device, region and audience too), search terms
+          (Performance Max’s too), conversions, clicks (each GCLID kept only as
+          its SHA-256) and the account’s change history. It syncs at most
+          hourly, and each sync reads the last 30 days again, since conversions
+          arrive late. Google Ads serves 37 months of daily data: days before
+          that are kept only from earlier syncs.
         </p>
         <ol>
           <li>
@@ -1557,6 +1781,28 @@ db.createUser({
       </>
     );
   },
+  paypal: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://developer.paypal.com/dashboard/applications/live">
+          PayPal developer dashboard
+        </External>
+        , create or open a live REST app for your merchant account.
+      </li>
+      <li>
+        Enable Transaction Search and seller Disputes read access. Balances,
+        daily summary and balance and net activity summary require their
+        respective reporting permissions. A connection test shows which tables
+        the app can read.
+      </li>
+      <li>
+        Copy the app’s client ID and secret. Choose a history start in the last
+        three years. Foundry reads only; it does not make payments or change
+        disputes.
+      </li>
+    </ol>
+  ),
   ebay: () => (
     <ol>
       <li>
@@ -1635,8 +1881,10 @@ db.createUser({
         returns), <strong>Product Listing</strong> (listings, catalog items and
         the marketplaces you sell in, which every read starts from) and, for a
         brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
-        Tables whose role the app lacks aren’t read. Foundry needs no restricted
-        role: it never reads a buyer’s name, address, city or postal code.
+        For the optional seller feedback and seller performance tables, add{" "}
+        <strong>Selling Partner Insights</strong>. Tables whose role the app
+        lacks aren’t read. Foundry needs no restricted role: it never reads a
+        buyer’s name, address, city or postal code.
       </li>
       <li>
         Under <strong>LWA credentials</strong>, choose <strong>View</strong> and
@@ -1677,6 +1925,23 @@ db.createUser({
         late. Remove the app’s authorization in Seller Central to revoke
         Foundry’s access.
       </li>
+      <li>
+        Under <strong>Optional tables</strong>, tick the fee breakdowns (each
+        fee of each transaction as a row) and the reports you want: FBA fees,
+        storage fees, reimbursements, removals, stranded inventory,
+        replacements, feedback and seller performance. A monthly report reads
+        its last 3 months on each full read (choose up to 18) and keeps the
+        months before as first read, so each one ticked adds a few reports, and
+        a few minutes, to every full read.
+      </li>
+      <li>
+        The FBA inventory ledger shows each day’s opening stock, movements and
+        closing stock by FNSKU, merchant SKU, disposition and the country the
+        stock is in, which may be one you don’t sell in. Amazon publishes a day
+        up to a few days late, so the newest ones arrive with later syncs. If it
+        skips a day between two others, Foundry keeps the ledger as it was and
+        reads it again, while the other tables sync.
+      </li>
     </ol>
   ),
   snowflake: () => (
@@ -1689,8 +1954,8 @@ db.createUser({
         ) and reads through Snowflake’s SQL API. Make the key pair, without a
         passphrase:
       </p>
-      <pre>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
-openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
+      <Code>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
+openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</Code>
       <p>
         Then, as an administrator in a worksheet in{" "}
         <External href="https://app.snowflake.com">Snowsight</External>, make a
@@ -1698,7 +1963,7 @@ openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
         pasting the public key without its BEGIN and END lines (dynamic and
         Iceberg tables take grants of their own):
       </p>
-      <pre>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
+      <Code>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
   AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
 CREATE ROLE FOUNDRY_READER;
 GRANT USAGE ON WAREHOUSE FOUNDRY_XS TO ROLE FOUNDRY_READER;
@@ -1714,7 +1979,7 @@ GRANT SELECT ON FUTURE ICEBERG TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READ
 CREATE USER FOUNDRY TYPE = SERVICE DEFAULT_ROLE = FOUNDRY_READER
   DEFAULT_SECONDARY_ROLES = () DEFAULT_WAREHOUSE = FOUNDRY_XS
   RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
-GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
+GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</Code>
       <p>
         A schema with future grants of its own ignores the database’s: run{" "}
         <code>
@@ -1761,7 +2026,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         <code>ADMIN</code> in an Autonomous Database, replacing the password and
         the schema:
       </p>
-      <pre>{`CREATE USER foundry IDENTIFIED BY "choose-a-password";
+      <Code>{`CREATE USER foundry IDENTIFIED BY "choose-a-password";
 GRANT CREATE SESSION TO foundry;
 -- 23ai and later: every table of the schema, new ones too
 GRANT READ ANY TABLE ON SCHEMA app TO foundry;
@@ -1771,7 +2036,7 @@ BEGIN
     EXECUTE IMMEDIATE 'GRANT READ ON APP."' || t.table_name || '" TO foundry';
   END LOOP;
 END;
-/`}</pre>
+/`}</Code>
       <p>
         <strong>Autonomous Database</strong> connects with TLS and no wallet. On
         its Details page, under Network: next to{" "}
@@ -1847,10 +2112,10 @@ END;
               needs 8 to 64 characters, with an upper-case letter, a lower-case
               letter and a digit):
             </p>
-            <pre>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
+            <Code>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
 GRANT USAGE ON SCHEMA ${schema} TO foundry_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO foundry_reader;
-ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_reader;`}</pre>
+ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_reader;`}</Code>
           </>
         )}
         <p>
@@ -1974,7 +2239,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
             {sp ? ", naming the service principal by its client ID" : ""}:
           </li>
         </ol>
-        <pre>
+        <Code>
           {(catalogs.length ? catalogs : ["main"])
             .map(
               (c) => `GRANT USE CATALOG ON CATALOG \`${c}\` TO \`${who}\`;
@@ -1982,7 +2247,7 @@ GRANT USE SCHEMA ON CATALOG \`${c}\` TO \`${who}\`;
 GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
             )
             .join("\n")}
-        </pre>
+        </Code>
         <p>
           Grants on the catalog cover the schemas and tables made later too (
           <External href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/">
@@ -2021,10 +2286,10 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
         as an administrator such as DBADMIN, make a read-only user, replacing
         the schema and password:
       </p>
-      <pre>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
+      <Code>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
   NO FORCE_FIRST_PASSWORD_CHANGE;
 ALTER USER FOUNDRY DISABLE PASSWORD LIFETIME;
-GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
+GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</Code>
       <p>
         An HDI container’s schema (a CAP or HANA Cloud app’s) refuses that
         grant: its owner grants it through the container’s API instead, as the
@@ -2034,12 +2299,12 @@ GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
         </External>
         ):
       </p>
-      <pre>{`CREATE LOCAL TEMPORARY COLUMN TABLE #PRIVILEGES LIKE _SYS_DI.TT_SCHEMA_PRIVILEGES;
+      <Code>{`CREATE LOCAL TEMPORARY COLUMN TABLE #PRIVILEGES LIKE _SYS_DI.TT_SCHEMA_PRIVILEGES;
 INSERT INTO #PRIVILEGES (PRIVILEGE_NAME, PRINCIPAL_SCHEMA_NAME, PRINCIPAL_NAME)
   VALUES ('SELECT', '', 'FOUNDRY');
 CALL "<CONTAINER>#DI".GRANT_CONTAINER_SCHEMA_PRIVILEGES(
   #PRIVILEGES, _SYS_DI.T_NO_PARAMETERS, ?, ?, ?);
-DROP TABLE #PRIVILEGES;`}</pre>
+DROP TABLE #PRIVILEGES;`}</Code>
       <p>
         Grant each schema to read, or leave Schemas blank to read every schema
         the user can (never SAP’s own). Helix reads tables, not views. To read a
@@ -2195,9 +2460,9 @@ DROP TABLE #PRIVILEGES;`}</pre>
         (Cloud asks for at least 12 characters, mixing cases, digits and
         symbols):
       </p>
-      <pre>{`CREATE USER foundry_reader IDENTIFIED BY 'choose-a-Long-password-1'
+      <Code>{`CREATE USER foundry_reader IDENTIFIED BY 'choose-a-Long-password-1'
   SETTINGS readonly = 2;
-GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
+GRANT SELECT ON analytics.* TO foundry_reader;`}</Code>
       <p>
         The grant lets it only read. <code>readonly = 2</code> refuses writes
         and lets Helix set how ClickHouse writes its answers, which{" "}
@@ -2582,7 +2847,8 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file) and PDF (up to 3 MiB) you can open becomes a document.
+        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
+        MiB) you can open and download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;
@@ -2853,14 +3119,14 @@ function PostgresLog({
         Change data capture reads the write-ahead log. {wal} Then let the user
         replicate and, as the tables’ owner, publish the tables to sync:
       </p>
-      <pre>
+      <Code>
         {[
           replication,
           `CREATE PUBLICATION ${form.publication} FOR TABLE ${form.schema}.orders, ${form.schema}.customers;`,
         ]
           .filter(Boolean)
           .join("\n")}
-      </pre>
+      </Code>
       <p>
         Cap the log a stopped connection keeps with{" "}
         <code>max_slot_wal_keep_size</code> (such as <code>50GB</code>): if
@@ -3026,7 +3292,7 @@ const providerGuides: Record<
           SQL Editor
         </External>
         , make a read-only role:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc ? (
         <>
@@ -3103,7 +3369,7 @@ const providerGuides: Record<
         the <strong>SQL Editor</strong> and, on the branch and database to
         import, make a read-only role. Neon refuses a password of under 60 bits
         of entropy: use 12 or more mixed characters.
-        <pre>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</pre>
+        <Code>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</Code>
       </li>
       <li>
         Click <strong>Connect</strong> on the project’s dashboard, choose the
@@ -3151,7 +3417,7 @@ const providerGuides: Record<
     <ol>
       <li>
         Connect as the master user and make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       <li>
         In the{" "}
@@ -3197,7 +3463,7 @@ const providerGuides: Record<
           ). Keep <code>binlog_format</code> <code>ROW</code> and{" "}
           <code>binlog_row_image</code> <code>FULL</code>, and keep the log a
           day:
-          <pre>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</pre>
+          <Code>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</Code>
         </li>
       )}
       <li>
@@ -3215,8 +3481,8 @@ const providerGuides: Record<
         <strong>
           {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
         </strong>{" "}
-        and Source <strong>Custom</strong>, then <strong>Save rules</strong>
-        . Allow <HelixAddresses cidr />
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>.
+        Allow <HelixAddresses cidr />
       </li>
       <li>
         RDS signs its certificates with Amazon’s RDS CA. Download{" "}
@@ -3236,7 +3502,7 @@ const providerGuides: Record<
         Connect as the{" "}
         <code>{form.kind === "postgres" ? "postgres" : "root"}</code> user and
         make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc && form.kind === "postgres" && (
         <li>
@@ -3307,7 +3573,7 @@ const providerGuides: Record<
     <ol>
       <li>
         Connect as the server’s administrator and make a read-only user:
-        <pre>{readOnlyUser(form)}</pre>
+        <Code>{readOnlyUser(form)}</Code>
       </li>
       {form.cdc && form.kind === "postgres" && (
         <li>

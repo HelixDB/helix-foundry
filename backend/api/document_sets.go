@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontologyplan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -29,7 +30,7 @@ const (
 	// a generation gives the agent each set it picks as a source with up to
 	// ontologyagent.MaxSetDocuments documents. A workspace whose ontologies'
 	// sets became its own may hold more; it can't create another then.
-	maxDocumentSets = 20
+	maxDocumentSets = ontologyplan.MaxDocumentSets
 )
 
 // CreateFoundryDocumentSet adds a named set to the workspace, a folder of
@@ -355,7 +356,7 @@ func (s *Service) foundryDocumentSetProtos(ctx context.Context, workspaceID stri
 		}
 		c := &foundryv1.FoundryDocumentSetConnector{
 			ConnectorId: owner.ConnectorID, Stream: owner.Stream, MaxDocuments: int32(cfg.Documents.MaxPerStream), ConnectorName: owner.ConnectorName,
-			ConnectorKind: owner.ConnectorKind,
+			ConnectorKind: owner.ConnectorKind, OverCap: owner.OverCap,
 		}
 		if foundrymodel.TakesPieces(owner.ConnectorKind) {
 			c.MaxDocuments = int32(cfg.Events.MaxExtracted)

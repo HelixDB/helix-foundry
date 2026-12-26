@@ -287,7 +287,7 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await keyField.fill("lin_api_notcalcom");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Cal.com API key (cal_live_… or cal_…)",
+    "Enter a Cal.com API key (cal_live_… or cal_…).",
   );
   // A key whose user administers none of its teams connects, with a warning.
   await keyField.fill("cal_live_member0123456789");
@@ -342,7 +342,9 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await expect(
     page.getByRole("heading", { level: 1, name: "Cal.com bookings" }),
   ).toBeVisible();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(header(page)).toContainText("cal_live…4f2a");
   expect(patches.map((p) => JSON.parse(p))).toEqual([
     {
@@ -378,7 +380,7 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await keyField.fill("grn_badE2eGranolaKey");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Granola rejected this key; check it and enter it again",
+    "Granola rejected this key; check it and enter it again.",
   );
   await expect(
     addData(page).getByRole("button", { name: "Connect and sync" }),
@@ -456,7 +458,7 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await keyField.fill("dbdy_badE2eKey");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Databuddy rejected this key; check it and enter it again",
+    "Databuddy rejected this key; check it and enter it again.",
   );
   // A key without website permission can't read custom events or profiles.
   await keyField.fill("dbdy_nocustomE2eKey");
@@ -532,12 +534,12 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter an Attio access token (64 characters)",
+    "Enter an Attio access token (64 characters).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Attio rejected this token; check it and enter it again",
+    "Attio rejected this token; check it and enter it again.",
   );
   // A token without the notes and tasks scopes reads the rest, and says
   // which scope each table it can't read needs.
@@ -609,12 +611,12 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a HubSpot service key or private app access token (pat-…)",
+    "Enter a HubSpot service key or private app access token (pat-…).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "HubSpot rejected this token; check it and enter it again",
+    "HubSpot rejected this token; check it and enter it again.",
   );
   // A token without the tickets, emails and custom schemas scopes reads the
   // rest, and says which scope each table it can't read needs.
@@ -654,6 +656,69 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Triple Whale with a key and a shop, and says why a key or a shop is refused", async ({
+  page,
+}) => {
+  const key = "test-key-not-a-vendor-credential";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Triple Whale");
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Data → APIs");
+  await expect(guide).toContainText("expires after 90 days");
+  await expect(guide).toContainText("never add them together");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel("API key").fill("a-bad-key");
+  await form.getByLabel("Shop ID").fill("missing.myshopify.com");
+  await form.getByLabel("Reporting currency").fill("usd");
+  await form.getByLabel("Shop time zone").fill("America/New_York");
+  await form.getByLabel(/^History start/).fill("2025-01-01");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one.",
+  );
+  await form.getByLabel("API key").fill(key);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    'check that the shop ID "missing.myshopify.com" is a store this API key\'s account has connected',
+  );
+  await form.getByLabel("Shop ID").fill("example.myshopify.com");
+  await test();
+  // Each table's rows, against the most one may hold.
+  await expect(form).toContainText("about 9,840 rows");
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "example.myshopify.com (Triple Whale)",
+    }),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText("History from2025-01-01");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("daily_spend", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("order_attribution", { exact: true }),
+  ).toBeVisible();
+
+  // An edit starts with the key blank and the settings as stored.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit example.myshopify.com (Triple Whale)",
+  });
+  await expect(edit.getByLabel("API key")).toHaveValue("");
+  await expect(edit.getByLabel("Shop ID")).toHaveValue("example.myshopify.com");
+  await expect(edit.getByLabel("Reporting currency")).toHaveValue("USD");
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Klaviyo with a private key, a history start and segments, and says which tables wait for what", async ({
   page,
 }) => {
@@ -679,15 +744,15 @@ test("connects Klaviyo with a private key, a history start and segments, and say
   await keyField.fill("pk_short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter a Klaviyo private API key (pk_…)",
+    "Enter a Klaviyo private API key (pk_…).",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Klaviyo rejected this private API key; check it and enter it again",
+    "Klaviyo rejected this private API key; check it and enter it again.",
   );
-  // An account without Placed Order: events and the campaign and flow
-  // statistics wait for metrics chosen in the settings.
+  // An account without Placed Order: events, the channel statistics and the
+  // campaign and flow statistics wait for metrics chosen in the settings.
   await keyField.fill(token("noorders"));
   await test();
   const unavailable = form.locator(".dc-unavailable li");
@@ -695,7 +760,9 @@ test("connects Klaviyo with a private key, a history start and segments, and say
     "segment_members: choose the segments whose members to read in the connection's settings",
     "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+    "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
   ]);
   await keyField.fill(key);
   await form.getByLabel("History from (optional)").fill("2022-06-01");
@@ -743,17 +810,17 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await keyField.fill("too-short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter a Meta system user access token",
+    "Enter a Meta system user access token.",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again.",
   );
   await keyField.fill(token("noaccount"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    "The system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts.",
   );
   // Named accounts, and a start older than Meta serves, which warns.
   await keyField.fill(key);
@@ -761,12 +828,18 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .getByRole("textbox", { name: /^Ad accounts/ })
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
+  const invoices = form.getByRole("checkbox", { name: /^Monthly invoices/ });
+  await expect(invoices).not.toBeChecked();
   await test();
-  await expect(
-    form
-      .getByRole("group", { name: "Meta Ads tables to sync" })
-      .locator(".table-selection > .selection-row"),
-  ).toHaveCount(10);
+  const tables = form.getByRole("group", { name: "Meta Ads tables to sync" });
+  await expect(tables.locator(".table-selection > .selection-row")).toHaveCount(
+    17,
+  );
+  const invoiceTable = tables.getByRole("checkbox", { name: /^ad_invoices\b/ });
+  await expect(invoiceTable).toHaveCount(0);
+  await invoices.check();
+  await test();
+  await expect(invoiceTable).toBeChecked();
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -782,9 +855,9 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(10);
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(18);
+  await expect(synced.getByText("ad_invoices", { exact: true })).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -812,14 +885,14 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   await keyField.fill(token("noproducts"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them",
+    "Meta refused reading the catalog product insights of ad account act_1234567890: (#100) Param breakdowns[0] must be one of {age, gender, country, publisher_platform, platform_position}; turn off Catalog product insights to read the rest without them.",
   );
   await keyField.fill(key);
   await test();
   const tables = form
     .getByRole("group", { name: "Meta Ads tables to sync" })
     .locator(".table-selection > .selection-row");
-  await expect(tables).toHaveCount(11);
+  await expect(tables).toHaveCount(18);
   await expect(
     tables.filter({ hasText: "ad_insights_product_daily" }),
   ).toHaveCount(1);
@@ -836,7 +909,7 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
   const synced = page
     .getByRole("list", { name: "Synced tables" })
     .getByRole("listitem");
-  await expect(synced).toHaveCount(11);
+  await expect(synced).toHaveCount(18);
   await expect(
     synced.filter({ hasText: "ad_insights_product_daily" }),
   ).toHaveCount(1);
@@ -844,6 +917,39 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
     "Read for this month and the one before; earlier months kept",
   );
   for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("tests a PayPal app and shows the merchant reporting tables", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=paypal");
+  const form = addData(page);
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("synthetic-paypal-client");
+  await form
+    .getByLabel("Client secret", { exact: true })
+    .fill("synthetic-paypal-secret");
+  const start = new Date(Date.now() - 3 * 86400_000)
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z");
+  await form.getByLabel("History start", { exact: true }).fill(start);
+  await form.getByRole("button", { name: "Test connection" }).click();
+  const tables = form.getByRole("group", { name: "PayPal tables to sync" });
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^transactions Key transaction_id, transaction_event_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^balances Key as_of_time, currency_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", { name: /^disputes Key dispute_id$/ }),
+  ).toBeChecked();
 });
 
 test("connects sevdesk with an API token and says what a token can't read", async ({
@@ -876,24 +982,24 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+    "A sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API.",
   );
   await keyField.fill(token("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+    "Sevdesk rejected the API token; copy the current one from Erweiterungen › API.",
   );
   // sevdesk's tables are fixed: the form offers every one before a test.
   const objects = addData(page).getByRole("group", {
     name: "Choose tables to sync",
   });
   const listed = objects.getByRole("checkbox");
-  await expect(listed).toHaveCount(21);
+  await expect(listed).toHaveCount(30);
   // An account on bookkeeping system 1.0 reads the rest, warning why its
   // booking accounts are accounting types.
   await keyField.fill(token("decade"));
   await test();
-  await expect(listed).toHaveCount(19);
+  await expect(listed).toHaveCount(28);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
     "tax_rules: sevdesk has tax rules only on bookkeeping system 2.0; documents of 1.0 name a tax type instead",
@@ -906,12 +1012,15 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   ]);
   await keyField.fill(key);
   await test();
-  await expect(listed).toHaveCount(21);
+  await expect(listed).toHaveCount(30);
   for (const name of [
     "invoices",
     "voucher_positions",
     "transaction_bookings",
     "tax_rules",
+    "check_account_balances",
+    "datev_accounts",
+    "tenant",
   ])
     await expect(objects).toContainText(name);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
@@ -926,8 +1035,34 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   );
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(21);
+  ).toHaveCount(30);
   for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Mollie with settlement-only read access", async ({ page }) => {
+  const token = "synthetic-settlements-only";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=mollie");
+  await addData(page).getByLabel("Advanced access token").fill(token);
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /^current_settlements/ }),
+  ).toBeChecked();
+  await expect(addData(page).locator(".dc-unavailable")).toContainText(
+    "payments.read",
+  );
+  await addData(page)
+    .getByRole("checkbox", { name: /^settlements/ })
+    .uncheck();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(1);
+  await expect(tables).toContainText("current_settlements");
+  for (const body of bodies) expect(body).not.toContain(token);
 });
 
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
@@ -1003,7 +1138,7 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   // No instance chosen: the WFE says to choose one.
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's",
+    "Choose your DealHub instance's host: service-us2.dealhub.io (US), service-eu2.dealhub.io (EU), api.dealhub.io, or another <name>.dealhub.io host, such as a sandbox's.",
   );
   // Other asks for the host.
   await form.getByRole("combobox", { name: "Instance" }).click();
@@ -1014,7 +1149,7 @@ test("connects DealHub on its instance's host with a client ID and secret, and s
   await secretField.fill(secret("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings)",
+    "DealHub rejected the API token on acme-sandbox.dealhub.io; check the host is your instance's and that the client ID and secret are current (Control Panel › System Settings › API Settings).",
   );
   await form.getByRole("combobox", { name: "Instance" }).click();
   await page.getByRole("option", { name: /^EU/ }).click();
@@ -1082,12 +1217,12 @@ test("connects Apollo with a scoped API key and says what the key or plan can't 
   await keyField.fill("too-short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter an Apollo API key, from Settings › Integrations › API Keys in Apollo",
+    "Enter an Apollo API key, from Settings › Integrations › API Keys in Apollo.",
   );
   await keyField.fill(keyOf("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
+    "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it.",
   );
   // A Free team reads the rest; sequences and outreach emails need a paid plan.
   await keyField.fill(keyOf("noplan"));
@@ -1161,7 +1296,7 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   await tokenField.fill("ATATT3x-bad-token-WXYZ");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again.",
   );
   // An account without Browse users and groups, naming a project the site
   // lacks, reads the rest and says why it can't read those.
@@ -1245,12 +1380,12 @@ test("connects Microsoft 365 with an app registration and says which permission 
   await secretField.fill("short");
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+    "Paste the client secret's value (not its ID) from the app registration's Certificates & secrets.",
   );
   await secretField.fill(secret("bad"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Microsoft rejected this client secret; check it and paste it again",
+    "Microsoft rejected this client secret; check it and paste it again.",
   );
   // A secret without User.Read.All reads the rest, and says what users need.
   await secretField.fill(secret("nousers"));
@@ -1322,12 +1457,12 @@ test("connects Power BI with a service principal, the tables chosen and why it c
   await secretField.fill("short");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+    "Paste the client secret's value (not its ID) from the app registration's Certificates & secrets.",
   );
   await secretField.fill(secret("bad"));
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "Microsoft rejected this client secret; check it and paste it again",
+    "Microsoft rejected this client secret; check it and paste it again.",
   );
   await secretField.fill(secret("nosp"));
   await test();
@@ -1345,7 +1480,7 @@ test("connects Power BI with a service principal, the tables chosen and why it c
     .fill("cccccccc-0000-0000-0000-000000000000");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "the app isn't in workspace cccccccc-0000-0000-0000-000000000000",
+    "The app isn't in workspace cccccccc-0000-0000-0000-000000000000",
   );
   await form.getByLabel("Workspaces (optional)").fill("");
   await test();
@@ -1440,7 +1575,7 @@ test("connects Microsoft Teams through a Microsoft 365 app's Teams package", asy
   await secretField.fill(secret("noteams"));
   await test();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+    "Reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off.",
   );
   // A package missing from a team and a private channel is a warning.
   await secretField.fill(secret("noinstall"));
@@ -1704,7 +1839,7 @@ test("connects a SQL Server database, saying what a login can't read", async ({
     form.getByRole("button", { name: "Test connection" }).click();
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "SQL Server refused the login; check the user and password, then test again",
+    "SQL Server refused the login; check the user and password, then test again.",
   );
   // The login may see orders but not read it: the test says so.
   await form.getByLabel("Password", { exact: true }).fill(password);
@@ -1990,7 +2125,7 @@ test("connects Amazon Redshift through an IAM role, with its trust, permissions 
     form.getByRole("button", { name: "Test connection" }).click();
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "the role may not get database credentials; allow redshift-serverless:GetCredentials",
+    "The role may not get database credentials; allow redshift-serverless:GetCredentials",
   );
   // A custom domain can't take a role, and says so before any test.
   await form.getByLabel("Endpoint", { exact: true }).fill("warehouse.acme.com");
@@ -2147,7 +2282,7 @@ test("connects SAP HANA Cloud from its tile with a cursor column, refusing No TL
     .fill("sales.orders status");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
+    "Cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
   );
   await form
     .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
@@ -2370,6 +2505,121 @@ test("connects MongoDB from a connection string, keeping its password apart", as
   for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
 });
 
+test("connects a public REST source without returning its credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page),
+    guide = form.locator(".connection-guide"),
+    definition = form.getByLabel("REST definition (JSON)");
+  await expect(guide).toContainText('"cursor_path": "next"');
+  await expect(
+    guide.getByRole("link", { name: "The REST API guide" }),
+  ).toHaveAttribute("href", /docs\/rest-connector\.md$/);
+  // A mistyped field is named, never what the definition holds.
+  await definition.fill('{"url":"https://analytics.example","aut":"e2eTyped"}');
+  await form.getByLabel("Read-only credential").fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByText(/unknown field "aut"; check its spelling/),
+  ).toBeVisible();
+  await expect(form.getByRole("alert")).not.toContainText("e2eTyped");
+  await definition.fill(
+    JSON.stringify({
+      url: "https://analytics.example",
+      auth: "bearer",
+      root: {
+        name: "daily",
+        path: "/api/v2/query",
+        method: "REPORT_POST",
+        rows: "results",
+        key: ["day"],
+        project: { day: "dimensions.0", visits: "metrics.0" },
+        total_rows: "meta.total_rows",
+        body: {
+          site_id: "site.example",
+          dimensions: ["time:day"],
+          metrics: ["visits"],
+          date_range: ["{from}", "{through}"],
+          include: { total_rows: true },
+        },
+      },
+      window: {
+        days: 7,
+        column: "day",
+        timezone: "Europe/Berlin",
+        completed_days: true,
+      },
+    }),
+  );
+  const credential = form.getByLabel("Read-only credential");
+  await credential.fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(header(page)).toContainText("https://analytics.example");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("daily", { exact: true }).first()).toBeVisible();
+  for (const body of bodies)
+    expect(body).not.toContain("e2eSyntheticReadToken");
+});
+
+test("a REST source that changes mid-read keeps its schedule, and a windowed one takes a longer window", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page);
+  const definition = (days: number, path = "/visits") =>
+    JSON.stringify({
+      url: "https://analytics.example",
+      auth: "bearer",
+      root: {
+        name: "daily",
+        path,
+        key: ["day"],
+        query: { from: "{from}", to: "{to}" },
+      },
+      window: { days, column: "day" },
+    });
+  await form.getByLabel("REST definition (JSON)").fill(definition(7));
+  await form.getByLabel("Read-only credential").fill("e2e-changing-token");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(
+    page.getByText(/daily changed while Helix read it/).first(),
+  ).toBeVisible(SYNCED);
+  await expect(page.getByText(/Automatic syncs are paused/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog");
+  await expect(edit).toContainText(
+    "only its request_limit, its allow_empty and the window’s days can change",
+  );
+  // The stored definition reads as a person writes one.
+  await expect(edit.getByLabel("REST definition (JSON)")).toHaveValue(
+    JSON.stringify(JSON.parse(definition(7)), null, 2),
+  );
+  await edit
+    .getByLabel("REST definition (JSON)")
+    .fill(definition(7, "/archive"));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toContainText("create a new REST connection");
+  await edit.getByLabel("REST definition (JSON)").fill(definition(30));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toBeHidden();
+});
+
 test("connects a Convex deployment with a deploy key and the tables chosen", async ({
   page,
 }) => {
@@ -2443,6 +2693,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("read_all_orders");
+  await expect(guide).toContainText("current balance per currency");
   await expect(guide).toContainText("Protected customer data");
   await expect(guide).toContainText("Enable bulk queries");
   await expect(
@@ -2458,6 +2709,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  await form.getByLabel(/^Sessions history start/).fill("2025-01-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2473,9 +2725,11 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await key.fill(secret("e2eShopifynoallnopayments"));
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "payments_balances: the store doesn't use Shopify Payments",
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
+    /daily_sessions: the app lacks the read_reports scope/,
   ]);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "only the orders of the last 60 days",
@@ -2489,7 +2743,60 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
+  expect(
+    bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
+  ).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
+});
+
+test("connects Microsoft Ads without returning its delegated credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=microsoft_ads");
+  const form = addData(page);
+  await form
+    .getByLabel("Entra application (client) ID")
+    .fill("01234567-89ab-cdef-0123-456789abcdef");
+  await form.getByLabel("Manager customer ID").fill("101");
+  await form.getByLabel("Advertiser account ID").fill("202");
+  const secrets = [
+    ["Client secret", "msads-fixture-client"],
+    ["Refresh token", "msads-fixture-refresh"],
+    ["Developer token", "msads-fixture-developer"],
+  ] as const;
+  for (const [label, value] of secrets)
+    await form.getByLabel(label, { exact: true }).fill(value);
+  await expect(form).toContainText("A refresh token lasts about 90 days");
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  await refresh.fill("msads-expired");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "get a new refresh token and enter it with the client secret and developer token",
+  );
+  await refresh.fill("msads-fixture-refresh");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByRole("checkbox", { name: /^campaign_daily\b/ }),
+  ).toBeChecked();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(header(page)).toContainText("Account 202");
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Microsoft Ads" });
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveValue("202");
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveAttribute(
+    "readonly",
+    "",
+  );
+  for (const [label, value] of secrets) {
+    await expect(edit.getByLabel(label, { exact: true })).toHaveValue("");
+    expect(bodies.join(" ")).not.toContain(value);
+  }
 });
 
 test("connects Google Ads with an OAuth client, its manager account and its history", async ({
@@ -2526,7 +2833,7 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
   await manager.fill("777-777-7777");
   await test();
   await expect(form.getByRole("alert")).toHaveText(
-    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to.",
   );
   await manager.fill("111-111-1111");
   const history = form.getByLabel("First day of history (optional)");
@@ -2542,7 +2849,7 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
     form
       .getByRole("group", { name: "Google Ads tables to sync" })
       .locator(".table-selection > .selection-row"),
-  ).toHaveCount(20);
+  ).toHaveCount(31);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Google Ads keeps daily data for 37 months",
   );
@@ -2621,6 +2928,10 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
     /^financial_event_groups: /,
     /^settlement_lines: /,
   ]);
+  const ledger = form.getByRole("checkbox", { name: /^FBA inventory ledger/ });
+  await expect(ledger).not.toBeChecked();
+  await ledger.check();
+  await form.getByLabel("Months of monthly reports (optional)").fill("2");
   await refreshToken.fill(token("e2eAmazonToken"));
   await test();
   await form.getByRole("button", { name: /^Connect and sync/ }).click();
@@ -2653,12 +2964,12 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
     .fill("pk_test_publishable");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "enter a Stripe secret or restricted key (sk_… or rk_…)",
+    "Enter a Stripe secret or restricted key (sk_… or rk_…).",
   );
   await addData(page).getByLabel("Restricted API key").fill("sk_test_badkey42");
   await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(addData(page).getByRole("alert")).toHaveText(
-    "Stripe rejected this key; check it and test again",
+    "Stripe rejected this key; check it and test again.",
   );
   // No objects were discovered, so there is nothing to connect.
   await expect(
@@ -2679,12 +2990,12 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
   await form.getByLabel("Password", { exact: true }).fill("wrong");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "that host is not on the public internet; Helix can only reach public database hosts",
+    "That host is not on the public internet; Helix can only reach public database hosts.",
   );
   await form.getByLabel("Host", { exact: true }).fill("mysql.example.com");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "authentication failed; check the username, password and read permissions, then test again",
+    "Authentication failed; check the username, password and read permissions, then test again.",
   );
   // A database without a certificate Helix can verify: the form says where
   // No TLS is, and with it the test goes through.
@@ -2781,7 +3092,7 @@ test("connects a hosted database from its tile, with its service's guide", async
   // The test can only say it couldn't connect; the hint says why.
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "could not connect; check the host, port and connection settings, then test again",
+    "Could not connect; check the host, port and connection settings, then test again.",
   );
   await form.getByLabel("Port", { exact: true }).fill("5432");
   await form
@@ -3279,14 +3590,17 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Delete connection" }).click();
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Delete connection" })
     .click();
-  await expect(page.locator(".hf-toast.is-error")).toContainText(
-    "a sync of this connector is queued or running; delete it once the sync ends",
-  );
+  await expect(
+    page.locator(".hf-toast.is-error").filter({
+      hasText:
+        "A sync of this connector is queued or running; delete it once the sync ends.",
+    }),
+  ).toBeVisible();
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Cancel" })
     .click();
 
@@ -3301,11 +3615,13 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Delete connection" }).click();
   await page
-    .getByRole("dialog", { name: "Delete PostHog?" })
+    .getByRole("dialog", { name: "Delete “PostHog”?" })
     .getByRole("button", { name: "Delete connection" })
     .click();
   await expect(page).toHaveURL(/\/data$/);
-  await expect(page.locator(".hf-toast")).toContainText("Connection deleted");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection deleted" }),
+  ).toBeVisible();
   await expect(row(page, "PostHog")).toHaveCount(0);
   await expect(row(page, "Stripe")).toBeVisible();
 });
@@ -3362,7 +3678,9 @@ test("warns of a table past the row limit, syncs the rest and edits it out", asy
   await edit.getByRole("checkbox", { name: /^accounts/ }).check();
   await edit.getByRole("checkbox", { name: /^users/ }).check();
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
 
   // Leaving orders out syncs the rest cleanly.
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
@@ -3398,7 +3716,9 @@ test("pauses a connection whose key the provider rejects until a new key is save
   await mock.configure({ rejectStoredKeys: false });
   await key.fill("rk_test_51E2eAnotherKeyQ7r2");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
@@ -3429,7 +3749,9 @@ test("edits a connection and keeps its stored credential", async ({ page }) => {
   await expect(
     page.getByRole("heading", { level: 1, name: "Shop (primary)" }),
   ).toBeVisible();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   // New settings point elsewhere, so the WFE queued a sync of them, which
   // the stored password still opens.
   await expect(header(page)).toContainText(
@@ -3747,9 +4069,10 @@ test("connects Amazon S3 with an IAM role, syncs the chosen tables and opens one
   });
   await form.getByRole("button", { name: "Copy trust policy" }).click();
   await expect.poll(clipboard).toBe(await trust.textContent());
-  await expect(page.locator(".hf-toast")).toContainText(
-    "Copied the trust policy.",
-  );
+  // The button says so in place.
+  await expect(
+    form.getByRole("button", { name: "Copy trust policy" }),
+  ).toHaveAttribute("data-copied", "");
 
   // A pasted s3:// URI fills bucket and folder, and the permissions follow.
   const permissions = form.getByRole("figure", {
@@ -3890,7 +4213,7 @@ test("takes an S3 role connection's region when the test asks for it", async ({
   await region.fill("eu-west");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "enter the bucket's region, like eu-west-2",
+    "Enter the bucket's region, like eu-west-2.",
   );
   expect((await tested).postDataJSON().config.s3).toEqual({
     bucket: "acme-exports",
@@ -3929,7 +4252,7 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await form.getByLabel("Secret access key").fill("bad-secret");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "S3 rejected the access key; check the key ID and secret",
+    "S3 rejected the access key; check the key ID and secret.",
   );
   await expect(
     form.getByRole("button", { name: /^Connect and sync/ }),
@@ -3972,7 +4295,9 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await expect(edit.getByLabel("Access key ID")).toHaveValue("AKIAE2EEXAMPLE");
   await edit.getByLabel("Folder (optional)").fill("e2e");
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(header(page)).toContainText("s3://acme-exports/e2e/");
   await expect(page.locator(".hf-kv")).toContainText("secret …Zq8w");
   // The new folder queued a sync, which the stored key opens.
@@ -4018,7 +4343,7 @@ test("keeps a stored S3 role when role access or the kinds are missing, and rena
   );
   await openEdit();
   await expect(edit.getByRole("alert")).toHaveText(
-    "the connector kinds are unavailable",
+    "The connector kinds are unavailable.",
   );
   await expect(edit.getByRole("button", { name: "Save changes" })).toHaveCount(
     0,
@@ -4049,7 +4374,9 @@ test("keeps a stored S3 role when role access or the kinds are missing, and rena
   await edit.getByLabel("Connection name").fill("Exports (role)");
   await edit.getByRole("button", { name: "Save changes" }).click();
   expect((await patched).postDataJSON()).toEqual({ name: "Exports (role)" });
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "Exports (role)" }),
   ).toBeVisible();
@@ -4180,9 +4507,11 @@ test("opens a connector's form from a link to its workspace", async ({
   // A workspace the user isn't in switches nothing, and a kind Foundry
   // doesn't offer opens the picker.
   await page.goto("/data?add=foxpro&workspace=ws_globex");
-  await expect(page.locator(".hf-toast")).toContainText(
-    "That link is for a workspace you aren’t a member of.",
-  );
+  await expect(
+    page.locator(".hf-toast").filter({
+      hasText: "That link is for a workspace you aren’t a member of.",
+    }),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "New connector" }),
   ).toBeVisible();

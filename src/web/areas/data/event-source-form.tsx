@@ -2,11 +2,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
+import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceSend } from "./event-source-send";
 import { eventsConfig } from "./model";
+import { errorText } from "../../api";
 
 // A new event source, in the connection form's style (connection-form.tsx):
 // an API source's name and what each piece is, a Clay source's also with
@@ -193,25 +195,21 @@ export function EventSourceForm({
             </small>
           </label>
         )}
-        <button
-          className="button primary"
-          disabled={pending || !changed || !name.trim()}
+        <Button
+          type="submit"
+          variant="primary"
+          pending={pending}
+          disabled={!changed || !name.trim()}
         >
-          {pending
-            ? connector
-              ? "Saving…"
-              : "Creating…"
-            : connector
-              ? "Save changes"
-              : `Create ${noun}`}
-        </button>
+          {connector ? "Save changes" : `Create ${noun}`}
+        </Button>
       </form>
       {error &&
         (isProRequired(error) ? (
           <ProGate feature={clay ? "Clay sources" : "API sources"} />
         ) : (
           <p role="alert" className="error-box">
-            {error.message}
+            {errorText(error)}
           </p>
         ))}
     </div>

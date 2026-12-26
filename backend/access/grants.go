@@ -134,8 +134,10 @@ type Inputs struct {
 // a connector whose source reports its permissions gives only the items the
 // source shares with the reader. A workspace grant (TargetWorkspace) gives
 // every uploaded set, and each live connector's tables and sets, as their own
-// grants would: a connector the Sharing doesn't know live (deleted, or no
-// WithSharing at all) gives it nothing.
+// grants would. No grant of any kind gives anything of a connector the
+// Sharing doesn't know live (deleted, or no WithSharing at all): its source
+// says nothing of who reads its items any more, while a load still holds
+// them.
 type Grants struct {
 	connectors map[string]bool
 	tables     map[TableRef]bool
@@ -145,8 +147,8 @@ type Grants struct {
 	sharing    Sharing
 }
 
-// NewGrants indexes targets, as the grants give them: no source narrows them
-// until WithSharing.
+// NewGrants indexes targets, as the grants give them. They give nothing of
+// any connector until WithSharing says which are live and what each shares.
 func NewGrants(targets []Target) Grants {
 	g := Grants{connectors: map[string]bool{}, tables: map[TableRef]bool{}, sets: map[string]bool{}}
 	for _, t := range targets {
@@ -167,8 +169,8 @@ func NewGrants(targets []Target) Grants {
 }
 
 // WithSharing is g narrowed by what the sources of its connectors share with
-// the reader (plans/SOURCE_ACLS.md), and its workspace grant by which of the
-// workspace's connectors are live: neither a table nor a set of an
+// the reader (plans/SOURCE_ACLS.md), and by which of the workspace's
+// connectors are live: neither a table nor a set of an
 // audienced connector is ever covered whole, so a load holding one is always
 // read in part: a table's rows (ReadsTable) and a set's documents (Reads)
 // only while the source shares their item.
@@ -182,10 +184,10 @@ func (g Grants) WithSharing(s Sharing) Grants {
 	return g
 }
 
-// WithoutConnector is g as it reads once connectorID is deleted: a workspace
-// grant gives none of its tables and sets, and nothing its source shared is
-// read. Its own grants, and its sets', go with the connector in the store,
-// so a caller drops them from the targets.
+// WithoutConnector is g as it reads once connectorID is deleted: no grant
+// gives any of its tables and sets, and nothing its source shared is read.
+// Its own grants, and its sets', go with the connector in the store, so a
+// caller drops them from the targets (Holds compares those).
 //
 //	g := access.NewGrants([]access.Target{access.WorkspaceTarget()}).WithSharing(access.NewSharing([]string{"stripe"}, nil, nil))
 //	g.WithoutConnector("stripe").CoversTable(access.TableRef{ConnectorID: "stripe", Table: "customers"}) // false
@@ -227,9 +229,9 @@ func (g Grants) Holds(targets []Target) bool {
 	})
 }
 
-// CoversTable reports whether the grants cover a table: it is granted, by
-// itself, its connector or the workspace (while its connector is live), and
-// its connector's source doesn't report its permissions. A table of one that
+// CoversTable reports whether the grants cover a table: its connector is
+// live, it is granted, by itself, its connector or the workspace, and its
+// connector's source doesn't report its permissions. A table of one that
 // does is never covered whole: its rows may be of items the last read of the
 // source's permissions didn't list, so a grantee reads only the rows of the
 // items shared with it (ReadsTable).
@@ -238,31 +240,34 @@ func (g Grants) CoversTable(t TableRef) bool {
 }
 
 // CoversConnector reports whether the grants cover connector connectorID
-// whole: every table and set it has, now and later, through its own grant or
-// the workspace's while it is live, and its source doesn't report its
+// whole: it is live, every table and set it has, now and later, is granted by
+// its own grant or the workspace's, and its source doesn't report its
 // permissions. Grants of some of its tables don't. What a key may sync
 // (Syncs): a sync reads all of it.
 //
-//	g := access.NewGrants([]access.Target{access.TableTarget("stripe", "customers")})
+//	g := access.NewGrants([]access.Target{access.TableTarget("stripe", "customers")}).WithSharing(access.NewSharing([]string{"stripe"}, nil, nil))
 //	g.CoversConnector("stripe") // false: one table isn't the connector
 func (g Grants) CoversConnector(connectorID string) bool {
-	return (g.workspace && g.sharing.isLive(connectorID) || g.connectors[connectorID]) && !g.sharing.audienced(connectorID)
+	return g.sharing.isLive(connectorID) && (g.workspace || g.connectors[connectorID]) && !g.sharing.audienced(connectorID)
 }
 
 // givesTable reports whether a grant gives table t, whatever its source
-// shares: its own, its connector's, or the workspace's while its connector is
-// live. A deleted connector's grants go with it, and so does what its source
-// shared, so the workspace's would give its table whole.
+// shares: its own, its connector's or the workspace's, while its connector is
+// live. What a deleted connector's source shared goes with it, so any grant
+// still naming its table (a workspace's, or one read just before the
+// deletion) would otherwise give it whole.
 func (g Grants) givesTable(t TableRef) bool {
-	return g.workspace && g.sharing.isLive(t.ConnectorID) || g.connectors[t.ConnectorID] || g.tables[t]
+	return g.sharing.isLive(t.ConnectorID) && (g.workspace || g.connectors[t.ConnectorID] || g.tables[t])
 }
 
 // givesSet reports whether a grant gives set s, whatever its source shares: a
-// set gone (no SetID) is no one's, even under a workspace grant, which gives
-// a connector's set only while the connector is live (as givesTable).
+// set gone (no SetID) is no one's, and a connector's is given only while the
+// connector is live (as givesTable).
 func (g Grants) givesSet(s SetRef) bool {
-	workspace := g.workspace && (s.ConnectorID == "" || g.sharing.isLive(s.ConnectorID))
-	return s.SetID != "" && (workspace || g.sets[s.SetID] || (s.ConnectorID != "" && g.connectors[s.ConnectorID]))
+	if s.SetID == "" || s.ConnectorID != "" && !g.sharing.isLive(s.ConnectorID) {
+		return false
+	}
+	return g.workspace || g.sets[s.SetID] || s.ConnectorID != "" && g.connectors[s.ConnectorID]
 }
 
 // CoversSet reports whether the grants cover every document in set s: it is
@@ -313,7 +318,7 @@ func (g Grants) Missing(in Inputs) Inputs {
 // Covers reports whether the grants cover everything in holds, and in holds
 // something: a load holding nothing is no one's to read.
 //
-//	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")})
+//	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(access.NewSharing([]string{"stripe"}, nil, nil))
 //	g.Covers(access.Inputs{Tables: []access.TableRef{{ConnectorID: "stripe", Table: "customers"}}}) // true
 func (g Grants) Covers(in Inputs) bool {
 	m := g.Missing(in)
@@ -374,7 +379,7 @@ func (g Grants) VisibleItems() []ItemRef {
 // with the reader) or People enrichment. What holds what can't be told isn't
 // read at all.
 //
-//	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")})
+//	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(access.NewSharing([]string{"stripe"}, nil, nil))
 //	g.Reaches(access.Inputs{Tables: []access.TableRef{{ConnectorID: "stripe", Table: "customers"}, {ConnectorID: "crm", Table: "accounts"}}}) // true
 func (g Grants) Reaches(in Inputs) bool {
 	if in.Unknown {

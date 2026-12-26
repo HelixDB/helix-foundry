@@ -13,16 +13,15 @@ import type {
   FoundryAutomationRun,
   FoundryAutomationRunNode,
 } from "../../../shared/wfe";
-import { sentence as asSentence } from "../../api";
+import { sentence as asSentence, errorText } from "../../api";
 import {
   Button,
   EmptyState,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   StatusDot,
   cx,
-  formatRelative,
-  useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { ActionCard } from "../agent/cards";
@@ -102,7 +101,6 @@ export function RunsList({
   trigger?: AutomationTrigger;
   names: Names;
 }) {
-  const now = useNow(30_000);
   if (runs.query.isPending)
     return (
       <div className="au-runs-note" aria-busy="true">
@@ -112,7 +110,7 @@ export function RunsList({
   if (runs.query.isError && !runs.all.length)
     return (
       <p className="au-runs-note" role="alert">
-        Couldn’t read its runs: {runs.query.error.message}{" "}
+        Couldn’t read its runs. {errorText(runs.query.error)}{" "}
         <button
           type="button"
           className="au-retry"
@@ -157,7 +155,7 @@ export function RunsList({
                 <small>
                   {[
                     s.label,
-                    r.createdAt && formatRelative(r.createdAt, now),
+                    r.createdAt && <RelativeTime value={r.createdAt} />,
                     r.finishedAt && took(r),
                     runUsd(r.usdMicros) > 0 && usdText(r.usdMicros),
                   ]
@@ -218,7 +216,7 @@ export function CancelRun({
               );
               void qc.invalidateQueries({ queryKey: [ws, "automations"] });
             } catch (e) {
-              setError(asSentence((e as Error).message));
+              setError(errorText(e));
             } finally {
               setCancelling(false);
             }

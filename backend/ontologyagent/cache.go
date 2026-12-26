@@ -274,7 +274,14 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 			f, fetch := w.file, w.fetch
 			for {
 				if fetch {
-					return c.fetch(gctx, d, w.name, files[w.name], f, &used)
+					err := c.fetch(gctx, d, w.name, files[w.name], f, &used)
+					if errors.Is(err, snapshot.ErrMissing) {
+						return &MissingSnapshotError{Key: files[w.name], Err: err}
+					}
+					if err != nil {
+						return &unreadError{key: files[w.name], err: err}
+					}
+					return nil
 				}
 				select {
 				case <-f.fetched:
@@ -364,6 +371,36 @@ func (w countingWriter) Write(p []byte) (int, error) {
 	}
 	return w.w.Write(p)
 }
+
+// MissingSnapshotError is a snapshot the bucket no longer holds: Key is its
+// object's, and Pinned names the table a pin of it read (Connector,
+// ConnectorName, Table), so a caller can say which data is gone. It wraps
+// snapshot.ErrMissing.
+type MissingSnapshotError struct {
+	Key                               string
+	ConnectorID, ConnectorName, Table string
+	Err                               error
+}
+
+func (e *MissingSnapshotError) Error() string {
+	if e.Table != "" {
+		return fmt.Sprintf("the snapshot of %s is gone: %v", TableDisplayName(e.ConnectorName, e.Table), e.Err)
+	}
+	return fmt.Sprintf("the snapshot %s is gone: %v", e.Key, e.Err)
+}
+
+func (e *MissingSnapshotError) Unwrap() error { return e.Err }
+
+// unreadError is a download that failed, keeping the object's key so Pinned
+// can name its table.
+type unreadError struct {
+	key string
+	err error
+}
+
+func (e *unreadError) Error() string { return e.err.Error() }
+
+func (e *unreadError) Unwrap() error { return e.err }
 
 // errOverBudget is a call's snapshots larger, decompressed, than MaxBytes.
 var errOverBudget = errors.New("ontologyagent: snapshot over the work budget")

@@ -12,7 +12,9 @@ import {
   WifiOff,
 } from "lucide-react";
 
+import { Button } from "../../../kit";
 import { cn } from "./ui";
+import { Illustration, type IllustrationName } from "../../../kit";
 
 import { queriesPaused } from "../database-query";
 import type { QueryFailure } from "./lib/graph-store";
@@ -42,6 +44,7 @@ export function CanvasLoading({
 
 function StateCard({
   icon,
+  illustration,
   tone = "neutral",
   title,
   children,
@@ -50,7 +53,9 @@ function StateCard({
   className,
   status = false,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** A drawing in the icon's place, for a wait (never a failure). */
+  illustration?: IllustrationName;
   tone?: "neutral" | "red" | "amber";
   title: string;
   children?: ReactNode;
@@ -65,9 +70,13 @@ function StateCard({
       role={tone === "red" ? "alert" : status ? "status" : undefined}
       className={cn("ex-state", `is-${tone}`, className)}
     >
-      <span className="ex-state-icon" aria-hidden="true">
-        {icon}
-      </span>
+      {illustration ? (
+        <Illustration name={illustration} className="ex-state-art" />
+      ) : (
+        <span className="ex-state-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
       <h2>{title}</h2>
       {children && <div className="ex-state-text">{children}</div>}
       {actions && <div className="ex-state-actions">{actions}</div>}
@@ -160,8 +169,8 @@ export function BillingPausedState({
       detail={<FailureDetail failure={failure} />}
     >
       {noPlan
-        ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then reload the explorer."
-        : "The workspace’s Helix plan has paused this database’s queries. Add credit or change the plan, then reload the explorer."}
+        ? "Helix runs a database’s queries only while its workspace has a plan. Choose one in the Helix dashboard, then reload the Explorer."
+        : "The workspace’s Helix plan has paused this database’s queries. Add credit or change the plan, then reload the Explorer."}
     </StateCard>
   );
 }
@@ -221,9 +230,9 @@ export function LoadFailedState({
         detail={<FailureDetail failure={failure} />}
       >
         {timeout
-          ? "Even counting labels timed out, and that request is small, so the database is likely overloaded or unavailable. The explorer stopped instead of adding load. Try again in a minute."
+          ? "Even counting labels timed out, and that request is small, so the database is likely overloaded or unavailable. The Explorer stopped instead of adding load. Try again in a minute."
           : (description.hint ??
-            "The explorer stopped instead of retrying. Try again in a minute.")}
+            "The Explorer stopped instead of retrying. Try again in a minute.")}
       </StateCard>
     );
   }
@@ -281,7 +290,7 @@ export function StartingState({
 }) {
   return (
     <StateCard
-      icon={<Loader2 size={22} className="hf-spin" />}
+      illustration="database-starting"
       title="Your new database is starting"
       status
       actions={
@@ -369,17 +378,14 @@ export function EmptyCanvasState({
       icon={<Waypoints size={22} />}
       title={`Start exploring ${databaseName}`}
       actions={
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
+          pending={loadingSample}
           onClick={onLoadSample}
-          disabled={loadingSample}
-          className={PRIMARY_BUTTON}
         >
-          {loadingSample && (
-            <Loader2 aria-hidden="true" size={14} className="hf-spin" />
-          )}
           Load a sample
-        </button>
+        </Button>
       }
       detail={
         labels.length > 0 ? (

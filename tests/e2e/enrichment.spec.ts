@@ -155,7 +155,7 @@ test("the owner allows People enrichment with a cap; members read it; Free needs
   await expect(page.getByText("People enrichment is on")).toBeVisible();
   await expect(
     page.getByText(
-      /^0 of 20,000 credits used this month · resets \w+ \d+ · Allowed by Ada Lovelace on \w+ \d+$/,
+      /^0 of 20,000 credits used this month · resets \w+ \d+(, \d{4})? · Allowed by Ada Lovelace on \w+ \d+(, \d{4})?$/,
     ),
   ).toBeVisible();
   // At most 100,000 a month.
@@ -488,7 +488,7 @@ test("shows the agent's suggestion with its confidence, and who the last load co
   await page.getByRole("button", { name: "Stage item", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({
-      hasText: "EnrichmentClueKind: email must be an email identifier.",
+      hasText: "Email must be an email identifier.",
     }),
   ).toBeVisible();
   await expect(
@@ -739,7 +739,7 @@ test("says what a load applies without consent or credits", async ({
   await page.reload();
   const spent = await loadDialog(page);
   await expect(spent).toContainText(
-    /0 credits left this month: applies profiles found before\. The cap resets on \w+ \d+\./,
+    /0 credits left this month: applies profiles found before\. The cap resets on \w+ \d+(, \d{4})?\./,
   );
   await spent.getByRole("button", { name: "Load" }).click();
   await loaded(page);
@@ -873,7 +873,7 @@ test("a save the WFE refuses says why, and leaves the setting as it was", async 
     name: "Turn off People enrichment?",
   });
   await dialog.getByRole("button", { name: "Turn off" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Settings unavailable");
+  await expect(dialog.getByRole("alert")).toHaveText("Settings unavailable.");
   await expect(
     page.getByRole("alert").filter({ hasText: "Settings unavailable" }),
   ).toHaveCount(1);
@@ -940,7 +940,7 @@ test("says when the setting can't be read, and saves no cap without reading it",
   await expect(
     page
       .getByRole("alert")
-      .filter({ hasText: "Couldn’t read the setting. Settings unavailable" }),
+      .filter({ hasText: "Couldn’t load the setting. Settings unavailable." }),
   ).toBeVisible();
   // The load dialog says so too.
   const dialog = await loadDialog(page);

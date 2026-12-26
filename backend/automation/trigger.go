@@ -83,8 +83,8 @@ type LoadReady struct{ OntologyID string }
 // written by a connector's sync.
 type DocumentArrived struct{ SetID string }
 
-// GenerationFinished fires when a draft of the ontology (not a revision)
-// ends as Outcome says.
+// GenerationFinished fires when a draft of the ontology (not a revision, nor
+// a proposal of a plan or a split) ends as Outcome says.
 type GenerationFinished struct {
 	OntologyID string
 	Outcome    Outcome

@@ -6,6 +6,7 @@ import { Button, IconButton, cx } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { useAreaLevels } from "../workspace/roles-access";
 import { rateQuestion } from "./queries";
+import { errorText } from "../../api";
 
 /** What each grade means, for its button's label. */
 const GRADES = ["Poor", "Weak", "Okay", "Good", "Excellent"] as const;
@@ -52,7 +53,7 @@ export function AnswerRating({
         queryKey: [ws, "ontology", ontologyId, "questions"],
       });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }

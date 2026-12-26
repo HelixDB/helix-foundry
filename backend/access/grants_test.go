@@ -111,8 +111,8 @@ func TestGrantsCover(t *testing.T) {
 			grants: []access.Target{access.WorkspaceTarget(), access.EnrichmentTarget()}, in: access.Inputs{Tables: []access.TableRef{stripe}, Uncoverable: true, Unknown: true},
 			miss: access.Inputs{Uncoverable: true, Unknown: true}},
 	} {
-		// Every connector named is live: a workspace grant gives a connector's
-		// tables and sets only while it is (TestWorkspaceGrantDeletedConnector).
+		// Every connector named is live: a grant gives a connector's
+		// tables and sets only while it is (TestGrantsDeletedConnector).
 		g := access.NewGrants(tc.grants).WithSharing(access.NewSharing([]string{"stripe", "pg", "granola", "new"}, nil, nil))
 		if got := g.Covers(tc.in); got != tc.covers {
 			t.Errorf("%s: covers %v", name, got)
@@ -135,6 +135,9 @@ func TestGrantsEmpty(t *testing.T) {
 	}
 }
 
+// live is a workspace whose connectors, all live, no source narrows.
+func live(connectors ...string) access.Sharing { return access.NewSharing(connectors, nil, nil) }
+
 func ExampleParseTarget() {
 	t, err := access.ParseTarget("table", "conn_1", "customers", "")
 	fmt.Println(t.Kind(), t.ConnectorID(), t.Table(), err)
@@ -142,7 +145,7 @@ func ExampleParseTarget() {
 }
 
 func ExampleGrants_Covers() {
-	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")})
+	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(access.NewSharing([]string{"stripe"}, nil, nil))
 	fmt.Println(g.Covers(access.Inputs{Tables: []access.TableRef{{ConnectorID: "stripe", Table: "customers"}}}))
 	fmt.Println(g.Covers(access.Inputs{Tables: []access.TableRef{{ConnectorID: "stripe", Table: "customers"}}, Enrichment: true}))
 	// Output:
@@ -154,7 +157,7 @@ func TestGrantsReach(t *testing.T) {
 	stripe := access.TableRef{ConnectorID: "stripe", Table: "customers"}
 	crm := access.TableRef{ConnectorID: "crm", Table: "accounts"}
 	general := access.SetRef{SetID: "general"}
-	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general"), access.EnrichmentTarget()})
+	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general"), access.EnrichmentTarget()}).WithSharing(live("stripe", "crm"))
 	for name, tc := range map[string]struct {
 		in   access.Inputs
 		want bool
@@ -208,7 +211,7 @@ func TestGrantsPart(t *testing.T) {
 			{Type: "B", Prop: "unrecorded"},
 		},
 	}
-	part := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general")}).Part(holdings)
+	part := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general")}).WithSharing(live("stripe", "crm")).Part(holdings)
 	want := access.Part{
 		Tables: []access.TableRef{stripe}, Files: []string{"f1"}, Documents: []string{"d1", "d3"}, Sets: []access.SetRef{general}, DecisionSets: []access.SetRef{general},
 		Withheld: []access.PropRef{{Type: "A", Prop: "other"}, {Type: "B", Prop: "unrecorded"}},
@@ -219,7 +222,8 @@ func TestGrantsPart(t *testing.T) {
 	if got := part.Inputs(); fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", access.Inputs{Tables: []access.TableRef{stripe}, Sets: []access.SetRef{general}, DecisionSets: []access.SetRef{general}}) {
 		t.Fatalf("%+v", got)
 	}
-	all := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general"), access.DocumentSetTarget("hr"), access.EnrichmentTarget()}).Part(holdings)
+	all := access.NewGrants([]access.Target{access.ConnectorTarget("stripe"), access.DocumentSetTarget("general"), access.DocumentSetTarget("hr"), access.EnrichmentTarget()}).
+		WithSharing(live("stripe", "crm")).Part(holdings)
 	if !all.AllDocuments || !all.Enrichment {
 		t.Fatalf("%+v", all)
 	}
@@ -267,7 +271,7 @@ func TestPartHolds(t *testing.T) {
 }
 
 func TestCoversNothing(t *testing.T) {
-	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")})
+	g := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(live("stripe"))
 	if g.Covers(access.Inputs{}) {
 		t.Error("a load holding nothing is no one's to read")
 	}
@@ -300,11 +304,11 @@ func TestDecisionSets(t *testing.T) {
 	if onlyHR.Reaches(in) {
 		t.Error("holding only what a decision came from reaches nothing of the load")
 	}
-	both := access.NewGrants([]access.Target{access.DocumentSetTarget("hr"), access.ConnectorTarget("stripe")})
+	both := access.NewGrants([]access.Target{access.DocumentSetTarget("hr"), access.ConnectorTarget("stripe")}).WithSharing(live("stripe"))
 	if !both.Covers(in) {
 		t.Error("holding it and the rest covers it")
 	}
-	if access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).Covers(in) {
+	if access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(live("stripe")).Covers(in) {
 		t.Error("the table alone doesn't cover what a decision came from")
 	}
 	got := in.Union(access.Inputs{DecisionSets: []access.SetRef{general, hr}})
@@ -398,12 +402,12 @@ func ExampleWorkspaceTarget() {
 	// true false
 }
 
-// A workspace grant gives a connector's tables and sets only while the
-// connector is live: a deleted one's grants and its source's permissions go
-// with it, but a load still holds its tables and its documents keep its sets,
-// which the workspace would otherwise give whole, its source's sharing
-// unread. Uploaded sets it always gives; a connector's own grant is as before.
-func TestWorkspaceGrantDeletedConnector(t *testing.T) {
+// Any grant gives a connector's tables and sets only while the connector is
+// live: a deleted one's grants and its source's permissions go with it, but a
+// load still holds its tables and its documents keep its sets, which the
+// workspace, or a table or set a subgraph's grant gave, would otherwise give
+// whole, its source's sharing unread. Uploaded sets a grant always gives.
+func TestGrantsDeletedConnector(t *testing.T) {
 	messages := access.TableRef{ConnectorID: "slack", Table: "messages"}
 	customers := access.TableRef{ConnectorID: "stripe", Table: "customers"}
 	conversations := access.SetRef{SetID: "conv", ConnectorID: "slack"}
@@ -459,13 +463,16 @@ func TestWorkspaceGrantDeletedConnector(t *testing.T) {
 	assert.True(t, unnarrowed.CoversTable(messages), "a live connector no source narrows is whole")
 	assert.True(t, unnarrowed.CoversSet(conversations))
 
-	// A connector's or a set's own grant doesn't ask: it goes with its
-	// connector.
+	// A connector's, a table's or a set's own grant is no different: read
+	// before the connector was deleted, it gives nothing after.
 	for _, targets := range [][]access.Target{{access.ConnectorTarget("slack")}, {access.TableTarget("slack", "messages"), access.DocumentSetTarget("conv")}} {
 		for name, sharing := range map[string]access.Sharing{"Slack not live": access.NewSharing([]string{"stripe"}, nil, nil), "no sharing": {}} {
-			g := access.NewGrants(targets).WithSharing(sharing)
-			assert.True(t, g.CoversTable(messages), "%v, %s", targets, name)
-			assert.True(t, g.CoversSet(conversations), "%v, %s", targets, name)
+			g := access.NewGrants(append(targets, access.DocumentSetTarget("contracts"))).WithSharing(sharing)
+			assert.False(t, g.ReadsTable(messages), "%v, %s", targets, name)
+			assert.False(t, g.ReachesSet(conversations), "%v, %s", targets, name)
+			assert.False(t, g.Reaches(slackOnly) || g.Keeps(slackOnly, nil), "%v, %s", targets, name)
+			assert.Equal(t, []string{"d-upload"}, g.Part(holdings).Documents, "%v, %s", targets, name)
+			assert.True(t, g.Holds(targets), "%v, %s: grants compare as given", targets, name)
 		}
 	}
 }
@@ -483,7 +490,7 @@ func ExampleGrants_WithoutConnector() {
 	// Output: true false
 }
 
-// A connector is covered whole by its own grant, or the workspace's while it
+// A connector is covered whole by its own grant or the workspace's, while it
 // is live, and only while its source narrows none of it; grants of its
 // tables, of another connector or of its sets never cover it.
 func TestGrantsCoverConnector(t *testing.T) {
@@ -498,7 +505,7 @@ func TestGrantsCoverConnector(t *testing.T) {
 		slack   bool
 	}{
 		"its own grant":                 {[]access.Target{access.ConnectorTarget("stripe")}, liveBoth, true, false},
-		"its own grant, not known live": {[]access.Target{access.ConnectorTarget("stripe")}, access.Sharing{}, true, false},
+		"its own grant, not known live": {[]access.Target{access.ConnectorTarget("stripe")}, access.Sharing{}, false, false},
 		"the workspace's, live":         {[]access.Target{access.WorkspaceTarget()}, liveBoth, true, true},
 		"the workspace's, deleted":      {[]access.Target{access.WorkspaceTarget()}, access.NewSharing([]string{"slack"}, nil, nil), false, true},
 		"every table it has":            {[]access.Target{access.TableTarget("stripe", "customers"), access.TableTarget("stripe", "invoices")}, liveBoth, false, false},

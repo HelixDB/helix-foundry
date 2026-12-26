@@ -407,7 +407,7 @@ func TestAuditFoundryLoads(t *testing.T) {
 			requireSystemEvent(t, audit.Event{
 				WorkspaceID: ws, Action: audit.ActionLoadRetentionDeleted, Actor: graph(""),
 				Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: loads[i]}, OntologyID: o,
-				Details: audit.Details{Fields: map[string]string{"version": l.OntologyVersion(), "reason": "keep"}},
+				Details: audit.Details{Fields: map[string]string{"version": l.VersionLabel(), "reason": "keep"}},
 			}, ev)
 		}
 	})

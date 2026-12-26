@@ -10,6 +10,14 @@ import (
 // float64 (whose largest value is about 1.8e308).
 const maxExactDigits = 308
 
+// Normalize is raw, the JSON value of one field of a record, as the engine can
+// read it and a file's fields are stored (normalize), for a source that gives
+// its records some other way. The only error for valid JSON is ErrTooDeep, by
+// DefaultLimits.MaxDepth.
+func Normalize(raw []byte) ([]byte, error) {
+	return normalize(make([]byte, 0, len(raw)), raw, 1, DefaultLimits.MaxDepth)
+}
+
 // normalize appends raw, one JSON value, as the engine can read it:
 // whitespace dropped, invalid UTF-8 and lone surrogate escapes replaced by
 // U+FFFD, and numbers beyond float64's range written as strings. Big

@@ -70,6 +70,18 @@ type OntologyGeneration struct {
 	// still holds its turn's state, which a generation of the ontology may
 	// continue (Input.ContinueFrom).
 	Continuable bool
+	// PlanID is a plan step's plan (Input.Plan); nil for every other
+	// generation, a plan's proposal included.
+	PlanID *string
+	// SpentUSDMicros is what every attempt of the generation spent, added at
+	// each attempt's end; 0 for one from before it was kept.
+	SpentUSDMicros int64
+	// Proposal is a planning generation's (Input.Propose) Plan result, as the
+	// engine returned it; GetOntologyGeneration reads it, lists leave it out.
+	Proposal json.RawMessage
+	// ProposedPlanID is the plan a draft proposal made, read by
+	// GetOntologyGeneration only.
+	ProposedPlanID *string
 }
 
 // OntologyGenerationLane is which of the ontology worker's queues a claim
@@ -327,6 +339,15 @@ type OntologyGenerationInput struct {
 	// its first turn carries on from it (Progress.Resume) with caps of its
 	// own. Empty for a draft from the brief.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Plan is a plan step's place in its plan, nil for any other
+	// generation; only AdvanceOntologyPlan queues one.
+	Plan *OntologyPlanStep `json:"plan,omitempty"`
+	// Scope is a scoped draft's scope (the engine's Start.scope); only plan
+	// steps carry one.
+	Scope *OntologyScope `json:"scope,omitempty"`
+	// Propose is a planning generation, which drafts nothing: it proposes a
+	// plan, or a version's split.
+	Propose *OntologyPropose `json:"propose,omitempty"`
 }
 
 // FirstDraftLoadTokenPrefix, then the generation's id, is the client token
@@ -397,6 +418,17 @@ type OntologyGenerationOutcome struct {
 	ModelProvider string
 	InputTokens   int
 	OutputTokens  int
+	// SpentUSDMicros is what the attempt spent, added to the generation's.
+	SpentUSDMicros int64
+	// Proposal is a planning generation's Plan result, stored whatever the
+	// attempt ended as; only a generation with Input.Propose holds one.
+	Proposal json.RawMessage
+	// ProposedPlan is set exactly with the success of a draft proposal
+	// (Input.Propose kind draft), which succeeds without a Result: the plan
+	// it makes, proposed over Input.Propose.BaseVersionID, replacing an
+	// older proposed plan of the ontology. A plan running or holding fails
+	// the proposal for good in its place.
+	ProposedPlan *ProposedPlan
 	// Load is set only beside Result, for a first draft
 	// (OntologyGenerationInput.LoadWhenReady) that a load takes and the
 	// month's budget has room for: the load of Result that storing it
@@ -407,12 +439,146 @@ type OntologyGenerationOutcome struct {
 	Load *FoundryGraphJob
 }
 
-// OntologyRevision is a queued edit of an immutable parent. Tables and sets
-// remain in Input so the resulting manual version is loadable by its generation.
+// OntologyRevision is a queued change of an immutable parent: edits, or a
+// partition into subgraphs. Tables and sets remain in Input so the resulting
+// manual version is loadable by its generation.
+//
+// Its JSON, the generation's stored input, is
+// {"parent_version_id", "edits": […], "dry_run"} or
+// {"parent_version_id", "partition": {…}, "dry_run"}. Reading refuses both
+// keys; a row with neither is a list's (ListOntologyGenerations leaves a
+// revision's payload out) and reads as no edits, which the worker refuses to
+// run.
 type OntologyRevision struct {
-	ParentVersionID string        `json:"parent_version_id"`
-	Edits           OntologyEdits `json:"edits"`
-	DryRun          bool          `json:"dry_run"`
+	ParentVersionID string
+	DryRun          bool
+	// Change is the edits or the partition; a revision read from JSON
+	// always has one.
+	Change OntologyChange
+}
+
+// Split reports whether the revision is a partition into subgraphs.
+func (r OntologyRevision) Split() bool {
+	_, split := r.Change.(OntologyPartition)
+	return split
+}
+
+// MarshalJSON writes the change under its key; a revision with no change is
+// an error.
+func (r OntologyRevision) MarshalJSON() ([]byte, error) {
+	out := struct {
+		ParentVersionID string             `json:"parent_version_id"`
+		Edits           *OntologyEdits     `json:"edits,omitempty"`
+		Partition       *OntologyPartition `json:"partition,omitempty"`
+		DryRun          bool               `json:"dry_run"`
+	}{ParentVersionID: r.ParentVersionID, DryRun: r.DryRun}
+	switch c := r.Change.(type) {
+	case OntologyEdits:
+		out.Edits = &c
+	case OntologyPartition:
+		out.Partition = &c
+	default:
+		return nil, fmt.Errorf("a revision holds edits or a partition")
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads a revision as MarshalJSON writes it, or a list's row
+// of one, which has neither key (no edits) or a partition without its plan.
+func (r *OntologyRevision) UnmarshalJSON(raw []byte) error {
+	var fields struct {
+		ParentVersionID string          `json:"parent_version_id"`
+		DryRun          bool            `json:"dry_run"`
+		Edits           json.RawMessage `json:"edits"`
+		Partition       json.RawMessage `json:"partition"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	*r = OntologyRevision{ParentVersionID: fields.ParentVersionID, DryRun: fields.DryRun}
+	switch {
+	case fields.Edits != nil && fields.Partition != nil:
+		return fmt.Errorf("a revision holds edits or a partition, not both")
+	case fields.Partition != nil:
+		var p OntologyPartition
+		if err := json.Unmarshal(fields.Partition, &p); err != nil {
+			return fmt.Errorf("partition: %w", err)
+		}
+		r.Change = p
+	case fields.Edits != nil:
+		var edits OntologyEdits
+		if err := json.Unmarshal(fields.Edits, &edits); err != nil {
+			return err
+		}
+		r.Change = edits
+	default:
+		r.Change = OntologyEdits(nil)
+	}
+	return nil
+}
+
+// OntologyChange is what a revision changes: OntologyEdits or an
+// OntologyPartition, nothing else, as the unexported method seals it.
+type OntologyChange interface{ ontologyChange() }
+
+func (OntologyEdits) ontologyChange()     {}
+func (OntologyPartition) ontologyChange() {}
+
+// OntologyPartition splits a version into subgraphs (contract 4.47.0
+// revise_request.json $defs/Plan): each subgraph's description, uses and
+// exports by name, and the home of every type, and of any relation, rule or
+// constraint the caller places itself. Its JSON is the REST body's, the MCP
+// payload's, the stored input's and the engine's alike. Names and homes are
+// the engine's to judge.
+type OntologyPartition struct {
+	Subgraphs map[string]OntologySubgraphPlan `json:"subgraphs"`
+	Homes     OntologyHomes                   `json:"homes"`
+}
+
+// OntologySubgraphPlan is one subgraph of a partition: what it holds, the
+// subgraphs it uses and the types it exports, by name.
+type OntologySubgraphPlan struct {
+	Description string   `json:"description"`
+	Uses        []string `json:"uses,omitempty"`
+	Exports     []string `json:"exports,omitempty"`
+}
+
+// OntologyHomes are a partition's homes: each item's subgraph, by its name.
+// Types names every type; a relation, rule or constraint left out is placed
+// by the engine.
+type OntologyHomes struct {
+	Types       map[string]string `json:"types"`
+	Relations   map[string]string `json:"relations,omitempty"`
+	Rules       map[string]string `json:"rules,omitempty"`
+	Constraints map[string]string `json:"constraints,omitempty"`
+}
+
+// MarshalJSON writes subgraphs and homes.types as objects even when empty,
+// and leaves out empty lists and the other homes, as the engine's defaults.
+func (p OntologyPartition) MarshalJSON() ([]byte, error) {
+	type plain OntologyPartition
+	out := plain(p)
+	if out.Subgraphs == nil {
+		out.Subgraphs = map[string]OntologySubgraphPlan{}
+	}
+	if out.Homes.Types == nil {
+		out.Homes.Types = map[string]string{}
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON refuses a key the plan doesn't have, at any depth. A key
+// left out reads empty: a list's row keeps the partition without its plan.
+func (p *OntologyPartition) UnmarshalJSON(raw []byte) error {
+	type plain OntologyPartition
+	var out plain
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&out); err != nil {
+		return err
+	}
+	*p = OntologyPartition(out)
+	return nil
 }
 
 // OntologyEdit is one edit of a revision: an OntologyPut or an

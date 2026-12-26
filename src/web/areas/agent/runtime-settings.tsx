@@ -1,7 +1,7 @@
 import "./agent.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Laptop, LoaderCircle, Plus, Sparkles } from "lucide-react";
+import { Laptop, LoaderCircle, Plus, Sparkles } from "lucide-react";
 import type {
   AgentHelperRuntime,
   AgentRuntime,
@@ -10,11 +10,13 @@ import type {
   FoundryAgentRuntime,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
+  CopyButton,
   Button,
   ConfirmDialog,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   formatRelative,
@@ -138,7 +140,7 @@ export function AssistantRuntimePanel() {
       );
       notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     } finally {
       setChoosing(undefined);
     }
@@ -186,7 +188,7 @@ export function AssistantRuntimePanel() {
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
             Couldn’t read where Founder runs.{" "}
-            {query.error && sentence(query.error.message)}
+            {query.error && errorText(query.error)}
           </p>
           <Button size="sm" onClick={() => void query.refetch()}>
             Retry
@@ -217,7 +219,7 @@ export function AssistantRuntimePanel() {
       const made = await pairAgentHelper(ws);
       setPairing({ kind: "code", ...made, before: hosts.map((h) => h.id) });
     } catch (e) {
-      notify(sentence((e as Error).message), true);
+      notify(errorText(e), true);
     }
   };
   return (
@@ -286,7 +288,6 @@ export function AssistantRuntimePanel() {
 
 /** What Codex runs with, while it is chosen: as the owner confirmed it. */
 function CodexTerms({ confirmedAt }: { confirmedAt?: string }) {
-  const now = useNow();
   return (
     <section className="ag-codex-note" aria-label="What Codex runs with">
       <ul className="ag-codex-terms">
@@ -296,7 +297,7 @@ function CodexTerms({ confirmedAt }: { confirmedAt?: string }) {
       </ul>
       {confirmedAt && (
         <p className="wk-note">
-          You confirmed this {formatRelative(confirmedAt, now)}.
+          You confirmed this <RelativeTime value={confirmedAt} />.
         </p>
       )}
     </section>
@@ -459,12 +460,12 @@ function PairingCode({
         in, run this. It pairs one helper, once, in the next{" "}
         {minutes === 1 ? "minute" : `${minutes} minutes`}.
       </p>
-      <Command text={pairing.command || ""} label="pair command" />
+      <Command text={pairing.command || ""} label="Pair command" />
       <p className="ag-pairing-step">
         <strong>2.</strong> Then start it. This keeps it running at every login
         (or run it now with <code>run</code> in place of <code>install</code>):
       </p>
-      <Command text={HELPER_COMMANDS.install} label="install command" />
+      <Command text={HELPER_COMMANDS.install} label="Install command" />
       <div className="ag-pairing-actions">
         <p className="ag-note" role="status">
           <LoaderCircle size={14} className="hf-spin" aria-hidden />
@@ -489,9 +490,9 @@ function StartPaired({ name, onDone }: { name: string; onDone: () => void }) {
         Paired {name}. Now start it on that computer. This keeps it running at
         every login:
       </p>
-      <Command text={HELPER_COMMANDS.install} label="install command" />
+      <Command text={HELPER_COMMANDS.install} label="Install command" />
       <p className="ag-pairing-step">Or run it in a terminal there:</p>
-      <Command text={HELPER_COMMANDS.run} label="run command" />
+      <Command text={HELPER_COMMANDS.run} label="Run command" />
       <div className="ag-pairing-actions">
         <p className="ag-note">
           <LoaderCircle size={14} className="hf-spin" aria-hidden />
@@ -520,9 +521,9 @@ function StartHelper({
         {switching ? "" : ", so new threads can’t be sent"}. Start it on its
         computer:
       </p>
-      <Command text={HELPER_COMMANDS.run} label="run command" />
+      <Command text={HELPER_COMMANDS.run} label="Run command" />
       <p className="ag-pairing-step">Or keep it running at every login:</p>
-      <Command text={HELPER_COMMANDS.install} label="install command" />
+      <Command text={HELPER_COMMANDS.install} label="Install command" />
     </div>
   );
 }
@@ -543,7 +544,7 @@ function UpdateCodex({
         The Codex on {o?.host ?? "your computer"} didn’t start{blocked}. To see
         why, run this there; the helper tries it again every 30 seconds:
       </p>
-      <Command text="codex --version" label="check command" />
+      <Command text="codex --version" label="Check command" />
     </div>
   ) : (
     <div className="ag-pairing" role="status">
@@ -554,31 +555,26 @@ function UpdateCodex({
         {o?.min ? ", the oldest Foundry runs" : ""}
         {blocked}. Update it there, and the helper runs it within a minute:
       </p>
-      <Command text={CODEX_UPDATE} label="update command" />
+      <Command text={CODEX_UPDATE} label="Update command" />
     </div>
   );
 }
 
-/** A command to copy: never a token. */
+/** A command to copy: never a token. `label` names it in Sentence case. */
 export function Command({ text, label }: { text: string; label: string }) {
-  const { notify } = useWorkspace();
+  const lower = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
   return (
     <figure className="ag-command" aria-label={label}>
       <pre>{text}</pre>
-      <Button
+      <CopyButton
         size="sm"
         variant="ghost"
-        icon={Copy}
-        aria-label={`Copy ${label}`}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(text)
-            .then(() => notify("Copied the command."))
-            .catch(() => notify("Couldn’t copy the command.", true))
-        }
+        text={text}
+        what={`the ${lower}`}
+        aria-label={`Copy ${lower}`}
       >
         Copy
-      </Button>
+      </CopyButton>
     </figure>
   );
 }
@@ -659,7 +655,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
         <ConfirmDialog
           title={`Revoke ${name}?`}
           description="It stops running Founder’s turns at once, and a turn it is running ends. Next time it reaches Foundry, it deletes the sessions its Claude Code or Codex kept of its threads. To run more, pair it again."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke helper"
           tone="danger"
           pending={pending}
           onCancel={() => setRevoking(false)}
@@ -673,7 +669,7 @@ function HelperRow({ host, min }: { host: FoundryAgentHost; min?: string }) {
               notify(`Revoked ${name}.`);
               setRevoking(false);
             } catch (e) {
-              notify(sentence((e as Error).message), true);
+              notify(errorText(e), true);
             } finally {
               setPending(false);
             }

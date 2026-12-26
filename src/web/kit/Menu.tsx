@@ -13,20 +13,25 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
+import { enterEasing, originIn, reducedMotion, RETURN } from "./motion";
 import { cx } from "./util";
+import { Kbd } from "./Kbd";
+import { ariaKeys } from "./keys";
 
 const MenuClose = createContext<() => void>(() => {});
 
 const GAP = 6,
   EDGE = 8;
 // Shows `pop` in the top layer at a fixed position next to `anchor`, flipping
-// to the other side when it would leave the viewport, and follows the anchor
-// while the page scrolls or resizes.
-function usePlacement(
+// to the other side when it would leave the viewport, kept inside it, and
+// follows the anchor while the page scrolls or resizes. It grows from the
+// point nearest the anchor's centre (kit.css hf-surface-in), wherever it was
+// placed: from its top edge below the anchor, from its bottom edge above it.
+export function usePlacement(
   open: boolean,
   anchor: RefObject<HTMLElement | null>,
   pop: RefObject<HTMLElement | null>,
-  align: "start" | "end",
+  align: "start" | "center" | "end",
   side: "bottom" | "top",
 ) {
   useLayoutEffect(() => {
@@ -54,9 +59,22 @@ function usePlacement(
       if (side === "bottom" && below + h > vh - EDGE && above >= EDGE)
         top = above;
       if (side === "top" && above < EDGE && below + h <= vh - EDGE) top = below;
-      const left = align === "end" ? r.right - w : r.left;
-      el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
-      el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+      const left =
+        align === "end"
+          ? r.right - w
+          : align === "center"
+            ? r.left + (r.width - w) / 2
+            : r.left;
+      const x = Math.max(EDGE, Math.min(left, vw - w - EDGE)),
+        y = Math.max(EDGE, Math.min(top, vh - h - EDGE));
+      el.style.top = `${y}px`;
+      el.style.left = `${x}px`;
+      el.style.transformOrigin = originIn(r, {
+        left: x,
+        top: y,
+        width: w,
+        height: h,
+      });
     };
     place();
     window.addEventListener("resize", place);
@@ -71,6 +89,84 @@ function usePlacement(
       }
     };
   }, [open, anchor, pop, align, side]);
+}
+
+// Stops a menu's own moves where they are on screen: its opacity and scale,
+// and how far open that is (by its scale, by its opacity under reduced
+// motion), so a move that interrupts another starts from there.
+function stop(el: HTMLElement, red: boolean) {
+  const now = getComputedStyle(el),
+    opacity = +now.opacity,
+    scale = parseFloat(now.scale) || 1;
+  el.getAnimations().forEach((a) => a.cancel());
+  return {
+    opacity,
+    scale,
+    open: Math.min(1, Math.max(0, red ? opacity : (scale - 0.96) / 0.04)),
+  };
+}
+
+// A closing menu's exit, before it unmounts: a fade and a shrink toward .96
+// at its origin, quicker than it opened (a fade alone under reduced motion),
+// from where it is, in the share of the time it had opened (at least a
+// fifth). While it leaves it takes neither focus nor a click.
+function leave(el: HTMLElement) {
+  const red = reducedMotion(),
+    { opacity, scale, open } = stop(el, red);
+  el.inert = true;
+  el.setAttribute("aria-hidden", "true");
+  return el.animate(
+    red
+      ? { opacity: [opacity, 0] }
+      : { opacity: [opacity, 0], scale: [scale, 0.96] },
+    {
+      duration: (red ? 100 : 140) * Math.max(0.2, open),
+      easing: RETURN,
+      fill: "forwards",
+    },
+  );
+}
+
+// Whether a menu `open` says is shut is still on screen: it stays mounted
+// until its exit lands, and opening it again meanwhile opens it from where
+// it is, so a double click never flashes. Any top-layer surface of the kit
+// opens and leaves with it (DateRangeFilter.tsx).
+export function useShown(open: boolean, pop: RefObject<HTMLElement | null>) {
+  const [was, setWas] = useState(open),
+    [leaving, setLeaving] = useState(false),
+    exit = useRef<Animation | null>(null);
+  if (was !== open) {
+    setWas(open);
+    setLeaving(!open);
+  }
+  useLayoutEffect(() => {
+    const el = pop.current,
+      out = exit.current;
+    if (open && out && el) {
+      exit.current = null;
+      out.onfinish = null;
+      el.inert = false;
+      el.removeAttribute("aria-hidden");
+      const red = reducedMotion(),
+        at = stop(el, red);
+      el.animate(
+        red
+          ? { opacity: [at.opacity, 1] }
+          : { opacity: [at.opacity, 1], scale: [at.scale, 1] },
+        {
+          duration: (red ? 150 : 200) * Math.max(0.2, 1 - at.open),
+          easing: red ? "linear" : enterEasing(),
+        },
+      );
+    } else if (!open && leaving && el && !out) {
+      exit.current = leave(el);
+      exit.current.onfinish = () => {
+        exit.current = null;
+        setLeaving(false);
+      };
+    }
+  }, [open, leaving]);
+  return open || leaving;
 }
 
 // The keys an open list answers, as a menu's do: Escape closes it and gives
@@ -130,7 +226,8 @@ export function DropdownMenu({
       '[role^="menuitem"]:not([aria-disabled="true"])',
     ) || []),
   ];
-  usePlacement(open, button, menu, align, side);
+  const shown = useShown(open, menu);
+  usePlacement(shown, button, menu, align, side);
   useEffect(() => {
     if (!open) return;
     items()[0]?.focus();
@@ -165,13 +262,13 @@ export function DropdownMenu({
       >
         {trigger}
       </button>
-      {open && (
+      {shown && (
         <div
           ref={menu}
           id={id}
           role="menu"
           popover="manual"
-          aria-label={label}
+          aria-label={open ? label : undefined}
           className={cx("hf-menu-popover", `is-${align}`, `is-${side}`)}
           onKeyDown={onKey}
         >
@@ -222,10 +319,21 @@ function placeAt(el: HTMLElement, x: number, y: number) {
     vh = window.innerHeight,
     w = el.offsetWidth,
     h = el.offsetHeight;
-  const left = x + w > vw - EDGE ? x - w : x,
-    top = y + h > vh - EDGE ? y - h : y;
-  el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
-  el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
+  const left = Math.max(
+      EDGE,
+      Math.min(x + w > vw - EDGE ? x - w : x, vw - w - EDGE),
+    ),
+    top = Math.max(
+      EDGE,
+      Math.min(y + h > vh - EDGE ? y - h : y, vh - h - EDGE),
+    );
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  // It grows from the corner at the point, flipped with it.
+  el.style.transformOrigin = originIn(
+    { left: x, top: y, width: 0, height: 0 },
+    { left, top, width: w, height: h },
+  );
 }
 
 /**
@@ -249,18 +357,40 @@ export function ContextMenu({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null),
+    exit = useRef<Animation | null>(null);
   const items = () => [
     ...(menu.current?.querySelectorAll<HTMLElement>(
       '[role^="menuitem"]:not([aria-disabled="true"])',
     ) || []),
   ];
+  // Focus goes back as the exit starts; onClose once it has landed, unless
+  // it unmounted first. Leaving, it closes once.
   const close = (refocus = true) => {
-    onClose();
-    if (refocus) at.from.focus();
+    if (exit.current) return;
+    if (refocus && at.from.isConnected) at.from.focus();
+    exit.current = leave(menu.current!);
+    exit.current.onfinish = onClose;
   };
+  useEffect(
+    () => () => {
+      if (exit.current) exit.current.onfinish = null;
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const el = menu.current!;
+    // Opened somewhere else while it was leaving: it comes back from there.
+    if (exit.current) {
+      exit.current.onfinish = null;
+      exit.current.cancel();
+      exit.current = null;
+      el.inert = false;
+      el.removeAttribute("aria-hidden");
+      el.style.animation = "none";
+      void el.offsetWidth;
+      el.style.animation = "";
+    }
     try {
       el.showPopover?.();
     } catch {
@@ -269,12 +399,12 @@ export function ContextMenu({
     placeAt(el, at.x, at.y);
     items()[0]?.focus();
     const outside = (e: PointerEvent) => {
-      if (!el.contains(e.target as Node)) onClose();
+      if (!el.contains(e.target as Node)) close(false);
     };
     // Only a scroll that moves the element it was opened on.
     const away = (e: Event) => {
       if (e.type === "resize" || (e.target as Node).contains?.(at.from))
-        onClose();
+        close(false);
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", away);
@@ -316,11 +446,15 @@ export function MenuItem({
   disabled,
   checked,
   external,
+  keys,
 }: {
   icon?: LucideIcon;
   children: ReactNode;
-  // Trailing text, e.g. a shortcut or role.
+  // Trailing text, e.g. a role.
   hint?: ReactNode;
+  // A shortcut that does the same ("mod+K", kit/keys.ts): shown as a chip
+  // where the hint goes, and said with the item (aria-keyshortcuts).
+  keys?: string;
   // Router path; renders a Link.
   to?: string;
   // Plain URL (docs, downloads).
@@ -345,12 +479,18 @@ export function MenuItem({
       )}
       {Icon && <Icon size={15} aria-hidden />}
       <span className="hf-menu-label">{children}</span>
-      {hint && <span className="hf-menu-hint">{hint}</span>}
+      {(hint || keys) && (
+        <span className="hf-menu-hint">
+          {hint}
+          {keys && <Kbd combo={keys} />}
+        </span>
+      )}
     </>
   );
   const props = {
     role,
     tabIndex: -1,
+    "aria-keyshortcuts": keys ? ariaKeys(keys) : undefined,
     "aria-disabled": disabled || undefined,
     "aria-checked": checked,
     className: cx("hf-menu-item", danger && "is-danger"),
@@ -433,7 +573,8 @@ export function Select<V extends string>({
   className,
   align = "start",
 }: {
-  // Accessible name of the trigger and the list.
+  // Accessible name of the trigger and the open list (a list leaving after
+  // it closed has none, so the name finds the trigger alone).
   label: string;
   value: V;
   onChange: (value: V) => void;
@@ -462,7 +603,8 @@ export function Select<V extends string>({
     ) || []),
   ];
   const enabled = options.filter((o) => !o.disabled);
-  usePlacement(open, button, list, align, "bottom");
+  const shown = useShown(open, list);
+  usePlacement(shown, button, list, align, "bottom");
   useEffect(() => {
     if (!open) return;
     (
@@ -535,13 +677,13 @@ export function Select<V extends string>({
         </span>
         <ChevronDown size={15} aria-hidden />
       </button>
-      {open && (
+      {shown && (
         <div
           ref={list}
           id={id}
           role="listbox"
           popover="manual"
-          aria-label={label}
+          aria-label={open ? label : undefined}
           className={cx(
             "hf-menu-popover",
             "hf-select-popover",

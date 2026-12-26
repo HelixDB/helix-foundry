@@ -59,6 +59,19 @@ func (s *mysqlDB) GetConnector(ctx context.Context, workspaceID, id string) (*mo
 FROM connectors WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, id, workspaceID))
 }
 
+// GetConnectorName returns the name of the workspace's connector, deleted
+// or not: a deleted connector keeps its row (deleteConnector sets its
+// deleted_at), so what read a source of it names it. ErrNotFound when the
+// workspace has no such connector.
+func (s *mysqlDB) GetConnectorName(ctx context.Context, workspaceID, id string) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM connectors WHERE id=? AND workspace_id=?`, id, workspaceID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return name, err
+}
+
 func (s *mysqlDB) ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorColumns+`
 FROM connectors WHERE workspace_id=? AND deleted_at IS NULL ORDER BY created_at, id`, workspaceID)

@@ -15,7 +15,29 @@ const (
 	// FoundryCompanyResearchGoal is a goal drafted from one
 	// (DraftFoundryGoal): its row records the spend alone.
 	FoundryCompanyResearchGoal FoundryCompanyResearchKind = "goal"
+	// FoundryCompanyResearchPlanAdvice is the advice whether to plan
+	// subgraphs (AdviseOntologyPlan): its row records the spend alone, its
+	// domain "". It counts only against advice's own limits, and research
+	// and goal rows never against advice's.
+	FoundryCompanyResearchPlanAdvice FoundryCompanyResearchKind = "plan_advice"
 )
+
+// Valid reports whether k is research, goal or plan_advice.
+func (k FoundryCompanyResearchKind) Valid() bool {
+	return k == FoundryCompanyResearchOfSite || k == FoundryCompanyResearchGoal || k == FoundryCompanyResearchPlanAdvice
+}
+
+// Class is the kinds whose rows count together against a call's hourly cap
+// and monthly budget: research and goal share theirs, advice has its own.
+//
+//	FoundryCompanyResearchGoal.Class()       // [research goal]
+//	FoundryCompanyResearchPlanAdvice.Class() // [plan_advice]
+func (k FoundryCompanyResearchKind) Class() []FoundryCompanyResearchKind {
+	if k == FoundryCompanyResearchPlanAdvice {
+		return []FoundryCompanyResearchKind{FoundryCompanyResearchPlanAdvice}
+	}
+	return []FoundryCompanyResearchKind{FoundryCompanyResearchOfSite, FoundryCompanyResearchGoal}
+}
 
 // FoundryCompanyResearch is one model call of a new ontology's company
 // research (migrations/20261224000000_foundry_company_research.sql).
@@ -24,7 +46,8 @@ type FoundryCompanyResearch struct {
 	WorkspaceID string
 	UserID      string
 	Kind        FoundryCompanyResearchKind
-	// Domain is the registrable domain read; a goal's, its research's.
+	// Domain is the registrable domain read; a goal's, its research's;
+	// "" for advice.
 	Domain string
 	// Result is a research's, as package companyresearch kept it; nil
 	// until it ends, and for a goal or a call that failed.
@@ -34,7 +57,7 @@ type FoundryCompanyResearch struct {
 }
 
 // FoundryCompanyResearchLimits bound a call before it is made: the caller's
-// calls in the past hour, of both kinds, and the workspace's spend since
+// calls in the past hour of its kind's class (Class), and the class's spend since
 // Since (the month's start) with the call's worst case, which its row holds
 // until it ends.
 type FoundryCompanyResearchLimits struct {

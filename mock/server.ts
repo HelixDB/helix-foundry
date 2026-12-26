@@ -75,7 +75,10 @@ import { handleWorkos } from "./workos";
 // slackConnectUser,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
-// companyResearchOutcome, auditScanWindow }.
+// companyResearchOutcome, auditScanWindow, subgraphSplit, subgraphFixture,
+// reviseLint, planAdvice, planStepMs, planOutcome, planDriverGone,
+// planExpire, reloadFixture, reloadOutcome, remapInPlace, tablesBehind,
+// reloadBlocked, reloadUnsettled, documentsWaiting }.
 //
 // POST /v1/reminders and /v1/reminders/stop are Foundry's door's, not the
 // WFE's: the sign-in page's reminders (./reminders.ts), which the site's

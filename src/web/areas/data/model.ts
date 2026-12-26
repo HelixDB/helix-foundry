@@ -1,6 +1,7 @@
 import type {
   AmazonSellerConnectorConfig,
   EbayConnectorConfig,
+  PayPalConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -26,6 +27,7 @@ import type {
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   MongoDBConnectorConfig,
   NotionConnectorConfig,
   GranolaConnectorConfig,
@@ -100,12 +102,17 @@ export const KINDS: readonly ConnectorKindName[] = [
   "klaviyo",
   "meta_ads",
   "google_ads",
+  "microsoft_ads",
   "amazon_seller",
+  "triple_whale",
+  "paypal",
+  "mollie",
   "sevdesk",
   "dealhub",
   "apollo",
-  "clay",
+  "rest",
   "ebay",
+  "clay",
   "events",
   "sharepoint_server",
 ];
@@ -613,7 +620,8 @@ export const canLeaveTablesOut = (kind: string) =>
   isKnownKind(kind) &&
   !hasTableChoice(kind) &&
   !isEventSource(kind) &&
-  kind !== "sharepoint_server";
+  kind !== "sharepoint_server" &&
+  kind !== "rest";
 
 /**
  * The tables a connection leaves out, sorted.
@@ -683,7 +691,11 @@ export const SEVDESK_TABLES = [
   "contacts",
   "contact_addresses",
   "communication_ways",
+  "communication_way_keys",
   "accounting_contacts",
+  "contact_custom_field_settings",
+  "contact_custom_fields",
+  "categories",
   "invoices",
   "invoice_positions",
   "credit_notes",
@@ -692,15 +704,20 @@ export const SEVDESK_TABLES = [
   "order_positions",
   "vouchers",
   "voucher_positions",
+  "documents",
   "check_accounts",
+  "check_account_balances",
   "check_account_transactions",
   "transaction_bookings",
+  "private_transaction_rules",
   "accounts",
+  "datev_accounts",
   "accounting_types",
   "tax_rules",
   "parts",
   "tags",
   "tag_relations",
+  "tenant",
 ] as const;
 /**
  * The tables a kind's form offers before a test: sevdesk's, which are
@@ -832,12 +849,29 @@ export function syncDuration(
  * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }); // ""
  */
 export function syncProgress(
-  s: Pick<ConnectorSync, "status" | "lastProgressAt">,
+  s: Pick<
+    ConnectorSync,
+    | "status"
+    | "lastProgressAt"
+    | "tablesTotal"
+    | "tablesDone"
+    | "currentTable"
+    | "rowsRead"
+    | "waitingOnReport"
+  >,
   now = Date.now(),
 ) {
   if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return "";
   const ago = s.lastProgressAt ? formatRelative(s.lastProgressAt, now) : "";
-  return ago ? `Last progress ${ago}` : "No rows read yet";
+  return [
+    s.tablesTotal ? `${s.tablesDone || 0} of ${s.tablesTotal} tables done` : "",
+    s.currentTable ? `reading ${s.currentTable}` : "",
+    Number(s.rowsRead) ? `${formatNumber(s.rowsRead!)} rows read` : "",
+    s.waitingOnReport ? "waiting for a report" : "",
+    ago ? `Last progress ${ago}` : "No rows read yet",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**
@@ -1513,6 +1547,18 @@ export function setHolding(s: FoundryDocumentSet) {
   return max ? `${held} of ${formatNumber(max)}` : held;
 }
 
+/** A change sync can take a set past its limit without dropping anything.
+ * Only the last full read can say how many documents it left out. */
+export function setLimitNotice(s: FoundryDocumentSet, held = s.documents || 0) {
+  const over = Number(s.connector?.overCap || 0),
+    max = s.connector?.maxDocuments;
+  if (over > 0) {
+    const limit = max ? ` (current limit ${formatNumber(max)})` : "";
+    return `Last full sync left out ${plural(over, "document")}${limit}`;
+  }
+  return max && held >= max ? `Keeps the newest ${formatNumber(max)}` : "";
+}
+
 // ---------------------------------------------------------------- Catalog
 
 /**
@@ -1705,6 +1751,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
     "applications",
   ],
+  ["rest", "REST API", "Read JSON from a public HTTPS API", "applications"],
   [
     "shopify",
     "Shopify",
@@ -1714,25 +1761,49 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "klaviyo",
     "Klaviyo",
-    "Email and SMS marketing: profiles, campaigns, flows, events and their statistics",
+    "Email and SMS marketing: profiles, campaigns, flows, events, coupons and their statistics",
     "applications",
   ],
   [
     "meta_ads",
     "Meta Ads",
-    "Facebook and Instagram ads: campaigns, spend and daily results",
+    "Facebook and Instagram ads: campaigns, creatives, spend and daily results by region, device, hour and catalog product",
     "applications",
   ],
   [
     "google_ads",
     "Google Ads",
-    "Campaigns, ads, keywords and their daily metrics and search terms",
+    "Campaigns, ads, keywords, audiences and their daily metrics, search terms, clicks and changes",
+    "applications",
+  ],
+  [
+    "microsoft_ads",
+    "Microsoft Ads",
+    "Daily campaign performance, spend and conversions for a Microsoft Advertising account",
     "applications",
   ],
   [
     "amazon_seller",
     "Amazon Seller Central",
-    "Orders, finances, inventory, listings, returns and sales and traffic",
+    "Orders, finances and fees, inventory, listings, returns, reimbursements and sales and traffic",
+    "applications",
+  ],
+  [
+    "triple_whale",
+    "Triple Whale",
+    "Daily advertising spend and order attribution by model",
+    "applications",
+  ],
+  [
+    "paypal",
+    "PayPal",
+    "Merchant transactions, balances, seller disputes and reconciliation reports",
+    "applications",
+  ],
+  [
+    "mollie",
+    "Mollie",
+    "Payments, settlements and balance transactions",
     "applications",
   ],
   [
@@ -1744,7 +1815,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "sevdesk",
     "sevdesk",
-    "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
     "applications",
   ],
   [
@@ -1927,6 +1998,37 @@ export function addableKinds(
       },
     ];
   });
+}
+
+// The kinds most teams start with: the overview's first tiles, all a phone
+// shows of them before Browse all.
+const FEATURED = [
+  "postgres",
+  "stripe",
+  "hubspot",
+  "salesforce",
+  "slack",
+  "notion",
+  "google",
+  "github",
+];
+
+/**
+ * The Connectors overview's kinds to add: the featured kinds this build
+ * offers, in that order, then the rest in the catalog's, so the first eight a
+ * phone shows are the ones most teams start with. A category page keeps the
+ * catalog's order.
+ *
+ * @example
+ * featuredFirst(addableKinds([{ kind: "snowflake" }, { kind: "stripe" }], { gateway: false }))
+ *   .map(catalogSlug);
+ * // ["stripe", "snowflake"]
+ */
+export function featuredFirst(kinds: readonly Addable[]) {
+  const featured = FEATURED.flatMap(
+    (slug) => kinds.find((k) => catalogSlug(k) === slug) ?? [],
+  );
+  return [...featured, ...kinds.filter((k) => !featured.includes(k))];
 }
 
 /**
@@ -2303,9 +2405,22 @@ export type ConnectionForm =
         | "calcom"
         | "attio"
         | "hubspot"
+        | "mollie"
         | "sevdesk"
         | "apollo";
       apiKey: string;
+    }
+  | {
+      kind: "triple_whale";
+      apiKey: string;
+      // The shop-id in Triple Whale's address, such as example.myshopify.com.
+      shopId: string;
+      // ISO 4217, such as USD.
+      currency: string;
+      // IANA, such as America/New_York.
+      timezone: string;
+      // YYYY-MM-DD; blank is a year before the connection is made.
+      historyStart: string;
     }
   | {
       kind: "granola";
@@ -2378,8 +2493,15 @@ export type ConnectionForm =
       adAccountIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
-      // Read catalog product insights too.
+      // Read catalog product insights too, and how many months of them
+      // (blank is 2).
       productInsights: boolean;
+      monthlyInvoices: boolean;
+      productMonths: string;
+      // More breakdowns, of META_ADS_BREAKDOWNS.
+      breakdowns: string[];
+      // Product catalog ids, one per line or comma-separated.
+      catalogIds: string;
     }
   | {
       kind: "github";
@@ -2579,6 +2701,11 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "rest";
+      definitionJson: string;
+      apiKey: string;
+    }
+  | {
       kind: "convex";
       // https://<name>.convex.cloud, a bare host, or a self-hosted origin.
       deploymentUrl: string;
@@ -2593,6 +2720,17 @@ export type ConnectionForm =
       clientId: string;
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
+      historyStart: string;
+    }
+  | {
+      kind: "microsoft_ads";
+      clientId: string;
+      customerId: string;
+      accountId: string;
+      historyStart: string;
+      clientSecret: string;
+      refreshToken: string;
+      developerToken: string;
     }
   | {
       kind: "google_ads";
@@ -2612,6 +2750,15 @@ export type ConnectionForm =
       customerIds: string;
       // YYYY-MM-DD; blank is two years before the connection is made.
       historyStart: string;
+      // Days the detailed reports keep, 30 to 1130 (90 by default).
+      recentDays: string;
+    }
+  | {
+      kind: "paypal";
+      clientId: string;
+      clientSecret: string;
+      startDate: string;
+      endDate: string;
     }
   | {
       kind: "amazon_seller";
@@ -2624,6 +2771,10 @@ export type ConnectionForm =
       // Entered together, or both left blank to keep the stored pair.
       clientSecret: string;
       refreshToken: string;
+      // The optional tables chosen (AMAZON_OPTIONAL_TABLES), and how many
+      // months a dated report stream reads ("" is 3).
+      extraTables: string[];
+      reportMonths: string;
       // YYYY-MM-DD; blank is two years back.
       historyStart: string;
     }
@@ -2674,6 +2825,36 @@ export type ConnectionForm =
       workspaces: string;
     };
 
+type PayPalForm = Extract<ConnectionForm, { kind: "paypal" }>;
+
+const emptyPaypalForm = (): PayPalForm => ({
+  kind: "paypal",
+  clientId: "",
+  clientSecret: "",
+  startDate: "",
+  endDate: "",
+});
+
+function paypalForm(form: ConnectionForm, config: object): ConnectionForm {
+  if (!("paypal" in config)) return form;
+  const p = config.paypal as PayPalConnectorConfig;
+  return {
+    ...form,
+    clientId: p.clientId || "",
+    startDate: p.startDate || "",
+    endDate: p.endDate || "",
+  } as PayPalForm;
+}
+
+const paypalConfig = (form: PayPalForm) => ({
+  paypal: {
+    clientId: form.clientId.trim(),
+    clientSecret: form.clientSecret.trim(),
+    startDate: form.startDate.trim(),
+    endDate: form.endDate.trim(),
+  },
+});
+
 export function emptyForm(kind: CredentialKind): ConnectionForm {
   switch (kind) {
     case "stripe":
@@ -2682,9 +2863,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "calcom":
     case "attio":
     case "hubspot":
+    case "mollie":
     case "sevdesk":
     case "apollo":
       return { kind, apiKey: "" };
+    case "triple_whale":
+      return {
+        kind,
+        apiKey: "",
+        shopId: "",
+        currency: "",
+        timezone: "",
+        historyStart: "",
+      };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
     case "slack":
@@ -2726,6 +2917,10 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        monthlyInvoices: false,
+        productMonths: "",
+        breakdowns: [],
+        catalogIds: "",
       };
     case "posthog":
       return {
@@ -2836,10 +3031,23 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sampleSize: "",
         ca: "",
       };
+    case "rest":
+      return { kind, definitionJson: "", apiKey: "" };
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "" };
+      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+    case "microsoft_ads":
+      return {
+        kind,
+        clientId: "",
+        customerId: "",
+        accountId: "",
+        historyStart: "",
+        clientSecret: "",
+        refreshToken: "",
+        developerToken: "",
+      };
     case "google_ads":
       return {
         kind,
@@ -2851,6 +3059,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         loginCustomerId: "",
         customerIds: "",
         historyStart: "",
+        recentDays: "90",
       };
     case "dealhub":
       return { kind, instance: "", host: "", clientId: "", clientSecret: "" };
@@ -2892,6 +3101,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "paypal":
+      return emptyPaypalForm();
     case "amazon_seller":
       return {
         kind,
@@ -2900,6 +3111,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         clientId: "",
         clientSecret: "",
         refreshToken: "",
+        extraTables: [],
+        reportMonths: "",
         historyStart: "",
       };
     case "ebay":
@@ -3006,6 +3219,18 @@ function databaseOf(
         : undefined;
 }
 
+function shopifyFormFromConfig(
+  form: Extract<ConnectionForm, { kind: "shopify" }>,
+  settings: ShopifyConnectorConfig,
+): ConnectionForm {
+  return {
+    ...form,
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+  };
+}
+
 /**
  * A stored connector's settings as its form, for editing. The credential
  * never comes back from the WFE, so it starts blank: left blank, the WFE keeps
@@ -3052,6 +3277,17 @@ export function formFromConfig(
         historyDays: String(d.historyDays || 90),
       };
     }
+    case "triple_whale": {
+      const tw = (config as { tripleWhale: TripleWhaleConnectorConfig })
+        .tripleWhale;
+      return {
+        ...form,
+        shopId: tw.shopId || "",
+        currency: tw.currency || "",
+        timezone: tw.timezone || "",
+        historyStart: tw.historyStart || "",
+      };
+    }
     case "klaviyo": {
       const k = (config as { klaviyo: KlaviyoConnectorConfig }).klaviyo;
       return {
@@ -3070,6 +3306,10 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        monthlyInvoices: !!m.monthlyInvoices,
+        productMonths: m.productMonths ? String(m.productMonths) : "",
+        breakdowns: m.breakdowns || [],
+        catalogIds: (m.catalogIds || []).join("\n"),
       };
     }
     case "granola":
@@ -3240,13 +3480,30 @@ export function formFromConfig(
         ca: m.ca || "",
       };
     }
+    case "rest":
+      return {
+        ...form,
+        definitionJson:
+          "rest" in config ? config.rest.definitionJson || "" : "",
+      };
     case "convex": {
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
-    case "shopify": {
-      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
-      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
+    case "shopify":
+      return shopifyFormFromConfig(
+        form,
+        (config as { shopify: ShopifyConnectorConfig }).shopify,
+      );
+    case "microsoft_ads": {
+      if (!("microsoftAds" in config)) return form;
+      const {
+        clientId = "",
+        customerId = "",
+        accountId = "",
+        historyStart = "",
+      } = config.microsoftAds;
+      return { ...form, clientId, customerId, accountId, historyStart };
     }
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
@@ -3260,6 +3517,7 @@ export function formFromConfig(
           : "",
         customerIds: (g.customerIds || []).map(googleAdsCustomer).join("\n"),
         historyStart: g.historyStart || "",
+        recentDays: String(g.recentDays || 90),
       };
     }
     case "s3": {
@@ -3276,6 +3534,8 @@ export function formFromConfig(
         endpoint: keys?.endpoint || "",
       };
     }
+    case "paypal":
+      return paypalForm(form, config);
     case "amazon_seller": {
       const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
         .amazonSeller;
@@ -3284,6 +3544,8 @@ export function formFromConfig(
         region: isAmazonRegion(a.region) ? a.region : "na",
         marketplaces: a.marketplaceIds || [],
         clientId: a.clientId || "",
+        extraTables: a.extraTables || [],
+        reportMonths: a.reportMonths ? String(a.reportMonths) : "",
         historyStart: a.historyStart || "",
       };
     }
@@ -3529,6 +3791,23 @@ export function mongodbHost(text: string): string {
 }
 
 /** Amazon's selling regions, as the Selling Partner API names them. */
+// META_ADS_BREAKDOWNS are the more insights breakdowns a Meta Ads
+// connection may read, each a table of its own, in the backend's order.
+export const META_ADS_BREAKDOWNS = [
+  { value: "region", label: "Region", table: "ad_insights_region_daily" },
+  {
+    value: "device_platform",
+    label: "Device platform",
+    table: "ad_insights_device_platform_daily",
+  },
+  {
+    value: "impression_device",
+    label: "Impression device",
+    table: "ad_insights_impression_device_daily",
+  },
+  { value: "hourly", label: "Hour of day", table: "ad_insights_hourly" },
+] as const;
+
 export const AMAZON_REGIONS = {
   na: "North America and Brazil",
   eu: "Europe, Middle East, India and Africa",
@@ -3601,6 +3880,107 @@ export function amazonSummary(a: AmazonSellerConnectorConfig): string {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * The Amazon tables an owner may add (amazon_seller.go's optional tables),
+ * in its order: each its name, its words, and how a report stream covers
+ * time (dated: a report a month of its last report months; snapshot: what
+ * Amazon reports now; none: no report).
+ */
+export const AMAZON_OPTIONAL_TABLES = [
+  [
+    "transaction_breakdowns",
+    "Fee breakdowns",
+    "Each transaction's fees and charges, a row each",
+    "none",
+  ],
+  [
+    "fba_fee_estimates",
+    "FBA fee estimates",
+    "Each SKU's estimated referral and fulfilment fees",
+    "snapshot",
+  ],
+  [
+    "fba_inventory_ledger",
+    "FBA inventory ledger",
+    "Each day's stock and movements by country, SKU and disposition",
+    "dated",
+  ],
+  [
+    "storage_fees",
+    "Storage fees",
+    "Monthly storage fees by FNSKU and fulfilment centre",
+    "dated",
+  ],
+  [
+    "long_term_storage_fees",
+    "Long-term storage fees",
+    "Aged inventory surcharges by SKU and month",
+    "dated",
+  ],
+  [
+    "storage_overage_fees",
+    "Storage overage fees",
+    "Fees for storage over the account's limit",
+    "dated",
+  ],
+  [
+    "reimbursements",
+    "Reimbursements",
+    "Lost, damaged and refunded inventory Amazon paid for",
+    "dated",
+  ],
+  [
+    "removal_orders",
+    "Removal orders",
+    "Removal and disposal orders, by SKU",
+    "dated",
+  ],
+  [
+    "removal_shipments",
+    "Removal shipments",
+    "What removal orders shipped, with tracking",
+    "dated",
+  ],
+  [
+    "stranded_inventory",
+    "Stranded inventory",
+    "Inventory without an active offer",
+    "snapshot",
+  ],
+  [
+    "replacements",
+    "Replacements",
+    "Replacement shipments (North America and India only)",
+    "dated",
+  ],
+  [
+    "seller_feedback",
+    "Seller feedback",
+    "Buyers' ratings and comments",
+    "dated",
+  ],
+  [
+    "seller_performance",
+    "Seller performance",
+    "Order defect, late shipment and cancellation rates, A-to-z claims and chargebacks",
+    "snapshot",
+  ],
+] as const;
+
+/**
+ * Whether an optional Amazon table is a dated report stream, which reads a
+ * report a month.
+ *
+ * @example
+ * amazonDated("storage_fees"); // true
+ * amazonDated("seller_performance"); // false
+ */
+export function amazonDated(table: string): boolean {
+  return AMAZON_OPTIONAL_TABLES.some(
+    ([t, , , span]) => t === table && span === "dated",
+  );
 }
 
 /**
@@ -3760,6 +4140,8 @@ export function toConfig(
   switch (form.kind) {
     case "stripe":
       return { stripe: { apiKey: form.apiKey.trim() } };
+    case "mollie":
+      return { mollie: { apiKey: form.apiKey.trim() } };
     case "workos":
       return { workos: { apiKey: form.apiKey.trim() } };
     case "linear":
@@ -3776,6 +4158,7 @@ export function toConfig(
           shop: form.shop.trim(),
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
         },
       };
     case "klaviyo":
@@ -3787,6 +4170,16 @@ export function toConfig(
           segmentIds: form.segmentIds.split(/[\s,]+/).filter(Boolean),
           conversionMetricId: form.conversionMetricId.trim(),
           predictiveAnalytics: form.predictiveAnalytics,
+        },
+      };
+    case "triple_whale":
+      return {
+        tripleWhale: {
+          apiKey: form.apiKey.trim(),
+          shopId: form.shopId.trim(),
+          currency: form.currency.trim().toUpperCase(),
+          timezone: form.timezone.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
         },
       };
     case "sevdesk":
@@ -3811,6 +4204,13 @@ export function toConfig(
       };
     case "apollo":
       return { apollo: { apiKey: form.apiKey.trim() } };
+    case "rest":
+      return {
+        rest: {
+          definitionJson: form.definitionJson.trim(),
+          credential: form.apiKey,
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -3877,6 +4277,18 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          monthlyInvoices: form.monthlyInvoices,
+          ...(form.productInsights && Number(form.productMonths) > 2
+            ? { productMonths: Number(form.productMonths) }
+            : {}),
+          ...(form.breakdowns.length
+            ? {
+                breakdowns: META_ADS_BREAKDOWNS.map((b) => b.value).filter(
+                  (b) => form.breakdowns.includes(b),
+                ),
+              }
+            : {}),
+          catalogIds: form.catalogIds.split(/[\s,]+/).filter(Boolean),
         },
       };
     }
@@ -4099,6 +4511,28 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "microsoft_ads": {
+      const client_secret = form.clientSecret.trim(),
+        refresh_token = form.refreshToken.trim(),
+        developer_token = form.developerToken.trim();
+      return {
+        microsoftAds: {
+          clientId: form.clientId.trim(),
+          customerId: form.customerId.trim(),
+          accountId: form.accountId.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
+          ...(client_secret || refresh_token || developer_token
+            ? {
+                credentialsJson: JSON.stringify({
+                  client_secret,
+                  refresh_token,
+                  developer_token,
+                }),
+              }
+            : {}),
+        },
+      };
+    }
     case "google_ads": {
       // An OAuth grant is sent whole or not at all: a blank one keeps the
       // stored credential, and the form requires every part once one is set.
@@ -4118,13 +4552,16 @@ export function toConfig(
               : "",
         loginCustomerId = form.loginCustomerId.trim(),
         customerIds = form.customerIds.split(/[\s,]+/).filter(Boolean),
-        historyStart = form.historyStart.trim();
+        historyStart = form.historyStart.trim(),
+        // 90 is the WFE's default, sent as none.
+        recentDays = Number(form.recentDays) || 90;
       return {
         googleAds: {
           ...(credentialsJson ? { credentialsJson } : {}),
           ...(loginCustomerId ? { loginCustomerId } : {}),
           ...(customerIds.length ? { customerIds } : {}),
           ...(historyStart ? { historyStart } : {}),
+          ...(recentDays !== 90 ? { recentDays } : {}),
         },
       };
     }
@@ -4149,6 +4586,8 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "paypal":
+      return paypalConfig(form);
     case "amazon_seller":
       return {
         amazonSeller: {
@@ -4158,6 +4597,17 @@ export function toConfig(
           clientSecret: form.clientSecret.trim(),
           refreshToken: form.refreshToken.trim(),
           historyStart: form.historyStart.trim(),
+          ...(form.extraTables.length
+            ? {
+                extraTables: AMAZON_OPTIONAL_TABLES.map(([t]) => t).filter(
+                  (t) => form.extraTables.includes(t),
+                ),
+              }
+            : {}),
+          ...(Number(form.reportMonths.trim()) &&
+          form.extraTables.some((t) => amazonDated(t))
+            ? { reportMonths: Number(form.reportMonths.trim()) }
+            : {}),
         },
       };
     case "ebay":
@@ -4290,16 +4740,22 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret's value";
     case "s3":
       return "the secret access key";
+    case "rest":
+      return "the read-only credential";
     case "convex":
       return "the deploy key";
     case "notion":
       return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
+    case "microsoft_ads":
+      return "the client secret, refresh token and developer token";
     case "google_ads":
       return form.auth === "oauth"
         ? "the client secret and refresh token"
         : "the JSON key";
+    case "paypal":
+      return "the client secret";
     case "amazon_seller":
       return "the client secret and the refresh token";
     case "ebay":
@@ -4332,6 +4788,10 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "microsoft_ads":
+      return [form.clientSecret, form.refreshToken, form.developerToken].every(
+        (part) => part.trim(),
+      );
     case "google_ads":
       return form.auth === "oauth"
         ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
@@ -4356,6 +4816,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "paypal":
+      return !!form.clientSecret.trim();
     case "amazon_seller":
     case "ebay":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
@@ -4426,12 +4888,22 @@ export function suggestedName(
     }
     case "klaviyo":
       return "Klaviyo";
+    case "microsoft_ads":
+      return form.accountId.trim()
+        ? `Microsoft Ads (${form.accountId.trim()})`
+        : "Microsoft Ads";
     case "google_ads": {
       const ids = form.customerIds.split(/[\s,]+/).filter(Boolean);
       return ids.length === 1
         ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
         : "Google Ads";
     }
+    case "triple_whale":
+      return form.shopId.trim()
+        ? `${form.shopId.trim()} (Triple Whale)`
+        : "Triple Whale";
+    case "mollie":
+      return "Mollie";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {
@@ -4442,6 +4914,8 @@ export function suggestedName(
     }
     case "apollo":
       return "Apollo";
+    case "rest":
+      return "REST API";
     case "slack":
       return "Slack";
     case "notion":
@@ -4534,6 +5008,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "paypal":
+      return "PayPal";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "ebay":
@@ -4542,6 +5018,27 @@ export function suggestedName(
       return "Microsoft 365";
     case "powerbi":
       return "Power BI";
+  }
+}
+
+export function restTarget(
+  definition: string,
+): { origin: string; auth: string } | undefined {
+  try {
+    const { url, auth } = JSON.parse(definition);
+    const origin = new URL(url).origin;
+    return { origin, auth };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a REST definition keeps rows older than a rolling window. */
+export function restWindowed(definition: string): boolean {
+  try {
+    return !!JSON.parse(definition).window;
+  } catch {
+    return false;
   }
 }
 
@@ -4575,8 +5072,15 @@ export function sourceSummary(c: Connector): string {
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
+  if ("rest" in config)
+    return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
+  if ("microsoftAds" in config) {
+    return config.microsoftAds.accountId
+      ? `Account ${config.microsoftAds.accountId}`
+      : "";
+  }
   if ("googleAds" in config) {
     const g = config.googleAds,
       ids = g.customerIds || [];
@@ -4590,7 +5094,9 @@ export function sourceSummary(c: Connector): string {
       .filter(Boolean)
       .join(" · ");
   }
+  if ("paypal" in config) return "PayPal";
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
+  if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("ebay" in config)
     return config.ebay.historyStart ? `From ${config.ebay.historyStart}` : "";
   if ("databricks" in config) {
@@ -4679,6 +5185,19 @@ export function sourceSummary(c: Connector): string {
         : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
       config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
       config.metaAds.productInsights && "by product",
+      config.metaAds.breakdowns?.length &&
+        `by ${config.metaAds.breakdowns
+          .map(
+            (b) =>
+              META_ADS_BREAKDOWNS.find(
+                (o) => o.value === b,
+              )?.label.toLowerCase() || b,
+          )
+          .join(", ")}`,
+      config.metaAds.catalogIds?.length &&
+        (config.metaAds.catalogIds.length === 1
+          ? "1 catalog"
+          : `${config.metaAds.catalogIds.length} catalogs`),
     ]
       .filter(Boolean)
       .join(" · ");

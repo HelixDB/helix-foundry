@@ -411,7 +411,49 @@
           "description": "Brings the existing load up to the request's sources, writing only what changed. The\nload's marker must exist with `ontology_version`: no marker, or one being deleted, ends\n`load_unknown`, another version `load_mismatch`. A stream whose source's `fingerprint`\nis the one the load holds is skipped unread (`stream_skipped`); one whose data changed\nis diffed by row key and row hash against what the load holds (added rows staged,\nchanged rows retracted and staged, removed rows retracted), as is a stream that looks\nup into one that changed; a `changes` source's upserts are diffed and its deletes\nretracted; a stream new to the load is loaded; and one the load holds but the request\nno longer reads is retracted entirely. A load that can't be diffed ends\n`diff_unsupported`, and changes that don't continue from the load's position\n`position_mismatch`, either with nothing written. An apply interrupted and run again\nwrites the rest.",
           "type": "string",
           "const": "diff"
+        },
+        {
+          "description": "Moves a split load in place from the version its marker records to the request's\n(`ontology_version`), reloading only the subgraphs selected, then brings it up to the\nrequest's sources as `diff` does. Both versions must declare subgraphs, and the selection\nmust name subgraphs the request's `ontology_toml` declares; the request is refused\notherwise. When the versions differ outside the selection, or inside it by a change that\ndestroys what the load holds, the call ends `not_confined` with nothing read or written.\nElse the marker must record `from_version`, or the request's version (a remap run again\nafter it moved), else `load_mismatch`; every refusal of `diff` comes first, then the\nmarker moves (`marker_moved`) before anything else is written. A stream placed through\nanother version of its mapping is stated again whole, and records its position as soon\nas it is in. Documents aren't read: the caller reads those of `reextract_routes` again.",
+          "type": "object",
+          "properties": {
+            "remap": {
+              "$ref": "#/$defs/Remap"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "remap"
+          ]
         }
+      ]
+    },
+    "Remap": {
+      "description": "The version a load is remapped from in place, and the subgraphs reloaded\n([`Reload::Remap`]).",
+      "type": "object",
+      "properties": {
+        "from_mappings_toml": {
+          "description": "That version's `mappings.toml`.",
+          "type": "string"
+        },
+        "from_ontology_toml": {
+          "description": "That version's `ontology.toml`.",
+          "type": "string"
+        },
+        "from_version": {
+          "description": "The version the load's marker records now: on a retry, the request's own may be found.",
+          "type": "string"
+        },
+        "subgraphs": {
+          "description": "The subgraphs reloaded.",
+          "$ref": "#/$defs/Selection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from_version",
+        "from_ontology_toml",
+        "from_mappings_toml",
+        "subgraphs"
       ]
     },
     "Route": {
@@ -447,6 +489,15 @@
           "const": "extraction"
         }
       ]
+    },
+    "Selection": {
+      "description": "The subgraphs a remap reloads ([`Remap::subgraphs`]): 1 to [`Selection::MAX`] distinct\nnames, in name order.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "minItems": 1
     },
     "SourceAccess": {
       "description": "How to read a source. A presigned URL for a file is not taken yet: the readers read local\npaths.",

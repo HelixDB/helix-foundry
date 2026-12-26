@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1128,4 +1129,174 @@ func TestFoundryQuestionRatings(t *testing.T) {
 	// The table refuses a grade out of range, whoever writes it.
 	_, err = testDB.Exec(`INSERT INTO foundry_question_ratings (question_id, user_id, rating) VALUES (?, ?, 6)`, second, ada)
 	assert.Error(t, err)
+}
+
+// A question keeps the scope it was sent as a value: read one at a time, by
+// its token, in lists and in a thread's history, nil when it sent none. A
+// scope that is none of the three is never stored, and one stored by hand
+// that the model can't read fails the read rather than reading as none.
+func TestFoundryQuestionScope(t *testing.T) {
+	ctx := context.Background()
+	f := newQuestionFixture(t, "SC1")
+	pick, err := model.NewScopePick([]string{"usage", "billing"})
+	require.NoError(t, err)
+	ask := func(n int, scope model.QuestionScope) error {
+		token := fmt.Sprintf("ask-%d", n)
+		return f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(n), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+			ThreadID: f.id(n), Question: "where?", Scope: scope, ClientToken: &token, MaxUSDMicros: questionCap,
+		}, f.limits())
+	}
+	sent := map[int]model.QuestionScope{1: nil, 2: model.ScopeAuto{}, 3: pick, 4: model.ScopeAll{}}
+	for n, scope := range sent {
+		require.NoError(t, ask(n, scope))
+	}
+	for n, scope := range sent {
+		q := f.get(t, f.id(n))
+		assert.True(t, model.SameQuestionScope(scope, q.Scope), "question %d reads %#v, sent %#v", n, q.Scope, scope)
+		byToken, err := f.db.GetFoundryQuestionByClientToken(ctx, f.ontologyID, fmt.Sprintf("ask-%d", n))
+		require.NoError(t, err)
+		assert.True(t, model.SameQuestionScope(scope, byToken.Scope))
+	}
+	page, _, err := f.db.ListFoundryQuestions(ctx, f.ontologyID, "", "", 10, nil)
+	require.NoError(t, err)
+	require.Len(t, page, len(sent))
+	for _, q := range page {
+		var n int
+		_, err := fmt.Sscanf(*q.ClientToken, "ask-%d", &n)
+		require.NoError(t, err)
+		assert.True(t, model.SameQuestionScope(sent[n], q.Scope), "listed %s reads %#v", q.ID, q.Scope)
+	}
+	var stored string
+	require.NoError(t, testDB.QueryRow(`SELECT scope FROM foundry_questions WHERE id=?`, f.id(3)).Scan(&stored))
+	assert.JSONEq(t, `{"pick":["billing","usage"]}`, stored)
+	var none sql.NullString
+	require.NoError(t, testDB.QueryRow(`SELECT scope FROM foundry_questions WHERE id=?`, f.id(1)).Scan(&none))
+	assert.False(t, none.Valid, "a question that sent none stores NULL")
+
+	require.Error(t, ask(5, model.ScopePick{}), "the zero pick is no scope")
+	_, err = f.db.GetFoundryQuestion(ctx, f.ontologyID, f.id(5))
+	assert.ErrorIs(t, err, store.ErrNotFound, "nothing was stored for it")
+
+	_, err = testDB.Exec(`UPDATE foundry_questions SET scope='{"route":{"start":[]}}' WHERE id=?`, f.id(4))
+	require.NoError(t, err)
+	_, err = f.db.GetFoundryQuestion(ctx, f.ontologyID, f.id(4))
+	assert.ErrorContains(t, err, "read its scope")
+}
+
+// A thread's scopes are its questions before the one asked, newest first,
+// each with the scope it was sent and its result's scope record: a question
+// that says neither (queued, a whole version's answer, a result whose scope
+// is null) takes none of the limit's places. Questions after it, and of
+// other threads, are left out, and a grantee's question sees only its
+// grantee's, with what that grantee held of the load.
+func TestFoundryQuestionThreadScopes(t *testing.T) {
+	ctx := context.Background()
+	f := newQuestionFixture(t, "TS1")
+	agent := access.Principal{Kind: access.PrincipalServiceCredential, ID: id26("SC-TS1")}
+	pick, err := model.NewScopePick([]string{"billing"})
+	require.NoError(t, err)
+	thread := f.id(1)
+	ask := func(n int, thread string, scope model.QuestionScope, grantee *access.Principal) {
+		t.Helper()
+		token := fmt.Sprintf("ask-%d", n)
+		require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(n), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26(fmt.Sprintf("FL-%s-%d", f.tag, n%2)),
+			VersionID: id26("FV-" + f.tag), ThreadID: thread, Question: "where?", Scope: scope, ClientToken: &token,
+			MaxUSDMicros: questionCap, Grantee: grantee,
+		}, f.limits()))
+	}
+	end := func(n int, status, result string) {
+		t.Helper()
+		_, err := testDB.Exec(`UPDATE foundry_questions SET status=?, result=?, finished_at=NOW(6) WHERE id=?`, status, result, f.id(n))
+		require.NoError(t, err)
+	}
+	const only = `{"mode":"only","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"pinned"}],"unopened":["usage"]}`
+	const route = `{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"usage","by":"route"}],"unopened":["billing"],"ignored":[]}`
+	ask(1, thread, pick, nil)
+	end(1, "answered", `{"status":"answered","scope":`+only+`}`)
+	ask(2, thread, nil, nil) // still queued: says nothing
+	ask(3, thread, nil, nil)
+	end(3, "cannot_answer", `{"status":"cannot_answer","kind":"not_opened","scope":`+route+`}`)
+	ask(4, thread, nil, nil)
+	end(4, "answered", `{"status":"answered"}`) // a whole version's answer
+	ask(5, thread, nil, nil)
+	end(5, "answered", `{"status":"answered","scope":null}`)
+	ask(6, thread, model.ScopeAll{}, nil)
+	end(6, "failed", `{"status":"failed"}`)
+	ask(7, thread, model.ScopeAuto{}, &agent)
+	seen := access.Inputs{Sets: []access.SetRef{{SetID: "set-1"}}}
+	items := []access.ItemRef{{ConnectorID: "conn-slack", Item: "C2"}, {ConnectorID: "conn-slack", Item: "C1"}}
+	require.NoError(t, f.db.SetFoundryQuestionSeen(ctx, f.id(7), &seen, items))
+	ask(8, thread, nil, nil)
+	ask(9, thread, nil, &agent)
+	ask(10, thread, model.ScopeAll{}, nil)   // after both
+	ask(11, f.id(11), model.ScopeAll{}, nil) // another thread
+
+	scopes := func(n, limit int) []model.ThreadScopeRow {
+		t.Helper()
+		rows, err := f.db.ListFoundryQuestionThreadScopes(ctx, f.get(t, f.id(n)), limit)
+		require.NoError(t, err)
+		return rows
+	}
+	ids := func(rows []model.ThreadScopeRow) []string {
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = r.ID
+		}
+		return out
+	}
+
+	t.Run("lists what the thread says before the question, newest first", func(t *testing.T) {
+		rows := scopes(8, 10)
+		require.Equal(t, []string{f.id(7), f.id(6), f.id(3), f.id(1)}, ids(rows))
+		byID := map[string]model.ThreadScopeRow{}
+		for _, r := range rows {
+			byID[r.ID] = r
+		}
+		auto, all, routed, picked := byID[f.id(7)], byID[f.id(6)], byID[f.id(3)], byID[f.id(1)]
+		assert.Equal(t, model.ScopeAuto{}, auto.Scope)
+		assert.Nil(t, auto.Record, "it has no result yet")
+		assert.Equal(t, model.ScopeAll{}, all.Scope)
+		assert.Nil(t, all.Record, "its result has no scope")
+		assert.Nil(t, routed.Scope, "it sent none")
+		assert.JSONEq(t, route, string(routed.Record))
+		assert.True(t, model.SameQuestionScope(pick, picked.Scope))
+		assert.JSONEq(t, only, string(picked.Record))
+		record, err := ontologyagent.DecodeAskScopeRecord(routed.Record)
+		require.NoError(t, err, "the worker reads the record as stored")
+		assert.Equal(t, ontologyagent.AskScopeRoute, record.Mode)
+		assert.Equal(t, id26("FL-TS1-1"), routed.LoadID)
+		assert.Equal(t, id26("FL-TS1-0"), all.LoadID)
+		assert.Equal(t, &seen, auto.Seen, "what its grantee held")
+		assert.Equal(t, access.SortItems(items), auto.SeenItems)
+		assert.Nil(t, routed.Seen)
+		assert.Nil(t, routed.SeenItems)
+	})
+
+	t.Run("at most limit of them", func(t *testing.T) {
+		assert.Equal(t, []string{f.id(7), f.id(6)}, ids(scopes(8, 2)))
+	})
+
+	t.Run("none before a thread's first question, or in a thread of one", func(t *testing.T) {
+		assert.Empty(t, scopes(1, 10))
+		assert.Empty(t, scopes(11, 10))
+		assert.Equal(t, []string{f.id(1)}, ids(scopes(3, 10)), "a question sees only those before it")
+	})
+
+	t.Run("a grantee's question sees only its grantee's", func(t *testing.T) {
+		assert.Equal(t, []string{f.id(7)}, ids(scopes(9, 10)))
+		q := f.get(t, f.id(9))
+		q.Grantee = nil
+		rows, err := f.db.ListFoundryQuestionThreadScopes(ctx, q, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []string{f.id(7), f.id(6), f.id(3), f.id(1)}, ids(rows), "the host's caller sees the thread")
+	})
+
+	t.Run("a stored scope it can't read fails the read", func(t *testing.T) {
+		_, err := testDB.Exec(`UPDATE foundry_questions SET scope='{"pick":[]}' WHERE id=?`, f.id(6))
+		require.NoError(t, err)
+		_, err = f.db.ListFoundryQuestionThreadScopes(ctx, f.get(t, f.id(8)), 10)
+		assert.ErrorContains(t, err, "read its scope")
+	})
 }

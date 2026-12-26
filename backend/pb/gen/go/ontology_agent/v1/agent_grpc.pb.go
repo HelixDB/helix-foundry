@@ -50,6 +50,7 @@ const (
 	Agent_GetInfo_FullMethodName    = "/ontology_agent.v1.Agent/GetInfo"
 	Agent_Title_FullMethodName      = "/ontology_agent.v1.Agent/Title"
 	Agent_Assess_FullMethodName     = "/ontology_agent.v1.Agent/Assess"
+	Agent_Plan_FullMethodName       = "/ontology_agent.v1.Agent/Plan"
 	Agent_Probe_FullMethodName      = "/ontology_agent.v1.Agent/Probe"
 	Agent_Revise_FullMethodName     = "/ontology_agent.v1.Agent/Revise"
 	Agent_Ingest_FullMethodName     = "/ontology_agent.v1.Agent/Ingest"
@@ -104,6 +105,20 @@ type AgentClient interface {
 	// 1000 calls, or two calls with one seq), RESOURCE_EXHAUSTED for as many assessments as the
 	// server runs at once.
 	Assess(ctx context.Context, in *AssessRequest, opts ...grpc.CallOption) (*AssessResponse, error)
+	// Proposes how an ontology is drafted in parts (contract 4.49.0): a `draft` plan, for an
+	// ontology with no version, cuts the sources a first draft would read into an ordered list
+	// of subgraphs, each with its sources; a `split` plan cuts a version into subgraphs as
+	// Revise's partition takes them. One structured call of the request's model (the
+	// workspace's draft model), whose failure is a result, not a gRPC error; what the model
+	// proposed is fitted deterministically and the result says what the fit changed. A plan
+	// takes a turn's place: it counts against the server's turns at once. The errors:
+	// INVALID_ARGUMENT, `request_json` is not a PlanRequest (`draft` and `split` both or
+	// neither, ids twice, a split that isn't a valid version or has no types, a blank request
+	// id, a `max_usd` that isn't positive), or its models or key don't fit (see above).
+	// FAILED_PRECONDITION: the provider or model (see above), or the server replays its
+	// response store, which holds no plans. RESOURCE_EXHAUSTED: the server runs as many turns
+	// as it allows at once. UNAVAILABLE: the server is shutting down.
+	Plan(ctx context.Context, in *PlanRequest, opts ...grpc.CallOption) (*PlanResponse, error)
 	// Checks whether an endpoint's models can do what each role needs, with the roles' real
 	// tools and schemas: a model the price table lacks fails its check `unpriced` with no call,
 	// and each check's failure is a result, not a gRPC error. The errors are Title's, a
@@ -359,6 +374,16 @@ func (c *agentClient) Assess(ctx context.Context, in *AssessRequest, opts ...grp
 	return out, nil
 }
 
+func (c *agentClient) Plan(ctx context.Context, in *PlanRequest, opts ...grpc.CallOption) (*PlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlanResponse)
+	err := c.cc.Invoke(ctx, Agent_Plan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentClient) Probe(ctx context.Context, in *ProbeRequest, opts ...grpc.CallOption) (*ProbeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ProbeResponse)
@@ -555,6 +580,20 @@ type AgentServer interface {
 	// 1000 calls, or two calls with one seq), RESOURCE_EXHAUSTED for as many assessments as the
 	// server runs at once.
 	Assess(context.Context, *AssessRequest) (*AssessResponse, error)
+	// Proposes how an ontology is drafted in parts (contract 4.49.0): a `draft` plan, for an
+	// ontology with no version, cuts the sources a first draft would read into an ordered list
+	// of subgraphs, each with its sources; a `split` plan cuts a version into subgraphs as
+	// Revise's partition takes them. One structured call of the request's model (the
+	// workspace's draft model), whose failure is a result, not a gRPC error; what the model
+	// proposed is fitted deterministically and the result says what the fit changed. A plan
+	// takes a turn's place: it counts against the server's turns at once. The errors:
+	// INVALID_ARGUMENT, `request_json` is not a PlanRequest (`draft` and `split` both or
+	// neither, ids twice, a split that isn't a valid version or has no types, a blank request
+	// id, a `max_usd` that isn't positive), or its models or key don't fit (see above).
+	// FAILED_PRECONDITION: the provider or model (see above), or the server replays its
+	// response store, which holds no plans. RESOURCE_EXHAUSTED: the server runs as many turns
+	// as it allows at once. UNAVAILABLE: the server is shutting down.
+	Plan(context.Context, *PlanRequest) (*PlanResponse, error)
 	// Checks whether an endpoint's models can do what each role needs, with the roles' real
 	// tools and schemas: a model the price table lacks fails its check `unpriced` with no call,
 	// and each check's failure is a result, not a gRPC error. The errors are Title's, a
@@ -772,6 +811,9 @@ func (UnimplementedAgentServer) Title(context.Context, *TitleRequest) (*TitleRes
 func (UnimplementedAgentServer) Assess(context.Context, *AssessRequest) (*AssessResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Assess not implemented")
 }
+func (UnimplementedAgentServer) Plan(context.Context, *PlanRequest) (*PlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Plan not implemented")
+}
 func (UnimplementedAgentServer) Probe(context.Context, *ProbeRequest) (*ProbeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Probe not implemented")
 }
@@ -886,6 +928,24 @@ func _Agent_Assess_Handler(srv interface{}, ctx context.Context, dec func(interf
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentServer).Assess(ctx, req.(*AssessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Agent_Plan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServer).Plan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agent_Plan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServer).Plan(ctx, req.(*PlanRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1071,6 +1131,10 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Assess",
 			Handler:    _Agent_Assess_Handler,
+		},
+		{
+			MethodName: "Plan",
+			Handler:    _Agent_Plan_Handler,
 		},
 		{
 			MethodName: "Probe",

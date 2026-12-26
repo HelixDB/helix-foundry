@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundryDocumentSet } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { canManage, useWorkspace } from "../../ui";
 import {
   createDocumentSet,
@@ -73,7 +73,7 @@ export function useDataUpload(onUpload?: (setId: string) => void) {
         if (!found) notify("Couldn’t read the document sets. Try again.", true);
         return found;
       }
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
       return undefined;
     } finally {
       void qc.invalidateQueries({ queryKey: [id, "document-sets"] });

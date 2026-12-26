@@ -96,6 +96,13 @@ type Visibility struct {
 	Enrichment bool `json:"enrichment"`
 	// Withheld are properties decided from documents it doesn't hold.
 	Withheld []WithheldProp `json:"withheld"`
+	// Subgraphs are the subgraphs of a split version it is told of (contract
+	// 4.50.0, request only): the engine names no other in its
+	// view, prompt, routes or scope record, and reads the version whole where
+	// what it holds would show another, as a split file can't leave one out
+	// and keep what it homes. Left out when there are none: one told of none
+	// is sent the version without subgraphs (WithoutSubgraphs).
+	Subgraphs []string `json:"subgraphs,omitempty"`
 }
 
 // VisibleDocuments is every one of a load's documents, or those of Only.

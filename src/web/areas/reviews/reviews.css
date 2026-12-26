@@ -123,6 +123,11 @@
   border-bottom: 1px solid var(--hf-border);
   text-align: left;
 }
+/* Counts line up by digit, right-aligned under their heads. */
+.rq-precision .is-num {
+  padding: 4px 0 4px 24px;
+  text-align: right;
+}
 /* A rule between rows, across every column; none under the last. */
 .rq-precision tbody tr:last-child > * {
   border-bottom: 0;
@@ -140,6 +145,9 @@
 .rv-walk {
   display: grid;
   gap: 16px;
+  /* The rail, its gap and the card's 760px: the lanes, filters and meter
+     end where the card does. */
+  max-width: 984px;
   container-type: inline-size;
 }
 .rv-walk-head {
@@ -328,6 +336,13 @@
   border-radius: var(--hf-radius);
   background: var(--hf-raised);
 }
+/* A finger swipes the card sideways to skip or go back (review-card.tsx
+   useCardSwipe); the page still scrolls and zooms under it. */
+@media (pointer: coarse) {
+  .rv-card {
+    touch-action: pan-y pinch-zoom;
+  }
+}
 .rv-card-head {
   display: grid;
   justify-items: start;
@@ -432,6 +447,15 @@
   font-size: var(--hf-text-xs);
   line-height: 1;
 }
+/* A touch screen has no keys to press: the hints go, the buttons stay. */
+@media (hover: none) {
+  .rv-walk kbd {
+    display: none;
+  }
+}
+.rv-batch-tick {
+  user-select: none;
+}
 /* On a primary button the hint takes the button's own text color, which
    the theme sets against its fill, in both themes. */
 .rv-walk .hf-btn--primary kbd {
@@ -444,9 +468,9 @@
 }
 .rv-keys div {
   display: grid;
-  grid-template-columns: 88px 1fr;
-  align-items: center;
-  gap: 8px;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
 }
 .rv-keys dt,
 .rv-keys dd {
@@ -469,6 +493,9 @@
 .rv-done {
   display: grid;
   gap: 12px;
+}
+.rv-done-art {
+  justify-self: start;
 }
 .rv-done-head {
   display: flex;
@@ -543,27 +570,8 @@
   background: var(--hf-surface);
   border-radius: var(--hf-radius);
 }
-/* The batch's list: no type icons in its heads. */
-.hf-grid-th.rv-plain .hf-grid-type {
-  display: none;
-}
 .rv-failed {
   margin: 0;
   padding-left: 18px;
   font-size: var(--hf-text-sm);
-}
-.rv-toast .rv-undo {
-  display: inline-flex;
-  gap: 6px;
-  width: auto;
-  padding: 0 8px;
-  font-weight: 600;
-  opacity: 1;
-}
-.rv-toast kbd {
-  padding: 0 4px;
-  border: 1px solid currentColor;
-  border-radius: var(--hf-radius-sm);
-  font-family: var(--hf-font-mono);
-  font-size: var(--hf-text-xs);
 }

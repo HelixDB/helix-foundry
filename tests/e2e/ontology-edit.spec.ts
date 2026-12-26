@@ -84,7 +84,9 @@ test("edits a document route, identifiers and a constraint, previews, then creat
   ).toBeVisible();
   const evidence = page.getByRole("region", { name: "Revision result" });
   await expect(
-    evidence.getByText("constraint.large_invoice · warn", { exact: true }),
+    evidence.getByText("constraint.large_invoice · Warning only", {
+      exact: true,
+    }),
   ).toBeVisible();
   // The mock reads none of the comparable load's entities: capped at warn.
   await expect(evidence.getByText("entities", { exact: true })).toBeVisible();
@@ -258,12 +260,9 @@ test("shows a no-load warn cap, then refuses an unmeasured rule and time constra
   await page
     .getByRole("button", { name: "Preview edits", exact: true })
     .click();
-  await expect(
-    page.getByText("no_comparable_load", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Revision result" }),
-  ).toContainText("6 of 6 rules evaluated.");
+  const preview = page.getByRole("region", { name: "Revision result" });
+  await expect(preview).toContainText("· No load to compare with");
+  await expect(preview).toContainText("6 of 6 rules evaluated.");
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeEnabled();
@@ -286,7 +285,14 @@ test("shows a no-load warn cap, then refuses an unmeasured rule and time constra
   await page
     .getByRole("button", { name: "Preview edits", exact: true })
     .click();
-  await expect(page.getByText("Validation", { exact: true })).toBeVisible();
+  const result = page.getByRole("region", { name: "Revision result" });
+  await expect(result).toContainText(
+    "constraint.time_check · Fails validation",
+  );
+  await expect(result).toContainText(
+    "Today is allowed in rules, but cannot be reached by a constraint.",
+  );
+  await expect(result).not.toContainText("TimeInConstraint");
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeDisabled();
@@ -305,8 +311,10 @@ test("refuses edits from members and shows validation and worker failures", asyn
     .fill('[mappings.customers]\nsource = "wrong"');
   await page.getByRole("button", { name: "Stage item", exact: true }).click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "EditNotAllowed" }),
-  ).toContainText("EditNotAllowed");
+    page
+      .getByRole("alert")
+      .filter({ hasText: "The snippet must contain only this item." }),
+  ).not.toContainText("EditNotAllowed");
   await expect(
     page.getByRole("button", { name: "Preview edits", exact: true }),
   ).toBeDisabled();
@@ -442,8 +450,10 @@ test("refuses a revision measured past its budget, in words", async ({
   await expect(evidence).toContainText(
     "Measuring these edits on the current load needed more than its budget, so none was accepted.",
   );
-  await expect(evidence.getByText("budget", { exact: true })).toBeVisible();
-  await expect(evidence).not.toContainText(" · warn");
+  await expect(
+    evidence.getByText("Over the measuring budget", { exact: true }),
+  ).toBeVisible();
+  await expect(evidence).not.toContainText(" · Warning only");
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeDisabled();
@@ -498,7 +508,7 @@ test("hides what Revise measured on the load from one who can't query its databa
   await expect(
     evidence.getByText("Evidence hidden", { exact: true }),
   ).toBeVisible();
-  await expect(evidence).not.toContainText(" · warn");
+  await expect(evidence).not.toContainText(" · Warning only");
   await page
     .getByRole("link", { name: "View new version", exact: true })
     .click();

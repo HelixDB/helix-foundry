@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/time/rate"
 )
@@ -62,6 +64,7 @@ type amazonOrder struct {
 type amazonFakeReport struct {
 	typ          string
 	start, end   time.Time
+	options      map[string]string
 	marketplaces []string
 	polls        int
 }
@@ -92,11 +95,18 @@ type amazonFake struct {
 	inventory    []string
 	kioskPages   int
 	kioskEmpty   bool
-	kioskEnd     string         // every query ends so: CANCELLED, or FATAL with an error document
-	kioskNoASIN  bool           // a by-ASIN result also holds a group without an ASIN
-	invalid      map[string]int // an operation's next answers are 400
-	foreignDocs  bool           // report documents are on another host
-	extraTab     bool           // the FBA returns report has a row with an extra value
+	kioskEnd     string            // every query ends so: CANCELLED, or FATAL with an error document
+	kioskNoASIN  bool              // a by-ASIN result also holds a group without an ASIN
+	invalid      map[string]int    // an operation's next answers are 400
+	foreignDocs  bool              // report documents are on another host
+	extraTab     bool              // the FBA returns report has a row with an extra value
+	streams      map[string]string // a report stream's document, by report type, whatever its range
+	// ledger is the region's inventory ledger, a line a row, which Amazon
+	// answers with whichever of its marketplaces a report asks for.
+	ledger []amazonLedgerRow
+	// ledgerCloses makes a ledger report hold the days that close in its
+	// range, hours after UTC's midnight, not every day the range touches.
+	ledgerCloses bool
 
 	reports  map[string]*amazonFakeReport
 	queries  []string
@@ -234,12 +244,13 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	reportType := r.URL.Query().Get("reportTypes")
 	var create struct {
-		ReportType     string   `json:"reportType"`
-		MarketplaceIDs []string `json:"marketplaceIds"`
-		Start          string   `json:"dataStartTime"`
-		End            string   `json:"dataEndTime"`
-		Query          string   `json:"query"`
-		Token          string   `json:"paginationToken"`
+		Options        map[string]string `json:"reportOptions"`
+		ReportType     string            `json:"reportType"`
+		MarketplaceIDs []string          `json:"marketplaceIds"`
+		Start          string            `json:"dataStartTime"`
+		End            string            `json:"dataEndTime"`
+		Query          string            `json:"query"`
+		Token          string            `json:"paginationToken"`
 	}
 	if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&create)
@@ -263,7 +274,7 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		start, _ := time.Parse(time.RFC3339, create.Start)
 		end, _ := time.Parse(time.RFC3339, create.End)
 		id := "r" + strconv.Itoa(len(f.reports)+1)
-		f.reports[id] = &amazonFakeReport{typ: create.ReportType, start: start, end: end, marketplaces: create.MarketplaceIDs}
+		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
 		f.json(w, http.StatusAccepted, map[string]any{"reportId": id})
 	case op == "getReport":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/reports/")
@@ -590,6 +601,20 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 		if in(time.Now().UTC().AddDate(0, 0, -4)) {
 			b.WriteString("303-2\tRMA1\ti2\tN\t1\n")
 		}
+	default:
+		if text, ok := f.streams[rep.typ]; ok {
+			b.WriteString(text)
+		} else if rep.typ == amazonLedger {
+			// A range in UTC also holds the day before and after it, which
+			// the marketplace's own midnight puts there.
+			b.WriteString(amazonLedgerFile(slices.DeleteFunc(slices.Clone(f.ledger), func(row amazonLedgerRow) bool {
+				day, _ := amazonLedgerDay(row.date)
+				if f.ledgerCloses {
+					return !in(day.AddDate(0, 0, 1))
+				}
+				return !in(day) && !in(day.AddDate(0, 0, 1)) && !in(day.AddDate(0, 0, -1))
+			})))
+		}
 	case amazonListings:
 		b.WriteString("item-name\tseller-sku\tprice\tasin1\n")
 		b.WriteString("Café Widget\tSKU-1\t19.99\tB0001\nGadget\tSKU-2\t5.00\tB0002\nMissing\tSKU-3\t1.00\tB000MISSING\n")
@@ -846,14 +871,28 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	for _, t := range amazonTables {
 		all[t.name] = true
 	}
-	if w := amazonFirstReadWarning(now.AddDate(-1, 0, 0), now, 2, all); w != "" {
+	read := func(start time.Time, marketplaces int, s AmazonSellerSettings) *amazonRead {
+		return &amazonRead{settings: s, marketplaces: make([]amazonMarketplace, marketplaces), historyStart: start}
+	}
+	if w := amazonFirstReadWarning(read(now.AddDate(-1, 0, 0), 2, AmazonSellerSettings{}), now, all); w != "" {
 		t.Fatalf("a year warned: %s", w)
 	}
-	w := amazonFirstReadWarning(time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC), now, 6, all)
+	old := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC)
+	w := amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{}), now, all)
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	if w := amazonFirstReadWarning(time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC), now, 6, map[string]bool{"transactions": true}); w != "" {
+	// Every optional table chosen: 9 dated streams of 3 months and 3
+	// snapshots more; the breakdowns ask for no report.
+	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
+	if !strings.Contains(w, "about 224 reports") {
+		t.Fatalf("warning with every stream = %q", w)
+	}
+	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)
+	if !strings.Contains(w, "about 212 reports") {
+		t.Fatalf("warning with 18 months of storage fees = %q", w)
+	}
+	if w := amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{}), now, map[string]bool{"transactions": true}); w != "" {
 		t.Fatalf("an app that reads no report warned: %s", w)
 	}
 }
@@ -948,8 +987,14 @@ func TestAmazonSellerSync(t *testing.T) {
 	t.Run("a report Amazon cancels had no data; one that failed refuses", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
-		if rows, err := amazonSync(t, f, "", "order_items"); err != nil || len(rows) != 0 {
-			t.Fatalf("rows = %v, %v", rows, err)
+		var logs bytes.Buffer
+		k, sink := f.kind(), &rowSink{}
+		ctx := log.Into(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 0 {
+			t.Fatalf("rows = %v, %v", sink.rows, err)
+		}
+		if want := "report was cancelled, so its range reads as no data\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
+			t.Fatalf("logs = %s", logs.String())
 		}
 		f.status[amazonOrdersByDate] = "FATAL"
 		_, err := amazonSync(t, f, "", "order_items")
@@ -1004,9 +1049,16 @@ func TestAmazonSellerSync(t *testing.T) {
 		for _, row := range rows {
 			got = append(got, fmt.Sprint(row["settlement_id"], "/", row["line"], "/", row["report_id"], "/", row["amount"]))
 		}
-		want := []string{"S2/0/rs-new/<nil>", "S2/1/rs-new/0,50", "S2/2/rs-new/1,50", "S1/0/rs-old/<nil>", "S1/1/rs-old/0,50"}
-		if !slices.Equal(got, want) || rows[0]["total_amount"] != "95,00" || rows[1]["posted_date_time"] != "2026-11-02 10:00:00 UTC" {
+		want := []string{"S2/0/rs-new/<nil>", "S2/1/rs-new/0.5", "S2/2/rs-new/1.5", "S1/0/rs-old/<nil>", "S1/1/rs-old/0.5"}
+		if !slices.Equal(got, want) || rows[0]["total_amount"] != 95.0 || rows[1]["posted_date_time"] != "2026-11-02 10:00:00 UTC" {
 			t.Fatalf("lines = %v", got)
+		}
+	})
+	t.Run("settlement amounts: a comma or a point is a number, other text stays", func(t *testing.T) {
+		for in, want := range map[any]any{"-12,34": -12.34, "-12.34": -12.34, "1.234,50": "1.234,50", "n/a": "n/a", nil: nil} {
+			if got := amazonAmount(in); got != want {
+				t.Errorf("amazonAmount(%v) = %v, want %v", in, got, want)
+			}
 		}
 	})
 	t.Run("transactions: every page, a line per item, related ids lifted, chosen marketplaces only", func(t *testing.T) {
@@ -1197,6 +1249,35 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatal("synced a table Amazon has none of")
 		}
 	})
+}
+
+// Amazon names Japan's marketplace, and its orders' sales channel,
+// Amazon.co.jp, but gives its domain as www.amazon.jp.
+func TestAmazonSellerOrderMarketplace(t *testing.T) {
+	const japan, australia = "A1VC38T7YXB528", "A39IBJ37TRP1C6"
+	jp := amazonMarketplace{ID: japan, Name: "Amazon.co.jp", Domain: "www.amazon.jp"}
+	au := amazonMarketplace{ID: australia, Name: "Amazon.com.au", Domain: "www.amazon.com.au"}
+	for name, c := range map[string]struct {
+		read    []amazonMarketplace
+		channel string
+		want    []string
+	}{
+		"Japan by its name":            {[]amazonMarketplace{jp, au}, "Amazon.co.jp", []string{japan}},
+		"Japan by its domain":          {[]amazonMarketplace{jp, au}, "Amazon.jp", []string{japan}},
+		"Australia":                    {[]amazonMarketplace{jp, au}, "Amazon.com.au", []string{australia}},
+		"Japan when it isn't read":     {[]amazonMarketplace{au}, "Amazon.co.jp", nil},
+		"a channel of no marketplace":  {[]amazonMarketplace{jp, au}, "Non-Amazon", []string{"<nil>"}},
+		"an order without any channel": {[]amazonMarketplace{jp, au}, "", []string{"<nil>"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &amazonRead{settings: AmazonSellerSettings{Region: string(amazonFE)}, marketplaces: c.read}
+			sink := &rowSink{}
+			err := r.orderRow(sink.Write)(amazonReportSpec{}, map[string]any{"amazon_order_id": "503-1", "sku": "SKU-1", "sales_channel": c.channel})
+			if got := amazonColumnOf(sink.rows, "marketplace_id"); err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("marketplaces = %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
 }
 
 func TestAmazonSellerRateLimits(t *testing.T) {

@@ -78,6 +78,19 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
   await expect(usage.locator(".wk-usage-total")).toHaveText("—");
   answer();
   await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
+  // A rolling number's strips are windowed for scrolling too, not only for
+  // paint: in a box one line tall, it scrolls nothing.
+  expect(
+    await usage.locator(".wk-usage-total .hf-roll").evaluate((roll) => {
+      const box = document.createElement("div");
+      box.style.cssText = "overflow: auto; height: 40px";
+      box.append(roll.cloneNode(true));
+      document.body.append(box);
+      const past = box.scrollHeight - box.clientHeight;
+      box.remove();
+      return past;
+    }),
+  ).toBe(0);
   // The first day's bar stacks both tasks; a table says it for screen
   // readers.
   const days = page.getByRole("table", {
@@ -99,12 +112,18 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
       .getByRole("row"),
   ).toHaveCount(2);
   expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  // The tables are heard, not seen: they take no room, so the page scrolls
+  // no further than what shows.
+  for (const table of await page.locator("table").all())
+    expect(
+      await table.evaluate((t) => t.closest(".hf-sr-only")?.clientHeight),
+    ).toBeLessThanOrEqual(1);
   // A bar's tooltip has its exact values.
   await usage
     .locator(".wk-usage-bar-series .recharts-rectangle")
     .first()
     .hover();
-  await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  await expect(usage.locator(".hf-chart-tip")).toContainText("$0.17Total");
   // Each chart is named and in the accessibility tree, so the keyboard's
   // focus never lands on something hidden from screen readers.
   for (const name of [
@@ -770,7 +789,7 @@ test("creates workspaces only in a region the WFE accepts", async ({
   await signIn(page);
   const dialog = await createWorkspace(page, "Initech");
   await expect(dialog.getByRole("alert")).toContainText(
-    'region "us-east-2" is not enabled',
+    'Region "us-east-2" is not enabled.',
   );
 });
 
@@ -797,7 +816,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
   await expect(members.getByRole("listitem")).toHaveCount(3);
   await page.getByRole("button", { name: "Remove Eve Adler" }).click();
   confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(toast(page, "Eve Adler was removed.")).toBeVisible();
   await expect(members.getByRole("listitem")).toHaveCount(2);
 
@@ -837,7 +856,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
     .getByRole("dialog", {
       name: "Revoke the invitation to grace@example.com?",
     })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("button", { name: "Revoke invitation" })
     .click();
   await expect(
     toast(page, "Invitation to grace@example.com revoked"),
@@ -878,9 +897,11 @@ test("says in the confirm why a removal was refused, then reads the list again",
   const confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
   // It names a person, so session replay leaves it out.
   await expect(confirm).toHaveAttribute("data-replay-block", "true");
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
-  await expect(confirm.getByRole("button", { name: "Remove" })).toBeEnabled();
+  await expect(
+    confirm.getByRole("button", { name: "Remove member" }),
+  ).toBeEnabled();
   await expect(members.getByRole("listitem")).toHaveCount(3);
   // Closing it reads the list again, without her.
   await confirm.getByRole("button", { name: "Cancel" }).click();

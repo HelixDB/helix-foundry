@@ -553,13 +553,14 @@ test("lists Founder's threads by recency, those idle past a day and the Analyst'
   ).toHaveCount(0);
   await settled.click();
   await expect(settled).toHaveAttribute("aria-expanded", "true");
-  // From four weeks, the day it last changed.
+  // From four weeks, the day it last changed, as the kit's formatDate
+  // writes it ("Nov 21", with the year when it isn't this one's).
   await expect(
     threads.getByRole("list", { name: "Settled threads" }).getByRole("link"),
   ).toHaveText([
     /^Which invoices bill no customer under contract\?\dd$/,
-    /^What did Globex sign last year\?\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
-    /^Untitled\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
+    /^What did Globex sign last year\?[A-Z][a-z]{2} \d{1,2}(, \d{4})?$/,
+    /^Untitled[A-Z][a-z]{2} \d{1,2}(, \d{4})?$/,
   ]);
   await expect(
     threads.getByRole("list", { name: "Earlier questions" }).getByRole("link"),
@@ -658,7 +659,7 @@ test("on a phone, says why Founder's threads couldn't be read, in the drawer", a
     .getByRole("dialog", { name: "Navigation" })
     .getByRole("navigation", { name: "Threads" });
   await expect(threads.getByRole("alert")).toContainText(
-    "Couldn’t read the threads: the threads are unavailable",
+    "Couldn’t read the threads. The threads are unavailable.",
     { timeout: 15_000 },
   );
   // Read again, there are none to list.
@@ -835,7 +836,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   ).toHaveAttribute("href", `/ask/ont_acme_contracts?chat=${first}`);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await menu.getByRole("menuitem", { name: "Copy link" }).click();
-  await expect(page.getByText("Copied the link.")).toBeVisible();
+  await expect(page.getByText("Copied the link")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     `${new URL(page.url()).origin}/ask/ont_acme_contracts?chat=${first}`,
   );
@@ -905,12 +906,14 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   // new chat.
   await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
-  const confirm = page.getByRole("dialog", { name: "Delete this thread?" });
+  const confirm = page.getByRole("dialog", {
+    name: /^Delete “What ontologies do I have/,
+  });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(row(/^What ontologies do I have/)).toBeVisible();
   await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
-  await confirm.getByRole("button", { name: "Delete" }).click();
+  await confirm.getByRole("button", { name: "Delete thread" }).click();
   await expect(row(/^What ontologies do I have/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
   await expect(
@@ -1007,7 +1010,9 @@ test("says a queued message already started when it starts while it is edited", 
       .getByRole("list", { name: "Queued messages" })
       .getByRole("listitem"),
     field = composer.getByRole("textbox", { name: "Queued message" }),
-    toast = page.getByRole("status").filter({ hasText: "already started" });
+    toast = page
+      .locator(".hf-toast:not([aria-hidden])")
+      .filter({ hasText: "already started" });
   for (const text of ["And Globex?", "And Initech?"]) {
     await box.fill(text);
     await box.press("Enter");
@@ -1130,4 +1135,69 @@ test("picks the model and effort a message runs on: the thread keeps it, its con
   ).toHaveAccessibleName(
     "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
   );
+});
+
+test("sizes the side chat by the line between the two, each chat keeping its least width", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  const first = await startFounderThread(page, "What ontologies do I have?");
+  const second = await startFounderThread(page, "Which loads are current?");
+  // A share kept wider than this window allows holds only where it fits:
+  // the main pane keeps its 360px.
+  await page.evaluate(() =>
+    localStorage.setItem("foundry.founder.side.share", "90"),
+  );
+  await page.goto(`/ask/ont_acme_contracts?chat=${first}&side=${second}`);
+  const side = page.getByRole("region", { name: "Side chat" }),
+    main = page.locator(".fd-split > :first-child"),
+    line = side.getByRole("separator", { name: "Resize side chat" }),
+    widthOf = async (pane: typeof side) => (await pane.boundingBox())!.width,
+    now = async () => Number(await line.getAttribute("aria-valuenow"));
+  await expect(side).toBeVisible();
+  expect(await widthOf(main)).toBeGreaterThanOrEqual(359);
+  // Reached, it reads the share that shows, within the room measured now.
+  await line.focus();
+  const max = Number(await line.getAttribute("aria-valuemax"));
+  expect(max).toBeLessThan(90);
+  expect(await now()).toBe(max);
+
+  // Home leaves the side chat its least width; End the main pane its own.
+  await page.keyboard.press("Home");
+  await expect
+    .poll(async () => Math.round(await widthOf(side)))
+    .toBeGreaterThanOrEqual(359);
+  expect(Math.round(await widthOf(side))).toBeLessThanOrEqual(362);
+  await page.keyboard.press("End");
+  await expect.poll(now).toBe(max);
+  expect(await widthOf(main)).toBeGreaterThanOrEqual(359);
+
+  // A double-click puts it back at half; a drag follows the pointer, and
+  // Escape puts it back.
+  await line.dblclick();
+  await expect(line).toHaveAttribute("aria-valuenow", "50");
+  const box = (await line.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 100, y, { steps: 2 });
+  await expect.poll(now).toBeGreaterThan(50);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(line).toHaveAttribute("aria-valuenow", "50");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 100, y, { steps: 2 });
+  await page.mouse.up();
+  await expect.poll(now).toBeLessThan(50);
+  const kept = await now();
+
+  // This browser keeps it.
+  await page.reload();
+  await expect(side).toBeVisible();
+  await line.focus();
+  await expect(line).toHaveAttribute("aria-valuenow", String(kept));
 });

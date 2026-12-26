@@ -118,7 +118,7 @@ func windowDeletes(t *testing.T, st store.Store, ws string) []string {
 		l, err := st.GetFoundryLoad(context.Background(), ev.OntologyID, ev.Resource.ID)
 		require.NoError(t, err)
 		require.Equal(t, audit.System{Worker: audit.WorkerGraph}, ev.Actor)
-		require.Equal(t, map[string]string{"version": l.OntologyVersion(), "reason": "source_window"}, ev.Details.Fields)
+		require.Equal(t, map[string]string{"version": l.VersionLabel(), "reason": "source_window"}, ev.Details.Fields)
 		out = append(out, ev.Resource.ID)
 	}
 	slices.Sort(out)

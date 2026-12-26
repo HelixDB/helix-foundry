@@ -1,0 +1,76 @@
+/* smart-guides.css — the overlay smart-guides.js draws over a canvas while something moves or
+   resizes: 1 px guides in one red on the pixel grid with a small × on every point that lines up,
+   equal gaps as a soft red band with a line, end ticks and a pill with the distance, size matches as
+   measured spans beside each box, Alt measurements with dashed extensions and the target outlined,
+   and the selection: a 1 px blue outline, four square handles and a size pill under it. Everything
+   is in screen px, so it stays the same size at every zoom. Pair it with smart-guides.js.
+
+   Markup: one empty element over the canvas viewport, in screen space (not inside the zoomed layer):
+   <div class="canvas">
+     <div class="world" style="transform: translate(…) scale(…)">…objects…</div>
+     <div class="sg-overlay"></div>            ← guides(el) fills it
+   </div> */
+
+/* Tokens. One red for everything that measures or aligns, one blue for what is selected. Both read a
+   project token first (--guide, --selection), so an editor with its own colours keeps them. */
+:root, .light {
+  --sg-font: var(--font-sans, inherit);
+  --sg-guide: var(--guide, oklch(0.63 0.235 28));
+  --sg-band: color-mix(in oklab, var(--sg-guide) 13%, transparent);
+  --sg-select: var(--selection, oklch(0.6 0.2 256));
+  --sg-handle: var(--background, #fff);
+  --sg-on: #fff;                                  /* text on a pill */
+  --sg-pill-shadow: 0 1px 2px rgb(0 0 0 / .12);
+}
+.dark {
+  --sg-guide: var(--guide, oklch(0.67 0.22 28));
+  --sg-band: color-mix(in oklab, var(--sg-guide) 18%, transparent);
+  --sg-select: var(--selection, oklch(0.66 0.18 256));
+  --sg-handle: var(--background, rgb(17 17 17));
+  --sg-pill-shadow: 0 1px 2px rgb(0 0 0 / .5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --sg-guide: var(--guide, oklch(0.67 0.22 28));
+    --sg-band: color-mix(in oklab, var(--sg-guide) 18%, transparent);
+    --sg-select: var(--selection, oklch(0.66 0.18 256));
+    --sg-handle: var(--background, rgb(17 17 17));
+  }
+}
+
+.sg-overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 10; contain: layout style; }
+.sg-overlay > svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.sg-overlay > .sg-pills { position: absolute; left: 0; top: 0; }
+
+/* guides, ticks and measurement spans: one device-independent pixel, never anti-aliased into two */
+.sg-line { fill: none; stroke: var(--sg-guide); stroke-width: 1; shape-rendering: crispEdges; }
+.sg-dash { stroke-dasharray: 3 3; }
+.sg-mark { fill: none; stroke: var(--sg-guide); stroke-width: 1; stroke-linecap: square; }
+.sg-band { fill: var(--sg-band); shape-rendering: crispEdges; }
+
+/* the selection */
+.sg-sel { fill: none; stroke: var(--sg-select); stroke-width: 1; shape-rendering: crispEdges; }
+.sg-handle { fill: var(--sg-handle); stroke: var(--sg-select); stroke-width: 1; shape-rendering: crispEdges; }
+.sg-hover { fill: none; stroke: var(--sg-guide); stroke-width: 1; shape-rendering: crispEdges; }
+
+/* pills: 11 px/600 tabular numbers on the guide colour, 18 px tall, a 4 px radius. Positioned by their
+   centre (gaps, measurements), hung 8 px under the selection (its size), or just outside a size span */
+.sg-pill {
+  position: absolute; left: 0; top: 0; height: 18px; min-width: 18px; padding: 0 5px; border-radius: 4px;
+  background: var(--sg-guide); color: var(--sg-on); box-shadow: var(--sg-pill-shadow);
+  font: 600 11px/18px var(--sg-font); font-variant-numeric: tabular-nums; letter-spacing: .01em;
+  text-align: center; white-space: nowrap; -webkit-font-smoothing: antialiased;
+  translate: -50% -50%;
+}
+.sg-pill[data-side="below"] { translate: -50% 8px; }
+.sg-pill[data-side="right"] { translate: 6px -50%; }
+.sg-pill[data-side="left"] { translate: calc(-100% - 6px) -50%; }
+.sg-pill[data-side="above"] { translate: -50% calc(-100% - 6px); }
+.sg-pill[data-side="below-span"] { translate: -50% 6px; }
+.sg-pill.sg-size { background: var(--sg-select); }
+
+@media (forced-colors: active) {
+  .sg-line, .sg-mark, .sg-hover { stroke: Highlight; }
+  .sg-sel, .sg-handle { stroke: Highlight; }
+  .sg-pill { background: Highlight; color: HighlightText; }
+}

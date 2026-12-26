@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+// A load set-current moved in place is read at one version and recorded in
+// its graph under another's label.
+func ExampleFoundryLoad_OntologyVersion() {
+	written := &FoundryLoad{Version: 2, MarkerVersion: 2}
+	moved := &FoundryLoad{Version: 3, MarkerVersion: 2}
+	fmt.Println(written.OntologyVersion(), moved.OntologyVersion())
+	// Output: foundry-v2 foundry-v2
+}
+
+func ExampleFoundryLoad_VersionLabel() {
+	written := &FoundryLoad{Version: 2, MarkerVersion: 2}
+	moved := &FoundryLoad{Version: 3, MarkerVersion: 2}
+	fmt.Println(written.VersionLabel(), moved.VersionLabel())
+	// Output: foundry-v2 foundry-v3
+}
+
+func ExampleOntologyVersion_LoadLabel() {
+	fmt.Println((&OntologyVersion{Version: 3}).LoadLabel())
+	// Output: foundry-v3
+}
+
 func TestFoundryReadKind(t *testing.T) {
 	// Each type is read one way only: loads, generations and the provider's
 	// lists all derive what they read from this one table.

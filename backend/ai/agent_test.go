@@ -287,7 +287,8 @@ func TestAgentModels(t *testing.T) {
 			t.Fatal(err)
 		}
 		draft, err := r.Draft(ctx, "ws-1", []string{"anthropic"})
-		if err != nil || draft.Key.Reveal() != sentinel || draft.Models != resolved.Turn() {
+		if err != nil || draft.Key.Reveal() != sentinel || draft.Models != resolved.Turn() ||
+			draft.Rates != hosted.Catalog.Rates(KindAnthropic, resolved.Settings.Models.Draft) || draft.Rates.Output == 0 {
 			t.Fatalf("Draft = %+v, %v", draft, err)
 		}
 		var f *ontologygen.Failure

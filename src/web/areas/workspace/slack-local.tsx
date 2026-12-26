@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundrySlackLink } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
   EmptyState,
   KeyValue,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   Tag,
   formatDate,
-  formatRelative,
   useNow,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
@@ -76,7 +76,7 @@ export function RelayPanel() {
               : "This Foundry is linked to Helix",
           );
         },
-        (e: Error) => setError(sentence(e.message)),
+        (e: unknown) => setError(errorText(e)),
       )
       .finally(() => setPending(false));
   }, []);
@@ -86,7 +86,7 @@ export function RelayPanel() {
     try {
       window.location.assign(await startRelayLink(id));
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };
@@ -99,7 +99,7 @@ export function RelayPanel() {
       setConfirm(false);
       notify("This Foundry is unlinked from Helix");
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -121,7 +121,7 @@ export function RelayPanel() {
       <Panel title="Helix">
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            Couldn’t read this Foundry’s link to Helix. {relay.error?.message}
+            Couldn’t read this Foundry’s link to Helix. {errorText(relay.error)}
           </p>
           <Button size="sm" onClick={() => void relay.refetch()}>
             Retry
@@ -192,7 +192,7 @@ export function RelayPanel() {
               ) : (
                 <>
                   <StatusBadge status="stale" label="Not answering" size="sm" />{" "}
-                  {formatRelative(contact.since, now)}
+                  <RelativeTime value={contact.since} />
                 </>
               ),
           },
@@ -259,7 +259,7 @@ export function ApproveFromSlack({
           : "Helix Foundry only reads and asks in Slack now",
       );
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -317,7 +317,7 @@ export function AllowedPeople() {
       setRemoving(null);
       notify(done);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }
@@ -337,7 +337,7 @@ export function AllowedPeople() {
       ) : people.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            Couldn’t read who may use it. {people.error.message}
+            Couldn’t read who may use it. {errorText(people.error)}
           </p>
           <Button size="sm" onClick={() => void people.refetch()}>
             Retry
@@ -452,7 +452,7 @@ export function AllowedPeople() {
         <ConfirmDialog
           title={`Remove ${removing.slackUserId}?`}
           description="Helix Foundry stops answering them in Slack. They can ask again by messaging it."
-          confirmLabel="Remove"
+          confirmLabel="Remove person"
           tone="danger"
           pending={busy === removing.slackUserId}
           onConfirm={() =>

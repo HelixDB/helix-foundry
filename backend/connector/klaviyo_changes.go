@@ -37,12 +37,21 @@ func klaviyoCursorOf(account string, s KlaviyoSettings) klaviyoCursor {
 		Conversion: s.ConversionMetricID, Segments: s.SegmentIDs, Tables: map[string]time.Time{}}
 }
 
-// Capture follows every table but klaviyoWhole's.
+// Capture follows every table but klaviyoWhole's and the extra ones. A
+// connection that syncs already meets a new extra table so without a full
+// read of everything else, which would spend the account's reports, and one
+// it can't read fails alone though nothing of it is stored yet.
 func (k *klaviyoKind) Capture(_ Source, table string) Capture {
-	if slices.Contains(klaviyoWhole, table) {
+	if _, extra := klaviyoExtraOf(table); extra || slices.Contains(klaviyoWhole, table) {
 		return CaptureFull
 	}
 	return CaptureCursor
+}
+
+// FullReadEvery spaces the extra tables' full reads (klaviyoExtras).
+func (k *klaviyoKind) FullReadEvery(table string) time.Duration {
+	extra, _ := klaviyoExtraOf(table)
+	return extra.every
 }
 
 // Start takes the cursor before the full read lists anything, in the
@@ -67,14 +76,14 @@ func (k *klaviyoKind) Start(ctx context.Context, src Source, tables []Table) (St
 // Changes upserts what changed since each table's cursor: profiles updated
 // or newly suppressed, members who joined a list or a chosen segment,
 // campaigns, campaign messages and flows updated (each with its audiences,
-// variations, or actions and messages, which replace those stored), and,
+// variations, or actions, which replace those stored, and messages), and,
 // read again, the last 30 days of the chosen metrics' events and of every
 // metric's daily aggregates. A Reporting API table is read again for its
 // last 30 days once klaviyoReportEvery has passed since it was last read,
 // and left as it is otherwise.
 //
-// Klaviyo lists no deletes: a deleted profile, campaign, flow or action,
-// and a member who left, stays until the next full read. A table the
+// Klaviyo lists no deletes: a deleted profile, campaign, flow, action or
+// flow message, and a member who left, stays until the next full read. A table the
 // cursor has no time for is reset and read in full, and so are both
 // segment tables when the segments chosen changed; a cursor of another
 // account, history start or event or conversion metric is expired.
@@ -99,7 +108,8 @@ func (k *klaviyoKind) Changes(ctx context.Context, src Source, tables []Table, c
 		return nil, fmt.Errorf("klaviyo change cursor of another account or settings: %w", ErrCursorExpired)
 	}
 	out := klaviyoCursorOf(acct.ID, s)
-	r := klaviyoRead{c: c, s: s, now: now, write: map[string]func(map[string]any) error{}, changes: w}
+	r := klaviyoRead{c: c, s: s, now: now, write: map[string]func(map[string]any) error{}, changes: w,
+		listed: map[string]bool{}, reported: map[string]string{}}
 	since := map[string]time.Time{}
 	for _, t := range tables {
 		at, ok := prev.Tables[t.Name]
@@ -162,6 +172,9 @@ func (k *klaviyoKind) Changes(ctx context.Context, src Source, tables []Table, c
 		if err := step.read(); err != nil {
 			return nil, err
 		}
+	}
+	if err := r.unlistedMessages(ctx); err != nil {
+		return nil, err
 	}
 	return encodeJSON(out), nil
 }

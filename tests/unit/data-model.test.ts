@@ -8,7 +8,12 @@ import type {
   ListFoundryEventBatchesResponse,
 } from "@/shared/wfe";
 import {
+  restWindowed,
+  restTarget,
   AMAZON_MARKETPLACES,
+  addableKinds,
+  catalogSlug,
+  featuredFirst,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -74,10 +79,13 @@ import {
   setFolders,
   s3TrustPolicy,
   setHolding,
+  setLimitNotice,
   setSpend,
   mongodbHost,
   mongodbSignIn,
   amazonSummary,
+  amazonDated,
+  AMAZON_OPTIONAL_TABLES,
   convexHost,
   shopifyStore,
   googleAdsCustomer,
@@ -156,12 +164,17 @@ describe("kinds and roles", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
+      "triple_whale",
+      "paypal",
+      "mollie",
       "sevdesk",
       "dealhub",
       "apollo",
-      "clay",
+      "rest",
       "ebay",
+      "clay",
       "events",
       "sharepoint_server",
     ]);
@@ -942,6 +955,30 @@ describe("API sources' documents", () => {
     expect(piecesSet(sets, "nobody")).toBeUndefined();
     expect(piecesSet([], "src")).toBeUndefined();
     expect(piecesSet(undefined, "src")).toBeUndefined();
+  });
+
+  it("reports omissions only when the last full read counted them", () => {
+    const set = {
+      id: "pdfs",
+      documents: 1000,
+      connector: { maxDocuments: 1000 },
+    };
+    expect(setLimitNotice(set)).toBe("Keeps the newest 1,000");
+    expect(setLimitNotice({ ...set, documents: 999 })).toBe("");
+    expect(
+      setLimitNotice({
+        ...set,
+        connector: { ...set.connector, overCap: "200" },
+      }),
+    ).toBe("Last full sync left out 200 documents (current limit 1,000)");
+    expect(
+      setLimitNotice({
+        ...set,
+        documents: 999,
+        connector: { ...set.connector, overCap: "1" },
+      }),
+    ).toBe("Last full sync left out 1 document (current limit 1,000)");
+    expect(setLimitNotice({ id: "uploads", documents: 1200 })).toBe("");
   });
 
   it("says how many documents a set holds of how many", () => {
@@ -2376,6 +2413,8 @@ describe("credential forms", () => {
       clientId: "",
       clientSecret: "",
       refreshToken: "",
+      extraTables: [],
+      reportMonths: "",
       historyStart: "",
     });
     const form = {
@@ -2438,6 +2477,55 @@ describe("credential forms", () => {
     ).toBe("EU · 4 marketplaces");
     expect(amazonSummary({ marketplaceIds: ["X1"] })).toBe("X1");
     expect(configKind(stored)).toBe("amazon_seller");
+
+    // Optional tables go in the backend's order, months only with a dated
+    // report stream.
+    const extra = {
+      ...form,
+      extraTables: ["seller_performance", "storage_fees"],
+      reportMonths: "6",
+    } as ConnectionForm;
+    expect(toConfig(extra)).toMatchObject({
+      amazonSeller: {
+        extraTables: ["storage_fees", "seller_performance"],
+        reportMonths: 6,
+      },
+    });
+    expect(
+      toConfig({
+        ...extra,
+        extraTables: ["seller_performance"],
+      } as ConnectionForm),
+    ).not.toHaveProperty("amazonSeller.reportMonths");
+    expect(toConfig(form)).not.toHaveProperty("amazonSeller.extraTables");
+    expect(
+      formFromConfig("amazon_seller", {
+        amazonSeller: {
+          ...stored.amazonSeller,
+          extraTables: ["storage_fees"],
+          reportMonths: 6,
+        },
+      }),
+    ).toMatchObject({ extraTables: ["storage_fees"], reportMonths: "6" });
+    expect(AMAZON_OPTIONAL_TABLES.map(([t]) => t)).toEqual([
+      "transaction_breakdowns",
+      "fba_fee_estimates",
+      "fba_inventory_ledger",
+      "storage_fees",
+      "long_term_storage_fees",
+      "storage_overage_fees",
+      "reimbursements",
+      "removal_orders",
+      "removal_shipments",
+      "stranded_inventory",
+      "replacements",
+      "seller_feedback",
+      "seller_performance",
+    ]);
+    expect(amazonDated("fba_inventory_ledger")).toBe(true);
+    expect(amazonDated("storage_fees")).toBe(true);
+    expect(amazonDated("seller_performance")).toBe(false);
+    expect(amazonDated("transaction_breakdowns")).toBe(false);
   });
 
   // eBay's form sends its App ID and history start, and its secrets
@@ -2575,27 +2663,36 @@ describe("credential forms", () => {
       shop: "",
       clientId: "",
       apiKey: "",
+      historyStart: "",
     });
     const form = {
       ...emptyForm("shopify"),
       shop: " https://admin.shopify.com/store/Acme ",
       clientId: " abc123 ",
       apiKey: " fake-client-secret-0000\n",
+      historyStart: " 2025-01-01 ",
     } as ConnectionForm;
     expect(toConfig(form)).toEqual({
       shopify: {
         shop: "https://admin.shopify.com/store/Acme",
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
+        historyStart: "2025-01-01",
       },
     });
     const stored = {
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     };
     expect(formFromConfig("shopify", stored)).toEqual({
       ...emptyForm("shopify"),
       shop: "acme.myshopify.com",
       clientId: "abc123",
+      historyStart: "2025-01-01",
     });
     expect(formFromConfig("shopify", { shopify: {} })).toEqual(
       emptyForm("shopify"),
@@ -2730,6 +2827,10 @@ describe("credential forms", () => {
       adAccountIds: "",
       historyStart: "",
       productInsights: false,
+      monthlyInvoices: false,
+      productMonths: "",
+      breakdowns: [],
+      catalogIds: "",
     });
     const form = {
       ...emptyForm("meta_ads"),
@@ -2742,10 +2843,17 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: ["act_1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        monthlyInvoices: false,
+        catalogIds: [],
       },
     });
     expect(toConfig(emptyForm("meta_ads"))).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [] },
+      metaAds: {
+        apiKey: "",
+        adAccountIds: [],
+        monthlyInvoices: false,
+        catalogIds: [],
+      },
     });
     const stored = {
       metaAds: {
@@ -2800,7 +2908,13 @@ describe("credential forms", () => {
       productInsights: true,
     } as ConnectionForm;
     expect(toConfig(form)).toEqual({
-      metaAds: { apiKey: "metaToken", adAccountIds: [], productInsights: true },
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: [],
+        productInsights: true,
+        monthlyInvoices: false,
+        catalogIds: [],
+      },
     });
     const stored = {
       metaAds: { historyStart: "2026-01-01", productInsights: true },
@@ -2812,6 +2926,58 @@ describe("credential forms", () => {
     });
     expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
       "Every ad account · from 2026-01-01 · by product",
+    );
+  });
+
+  // Product months go only with product insights and past 2; breakdowns in
+  // the backend's order; catalogs split as ad accounts are.
+  it("sends a Meta Ads connection's months, breakdowns and catalogs", () => {
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: "metaToken",
+      productInsights: true,
+      productMonths: "12",
+      breakdowns: ["hourly", "region"],
+      catalogIds: "4567890123456789\n 5678901234567890, ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: [],
+        productInsights: true,
+        productMonths: 12,
+        breakdowns: ["region", "hourly"],
+        monthlyInvoices: false,
+        catalogIds: ["4567890123456789", "5678901234567890"],
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        productInsights: false,
+        productMonths: "12",
+      } as ConnectionForm),
+    ).not.toHaveProperty("metaAds.productMonths");
+    expect(
+      toConfig({ ...form, productMonths: "2" } as ConnectionForm),
+    ).not.toHaveProperty("metaAds.productMonths");
+    const stored = {
+      metaAds: {
+        productInsights: true,
+        productMonths: 12,
+        breakdowns: ["region", "hourly"],
+        catalogIds: ["4567890123456789"],
+      },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      productInsights: true,
+      productMonths: "12",
+      breakdowns: ["region", "hourly"],
+      catalogIds: "4567890123456789",
+    });
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "Every ad account · by product · by region, hour of day · 1 catalog",
     );
   });
 
@@ -2830,8 +2996,22 @@ describe("credential forms", () => {
       loginCustomerId: "",
       customerIds: "",
       historyStart: "",
+      recentDays: "90",
     });
     expect(toConfig(emptyForm("google_ads"))).toEqual({ googleAds: {} });
+    // Days of detailed reports other than 90, the default, are sent.
+    expect(
+      toConfig({
+        ...emptyForm("google_ads"),
+        recentDays: "400",
+      } as ConnectionForm),
+    ).toEqual({ googleAds: { recentDays: 400 } });
+    expect(
+      toConfig({
+        ...emptyForm("google_ads"),
+        recentDays: "",
+      } as ConnectionForm),
+    ).toEqual({ googleAds: {} });
     const key = {
       ...emptyForm("google_ads"),
       credentialsJson: ' {"type": "service_account"}\n',
@@ -2895,6 +3075,7 @@ describe("credential forms", () => {
         loginCustomerId: "1111111111",
         customerIds: ["3333333333", "4444444444", "5555555555"],
         historyStart: "2024-12-14",
+        recentDays: 400,
       },
     };
     const back = formFromConfig("google_ads", stored);
@@ -2903,6 +3084,7 @@ describe("credential forms", () => {
       loginCustomerId: "111-111-1111",
       customerIds: "333-333-3333\n444-444-4444\n555-555-5555",
       historyStart: "2024-12-14",
+      recentDays: "400",
     });
     expect(formFromConfig("google_ads", { googleAds: {} })).toEqual(
       emptyForm("google_ads"),
@@ -3534,6 +3716,66 @@ describe("credential forms", () => {
     ]);
   });
 
+  it("round-trips a Triple Whale form through its config", () => {
+    const empty = emptyForm("triple_whale");
+    expect(empty).toEqual({
+      kind: "triple_whale",
+      apiKey: "",
+      shopId: "",
+      currency: "",
+      timezone: "",
+      historyStart: "",
+    });
+    const form: ConnectionForm = {
+      kind: "triple_whale",
+      apiKey: " tw-key\n",
+      shopId: " example.myshopify.com ",
+      currency: " usd ",
+      timezone: " America/New_York ",
+      historyStart: "2025-01-01",
+    };
+    const stored = {
+      tripleWhale: {
+        apiKey: "",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        historyStart: "2025-01-01",
+      },
+    };
+    expect(toConfig(form)).toEqual({
+      tripleWhale: { ...stored.tripleWhale, apiKey: "tw-key" },
+    });
+    // No first day is the backend's to choose: a year back.
+    expect(toConfig({ ...form, historyStart: "" })).toEqual({
+      tripleWhale: {
+        apiKey: "tw-key",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+      },
+    });
+    expect(formFromConfig("triple_whale", stored)).toEqual({
+      ...empty,
+      ...stored.tripleWhale,
+    });
+    expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
+    expect(hasCredential(empty)).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(empty)).toBe("Triple Whale");
+    expect(suggestedName(form)).toBe("example.myshopify.com (Triple Whale)");
+    expect(configKind(stored)).toBe("triple_whale");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "triple_whale",
+          config: stored,
+          secretHint: "…-key",
+        }),
+      ),
+    ).toBe("example.myshopify.com");
+  });
+
   it("sends a sevdesk API token, trimmed, and the tables chosen", () => {
     const token = "0a1b".repeat(8);
     expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
@@ -3710,6 +3952,61 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…4f2a");
+  });
+
+  it("sends a REST definition and its credential apart, and names it by its origin", () => {
+    const definitionJson = JSON.stringify({
+      url: "https://helpdesk.example",
+      auth: "bearer",
+      root: { name: "tickets", path: "/tickets", key: ["id"] },
+    });
+    const apiKey = "synthetic-read-key";
+    expect(emptyForm("rest")).toEqual({
+      kind: "rest",
+      definitionJson: "",
+      apiKey: "",
+    });
+    // A Basic password may end in a space, so the credential goes as typed.
+    expect(
+      toConfig({
+        kind: "rest",
+        definitionJson: ` ${definitionJson}\n`,
+        apiKey: "user:pass ",
+      }),
+    ).toEqual({ rest: { definitionJson, credential: "user:pass " } });
+    expect(
+      formFromConfig("rest", { rest: { definitionJson, credential: "" } }),
+    ).toEqual({ kind: "rest", definitionJson, apiKey: "" });
+    expect(hasCredential(emptyForm("rest"))).toBe(false);
+    expect(hasCredential({ kind: "rest", definitionJson, apiKey })).toBe(true);
+    expect(suggestedName({ kind: "rest", definitionJson, apiKey })).toBe(
+      "REST API",
+    );
+    expect(
+      signInConfig({ kind: "rest", definitionJson, apiKey }),
+    ).toBeUndefined();
+    expect(configKind({ rest: { definitionJson } })).toBe("rest");
+    // Its definition names its tables: there is nothing to leave out.
+    expect(canLeaveTablesOut("rest")).toBe(false);
+    expect(
+      sourceSummary(
+        connector({ kind: "rest", config: { rest: { definitionJson } } }),
+      ),
+    ).toBe("https://helpdesk.example");
+    expect(
+      sourceSummary(connector({ kind: "rest", config: { rest: {} } })),
+    ).toBe("");
+  });
+
+  it("tells a REST definition's origin, auth and window from its text", () => {
+    // A path, another case or a default port is the same server.
+    expect(
+      restTarget('{"url":"https://API.example.com:443/","auth":"basic"}'),
+    ).toEqual({ origin: "https://api.example.com", auth: "basic" });
+    for (const broken of ["", "{", '{"url":"nowhere"}'])
+      expect(restTarget(broken)).toBeUndefined();
+    expect(restWindowed('{"window":{"days":7,"column":"day"}}')).toBe(true);
+    for (const none of ["", "{", "{}"]) expect(restWindowed(none)).toBe(false);
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
@@ -5437,5 +5734,42 @@ describe("manualOnly", () => {
     expect(manualOnly({ schedule: {} })).toBe(false);
     expect(manualOnly({ schedule: null })).toBe(false);
     expect(manualOnly({})).toBe(false);
+  });
+});
+
+describe("featuredFirst", () => {
+  const offered = [
+    "snowflake",
+    "oracle",
+    "stripe",
+    "postgres",
+    "github",
+    "linear",
+    "notion",
+  ].map((kind) => ({ kind }));
+  const kinds = addableKinds(offered, { gateway: false });
+  it("puts the featured kinds first, then the rest in the catalog's order", () => {
+    expect(featuredFirst(kinds).map(catalogSlug)).toEqual([
+      "postgres",
+      "stripe",
+      "notion",
+      "github",
+      "snowflake",
+      "oracle",
+      // PostgreSQL's hosted services' tiles, in the catalog where they are.
+      "supabase",
+      "neon",
+      "rds",
+      "cloudsql",
+      "azure",
+      "planetscale",
+      "linear",
+    ]);
+  });
+  it("lists every kind once", () => {
+    const all = featuredFirst(kinds);
+    expect(all).toHaveLength(kinds.length);
+    expect(new Set(all).size).toBe(all.length);
+    expect(featuredFirst([])).toEqual([]);
   });
 });

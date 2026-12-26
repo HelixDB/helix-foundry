@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -21,6 +27,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -28,6 +35,11 @@ const (
 	defaultOntologyListLimit = 20
 	maxOntologyListLimit     = 100
 )
+
+var loadMoves = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_ontology_load_moves_total",
+	Help: "What making a version current did with the ontology's current load, where the version or the load's declares subgraphs: moved (read at the version in place), moved_back (back at the version its graph records), kept_needs_load (the version needs a load) or kept_busy (the load is moving in place).",
+}, []string{"outcome"})
 
 // GetCurrentOntologyVersion returns the version the ontology shows; an empty
 // response when it has none.
@@ -47,7 +59,11 @@ func (s *Service) GetCurrentOntologyVersion(ctx context.Context, req *foundryv1.
 	if err != nil {
 		return nil, err
 	}
-	return ontologyResponse(current, true, loadEvidence(ctx, o), scope)
+	resp, err := ontologyResponse(current, true, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, scope)
+	if err != nil {
+		return nil, err
+	}
+	return resp, s.withSubgraphReviews(ctx, o.ID, []*foundrymodel.OntologyVersion{current}, []*foundryv1.OntologyVersion{resp.Version}, true)
 }
 
 func (s *Service) ListOntologyVersions(ctx context.Context, req *foundryv1.ListOntologyVersionsRequest) (*foundryv1.ListOntologyVersionsResponse, error) {
@@ -79,6 +95,9 @@ func (s *Service) ListOntologyVersions(ctx context.Context, req *foundryv1.ListO
 		}
 		resp.Versions = append(resp.Versions, ontologyVersionToProto(v, o.CurrentVersionID != nil && v.ID == *o.CurrentVersionID, scope))
 	}
+	if err := s.withSubgraphReviews(ctx, o.ID, versions, resp.Versions, false); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
@@ -99,7 +118,7 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 	if err != nil {
 		return nil, err
 	}
-	resp, err := ontologyResponse(v, o.CurrentVersionID != nil && v.ID == *o.CurrentVersionID, loadEvidence(ctx, o), scope)
+	resp, err := ontologyResponse(v, o.CurrentVersionID != nil && v.ID == *o.CurrentVersionID, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs && !grantee, scope)
 	if err == nil && grantee {
 		// A draft's cards measured what its generation read, and its
 		// rationale says how; a grantee reads only the load.
@@ -121,13 +140,22 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 			err = s.projectVersion(ctx, o, granted, v, resp.Version)
 		}
 	}
+	if err == nil {
+		err = s.withSubgraphReviews(ctx, o.ID, []*foundrymodel.OntologyVersion{v}, []*foundryv1.OntologyVersion{resp.Version}, true)
+	}
 	return resp, err
 }
 
 // projectVersion narrows a version to what a grantee who holds only some of its
 // load's sources may see: its two files as the agent projects them, with its
 // format and status and nothing else, the draft and questions and the sets it
-// reads saying what the rest of its sources are.
+// reads saying what the rest of its sources are. Its subgraphs are those its
+// subgraph grants give anything of (granteeSubgraphs), as the ontology's
+// answer tells them, less any the projected ontology.toml doesn't declare, so
+// none it holds nothing of is named. That file is the agent's, told of those
+// (Visibility.Subgraphs), so it names no other: of the version whole while it
+// is told of none (granteeOntologyTOML), or while what it holds shows one it
+// isn't told of.
 func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOntology, granted foundrymodel.FoundryLoadInputs,
 	v *foundrymodel.OntologyVersion, out *foundryv1.OntologyVersion) error {
 	if s.deps.FoundryRead == nil {
@@ -137,8 +165,12 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
 		return status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
+	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML)
+	if err != nil {
+		return err
+	}
 	g, _ := access.GranteeFrom(ctx)
-	visibility, err := s.granteeVisibility(ctx, g, granted.LoadID)
+	visibility, err := s.granteeVisibility(ctx, g, granted.LoadID, told)
 	if err != nil {
 		return err
 	}
@@ -147,8 +179,8 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 		return status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	read, err := s.deps.FoundryRead.Read(ctx, &foundryreadv1.ReadRequest{
-		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: load.OntologyVersion(),
-		OntologyToml: def.OntologyTOML, ReadsJson: `[{"view":{}}]`, VisibilityJson: visibility, MappingsToml: def.MappingsTOML,
+		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: string(load.OntologyVersion()),
+		OntologyToml: ontologyTOML, ReadsJson: `[{"view":{}}]`, VisibilityJson: visibility, MappingsToml: def.MappingsTOML,
 	})
 	if err != nil {
 		return err
@@ -167,6 +199,18 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	fields["mappings_toml"] = structpb.NewStringValue(view.MappingsTOML)
 	out.GenerationId = ""
 	out.DocumentSetIds = nil
+	// Only those the view still declares: a view of the version whole names
+	// none, so nothing offers a pick its reads would ignore.
+	var declared struct {
+		Subgraphs map[string]any `toml:"subgraphs"`
+	}
+	if _, err := toml.Decode(view.OntologyTOML, &declared); len(told) > 0 && err != nil {
+		return status.Errorf(codes.Internal, "read the version's view: %v", err)
+	}
+	out.Subgraphs = ontologySubgraphsToProto(slices.DeleteFunc(slices.Clone(told), func(sg foundrymodel.OntologyVersionSubgraph) bool {
+		_, ok := declared.Subgraphs[sg.Name]
+		return !ok
+	}))
 	return nil
 }
 
@@ -200,6 +244,9 @@ func (s *Service) CreateOntologyVersion(ctx context.Context, req *foundryv1.Crea
 		v.CreatedByUserID = &userID
 	}
 	if err := s.deps.DB.CreateOntologyVersion(ctx, v); err != nil {
+		if errors.Is(err, foundrystore.ErrPlanLive) {
+			return nil, planLive(o.WorkspaceID)
+		}
 		if errors.Is(err, foundrystore.ErrConflict) {
 			return nil, status.Error(codes.Aborted, "another version was saved at the same time; try again")
 		}
@@ -210,11 +257,16 @@ func (s *Service) CreateOntologyVersion(ctx context.Context, req *foundryv1.Crea
 		return nil, err
 	}
 	// A hand-written Definition v1 has no evidence to withhold, and reads no set.
-	return ontologyResponse(stored, false, false, []string{})
+	return ontologyResponse(stored, false, false, false, []string{})
 }
 
 // SetCurrentOntologyVersion points the ontology at a version, provided it
 // still points where the caller saw it; moving back is how a rollback works.
+// A version that differs from the current load's only in its subgraphs
+// reads the load as it is, so the store moves the load to it in the same
+// transaction, and the answer's load_move says so, or why the load was kept
+// (foundryLoadMoveToProto). The version already current is made current
+// again: nothing changes but a load that fell behind is brought along.
 func (s *Service) SetCurrentOntologyVersion(ctx context.Context, req *foundryv1.SetCurrentOntologyVersionRequest) (*foundryv1.OntologyVersionResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -235,17 +287,75 @@ func (s *Service) SetCurrentOntologyVersion(ctx context.Context, req *foundryv1.
 	if fp := req.GetFillFinding(); fp != "" {
 		return s.setCurrentFilling(ctx, o, v, expected, fp, scope)
 	}
-	if expected != nil && *expected == v.ID && o.CurrentVersionID != nil && *o.CurrentVersionID == v.ID {
-		return ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	var by *string
+	if userID := actor(ctx).UserID; userID != "" {
+		by = &userID
 	}
-	err = s.deps.DB.SetCurrentOntologyVersion(ctx, o.ID, v.ID, expected)
+	move, err := s.deps.DB.SetCurrentOntologyVersion(ctx, o.WorkspaceID, o.ID, v.ID, expected, by)
 	if errors.Is(err, foundrystore.ErrConflict) {
 		return nil, status.Error(codes.FailedPrecondition, "the current ontology changed since you loaded it; reload and try again")
 	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "set current ontology: %v", err)
 	}
-	return ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	resp, err := ontologyResponse(v, true, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, scope)
+	if err != nil || move == nil {
+		return resp, err
+	}
+	resp.LoadMove = foundryLoadMoveToProto(ctx, v, move, actor(ctx).UserID)
+	return resp, nil
+}
+
+// foundryLoadMoveToProto answers what making v current did with the
+// ontology's current load, counting and logging it: moved in place, or kept
+// at its version with a sentence that says why and what to do. A load that
+// is moving in place is busy, and v is to be made current again once it
+// has; every other kept load needs a load of v.
+func foundryLoadMoveToProto(ctx context.Context, v *foundrymodel.OntologyVersion, move *foundrymodel.FoundryLoadMove, userID string) *foundryv1.FoundryLoadMove {
+	out := &foundryv1.FoundryLoadMove{LoadId: move.LoadID, FromVersionId: move.FromVersionID}
+	switch outcome := move.Outcome.(type) {
+	case foundrymodel.FoundryLoadMoved:
+		out.Outcome = &foundryv1.FoundryLoadMove_Moved{Moved: &foundryv1.FoundryLoadMoved{}}
+		counted := "moved"
+		if outcome.Back {
+			counted = "moved_back"
+		}
+		loadMoves.WithLabelValues(counted).Inc()
+		log.From(ctx).Info("ontology: the current load moved between versions in place", "ontology", v.OntologyID, "load", move.LoadID,
+			"from", move.FromVersion, "to", v.Version, "marker", outcome.MarkerVersion, "back", outcome.Back, "user", userID)
+	case foundrymodel.FoundryLoadKept:
+		reason, counted := foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD, "kept_needs_load"
+		if outcome.Why == foundrymodel.FoundryLoadKeptMoving || outcome.Why == foundrymodel.FoundryLoadKeptReloading {
+			reason, counted = foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_BUSY, "kept_busy"
+		}
+		out.Outcome = &foundryv1.FoundryLoadMove_Kept{Kept: &foundryv1.FoundryLoadKept{
+			Reason: reason, Message: loadKeptMessage(outcome, move.FromVersion, v.Version),
+		}}
+		loadMoves.WithLabelValues(counted).Inc()
+		log.From(ctx).Info("ontology: the current load was kept at its version", "ontology", v.OntologyID, "load", move.LoadID,
+			"version", move.FromVersion, "why", string(outcome.Why))
+	}
+	return out
+}
+
+// loadKeptMessage says, for the person, why the current load stayed at
+// version loaded when version made was made current, and what to do.
+func loadKeptMessage(kept foundrymodel.FoundryLoadKept, loaded, made int) string {
+	switch kept.Why {
+	case foundrymodel.FoundryLoadKeptDiffers:
+		return fmt.Sprintf("the current load is version %d, which differs from version %d in more than its subgraphs: load version %d", loaded, made, made)
+	case foundrymodel.FoundryLoadKeptSources:
+		return fmt.Sprintf("version %d reads other document sets or tables than the current load: load version %d", made, made)
+	case foundrymodel.FoundryLoadKeptNotServable:
+		return fmt.Sprintf("the current load is %s: load version %d", kept.LoadStatus, made)
+	case foundrymodel.FoundryLoadKeptMoveFailed:
+		return fmt.Sprintf("the current load's last move in place failed: load version %d", made)
+	case foundrymodel.FoundryLoadKeptMoving:
+		return fmt.Sprintf("the current load is moving to another version: make version %d current again once it has", made)
+	case foundrymodel.FoundryLoadKeptReloading:
+		return "Kept the current load as it is: a subgraph reload of it is running"
+	}
+	return ""
 }
 
 // setCurrentFilling is SetCurrentOntologyVersion for a finding's "Add this
@@ -292,7 +402,7 @@ func (s *Service) setCurrentFilling(ctx context.Context, o *foundrymodel.Foundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "set current ontology: %v", err)
 	}
-	return ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	return ontologyResponse(v, true, loadEvidence(ctx, o), s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, scope)
 }
 
 // validateOntology checks a definition against the tables the workspace has synced.
@@ -371,9 +481,12 @@ func (s *Service) ontologyVersionScope(ctx context.Context, v *foundrymodel.Onto
 // reads). Without evidence (see loadEvidence), a revised version's draft
 // items go without their cards: Revise measured them on the ontology's load.
 // A generated draft's cards measure synced rows and document previews,
-// which a member reads anyway.
-func ontologyResponse(v *foundrymodel.OntologyVersion, current, evidence bool, scope []string) (*foundryv1.OntologyVersionResponse, error) {
+// which a member reads anyway. split is whether the caller may split a
+// version (the deployment splits and the caller is no grantee): v says so
+// when Revise would take it.
+func ontologyResponse(v *foundrymodel.OntologyVersion, current, evidence, split bool, scope []string) (*foundryv1.OntologyVersionResponse, error) {
 	pv := ontologyVersionToProto(v, current, scope)
+	pv.SplitAvailable = split && revisable(v) == nil
 	var def structpb.Struct
 	if err := protojson.Unmarshal(v.Definition, &def); err != nil {
 		return nil, status.Errorf(codes.Internal, "read ontology version %s: %v", v.ID, err)
@@ -425,6 +538,7 @@ func ontologyVersionToProto(v *foundrymodel.OntologyVersion, current bool, scope
 	out := &foundryv1.OntologyVersion{
 		Id: v.ID, WorkspaceId: v.WorkspaceID, OntologyId: v.OntologyID, Version: int32(v.Version), Source: ontologySourceToProto[v.Source],
 		Format: ontologyFormatToProto[v.Format], CreatedAt: timestamppb.New(v.CreatedAt), IsCurrent: current, DocumentSetIds: scope,
+		Subgraphs: ontologySubgraphsToProto(v.Subgraphs),
 	}
 	if v.GenerationID != nil {
 		out.GenerationId = *v.GenerationID
@@ -435,11 +549,35 @@ func ontologyVersionToProto(v *foundrymodel.OntologyVersion, current bool, scope
 	return out
 }
 
-// ReviseOntologyVersion queues edits; the worker owns every engine call.
-// It copies the parent's generation's tables so the new manual version
-// retains its source names and can be loaded with the normal generation_id
-// contract, and takes the parent version's scope as its document sets: the
-// version it stores reads them, and the live sets its revised routes name.
+// ontologySubgraphsToProto is a version's subgraphs as an answer lists them.
+func ontologySubgraphsToProto(subgraphs []foundrymodel.OntologyVersionSubgraph) []*foundryv1.OntologyVersionSubgraph {
+	out := make([]*foundryv1.OntologyVersionSubgraph, len(subgraphs))
+	for i, sg := range subgraphs {
+		out[i] = &foundryv1.OntologyVersionSubgraph{Name: sg.Name, Description: sg.Description, Types: int32(sg.Types)}
+	}
+	return out
+}
+
+// revisable refuses a version Revise can't take: only a finished agent
+// draft with a generation, whose inputs its revision reads, can be revised.
+func revisable(v *foundrymodel.OntologyVersion) error {
+	if v.Format != foundrymodel.OntologyFormatAgentBundle || v.GenerationID == nil {
+		return status.Error(codes.FailedPrecondition, "only an agent version with generation inputs can be revised")
+	}
+	var def ontologyagent.Definition
+	if err := json.Unmarshal(v.Definition, &def); err != nil || len(def.Draft) == 0 || def.Status != ontologyagent.StatusDone {
+		return status.Error(codes.FailedPrecondition, "only a finished agent draft can be revised")
+	}
+	return nil
+}
+
+// ReviseOntologyVersion queues edits, or a partition into subgraphs where
+// the deployment splits; the worker owns every engine call, and the engine
+// judges a partition's names and homes. It copies the parent's generation's
+// tables so the new manual version retains its source names and can be
+// loaded with the normal generation_id contract, and takes the parent
+// version's scope as its document sets: the version it stores reads them,
+// and the live sets its revised routes name.
 func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.ReviseOntologyVersionRequest) (*foundryv1.OntologyGenerationResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -449,17 +587,74 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	if err != nil {
 		return nil, err
 	}
-	if parent.Format != foundrymodel.OntologyFormatAgentBundle || parent.GenerationID == nil {
-		return nil, status.Error(codes.FailedPrecondition, "only an agent version with generation inputs can be revised")
+	if err := revisable(parent); err != nil {
+		return nil, err
 	}
-	var def ontologyagent.Definition
-	if err := json.Unmarshal(parent.Definition, &def); err != nil || len(def.Draft) == 0 || def.Status != ontologyagent.StatusDone {
-		return nil, status.Error(codes.FailedPrecondition, "only a finished agent draft can be revised")
+	change, err := s.ontologyChange(o.WorkspaceID, req)
+	if err != nil {
+		return nil, err
+	}
+	revision := &foundrymodel.OntologyRevision{ParentVersionID: parent.ID, DryRun: req.GetDryRun(), Change: change}
+	inputs, err := s.deps.DB.GetOntologyGeneration(ctx, o.ID, *parent.GenerationID)
+	if errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, status.Error(codes.FailedPrecondition, "the parent generation is unavailable")
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get parent generation: %v", err)
+	}
+	scope, err := s.ontologyVersionScope(ctx, parent)
+	if err != nil {
+		return nil, err
+	}
+	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: inputs.Goal,
+		Input: foundrymodel.OntologyGenerationInput{Tables: inputs.Input.Tables, Documents: inputs.Input.Documents, DocumentSetIDs: scope, Revise: revision}}
+	if user := actor(ctx).UserID; user != "" {
+		gen.RequestedByUserID = &user
+	}
+	if err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, s.deps.Cfg.Foundry.Ontology.PerHour); errors.Is(err, foundrystore.ErrPlanLive) {
+		return nil, planLive(o.WorkspaceID)
+	} else if errors.Is(err, foundrystore.ErrConflict) {
+		return nil, status.Error(codes.AlreadyExists, generationLive)
+	} else if errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "ontology not found")
+	} else if err != nil {
+		return nil, status.Errorf(codes.Internal, "queue revision: %v", err)
+	}
+	// Just queued: no result to withhold.
+	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
+}
+
+// ontologyChange is what a revision changes: 1 to 100 edits, or a partition
+// into 1 to 16 subgraphs, never both. A partition is refused while the
+// deployment doesn't split, after the request's shape is checked, so a
+// malformed one is told so wherever it is sent.
+func (s *Service) ontologyChange(workspaceID string, req *foundryv1.ReviseOntologyVersionRequest) (foundrymodel.OntologyChange, error) {
+	if p := req.GetPartition(); p != nil {
+		if len(req.GetEdits()) > 0 {
+			return nil, status.Error(codes.InvalidArgument, "send edits or a partition, not both")
+		}
+		if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
+			return nil, s.splitOff(workspaceID)
+		}
+		if len(p.GetSubgraphs()) == 0 || len(p.GetSubgraphs()) > 16 {
+			return nil, status.Error(codes.InvalidArgument, "a partition declares 1 to 16 subgraphs")
+		}
+		partition := foundrymodel.OntologyPartition{Subgraphs: map[string]foundrymodel.OntologySubgraphPlan{}, Homes: foundrymodel.OntologyHomes{
+			Types: p.GetHomes().GetTypes(), Relations: p.GetHomes().GetRelations(), Rules: p.GetHomes().GetRules(), Constraints: p.GetHomes().GetConstraints(),
+		}}
+		for name, sg := range p.GetSubgraphs() {
+			partition.Subgraphs[name] = foundrymodel.OntologySubgraphPlan{Description: sg.GetDescription(), Uses: sg.GetUses(), Exports: sg.GetExports()}
+		}
+		// The engine's request and the stored input carry it as this JSON.
+		if raw, err := json.Marshal(partition); err != nil || len(raw) > 256<<10 {
+			return nil, status.Error(codes.InvalidArgument, "the partition exceeds 256 KiB")
+		}
+		return partition, nil
 	}
 	if len(req.GetEdits()) == 0 || len(req.GetEdits()) > 100 {
 		return nil, status.Error(codes.InvalidArgument, "provide 1 to 100 edits")
 	}
-	revision := &foundrymodel.OntologyRevision{ParentVersionID: parent.ID, DryRun: req.GetDryRun()}
+	var edits foundrymodel.OntologyEdits
 	seen := map[string]bool{}
 	bytes := 0
 	for _, e := range req.GetEdits() {
@@ -486,31 +681,7 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 		if bytes > 1<<20 {
 			return nil, status.Error(codes.InvalidArgument, "edit TOML exceeds 1 MiB")
 		}
-		revision.Edits = append(revision.Edits, edit)
+		edits = append(edits, edit)
 	}
-	inputs, err := s.deps.DB.GetOntologyGeneration(ctx, o.ID, *parent.GenerationID)
-	if errors.Is(err, foundrystore.ErrNotFound) {
-		return nil, status.Error(codes.FailedPrecondition, "the parent generation is unavailable")
-	}
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get parent generation: %v", err)
-	}
-	scope, err := s.ontologyVersionScope(ctx, parent)
-	if err != nil {
-		return nil, err
-	}
-	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: inputs.Goal,
-		Input: foundrymodel.OntologyGenerationInput{Tables: inputs.Input.Tables, Documents: inputs.Input.Documents, DocumentSetIDs: scope, Revise: revision}}
-	if user := actor(ctx).UserID; user != "" {
-		gen.RequestedByUserID = &user
-	}
-	if err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, s.deps.Cfg.Foundry.Ontology.PerHour); errors.Is(err, foundrystore.ErrConflict) {
-		return nil, status.Error(codes.AlreadyExists, generationLive)
-	} else if errors.Is(err, foundrystore.ErrNotFound) {
-		return nil, status.Error(codes.NotFound, "ontology not found")
-	} else if err != nil {
-		return nil, status.Errorf(codes.Internal, "queue revision: %v", err)
-	}
-	// Just queued: no result to withhold.
-	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
+	return edits, nil
 }

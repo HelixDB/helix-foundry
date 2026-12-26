@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   Connector,
   ConnectorAccount,
@@ -14,6 +15,7 @@ import type {
   ConnectorSyncStatus,
   DatabaseConnectorConfig,
   ClayConnectorConfig,
+  ShopifyConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
   ListConnectorsResponse,
@@ -303,6 +305,9 @@ type StoredSync = {
 };
 
 const connectors = new Map<string, StoredConnector>();
+// The names of connectors deleted since, by id: the backend keeps a deleted
+// connector's row, so what read a source of it still names it.
+const deletedNames = new Map<string, { workspaceId: string; name: string }>();
 // Newest last.
 const syncs: StoredSync[] = [];
 // Each connector's synced tables, by name.
@@ -335,6 +340,18 @@ export function workspaceConnectors(workspaceId: string): Connector[] {
 /** A connector's name, or undefined once it is deleted (for ./documents.ts). */
 export const connectionName = (connectorId: string) =>
   connectors.get(connectorId)?.name;
+/**
+ * The name of a connector of the workspace that was deleted, as the
+ * backend's GetConnectorName reads its row (for ./ontology.ts); undefined
+ * for one the workspace never had.
+ */
+export function deletedConnectionName(
+  workspaceId: string,
+  connectorId: string,
+) {
+  const gone = deletedNames.get(connectorId);
+  return gone?.workspaceId === workspaceId ? gone.name : undefined;
+}
 /** A connector's kind, or undefined once it is deleted (for ./documents.ts). */
 export const connectionKind = (connectorId: string) =>
   connectors.get(connectorId)?.kind;
@@ -453,6 +470,11 @@ function checkLeftOut(
   stored: readonly string[] = [],
 ): string[] | MockReply {
   if (!leftOut) return [...stored];
+  if (kind === "rest" && leftOut.length)
+    return fail(
+      "INVALID_ARGUMENT",
+      "REST chooses its related tables in its definition",
+    );
   const readable = (d.tables || []).map((t) => t.name),
     listed = new Set([
       ...readable,
@@ -801,6 +823,14 @@ const toSync = (s: StoredSync): ConnectorSync => {
     finishedAt: s.finishedAt,
     nextAttemptAt:
       s.status === "CONNECTOR_SYNC_STATUS_RUNNING" ? null : s.createdAt,
+    ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
+      ? {
+          tablesTotal: 3,
+          tablesDone: 1,
+          currentTable: "orders",
+          rowsRead: "1200",
+        }
+      : {}),
     lastProgressAt:
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" || Number.isNaN(from)
         ? null
@@ -861,6 +891,7 @@ export function queueEventSync(c: StoredConnector) {
 // The field of a kind's config that holds its secret, where a kept one goes
 // back in on an edit; apiKey for any other kind.
 const secretFields: Partial<Record<string, string>> = {
+  rest: "credential",
   postgres: "password",
   mysql: "password",
   sqlserver: "password",
@@ -874,13 +905,26 @@ const secretFields: Partial<Record<string, string>> = {
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
   google_ads: "credentialsJson",
+  microsoft_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
   microsoft365: "clientSecret",
   powerbi: "clientSecret",
   dealhub: "clientSecret",
+  paypal: "clientSecret",
 };
+
+function shopifyResponseConfig(
+  settings: ShopifyConnectorConfig,
+): ShopifyConnectorConfig {
+  return {
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+    apiKey: "",
+  };
+}
 
 // configToProto: the settings with every write-only field empty, and an API
 // source's fields, learned from its pieces (none for a test).
@@ -911,6 +955,7 @@ function responseConfig(
         description: settings.sharepointServer.description || "",
       },
     };
+  if ("mollie" in settings) return { mollie: { apiKey: "" } };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
   if ("workos" in settings) return { workos: { apiKey: "" } };
   if ("posthog" in settings)
@@ -946,16 +991,23 @@ function responseConfig(
       },
     };
   if ("apollo" in settings) return { apollo: { apiKey: "" } };
+  if ("rest" in settings)
+    // Indented, as rest.go's RESTDefinition writes it.
+    return {
+      rest: {
+        definitionJson: JSON.stringify(
+          JSON.parse(settings.rest.definitionJson || "{}"),
+          null,
+          2,
+        ),
+      },
+    };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("shopify" in settings)
-    return {
-      shopify: {
-        shop: settings.shopify.shop || "",
-        clientId: settings.shopify.clientId || "",
-        apiKey: "",
-      },
-    };
+    return { shopify: shopifyResponseConfig(settings.shopify) };
+  if ("tripleWhale" in settings)
+    return { tripleWhale: { ...settings.tripleWhale, apiKey: "" } };
   if ("klaviyo" in settings)
     return {
       klaviyo: {
@@ -968,8 +1020,12 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("microsoftAds" in settings)
+    return { microsoftAds: { credentialsJson: "", ...settings.microsoftAds } };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
+  if ("paypal" in settings)
+    return { paypal: { ...settings.paypal, clientSecret: "" } };
   if ("amazonSeller" in settings)
     return {
       amazonSeller: {
@@ -1053,6 +1109,16 @@ function responseConfig(
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
         productInsights: !!settings.metaAds.productInsights,
+        monthlyInvoices: settings.metaAds.monthlyInvoices,
+        ...(settings.metaAds.productMonths
+          ? { productMonths: settings.metaAds.productMonths }
+          : {}),
+        ...(settings.metaAds.breakdowns?.length
+          ? { breakdowns: settings.metaAds.breakdowns }
+          : {}),
+        ...(settings.metaAds.catalogIds?.length
+          ? { catalogIds: settings.metaAds.catalogIds }
+          : {}),
       },
     };
   if ("powerbi" in settings)
@@ -2178,6 +2244,12 @@ export const dataRoutes: MockRoute[] = [
             const s: Record<string, any> = Object.values(settings)[0] || {};
             // DealHub's token goes to its host alone, whatever its client ID.
             if ("dealhub" in settings) return JSON.stringify([s.host]);
+            if ("rest" in settings) {
+              const { url, auth } = JSON.parse(s.definitionJson);
+              return JSON.stringify([new URL(url).origin, auth]);
+            }
+            if ("microsoftAds" in settings)
+              return JSON.stringify([s.customerId, s.accountId]);
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,
@@ -2201,6 +2273,40 @@ export const dataRoutes: MockRoute[] = [
                 : undefined,
             ]);
           };
+          if ("rest" in tested.source.settings && "rest" in c.source.settings) {
+            // Only what doesn't change a row (RESTWindowChanged).
+            const [next, previous] = [tested.source, c.source].map((source) => {
+              const { window, ...rest } = JSON.parse(
+                (source.settings as { rest: { definitionJson: string } }).rest
+                  .definitionJson,
+              );
+              return {
+                windowed: !!window,
+                rows: {
+                  ...rest,
+                  request_limit: 0,
+                  allow_empty: false,
+                  window: { ...window, days: 0 },
+                },
+              };
+            });
+            if (
+              (next!.windowed || previous!.windowed) &&
+              !isDeepStrictEqual(next, previous)
+            )
+              return fail(
+                "INVALID_ARGUMENT",
+                "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
+              );
+          }
+          if (
+            c.kind === "microsoft_ads" &&
+            target(tested.source.settings) !== target(c.source.settings)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "create a new connection to change the Microsoft Ads account",
+            );
           if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)
@@ -2289,6 +2395,7 @@ export const dataRoutes: MockRoute[] = [
           "a sync of this connector is queued or running; delete it once the sync ends",
         );
       connectors.delete(c.id);
+      deletedNames.set(c.id, { workspaceId: c.workspaceId, name: c.name });
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
       if (takesPieces(c.kind)) forgetEventSource(c.id);
@@ -2419,6 +2526,7 @@ export const dataRoutes: MockRoute[] = [
 const SEED_TIME = "2026-10-01T09:00:00.000Z";
 function seed() {
   connectors.clear();
+  deletedNames.clear();
   syncs.length = 0;
   tables.clear();
   audiences.clear();

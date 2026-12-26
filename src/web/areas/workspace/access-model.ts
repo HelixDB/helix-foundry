@@ -1,13 +1,17 @@
 import type {
   Connector,
+  FoundryAccessGain,
   FoundryAccessGrant,
   FoundryAccessLoss,
   FoundryAccessTarget,
   FoundryDocumentSet,
   FoundryLoadAccessInputs,
+  FoundryOntologyAccess,
+  FoundryOntologySubgraphAccess,
   FoundryPrincipal,
   FoundryPrincipalKind,
   FoundrySourceAudience,
+  FoundrySubgraphGrant,
   FoundryTeam,
   ListFoundryAccessResponse,
   ResourceScope,
@@ -164,25 +168,267 @@ export function workflowsOffBy(
   );
 }
 
-/**
- * The grants a principal reads with: its own, and a member's teams' too
- * (a team's members hold its grants).
- */
-export function heldGrants(
+/** A principal and, for a member, its teams: whose grants it reads with. */
+function readersOf(
   access: ListFoundryAccessResponse,
   principal: Principal,
-): Grant[] {
+): Principal[] {
   const teams =
     principal.kind === "KIND_USER"
       ? (access.teams || []).filter((t) =>
           t.memberUserIds?.includes(principal.id),
         )
       : [];
-  const all = [
+  return [
     principal,
     ...teams.map((t): Principal => ({ kind: "KIND_TEAM", id: t.id || "" })),
-  ].flatMap((p) => grantsOf(access.grants || [], p));
+  ];
+}
+
+/**
+ * The grants a principal reads with: its own, and a member's teams' too
+ * (a team's members hold its grants), with what their subgraph grants give
+ * at each ontology's current load (subgraphTargets), each once.
+ */
+export function heldGrants(
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+): Grant[] {
+  const readers = readersOf(access, principal);
+  const all = [
+    ...readers.flatMap((p) => grantsOf(access.grants || [], p)),
+    ...subgraphTargets(
+      access,
+      readers.flatMap((p) =>
+        subgraphGrantsOf(access.subgraphGrants || [], p).map(refOf),
+      ),
+    ),
+  ];
   return [...new Map(all.map((g) => [grantKey(g), g])).values()];
+}
+
+// ---------------------------------------------------------------- subgraphs
+//
+// A subgraph grant gives a principal one named subgraph of an ontology. It
+// is never stored as source grants: at each read the backend expands it into
+// the tables and document sets the subgraph's writers read in the version of
+// the ontology's current load (FoundryOntologyAccess.subgraphs lists them),
+// so it follows the ontology. A source two subgraphs read is given only with
+// both: the engine shows a writer whenever its source is visible.
+
+/** One subgraph of one ontology, as a grant names it. */
+export type SubgraphRef = { ontologyId: string; subgraph: string };
+
+/**
+ * A ref as a key, unique per ref.
+ *
+ *     subgraphKey({ ontologyId: "o", subgraph: "billing" }) // "o/billing"
+ */
+export const subgraphKey = (r: SubgraphRef) => `${r.ontologyId}/${r.subgraph}`;
+
+/** A stored subgraph grant's ref. */
+export const refOf = (g: FoundrySubgraphGrant): SubgraphRef => ({
+  ontologyId: g.ontologyId || "",
+  subgraph: g.subgraph || "",
+});
+
+/** One principal's own subgraph grants, in the order they were made. */
+export const subgraphGrantsOf = (
+  rows: readonly FoundrySubgraphGrant[],
+  principal: Principal,
+): FoundrySubgraphGrant[] =>
+  rows.filter(
+    (g) => principalKey(g.principal || {}) === principalKey(principal),
+  );
+
+/**
+ * The subgraph grants a principal reads with: its own, and a member's
+ * teams' too, each with the principal that holds it.
+ */
+export const heldSubgraphGrants = (
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+): FoundrySubgraphGrant[] =>
+  readersOf(access, principal).flatMap((p) =>
+    subgraphGrantsOf(access.subgraphGrants || [], p),
+  );
+
+/**
+ * What a subgraph grant gives now, as its state names it: `active`, as
+ * granted; `unresolved`, in part, `sources` of what it reads being gone;
+ * and, giving nothing, `no_current_load`, `not_in_version` (the current
+ * load's version lacks the subgraph: it applies again once a version that
+ * has it is current) and `unreadable`. A state this build doesn't know
+ * reads as `unreadable`: it gives nothing.
+ */
+export type SubgraphGrantState =
+  | { kind: "active" }
+  | { kind: "unresolved"; sources: number }
+  | { kind: "no_current_load" }
+  | { kind: "not_in_version" }
+  | { kind: "unreadable" };
+
+/**
+ * A stored subgraph grant's state.
+ *
+ *     grantState({ state: "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED", unresolvedSources: 2 }) // { kind: "unresolved", sources: 2 }
+ *     grantState({}) // { kind: "unreadable" }
+ */
+export function grantState(row: FoundrySubgraphGrant): SubgraphGrantState {
+  switch (row.state) {
+    case "FOUNDRY_SUBGRAPH_GRANT_STATE_ACTIVE":
+      return { kind: "active" };
+    case "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED":
+      return {
+        kind: "unresolved",
+        sources: Math.max(1, row.unresolvedSources || 0),
+      };
+    case "FOUNDRY_SUBGRAPH_GRANT_STATE_NO_CURRENT_LOAD":
+      return { kind: "no_current_load" };
+    case "FOUNDRY_SUBGRAPH_GRANT_STATE_NOT_IN_VERSION":
+      return { kind: "not_in_version" };
+    default:
+      return { kind: "unreadable" };
+  }
+}
+
+/** Whether a grant in `state` gives anything. */
+export const gives = (state: SubgraphGrantState) =>
+  state.kind === "active" || state.kind === "unresolved";
+
+/**
+ * A subgraph grant's state in words, `ontology` its ontology's name.
+ *
+ *     grantStateText({ kind: "unresolved", sources: 2 }, { subgraph: "billing" }, "Customer contracts")
+ *     // "Applies in part: 2 sources it reads are gone"
+ *     grantStateText({ kind: "not_in_version" }, { subgraph: "billing" }, "Customer contracts")
+ *     // "Not applied: its current load has no billing"
+ */
+export function grantStateText(
+  state: SubgraphGrantState,
+  row: { subgraph?: string },
+  ontology: string,
+): string {
+  switch (state.kind) {
+    case "active":
+      return "Applies";
+    case "unresolved":
+      return `Applies in part: ${plural(state.sources, "source it reads is", "sources it reads are")} gone`;
+    case "no_current_load":
+      return `Not applied: ${ontology} has no current load`;
+    case "not_in_version":
+      return `Not applied: its current load has no ${row.subgraph || "such subgraph"}`;
+    case "unreadable":
+      return "Not applied: this version’s subgraphs can’t be read";
+  }
+}
+
+/**
+ * The names `held` reach through `uses`, held ones included, among the
+ * ontology's subgraphs: what granting them with "Also grant the subgraphs
+ * it uses" gives. A name the ontology doesn't list is left out.
+ */
+function usesClosure(
+  ontology: FoundryOntologyAccess,
+  held: ReadonlySet<string>,
+): Set<string> {
+  const by = new Map((ontology.subgraphs || []).map((s) => [s.name || "", s]));
+  const out = new Set<string>();
+  const visit = (name: string) => {
+    if (out.has(name) || !by.has(name)) return;
+    out.add(name);
+    for (const used of by.get(name)!.uses || []) visit(used);
+  };
+  for (const name of held) visit(name);
+  return out;
+}
+
+/**
+ * What granting `held`, subgraphs of one ontology, would give, as the
+ * backend expands it at the ontology's current load: `granted`, the names
+ * granted (with every subgraph they use, through any number of `uses`, when
+ * `alsoUses`), sorted; `reaches`, the sources they give (each a subgraph's
+ * own, or one shared with others when every subgraph sharing it is
+ * granted); `needs`, each shared source they don't give, with the subgraphs
+ * it also needs; `missingUses`, the subgraphs those granted use and aren't
+ * granted, sorted. A name the ontology doesn't list gives nothing.
+ *
+ *     subgraphChoice(contracts, new Set(["billing"]), false)
+ *     // { granted: ["billing"], reaches: [Stripe's invoices], needs: [], missingUses: ["core"] }
+ */
+export function subgraphChoice(
+  ontology: FoundryOntologyAccess,
+  held: ReadonlySet<string>,
+  alsoUses: boolean,
+): {
+  granted: string[];
+  reaches: FoundryAccessTarget[];
+  needs: { target: FoundryAccessTarget; missing: string[] }[];
+  missingUses: string[];
+} {
+  const listed = new Set((ontology.subgraphs || []).map((s) => s.name || ""));
+  const reached = usesClosure(ontology, held),
+    granted = alsoUses
+      ? reached
+      : new Set([...held].filter((n) => listed.has(n)));
+  const reaches = new Map<string, FoundryAccessTarget>(),
+    needs = new Map<
+      string,
+      { target: FoundryAccessTarget; missing: string[] }
+    >();
+  for (const s of ontology.subgraphs || []) {
+    if (!granted.has(s.name || "")) continue;
+    for (const t of s.targets || []) reaches.set(targetKey(t), t);
+    for (const shared of s.shared || []) {
+      const t = shared.target || {},
+        missing = (shared.subgraphs || []).filter((n) => !granted.has(n));
+      if (missing.length) needs.set(targetKey(t), { target: t, missing });
+      else reaches.set(targetKey(t), t);
+    }
+  }
+  return {
+    granted: [...granted].sort(),
+    reaches: [...reaches.values()],
+    needs: [...needs.values()],
+    missingUses: [...reached].filter((n) => !granted.has(n)).sort(),
+  };
+}
+
+/** A target as a key, to tell two apart. */
+const targetKey = (t: FoundryAccessTarget) =>
+  [t.kind, t.connectorId || "", t.table || "", t.documentSetId || ""].join(
+    "\u001f",
+  );
+
+/**
+ * What subgraph grants `refs` give together at each ontology's current
+ * load, as grants: each ontology's refs held together (a source two of its
+ * subgraphs read needs both), each source once. A ref of an ontology with
+ * no current load, or of a subgraph its current load's version lacks,
+ * gives nothing.
+ */
+export function subgraphTargets(
+  access: ListFoundryAccessResponse,
+  refs: readonly SubgraphRef[],
+): Grant[] {
+  const held = new Map<string, Set<string>>();
+  for (const r of refs)
+    held.set(
+      r.ontologyId,
+      (held.get(r.ontologyId) || new Set()).add(r.subgraph),
+    );
+  const out = (access.ontologies || []).flatMap((o) => {
+    const names = held.get(o.ontologyId || "");
+    return names ? subgraphChoice(o, names, false).reaches : [];
+  });
+  return [
+    ...new Map(
+      out.flatMap((t) => {
+        const g = grantOf(t);
+        return g ? [[grantKey(g), g] as const] : [];
+      }),
+    ).values(),
+  ];
 }
 
 /** Whether `grants` hold everything in the workspace. */
@@ -446,9 +692,12 @@ export type Reading = {
  */
 export function readings(
   access: ListFoundryAccessResponse,
-  grants: readonly Grant[],
+  given: readonly Grant[],
   principal?: Principal,
+  subgraphs: readonly SubgraphRef[] = [],
 ): Reading[] {
+  // Subgraph grants give their sources wherever any ontology reads them.
+  const grants = [...given, ...subgraphTargets(access, subgraphs)];
   const all = (access.ontologies || []).map((o): Reading => {
     const lacks = missing(grants, o.inputs || {});
     const told =
@@ -495,25 +744,316 @@ export function readsText(
 /**
  * Who stops reading which ontology after a change, one line per principal:
  * "Eve Adler: Customer contracts, Renewals (keeps the part their sources
- * hold)", in the order the WFE lists them.
+ * hold)", in the order the WFE lists them; then a line for each subgraph
+ * grant that stops applying, "Alan Turing stops reading billing of Customer
+ * contracts: the version it changes to has no billing, or its subgraphs
+ * can’t be read" (the WFE's loss says neither which, and the change hasn't
+ * happened yet), which also says why that principal stops reading that
+ * ontology (it isn't named twice).
  */
 export function lossLines(
   losses: readonly FoundryAccessLoss[],
   principalName: (p: FoundryPrincipal) => string,
   ontologyName: (id: string) => string,
 ): string[] {
+  const bySubgraph = losses.flatMap((l) =>
+    l.subgraph?.subgraph
+      ? [
+          {
+            principal: l.principal || {},
+            ontologyId: l.ontologyId || "",
+            name: l.subgraph.subgraph,
+            ontology: l.subgraph.ontologyId || l.ontologyId || "",
+          },
+        ]
+      : [],
+  );
+  const explained = new Set(
+    bySubgraph.map((l) => `${principalKey(l.principal)}\u001f${l.ontologyId}`),
+  );
   const by = new Map<string, { p: FoundryPrincipal; ontologies: string[] }>();
   for (const l of losses) {
     const p = l.principal || {},
-      k = principalKey(p),
-      entry = by.get(k) || { p, ontologies: [] };
+      k = principalKey(p);
+    if (
+      l.subgraph?.subgraph ||
+      explained.has(`${k}\u001f${l.ontologyId || ""}`)
+    )
+      continue;
+    const entry = by.get(k) || { p, ontologies: [] };
     const name = `${ontologyName(l.ontologyId || "")}${l.keepsPart ? " (keeps the part their sources hold)" : ""}`;
     if (!entry.ontologies.includes(name)) entry.ontologies.push(name);
     by.set(k, entry);
   }
-  return [...by.values()].map(
-    (e) => `${principalName(e.p)}: ${e.ontologies.join(", ")}`,
+  const subgraphLines = bySubgraph.map(
+    (l) =>
+      `${principalName(l.principal)} stops reading ${l.name} of ${ontologyName(l.ontology)}: the version it changes to has no ${l.name}, or its subgraphs can’t be read`,
   );
+  return [
+    ...[...by.values()].map(
+      (e) => `${principalName(e.p)}: ${e.ontologies.join(", ")}`,
+    ),
+    ...[...new Set(subgraphLines)],
+  ];
+}
+
+/**
+ * Whom a change gives more through a subgraph grant, one line each: "Alan
+ * Turing will also read invoices_2024 through billing of Customer
+ * contracts", a table by its name, a set by `names.set`.
+ */
+export function gainLines(
+  gains: readonly FoundryAccessGain[],
+  principalName: (p: FoundryPrincipal) => string,
+  ontologyName: (id: string) => string,
+  names: Names,
+): string[] {
+  return gains.flatMap((g) =>
+    g.added?.length
+      ? [
+          `${principalName(g.principal || {})} will also read ${listNames(g.added.map((t) => targetWord(t, names)))} through ${g.subgraph?.subgraph || "a subgraph"} of ${ontologyName(g.subgraph?.ontologyId || "")}`,
+        ]
+      : [],
+  );
+}
+
+/**
+ * A source in a word: a table by its name, a set or a connection by
+ * `names`, else People enrichment.
+ *
+ *     targetWord({ kind: "KIND_TABLE", connectorId: "c", table: "invoices" }, names) // "invoices"
+ */
+export function targetWord(t: FoundryAccessTarget, names: Names): string {
+  switch (t.kind) {
+    case "KIND_TABLE":
+      return t.table || "a table";
+    case "KIND_DOCUMENT_SET":
+      return names.set(t.documentSetId || "");
+    case "KIND_CONNECTOR":
+      return names.connection(t.connectorId || "");
+    case "KIND_WORKSPACE":
+      return "everything in the workspace";
+    default:
+      return "People enrichment";
+  }
+}
+
+/**
+ * Names as a sentence joins them, without a serial comma.
+ *
+ *     joinAnd(["Customer", "Contract"]) // "Customer and Contract"
+ *     joinAnd(["a", "b", "c"]) // "a, b and c"
+ */
+export const joinAnd = (names: readonly string[]) =>
+  names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+    : names[0] || "";
+
+// ---------------------------------------------------------------- the grant dialog's subgraphs
+//
+// The grants editor's "By subgraph" section: each ontology whose current
+// load is read at a version with subgraphs offers them one by one, while
+// granting by subgraph is on; every subgraph grant the principal holds
+// lists with what it gives, whatever the flag, and can be taken away.
+
+/**
+ * Whether the editor shows its "By subgraph" section for `principal`: it
+ * holds a subgraph grant, or an ontology offers subgraphs (its current
+ * load's version has them) or could once loaded (`splitVersion`).
+ */
+export const showsSubgraphs = (
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+) =>
+  subgraphGrantsOf(access.subgraphGrants || [], principal).length > 0 ||
+  (access.ontologies || []).some(
+    (o) => (o.subgraphs || []).length > 0 || !!o.splitVersion,
+  );
+
+/**
+ * The refs a save sends: those picked, and, for each picked one whose
+ * "Also grant the subgraphs it uses" is ticked (`alsoUses`, by
+ * subgraphKey), every subgraph it uses, through any number of `uses`,
+ * among those its ontology lists; each once, picks first.
+ *
+ *     effectiveRefs(access, [billing], new Set(["o/billing"])) // [billing, core]
+ */
+export function effectiveRefs(
+  access: ListFoundryAccessResponse,
+  picks: readonly SubgraphRef[],
+  alsoUses: ReadonlySet<string>,
+): SubgraphRef[] {
+  const out = new Map(picks.map((r) => [subgraphKey(r), r]));
+  for (const r of picks) {
+    if (!alsoUses.has(subgraphKey(r))) continue;
+    const o = (access.ontologies || []).find(
+      (x) => x.ontologyId === r.ontologyId,
+    );
+    if (!o) continue;
+    for (const name of [...usesClosure(o, new Set([r.subgraph]))].sort()) {
+      const used = { ontologyId: r.ontologyId, subgraph: name };
+      if (!out.has(subgraphKey(used))) out.set(subgraphKey(used), used);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * Whether two lists of refs grant the same, in any order.
+ *
+ *     sameRefs([a, b], [b, a]) // true
+ */
+export const sameRefs = (
+  a: readonly SubgraphRef[],
+  b: readonly SubgraphRef[],
+) => {
+  const keys = (rs: readonly SubgraphRef[]) =>
+    [...new Set(rs.map(subgraphKey))].sort().join("\u001f");
+  return keys(a) === keys(b);
+};
+
+/**
+ * What a subgraph reads, in words: its own sources, then those it shares,
+ * "Reads: invoices, General"; "Reads nothing yet" for none.
+ */
+export function subgraphReadsText(
+  s: FoundryOntologySubgraphAccess,
+  names: Names,
+): string {
+  const words = [
+    ...(s.targets || []),
+    ...(s.shared || []).flatMap((x) => (x.target ? [x.target] : [])),
+  ].map((t) => targetWord(t, names));
+  return words.length ? `Reads: ${listNames(words)}` : "Reads nothing yet";
+}
+
+/**
+ * The callout under a picked subgraph that uses others not granted with
+ * it: what they see without them, written over its `uses` and their
+ * types; null when it uses none, or every one it uses is `granted`.
+ *
+ *     usesCallout(contracts, "billing", new Set(["billing"]))
+ *     // { title: "Billing uses core",
+ *     //   text: "Without core, they see billing’s Invoice but not the Contract and Customer it links to, and no links between them." }
+ */
+export function usesCallout(
+  ontology: FoundryOntologyAccess,
+  name: string,
+  granted: ReadonlySet<string>,
+): { title: string; text: string } | null {
+  const by = new Map((ontology.subgraphs || []).map((s) => [s.name || "", s]));
+  const own = by.get(name);
+  if (!own) return null;
+  const without = [...usesClosure(ontology, new Set([name]))]
+    .filter((n) => n !== name && !granted.has(n))
+    .sort();
+  if (!without.length) return null;
+  const them = joinAnd(without),
+    types = own.types || [],
+    theirs = without.flatMap((n) => by.get(n)?.types || []);
+  const sees = types.length ? `${name}’s ${joinAnd(types)}` : name;
+  const lacks = theirs.length
+    ? ` but not the ${joinAnd(theirs)} ${types.length > 1 ? "they link" : "it links"} to, and no links between them`
+    : `, and no links to ${them}`;
+  return {
+    title: `${name.charAt(0).toUpperCase()}${name.slice(1)} uses ${them}`,
+    text: `Without ${them}, they see ${sees}${lacks}.`,
+  };
+}
+
+/**
+ * A source a picked subgraph shares, in words, while a subgraph sharing
+ * it isn't granted: "invoices is also read by core: they read it only with
+ * core too."
+ */
+export function sharedNeedText(
+  need: { target: FoundryAccessTarget; missing: readonly string[] },
+  names: Names,
+): string {
+  const by = joinAnd(need.missing);
+  return `${targetWord(need.target, names)} is also read by ${by}: they read it only with ${by} too.`;
+}
+
+/**
+ * The other ontologies whose current loads read any of `targets`: a table
+ * or set a subgraph grant gives is readable wherever it is read. In the
+ * list's order, `ontologyId` left out.
+ */
+export function alsoReadableIn(
+  access: ListFoundryAccessResponse,
+  ontologyId: string,
+  targets: readonly FoundryAccessTarget[],
+): string[] {
+  const tables = new Set(
+      targets.flatMap((t) =>
+        t.kind === "KIND_TABLE" ? [`${t.connectorId}\u001f${t.table}`] : [],
+      ),
+    ),
+    sets = new Set(
+      targets.flatMap((t) =>
+        t.kind === "KIND_DOCUMENT_SET" ? [t.documentSetId || ""] : [],
+      ),
+    );
+  return (access.ontologies || [])
+    .filter(
+      (o) =>
+        o.ontologyId !== ontologyId &&
+        ((o.inputs?.tables || []).some((t) =>
+          tables.has(`${t.connectorId}\u001f${t.table}`),
+        ) ||
+          (o.inputs?.documentSets || []).some(
+            (s) => !!s.documentSetId && sets.has(s.documentSetId),
+          )),
+    )
+    .map((o) => o.ontologyId || "");
+}
+
+/**
+ * A principal's own subgraph grants in one line for the lists, by
+ * ontology, one that gives nothing marked: "By subgraph: billing and core
+ * of Contracts by area"; "" for none.
+ *
+ *     subgraphGrantsLine([billingActive, coreNotInVersion], name)
+ *     // "By subgraph: billing and core (not applied) of Contracts by area"
+ */
+export function subgraphGrantsLine(
+  rows: readonly FoundrySubgraphGrant[],
+  ontologyName: (id: string) => string,
+): string {
+  const by = new Map<string, string[]>();
+  for (const r of rows) {
+    const o = r.ontologyId || "";
+    by.set(o, [
+      ...(by.get(o) || []),
+      `${r.subgraph || ""}${gives(grantState(r)) ? "" : " (not applied)"}`,
+    ]);
+  }
+  return by.size
+    ? `By subgraph: ${[...by].map(([o, names]) => `${joinAnd(names)} of ${ontologyName(o)}`).join("; ")}`
+    : "";
+}
+
+/**
+ * Who holds each subgraph of one ontology, for the Ontologies list: "By
+ * subgraph: billing (Alan Turing, Support agent), core (Alan Turing)", in
+ * name order; "" when none is granted.
+ */
+export function subgraphHoldersLine(
+  rows: readonly FoundrySubgraphGrant[],
+  ontologyId: string,
+  principalName: (p: FoundryPrincipal) => string,
+): string {
+  const by = new Map<string, string[]>();
+  for (const r of rows.filter((r) => r.ontologyId === ontologyId)) {
+    const name = r.subgraph || "";
+    by.set(name, [...(by.get(name) || []), principalName(r.principal || {})]);
+  }
+  return by.size
+    ? `By subgraph: ${[...by]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, who]) => `${name} (${who.join(", ")})`)
+        .join(", ")}`
+    : "";
 }
 
 // ---------------------------------------------------------------- members
@@ -661,10 +1201,13 @@ export function restrictedHoldingNothing(
   const restricted = new Set(access.restrictedUserIds || []);
   return people.filter((m) => {
     const id = m.user?.id || "";
+    const p: Principal = { kind: "KIND_USER", id };
     return (
       m.role === "WORKSPACE_ROLE_MEMBER" &&
       restricted.has(id) &&
-      heldGrants(access, { kind: "KIND_USER", id }).length === 0
+      heldGrants(access, p).length === 0 &&
+      // A subgraph grant holds them even while it gives nothing.
+      heldSubgraphGrants(access, p).length === 0
     );
   });
 }

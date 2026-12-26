@@ -180,7 +180,7 @@ test("owners and admins manage the install's people", async ({ page }) => {
   await page.getByRole("button", { name: "Remove Eve Adler" }).click();
   await page
     .getByRole("dialog", { name: "Remove Eve Adler?" })
-    .getByRole("button", { name: "Remove" })
+    .getByRole("button", { name: "Remove member" })
     .click();
   await expect(page.getByText("Eve Adler was removed.")).toBeVisible();
   await expect(members.getByRole("listitem")).toHaveCount(2);

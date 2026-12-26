@@ -1129,6 +1129,7 @@ export function refusalText(
  * waitingText(); // "Approved. Writing it to this load…"
  * waitingText("extract"); // "Approved. Another job is running, so this waits: …"
  * waitingText(null, "prop"); // "Decision saved. Sending it to this load…"
+ * waitingText("reload"); // "Approved. A reload is running, so this waits: it’s written to this load when that ends."
  */
 export function waitingText(
   live?: string | null,
@@ -1140,6 +1141,8 @@ export function waitingText(
         return "Decision saved. Linking this name in this load…";
       case "load":
         return "Decision saved. A load is running, so this waits: it’s linked when that ends if this load is still current, and otherwise the next load applies it.";
+      case "reload":
+        return "Decision saved. A reload is running, so this waits: it’s linked in this load when that ends.";
       default:
         return "Decision saved. Another job is running, so this waits: it’s linked in this load when that ends.";
     }
@@ -1153,6 +1156,10 @@ export function waitingText(
       return value
         ? "Decision saved. A load is running, so this waits: it’s applied when that ends, to the load that is current then."
         : "Approved. A load is running, so this waits: it’s written when that ends, to the load that is current then.";
+    case "reload":
+      return value
+        ? "Decision saved. A reload is running, so this waits: it’s applied to this load when that ends."
+        : "Approved. A reload is running, so this waits: it’s written to this load when that ends.";
     default:
       return value
         ? "Decision saved. Another job is running, so this waits: it’s applied to this load when that ends."

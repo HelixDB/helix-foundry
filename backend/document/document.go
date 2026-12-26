@@ -1,7 +1,9 @@
 // Package document keeps Foundry documents in the Foundry data bucket. The
 // browser PUTs a document's bytes straight to S3 through a presigned URL that
 // signs their length, type and SHA-256, so the bytes never pass through the
-// backend; completing the upload reads them back and checks all three. The
+// backend; completing the upload reads them back and checks all three. (An
+// install on Azure keeps the bucket in Blob Storage, whose presigned URL
+// signs none of them: that check is then what holds them.) The
 // document worker writes what reading a table file or a PDF gave beside it,
 // once, and the graph worker saves each document's extraction artifacts
 // there too.
@@ -38,6 +40,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -179,7 +182,7 @@ type s3API interface {
 // Store keeps documents and their artifacts in one bucket.
 type Store struct {
 	api       s3API
-	presigner *s3.PresignClient
+	presigner objectstore.Presigner
 	bucket    string
 	now       func() time.Time
 }
@@ -188,6 +191,12 @@ type Store struct {
 // credentials; it makes no request.
 func New(client *s3.Client, bucket string) *Store {
 	return &Store{api: client, presigner: s3.NewPresignClient(client), bucket: bucket, now: time.Now}
+}
+
+// On is a Store of bucket in objects: S3's (objectstore.S3), or another
+// store making S3's calls, such as Azure Blob's.
+func On(objects *objectstore.Store, bucket string) *Store {
+	return &Store{api: objects.API, presigner: objects.Presigner, bucket: bucket, now: time.Now}
 }
 
 // PresignPut signs a PUT of the declared bytes to key, valid for ttl. S3 refuses

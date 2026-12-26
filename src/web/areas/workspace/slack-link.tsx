@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Link2Off, MessageSquare } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { tabStorage } from "../data/sign-ins";
 import {
   Button,
@@ -62,7 +62,7 @@ export function SlackLinkPage() {
       setLinked(true);
       notify("Your Slack account is linked");
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setLinking(false);
     }
@@ -103,7 +103,7 @@ export function SlackLinkPage() {
             ? "Helix Foundry for Slack isn’t available here"
             : "This link can’t be used"
         }
-        text={sentence(preview.error.message)}
+        text={errorText(preview.error)}
         action={settings}
       />
     </div>

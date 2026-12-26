@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
   type CSSProperties,
@@ -25,7 +26,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { FoundryDocument } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
@@ -36,6 +37,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   SkeletonText,
   StatusBadge,
   TabPanel,
@@ -44,7 +46,6 @@ import {
   cx,
   formatDate,
   formatNumber,
-  formatRelative,
   plural,
   useTabParam,
 } from "../../kit";
@@ -73,6 +74,7 @@ import { ReviewGroups } from "../reviews/groups";
 import { SavedDecisions, SettleReview } from "../reviews/settle";
 import { ontologyName, useOntology } from "../ontology/scope";
 import { DocumentView, PageBreak, PdfReadCallout } from "./document-view";
+import { SelectionToolbar } from "./selection-toolbar";
 import type { MarkRun } from "./marks";
 import {
   documentQueries,
@@ -678,6 +680,8 @@ export function DocumentPage({ documentId }: { documentId: string }) {
     [x, pdf, original.data],
   );
   const [tab, setTab] = useTabParam(tabs);
+  // The text, which a selection in asks Founder about (SelectionToolbar).
+  const textHost = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(""),
     [hovered, setHovered] = useState("");
   // A link to a span opens on it; a link to any span marks it too.
@@ -726,7 +730,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
               ? "This document doesn’t exist in this workspace"
               : "Couldn’t load this document"
           }
-          text={doc.error?.message}
+          text={errorText(doc.error)}
           action={
             <ButtonLink to={paths.ontologyConnections(o)}>
               Connections
@@ -802,9 +806,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
             {setName && <Tag icon={FolderOpen}>{setName}</Tag>}
             <span>{formatBytes(d.sizeBytes)}</span>
             {x && <span>{plural(x.sections.length, "section")}</span>}
-            <span title={formatDate(d.createdAt)}>
-              Uploaded {formatRelative(d.createdAt || "")}
-            </span>
+            <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
           </>
         }
         actions={
@@ -863,26 +865,34 @@ export function DocumentPage({ documentId }: { documentId: string }) {
             {shown && original.isLoading ? (
               <SkeletonText lines={8} />
             ) : shown ? (
-              <DocumentText
-                x={shown}
-                types={types}
-                markdown={viewer.kind === "markdown"}
-                mdx={mdx}
-                pages={pages}
-                active={active}
-                hovered={hovered}
-                target={target}
-                facts={facts.data}
-                entity={(e) => link(paths.entity(o, e))}
-                open={(t) => {
-                  setTab(t.kind === "fact" ? "facts" : "review");
-                  show(
-                    t.kind === "fact"
-                      ? `fact-${t.factKey}`
-                      : `review-${t.review}`,
-                  );
-                }}
-              />
+              <>
+                <div ref={textHost}>
+                  <DocumentText
+                    x={shown}
+                    types={types}
+                    markdown={viewer.kind === "markdown"}
+                    mdx={mdx}
+                    pages={pages}
+                    active={active}
+                    hovered={hovered}
+                    target={target}
+                    facts={facts.data}
+                    entity={(e) => link(paths.entity(o, e))}
+                    open={(t) => {
+                      setTab(t.kind === "fact" ? "facts" : "review");
+                      show(
+                        t.kind === "fact"
+                          ? `fact-${t.factKey}`
+                          : `review-${t.review}`,
+                      );
+                    }}
+                  />
+                </div>
+                <SelectionToolbar
+                  host={textHost}
+                  name={d.name || "this document"}
+                />
+              </>
             ) : read && !ontology.tenantId ? (
               <EmptyState
                 size="sm"
@@ -896,7 +906,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
               <SkeletonText lines={8} />
             ) : read && graph.error ? (
               <p role="alert" className="on-error-text">
-                Couldn’t read it from the database: {graph.error.message}{" "}
+                Couldn’t read it from the database. {errorText(graph.error)}{" "}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -951,7 +961,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
                 <ul className="dc-doc-list" aria-label="Facts">
                   {facts.error && (
                     <li role="alert" className="on-error-text">
-                      Couldn’t read the facts: {facts.error.message}
+                      Couldn’t read the facts. {errorText(facts.error)}
                     </li>
                   )}
                   {factList.map((f) => {

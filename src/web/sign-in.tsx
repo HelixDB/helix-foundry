@@ -564,8 +564,26 @@ function GoogleInApp({
           onClose={() => setOpen(false)}
           footer={
             <>
-              <Button onClick={copyLink}>
-                {copy === "copied" ? "Link copied" : "Copy link"}
+              <Button
+                className="hf-copy"
+                data-copied={copy === "copied" ? "" : undefined}
+                onClick={copyLink}
+              >
+                {/* Both labels hold the width, so nothing beside it moves. */}
+                <span className="hf-copy-swap">
+                  <span
+                    className="hf-copy-rest"
+                    aria-hidden={copy === "copied" || undefined}
+                  >
+                    Copy link
+                  </span>
+                  <span
+                    className="hf-copy-done"
+                    aria-hidden={copy !== "copied" || undefined}
+                  >
+                    Link copied
+                  </span>
+                </span>
               </Button>
               {browser && (
                 <ButtonAnchor

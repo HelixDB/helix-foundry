@@ -1,0 +1,147 @@
+/* toast-stack.css — the look and the motion of the stack. Pair it with toast-stack.js. The script only
+   writes where each toast goes (transform, opacity, clip-path and --ts-c, the content's opacity); every
+   move is a transition defined here, so a new state always starts from where a toast is right now.
+
+   Everything is sized in em from the stack's font-size (14px), so one font-size scales the whole stack.
+   --ts-gap and --ts-peek are read by the script through row-gap and column-gap on the list. */
+
+.ts {
+  --ts-bg: #fff;
+  --ts-ink: #1d1d1f;
+  --ts-muted: #6e6e76;
+  --ts-line: rgb(0 0 0 / .08);
+  --ts-chip: #f1f1f3;
+  --ts-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 8px 24px -6px rgb(0 0 0 / .12);
+  --ts-success: #1f9d55;
+  --ts-error: #d93b3b;
+  --ts-warning: #d98a1c;
+  --ts-info: #2b6cd9;
+  --ts-width: 25.5em;              /* 356px */
+  --ts-radius: .857em;             /* 12px */
+  --ts-gap: .714em;                /* between toasts when the stack is fanned out */
+  --ts-peek: 1em;                  /* how far each toast behind shows past the one in front */
+  --ts-offset: 1.714em;            /* from the viewport edge */
+  /* the stack's spring: critically damped, no overshoot (the script's ENTER) */
+  --ts-ease: cubic-bezier(.2, .8, .2, 1);
+  --ts-move: 440ms;                /* enter, restack, fan out, fold back */
+  --ts-exit: 260ms;
+  position: fixed; z-index: 2147483000;
+  width: var(--ts-width); max-width: calc(100vw - 2 * var(--ts-offset));
+  font-size: 14px; line-height: 1.43; letter-spacing: -.006em;
+  -webkit-font-smoothing: antialiased;
+  pointer-events: none;            /* only the toasts (and the gaps between them, fanned out) take the pointer */
+  outline: none;
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  .ts { --ts-ease: linear(0, 0.0384, 0.1263, 0.2348, 0.347, 0.4533, 0.549, 0.6322, 0.703, 0.762, 0.8106, 0.8501, 0.882, 0.9074, 0.9277, 0.9437, 0.9563, 0.9662, 0.9739, 0.9799, 0.9845, 0.9881, 0.9909, 0.993, 0.9947, 0.9959, 0.9969, 0.9976, 0.9982, 0.9986, 1); }
+}
+@media (prefers-color-scheme: dark) {
+  .ts { --ts-bg: #1b1b1e; --ts-ink: #f2f2f3; --ts-muted: #8e8e93; --ts-line: rgb(255 255 255 / .08); --ts-chip: #27272b;
+    --ts-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 10px 28px -6px rgb(0 0 0 / .5); --ts-success: #4cc27a; --ts-error: #ff6b6b; --ts-warning: #f0a83a; --ts-info: #7aa5ff; }
+}
+
+/* where the stack sits. The lift is set by the script from [data-toast-avoid] elements (a tab bar, a sticky CTA,
+   a floating button), so toasts never cover the primary action; the safe area keeps them off the home indicator */
+.ts[data-position^="bottom"] { bottom: calc(max(var(--ts-offset), var(--ts-lift, 0px) + var(--ts-gap)) + env(safe-area-inset-bottom, 0px)); }
+.ts[data-position^="top"] { top: calc(max(var(--ts-offset), var(--ts-lift, 0px) + var(--ts-gap)) + env(safe-area-inset-top, 0px)); }
+.ts[data-position$="right"] { right: calc(var(--ts-offset) + env(safe-area-inset-right, 0px)); }
+.ts[data-position$="left"] { left: calc(var(--ts-offset) + env(safe-area-inset-left, 0px)); }
+.ts[data-position$="center"] { left: 50%; translate: -50% 0; }
+@media (max-width: 600px) {                /* phones: full width, centered, whatever the corner */
+  .ts[data-position] { --ts-offset: 1.143em; left: var(--ts-offset); right: var(--ts-offset); width: auto; max-width: none; translate: none; }
+}
+
+.ts-list {
+  position: relative; height: 0; margin: 0; padding: 0; list-style: none;
+  row-gap: var(--ts-gap); column-gap: var(--ts-peek);
+}
+/* the hit area: as tall as the stack (the script sets --ts-hit), scaled rather than sized, so it never lays out.
+   Fanned out, it covers the gaps between toasts, so moving across them keeps the hover */
+.ts-list::before { content: ""; position: absolute; left: 0; right: 0; height: 1px; transform: scaleY(var(--ts-hit, 0)); pointer-events: auto; }
+.ts[data-position^="bottom"] .ts-list::before { bottom: 0; transform-origin: 50% 100%; }
+.ts[data-position^="top"] .ts-list::before { top: 0; transform-origin: 50% 0; }
+.ts-toast { pointer-events: auto; }
+
+/* a toast: icon, content, close. Its own content opacity (--ts-c) fades the text of the toasts behind */
+.ts-toast {
+  position: absolute; left: 0; right: 0; box-sizing: border-box;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; column-gap: .714em;
+  padding: 1em 1.143em;
+  border-radius: var(--ts-radius);
+  background: var(--ts-bg); color: var(--ts-ink);
+  box-shadow: inset 0 0 0 1px var(--ts-line), var(--ts-shadow);   /* an inset ring: it survives the clip of a toast behind */
+  overflow: clip;                  /* the content stays inside while the height follows a morph */
+  touch-action: pan-y;             /* horizontal swipes are ours; vertical scrolling stays the page's */
+  user-select: none; -webkit-user-select: none;
+  will-change: transform;
+  transition: transform var(--ts-move) var(--ts-ease), clip-path var(--ts-move) var(--ts-ease), opacity 240ms cubic-bezier(.2, 0, 0, 1);
+}
+.ts[data-position$="center"] .ts-toast { touch-action: pan-x; }
+.ts[data-position^="bottom"] .ts-toast { top: 0; transform-origin: 50% 0; }   /* lifted by its height in the transform */
+.ts[data-position^="top"] .ts-toast { top: 0; transform-origin: 50% 100%; }
+.ts-icon, .ts-main { opacity: var(--ts-c, 1); transition: opacity 200ms cubic-bezier(.2, 0, 0, 1); }
+.ts-toast[data-exit] { pointer-events: none;
+  transition: transform var(--ts-exit) cubic-bezier(.4, 0, .2, 1), clip-path var(--ts-exit) cubic-bezier(.4, 0, .2, 1), opacity calc(var(--ts-exit) * .8) cubic-bezier(.4, 0, 1, 1); }
+.ts-toast[data-swiping] { transition: none; cursor: grabbing; }
+.ts-toast[data-exit][data-swiped] { transition: transform 240ms cubic-bezier(.2, 0, 0, 1), opacity 200ms cubic-bezier(.2, 0, 0, 1); }
+.ts-toast:focus-visible { outline: 2px solid var(--ts-ink); outline-offset: 2px; }
+
+.ts-main { position: relative; min-width: 0; }
+.ts-content { display: flex; align-items: center; gap: .857em; }
+.ts-was { position: absolute; inset: 0 0 auto 0; pointer-events: none; }   /* the old content, leaving, out of the flow */
+.ts-text { flex: 1; min-width: 0; }
+.ts-title { font-weight: 520; overflow-wrap: anywhere; }
+.ts-desc { margin-top: .143em; color: var(--ts-muted); font-size: .929em; overflow-wrap: anywhere; }
+
+.ts-action {
+  flex: none; height: 2.143em; padding: 0 .857em; border: 0; border-radius: .571em;
+  background: var(--ts-ink); color: var(--ts-bg); font: inherit; font-weight: 520; cursor: pointer;
+}
+.ts-action:focus-visible { outline: 2px solid var(--ts-ink); outline-offset: 2px; }
+.ts-close {
+  flex: none; width: 1.429em; height: 1.429em; margin: 0 -.286em 0 0; padding: 0; border: 0; border-radius: .714em;
+  background: transparent; color: var(--ts-muted); cursor: pointer;
+  opacity: 0; transition: opacity 160ms cubic-bezier(.2, 0, 0, 1);
+}
+.ts-close svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+@media (hover: hover) { .ts-toast:hover .ts-close { opacity: var(--ts-c, 1); } }
+@media (hover: none) { .ts-close { display: none; } }               /* on touch, a swipe dismisses */
+.ts-close:focus-visible { opacity: 1; outline: 2px solid var(--ts-ink); outline-offset: 1px; }
+
+/* the count of a repeated toast: tabular figures, so ×9 → ×10 only grows by a digit */
+.ts-count {
+  position: relative; display: inline-flex; align-items: center; gap: .1em; vertical-align: .1em;
+  height: 1.5em; margin-left: .5em; padding: 0 .5em; border-radius: .75em; overflow: clip;
+  background: var(--ts-chip); color: var(--ts-muted); font-size: .857em; font-weight: 560; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ts-count .ts-was { inset: auto; right: .5em; }
+
+/* the icon: a spinner, a countdown ring or a coloured disc with a glyph; the script morphs one into the next */
+.ts-icon { display: none; width: 1.286em; height: 1.286em; margin-top: .071em; color: var(--ts-tone, var(--ts-muted)); }
+.ts-toast[data-icon] .ts-icon { display: block; }
+.ts-icon svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ts-toast[data-type="success"] { --ts-tone: var(--ts-success); }
+.ts-toast[data-type="error"] { --ts-tone: var(--ts-error); }
+.ts-toast[data-type="warning"] { --ts-tone: var(--ts-warning); }
+.ts-toast[data-type="info"] { --ts-tone: var(--ts-info); }
+.ts-track, .ts-ring { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.ts-ring { rotate: -90deg; }
+.ts-disc { fill: currentColor; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.ts-glyph { fill: none; stroke: var(--ts-bg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 2; opacity: 0; }
+.ts-toast[data-icon="spin"] .ts-ring, .ts-toast[data-from="spin"]:not([data-icon="ring"]) .ts-ring { stroke-dasharray: .28 1; animation: ts-spin 900ms linear infinite; }
+.ts-toast[data-icon="spin"] .ts-ring { opacity: 1; }
+.ts-toast[data-icon="spin"] .ts-track, .ts-toast[data-icon="ring"] .ts-track { opacity: .18; }
+.ts-toast[data-icon="ring"] .ts-ring, .ts-toast[data-from="ring"] .ts-ring { stroke-dasharray: 1 2; }
+.ts-toast[data-icon="ring"] .ts-ring { opacity: 1; }
+.ts-toast[data-icon="disc"] .ts-disc, .ts-toast[data-icon="disc"] .ts-glyph { opacity: 1; }
+@keyframes ts-spin { from { rotate: -90deg; } to { rotate: 270deg; } }
+
+.ts-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* reduced motion: toasts fade in place. Nothing slides, scales, grows or fans out with motion; the states still
+   change, and the spinner and countdown still turn, because they are information */
+@media (prefers-reduced-motion: reduce) {
+  .ts-toast, .ts-toast[data-exit], .ts-toast[data-exit][data-swiped] { transition: opacity 150ms linear, transform 0s, clip-path 0s; }
+  .ts-icon, .ts-main { transition-duration: 150ms; }
+}

@@ -7,6 +7,7 @@ import {
   redo,
   undo,
   type Kept,
+  type Moved,
 } from "@/web/areas/automations/history";
 
 // The Workflows editor's undo and redo: what each keeps, merges, gives back
@@ -83,5 +84,27 @@ describe("undo and redo", () => {
       past: [kept("a!", 1), kept(null)],
       future: [kept("c!", 2)],
     });
+  });
+
+  it("keeps a move beside the drafts: undone, it goes back to where its steps were, and forward again", () => {
+    type E = K | Moved<Record<string, { x: number; y: number }>>;
+    const was: E = { places: { a: { x: 0, y: 0 } }, where: "steps" };
+    const h = record<E>(
+      record<E>(emptyHistory<E>(), kept(null), false),
+      was,
+      false,
+    );
+    // Undo hands back where the steps were, keeping where they are now.
+    const back = undo<E>(h, { places: { a: { x: 40, y: 0 } } })!;
+    expect(back.to).toEqual(was);
+    expect(back.history.future).toEqual([
+      { places: { a: { x: 40, y: 0 } }, where: "steps" },
+    ]);
+    const again = redo<E>(back.history, { places: { a: { x: 0, y: 0 } } })!;
+    expect(again.to).toEqual({
+      places: { a: { x: 40, y: 0 } },
+      where: "steps",
+    });
+    expect(again.history).toEqual(h);
   });
 });

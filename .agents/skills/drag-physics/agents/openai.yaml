@@ -1,0 +1,3 @@
+interface:
+  display_name: "Drag physics"
+  short_description: "Sheets, swipes, rows, pull to refresh and throws that follow the finger and let go with momentum"

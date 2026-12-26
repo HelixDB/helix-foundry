@@ -13,7 +13,7 @@ import {
   formatDate,
 } from "../../kit";
 import { trackBeforeLeaving } from "../../analytics";
-import { canManage, useWorkspace } from "../../ui";
+import { canManage, useWorkspace, LoadFailed } from "../../ui";
 import { connectorKindsQuery } from "../data/data-api";
 import {
   PAID_TIERS,
@@ -35,6 +35,7 @@ import {
   type PlanSummary,
   type Tier,
 } from "./plan";
+import { errorText } from "../../api";
 
 // Settings › Plan: the workspace's Foundry plan (Free, Pro or Max)
 // as Autumn reports it, buying Pro or Max (on Stripe Checkout, or at once with a card on file), switching
@@ -90,7 +91,7 @@ async function purchase(
   } catch (err) {
     if (checkoutFailure(err) === "refused") throw err;
     rememberCheckout(workspaceId, tier);
-    return { tier, unsure: (err as Error).message };
+    return { tier, unsure: errorText(err) };
   }
 }
 
@@ -157,7 +158,7 @@ function UpgradeDialog({
             // Stays pending while the browser leaves for Stripe.
             if (outcome) onDone(outcome);
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
             setPending(false);
           }
         }}
@@ -261,7 +262,7 @@ function SwitchDialog({
           const outcome = await purchase(id, to);
           if (outcome) onDone(outcome);
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorText(err));
           setPending(false);
         }
       }}
@@ -385,7 +386,7 @@ export function BillingTab() {
       notify(message(next));
       setCancelling(false);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setBusy(null);
     }
@@ -397,7 +398,7 @@ export function BillingTab() {
       await trackBeforeLeaving("billing_portal_opened");
       window.location.assign(url);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
       setBusy(null);
     }
   };
@@ -478,12 +479,11 @@ export function BillingTab() {
           <SkeletonText lines={2} />
         ) : plan.error ? (
           <div className="wk-plan-error">
-            <p role="alert" className="hf-form-error">
-              Couldn’t read the plan. {plan.error.message}
-            </p>
-            <Button size="sm" onClick={() => void plan.refetch()}>
-              Retry
-            </Button>
+            <LoadFailed
+              what="the plan"
+              error={plan.error}
+              retry={plan.refetch}
+            />
           </div>
         ) : (
           <div className="wk-plan-current">

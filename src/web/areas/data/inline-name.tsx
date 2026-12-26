@@ -6,9 +6,11 @@ import { useWorkspace } from "../../ui";
 // A name in the Documents panel's tree that owners and admins rename in place, as
 // helix-foundry's suggested ontology renames a type: the pencil (or F2 on
 // its row) swaps the name for a field, Enter or leaving it saves, Escape
-// cancels, and the focus goes back to its row. While the new name saves it
-// shows, so the old one doesn't flash back. Document sets and documents use
-// it. A name that links covers its row, and
+// cancels, and the focus goes back to its row. The new name shows from
+// Enter until the name read again replaces the old one (the save settles
+// before that read: ui.tsx useAction), so the old one doesn't flash back; a
+// save that failed (`save` resolves to anything but true) puts the old one
+// back. Document sets and documents use it. A name that links covers its row, and
 // takes no Tab stop of its own: its row's treeitem does, and Enter on it
 // follows the link.
 
@@ -34,12 +36,18 @@ export function InlineName({
   maxLength: number;
   // Why a new name can't be used, said in a toast instead of saving it.
   check?: (value: string) => string | undefined;
-  save: (value: string) => Promise<unknown>;
+  // True once saved.
+  save: (value: string) => Promise<boolean | undefined>;
 }) {
   const { notify } = useWorkspace();
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState(""),
-    [saving, setSaving] = useState<string | null>(null);
+    // The name being saved, and the name it replaces.
+    [saving, setSaving] = useState<{ value: string; from: string } | null>(
+      null,
+    );
+  // The name read again (or any other change of it) takes over.
+  if (saving && name !== saving.from) setSaving(null);
   // Enter's or Escape's blur must not finish a second time.
   const editingRef = useRef(false);
   editingRef.current = editing;
@@ -61,13 +69,16 @@ export function InlineName({
       problem = keep && value && value !== name ? check?.(value) : undefined;
     if (problem) notify(problem, true);
     else if (keep && value && value !== name) {
-      setSaving(value);
-      void save(value).finally(() => setSaving(null));
+      setSaving({ value, from: name });
+      void save(value).then(
+        (saved) => saved !== true && setSaving(null),
+        () => setSaving(null),
+      );
     }
     refocus.current = back;
     setEditing(false);
   };
-  const shown = saving ?? name,
+  const shown = saving?.value ?? name,
     title = hint ? `${shown}\n${hint}` : shown;
   if (editing)
     return (
@@ -81,6 +92,9 @@ export function InlineName({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => finish(true, false)}
         onKeyDown={(e) => {
+          // Enter and Escape confirm or cancel an IME's composition, not
+          // the name.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key !== "Enter" && e.key !== "Escape") return;
           // Focus returns to the pencil before keyup, which would otherwise
           // press it.

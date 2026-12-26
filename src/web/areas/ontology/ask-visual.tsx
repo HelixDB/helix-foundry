@@ -14,11 +14,13 @@ import type { Naming } from "../explore/naming";
 import {
   Button,
   DataGrid,
+  RollingNumber,
   Segmented,
   Skeleton,
   formatNumber,
   plural,
   type GridColumn,
+  NoValue,
 } from "../../kit";
 import type {
   OntologyQuery,
@@ -60,26 +62,26 @@ function Cell({ cell, href }: { cell: VisualCell; href: Href }) {
     case "entity": {
       const to = href(cell.ref);
       return to ? (
-        <Link to={to} className="ak-visual-entity" title={cell.name}>
+        <Link to={to} className="ak-visual-entity hf-grid-text">
           {cell.name}
         </Link>
       ) : (
-        <span title={cell.name}>{cell.name}</span>
+        <span className="hf-grid-text">{cell.name}</span>
       );
     }
     case "number":
-      return <>{formatNumber(cell.value)}</>;
+      return <span className="hf-grid-text">{formatNumber(cell.value)}</span>;
     case "text":
-      return (
-        <span
-          className={cell.untrusted ? "ak-untrusted" : undefined}
-          title={cell.untrusted ? `From a document: ${cell.text}` : cell.text}
-        >
+      // A document's value says so on hover, cut or not.
+      return cell.untrusted ? (
+        <span className="ak-untrusted" title={`From a document: ${cell.text}`}>
           {cell.text}
         </span>
+      ) : (
+        <span className="hf-grid-text">{cell.text}</span>
       );
     case "none":
-      return <span className="hf-null">—</span>;
+      return <NoValue />;
   }
 }
 
@@ -106,22 +108,36 @@ function ResultTable({
       ),
     [table],
   );
-  const columns = useMemo(
-    () =>
-      table.columns.map(
-        (c, i): GridColumn<Row> => ({
-          key: `c${i}`,
-          label: c.label,
-          type: c.numeric ? "number" : "string",
-          // Narrower than the grid's defaults, so a tile's table shows more
-          // columns before it scrolls sideways.
-          width: c.numeric ? 110 : 150,
-          sortValue: (r) => sortValue(r[`c${i}`]),
-          render: (r) => <Cell cell={r[`c${i}`]!} href={href} />,
-        }),
-      ),
-    [table, href],
-  );
+  const columns = useMemo(() => {
+    // The first text column (the name) takes what the frame has left, so
+    // "Customer | Customer currency" isn't split down the middle.
+    const name = table.columns.findIndex((c) => !c.numeric);
+    // Each column as wide as its heading or its longest value in the first
+    // rows (a cell's 13px face is about 7.4px a character, padded 10px a
+    // side; a heading's 12px is about 6.8px, with its type mark and sort
+    // arrow), within bounds: a short id column doesn't take a name's room,
+    // and a long heading doesn't cut the names short.
+    const chars = (c: VisualCell | undefined) =>
+      !c || c.kind === "none"
+        ? 1
+        : c.kind === "number"
+          ? formatNumber(c.value).length
+          : [...cellText(c)].length;
+    const sample = table.rows.slice(0, 50);
+    return table.columns.map((c, i): GridColumn<Row> => {
+      const longest = Math.max(0, ...sample.map((r) => chars(r[i]))),
+        need = Math.max(longest * 7.5 + 22, [...c.label].length * 7 + 56);
+      return {
+        key: `c${i}`,
+        label: c.label,
+        type: c.numeric ? "number" : "string",
+        width: Math.min(c.numeric ? 180 : 240, Math.max(80, Math.ceil(need))),
+        grow: i === name,
+        sortValue: (r) => sortValue(r[`c${i}`]),
+        render: (r) => <Cell cell={r[`c${i}`]!} href={href} />,
+      };
+    });
+  }, [table, href]);
   const more = rows.length > PREVIEW;
   return (
     <DataGrid
@@ -130,7 +146,9 @@ function ResultTable({
       rows={rows}
       columns={columns}
       rowHeight={ROW}
-      maxHeight={more && !all ? HEAD + PREVIEW * ROW + 2 : 440}
+      // The preview ends on its last row, its bottom rule given to the
+      // foot's: no sliver of the next row shows under it.
+      maxHeight={more && !all ? HEAD + PREVIEW * ROW - 1 : 440}
       footer={
         more ? (
           <Button
@@ -140,7 +158,9 @@ function ResultTable({
             aria-expanded={all}
             onClick={() => setAll((v) => !v)}
           >
-            {all ? "Show fewer rows" : `Show all ${plural(rows.length, "row")}`}
+            {all
+              ? "Show fewer rows"
+              : `Show ${plural(rows.length - PREVIEW, "more row")}`}
           </Button>
         ) : undefined
       }
@@ -164,6 +184,7 @@ export function AskVisual({
   untitled,
   actions,
   naming,
+  busy,
 }: {
   output: QueryOutput;
   query: OntologyQuery;
@@ -176,6 +197,8 @@ export function AskVisual({
   untitled?: boolean;
   actions?: ReactNode;
   naming?: Naming;
+  // Drawn from an earlier read while a new one lands (a dashboard's tile).
+  busy?: boolean;
 }) {
   const plan = useMemo(
     () => visualPlan(output, query, hint, naming),
@@ -193,7 +216,11 @@ export function AskVisual({
   const axes = chart ? `${chart.measure} by ${chart.label}` : "";
   const note = [axes, plan.note, cut].filter(Boolean).join(" · ");
   return (
-    <figure className="ak-visual" aria-labelledby={titleId}>
+    <figure
+      className="ak-visual"
+      aria-labelledby={titleId}
+      aria-busy={busy || undefined}
+    >
       <div className="ak-visual-head">
         <div
           id={titleId}
@@ -220,7 +247,14 @@ export function AskVisual({
       </div>
       {plan.kind === "figure" ? (
         <p className="ak-figure">
-          <span className="ak-figure-value">{cellText(plan.value)}</span>
+          {plan.value.kind === "number" ? (
+            <RollingNumber
+              className="ak-figure-value"
+              value={plan.value.value}
+            />
+          ) : (
+            <span className="ak-figure-value">{cellText(plan.value)}</span>
+          )}
           {plan.detail && (
             <span className="ak-figure-detail">{plan.detail}</span>
           )}

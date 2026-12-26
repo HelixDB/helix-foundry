@@ -69,10 +69,14 @@ describe("categories", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
+      "paypal",
+      "mollie",
       "sevdesk",
       "dealhub",
       "apollo",
+      "rest",
       "ebay",
       "events",
       "nope",
@@ -143,11 +147,16 @@ describe("the catalog", () => {
       "attio",
       "hubspot",
       "apollo",
+      "rest",
       "shopify",
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
+      "triple_whale",
+      "paypal",
+      "mollie",
       "ebay",
       "sevdesk",
       "dealhub",
@@ -350,6 +359,7 @@ describe("the kinds a workspace may add", () => {
     expect(found("feedback")).toEqual(["ebay"]);
     expect(found("bookkeeping")).toEqual(["sevdesk"]);
     expect(found("Invoices")).toContain("sevdesk");
+    expect(found("order attribution")).toEqual(["triple_whale"]);
     expect(found("cpq")).toEqual(["dealhub"]);
     expect(found("quote PDFs")).toEqual(["dealhub"]);
     expect(found("sequences")).toEqual(["apollo"]);
@@ -363,7 +373,7 @@ describe("the kinds a workspace may add", () => {
         k.title,
       ]),
     ).toEqual([["microsoft365", "Microsoft Teams"]]);
-    expect(found("http")).toEqual([]);
+    expect(found("http")).toEqual(["rest"]);
     expect(
       addableKinds(every, {
         gateway: true,
@@ -371,7 +381,7 @@ describe("the kinds a workspace may add", () => {
         overHttp: true,
         clay: true,
       }).map(catalogSlug),
-    ).toEqual(["clay", "events"]);
+    ).toEqual(["rest", "clay", "events"]);
     // Clay's tile shows only where the build offers Clay (deployment.ts
     // CLAY): HTTP alone (prod's door, which requires a client_token) isn't.
     expect(found("clay")).toEqual([]);
@@ -382,7 +392,7 @@ describe("the kinds a workspace may add", () => {
         term: "http",
         overHttp: true,
       }).map(catalogSlug),
-    ).toEqual(["events"]);
+    ).toEqual(["rest", "events"]);
     expect(
       addableKinds(every, {
         gateway: true,

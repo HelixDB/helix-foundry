@@ -911,8 +911,10 @@ WHERE w.connector_id=? AND w.workspace_id=? AND w.created_at >= ? AND w.status I
 		q = `SELECT w.finished_at, w.id, w.status, NULL, ` + caused + ` FROM foundry_loads w` + byRun + `
 WHERE w.ontology_id=? AND w.workspace_id=? AND w.created_at >= ? AND w.finished_at IS NOT NULL`
 	case "generation_finished":
+		// A draft's: neither a revision nor a proposal, which drafts no version.
 		q = `SELECT w.finished_at, w.id, w.status, NULL, ` + causeless + ` FROM foundry_ontology_generations w
-WHERE w.ontology_id=? AND w.workspace_id=? AND w.created_at >= ? AND w.status IN ('succeeded', 'failed') AND JSON_EXTRACT(w.input, '$.revise') IS NULL`
+WHERE w.ontology_id=? AND w.workspace_id=? AND w.created_at >= ? AND w.status IN ('succeeded', 'failed')
+  AND JSON_EXTRACT(w.input, '$.revise') IS NULL AND JSON_EXTRACT(w.input, '$.propose') IS NULL`
 	case "document_arrived":
 		q = `SELECT w.uploaded_at AS finished_at, w.id, w.status, NULL, ` + caused + ` FROM foundry_documents w` + byRun + `
 WHERE w.set_id=? AND w.workspace_id=? AND w.created_at >= ? AND w.status='uploaded' AND w.uploaded_at IS NOT NULL`

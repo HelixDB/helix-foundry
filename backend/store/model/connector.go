@@ -155,13 +155,19 @@ type ConnectorSync struct {
 	RequestedByUserID *string
 	CreatedAt         time.Time
 	StartedAt         *time.Time
-	FinishedAt        *time.Time
+	// WindowStart and WindowEnd are the days a windowed sync reads, both
+	// empty for any other.
+	WindowStart, WindowEnd string
+	FinishedAt             *time.Time
 	// LastProgressAt is when its latest attempt last read rows from the
 	// source (MarkConnectorSyncProgress): nil until it reads one, and while
 	// it is queued.
 	LastProgressAt *time.Time
-	Origin         ConnectorSyncOrigin
-	Mode           ConnectorSyncMode
+	// State is how far its latest attempt got; it says something only while
+	// the sync runs.
+	State  ConnectorSyncState
+	Origin ConnectorSyncOrigin
+	Mode   ConnectorSyncMode
 }
 
 // ConnectorSyncOutcome ends a sync's attempt. A non-nil RetryAt requeues it;
@@ -209,9 +215,15 @@ type PushedKeep struct{}
 // syncs is never cut short.
 type PushedNotBefore struct{ At time.Time }
 
+// ScheduleRestore is a windowed sync's: it neither moves nor pauses the
+// schedule, and only makes a connector due again whose next sync the
+// scheduler cleared while this one ran.
+type ScheduleRestore struct{}
+
 // PushedAt syncs at At, whatever was scheduled.
 type PushedAt struct{ At time.Time }
 
+func (ScheduleRestore) pushedNext() {}
 func (PushedKeep) pushedNext()      {}
 func (PushedNotBefore) pushedNext() {}
 func (PushedAt) pushedNext()        {}
@@ -234,6 +246,9 @@ type ConnectorTable struct {
 	ContentDigest []byte
 	// ChangeSeq is the table's newest change batch, 0 before the first.
 	ChangeSeq int64
+	// SourceScope is the connector.WindowReader.Scope its rows were last read
+	// in full under; empty for other tables.
+	SourceScope string
 	// ReconciledAt is the table's last full read.
 	ReconciledAt *time.Time
 }
@@ -275,6 +290,14 @@ type ReplacedSnapshot struct {
 	ReplacedAt  time.Time
 }
 
+// ReplacedSnapshotCursor is where the sweep's pass over the replaced
+// snapshots stands: the last one it looked at, whether it was listed or
+// kept. The zero cursor starts a pass from the oldest.
+type ReplacedSnapshotCursor struct {
+	ReplacedAt time.Time
+	ID         string
+}
+
 // FoundryLoadSource is one snapshot a load job reads, pinned on its first
 // attempt. SyncID, SyncedAt and ChangeSeq come from the same ConnectorTable
 // row as S3Key: the sync that last observed the snapshot, when, and the
@@ -303,4 +326,13 @@ type ConnectorAccountRef struct {
 	AccountID   string
 	// UserID is the member the account acts as.
 	UserID string
+}
+
+// ConnectorSyncState is how far a running sync's attempt is.
+type ConnectorSyncState struct {
+	TablesTotal     int    `json:"tables_total,omitempty"`
+	TablesDone      int    `json:"tables_done,omitempty"`
+	CurrentTable    string `json:"current_table,omitempty"`
+	RowsRead        int64  `json:"rows_read,omitempty"`
+	WaitingOnReport bool   `json:"waiting_on_report,omitempty"`
 }

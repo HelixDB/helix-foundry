@@ -9,10 +9,11 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised } from "../../api";
+import { errorText } from "../../api";
 import { Button, Select } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { useMakeCurrentConfirm } from "../ontology/make-current";
 import type { AgentBundle } from "../ontology/model";
 import { setCurrentVersion } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
@@ -138,6 +139,11 @@ export function AddLinkSaved({
     qc = useQueryClient(),
     navigate = useNavigate();
   const [pending, setPending] = useState(false);
+  // Its subgraphs nobody verified are said first; nothing else asks.
+  const confirm = useMakeCurrentConfirm(
+    versionId,
+    `Make version ${version ?? "?"} current?`,
+  );
   const makeCurrent = async () => {
     setPending(true);
     try {
@@ -149,7 +155,7 @@ export function AddLinkSaved({
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
       navigate(paths.review(o, "ontology"));
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);
@@ -161,12 +167,13 @@ export function AddLinkSaved({
       <div className="hf-form-actions">
         <Button
           variant="primary"
-          pending={pending}
-          onClick={() => void makeCurrent()}
+          pending={pending || confirm.checking}
+          onClick={() => confirm.ask(makeCurrent)}
         >
           Make current and update the load
         </Button>
       </div>
+      {confirm.dialog}
     </div>
   );
 }

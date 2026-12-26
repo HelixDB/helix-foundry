@@ -12,6 +12,7 @@ import {
 import { Database, Loader2, Search, X } from "lucide-react";
 
 import { cn } from "./ui";
+import { useDelayedFlag } from "../../../kit";
 
 import {
   matchLoadedNodes,
@@ -80,9 +81,9 @@ const DROPDOWN_MIN_WIDTH = 320;
 const VIEWPORT_GUTTER = 8;
 
 const VIA_LABEL: Record<SearchHit["via"], string> = {
-  id: "id",
-  text: "text index",
-  contains: "contains",
+  id: "ID",
+  text: "Text index",
+  contains: "Contains",
 };
 
 export function ExplorerSearch({
@@ -122,6 +123,8 @@ export function ExplorerSearch({
   // An id is looked up directly; only text runs the property scan.
   const scanned = parseIdCandidate(trimmed) === null ? scanLabels : [];
   const current = database && database.text === trimmed ? database : null;
+  // The words change at once; the spinner waits, so a quick read never flashes.
+  const reading = useDelayedFlag(current?.status === "loading");
   const items = useMemo<Item[]>(() => {
     if (!trimmed) return [];
     const list: Item[] = matches.map((match) => ({ kind: "canvas", ...match }));
@@ -245,6 +248,9 @@ export function ExplorerSearch({
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // While an IME composes, its arrows pick a candidate and Enter or Escape
+    // settles it: the keys are the IME's until the word is in.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (items.length === 0) return;
       event.preventDefault();
@@ -357,7 +363,7 @@ export function ExplorerSearch({
                     <GroupHeading>In database</GroupHeading>
                     <div {...common} aria-disabled={loading || undefined}>
                       <span className="ex-search-run-icon">
-                        {loading ? (
+                        {reading ? (
                           <Loader2
                             aria-hidden="true"
                             size={14}
@@ -448,7 +454,7 @@ export function ExplorerSearch({
                     </span>
                     {item.kind === "hit" && (
                       <span className="ex-value-chip">
-                        {isLoaded(node.id) ? "loaded" : VIA_LABEL[item.hit.via]}
+                        {isLoaded(node.id) ? "Loaded" : VIA_LABEL[item.hit.via]}
                       </span>
                     )}
                   </div>

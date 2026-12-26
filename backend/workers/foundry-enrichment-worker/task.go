@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.uber.org/dig"
 
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/enrichment"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -53,6 +53,9 @@ type Deps struct {
 	// Plans says which workspaces are on Foundry Pro; nil where it is not sold.
 	Plans ports.PlanReader `optional:"true"`
 	AWS   aws.Config       `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 }
 
 // steps claims and runs steps: enrichment.Worker.
@@ -85,7 +88,7 @@ func New(d Deps) (*Task, error) {
 		return nil, errors.New("foundry-enrichment-worker: db not configured")
 	}
 	cfg := d.Cfg.Foundry.Enrichment
-	store := snapshot.NewS3(s3.NewFromConfig(d.AWS), d.Cfg.Foundry.Sync.DataBucket)
+	store := snapshot.NewS3(objectstore.Or(d.Objects, d.AWS).API, d.Cfg.Foundry.Sync.DataBucket)
 	w := &enrichment.Worker{
 		DB: d.DB, Files: &enrichment.Files{Store: store}, Client: enrichment.NewClient(cfg), Cfg: cfg, WorkerID: id.NewWorkerID(),
 		// Without Foundry plans sold no workspace is on Pro, and no lookup runs.

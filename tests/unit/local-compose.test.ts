@@ -13,8 +13,8 @@ import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 // provider"), so an empty FOUNDRY_AI_PROVIDER must pass none of the others,
 // whatever .env still sets; empty, foundry finds one (the shell's
 // ANTHROPIC_API_KEY and OPENAI_API_KEY pass to it), and "none" is none.
-// tests/stack/run.sh's "none" and its Claude empty every other kind's field,
-// which foundry refuses for Claude ("FOUNDRY_AI_BASE_URL is not used
+// tests/stack/run.sh's "none", its Claude and its Bedrock empty every other
+// kind's field, which foundry refuses ("FOUNDRY_AI_BASE_URL is not used
 // by anthropic"). Needs Docker Compose, which reads the file without a
 // daemon.
 
@@ -111,21 +111,38 @@ function composed(
   return JSON.parse(run.stdout);
 }
 
-/** The FOUNDRY_AI_* tests/stack/run.sh exports, with or without models. */
-function stackShell(models: boolean) {
-  const block =
-    /^if \[ -n "\$\{FOUNDRY_STACK_MODELS:-\}" \]; then$[\s\S]*?^fi$/m.exec(
-      readFileSync("tests/stack/run.sh", "utf8"),
-    )?.[0];
-  expect(block, "run.sh's FOUNDRY_STACK_MODELS block").toBeDefined();
+/** The provider tests/stack/run.sh's flags give the install, or none. */
+type StackProvider = "claude" | "bedrock" | "none";
+
+/** The FOUNDRY_AI_* tests/stack/run.sh exports for `provider`. */
+function stackShell(provider: StackProvider) {
+  // The one top-level if … fi that chooses the install's provider, whatever
+  // order its branches are in.
+  const block = [
+    ...readFileSync("tests/stack/run.sh", "utf8").matchAll(
+      /^if [\s\S]*?^fi$/gm,
+    ),
+  ]
+    .map(([text]) => text)
+    .find((text) => text.includes("FOUNDRY_AI_PROVIDER=none"));
+  expect(block, "run.sh's provider block").toBeDefined();
+  for (const flag of ["FOUNDRY_STACK_MODELS", "FOUNDRY_STACK_BEDROCK"]) {
+    expect(block, `run.sh's ${flag} branch`).toMatch(
+      new RegExp(`^(?:el)?if \\[ -n "\\$\\{${flag}:-\\}" \\]; then$`, "m"),
+    );
+  }
   const run = spawnSync(posixSh, ["-c", `${block}\nenv`], {
     encoding: "utf8",
     env: posixShellEnv({
       PATH: [dirname(posixSh), process.env.PATH]
         .filter(Boolean)
         .join(delimiter),
-      FOUNDRY_STACK_MODELS: models ? "1" : "",
+      FOUNDRY_STACK_MODELS: provider === "claude" ? "1" : "",
+      FOUNDRY_STACK_BEDROCK: provider === "bedrock" ? "1" : "",
       ANTHROPIC_API_KEY: "sk-ant-api03-stack",
+      // Given, so the block reads no secret from AWS.
+      FOUNDRY_BEDROCK_API_KEY: "ABSKc3RhY2s=",
+      FOUNDRY_BEDROCK_REGION: "us-west-2",
     }),
   });
   expect(run.status, run.stderr).toBe(0);
@@ -240,7 +257,7 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
   });
 
   it.skipIf(noPosixSh)(
-    "passes run.sh's Claude, or none, alone, whatever kind local/.env holds",
+    "passes run.sh's Claude, Bedrock, or none, alone, whatever kind local/.env holds",
     () => {
       // Every FOUNDRY_AI_* the AI default reads, as another kind would set it.
       const every = Object.fromEntries(
@@ -252,7 +269,7 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
       );
       expect(Object.keys(every)).toContain("FOUNDRY_AI_BASE_URL");
       for (const env of [CLAUDE, COMPATIBLE, every]) {
-        expect(aiDefault(env, stackShell(true))).toEqual({
+        expect(aiDefault(env, stackShell("claude"))).toEqual({
           ...NONE,
           PROVIDER: "anthropic",
           API_KEY: "sk-ant-api03-stack",
@@ -261,7 +278,17 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
           MODELS__EXTRACT: "claude-haiku-5-5",
           MODELS__VERIFY: "claude-sonnet-5-5",
         });
-        expect(aiDefault(env, stackShell(false))).toEqual({
+        expect(aiDefault(env, stackShell("bedrock"))).toEqual({
+          ...NONE,
+          PROVIDER: "bedrock",
+          API_KEY: "ABSKc3RhY2s=",
+          REGION: "us-west-2",
+          MODELS__DRAFT: "us.anthropic.claude-sonnet-5-5",
+          MODELS__ASK: "us.anthropic.claude-sonnet-5-5",
+          MODELS__EXTRACT: "us.anthropic.claude-haiku-5-5",
+          MODELS__VERIFY: "us.anthropic.claude-sonnet-5-5",
+        });
+        expect(aiDefault(env, stackShell("none"))).toEqual({
           ...NONE,
           PROVIDER: "none",
         });

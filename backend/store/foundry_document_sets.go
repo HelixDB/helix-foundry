@@ -39,7 +39,7 @@ const (
 // stream's turnover leaves behind. A person's set counts its pending
 // uploads too.
 const foundryDocumentSetColumns = `s.id, s.workspace_id, s.name, s.description, s.connector_id, s.stream, c.kind, c.name, s.created_by_user_id,
-       s.created_at,
+       s.created_at, s.over_cap,
        IF(s.connector_id IS NULL,
           (SELECT COUNT(*) FROM foundry_documents d WHERE d.workspace_id=s.workspace_id AND d.set_id=s.id AND d.status<>'deleted'),
           (SELECT COUNT(*) FROM foundry_documents cd WHERE cd.set_id=s.id AND cd.live_external_id IS NOT NULL))`
@@ -47,6 +47,9 @@ const foundryDocumentSetColumns = `s.id, s.workspace_id, s.name, s.description, 
 // foundryDocumentSets is the sets table with the connector that owns each
 // set, if one does, for its name.
 const foundryDocumentSets = ` FROM foundry_document_sets s LEFT JOIN connectors c ON c.id=s.connector_id`
+
+// foundryLiveDocumentSetIDs reads the ids of a workspace's live sets.
+const foundryLiveDocumentSetIDs = `SELECT s.id FROM foundry_document_sets s WHERE s.workspace_id=? AND s.live_key=1 AND` + foundrySetOwnerLive
 
 // CreateFoundryDocumentSet writes a live set of the workspace, unless it has
 // max live sets already: ErrLimitExceeded. The count, the name check and the
@@ -117,6 +120,18 @@ WHERE s.workspace_id=? AND s.live_key=1 AND`+foundrySetOwnerLive+` ORDER BY s.cr
 		return nil, err
 	}
 	return scanAll(rows, scanFoundryDocumentSet)
+}
+
+// ListFoundryLiveDocumentSetIDs returns the ids of the sets
+// ListFoundryDocumentSets returns, in no order, and counts none of their
+// documents: every call of a subgraph grantee reads them, and the counts cost
+// a read of each document the workspace holds.
+func (s *mysqlDB) ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, foundryLiveDocumentSetIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
 }
 
 // UpdateFoundryDocumentSet renames a live set or changes its description. A
@@ -214,9 +229,10 @@ WHERE s.id=? AND s.workspace_id=? AND s.live_key=1 AND`+foundrySetOwnerLive+` FO
 
 func scanFoundryDocumentSet(scanner rowScanner) (*model.FoundryDocumentSet, error) {
 	var set model.FoundryDocumentSet
+	var overCap int64
 	var connectorID, stream, connectorKind, connectorName, createdBy sql.NullString
 	if err := scanner.Scan(&set.ID, &set.WorkspaceID, &set.Name, &set.Description, &connectorID, &stream, &connectorKind, &connectorName,
-		&createdBy, &set.CreatedAt, &set.Documents); err != nil {
+		&createdBy, &set.CreatedAt, &overCap, &set.Documents); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -225,7 +241,7 @@ func scanFoundryDocumentSet(scanner rowScanner) (*model.FoundryDocumentSet, erro
 	// foundry_document_sets_owner_chk: a connector's set has its stream.
 	if connectorID.Valid {
 		set.Owner = &model.FoundryDocumentSetOwner{
-			ConnectorID: connectorID.String, ConnectorKind: connectorKind.String, ConnectorName: connectorName.String, Stream: stream.String,
+			ConnectorID: connectorID.String, ConnectorKind: connectorKind.String, ConnectorName: connectorName.String, Stream: stream.String, OverCap: overCap,
 		}
 	}
 	if createdBy.Valid {

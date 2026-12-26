@@ -1,0 +1,63 @@
+/* drag-physics.css — the CSS half of drag-physics.js: touch-action on everything draggable (before the
+   script loads, so the first touch is already ours), no transitions while the runtime moves an element,
+   the swipe-action trays and a pull-to-refresh indicator. Pair it with drag-physics.js. Use the classes
+   as they are, or copy the rules onto your own components.
+
+   The runtime moves elements with the translate property only, and sets custom properties the trays
+   and the indicator read: --dp-reveal (px revealed), --dp-armed (0 → 1), --dp-pull (0 → 1 at the
+   threshold), --dp-open (a sheet's open share, 0 → 1). */
+
+/* touch-action: a sheet, a thrown card and a sheet's handle take every touch; a horizontal swipe leaves
+   vertical scrolling to the page, and a vertical one the other way round */
+.dp-sheet, .dp-throw, [data-grabber] { touch-action: none; }
+.dp-swipe, .dp-row { touch-action: pan-y; }
+.dp-swipe[data-dp-axis="y"] { touch-action: pan-x; }
+.dp-pull { overscroll-behavior-y: contain; }                 /* no browser pull-to-refresh behind ours */
+
+.dp-sheet, .dp-throw, .dp-swipe, .dp-row {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.dp-throw { position: absolute; left: 0; top: 0; cursor: grab; }
+[data-dragging] { cursor: grabbing; }
+/* a transition on transform or translate would smear every frame of the drag and the release */
+[data-dragging], [data-dragging] > [data-content], .dp-sheet, .dp-throw, .dp-swipe, .dp-row > [data-content] { transition: none !important; }
+
+/* the sheet's grabber: a pill drawn inside a 44 px button */
+[data-grabber] { display: grid; place-items: center; width: 100%; height: 28px; padding: 0; border: 0; background: none; cursor: grab; }
+[data-grabber]::before { content: ""; width: 36px; height: 5px; border-radius: 3px; background: color-mix(in oklab, currentColor 24%, transparent); }
+@media (pointer: coarse) { [data-grabber] { height: 44px; } }
+
+/* swipe actions: the content slides over trays of buttons. Each button is a box as wide as the row,
+   placed so that it shows one slot (revealed / count); the edge-most one grows over the others once
+   armed, with its label following the content's edge. */
+.dp-row { position: relative; overflow: clip; }
+.dp-row > [data-content] { position: relative; z-index: 1; background: var(--dp-row-bg, Canvas); }
+.dp-row > [data-actions] { position: absolute; inset: 0; --dp-reveal: 0; --dp-armed: 0; }
+.dp-row > [data-actions] > * {
+  position: absolute; top: 0; bottom: 0; width: 100%; margin: 0; padding: 0; border: 0;
+  display: flex; align-items: center; color: #fff; font: inherit; cursor: pointer;
+  --dp-slot: calc(var(--dp-reveal) * 1px / var(--n));
+}
+.dp-row > [data-actions] > * > * { flex: none; opacity: clamp(0, (var(--dp-reveal) / var(--n) - 24) / 36, 1); }
+.dp-row > [data-actions="end"] > * { left: 100%; justify-content: flex-start; translate: calc(var(--dp-reveal) * -1px * (1 - var(--i) / var(--n))) 0; }
+.dp-row > [data-actions="end"] > * > * { translate: calc(var(--dp-slot) / 2 - 50%) 0; }
+.dp-row > [data-actions="end"] > :last-child { translate: calc(var(--dp-reveal) * -1px * ((1 - var(--i) / var(--n)) * (1 - var(--dp-armed)) + var(--dp-armed))) 0; }
+.dp-row > [data-actions="end"] > :last-child > * { translate: calc((var(--dp-slot) / 2 - 50%) * (1 - var(--dp-armed)) + var(--dp-armed) * var(--dp-pad, 24px)) 0; }
+.dp-row > [data-actions="start"] > * { right: 100%; justify-content: flex-end; z-index: calc(var(--n) - var(--i)); translate: calc(var(--dp-reveal) * 1px * (var(--i) + 1) / var(--n)) 0; }
+.dp-row > [data-actions="start"] > * > * { translate: calc(50% - var(--dp-slot) / 2) 0; }
+.dp-row > [data-actions="start"] > :first-child { translate: calc(var(--dp-reveal) * 1px * ((1 / var(--n)) * (1 - var(--dp-armed)) + var(--dp-armed))) 0; }
+.dp-row > [data-actions="start"] > :first-child > * { translate: calc((50% - var(--dp-slot) / 2) * (1 - var(--dp-armed)) - var(--dp-armed) * var(--dp-pad, 24px)) 0; }
+/* closed, every button sits past the row's edge, clipped: it can't be hit, but Tab still reaches it and opens the tray */
+
+/* pull to refresh: an arc that draws with the pull, then spins while it loads */
+.dp-pull { position: relative; }
+.dp-pull > [data-pull-indicator] {
+  position: absolute; top: 0; left: 50%; width: 28px; height: 28px; margin: 12px 0 0 -14px; pointer-events: none;
+  opacity: clamp(0, var(--dp-pull, 0) * 1.6 - .25, 1); rotate: calc(var(--dp-pull, 0) * 220deg);
+}
+.dp-pull[data-refreshing] > [data-pull-indicator] { opacity: 1; animation: dp-spin 900ms linear infinite; }
+@keyframes dp-spin { to { rotate: 360deg; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-pull[data-refreshing] > [data-pull-indicator] { animation-duration: 1800ms; }   /* it still turns: it is information */
+}

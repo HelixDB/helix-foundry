@@ -162,7 +162,7 @@ func TestTeamFront(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, err := newFront(ctx, cfg, logger, newProbes(db.PingContext, logger), directorySvc, dir, store.NewMySQL(db, local.Workspaces{}),
-		aws.Config{Region: "us-east-2"}, nil, nil)
+		aws.Config{Region: "us-east-2"}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -126,11 +126,19 @@ func (s *Service) UpdateFoundryTeam(ctx context.Context, req *foundryv1.UpdateFo
 	if err := s.notSynced(ctx, req.GetWorkspaceId(), req.GetTeamId()); err != nil {
 		return nil, err
 	}
-	held, err := s.deps.DB.ListFoundryAccessGrants(ctx, req.GetWorkspaceId(), []access.Principal{{Kind: access.PrincipalTeam, ID: req.GetTeamId()}})
+	// Holding grants of either kind restricts whoever joins (the store's
+	// holdsFoundryGrant), so either kind refuses a joiner with raw access.
+	// Read raw: a subgraph grant that gives nothing now still holds.
+	team := []access.Principal{{Kind: access.PrincipalTeam, ID: req.GetTeamId()}}
+	held, err := s.deps.DB.ListFoundryAccessGrants(ctx, req.GetWorkspaceId(), team)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the team's grants: %v", err)
 	}
-	if len(held) > 0 {
+	heldSubgraphs, err := s.deps.DB.ListFoundryAccessSubgraphGrants(ctx, req.GetWorkspaceId(), team)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the team's subgraph grants: %v", err)
+	}
+	if len(held)+len(heldSubgraphs) > 0 {
 		// Only who joins: someone given raw access since doesn't stop a rename.
 		teams, err := s.deps.DB.ListFoundryTeams(ctx, req.GetWorkspaceId())
 		if err != nil {

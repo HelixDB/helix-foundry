@@ -138,7 +138,10 @@ type FoundryQuestion struct {
 	// ValidAt is the day it is answered as of (midnight UTC; the as_of
 	// column), nil for when it was asked.
 	ValidAt *time.Time
-	Status  FoundryQuestionStatus
+	// Scope is where it was asked to read, as sent (the scope column); nil
+	// when none was sent, so it inherits its thread's.
+	Scope  QuestionScope
+	Status FoundryQuestionStatus
 	// Result is the agent's AskResult, set once the question is answered or
 	// cannot be, and kept for a failed one whose agent sent one.
 	Result        json.RawMessage

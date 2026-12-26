@@ -151,6 +151,34 @@ func TestGoogleAdsChanges(t *testing.T) {
 		}
 	})
 
+	t.Run("budgets replace today's day alone; clicks read their last 3 days a day a query, through today", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		kind := f.serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
+		cursor := json.RawMessage(`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2025-01-01",` +
+			`"read":{"campaign_budgets":"2026-12-13","clicks":"2026-12-13"}}`)
+		w := &googleAdsChanges{}
+		next, err := kind.Changes(context.Background(), src, tables("campaign_budgets", "clicks"), cursor, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"delete campaign_budgets where date = 2026-12-14", "upsert campaign_budgets 2222222222 2026-12-14",
+			"delete clicks where date = 2026-12-10", "delete clicks where date = 2026-12-11", "delete clicks where date = 2026-12-12",
+			"delete clicks where date = 2026-12-13", "delete clicks where date = 2026-12-14", "delete clicks where date = 2026-12-15"}
+		if !slices.Equal(w.ops, want) || !strings.Contains(string(next), `"campaign_budgets":"2026-12-14","clicks":"2026-12-14"`) {
+			t.Fatalf("ops = %v, next = %s", w.ops, next)
+		}
+		var days []string
+		for _, a := range f.took() {
+			if m := googleAdsOneDayRE.FindStringSubmatch(a); m != nil && strings.HasPrefix(a, "2222222222") {
+				days = append(days, m[1])
+			}
+		}
+		if !slices.Equal(days, []string{"2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"}) {
+			t.Fatalf("click days = %v", days)
+		}
+	})
+
 	t.Run("resets a table without a day or off too long", func(t *testing.T) {
 		kind := googleAdsAgency(t).serve()
 		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), settings)
@@ -172,6 +200,7 @@ func TestGoogleAdsChanges(t *testing.T) {
 			`{"customers":["2222222222"],"login":"1111111111","history_start":"2025-01-01","read":{}}`,
 			`{"customers":["2222222222","3333333333"],"login":"","history_start":"2025-01-01","read":{}}`,
 			`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2024-01-01","read":{}}`,
+			`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2025-01-01","recent_days":400,"read":{}}`,
 			`not json`,
 		} {
 			if _, err := kind.Changes(context.Background(), src, tables("campaign_daily"), json.RawMessage(cursor), &googleAdsChanges{}); !errors.Is(err, ErrCursorExpired) {

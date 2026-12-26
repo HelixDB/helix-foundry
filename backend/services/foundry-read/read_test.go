@@ -488,6 +488,19 @@ func TestReadBudget(t *testing.T) {
 		})
 	}
 
+	// The proxy's client outlasts the request a read sends, so the configured
+	// cap ends it, not the client.
+	t.Run("the proxy waits out a request", func(t *testing.T) {
+		for _, ask := range []config.AskConfig{defaults.Foundry.Ask, {ReadWallMS: 150_000, HelixTimeoutSecs: 150}} {
+			cfg := config.Defaults()
+			cfg.Foundry.Ask = ask
+			_, secs := readBudget(ask)
+			if got, want := newGateway(&cfg).HTTP.(*http.Client).Timeout, time.Duration(secs+5)*time.Second; got != want {
+				t.Fatalf("client timeout %s; want %s", got, want)
+			}
+		}
+	})
+
 	// The call sends them, and outlives the budget's wall time no further
 	// than readTail.
 	t.Run("a read sends the configured caps", func(t *testing.T) {

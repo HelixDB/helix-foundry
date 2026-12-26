@@ -1,9 +1,10 @@
 import "./ui.css";
 import { createContext, useContext, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import type { ResourceScope } from "../shared/wfe";
-import { Button } from "./kit";
+import { Button, Spinner, useDelayedFlag } from "./kit";
+import { errorText } from "./api";
 
 // The open workspace and the signed-in user, for every page in the shell.
 export type WorkspaceRole = "owner" | "admin" | "member";
@@ -61,22 +62,33 @@ export const WorkspaceContext = createContext<WorkspaceValue>({
 });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
-// Runs a change, refreshes every query and reports the outcome in a toast.
+/**
+ * Runs a change and reports the outcome in a toast: `message` once it's
+ * done, else what failed (`failed`, "Couldn’t save the setting") and why, in
+ * words (`errorText`). It settles when its own call does: the queries it
+ * touched (`keys`, prefixes; the workspace's by default) are read again
+ * behind it, not waited for, so the button and the toast answer at once.
+ */
 export function useAction() {
   const qc = useQueryClient(),
-    { notify } = useWorkspace(),
+    { id, notify } = useWorkspace(),
     [pending, setPending] = useState(false);
   return {
     pending,
-    run: async <T,>(fn: () => Promise<T>, message?: string) => {
+    run: async <T,>(
+      fn: () => Promise<T>,
+      message?: string,
+      failed?: string,
+      keys: readonly (readonly unknown[])[] = [[id]],
+    ) => {
       setPending(true);
       try {
         const result = await fn();
-        await qc.invalidateQueries();
+        for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
         if (message) notify(message);
         return result;
       } catch (e) {
-        notify((e as Error).message, true);
+        notify(failed ? `${failed}. ${errorText(e)}` : errorText(e), true);
         return undefined;
       } finally {
         setPending(false);
@@ -85,10 +97,46 @@ export function useAction() {
   };
 }
 
-export function Loading() {
+/**
+ * A read that failed with nothing to show in its place: "Couldn’t load
+ * `what`." and why, in words, then Retry where it can be asked again.
+ */
+export function LoadFailed({
+  what,
+  error,
+  retry,
+}: {
+  what: string;
+  error: unknown;
+  retry?: () => unknown;
+}) {
   return (
-    <div className="loading">
-      <LoaderCircle className="spin" size={22} /> Loading…
+    <>
+      <p role="alert" className="hf-form-error">
+        Couldn’t load {what}. {errorText(error)}
+      </p>
+      {retry && (
+        <Button size="sm" onClick={() => void retry()}>
+          Retry
+        </Button>
+      )}
+    </>
+  );
+}
+
+/**
+ * A region still loading, its box held from the start: empty for the first
+ * 300 ms, so a quick answer shows nothing, then a spinner and "Loading…".
+ */
+export function Loading() {
+  const shown = useDelayedFlag(true);
+  return (
+    <div className="loading" aria-busy="true">
+      {shown && (
+        <>
+          <Spinner size={22} /> Loading…
+        </>
+      )}
     </div>
   );
 }
@@ -113,3 +161,19 @@ export function RefreshFailed({
     </p>
   );
 }
+
+/**
+ * Whether a key press belongs to an IME composition (a CJK candidate being
+ * confirmed), so Enter mustn't send or go on. WebKit ends the composition
+ * before the keydown of the Enter that confirms it, so that keydown has
+ * isComposing false; its deprecated keyCode 229 is the only sign Safari
+ * gives.
+ *
+ * @example
+ * composing({ nativeEvent: { isComposing: false }, keyCode: 229 }); // true
+ * composing({ nativeEvent: { isComposing: false }, keyCode: 13 }); // false
+ */
+export const composing = (e: {
+  nativeEvent: { isComposing: boolean };
+  keyCode: number;
+}) => e.nativeEvent.isComposing || e.keyCode === 229;

@@ -222,16 +222,18 @@ func (c *Config) fillSecrets() error {
 		return nil
 	}
 	read := func(file string) (string, error) { return readSecretFile(filepath.Join(dir, file)) }
+	cloud := c.cloudSecrets()
 	for _, field := range []struct {
 		file string
 		to   *string
 		// elsewhere is that the secret comes from somewhere else: AWS S3 with
-		// the default credentials, or local.aws_secrets.
+		// the default credentials or Azure Blob as the pod's identity, or the
+		// cloud's secret store (local.aws_secrets, local.azure_key_vault).
 		elsewhere bool
 	}{
 		{secretSiteToken, &c.Local.SiteToken, false},
 		{secretS3, &c.Local.S3.SecretAccessKey, c.Local.S3.AccessKeyID == ""},
-		{secretConnectorKey, &c.Foundry.Connectors.CurrentKey, c.Local.AWSSecrets.ConnectorKey != ""},
+		{secretConnectorKey, &c.Foundry.Connectors.CurrentKey, cloud.connectorKey != ""},
 	} {
 		if *field.to != "" || field.elsewhere {
 			continue
@@ -245,7 +247,7 @@ func (c *Config) fillSecrets() error {
 	// The owner's to give: missing, local.mail's validation says where.
 	// Only its file is kept, read now to check it holds a password and again
 	// at every send (newMail).
-	if c.Local.Mail.Username != "" && c.Local.AWSSecrets.SMTPPassword == "" {
+	if c.Local.Mail.Username != "" && cloud.smtpPassword == "" {
 		path := filepath.Join(dir, secretSMTPPassword)
 		if _, err := os.Stat(path); err == nil {
 			if _, err := read(secretSMTPPassword); err != nil {
@@ -254,7 +256,7 @@ func (c *Config) fillSecrets() error {
 			c.Local.mailPasswordFile = path
 		}
 	}
-	if strings.TrimSpace(c.DB.DSN) == "" || c.Local.AWSSecrets.DB != "" {
+	if strings.TrimSpace(c.DB.DSN) == "" || cloud.db != "" {
 		return nil
 	}
 	dsn, err := gomysql.ParseDSN(c.DB.DSN)

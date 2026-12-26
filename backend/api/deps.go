@@ -15,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
@@ -29,6 +30,9 @@ type Deps struct {
 	// AWS is the identity Foundry's own buckets are reached with (event
 	// sends' snapshots); connectors' buckets build their own clients.
 	AWS aws.Config
+	// Objects is Foundry's bucket when the host keeps it elsewhere than
+	// S3 (an install on Azure); nil, the bucket is the S3 store AWS reaches.
+	Objects *objectstore.Store
 	// Documents keeps uploaded documents; nil without a data bucket, and the
 	// document routes are then Unavailable.
 	Documents *document.Store

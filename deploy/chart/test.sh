@@ -1,6 +1,6 @@
 #!/bin/sh
-# Lints and renders deploy/chart/foundry in both modes, and checks what each
-# renders and what each refuses. Needs helm 3.14+ (or 4). CI runs it
+# Lints and renders deploy/chart/foundry in both modes (team mode on AWS and
+# on Azure), and checks what each renders and what each refuses. Needs helm 3.14+ (or 4). CI runs it
 # (.github/workflows/chart.yml); run it before changing the chart:
 #
 #   deploy/chart/test.sh
@@ -22,7 +22,7 @@ lacks() { ! grep -Eq -- "$2" "$1" || fail "$3"; }
 # kinds FILE: each kind:name the render holds, one a line.
 kinds() { awk '/^kind:/{k=$2} /^  name:/{if(k!=""){print k":"$2; k=""}}' "$1" | sort; }
 
-for mode in local team; do
+for mode in local team team-azure; do
   echo "== $mode"
   helm lint --strict "$chart" -f "$chart/ci/$mode-values.yaml" >/dev/null
   helm template t "$chart" -f "$chart/ci/$mode-values.yaml" >"$work/$mode.yaml"
@@ -41,7 +41,7 @@ lacks "$local" '^kind: (Route|Ingress)$' "local is never exposed"
 has "$local" 'HELIX_LOCAL__S3__ENDPOINT, value: "http://localhost:8333"' "local names its SeaweedFS"
 
 # Both modes: an agent turn for each attempt at once, and /work sized for them.
-for mode in local team; do
+for mode in local team team-azure; do
   grep -A1 -- '- --max-concurrent-turns' "$work/$mode.yaml" | grep -q '"8"' || fail "$mode runs the agent with 8 turns"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: "3221225472"' "$mode caps a load's work"
   has "$work/$mode.yaml" 'HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: "4294967296"' "$mode caps the draft cache"
@@ -82,6 +82,21 @@ has "$team" 'HELIX_TELEMETRY_LEVEL, value: "off"' "HelixDB sends no telemetry"
 has "$team" 'FOUNDRY_TELEMETRY, value: "off"' "the site sends no telemetry"
 lacks "$team" 'storageClassName: ""' "an empty storage class is left out"
 
+# Team mode on Azure: Azure Database for MySQL over verified TLS, Blob
+# Storage and Key Vault, as the pod's managed identity; nothing of AWS.
+azure=$work/team-azure.yaml
+has "$azure" 'azure\.workload\.identity/client-id: "22222222-2222-2222-2222-222222222222"' "the service account names the managed identity"
+has "$azure" 'azure\.workload\.identity/use: "true"' "the pod asks for workload identity"
+has "$azure" 'HELIX_LOCAL__AZURE_KEY_VAULT__URL, value: "https://kv-contoso\.vault\.azure\.net"' "secrets are in Key Vault"
+has "$azure" 'HELIX_LOCAL__AZURE_KEY_VAULT__DB, value: "foundry-mysql"' "the database password comes from Key Vault"
+has "$azure" 'HELIX_LOCAL__AZURE_BLOB__URL, value: "https://stcontoso\.blob\.core\.windows\.net"' "objects are in Blob Storage"
+has "$azure" 'HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: "foundry-data"' "the container is the data bucket"
+has "$azure" 'value: "foundry@tcp\(mysql-contoso\.mysql\.database\.azure\.com:3306\)/foundry\?parseTime=true&multiStatements=true&tls=true"' "the DSN verifies Azure's certificate, with no password"
+lacks "$azure" 'HELIX_LOCAL__AWS_SECRETS__|HELIX_AWS_REGION|HELIX_LOCAL__S3__' "nothing of AWS on Azure"
+lacks "$team" 'azure\.workload\.identity|HELIX_LOCAL__AZURE_' "nothing of Azure on AWS"
+lacks "$azure" 'name: t-foundry-mysql$' "Azure runs no MySQL"
+has "$azure" 'storageClassName: "managed-csi-premium"' "Azure's disks are Premium SSD"
+
 # Team mode on a cluster without Ryvn's Routes: a plain Ingress, its host
 # taken from site.origin.
 ingress=$work/ingress.yaml
@@ -117,6 +132,12 @@ has "$mail" 'HELIX_LOCAL__MAIL__PORT, value: "465"' "team sets the SMTP port"
 has "$mail" 'HELIX_LOCAL__MAIL__TLS, value: "tls"' "team sets the TLS mode"
 has "$mail" 'HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD, value: "foundry/acme/smtp-password"' "team reads the password from Secrets Manager"
 lacks "$mail" 'HELIX_LOCAL__MAIL__(TO|PASSWORD)' "team names no owner address or password"
+mail=$work/mail-azure.yaml
+helm template t "$chart" -f "$chart/ci/team-azure-values.yaml" --set mail.host=smtp.contoso.example \
+  --set mail.username=foundry --set 'mail.from=Foundry <foundry@contoso.example>' \
+  --set azure.keyVault.secrets.smtpPassword=foundry-smtp-password >"$mail"
+has "$mail" 'HELIX_LOCAL__AZURE_KEY_VAULT__SMTP_PASSWORD, value: "foundry-smtp-password"' "Azure reads the password from Key Vault"
+lacks "$mail" 'HELIX_LOCAL__AWS_SECRETS__SMTP_PASSWORD' "Azure reads no AWS secret"
 
 # What each mode refuses.
 refuses() {
@@ -145,6 +166,21 @@ refuses "team without a bucket" $team_args --set storage.s3.bucket=
 refuses "team mail to one address" $team_args --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=ada@acme.example
 # shellcheck disable=SC2086
 refuses "team mail without its password" $team_args --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.username=foundry
+azure_args="-f $chart/ci/team-azure-values.yaml"
+# shellcheck disable=SC2086
+refuses "an unknown cloud" $team_args --set cloud=gcp
+# shellcheck disable=SC2086
+refuses "Azure without its identity" $azure_args --set azure.clientId=
+# shellcheck disable=SC2086
+refuses "Azure without a vault" $azure_args --set azure.keyVault.url=
+# shellcheck disable=SC2086
+refuses "Azure without the database secret" $azure_args --set azure.keyVault.secrets.db=
+# shellcheck disable=SC2086
+refuses "Azure without a container" $azure_args --set storage.azureBlob.container=
+# shellcheck disable=SC2086
+refuses "Azure with an S3 bucket too" $azure_args --set storage.s3.bucket=foundry-data
+# shellcheck disable=SC2086
+refuses "Azure mail without its password" $azure_args --set mail.host=smtp.contoso.example --set mail.from=f@contoso.example --set mail.username=foundry
 refuses "local mail without an owner address" --set mail.host=smtp.acme.example --set mail.from=f@acme.example
 refuses "local mail without its password" --set mail.host=smtp.acme.example --set mail.from=f@acme.example --set mail.to=a@acme.example --set mail.username=foundry
 refuses "mail without a sender" --set mail.host=smtp.acme.example --set mail.to=a@acme.example

@@ -23,6 +23,8 @@ describe("maskPath", () => {
     ["/ontology/sample", "/ontology/sample"],
     ["/ontology/ont_1/versions/v_1", "/ontology/*/versions/*"],
     ["/ontology/ont_1/generations/g_1", "/ontology/*/generations/*"],
+    ["/ontology/ont_1/plans/plan_1", "/ontology/*/plans/*"],
+    ["/ontology/ont_1/plans", "/ontology/*/plans"],
     ["/ontology/ont_1/loads/load_1", "/ontology/*/loads/*"],
     [
       "/ontology/ont_1/loads/load_1/rule-breaks",

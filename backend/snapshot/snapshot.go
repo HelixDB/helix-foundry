@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -260,6 +261,84 @@ func (w *Writer) finish() error {
 
 // SetKey names the table's key columns before rows are merged in.
 func (w *Writer) SetKey(key []string) { w.key = slices.Clone(key) }
+
+// ShowColumns moves to the front of the file a row that holds each column,
+// when the first n rows leave one out, for a reader that learns a table's
+// columns and their types from its first n: the column's first object or
+// array, which such a reader looks into only where it saw one, else its first
+// value, else its first null. That is at most a row a column, so a table of
+// more than n columns may still show some late. The rows are the same ones,
+// so their hashes and Digest stand. A file that shows its columns already is
+// only read; another is copied row by row.
+func (w *Writer) ShowColumns(n int64) error {
+	if err := w.finish(); err != nil {
+		return err
+	}
+	if w.rows <= n {
+		return nil
+	}
+	// shown is the row that shows a column, and how well: 0 with a null, 1
+	// with a value, 2 with an object or array.
+	type shown struct {
+		row  int64
+		rank int
+	}
+	columns := map[string]shown{}
+	var at int64
+	err := eachLine(w.file.Name(), func(line []byte) error {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(line, &fields); err != nil {
+			return fmt.Errorf("decode row: %w", err)
+		}
+		for name, value := range fields {
+			rank := 1
+			switch value[0] {
+			case 'n':
+				rank = 0
+			case '{', '[':
+				rank = 2
+			}
+			if best, ok := columns[name]; !ok || rank > best.rank {
+				columns[name] = shown{at, rank}
+			}
+		}
+		at++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	front, late := map[int64]bool{}, false
+	for _, best := range columns {
+		front[best.row] = true
+		late = late || best.row >= n
+	}
+	if !late {
+		return nil
+	}
+	out, err := NewWriter(filepath.Dir(w.file.Name()), w.maxRows, w.maxBytes)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = out.Close() }() // best-effort: removes the file not kept
+	for _, moved := range []bool{true, false} {
+		at = 0
+		if err := eachLine(w.file.Name(), func(line []byte) error {
+			at++
+			if front[at-1] != moved {
+				return nil
+			}
+			return out.WriteJSON(line)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := out.finish(); err != nil {
+		return err
+	}
+	w.file, out.file = out.file, w.file
+	return nil
+}
 
 // Hash finishes the file and hashes every row by key (none for a keyless
 // table), for Digest and Compare. The key is known only once a source has

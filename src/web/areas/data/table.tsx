@@ -10,14 +10,16 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
+  Skeleton,
   SkeletonText,
   Tag,
   connectorLabel,
-  formatRelative,
   plural,
 } from "../../kit";
 import { connectorQuery } from "./data-api";
 import { hasTableChoice, referencesTo } from "./model";
+import { errorText } from "../../api";
 
 // /data/connections/:connectorId/tables/:table: one synced table's newest
 // snapshot: its columns with types, its primary key, the foreign keys it
@@ -32,9 +34,24 @@ export function SyncedTablePage({
 }) {
   const { id } = useWorkspace();
   const connector = useQuery(connectorQuery(id, connectorId));
+  const icon = (
+    <span className="dc-table-icon">
+      <Table2 size={18} aria-hidden />
+    </span>
+  );
   if (connector.isPending)
     return (
       <Page>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Connectors", to: paths.data() },
+            { label: <Skeleton width={96} /> },
+            { label: table },
+          ]}
+          icon={icon}
+          title={table}
+          loading={{ subtitle: 1, meta: true }}
+        />
         <SkeletonText lines={4} />
       </Page>
     );
@@ -55,7 +72,7 @@ export function SyncedTablePage({
           icon={Table2}
           title="This table is not synced"
           text={
-            connector.error?.message ||
+            errorText(connector.error) ||
             "It may have been removed from the connection’s tables, or its first sync has not finished."
           }
         />
@@ -79,11 +96,7 @@ export function SyncedTablePage({
     <Page>
       <PageHeader
         breadcrumbs={crumbs}
-        icon={
-          <span className="dc-table-icon">
-            <Table2 size={18} aria-hidden />
-          </span>
-        }
+        icon={icon}
         title={t.name}
         subtitle={
           name === connectorLabel(c.kind)
@@ -94,7 +107,7 @@ export function SyncedTablePage({
           <>
             <span>{plural(Number(t.rowCount || 0), "row")}</span>
             <span>{plural(columns.length, "column")}</span>
-            {t.syncedAt && <span>Synced {formatRelative(t.syncedAt)}</span>}
+            {t.syncedAt && <RelativeTime value={t.syncedAt} prefix="Synced " />}
           </>
         }
       />
@@ -110,7 +123,8 @@ export function SyncedTablePage({
               {
                 key: "name",
                 label: "Column",
-                width: typed ? 226 : 340,
+                width: 180,
+                grow: true,
                 render: (r) => (
                   <span className="dc-clip hf-mono" title={r.name}>
                     {r.name}
@@ -122,7 +136,7 @@ export function SyncedTablePage({
                     {
                       key: "type",
                       label: "Type",
-                      width: 226,
+                      width: 160,
                       render: (r: ConnectorColumn) => {
                         const text =
                           (r.type || "—") + (r.nullable ? " · nullable" : "");
@@ -139,7 +153,7 @@ export function SyncedTablePage({
               {
                 key: "key",
                 label: "Key",
-                width: typed ? 226 : 340,
+                width: 200,
                 sortable: false,
                 render: (r) => {
                   const fk = links.find((l) => l.column === r.name);
@@ -226,8 +240,10 @@ export function SyncedTablePage({
           <Panel title="Snapshot">
             <p className="muted small">
               {plural(Number(t.rowCount || 0), "row")}
-              {t.syncedAt && `, synced ${formatRelative(t.syncedAt)}`}.{" "}
-              <Link to={paths.connection(c.id)}>See recent syncs</Link>
+              {t.syncedAt && (
+                <RelativeTime value={t.syncedAt} prefix=", synced " />
+              )}
+              . <Link to={paths.connection(c.id)}>See recent syncs</Link>
             </p>
           </Panel>
         </div>

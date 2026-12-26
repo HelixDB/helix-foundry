@@ -367,11 +367,15 @@ func TestSetCurrentFillingChecksTheFindingAndTheVersion(t *testing.T) {
 	if len(db.pressed) != 0 {
 		t.Fatalf("refused presses reached the store: %v", db.pressed)
 	}
-	_, err := svc.setCurrentFilling(context.Background(), base.ontology, stating, nil, "fp1", nil)
+	resp, err := svc.setCurrentFilling(context.Background(), base.ontology, stating, nil, "fp1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(db.pressed) != 1 || db.pressed[0] != "v2/fp1" {
 		t.Fatalf("pressed %v", db.pressed)
+	}
+	// The press owes the engine's move: it is no move by set-current.
+	if resp.GetLoadMove() != nil {
+		t.Fatalf("a press answered a load move: %+v", resp.GetLoadMove())
 	}
 }

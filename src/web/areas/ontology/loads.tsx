@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -24,7 +24,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, capitalised, sentence } from "../../api";
+import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -37,8 +37,10 @@ import {
   MenuItem,
   Page,
   PageHeader,
-  Section,
+  Segmented,
   Panel,
+  RelativeTime,
+  Section,
   SkeletonText,
   StatusBadge,
   connectorLabel,
@@ -47,6 +49,7 @@ import {
   formatRelative,
   plural,
   useNow,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
@@ -110,7 +113,7 @@ import {
   withLoad,
 } from "./model";
 import { DataFeed, type FeedItem } from "./ontology-scene";
-import { ProgressBar, useLoadJobProgress } from "./job-progress";
+import { ProgressBar, useHeldJob, useLoadJobProgress } from "./job-progress";
 import { Callout } from "./parts";
 import {
   cancelLoad,
@@ -118,6 +121,7 @@ import {
   deleteLoad,
   isLiveJob,
   ontologyQueries,
+  reloadLoad,
   setCurrentLoad,
   setCurrentVersion,
   stopLoadEnrichment,
@@ -125,9 +129,24 @@ import {
 import { cardQueries, useStagedReviewSummary } from "../reviews/cards-api";
 import { ChangeList, useComparison } from "./version-changes";
 import { dropsDecisions } from "./version-changes-model";
+import { UnverifiedWarning, useUnverifiedSubgraphs } from "./make-current";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type SourceInfo } from "./sources";
 import { useAccessCheck } from "../workspace/access-guard";
+import {
+  ReloadChecklist,
+  SubgraphsSection,
+  Ticked,
+  useReloadPlan,
+} from "./reload";
+import {
+  needsFullLoad,
+  newestReload,
+  offersReload,
+  reloadButtonText,
+  reloadJobText,
+} from "./reload-model";
+import type { ReloadRequest } from "./reload-param";
 
 // Loading an ontology's database: Load on the current version (an agent
 // draft whose status is done), behind a dialog that says what it reads and
@@ -202,9 +221,28 @@ function frozenText(frozen: Connector[]) {
 }
 
 /**
+ * Whether a page header offers Load for `version` (its LoadButton shows):
+ * for owners and admins, an agent draft whose status is done and whose
+ * rules need no evaluation.
+ */
+export function loadOffered(version: OntologyVersion | null | undefined) {
+  if (!version || versionFormat(version) !== "agent_bundle") return false;
+  const bundle = readAgentBundle(version.definition);
+  return (
+    !ruleEvaluationRefusal(version.definition) &&
+    !loadRefusal("agent_bundle", bundle.status)
+  );
+}
+
+/**
  * Load in a page header or callout: for owners and admins, on the current
  * version when it is an agent draft whose status is done. Opens the dialog,
- * at once when `opened`.
+ * at once when `opened`. Where the current load carries its subgraphs, the
+ * dialog (not one that only stages) also offers Reload subgraphs: some
+ * subgraphs brought up to date in place, or, when the load's
+ * `remapVersionId` is this version, the load moved to it in place.
+ * `reload`, from `?reload=` or a subgraph row's Reload, opens it there,
+ * with that subgraph ticked.
  */
 export function LoadButton({
   version,
@@ -212,14 +250,16 @@ export function LoadButton({
   variant = "primary",
   opened = false,
   label = "Load data",
+  reload,
 }: {
   version: OntologyVersion;
   size?: "sm" | "md";
   variant?: "primary" | "secondary";
   opened?: boolean;
   label?: string;
+  reload?: ReloadRequest | null;
 }) {
-  const { id, role } = useWorkspace(),
+  const { id, role, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
     qc = useQueryClient();
@@ -251,12 +291,31 @@ export function LoadButton({
     // makes this one current.
     [keepServing, setKeepServing] = useState(false),
     // Once sent, the token is that choice's: a retry can't change it.
-    [sent, setSent] = useState(false);
+    [sent, setSent] = useState(false),
+    // A new load, or some subgraphs of the current one reloaded in place,
+    // with the one a row or `?reload=` named ticked.
+    [mode, setMode] = useState<"load" | "reload">("load"),
+    [ticked, setTicked] = useState<string | undefined>(),
+    // How often the dialog opened: each opening starts its ticks afresh.
+    [openings, setOpenings] = useState(0);
   const current = loads.data?.loads?.find((l) => l.current),
     waitingStaged = stagedLoad(loads.data?.loads);
   // A version that isn't current is only staged: beside the current load,
   // while no other staged load waits.
   const stageOnly = !version.isCurrent;
+  const reloading = offersReload(current, stageOnly) && mode === "reload";
+  const plan = useReloadPlan(current, version, bundle, ticked, openings);
+  // A row's Reload, or `?reload=`: the dialog opens on Reload subgraphs.
+  useEffect(() => {
+    if (!reload) return;
+    setToken(crypto.randomUUID());
+    setSent(false);
+    setError("");
+    setMode("reload");
+    setTicked(reload.subgraph);
+    setOpenings((n) => n + 1);
+    setOpen(true);
+  }, [reload]);
   if (
     !canManage(role) ||
     !bundle ||
@@ -312,13 +371,56 @@ export function LoadButton({
     );
   const enriches = bundle.enrichments.ok && bundle.enrichments.value.length > 0;
   const loadedBefore = !!ontology.currentLoad;
+  // A remap moves the load to this version: its `remapVersionId`.
+  const remap = current?.remapVersionId === version.id ? version.id : undefined;
+  const switchMode = (m: string) => {
+    setMode(m === "reload" ? "reload" : "load");
+    setToken(crypto.randomUUID());
+    setSent(false);
+    setError("");
+  };
+  const startReload = async () => {
+    if (!current) return;
+    setPending(true);
+    setError("");
+    // A move makes another version the load's: who reads it through grants
+    // may read less, or a subgraph grant more, as a load of it would.
+    if (
+      remap &&
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: remap } },
+        `Move the load to v${version.version}`,
+      ))
+    )
+      return setPending(false);
+    setSent(true);
+    try {
+      await reloadLoad(id, o, current.id, {
+        subgraphs: [...plan.selected].sort(),
+        clientToken: token,
+        ...(remap ? { versionId: remap } : {}),
+      });
+      await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+      setOpen(false);
+      notify(
+        remap
+          ? `Moving the load to version ${version.version}`
+          : `Reloading ${plan.selected.length === 1 ? plan.selected[0] : plural(plan.selected.length, "subgraph")}`,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPending(false);
+    }
+  };
   const start = async () => {
     setPending(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `${staged ? "Stage" : "Load"} v${version.version}`,
+      ))
     )
       return setPending(false);
     setSent(true);
@@ -332,7 +434,7 @@ export function LoadButton({
       setOpen(false);
       navigate(paths.load(o, load.id));
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -357,13 +459,90 @@ export function LoadButton({
             setToken(crypto.randomUUID());
             setSent(false);
             setError("");
+            setMode("load");
+            setTicked(undefined);
+            setOpenings((n) => n + 1);
             setOpen(true);
           }}
         >
           {stageOnly ? "Stage a load" : label}
         </Button>
       )}
-      {open && (
+      {open && reloading && current && (
+        <Dialog
+          title={
+            remap
+              ? `Move the current load to version ${version.version}?`
+              : `Reload subgraphs of ${loadVersion(current)}?`
+          }
+          description={
+            remap
+              ? `Foundry moves the current load to version ${version.version} in place: it reloads the subgraphs this version changes and reads again the documents their routes read. The other subgraphs stay as loaded, and reads keep going to it.`
+              : `Foundry brings the tables the subgraphs you tick read up to their newest data in the current load, in place, then reads the documents it waits for. The other subgraphs stay as loaded, and reads keep going to it.`
+          }
+          onClose={() => setOpen(false)}
+          size="md"
+          footer={
+            <>
+              <Button onClick={() => setOpen(false)}>Cancel</Button>
+              <span title={plan.problem || undefined}>
+                <Button
+                  variant="primary"
+                  pending={pending}
+                  disabled={
+                    !!plan.problem ||
+                    (plan.choices.kind !== "same" &&
+                      plan.choices.kind !== "remap") ||
+                    !!live
+                  }
+                  onClick={() => void startReload()}
+                >
+                  {reloadButtonText(plan.selected.length)}
+                </Button>
+              </span>
+            </>
+          }
+        >
+          <div className="on-stack">
+            <Segmented
+              label="How to load"
+              value={mode}
+              onChange={switchMode}
+              options={[
+                { value: "load", label: "New load" },
+                { value: "reload", label: "Reload subgraphs" },
+              ]}
+            />
+            <ReloadChecklist
+              plan={plan}
+              load={current}
+              version={version}
+              sent={sent}
+              sets={sets.data || []}
+              onLoadInFull={() => switchMode("load")}
+            />
+            {plan.problem &&
+              (plan.choices.kind === "same" ||
+                (plan.choices.kind === "remap" && !plan.choices.refused)) && (
+                <p className="on-muted" role="note">
+                  <Ticked text={plan.problem} />
+                </p>
+              )}
+            {live && (
+              <p className="on-muted" role="note">
+                A load or job of this ontology is queued or running; reload once
+                it ends.
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="hf-form-error">
+                <Ticked text={error} />
+              </p>
+            )}
+          </div>
+        </Dialog>
+      )}
+      {open && !reloading && (
         <Dialog
           title={`${staged ? "Stage" : "Load"} version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
@@ -389,6 +568,19 @@ export function LoadButton({
             </>
           }
         >
+          {offersReload(current, stageOnly) && (
+            <div className="on-load-mode">
+              <Segmented
+                label="How to load"
+                value={mode}
+                onChange={switchMode}
+                options={[
+                  { value: "load", label: "New load" },
+                  { value: "reload", label: "Reload subgraphs" },
+                ]}
+              />
+            </div>
+          )}
           <ul className="on-load-plan">
             <li>
               <strong>Tables</strong>
@@ -406,7 +598,7 @@ export function LoadButton({
                   ? "None: this version reads no document sets. A generation that picks some reads them."
                   : !sets.data || !documents.data
                     ? sets.error || documents.error
-                      ? `Couldn’t read the documents: ${(sets.error || documents.error)!.message}`
+                      ? `Couldn’t read the documents. ${errorText(sets.error || documents.error)}`
                       : "Reading the documents…"
                     : !total
                       ? `None in ${scopeText} yet. Documents you upload there later are read as they arrive.`
@@ -444,7 +636,7 @@ export function LoadButton({
                   {settings.data
                     ? enrichmentLoadText(settings.data)
                     : settings.error
-                      ? `Couldn’t read the workspace’s setting. ${settings.error.message}`
+                      ? `Couldn’t read the workspace’s setting. ${errorText(settings.error)}`
                       : "Reading the workspace’s setting…"}
                 </span>
               </li>
@@ -499,24 +691,70 @@ export function LiveLoad() {
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
-  const live = liveRead(loads.data?.loads);
+  const running = liveRead(loads.data?.loads),
+    held = useHeldJob(running?.job.id);
+  // A job seen live that succeeded stays until its bar has finished.
+  const live =
+    running ??
+    loads.data?.loads
+      ?.flatMap((load) => (load.jobs || []).map((job) => ({ load, job })))
+      .find(({ job }) => job.id === held.id && job.status === "succeeded");
   const [cancelling, setCancelling] = useState(false);
   const now = useNow(),
     progress = useLoadJobProgress(live?.job);
+  // A remap's version, which it moves the load to; and the ontology's
+  // current version, whose full load a failed reload may ask for.
+  const target = useQuery({
+    ...ontologyQueries.version(id, o, live?.job.versionId || ""),
+    enabled:
+      live?.job.kind === "reload" &&
+      !!live.job.versionId &&
+      live.job.versionId !== live.load.versionId,
+  });
+  const currentVersion = useQuery({
+    ...ontologyQueries.version(id, o, ontology.currentVersionId || ""),
+    enabled: !live && !!ontology.currentVersionId,
+  }).data?.version;
   // When it ends, the ontology, its documents and the database's reads change.
   const seen = useRef("");
   useEffect(() => {
-    if (live) seen.current = live.job.id;
+    if (running) seen.current = running.job.id;
     else if (seen.current) {
       seen.current = "";
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
-  }, [live?.job.id, live?.job.status]);
+  }, [running?.job.id, running?.job.status]);
   if (!live) {
     // A staged load that finished waits for a person: its cards to read,
     // then Make current or Discard on the Loads list.
     const staged = stagedLoad(loads.data?.loads),
       current = loads.data?.loads?.find((l) => l.current);
+    // A reload the load couldn't take in place, or whose snapshot is gone:
+    // only a full load brings its subgraphs up to date.
+    const failed = newestReload(current);
+    if (
+      failed?.status === "failed" &&
+      needsFullLoad(failed.error) &&
+      (!staged || (staged.status !== "ready" && staged.status !== "partial"))
+    )
+      return (
+        <Callout
+          icon={TriangleAlert}
+          tone="danger"
+          title="The reload needs a full load"
+          text={<Ticked text={sentence(failed.error || "")} />}
+          action={
+            currentVersion?.isCurrent && (
+              <LoadButton
+                version={currentVersion}
+                size="sm"
+                variant="secondary"
+                label={`Load v${currentVersion.version} in full`}
+              />
+            )
+          }
+        />
+      );
     if (!staged || (staged.status !== "ready" && staged.status !== "partial"))
       return null;
     return (
@@ -560,6 +798,12 @@ export function LiveLoad() {
   }
   const { job } = live;
   const stagedNow = live.load.origin === "staged" && job.kind === "load";
+  // A reload of some subgraphs, in words: "Reloading `billing`".
+  const reloadText = reloadJobText(
+    job,
+    live.load,
+    target.data?.version?.version,
+  );
   // Owners and admins may stop a load being written; the current one serves.
   const cancel =
     canManage(role) && job.kind === "load" && loadActions(live.load).cancel;
@@ -602,41 +846,61 @@ export function LiveLoad() {
       ? "The reading"
       : job.kind === "resend"
         ? "Applying the decisions"
-        : "The load";
+        : job.kind === "reload"
+          ? "The reload"
+          : "The load";
   return (
     <Callout
       icon={LoaderCircle}
       live
       title={
-        paused
-          ? "Helix has paused this database’s queries"
-          : starting
-            ? job.kind === "extract"
-              ? "New documents are waiting for the new database"
-              : job.kind === "resend"
-                ? "Decisions are waiting for the new database"
-                : "A load is waiting for the new database"
-            : indexing
-              ? job.kind === "extract"
-                ? "New documents are waiting for the database’s indexes"
-                : job.kind === "resend"
-                  ? "Decisions are waiting for the database’s indexes"
-                  : "A load is waiting for the database’s indexes"
-              : job.status === "queued"
-                ? job.kind === "extract"
-                  ? "New documents are queued for reading"
-                  : job.kind === "resend"
-                    ? "Decisions are queued for this load"
-                    : stagedNow
-                      ? `Staging ${loadVersion(live.load)} is queued`
-                      : "A load is queued"
-                : job.kind === "extract"
-                  ? `Reading new documents into ${loadVersion(live.load)}`
-                  : job.kind === "resend"
-                    ? `Applying decisions to ${loadVersion(live.load)}`
-                    : stagedNow
-                      ? `Staging ${loadVersion(live.load)}: ${phaseLabel(job).toLowerCase()}`
-                      : `Loading the database: ${phaseLabel(job).toLowerCase()}`
+        paused ? (
+          "Helix has paused this database’s queries"
+        ) : starting ? (
+          job.kind === "extract" ? (
+            "New documents are waiting for the new database"
+          ) : job.kind === "resend" ? (
+            "Decisions are waiting for the new database"
+          ) : (
+            "A load is waiting for the new database"
+          )
+        ) : indexing ? (
+          job.kind === "extract" ? (
+            "New documents are waiting for the database’s indexes"
+          ) : job.kind === "resend" ? (
+            "Decisions are waiting for the database’s indexes"
+          ) : (
+            "A load is waiting for the database’s indexes"
+          )
+        ) : reloadText ? (
+          job.status === "queued" ? (
+            <Ticked text={`${reloadText}: queued`} />
+          ) : (
+            <Ticked text={`${reloadText}: ${phaseLabel(job).toLowerCase()}`} />
+          )
+        ) : job.status === "queued" ? (
+          job.kind === "extract" ? (
+            "New documents are queued for reading"
+          ) : job.kind === "resend" ? (
+            "Decisions are queued for this load"
+          ) : job.kind === "apply" ? (
+            "Changed tables are queued for this load"
+          ) : stagedNow ? (
+            `Staging ${loadVersion(live.load)} is queued`
+          ) : (
+            "A load is queued"
+          )
+        ) : job.kind === "extract" ? (
+          `Reading new documents into ${loadVersion(live.load)}`
+        ) : job.kind === "resend" ? (
+          `Applying decisions to ${loadVersion(live.load)}`
+        ) : job.kind === "apply" ? (
+          `Updating ${loadVersion(live.load)}’s changed tables: ${phaseLabel(job).toLowerCase()}`
+        ) : stagedNow ? (
+          `Staging ${loadVersion(live.load)}: ${phaseLabel(job).toLowerCase()}`
+        ) : (
+          `Loading the database: ${phaseLabel(job).toLowerCase()}`
+        )
       }
       text={
         paused
@@ -647,16 +911,20 @@ export function LiveLoad() {
               ? `Helix builds the database’s indexes before it writes. ${work} carries on by itself once they’re ready.`
               : job.kind === "resend"
                 ? "Approved claims are written from their documents’ saved readings, and chosen values are sent, at no model cost."
-                : stagedNow
-                  ? "It is written beside the current load, which keeps serving until you make this one current."
-                  : "What it writes shows in the Explorer as it goes."
+                : job.kind === "reload"
+                  ? "Their tables are brought up to their newest data in place, then the documents waiting are read; the other subgraphs stay as loaded, and reads keep going to this load."
+                  : stagedNow
+                    ? "It is written beside the current load, which keeps serving until you make this one current."
+                    : "What it writes shows in the Explorer as it goes."
       }
       action={actions}
     >
       {progress && !starting && !indexing && !paused && (
         <ProgressBar
           progress={progress}
+          id={job.id}
           label={`Progress of ${ontologyName(ontology)}’s load`}
+          onFinished={held.finish}
         />
       )}
     </Callout>
@@ -704,7 +972,7 @@ function CancelLoadDialog({
           await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
           onClose();
         } catch (e) {
-          setError(sentence((e as Error).message));
+          setError(errorText(e));
         } finally {
           setBusy(false);
         }
@@ -808,7 +1076,7 @@ function CountCell({
   const counts = useLoadCounts(load, version);
   const n = counts.data?.[what];
   if (load.status === "deleting" || load.status === "delete_failed")
-    return <span className="on-muted">—</span>;
+    return <NoValue />;
   if (startingOf(counts.error ?? counts.failureReason))
     return (
       <span
@@ -820,7 +1088,7 @@ function CountCell({
     );
   if (counts.error)
     return (
-      <span className="on-muted" title={counts.error.message}>
+      <span className="on-muted" title={errorText(counts.error)}>
         ?
       </span>
     );
@@ -844,22 +1112,29 @@ function jobsText(
   const jobs = l.jobs || [];
   const live = jobs.find(isLiveJob),
     shown = live || jobs[0];
-  if (!shown) return "—";
+  if (!shown) return "";
   const p = shown.progress || {};
   const total = jobTotals(l);
   const retry = loadRetry(shown, ontologyCreatedAt, now)?.kind;
+  // A live reload in words ("Reloading billing"), an ended one by its kind.
+  const reloading =
+    shown.kind === "reload" && isLiveJob(shown)
+      ? reloadJobText(shown, l)?.replace(/`/g, "")
+      : undefined;
   const step =
-    retry === "paused"
-      ? `${kindLabel(shown)}: queries paused`
-      : retry === "starting"
-        ? `${kindLabel(shown)}: database starting`
-        : retry === "indexing"
-          ? `${kindLabel(shown)}: building indexes`
-          : lookingUp(shown, l.enrichment)
-            ? `${kindLabel(shown)}: looking up people`
-            : isLiveJob(shown)
-              ? `${kindLabel(shown)}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
-              : `${kindLabel(shown)}: ${jobBadge(shown).label.toLowerCase()}`;
+    reloading && !retry
+      ? `${reloading}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
+      : retry === "paused"
+        ? `${kindLabel(shown)}: queries paused`
+        : retry === "starting"
+          ? `${kindLabel(shown)}: database starting`
+          : retry === "indexing"
+            ? `${kindLabel(shown)}: building indexes`
+            : lookingUp(shown, l.enrichment)
+              ? `${kindLabel(shown)}: looking up people`
+              : isLiveJob(shown)
+                ? `${kindLabel(shown)}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
+                : `${kindLabel(shown)}: ${jobBadge(shown).label.toLowerCase()}`;
   return `${step} · ${plural(total.count, "job")} · ${formatUsd(total.usdMicros)}`;
 }
 
@@ -903,6 +1178,11 @@ export function PromoteStagedDialog({
     currentVersionId,
     otherVersion && withVersion,
   );
+  // Making its version current warns of the version's unverified subgraphs.
+  const unverified = useUnverifiedSubgraphs(
+    versionId,
+    otherVersion && withVersion,
+  );
   const removed =
     comparison.state === "ready" ? comparison.changes.removed : [];
   const v = loadVersion(load);
@@ -910,9 +1190,10 @@ export function PromoteStagedDialog({
     setBusy(true);
     setError("");
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        `Make ${v} current`,
+      ))
     ) {
       setBusy(false);
       return;
@@ -920,7 +1201,7 @@ export function PromoteStagedDialog({
     try {
       await setCurrentLoad(id, o, load.id, true);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setBusy(false);
       return;
     }
@@ -934,7 +1215,7 @@ export function PromoteStagedDialog({
         notify(`${v} is the current load and version`);
       } catch (e) {
         notify(
-          `${v} is the current load, but its version couldn’t be made current: ${sentence((e as Error).message)} Make it current from the version’s page.`,
+          `${v} is the current load, but its version couldn’t be made current: ${errorText(e)} Make it current from the version’s page.`,
           true,
         );
       }
@@ -1011,6 +1292,9 @@ export function PromoteStagedDialog({
             </div>
           </>
         )}
+        {otherVersion && withVersion && (
+          <UnverifiedWarning unverified={unverified} />
+        )}
         {error && (
           <p role="alert" className="hf-form-error">
             {error}
@@ -1039,6 +1323,7 @@ export function LoadsSection() {
   const { id, role, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
+    [, setParams] = useSearchParams(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
   const rows = loads.data?.loads || [];
@@ -1058,6 +1343,20 @@ export function LoadsSection() {
     staged = stagedLoad(rows),
     stagedOpen = useStagedReviewSummary().get(o);
   const manage = canManage(role);
+  // The current load's subgraphs, ordered as its version lays them out,
+  // and the ontology's current version, which a reload may move it to.
+  const currentVersion = useQuery({
+    ...ontologyQueries.version(id, o, ontology.currentVersionId || ""),
+    enabled: !!currentLoad?.subgraphs?.length && !!ontology.currentVersionId,
+  }).data?.version;
+  const loadVersionOf = currentLoad ? versionOf(currentLoad) : undefined;
+  const layout = useMemo(
+    () =>
+      loadVersionOf && versionFormat(loadVersionOf) === "agent_bundle"
+        ? readAgentBundle(loadVersionOf.definition).layout
+        : undefined,
+    [loadVersionOf],
+  );
   const access = useAccessCheck();
   const act = async (
     l: FoundryLoad,
@@ -1072,7 +1371,7 @@ export function LoadsSection() {
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       setPending(null);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }
@@ -1097,7 +1396,7 @@ export function LoadsSection() {
           <EmptyState
             icon={DatabaseZap}
             title="Couldn’t load the loads"
-            text={loads.error?.message}
+            text={errorText(loads.error)}
             action={<Button onClick={() => void loads.refetch()}>Retry</Button>}
           />
         ) : (
@@ -1115,20 +1414,17 @@ export function LoadsSection() {
               rowHeight={48}
               maxHeight={640}
               onRowClick={(l) => navigate(paths.load(o, l.id))}
+              typeIcons={false}
               columns={[
                 {
                   key: "version",
                   label: "Version",
                   // Room for a staged load's badge, open cards and age.
-                  width: staged ? 330 : 150,
+                  width: staged ? 330 : 120,
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
-                      <Link
-                        to={paths.load(o, l.id)}
-                        className="on-row-link"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <Link to={paths.load(o, l.id)} className="on-row-link">
                         {loadVersion(l)}
                       </Link>
                       {l.current && (
@@ -1151,7 +1447,10 @@ export function LoadsSection() {
                           stagedOpen.open !== undefined
                             ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review · `
                             : ""}
-                          staged {formatRelative(l.createdAt || "", now)}
+                          <RelativeTime
+                            value={l.createdAt || ""}
+                            prefix="staged "
+                          />
                         </span>
                       )}
                     </span>
@@ -1160,7 +1459,7 @@ export function LoadsSection() {
                 {
                   key: "statusText",
                   label: "Status",
-                  width: 130,
+                  width: 110,
                   render: (l) => {
                     const b = loadBadge(l);
                     return (
@@ -1175,32 +1474,27 @@ export function LoadsSection() {
                 {
                   key: "createdAt",
                   label: "Created",
-                  width: 120,
+                  width: 100,
                   type: "timestamp",
-                  render: (l) => (
-                    <span title={formatDate(l.createdAt)}>
-                      {formatRelative(l.createdAt || "", now)}
-                    </span>
-                  ),
+                  render: (l) => <RelativeTime value={l.createdAt || ""} />,
                 },
                 {
                   key: "finishedAt",
                   label: "Finished",
-                  width: 120,
+                  width: 100,
+                  hideBelow: 860,
                   type: "timestamp",
                   render: (l) =>
                     l.finishedAt ? (
-                      <span title={formatDate(l.finishedAt)}>
-                        {formatRelative(l.finishedAt, now)}
-                      </span>
+                      <RelativeTime value={l.finishedAt} />
                     ) : (
-                      <span className="on-muted">—</span>
+                      <NoValue />
                     ),
                 },
                 {
                   key: "nodes",
                   label: "Nodes",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1210,7 +1504,7 @@ export function LoadsSection() {
                 {
                   key: "facts",
                   label: "Facts",
-                  width: 90,
+                  width: 80,
                   type: "integer",
                   sortable: false,
                   render: (l) => (
@@ -1220,21 +1514,17 @@ export function LoadsSection() {
                 {
                   key: "jobs",
                   label: "Jobs",
-                  width: 280,
+                  width: 210,
+                  grow: true,
                   sortable: false,
-                  render: (l) => (
-                    <span
-                      className="on-cell-text"
-                      title={jobsText(l, ontology.createdAt, now)}
-                    >
-                      {jobsText(l, ontology.createdAt, now)}
-                    </span>
-                  ),
+                  render: (l) =>
+                    jobsText(l, ontology.createdAt, now) || <NoValue />,
                 },
                 {
                   key: "retention",
                   label: "Retention",
-                  width: 110,
+                  width: 100,
+                  hideBelow: 760,
                   sortValue: retentionText,
                   render: retentionText,
                 },
@@ -1242,7 +1532,7 @@ export function LoadsSection() {
                   key: "actions",
                   label: <span className="hf-sr-only">Actions</span>,
                   className: "on-actions",
-                  width: 130,
+                  width: 110,
                   sortable: false,
                   render: (l) => {
                     // Open, then a menu of what else applies to the row.
@@ -1264,15 +1554,8 @@ export function LoadsSection() {
                       review =
                         isStaged &&
                         (l.status === "ready" || l.status === "partial");
-                    // Their clicks and keys (Enter opens the row) stay theirs.
-                    const stop = (e: { stopPropagation: () => void }) =>
-                      e.stopPropagation();
                     return (
-                      <span
-                        className="on-row-actions"
-                        onClick={stop}
-                        onKeyDown={stop}
-                      >
+                      <span className="on-row-actions">
                         {!gone && (
                           <ButtonLink size="sm" variant="ghost" to={explore(l)}>
                             Open
@@ -1333,12 +1616,15 @@ export function LoadsSection() {
                                 disabled={busy === l.id}
                                 onSelect={() =>
                                   void access
-                                    .check({
-                                      loadVersion: {
-                                        ontologyId: o,
-                                        versionId: l.versionId || "",
+                                    .check(
+                                      {
+                                        loadVersion: {
+                                          ontologyId: o,
+                                          versionId: l.versionId || "",
+                                        },
                                       },
-                                    })
+                                      `Set ${loadVersion(l)} current`,
+                                    )
                                     .then((go) => {
                                       if (!go) return;
                                       void act(
@@ -1402,6 +1688,25 @@ export function LoadsSection() {
           </>
         )}
       </Section>
+      {currentLoad?.subgraphs?.length ? (
+        <SubgraphsSection
+          load={currentLoad}
+          loads={rows}
+          layout={layout ?? { kind: "whole" }}
+          currentVersion={currentVersion}
+          offersLoad={loadOffered(currentVersion)}
+          // A row's Reload opens the header's Load dialog on Reload
+          // subgraphs (`?reload=`), where the mode and version are decided.
+          {...(manage && {
+            onReload: (name: string) =>
+              setParams((p) => {
+                const next = new URLSearchParams(p);
+                next.set("reload", name);
+                return next;
+              }),
+          })}
+        />
+      ) : null}
       {pending?.kind === "cancel" && (
         <CancelLoadDialog
           load={pending.load}
@@ -1455,6 +1760,7 @@ export function LoadsSection() {
 export function LoadPage({ loadId }: { loadId: string }) {
   const { id, role, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
+    navigate = useNavigate(),
     qc = useQueryClient();
   const [stopping, setStopping] = useState(false),
     // A question asked from the page's suggestions, answered on it.
@@ -1472,14 +1778,32 @@ export function LoadPage({ loadId }: { loadId: string }) {
     ...documentSetQueries.list(id),
     enabled: !!l?.documentSets?.some((s) => (s.notRead || 0) > 0),
   });
+  // A job this page saw running keeps its bar once it succeeds, so the bar
+  // finishes before it fades.
+  const ran = useRef("");
+  if (j && isLiveJob(j)) ran.current = j.id;
   const now = useNow(tick(isLiveJob(j))),
-    progress = useLoadJobProgress(isLiveJob(j) ? j : undefined);
+    progress = useLoadJobProgress(
+      j && (isLiveJob(j) || (j.status === "succeeded" && ran.current === j.id))
+        ? j
+        : undefined,
+    );
   const version = useQuery({
     ...ontologyQueries.version(id, o, l?.versionId || ""),
     enabled: !!l?.versionId,
   });
-  const { tables } = useLoadPlan(version.data?.version);
+  const { tables, bundle } = useLoadPlan(version.data?.version);
   const rules = rulesOf(version.data?.version);
+  // The current load's subgraphs (rows to reload), and the loads a failed
+  // reload's full load is among.
+  const loads = useQuery({
+    ...ontologyQueries.loads(id, o),
+    enabled: !!l?.current && !!l.subgraphs?.length,
+  });
+  const currentVersion = useQuery({
+    ...ontologyQueries.version(id, o, ontology.currentVersionId || ""),
+    enabled: !!ontology.currentVersionId,
+  }).data?.version;
   // A load that just ended changed the ontology and its documents.
   const wasLive = useRef(false);
   useEffect(() => {
@@ -1502,7 +1826,11 @@ export function LoadPage({ loadId }: { loadId: string }) {
   if (query.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Load" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          eyebrow="Data load"
+          loading={{ meta: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
@@ -1517,7 +1845,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               ? "This load was deleted, or isn’t this ontology’s"
               : "Couldn’t load this load"
           }
-          text={query.error?.message}
+          text={errorText(query.error)}
           action={<ButtonLink to={paths.loads(o)}>All loads</ButtonLink>}
         />
       </Page>
@@ -1536,7 +1864,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      notify(capitalised((err as Error).message), true);
+      notify(errorText(err), true);
     } finally {
       setStopping(false);
     }
@@ -1599,6 +1927,10 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const changed = /synced again while this load was written/i.test(
     j.error || "",
   );
+  // A reload of some subgraphs of this load, or one moving it to another
+  // version, in words; a failed one that asks for a full load.
+  const reloadText = reloadJobText(j, l)?.replace(/`/g, ""),
+    fullLoad = j.kind === "reload" && needsFullLoad(j.error);
   const retry = loadRetry(j, ontology.createdAt, now);
   // Helix's billing gate turned it away, waiting to try again or for good.
   const paused = loadPaused(j);
@@ -1623,9 +1955,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
               label={loadBadgeShown.label}
             />
             {l.current && <StatusBadge status="healthy" label="Current" />}
-            <span title={formatDate(j.createdAt)}>
-              Requested {formatRelative(j.createdAt || "", now)}
-            </span>
+            <RelativeTime value={j.createdAt || ""} prefix="Requested " />
             {jobDuration(j, now) && <span>Took {jobDuration(j, now)}</span>}
             <span>{formatUsd(j.usdMicros)} spent</span>
           </>
@@ -1751,11 +2081,17 @@ export function LoadPage({ loadId }: { loadId: string }) {
             icon={TriangleAlert}
             tone="danger"
             title={
-              changed ? "The tables changed while it ran" : "The load failed"
+              changed
+                ? "The tables changed while it ran"
+                : j.kind === "reload"
+                  ? "The reload failed"
+                  : "The load failed"
             }
             text={
               changed ? (
                 "Its tables were synced again while it loaded them, so it stopped. Start a new load: it reads the tables as they are now, beside this one."
+              ) : j.error && j.kind === "reload" ? (
+                <Ticked text={sentence(j.error)} />
               ) : j.error ? (
                 // The WFE's copy may say where an owner fixes it.
                 <SettingsLinked text={sentence(j.error)} />
@@ -1764,13 +2100,22 @@ export function LoadPage({ loadId }: { loadId: string }) {
               )
             }
             action={
-              (changed || (l.unread?.documents ?? 0) > 0) &&
-              version.data?.version?.isCurrent && (
+              fullLoad && currentVersion?.isCurrent ? (
                 <LoadButton
-                  version={version.data.version}
+                  version={currentVersion}
                   size="sm"
                   variant="secondary"
+                  label={`Load v${currentVersion.version} in full`}
                 />
+              ) : (
+                (changed || (l.unread?.documents ?? 0) > 0) &&
+                version.data?.version?.isCurrent && (
+                  <LoadButton
+                    version={version.data.version}
+                    size="sm"
+                    variant="secondary"
+                  />
+                )
               )
             }
           />
@@ -1816,7 +2161,13 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <Callout
             icon={CircleCheck}
             tone="muted"
-            title="Loaded"
+            title={
+              j.kind === "reload"
+                ? `Reloaded ${kindLabel(j).replace(/^Subgraphs: /, "")}`
+                : j.kind === "apply"
+                  ? "Updated"
+                  : "Loaded"
+            }
             text={`${extract ? "" : `${plural(p.chunksDone || 0, "chunk")} of table rows and `}${plural(p.documentsDone || 0, "document")} written into ${ontology.databaseName || "the database"}${reviews ? `; ${plural(reviews, "item")} from your documents ${reviews === 1 ? "needs" : "need"} review` : ""}.`}
             action={
               reviews > 0 && (
@@ -1857,9 +2208,23 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <ProgressBar
             className="on-progress--page"
             progress={progress}
+            id={j?.id}
             label={`Progress of ${loadVersion(l)}`}
           />
         )}
+        {l.current && l.subgraphs?.length ? (
+          <SubgraphsSection
+            load={l}
+            loads={loads.data?.loads || [l]}
+            layout={bundle?.layout ?? { kind: "whole" }}
+            currentVersion={currentVersion}
+            offersLoad={loadOffered(currentVersion)}
+            {...(canManage(role) && {
+              onReload: (name: string) =>
+                navigate(paths.reloadSubgraph(o, name)),
+            })}
+          />
+        ) : null}
         <DataFeed
           items={[...tableItems, ...docItems]}
           steps={loadSteps(j, tableItems.length, e, stoppedWaiting(l))}
@@ -1871,7 +2236,12 @@ export function LoadPage({ loadId }: { loadId: string }) {
             items={[
               {
                 label: "Step",
-                value: isLiveJob(j) && !looking ? phaseLabel(j) : badge.label,
+                value:
+                  isLiveJob(j) && !looking
+                    ? reloadText
+                      ? `${reloadText}: ${phaseLabel(j).toLowerCase()}`
+                      : phaseLabel(j)
+                    : badge.label,
               },
               { label: "Reads", value: kindLabel(j) },
               {
@@ -1961,6 +2331,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             rows={l.jobs || []}
             getRowKey={(x) => x.id}
             rowHeight={40}
+            typeIcons={false}
             columns={[
               {
                 key: "kind",
@@ -1987,7 +2358,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 label: "Requested",
                 width: 140,
                 type: "timestamp",
-                render: (x) => formatRelative(x.createdAt || "", now),
+                render: (x) => <RelativeTime value={x.createdAt || ""} />,
               },
               {
                 key: "documents",
@@ -2042,7 +2413,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
                       {x.error}
                     </span>
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   );
                 },
               },

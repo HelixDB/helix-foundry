@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // steppedKind is a fakeKind that calls step before it writes each row.
@@ -53,6 +54,35 @@ func TestSyncProgress(t *testing.T) {
 		f.run(t, "sync-1")
 		if want := []string{"sync-1@worker-1", "sync-1@worker-1", "sync-1@worker-1"}; !slices.Equal(f.store.progress, want) {
 			t.Fatalf("progress = %v, want %v", f.store.progress, want)
+		}
+	})
+
+	t.Run("says which table it reads and how many are finished", func(t *testing.T) {
+		f := newFixture(t, "http://unused", "fake", `{}`, nil)
+		f.syncer.Catalog = connector.NewCatalogOf(ordersRows(9))
+		f.syncer.Now = func() time.Time { return start }
+		f.run(t, "sync-1")
+		first := model.ConnectorSyncState{TablesTotal: 1, CurrentTable: "orders"}
+		last := model.ConnectorSyncState{TablesTotal: 1, TablesDone: 1, RowsRead: 9}
+		if len(f.store.states) == 0 || f.store.states[0] != first || f.store.states[len(f.store.states)-1] != last {
+			t.Fatalf("states = %+v", f.store.states)
+		}
+	})
+
+	t.Run("counts each table of a pass once", func(t *testing.T) {
+		kind := &passKind{noteKind: &noteKind{changeKind: *twoTablesKind()}}
+		f := newFixture(t, "http://unused", "fake", `{}`, nil)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		f.run(t, "sync-1")
+		var done []int
+		for _, st := range f.store.states {
+			if st.TablesTotal != 2 || st.CurrentTable != "" {
+				t.Fatalf("states = %+v", f.store.states)
+			}
+			done = append(done, st.TablesDone)
+		}
+		if got := slices.Compact(done); !slices.Equal(got, []int{0, 1, 2}) {
+			t.Fatalf("tables done = %v", got)
 		}
 	})
 

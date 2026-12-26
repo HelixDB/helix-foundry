@@ -227,12 +227,15 @@ func newRevisionFixture(t *testing.T) (*revisionFixture, *Task, *queue) {
 	d := ontologyagent.ReviseDefinition{OntologyTOML: "new ontology", MappingsTOML: "new mappings", DraftJSON: `{"draft":{"items":{"constraint.new":{"verdict":"warn","card":{"rev":1,"sample":"No comparable load; no entities measured.","instances":0,"confirmed":0,"added":0,"contradicted":0,"unmeasurable":false,"precision":null,"failure_rate_bound":null,"violations":[],"subjects":0,"violation_rate":null,"review_facts":0,"unrepresentable":0,"counterexamples":[],"reason":"No comparable load; capped at warn.","unmeasured":"load"}}}}}`, QuestionsJSON: `[]`}
 	reply, _ := json.Marshal(ontologyagent.ReviseResult{Status: ontologyagent.ReviseRevised, Definition: &d, Rules: &ontologyagent.RuleCounts{Count: 2, Evaluated: 2}, Findings: []ontologyagent.ReviseFinding{{Code: ontologyagent.ReviseNoComparableLoad, Message: "No comparable load"}}, Cards: []ontologyagent.ReviseCard{{Item: "constraint.new", Verdict: ontologyagent.ReviseWarn, Card: json.RawMessage(`{"rev":1,"sample":"No comparable load; no entities measured.","instances":0,"confirmed":0,"added":0,"contradicted":0,"unmeasurable":false,"precision":null,"failure_rate_bound":null,"violations":[],"subjects":0,"violation_rate":null,"review_facts":0,"unrepresentable":0,"counterexamples":[],"reason":"No comparable load; capped at warn.","unmeasured":"load"}`)}}})
 	loaded, _ := json.Marshal(ontologyagent.Definition{Format: "agent_bundle", Status: ontologyagent.StatusDone, OntologyTOML: "loaded ontology", MappingsTOML: "loaded mappings"})
+	// The current load was moved in place by set-current: it is read at
+	// version 8, and its graph still records version 7's label, which is the
+	// one a revision is measured under.
 	f := &revisionFixture{parent: &model.OntologyVersion{ID: "parent", Format: model.OntologyFormatAgentBundle, Definition: raw},
-		loaded:   &model.OntologyVersion{ID: "loaded", Version: 7, Format: model.OntologyFormatAgentBundle, Definition: loaded},
-		ontology: &model.FoundryOntology{ID: "o", WorkspaceID: "ws", CurrentLoadID: &current}, load: &model.FoundryLoad{ID: current, VersionID: "loaded", Version: 7, Status: model.FoundryLoadReady},
+		loaded:   &model.OntologyVersion{ID: "loaded", Version: 8, Format: model.OntologyFormatAgentBundle, Definition: loaded},
+		ontology: &model.FoundryOntology{ID: "o", WorkspaceID: "ws", CurrentLoadID: &current}, load: &model.FoundryLoad{ID: current, VersionID: "loaded", Version: 8, MarkerVersion: 7, Status: model.FoundryLoadReady},
 		version: ontologyagent.ContractVersion, reply: reply}
 	user := "user"
-	q := newQueue(&model.OntologyGeneration{ID: "revise", WorkspaceID: "ws", OntologyID: "o", Attempts: 1, RequestedByUserID: &user, Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{ParentVersionID: "parent", Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}})
+	q := newQueue(&model.OntologyGeneration{ID: "revise", WorkspaceID: "ws", OntologyID: "o", Attempts: 1, RequestedByUserID: &user, Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{ParentVersionID: "parent", Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}})
 	task := newTask(q, nil)
 	task.reviser = &reviser{db: f, agent: f, openEvaluation: f.evaluation}
 	return f, task, q
@@ -288,7 +291,9 @@ func TestReviseWorker(t *testing.T) {
 		{name: "agent unavailable", change: func(f *revisionFixture, _ *Task, _ *queue) { f.infoErr = errors.New("unavailable") }, retry: true},
 		{name: "deleted workspace", change: func(f *revisionFixture, _ *Task, _ *queue) { f.workspaceDeleted = true }, failed: true},
 		{name: "deleted ontology", change: func(f *revisionFixture, _ *Task, _ *queue) { f.ontology.DeletedAt = &now }, failed: true},
-		{name: "invalid stored edit", change: func(_ *revisionFixture, _ *Task, q *queue) { q.pending[0].Input.Revise.Edits[0] = nil }, eval: true, failed: true},
+		{name: "invalid stored edit", change: func(_ *revisionFixture, _ *Task, q *queue) {
+			q.pending[0].Input.Revise.Change.(model.OntologyEdits)[0] = nil
+		}, eval: true, failed: true},
 		{name: "oversized result", change: func(f *revisionFixture, _ *Task, _ *queue) { f.reply = json.RawMessage(strings.Repeat("x", (3<<20)+1)) }, eval: true, called: true, failed: true},
 		{name: "wrong contract", change: func(f *revisionFixture, _ *Task, _ *queue) { f.version = "other" }, failed: true},
 		{name: "unavailable", change: func(f *revisionFixture, _ *Task, _ *queue) { f.err = errors.New("unavailable") }, called: true, eval: true, retry: true},

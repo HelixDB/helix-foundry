@@ -49,7 +49,7 @@ const (
 	// change feed asks for: Drive returns only id, name and mimeType of each
 	// file unless asked.
 	googleFileFieldList = "id,name,mimeType,driveId,parents,owners(emailAddress),lastModifyingUser(emailAddress),createdTime," +
-		"modifiedTime,size,webViewLink,shared,starred,version,capabilities(canDownload)"
+		"modifiedTime,size,md5Checksum,webViewLink,shared,starred,version,capabilities(canDownload)"
 	// googleFileFields are the fields a Drive listing asks for.
 	googleFileFields = "nextPageToken,incompleteSearch,files(" + googleFileFieldList + ")"
 	// googleTokenMargin is how much of a token's life must be left for a
@@ -161,7 +161,8 @@ var googleTranscriptsStream = Stream{Name: "transcripts", Table: "files", Title:
 var googlePDFsStream = Stream{Name: "pdfs", Table: "files", Title: "PDFs", Format: PDF,
 	Description: "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
 		"its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-		"encrypted or damaged PDF, is kept but has no text to read."}
+		"encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+		"says too_large in document_exclusion."}
 
 var (
 	// errUnreadable is an API the connection can't read; its refusal's
@@ -307,9 +308,9 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// Streams are the Docs, the transcripts and the PDFs, always.
+// Streams are the Docs, the transcripts, the PDFs and the office files, always.
 func (k *googleKind) Streams(Source) []Stream {
-	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream}
+	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream, googleOfficeStream}
 }
 
 // Discover exchanges the key for each API's token and lists one item of
@@ -525,6 +526,8 @@ type googleClient struct {
 	pace   *rate.Limiter
 	// exports is the kind's HTTP client with googleExportTimeout.
 	exports *http.Client
+	// paths are the folders a read of the files table knows; nil until it starts.
+	paths *googlePaths
 }
 
 // googleToken is one scope's access token: exchanged when first used, again
@@ -648,6 +651,11 @@ func (c *googleClient) tokenRefusal(api googleAPI, answer *oauth2.RetrieveError)
 // failing for good; a request Google gave no answer to is refused as
 // errUnreachable.
 func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, target string) (int, []byte, error) {
+	return c.getRetrying(ctx, hc, api, target, maxRetries)
+}
+
+// getRetrying is get, trying a 5xx again at most serverRetries times.
+func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int) (int, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -685,7 +693,7 @@ func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, 
 		case status == http.StatusUnauthorized && rejected == "" && attempt < maxRetries && !c.signIn:
 			rejected = token
 			continue
-		case (limited || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
+		case (limited && attempt < maxRetries || status >= 500 && attempt < serverRetries) && !longWait(ctx, header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()
@@ -917,6 +925,8 @@ func (c *googleClient) users(ctx context.Context, w RowWriter) error {
 type googleDoc struct {
 	stream                         string
 	id, name, owner, link, version string
+	mimeType                       string
+	size                           int64
 	modified                       time.Time
 	withheld                       bool
 }
@@ -937,21 +947,39 @@ func googleTranscript(f map[string]any) bool {
 		strings.EqualFold(path.Ext(name), ".vtt") && !strings.HasPrefix(mimeType, "application/vnd.google-apps.")
 }
 
-// googleFile is a listed file's row and, for a Doc, a transcript or a PDF,
-// its document's parts; nil for any other file. One the user may download
-// must be listed with its modifiedTime, which orders its document.
-func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error) {
+// googleOffice reports a listed file of the office stream.
+func googleOffice(f map[string]any) bool {
+	mimeType, _ := f["mimeType"].(string)
+	_, ok := googleOfficeTypes[mimeType]
+	return ok
+}
+
+// googleFile is a listed file's row, with the folder_path of its folders
+// (googlePaths), and, for a Doc, a transcript or a PDF, its document's
+// parts; nil for any other file. One the user may download must be listed
+// with its modifiedTime, which orders its document. md5_checksum is Drive's
+// MD5 of the file's bytes, which Drive keeps for files with content of
+// their own (a PDF, an upload): null for a folder or a Google Doc, Sheet
+// or Slides file, so files with the same bytes share it wherever they are.
+// document_exclusion is too_large for a transcript or PDF over its cap,
+// which gets no document, and null otherwise.
+func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *googleDoc, error) {
 	owner, _ := firstOf(f["owners"]).(map[string]any)
 	modifier, _ := f["lastModifyingUser"].(map[string]any)
-	var size any // an int64 as a string; Google's own files have none
+	var size, md5 any // an int64 as a string, and hex; Google's own files have neither
 	if s, ok := f["size"].(string); ok {
 		size = s
 	}
+	if s, ok := f["md5Checksum"].(string); ok && s != "" {
+		md5 = s
+	}
 	row := map[string]any{
 		"file_id": id, "name": f["name"], "mime_type": f["mimeType"], "drive_id": f["driveId"], "parent_id": firstOf(f["parents"]),
-		"owner_email": googleEmail(owner["emailAddress"]), "last_modifying_user_email": googleEmail(modifier["emailAddress"]),
-		"created_at": googleTime(f["createdTime"]), "modified_at": googleTime(f["modifiedTime"]), "size": size,
+		"folder_path": folderPath, "owner_email": googleEmail(owner["emailAddress"]),
+		"last_modifying_user_email": googleEmail(modifier["emailAddress"]), "created_at": googleTime(f["createdTime"]),
+		"modified_at": googleTime(f["modifiedTime"]), "size": size, "md5_checksum": md5,
 		"web_view_link": f["webViewLink"], "shared": f["shared"] == true, "starred": f["starred"] == true,
+		"document_exclusion": nil,
 	}
 	doc := &googleDoc{id: id}
 	switch {
@@ -959,8 +987,12 @@ func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error)
 		doc.stream = googleDocsStream.Name
 	case f["mimeType"] == googlePDFType:
 		doc.stream = googlePDFsStream.Name
-	case googleTranscript(f):
+	// A .xlsx or .docx goes by its type, whatever its name ends in; an old
+	// binary type on a .vtt name is a transcript.
+	case googleTranscript(f) && !googleOfficeTypes[fmt.Sprint(f["mimeType"])]:
 		doc.stream = googleTranscriptsStream.Name
+	case googleOffice(f):
+		doc.stream = googleOfficeStream.Name
 	default:
 		return row, nil, nil
 	}
@@ -978,15 +1010,22 @@ func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error)
 	doc.version = "1|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)
 	sizeBytes, _ := strconv.ParseInt(listed, 10, 64)
+	doc.mimeType, _ = f["mimeType"].(string)
+	doc.size = sizeBytes
+	tooLarge := doc.stream == googleTranscriptsStream.Name && sizeBytes > googleTranscriptMaxBytes ||
+		doc.stream == googlePDFsStream.Name && sizeBytes > googlePDFMaxBytes
+	if tooLarge {
+		row["document_exclusion"] = "too_large"
+	}
 	if capabilities, _ := f["capabilities"].(map[string]any); capabilities["canDownload"] == false ||
-		doc.stream == googleTranscriptsStream.Name && sizeBytes > googleTranscriptMaxBytes ||
-		doc.stream == googlePDFsStream.Name && (sizeBytes < 1 || sizeBytes > googlePDFMaxBytes) {
+		tooLarge || doc.stream == googlePDFsStream.Name && sizeBytes < 1 {
 		doc.withheld = true
 		return row, doc, nil
 	}
 	modified, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		what := map[string]string{googleDocsStream.Name: "Doc", googleTranscriptsStream.Name: "transcript", googlePDFsStream.Name: "PDF"}[doc.stream]
+		what := map[string]string{googleDocsStream.Name: "Doc", googleTranscriptsStream.Name: "transcript", googlePDFsStream.Name: "PDF",
+			googleOfficeStream.Name: "file"}[doc.stream]
 		return row, nil, fmt.Errorf("google /drive/v3/files: %s %s is listed without its modifiedTime", what, id)
 	}
 	doc.modified = modified
@@ -1004,16 +1043,25 @@ func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error)
 // whole, it offers each Doc's, transcript's and PDF's document, newest
 // first (googleExporter). A withheld one, or one the scope leaves out, is
 // not offered, so the read, always in full, removes what its stream holds
-// of it.
+// of it. Each row's folder_path comes from the folders the read lists
+// (googlePaths): a scope's walk lists a file's folders before it, and a
+// read without one lists every folder first (index).
 func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWriter) error {
 	var listed []googleDoc
 	seen := map[string]bool{}
+	c.paths = newGooglePaths(nil, nil)
 	write := func(id string, f map[string]any) error {
 		if seen[id] {
 			return nil
 		}
 		seen[id] = true
-		row, doc, err := googleFile(id, f)
+		c.paths.note(id, f)
+		parent, _ := firstOf(f["parents"]).(string)
+		path, err := c.paths.of(ctx, parent)
+		if err != nil {
+			return err
+		}
+		row, doc, err := googleFile(id, f, path)
 		if err := w.Write(row); err != nil {
 			return err
 		}
@@ -1034,11 +1082,14 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 			return err
 		}
 	} else {
-		if err := list(url.Values{"corpora": {"user"}}); err != nil {
-			return err
-		}
 		drives, err := c.drives(ctx)
 		if err != nil {
+			return err
+		}
+		if err := c.index(ctx, drives); err != nil {
+			return err
+		}
+		if err := list(url.Values{"corpora": {"user"}}); err != nil {
 			return err
 		}
 		for _, drive := range drives {
@@ -1079,6 +1130,10 @@ func (c *googleClient) scope(ctx context.Context, foldersOnly bool, each func(id
 	byDrive := map[string][]string{}
 	for _, root := range roots {
 		kept[root.id] = true
+		if c.paths != nil {
+			// A shared drive's top folder, listed by no walk, names its paths too.
+			c.paths.note(root.id, root.file)
+		}
 		if _, ok := byDrive[root.drive]; !ok {
 			drives = append(drives, root.drive)
 		}
@@ -1160,12 +1215,18 @@ func (c *googleClient) walk(ctx context.Context, drive string, level []string, k
 	return nil
 }
 
-// drives are the ids of the shared drives the user is a member of.
+// drives are the ids of the shared drives the user is a member of. A read
+// of all of Drive that keeps folder paths keeps each drive's name as its
+// top folder's, which no listing shows.
 func (c *googleClient) drives(ctx context.Context) ([]string, error) {
 	var drives []string
-	_, err := c.pages(ctx, googleDrive, "/drive/v3/drives", url.Values{"pageSize": {"100"}, "fields": {"nextPageToken,drives(id)"}}, "drives",
-		googleOnce(func(id string, _ map[string]any) error {
+	_, err := c.pages(ctx, googleDrive, "/drive/v3/drives", url.Values{"pageSize": {"100"}, "fields": {"nextPageToken,drives(id,name)"}}, "drives",
+		googleOnce(func(id string, d map[string]any) error {
 			drives = append(drives, id)
+			if c.paths != nil && c.settings.Folders == nil {
+				name, _ := d["name"].(string)
+				c.paths.keep(id, googleFolder{name: name})
+			}
 			return nil
 		}))
 	return drives, err
@@ -1177,11 +1238,14 @@ func (c *googleClient) drives(ctx context.Context) ([]string, error) {
 // Drive refuses to export or download now is dropped, as is a .vtt file
 // that holds no WebVTT. One Drive fails to give is skipped and counted,
 // keeping what the stream holds of it until a later sync gets it, unless
-// googleExportFailures fail in a row.
+// googleExportFailures fail in a row. A Sheet doesn't count toward those:
+// Drive makes an Excel file of it as it is asked, and some Sheets it never
+// manages, which must not fail every sync. stalled bounds what those cost.
 type googleExporter struct {
-	c      *googleClient
-	docs   DocumentWriter
-	failed int // in a row
+	c       *googleClient
+	docs    DocumentWriter
+	failed  int           // in a row
+	stalled time.Duration // spent on Sheets Drive failed to export
 }
 
 // errNotTranscript is a .vtt file whose bytes are no WebVTT.
@@ -1196,13 +1260,22 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 	switch doc.stream {
 	case googleTranscriptsStream.Name:
 		read = e.transcriptText
+	case googleOfficeStream.Name:
+		read = e.officeText
 	case googlePDFsStream.Name:
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }
 	}
+	if doc.mimeType == googleSheetType && e.stalled >= googleSheetGivenUp {
+		googleDocsSkipped.Inc()
+		return nil
+	}
+	start := time.Now()
 	text, err := read(ctx, doc)
 	if errors.Is(err, errUnreachable) {
-		if e.failed++; e.failed == googleExportFailures {
+		if doc.mimeType == googleSheetType {
+			e.stalled += time.Since(start)
+		} else if e.failed++; e.failed == googleExportFailures {
 			return err
 		}
 		googleDocsSkipped.Inc()
@@ -1274,6 +1347,29 @@ func (c *googleClient) download(ctx context.Context, id string) ([]byte, error) 
 		return nil, err
 	}
 	return body, nil
+}
+
+// errExportTooLarge is a Sheet whose export is over Drive's limit.
+var errExportTooLarge = errors.New("google: the export is over Drive's limit")
+
+// exportSheet is Sheet id as an Excel file, every sheet of it. hurried asks
+// once and briefly.
+func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool) ([]byte, error) {
+	hc, retries := c.exports, googleSheetRetries
+	if hurried {
+		brief := *c.exports
+		brief.Timeout = googleSheetHurriedTimeout
+		hc, retries = &brief, 0
+	}
+	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {googleExcelType}}.Encode()
+	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries)
+	if err != nil {
+		return nil, err
+	}
+	if reasons, _ := googleError(body); status == http.StatusForbidden && slices.Contains(reasons, "exportSizeLimitExceeded") {
+		return nil, errExportTooLarge
+	}
+	return body, c.status(status, body, googleDrive, target)
 }
 
 // export is Doc id's text as Drive exports it as mediaType, under

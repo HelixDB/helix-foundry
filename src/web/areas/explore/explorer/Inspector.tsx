@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { Select, Skeleton } from "../../../kit";
+import { Button, Select, Skeleton } from "../../../kit";
 import { cn } from "./ui";
 
 import { ReadOnly } from "./ExplorerBar";
@@ -97,7 +97,6 @@ export interface InspectorProps {
    * and whether that is outside what the explorer reads.
    */
   provenance?: (node: GraphNode) => { text: string; outside: boolean } | null;
-  primaryModifier: string;
   /** Touch device: tips talk about taps and long-presses. */
   touch?: boolean;
   /** The first view is still loading. */
@@ -494,17 +493,13 @@ function NodeInspector({
                 "This node’s properties haven’t been loaded yet."
               )}
             </p>
-            <button
-              type="button"
+            <Button
+              size="sm"
+              pending={loadingFull}
               onClick={() => void explorer.loadFullNode(node.id)}
-              disabled={loadingFull}
-              className={OUTLINE_BUTTON}
             >
-              {loadingFull && (
-                <Loader2 aria-hidden="true" size={14} className="hf-spin" />
-              )}
               Load full node
-            </button>
+            </Button>
           </div>
         )}
       </Section>
@@ -1265,7 +1260,7 @@ function LabelInspector({
                     title="Large values are left out of routine loads; open a node and load it in full to see them"
                     className="ex-value-chip"
                   >
-                    large
+                    Large
                   </span>
                 )}
                 <span className="ex-push ex-dim">{kindLabel(property)}</span>

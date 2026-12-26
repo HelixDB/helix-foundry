@@ -19,7 +19,7 @@ import {
   NothingLoaded,
   useLoadSelection,
 } from "../ontology/load-selection";
-import { loadVersion, versionLayout } from "../ontology/model";
+import { loadVersion, shortDate, versionLayout } from "../ontology/model";
 import { ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { DiffPanel } from "./compare-panel";
@@ -32,7 +32,7 @@ import {
 } from "./explorer/DatabaseExplorer";
 import type { GraphNode, LabelExclusion } from "./explorer/lib/types";
 import { entityRow } from "./model";
-import { isInternal, readable } from "./naming";
+import { groupsOf, isInternal, readable } from "./naming";
 import { useTenantReads } from "./tenant-reads";
 import { ExplorerTop } from "./top-bar";
 import { useNaming } from "./use-naming";
@@ -112,6 +112,8 @@ function LoadExplorer({
     ontology.currentVersionId ||
     "";
   const { naming } = useNaming(versionId);
+  // A version split into subgraphs lists its labels by subgraph.
+  const labelGroups = useMemo(() => groupsOf(naming) ?? undefined, [naming]);
   const version = useQuery({
     ...ontologyQueries.version(ws, o, versionId),
     enabled: !!versionId,
@@ -165,19 +167,14 @@ function LoadExplorer({
       isInternal(naming, target, label, key),
     [naming],
   );
-  // "Load v3 · 18 Oct" for a node a load wrote; "Not from a load" for the rest.
+  // "Load v3 · Oct 18" for a node a load wrote; "Not from a load" for the rest.
   const provenance = useCallback(
     (node: GraphNode) => {
       const id = node.properties[FOUNDRY_LOAD];
       if (typeof id !== "string") return "Not from a load";
       const l = loads.find((x) => x.id === id);
       if (!l) return "A deleted load";
-      const day = l.createdAt
-        ? new Date(l.createdAt).toLocaleDateString(undefined, {
-            day: "numeric",
-            month: "short",
-          })
-        : "";
+      const day = shortDate(l.createdAt);
       return `Load ${loadVersion(l)}${day ? ` · ${day}` : ""}`;
     },
     [loads],
@@ -202,6 +199,7 @@ function LoadExplorer({
       target={target}
       scope={scope}
       layout={layout}
+      labelGroups={labelGroups}
       limiter={limiter}
       textOverFetch={loads.length + 1}
       provenance={provenance}

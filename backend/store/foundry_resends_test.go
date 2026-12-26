@@ -640,7 +640,12 @@ func TestFoundryResendRefusals(t *testing.T) {
 		owed, err := f.db.ListFoundryLoadResends(ctx, f.load)
 		require.NoError(t, err)
 		f.sent(t, job, owed[0], 1, written(da))
+		// A remap's read again is an extracting job's: no resend ends it.
+		_, err = testDB.Exec(`INSERT INTO foundry_load_resends (load_id, document_id, reason) VALUES (?, ?, ?)`,
+			f.load, f.b, model.FoundryResendRemap)
+		require.NoError(t, err)
 		assert.Equal(t, model.FoundryGraphJobEnded, f.end(t, job, "fail", model.FoundryGraphJobFailed))
+		assert.Equal(t, map[string]string{f.b: "owed/1"}, remapRows(t, f.load), "a failed resend leaves a remap's read again owed")
 		assert.Equal(t, map[string]string{da.ID: "written", db.ID: "pending/job_failed"}, f.applied(t, da, db),
 			"what it wrote stays written; what waited is unconfirmed, not refused: no one knows it stays held")
 		assert.Empty(t, f.owed(t))

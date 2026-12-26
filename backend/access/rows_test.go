@@ -197,5 +197,5 @@ func TestDirectoryItem(t *testing.T) {
 
 	// A table held whole of a connector no source narrows is of no item.
 	stripe := access.TableRef{ConnectorID: "stripe", Table: "customers"}
-	assert.Empty(t, access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).Part(access.Holdings{Tables: []access.TableRef{stripe}}).Items)
+	assert.Empty(t, access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(live("stripe")).Part(access.Holdings{Tables: []access.TableRef{stripe}}).Items)
 }

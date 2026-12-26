@@ -33,6 +33,9 @@ export const ontologyPaths = {
   // An ontology: its current version, drawn, then its schema versions and
   // data loads, each a section of the page.
   ontology: (ontologyId: string) => at(ontologyId),
+  // The same, reading one subgraph of its current version.
+  ontologySubgraph: (ontologyId: string, name: string) =>
+    at(ontologyId) + "?subgraph=" + enc(name),
   versions: (ontologyId: string) => at(ontologyId) + "#versions",
   // A version; `tab` is one of its viewer's tabs, and `item` the item its
   // Edit tab opens ("type.Person").
@@ -59,15 +62,28 @@ export const ontologyPaths = {
     });
     return at(ontologyId) + "/versions/" + enc(versionId) + "?" + q;
   },
+  // A version's split editor (its Subgraphs tab, `split=edit`), with the
+  // agent's split proposal to start from when one is named (`proposal`, a
+  // planning generation of kind split).
+  splitEditor: (ontologyId: string, versionId: string, proposalId?: string) => {
+    const q = new URLSearchParams({ tab: "subgraphs", split: "edit" });
+    if (proposalId) q.set("proposal", proposalId);
+    return at(ontologyId) + "/versions/" + enc(versionId) + "?" + q;
+  },
   // A generation: a draft's progress, or why it failed. Its list is the
   // versions' section.
   generation: (ontologyId: string, id: string) =>
     at(ontologyId) + "/generations/" + enc(id),
+  // A subgraph plan: proposed, running, holding or ended.
+  plan: (ontologyId: string, id: string) =>
+    at(ontologyId) + "/plans/" + enc(id),
   // The generate form, prefilled from an earlier generation's goal ("" for
   // none; the current version's generation's when left out), connectors
   // (none for an empty list; every synced one when left out),
   // API sources with their modes (none for an empty list; the current
-  // version's generation's when left out) and document sets.
+  // version's generation's when left out) and document sets; and, where
+  // the deployment drafts subgraphs, the mode to open on (One draft when
+  // left out) with the subgraph a redraft starts on.
   generate: (
     ontologyId: string,
     prefill?: {
@@ -75,9 +91,13 @@ export const ontologyPaths = {
       connectorIds?: string[];
       eventSources?: FoundryEventSourcePick[];
       documentSetIds?: string[];
+      mode?: "plan" | "add" | "redraft";
+      subgraph?: string;
     },
   ) => {
     const q = new URLSearchParams();
+    if (prefill?.mode) q.set("mode", prefill.mode);
+    if (prefill?.subgraph) q.set("subgraph", prefill.subgraph);
     if (prefill?.goal !== undefined) q.set("goal", prefill.goal);
     if (prefill?.connectorIds)
       q.set("connectors", prefill.connectorIds.join(","));
@@ -96,6 +116,11 @@ export const ontologyPaths = {
   // with its Load dialog open, and one of them.
   loads: (ontologyId: string) => at(ontologyId) + "#loads",
   newLoad: (ontologyId: string) => at(ontologyId) + "?new-load=1",
+  // The overview with its Load dialog open on Reload subgraphs, `subgraph`
+  // ticked (owners and admins, when the current load carries it; anyone
+  // else lands on the overview's loads).
+  reloadSubgraph: (ontologyId: string, subgraph: string) =>
+    at(ontologyId) + "?reload=" + enc(subgraph) + "#loads",
   load: (ontologyId: string, id: string) =>
     at(ontologyId) + "/loads/" + enc(id),
   // What a load's version's constraints found in it: one constraint's
@@ -157,7 +182,10 @@ export const ontologyPaths = {
   // would show the threads. The page keeps `?load=` as the other views do.
   // On Founder's page (founder-page.tsx), `chat` is one of Founder's
   // threads, `thread` an Analyst thread read only, and `about` a name a new
-  // chat's message starts with.
+  // chat's message starts with. On the Analyst's page, `subgraph` preselects
+  // asking only that subgraph of a version with subgraphs (a name the load's
+  // version lacks is dropped); Founder's page ignores it, as the Analyst's
+  // ignores `about`.
   ask: (
     ontologyId: string,
     view?: {
@@ -165,6 +193,7 @@ export const ontologyPaths = {
       chat?: string;
       focus?: string;
       about?: string;
+      subgraph?: string;
       new?: boolean;
     },
   ) => {
@@ -173,6 +202,7 @@ export const ontologyPaths = {
     if (view?.chat) q.set("chat", view.chat);
     if (view?.focus) q.set("focus", view.focus);
     if (view?.about) q.set("about", view.about);
+    if (view?.subgraph) q.set("subgraph", view.subgraph);
     if (view?.new) q.set("new", "1");
     return "/ask/" + enc(ontologyId) + (q.size ? "?" + q : "");
   },

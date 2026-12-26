@@ -133,7 +133,9 @@ test("counts the cards to decide where no one has opened Review: the panel, the 
     nudge(page).filter({ hasText: "Customer contracts" }),
   ).toHaveCount(0);
   await card(page).getByRole("button", { name: "Reject" }).first().click();
-  await expect(page.locator(".rv-toast")).toContainText("Rejected.");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Rejected." }),
+  ).toBeVisible();
   await expect(reviewLink(page)).toHaveAccessibleName(
     new RegExp(`^Review: ${n - 1} cards? to decide`),
   );

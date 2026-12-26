@@ -37,9 +37,9 @@ type documentRows struct {
 	clock time.Time
 	// fail, when set, fails the steps it returns an error for: "reserve",
 	// "publish" (one that adds or updates), "remove" (one that only
-	// removes), "table" (UpsertConnectorTable), "spend"
-	// (FoundryDocumentSetSpend), "graph" (SumFoundryGraphJobSpend), "mark"
-	// and "clear" (of a set's skip).
+	// removes), "twins" (ConnectorTableTwins), "table"
+	// (UpsertConnectorTable), "spend" (FoundryDocumentSetSpend), "graph"
+	// (SumFoundryGraphJobSpend), "mark" and "clear" (of a set's skip).
 	fail func(step string) error
 	// ensures counts the set writes; publishes are the publishes written,
 	// fanned the documents they fanned out, and owed how many owed refreshes.
@@ -110,6 +110,14 @@ func (m *memoryStore) ListFoundryDocumentSets(context.Context, string) ([]*model
 	}
 	slices.SortFunc(out, func(a, b *model.FoundryDocumentSet) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+func (m *memoryStore) SetConnectorDocumentsOverCap(_ context.Context, _, setID string, count int64, _, workerID string) error {
+	if workerID != m.leaseOwner || m.sets[setID] == nil {
+		return foundrystore.ErrNotFound
+	}
+	m.sets[setID].Owner.OverCap = count
+	return nil
 }
 
 func (m *memoryStore) EnsureConnectorDocumentSet(_ context.Context, set *model.FoundryDocumentSet, _, workerID string) (string, error) {
@@ -613,17 +621,28 @@ func TestSyncerDocuments(t *testing.T) {
 		if got := f.held(t, "notes"); len(got) != 2 || got["n1"] != "" || documentsCounted("over_cap")-overCap != 1 {
 			t.Fatalf("documents = %v", got)
 		}
+		if got := f.store.setOf("notes").Owner.OverCap; got != 1 {
+			t.Fatalf("documents past the cap = %d, want 1", got)
+		}
 		// A newer note pushes the oldest kept one past the cap.
 		kind.notes["notes"] = []note{n4, n3, n2, n1}
 		f.run(t, "sync-2")
 		if got := f.held(t, "notes"); len(got) != 2 || got["n4"] == "" || got["n3"] == "" || f.store.owed != 1 {
 			t.Fatalf("documents = %v, owed = %d", got, f.store.owed)
 		}
+		if got := f.store.setOf("notes").Owner.OverCap; got != 2 {
+			t.Fatalf("documents past the cap = %d, want 2", got)
+		}
 		// A row gone from the source is not offered.
 		kind.notes["notes"] = []note{n4, n2, n1}
 		f.run(t, "sync-3")
 		if got := f.held(t, "notes"); len(got) != 2 || got["n4"] == "" || got["n2"] == "" || f.store.owed != 2 {
 			t.Fatalf("documents = %v, owed = %d", got, f.store.owed)
+		}
+		kind.notes["notes"] = []note{n4, n2}
+		f.run(t, "sync-4")
+		if got := f.store.setOf("notes").Owner.OverCap; got != 0 {
+			t.Fatalf("a full set with nothing left out still reports %d", got)
 		}
 	})
 	t.Run("expires the documents the stream says left the source's retention, and removes the rest", func(t *testing.T) {
@@ -701,6 +720,21 @@ func TestSyncerDocuments(t *testing.T) {
 		f.run(t, "sync-4")
 		if got := f.held(t, "transcripts"); len(got) != 2 || f.store.setOf("transcripts").ID != transcripts {
 			t.Fatalf("transcripts = %v", got)
+		}
+	})
+	t.Run("a stream turned off leaves no document out", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, n2, n1)
+		kind.streams = []connector.Stream{notesStream, transcriptsStream}
+		f := newNoteFixture(t, kind)
+		f.syncer.MaxPerStream = 1
+		f.run(t, "sync-1")
+		if got := f.store.setOf("transcripts").Owner.OverCap; got != 1 {
+			t.Fatalf("documents past the cap = %d, want 1", got)
+		}
+		kind.streams = []connector.Stream{notesStream}
+		f.run(t, "sync-2")
+		if off, on := f.store.setOf("transcripts").Owner.OverCap, f.store.setOf("notes").Owner.OverCap; off != 0 || on != 1 {
+			t.Fatalf("documents past the cap = %d of the stream turned off, %d of the other", off, on)
 		}
 	})
 	// A table that turns unavailable fails alone and keeps its snapshot, so
@@ -836,6 +870,21 @@ func TestSyncerDocuments(t *testing.T) {
 			t.Fatalf("puts = %d, live = %d, publishes = %d", len(kind.puts)-puts, len(f.store.live(set)), len(f.store.publishes))
 		}
 	})
+	t.Run("reports the excess across batches of PDFs", func(t *testing.T) {
+		var notes []note
+		for i := range 1200 {
+			notes = append(notes, note{id: fmt.Sprintf("p%04d", i), version: "1", text: "%PDF-1.7\ninvoice", at: day(1)})
+		}
+		kind := newNoteKind(connector.CaptureFull, notes...)
+		kind.streams = []connector.Stream{pdfsStream}
+		f := newNoteFixture(t, kind)
+		f.syncer.MaxRows, f.syncer.MaxPerStream, f.syncer.MaxPDFBytes = 2000, 1000, 400
+		f.run(t, "sync-1")
+		set := f.store.setOf("pdfs")
+		if held := len(f.store.live(set.ID)); held != 1000 || set.Owner.OverCap != 200 {
+			t.Fatalf("held = %d, past the cap = %d", held, set.Owner.OverCap)
+		}
+	})
 	t.Run("publishes a batch every hundred documents", func(t *testing.T) {
 		var notes []note
 		for i := range 250 {
@@ -924,6 +973,16 @@ func TestSyncerDocumentChanges(t *testing.T) {
 			t.Fatalf("documents = %v", got)
 		}
 	})
+	t.Run("a change read preserves the last full read's excess", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureCursor, n3, n2, n1)
+		f := newNoteFixture(t, kind)
+		f.syncer.MaxPerStream = 2
+		f.run(t, "sync-1")
+		kind.changes = []func(connector.ChangeWriter) error{kind.upsert("notes", n4)}
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || f.store.setOf("notes").Owner.OverCap != 1 {
+			t.Fatalf("mode = %s, past the cap = %d", res.Mode, f.store.setOf("notes").Owner.OverCap)
+		}
+	})
 	t.Run("reads a table it resets in full, putting each document once", func(t *testing.T) {
 		kind, f := first(t)
 		kind.notes["notes"] = []note{n3, n2, n1}
@@ -977,7 +1036,7 @@ func TestSyncerDocumentCrashes(t *testing.T) {
 	}{
 		{
 			// n4 is new, n3 replaced and n2 gone.
-			steps:  []string{"reserve", "put", "publish", "late", "remove", "table", "prune"},
+			steps:  []string{"reserve", "put", "publish", "late", "remove", "twins", "table", "prune"},
 			source: []note{n4, edited(n3, "changed"), n1},
 			change: func(k *noteKind) func(connector.ChangeWriter) error {
 				upsert := k.upsert("notes", n4, edited(n3, "changed"))
@@ -1659,6 +1718,8 @@ func TestSyncerDocumentPause(t *testing.T) {
 type passKind struct {
 	*noteKind
 	passes [][]string
+	// failLast ends a pass once every table is read.
+	failLast error
 }
 
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
@@ -1681,7 +1742,7 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 			}
 		}
 	}
-	return tables, nil
+	return tables, k.failLast
 }
 
 // newPassKind reads notes and calls, each carrying a stream, and people.
@@ -1740,6 +1801,20 @@ func TestSyncerPass(t *testing.T) {
 		}
 		if len(f.held(t, "calls")) != 3 || len(f.held(t, "notes")) != 2 {
 			t.Fatalf("calls = %v, notes = %v", f.held(t, "calls"), f.held(t, "notes"))
+		}
+	})
+	t.Run("publishes no table of a pass whose last one fails", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		c := f.store.connectors["conn-1"]
+		cursor, people := string(c.ChangeCursor), f.store.tables["people"].S3Key
+		kind.rows["people"], kind.failLast = append(kind.rows["people"], `{"id":"p9"}`), errors.New("the source went away")
+		full := newSync("sync-2")
+		full.Mode = model.ConnectorSyncFull
+		if _, err := f.syncer.Run(context.Background(), full); err == nil || len(kind.passes) != 2 ||
+			f.store.tables["people"].S3Key != people || string(c.ChangeCursor) != cursor {
+			t.Fatalf("passes = %v, people = %s (was %s), cursor = %s (was %s), %v", kind.passes, f.store.tables["people"].S3Key, people, c.ChangeCursor, cursor, err)
 		}
 	})
 	// A table over a limit stops the pass, so nothing past the limit is

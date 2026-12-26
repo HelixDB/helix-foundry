@@ -3,19 +3,21 @@ package ontologyagent
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // CompareRequest compares two loads of one version, kind by kind
 // (schema/compare_request.json): what a rebuild checks an applied load
 // against. It writes nothing.
 type CompareRequest struct {
-	RequestID       string      `json:"request_id"`
-	Database        string      `json:"database"`
-	LoadA           string      `json:"load_a"`
-	LoadB           string      `json:"load_b"`
-	OntologyTOML    string      `json:"ontology_toml"`
-	OntologyVersion string      `json:"ontology_version"`
-	Helix           HelixTarget `json:"helix"`
+	RequestID       string          `json:"request_id"`
+	Database        string          `json:"database"`
+	LoadA           string          `json:"load_a"`
+	LoadB           string          `json:"load_b"`
+	OntologyTOML    string          `json:"ontology_toml"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
+	Helix           HelixTarget     `json:"helix"`
 	// MaxKeys is how many differing keys to list per label; zero is the agent's 20.
 	MaxKeys uint64 `json:"max_keys,omitempty"`
 }

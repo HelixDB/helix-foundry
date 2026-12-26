@@ -15,6 +15,11 @@ beforeEach(() => {
       if (url === "/papi/csrf")
         return Response.json({ token: "t", expiresInSeconds: 600 });
       calls.push({ url, method: init?.method || "GET" });
+      if (url.endsWith(":set-current") && !url.includes("/loads/"))
+        return Response.json({
+          version: { id: "ver_2", isCurrent: true },
+          loadMove: { loadId: "L1", fromVersionId: "ver_1", moved: {} },
+        });
       return Response.json(
         url.endsWith("/loads")
           ? {
@@ -66,6 +71,25 @@ describe("ontology load queries", () => {
     expect(
       ontologyQueries.load("ws_1", "ont_1", "L1").queryKey.slice(0, 4),
     ).toEqual(q.queryKey);
+  });
+
+  it("hands back what a set-current did with the current load", async () => {
+    const { setCurrentVersion } = await import("@/web/areas/ontology/queries");
+    const made = await setCurrentVersion("ws_1", "ont_1", {
+      versionId: "ver_2",
+      expectedCurrentVersionId: "ver_1",
+    });
+    expect(calls).toEqual([
+      {
+        url: "/papi/v1/workspaces/ws_1/foundry/ontologies/ont_1:set-current",
+        method: "POST",
+      },
+    ]);
+    expect(made.loadMove).toEqual({
+      loadId: "L1",
+      fromVersionId: "ver_1",
+      moved: {},
+    });
   });
 
   it("polls the ontology while a job is live", async () => {

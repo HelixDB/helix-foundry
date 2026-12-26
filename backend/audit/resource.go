@@ -78,6 +78,8 @@ const (
 	ResourceTypeRelay
 	// ResourceTypeRelayLink is a local install linked to the workspace's Slack relay.
 	ResourceTypeRelayLink
+	// ResourceTypeOntologyPlan is an ontology's subgraph plan.
+	ResourceTypeOntologyPlan
 	resourceTypeCount
 )
 
@@ -118,6 +120,7 @@ var resourceTypeKeys = [...]string{
 	ResourceTypeSlackLink:          "slack_link",
 	ResourceTypeRelay:              "relay",
 	ResourceTypeRelayLink:          "relay_link",
+	ResourceTypeOntologyPlan:       "ontology_plan",
 }
 
 // Every resource type has a key: the table is as long as the set.

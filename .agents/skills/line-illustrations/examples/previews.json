@@ -1,0 +1,157 @@
+[
+  {"title": "Sports news digest", "illustration": {
+    "view": "iso", "subject": "A football pitch with center circle and goal areas",
+    "parts": [
+      {"rect": [36, 38, 168, 104], "h": 8},
+      {"line": [[120, 38], [120, 142]], "z": 8},
+      {"circle": [120, 90, 16], "z": 8},
+      {"line": [[36, 72], [54, 72], [54, 108], [36, 108]], "r": 2, "z": 8},
+      {"line": [[204, 72], [186, 72], [186, 108], [204, 108]], "r": 2, "z": 8}
+    ]}},
+  {"title": "Code assistant", "illustration": {
+    "view": "iso", "subject": "A terminal window with a command prompt",
+    "parts": [
+      {"rect": [44, 34, 152, 108], "h": 12},
+      {"line": [[44, 58], [196, 58]], "tone": "secondary", "z": 12},
+      {"chevron": [86, 100, 12], "z": 12},
+      {"matrix": [100, 97, 6, 2], "mode": "wave", "pitch": 5, "r": 1.2, "z": 12}
+    ]}},
+  {"title": "Page layout", "illustration": {
+    "view": "iso", "subject": "A browser with a split page layout",
+    "parts": [
+      {"rect": [44, 34, 152, 108], "h": 12},
+      {"line": [[44, 58], [196, 58]], "tone": "secondary", "z": 12},
+      {"rect": [92, 43, 56, 7], "r": 3.5, "z": 12},
+      {"line": [[96, 58], [96, 142]], "z": 12},
+      {"rect": [112, 74, 68, 40], "r": 4, "h": 8, "z": 12}
+    ]}},
+  {"title": "Concise writing", "illustration": {
+    "view": "iso", "subject": "A concise page with a folded corner",
+    "parts": [
+      {"line": [[72, 30], [148, 30], [168, 50], [168, 150], [72, 150]], "closed": true, "r": 6, "h": 5},
+      {"line": [[148, 30], [148, 50], [168, 50]], "r": 2, "tone": "secondary", "z": 5},
+      {"line": [[90, 76], [134, 76]], "z": 5},
+      {"line": [[90, 94], [148, 94]], "tone": "secondary", "z": 5}
+    ]}},
+  {"title": "Browser agent", "illustration": {
+    "view": "iso", "subject": "A browser with an agent's pointer on the page",
+    "parts": [
+      {"rect": [44, 34, 152, 108], "h": 12},
+      {"line": [[44, 58], [196, 58]], "tone": "secondary", "z": 12},
+      {"rect": [92, 43, 56, 7], "r": 3.5, "z": 12},
+      {"line": [[110, 78], [110, 110], [118, 102], [124, 114], [130, 111], [124, 99], [136, 99]], "closed": true, "r": 1.5, "h": 5, "z": 12}
+    ]}},
+  {"title": "Security check", "illustration": {
+    "view": "iso", "subject": "A shield with an integrated lock",
+    "parts": [
+      {"path": "M117.38 20C138.38 20 161.13 32.25 168.13 35.75C176.88 39.25 178.63 44.5 176.88 53.25L173.38 84.75C171.63 118 148.88 135.5 124.38 149.5C119.13 153 115.63 153 110.38 149.5C85.88 135.5 63.13 118 61.38 84.75L57.88 53.25C56.13 44.5 57.88 39.25 66.63 35.75C73.63 32.25 96.38 20 117.38 20Z", "h": 12},
+      {"rect": [98, 83, 38.5, 26.25], "r": 2.5, "h": 5, "z": 12},
+      {"path": "M108.63 16L108.63 9C108.63 -3.25 126.13 -3.25 126.13 9L126.13 16", "plane": "xz", "at": 96, "z": 33}
+    ]}},
+  {"title": "Checklist review", "illustration": {
+    "view": "iso", "subject": "A checklist with two checked items",
+    "parts": [
+      {"rect": [64, 30, 112, 120], "h": 6},
+      {"check": [84, 56, 16], "z": 6},
+      {"line": [[112, 66], [152, 66]], "z": 6},
+      {"check": [84, 96, 16], "z": 6},
+      {"line": [[112, 106], [144, 106]], "tone": "secondary", "z": 6}
+    ]}},
+  {"title": "Test results", "illustration": {
+    "view": "iso", "subject": "A test window with one passed and one failed run",
+    "parts": [
+      {"rect": [44, 34, 152, 108], "h": 12},
+      {"line": [[44, 58], [196, 58]], "tone": "secondary", "z": 12},
+      {"check": [70, 74, 16], "z": 12},
+      {"line": [[100, 84], [164, 84]], "tone": "secondary", "z": 12},
+      {"cross": [78, 116, 13], "z": 12},
+      {"line": [[100, 116], [164, 116]], "tone": "secondary", "z": 12}
+    ]}},
+  {"title": "Find a computer", "illustration": {
+    "view": "iso", "subject": "A laptop showing its assigned user",
+    "parts": [
+      {"rect": [40, 56, 140, 4], "r": 2, "h": 74, "z": 6},
+      {"circle": [110, 26, 8], "plane": "xz", "at": 60, "z": 80},
+      {"arc": [110, 56, 16, 180, 360], "plane": "xz", "at": 60, "z": 80},
+      {"rect": [40, 60, 140, 92], "h": 6},
+      {"rect": [92, 118, 36, 20], "r": 2, "z": 6}
+    ]}},
+  {"title": "Incident timeline", "illustration": {
+    "view": "iso", "subject": "A timeline with three ordered entries",
+    "parts": [
+      {"rect": [64, 30, 112, 120], "h": 6},
+      {"line": [[86, 56], [86, 124]], "tone": "secondary", "z": 6},
+      {"circle": [86, 56, 5], "h": 4, "z": 6},
+      {"circle": [86, 90, 5], "h": 4, "z": 6},
+      {"circle": [86, 124, 5], "h": 4, "z": 6},
+      {"line": [[102, 56], [152, 56]], "z": 6},
+      {"line": [[102, 90], [140, 90]], "tone": "secondary", "z": 6},
+      {"line": [[102, 124], [146, 124]], "tone": "secondary", "z": 6}
+    ]}},
+  {"title": "Webhook delivery retries", "illustration": {
+    "view": "iso", "subject": "An envelope with a retry badge",
+    "parts": [
+      {"rect": [44, 40, 152, 100], "h": 8},
+      {"line": [[50, 48], [120, 96], [190, 48]], "r": 2, "z": 8},
+      {"circle": [176, 124, 22], "h": 6, "z": 8},
+      {"arc": [176, 124, 11, -90, 180], "arrow": "end", "z": 14}
+    ]}},
+  {"title": "Invoice reconciliation", "illustration": {
+    "view": "iso", "subject": "A receipt marked as matched",
+    "parts": [
+      {"line": [[96, 26], [176, 26], [176, 150], [168, 144], [160, 150], [152, 144], [144, 150], [136, 144], [128, 150], [120, 144], [112, 150], [104, 144], [96, 150]], "closed": true, "r": 2, "h": 4},
+      {"line": [[112, 52], [160, 52]], "tone": "secondary", "z": 4},
+      {"check": [110, 96, 18], "z": 4},
+      {"line": [[138, 108], [160, 108]], "z": 4}
+    ]}},
+  {"title": "Calendar sync", "illustration": {
+    "view": "iso", "subject": "A calendar page with a two-way sync mark",
+    "parts": [
+      {"rect": [56, 32, 128, 112], "h": 10},
+      {"line": [[56, 60], [184, 60]], "tone": "secondary", "z": 10},
+      {"circle": [88, 46, 4], "h": 8, "z": 10},
+      {"circle": [152, 46, 4], "h": 8, "z": 10},
+      {"arc": [120, 102, 22, 190, 340], "arrow": "end", "z": 10},
+      {"arc": [120, 102, 22, 10, 160], "arrow": "end", "z": 10}
+    ]}},
+  {"title": "Database migration review", "illustration": {
+    "view": "iso", "subject": "A database of three stacked discs",
+    "parts": [
+      {"circle": [120, 90, 48], "h": 20},
+      {"circle": [120, 90, 48], "h": 20, "z": 28},
+      {"circle": [120, 90, 48], "h": 20, "z": 56},
+      {"matrix": [105, 84, 6, 3], "mode": "twinkle", "z": 76}
+    ]}},
+  {"title": "Support inbox triage", "illustration": {
+    "view": "iso", "subject": "An inbox tray with one message flagged",
+    "parts": [
+      {"rect": [48, 36, 144, 108], "h": 12},
+      {"line": [[48, 108], [88, 108], [96, 122], [144, 122], [152, 108], [192, 108]], "r": 3, "z": 12},
+      {"line": [[76, 58], [76, 78]], "z": 12},
+      {"line": [[76, 58], [90, 62], [76, 66]], "r": 1, "z": 12},
+      {"line": [[102, 66], [164, 66]], "tone": "secondary", "z": 12}
+    ]}},
+  {"title": "Localization review", "illustration": {
+    "view": "iso", "subject": "A speech bubble carrying a globe",
+    "parts": [
+      {"line": [[56, 36], [184, 36], [184, 124], [168, 124], [174, 156], [140, 124], [56, 124]], "closed": true, "r": 8, "h": 10},
+      {"circle": [120, 80, 30], "z": 10},
+      {"ellipse": [120, 80, 12, 30], "z": 10},
+      {"line": [[90, 80], [150, 80]], "z": 10}
+    ]}},
+  {"title": "Weekly metrics digest", "illustration": {
+    "view": "iso", "subject": "A report card with a rising bar chart",
+    "parts": [
+      {"rect": [52, 30, 136, 120], "h": 8},
+      {"matrix": [134, 44], "mode": "digits", "digits": ["12", "18", "24", "31"], "pitch": 4, "r": 1.1, "z": 8},
+      {"rect": [78, 108, 16, 16], "r": 2, "h": 16, "z": 8},
+      {"rect": [112, 108, 16, 16], "r": 2, "h": 30, "z": 8},
+      {"rect": [146, 108, 16, 16], "r": 2, "h": 48, "z": 8}
+    ]}},
+  {"title": "Deploy to the cloud", "illustration": {
+    "view": "iso", "subject": "A cloud with an upload arrow",
+    "parts": [
+      {"path": "M76 128C62.75 128 52 117.25 52 104C52 91 62 81 75 80C78 61 95 48 116 48C135 48 151 60 156 77C173 78 188 91 188 104C188 117.25 177.25 128 164 128Z", "h": 12},
+      {"line": [[120, 114], [120, 80]], "arrow": "end", "arrowSize": 10, "z": 12}
+    ]}}
+]

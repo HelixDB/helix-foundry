@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, PlugZap } from "lucide-react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   Button,
   ButtonAnchor,
@@ -131,7 +131,7 @@ export function ConnectGitHubPage() {
         } catch (e) {
           // A sync already queued or running reads the install all the same.
           if (!(e instanceof ApiError && e.status === 409))
-            notify((e as Error).message, true);
+            notify(errorText(e), true);
         }
         await qc.invalidateQueries({
           queryKey: [install.workspaceId, "connectors"],
@@ -154,9 +154,9 @@ export function ConnectGitHubPage() {
           text={
             action === "request"
               ? "Once one of the organization’s owners approves it, sync your GitHub connection to read its repositories."
-              : "Sync your GitHub connection to read the repositories you chose: Sync now on its page in Data, or ask your agent to sync it."
+              : "Sync your GitHub connection to read the repositories you chose: Sync now on its page in Connectors, or ask your agent to sync it."
           }
-          action={<ButtonLink to={paths.data()}>Open Data</ButtonLink>}
+          action={<ButtonLink to={paths.data()}>Open Connectors</ButtonLink>}
         />
       ) : (
         <Callout icon={LoaderCircle} live title="Back from GitHub…" />

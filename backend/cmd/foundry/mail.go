@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -38,11 +37,12 @@ func newMail(ctx context.Context, cfg *Config, dir local.Directory) (ports.Mail,
 }
 
 // mailPassword is what reads local.mail's password at each send, nil
-// without a username: its file in local.secrets_dir, else
-// local.aws_secrets.smtp_password, which it reads once now and refuses
-// while it has no value.
+// without a username: its file in local.secrets_dir, else the cloud's
+// smtp_password (local.aws_secrets's or local.azure_key_vault's), which it
+// reads once now and refuses while it has no value.
 func mailPassword(ctx context.Context, cfg *Config) (func(context.Context) (string, error), error) {
-	switch id := cfg.Local.AWSSecrets.SMTPPassword; {
+	secrets := cfg.cloudSecrets()
+	switch id := secrets.smtpPassword; {
 	case cfg.Local.Mail.Username == "":
 		return nil, nil
 	case cfg.Local.mailPasswordFile != "":
@@ -50,19 +50,19 @@ func mailPassword(ctx context.Context, cfg *Config) (func(context.Context) (stri
 		return func(context.Context) (string, error) { return readSecretFile(path) }, nil
 	case id != "":
 		password := func(ctx context.Context) (string, error) {
-			secrets, err := newAWSSecrets(ctx, cfg.AWS.Region)
+			store, err := secrets.open(ctx)
 			if err != nil {
 				return "", err
 			}
-			return secrets.Get(ctx, id)
+			return store.Get(ctx, id)
 		}
-		readCtx, cancel := context.WithTimeout(ctx, awsSecretsTimeout)
+		readCtx, cancel := context.WithTimeout(ctx, cloudSecretsTimeout)
 		defer cancel()
 		switch v, err := password(readCtx); {
 		case err != nil:
-			return nil, fmt.Errorf("local.aws_secrets.smtp_password: %w", err)
+			return nil, fmt.Errorf("%s.smtp_password: %w", secrets.at, err)
 		case v == "":
-			return nil, errors.New("local.aws_secrets.smtp_password has no value yet: put the SMTP server's password there")
+			return nil, fmt.Errorf("%s.smtp_password has no value yet: put the SMTP server's password there", secrets.at)
 		}
 		return password, nil
 	}

@@ -158,7 +158,15 @@ describe("contrast", () => {
     "danger-text",
     "info-text",
   ];
-  const ui = ["faint", "focus", "accent", "success", "warning", "danger"];
+  const ui = [
+    "faint",
+    "focus",
+    "accent",
+    "success",
+    "warning",
+    "danger",
+    "guide",
+  ];
   const pairs = (tokens: Map<string, string>, fg: string[], bg: string[]) =>
     fg.flatMap((f) =>
       bg.map((b) => ({
@@ -203,6 +211,7 @@ describe("contrast", () => {
         ["on-ink", "ink"],
         ["on-accent", "accent"],
         ["on-danger", "danger"],
+        ["on-guide", "guide"],
         ["accent-text", "accent-soft"],
         ["warning-text", "warning-soft"],
         ["danger-text", "danger-soft"],
@@ -215,5 +224,35 @@ describe("contrast", () => {
       ])
         expect(on(f, b), `${f} on ${b}`).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe("text casing", () => {
+  // UI text is written in Sentence case; CSS may only uppercase an overline.
+  // capitalize turns it into Start Case ("Terms Of Service") and can't tell a
+  // name from a word.
+  it("is never capitalized by CSS", () => {
+    const found = cssFiles
+      .filter((file) =>
+        /text-transform\s*:\s*capitalize/.test(
+          stripComments(readFileSync(file, "utf8")),
+        ),
+      )
+      .map((file) => relative(WEB, file));
+    expect(found).toEqual([]);
+  });
+
+  it("uppercases only overlines, drawn from the overline tokens", () => {
+    const found: string[] = [];
+    for (const file of cssFiles)
+      for (const [, head, body] of stripComments(
+        readFileSync(file, "utf8"),
+      ).matchAll(/([^{}]*)\{([^{}]*)\}/g))
+        if (
+          /text-transform\s*:\s*uppercase/.test(body) &&
+          !/letter-spacing\s*:\s*var\(--hf-overline-tracking\)/.test(body)
+        )
+          found.push(`${relative(WEB, file)}: ${head.trim()}`);
+    expect(found).toEqual([]);
   });
 });

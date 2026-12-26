@@ -1,11 +1,13 @@
 import { isRecord } from "../shared/json";
 import type {
+  CannotAnswerKind,
   CitationTarget,
   FoundryQuestion,
   QuestionStatus,
 } from "../shared/wfe";
 import { ontologyPaths } from "../web/areas/ontology/paths";
 import {
+  CANNOT_ANSWER_LABELS,
   askOntologyId,
   citationHref,
   citationText,
@@ -173,14 +175,22 @@ export function answerCard(result: ToolResult): AnswerCard | undefined {
 
 /**
  * What a compact card says of a question the ontology can't answer, before
- * its details: what is missing, else the reason's first sentence.
+ * its details: what is missing, else the reason's first sentence; one not
+ * found in the subgraphs it read (`not_opened`) says that, since the rest
+ * may hold it.
  *
  * @example
  * missingTitle({ gap: "A signed_by link", reason: "No link records it. Add one." }); // "Missing: A signed_by link"
  * missingTitle({ reason: "No link records it. Add one." }); // "No link records it."
+ * missingTitle({ kind: "not_opened", gap: "Invoices", reason: "No invoice in core." }); // "Not found in what it read"
  * missingTitle({}); // "This ontology can’t answer that"
  */
-export function missingTitle(result: { gap?: string; reason?: string }) {
+export function missingTitle(result: {
+  kind?: CannotAnswerKind;
+  gap?: string;
+  reason?: string;
+}) {
+  if (result.kind === "not_opened") return CANNOT_ANSWER_LABELS.not_opened;
   const gap = result.gap?.trim(),
     reason = result.reason?.trim();
   if (gap) return `Missing: ${gap}`;
@@ -238,15 +248,22 @@ export const citationLabel = (card: QuestionCard, target: CitationTarget) =>
 /**
  * Where a question the ontology can't answer drafts the version that could:
  * Generate on the website, its goal the question and what it lacked
- * (draftGoal), as the Analyst offers. Undefined for any other question, or
- * where the stamp names no website.
+ * (draftGoal), as the Analyst offers. Undefined for any other question, for
+ * one not found in the subgraphs it read (`not_opened`: the rest may hold
+ * it, so it is asked again, not drafted), or where the stamp names no
+ * website.
  *
  * @example
  * draftLink({ ...card, view: { kind: "cannot_answer", result } });
  * // "https://foundry.helix-db.com/ontology/o1/generate?goal=…&workspace=w1"
  */
 export function draftLink(card: QuestionCard): string | undefined {
-  if (card.view.kind !== "cannot_answer" || !card.askUrl || !card.ontologyId)
+  if (
+    card.view.kind !== "cannot_answer" ||
+    card.view.result.kind === "not_opened" ||
+    !card.askUrl ||
+    !card.ontologyId
+  )
     return undefined;
   return sitePage(
     card.askUrl,

@@ -11,6 +11,17 @@
         "$ref": "#/$defs/QueryRecord"
       }
     },
+    "scope": {
+      "description": "Where a question of a version with subgraphs read: every subgraph it opened and why,\nand the ones it never opened. On every outcome of such a question; absent for a\nversion without subgraphs, and from a result of a contract before 4.48.0.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScopeRecord"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "usage": {
       "description": "What the question spent.",
       "$ref": "#/$defs/Usage"
@@ -235,6 +246,21 @@
         {
           "description": "The least or greatest of dates or datetimes.",
           "type": "string"
+        }
+      ]
+    },
+    "AllBy": {
+      "description": "Why a question asked of every subgraph read one.",
+      "oneOf": [
+        {
+          "description": "Every other subgraph uses it: its card is in the system prompt.",
+          "type": "string",
+          "const": "base"
+        },
+        {
+          "description": "Every subgraph is read.",
+          "type": "string",
+          "const": "all"
         }
       ]
     },
@@ -948,6 +974,11 @@
           "description": "The entity asked about is in no source.",
           "type": "string",
           "const": "absent"
+        },
+        {
+          "description": "Not found in what the question read: it may be in a subgraph the question didn't\nopen. Only of a version with subgraphs, asked to route or to read only some (from\ncontract 4.48.0).",
+          "type": "string",
+          "const": "not_opened"
         }
       ]
     },
@@ -1134,6 +1165,63 @@
         }
       ]
     },
+    "OpenedAllBy": {
+      "description": "A subgraph a question opened, and why: a [`RouteBy`], [`PinBy`] or [`AllBy`], by its mode.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "Why it was opened.",
+          "$ref": "#/$defs/AllBy"
+        },
+        "subgraph": {
+          "description": "The subgraph.",
+          "$ref": "#/$defs/SubgraphName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "by"
+      ]
+    },
+    "OpenedPinBy": {
+      "description": "A subgraph a question opened, and why: a [`RouteBy`], [`PinBy`] or [`AllBy`], by its mode.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "Why it was opened.",
+          "$ref": "#/$defs/PinBy"
+        },
+        "subgraph": {
+          "description": "The subgraph.",
+          "$ref": "#/$defs/SubgraphName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "by"
+      ]
+    },
+    "OpenedRouteBy": {
+      "description": "A subgraph a question opened, and why: a [`RouteBy`], [`PinBy`] or [`AllBy`], by its mode.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "Why it was opened.",
+          "$ref": "#/$defs/RouteBy"
+        },
+        "subgraph": {
+          "description": "The subgraph.",
+          "$ref": "#/$defs/SubgraphName"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraph",
+        "by"
+      ]
+    },
     "OrderBy": {
       "description": "How rows are ordered. Absent values come first ascending and last descending.",
       "type": "object",
@@ -1181,6 +1269,21 @@
         "desc"
       ],
       "unevaluatedProperties": false
+    },
+    "PinBy": {
+      "description": "Why a pinned question read a subgraph.",
+      "oneOf": [
+        {
+          "description": "Every other subgraph uses it: its card is in the system prompt.",
+          "type": "string",
+          "const": "base"
+        },
+        {
+          "description": "The request's `only` named it.",
+          "type": "string",
+          "const": "pinned"
+        }
+      ]
     },
     "Query": {
       "description": "A typed question over a load (see the [module](self)).",
@@ -1374,6 +1477,41 @@
         }
       ]
     },
+    "RouteBy": {
+      "description": "Why a routed question opened a subgraph.",
+      "oneOf": [
+        {
+          "description": "Every other subgraph uses it: its card is in the system prompt.",
+          "type": "string",
+          "const": "base"
+        },
+        {
+          "description": "The request's start hints named it.",
+          "type": "string",
+          "const": "start"
+        },
+        {
+          "description": "It holds the type of the entity the question is about.",
+          "type": "string",
+          "const": "focus"
+        },
+        {
+          "description": "The question's own words, or an id it gives, name it: the engine opened it before the\nfirst step.",
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "description": "The model opened it from the index.",
+          "type": "string",
+          "const": "route"
+        },
+        {
+          "description": "The model opened it after a search of every type found something in it.",
+          "type": "string",
+          "const": "widen"
+        }
+      ]
+    },
     "RowOut": {
       "description": "One row.",
       "type": "object",
@@ -1465,6 +1603,101 @@
         "columns",
         "order_by",
         "limit"
+      ]
+    },
+    "ScopeRecord": {
+      "description": "Where a question of a split version read, by the scope it was asked with\n([`AskScope`]): the subgraphs it opened, each with why ([`Opened`]), and those it never\nopened. `opened` lists the subgraphs every other one uses first (`base`), by name, then\nthe rest in the order they were opened; `unopened` is in name order. Together they are\nevery subgraph the asker reads, each once; a question that read them all lists them all in\n`opened`. Each mode's reasons are its own type, so a pinned question can't have widened.",
+      "oneOf": [
+        {
+          "description": "Asked to route ([`AskScope::Route`], or no scope).",
+          "type": "object",
+          "properties": {
+            "ignored": {
+              "description": "The start hints that named no subgraph the asker reads, as written.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "mode": {
+              "type": "string",
+              "const": "route"
+            },
+            "opened": {
+              "description": "What it opened, and why.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OpenedRouteBy"
+              }
+            },
+            "unopened": {
+              "description": "What it never opened.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "opened",
+            "unopened",
+            "ignored"
+          ]
+        },
+        {
+          "description": "Asked to read only some subgraphs ([`AskScope::Only`]).",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "only"
+            },
+            "opened": {
+              "description": "What it read: the subgraphs every other one uses, and the ones asked for.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OpenedPinBy"
+              }
+            },
+            "unopened": {
+              "description": "The rest, which it could not open.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubgraphName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "opened",
+            "unopened"
+          ]
+        },
+        {
+          "description": "Asked to read every subgraph ([`AskScope::All`]).",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "all"
+            },
+            "opened": {
+              "description": "Every subgraph.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OpenedAllBy"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "opened"
+          ]
+        }
       ]
     },
     "Start": {
@@ -1637,6 +1870,30 @@
       "required": [
         "step"
       ]
+    },
+    "SubgraphName": {
+      "description": "A subgraph's name: a lower-case letter, then lower-case letters, digits or `_`, at most 64 bytes, and not `all`, `auto`, `bridges`, `default`, `foundry`, `none` or `foundry_…`.",
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "auto",
+              "bridges",
+              "default",
+              "foundry",
+              "none"
+            ]
+          },
+          {
+            "pattern": "^foundry_"
+          }
+        ]
+      },
+      "pattern": "^[a-z][a-z0-9_]*$"
     },
     "Target": {
       "description": "What a citation points at.",

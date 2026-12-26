@@ -1,0 +1,3 @@
+interface:
+  display_name: "Resizable panels"
+  short_description: "Split panes and sidebars that snap, rubber-band, spring shut to an icon rail and remember their size"

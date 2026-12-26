@@ -225,7 +225,20 @@ func TestGraphContract(t *testing.T) {
 	t.Run("reads every ingest result", func(t *testing.T) {
 		schema := contracttest.Schema(t, "ingest_result.json")
 		for raw, want := range map[string]IngestResult{
-			`{"status":"done","report":{"chunks":3}}`:      {Status: IngestDone, Report: json.RawMessage(`{"chunks":3}`)},
+			`{"status":"done","report":{"chunks":3},"settled":{"restaged":0,"rounds":0,"facts_deleted":0,"entities_deleted":0,"unsettled":0}}`: {
+				Status: IngestDone, Report: json.RawMessage(`{"chunks":3}`),
+			},
+			`{"status":"done","report":{},"applied":[],"settled":{"restaged":12,"rounds":4,"facts_deleted":3,"entities_deleted":1,"unsettled":2}}`: {
+				Status: IngestDone, Report: json.RawMessage(`{}`), Applied: []AppliedStream{},
+				Settled: Settled{Restaged: 12, Rounds: 4, FactsDeleted: 3, EntitiesDeleted: 1, Unsettled: 2},
+			},
+			`{"status":"not_confined","why":[{"kind":"prop_retyped","item":"types.Invoice.props.amount_usd","subgraph":"billing"},` +
+				`{"kind":"mapping_header","item":"ontology","subgraph":null}]}`: {
+				Status: IngestNotConfined, Unconfined: []Unconfined{
+					{Kind: UnconfinedPropRetyped, Item: "types.Invoice.props.amount_usd", Subgraph: ptr("billing")},
+					{Kind: UnconfinedMappingHeader, Item: "ontology"},
+				},
+			},
 			`{"status":"cancelled","report":{"chunks":1}}`: {Status: IngestCancelled, Report: json.RawMessage(`{"chunks":1}`)},
 			`{"status":"sources_changed","streams":[{"stream":"s\u001fm","stored":"a","stored_version":"foundry-v1","snapshot":"b","version":"foundry-v2"}]}`: {
 				Status: IngestSourcesChanged, Streams: []SourceChange{{Stream: "s\x1fm", Stored: "a", StoredVersion: "foundry-v1", Snapshot: "b", Version: "foundry-v2"}},
@@ -261,9 +274,95 @@ func TestGraphContract(t *testing.T) {
 			`{"status":"exploded"}`, `{"status":"done"}`, `{"status":"sources_changed"}`, `{"status":"invalid_mappings"}`,
 			`{"status":"source_unavailable"}`, `{"status":"outcome_unknown","mapping":"m"}`, `{"status":"store_failed"}`, `not json`,
 			`{"status":"load_mismatch"}`, `{"status":"indexes_pending"}`,
+			// not_confined says why, each reason of a kind the contract names.
+			`{"status":"not_confined"}`, `{"status":"not_confined","why":[]}`,
+			`{"status":"not_confined","why":[{"kind":"exploded","item":"types.A","subgraph":null}]}`,
+			`{"status":"not_confined","why":[{"kind":"other","item":"","subgraph":null}]}`,
 		} {
 			if _, err := DecodeIngestResult([]byte(raw)); err == nil {
 				t.Fatalf("%s decoded", raw)
+			}
+		}
+	})
+
+	// A done result from an engine before 4.50.0 has no settled: it reads as
+	// zeros, the contract's default, and unknown fields are ignored.
+	t.Run("reads a done result before settled", func(t *testing.T) {
+		got, err := DecodeIngestResult([]byte(`{"status":"done","report":{},"later":1}`))
+		if err != nil || got.Settled != (Settled{}) {
+			t.Fatalf("= (%+v, %v)", got, err)
+		}
+	})
+
+	// The reload arms marshal to what the schema takes, and a remap's
+	// selection the engine refuses never goes.
+	t.Run("marshals each reload", func(t *testing.T) {
+		schema := contracttest.Schema(t, "ingest_request.json")
+		for name, tc := range map[string]struct {
+			reload Reload
+			want   string
+		}{
+			"none": {nil, ``},
+			"diff": {ReloadDiff{}, `"diff"`},
+			"remap": {ReloadRemap{From: "foundry-v8", FromOntologyTOML: "o", FromMappingsTOML: "m", Subgraphs: []string{"usage", "billing"}},
+				`{"remap":{"from_version":"foundry-v8","from_ontology_toml":"o","from_mappings_toml":"m","subgraphs":["billing","usage"]}}`},
+		} {
+			req := testIngestRequest()
+			req.Reload = tc.reload
+			raw, err := json.Marshal(req)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if err := contracttest.Validate(t, schema, raw); err != nil {
+				t.Fatalf("%s request %s: %v", name, raw, err)
+			}
+			var sent struct {
+				Reload *json.RawMessage `json:"reload"`
+			}
+			if err := json.Unmarshal(raw, &sent); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.want == "" && sent.Reload != nil:
+				t.Fatalf("%s sent reload %s", name, *sent.Reload)
+			case tc.want != "" && (sent.Reload == nil || string(*sent.Reload) != tc.want):
+				t.Fatalf("%s sent reload %v, want %s", name, sent.Reload, tc.want)
+			}
+		}
+		sixteen := make([]string, model.MaxSubgraphs+1)
+		for i := range sixteen {
+			sixteen[i] = fmt.Sprintf("s%02d", i)
+		}
+		for name, subgraphs := range map[string][]string{"none": nil, "too many": sixteen, "twice": {"billing", "billing"}} {
+			req := testIngestRequest()
+			req.Reload = ReloadRemap{From: "foundry-v8", Subgraphs: subgraphs}
+			if raw, err := json.Marshal(req); err == nil {
+				t.Fatalf("a remap of %s marshalled: %s", name, raw)
+			}
+		}
+	})
+
+	// A remap's marker_moved event is what the schema describes, and one
+	// that lacks a field is refused.
+	t.Run("reads marker_moved", func(t *testing.T) {
+		raw := `{"event":"marker_moved","from_version":"foundry-v8","to_version":"foundry-v9","already":false,` +
+			`"reextract_routes":["invoice_notes"],"swept_types":["Account","Invoice"]}`
+		if err := contracttest.Validate(t, contracttest.Schema(t, "ingest_event.json"), []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeMarkerMovedEvent([]byte(raw))
+		want := MarkerMovedEvent{FromVersion: "foundry-v8", ToVersion: "foundry-v9", ReextractRoutes: []string{"invoice_notes"},
+			SweptTypes: []string{"Account", "Invoice"}}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("= (%+v, %v), want %+v", got, err, want)
+		}
+		for _, bad := range []string{
+			`not json`, `{"event":"chunk"}`,
+			`{"event":"marker_moved","from_version":"foundry-v8","to_version":"foundry-v9","already":true,"reextract_routes":[]}`,
+			`{"event":"marker_moved","from_version":"foundry-v8","to_version":"foundry-v9","reextract_routes":[],"swept_types":[]}`,
+		} {
+			if _, err := DecodeMarkerMovedEvent([]byte(bad)); err == nil {
+				t.Fatalf("%s decoded", bad)
 			}
 		}
 	})

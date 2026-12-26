@@ -19,7 +19,7 @@ import type {
   WorkspaceRole as WfeRole,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { api, sentence } from "../../api";
+import { api, errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -134,6 +134,7 @@ const COPY = TEAM
           : ""),
       revokeTitle: (email: string) => `Revoke ${email}’s role?`,
       revokeText: "They join as a member if they sign in.",
+      revokeAction: "Revoke role",
       revoked: (email: string) => `${email} no longer gets a role.`,
       note: (manager: boolean) =>
         manager
@@ -170,6 +171,7 @@ const COPY = TEAM
           .join(" · "),
       revokeTitle: (email: string) => `Revoke the invitation to ${email}?`,
       revokeText: "The link in their email stops working.",
+      revokeAction: "Revoke invitation",
       revoked: (email: string) => `Invitation to ${email} revoked`,
       note: (manager: boolean) =>
         manager ? "" : "Only owners and admins invite people or change roles.",
@@ -210,7 +212,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             notify(COPY.sent(to, role));
             onClose();
           } catch (err) {
-            setError(sentence((err as Error).message));
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
@@ -309,7 +311,7 @@ function MemberRow({
       setConfirm(null);
       notify(done);
     } catch (err) {
-      const why = sentence((err as Error).message);
+      const why = errorText(err);
       if (confirm) setError(why);
       else {
         notify(why, true);
@@ -364,7 +366,7 @@ function MemberRow({
     });
   const manage = actions.kind === "manage" ? actions : null;
   return (
-    <li className="wk-member">
+    <li className="wk-member is-person">
       <span className="hf-avatar" aria-hidden>
         {initials(display)}
       </span>
@@ -376,14 +378,14 @@ function MemberRow({
         {email && email !== display && <small>{email}</small>}
         {manage?.why && <small className="wk-member-why">{manage.why}</small>}
       </div>
-      {joined && (
-        <small className="wk-member-joined">
-          Joined {formatDate(joined, false)}
-        </small>
-      )}
-      {manage && (manage.roles.length > 0 || manage.remove) ? (
-        <div className="wk-member-actions">
-          {manage.roles.length ? (
+      {/* Every row holds the same slots, filled or not, so the dates,
+          roles and Remove line up down the list. */}
+      <small className="wk-member-joined">
+        {joined && `Joined ${formatDate(joined, false)}`}
+      </small>
+      <div className="wk-member-actions wk-member-slots">
+        <span className="wk-member-role">
+          {manage?.roles.length ? (
             <Select
               label={`Role of ${display}`}
               value={role}
@@ -404,7 +406,9 @@ function MemberRow({
               {roleLabel[role]}
             </Tag>
           )}
-          {manage.remove && (
+        </span>
+        <span className="wk-member-remove">
+          {manage?.remove && (
             <Button
               size="sm"
               variant="ghost"
@@ -415,12 +419,8 @@ function MemberRow({
               {self ? "Leave" : "Remove"}
             </Button>
           )}
-        </div>
-      ) : (
-        <Tag tone={role === "member" ? "neutral" : "accent"}>
-          {roleLabel[role]}
-        </Tag>
-      )}
+        </span>
+      </div>
       {confirm?.kind === "remove" &&
         (self ? (
           <ConfirmDialog
@@ -438,7 +438,7 @@ function MemberRow({
           <ConfirmDialog
             title={`Remove ${display}?`}
             description={COPY.removeText}
-            confirmLabel="Remove"
+            confirmLabel="Remove member"
             tone="danger"
             pending={pending}
             replayBlock
@@ -497,7 +497,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
       setRevoking(false);
       notify(done);
     } catch (err) {
-      const why = sentence((err as Error).message);
+      const why = errorText(err);
       if (kind === "revoke") setError(why);
       else {
         notify(why, true);
@@ -560,7 +560,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
         <ConfirmDialog
           title={COPY.revokeTitle(email)}
           description={COPY.revokeText}
-          confirmLabel="Revoke"
+          confirmLabel={COPY.revokeAction}
           tone="danger"
           pending={pending === "revoke"}
           replayBlock
@@ -621,7 +621,7 @@ function Invitations() {
       ) : invitations.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            {sentence(invitations.error.message)}
+            {errorText(invitations.error)}
           </p>
           <Button size="sm" onClick={() => void invitations.refetch()}>
             Retry
@@ -691,7 +691,7 @@ export function MembersTab() {
         ) : members.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {sentence(members.error.message)}
+              {errorText(members.error)}
             </p>
             <Button size="sm" onClick={() => void members.refetch()}>
               Retry

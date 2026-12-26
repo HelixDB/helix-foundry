@@ -4,6 +4,10 @@ package store
 // that explain its plan.
 const FoundryDocumentSetSelect = "SELECT " + foundryDocumentSetColumns + foundryDocumentSets
 
+// FoundryLiveDocumentSetIDs reads the ids of the live sets, for the test that
+// explains its plan.
+const FoundryLiveDocumentSetIDs = foundryLiveDocumentSetIDs
+
 // SetAfterHealPublishBatch runs fn after each batch a heal publish
 // commits, until the test ends.
 func SetAfterHealPublishBatch(t interface{ Cleanup(func()) }, fn func()) {
