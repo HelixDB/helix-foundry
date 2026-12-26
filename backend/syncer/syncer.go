@@ -379,7 +379,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
-	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
+	spacer, _ := kind.(connector.FullReadSpacer)
+	if spacer != nil && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
 	waiting := 0
@@ -464,7 +465,10 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			// Changes merge by key, so a keyless table is read in full on
 			// every sync, unless the kind Resets it whenever it changed.
 			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
-			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
+			// A table whose full reads are spaced is followed once one has
+			// stored it, so a first read that can't finish fails alone (failTable).
+			unread := previous[t.Name] == nil && spacer != nil && spacer.FullReadEvery(t.Name) > 0
+			followed[t.Name] = keyed && !unread && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
 			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
 		}
 	}
@@ -924,7 +928,8 @@ func (r *run) waits(table string) bool {
 // A followed table with no snapshot can't fail alone: nothing stored would
 // say the cursor covers it, so every later sync would read the whole
 // connector in full (readMode). It fails the sync for good, as every table
-// failing does, until the owner changes the connection.
+// failing does, until the owner changes the connection. One whose full reads
+// the kind spaces isn't followed until it has a snapshot, so it can.
 func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if slices.ContainsFunc(r.failed, func(g *tableFailure) bool { return g.table == f.table }) {
 		return nil
@@ -936,7 +941,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		failure.Permanent = !f.passing()
 		return failure
 	}
-	if f.cause == tableOverInFull && r.spacer != nil && r.spacer.FullReadEvery(f.table) > 0 {
+	if f.cause == tableOverInFull && r.spacer != nil && !r.followed[f.table] && r.spacer.FullReadEvery(f.table) > 0 {
 		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
@@ -1417,6 +1422,11 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		set := w.sets[table.Name]
 		switch {
 		case !followed[table.Name] && r.waits(table.Name):
+		// A spaced table's full read that just failed isn't repeated for a
+		// Reset at every sync: its snapshot waits for the reconcile (failTable).
+		case w.resets[table.Name] && !reconcile[table.Name] && r.spacer != nil && r.spacer.FullReadEvery(table.Name) > 0 && overLimit(r.previous[table.Name]):
+			r.keep(r.previous[table.Name])
+			err = r.docs.finish(ctx, table.Name, nil, nil)
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
 		case set == nil || set.Empty():

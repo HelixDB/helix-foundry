@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1051,11 +1053,36 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c shopifyCursor
-		if err := json.Unmarshal(start.Cursor, &c); err != nil || c.Shop != "gid://shopify/Shop/1" || len(c.Tables) != 2 {
+		if err := json.Unmarshal(start.Cursor, &c); err != nil || c.Shop != "gid://shopify/Shop/1" ||
+			!slices.Equal(slices.Sorted(maps.Keys(c.Tables)), []string{"fulfillment_lines", "orders", "shop"}) {
 			t.Fatalf("cursor = %s, %v", start.Cursor, err)
 		}
 		if age := time.Since(c.Tables["orders"]); age < shopifyOverlap || age > shopifyOverlap+time.Minute {
 			t.Fatalf("the cursor is %s old", age)
+		}
+	})
+	// The lines alone are reset, and their time stays so the next change read
+	// takes in what this one missed, unless their own full read is due by then.
+	t.Run("lines that can't be read", func(t *testing.T) {
+		for _, age := range []time.Duration{time.Hour, 25 * time.Hour} {
+			s := shopifyChangedStore(t)
+			s.fulfillmentLines = map[string][]string{"gid://shopify/Fulfillment/41": {`{"nodes":1}`}}
+			w, from := &shopifyChanges{}, time.Now().Add(-age).UTC().Truncate(time.Second)
+			next, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("orders", "fulfillments", "fulfillment_lines"),
+				cursorOf("gid://shopify/Shop/1", from, "orders", "fulfillments", "fulfillment_lines"), w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var c shopifyCursor
+			if err := json.Unmarshal(next, &c); err != nil {
+				t.Fatal(err)
+			}
+			if len(w.resets) != 1 || w.resets["fulfillment_lines"] == "" || len(w.rows["orders"]) != 1 || len(w.rows["fulfillments"]) != 1 {
+				t.Fatalf("resets = %v, rows = %v", w.resets, w.rows)
+			}
+			if lines := c.Tables["fulfillment_lines"]; !c.Tables["orders"].After(from) || lines.Equal(from) != (age < 24*time.Hour) {
+				t.Fatalf("from %s, the cursor is %s", from, next)
+			}
 		}
 	})
 	t.Run("deletes, then what changed", func(t *testing.T) {
@@ -1573,6 +1600,78 @@ func TestShopifyFulfillmentLines(t *testing.T) {
 	defer s.mu.Unlock()
 	if s.lineReads != 0 {
 		t.Fatalf("without fulfillment_lines: %d line reads", s.lineReads)
+	}
+}
+
+// The lines' requests run a few at once, and one Shopify's rate limit turns
+// away waits for it to lift rather than failing the table, but only within
+// the time the lines have.
+func TestShopifyFulfillmentLinesAtOnce(t *testing.T) {
+	var mu sync.Mutex
+	var running, most, asked int
+	limited, wait := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Variables struct {
+				IDs []string `json:"ids"`
+			} `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		if limited > 0 {
+			limited--
+			_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","retryAfterSeconds":%d}}]}`, wait)
+			mu.Unlock()
+			return
+		}
+		running++
+		asked++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		nodes := make([]string, len(body.Variables.IDs))
+		for i, id := range body.Variables.IDs {
+			nodes[i] = fmt.Sprintf(`{"fulfillmentLineItems":{"nodes":[{"id":%q,"quantity":1}],"pageInfo":{"hasNextPage":false}}}`, "line of "+id)
+		}
+		_, _ = w.Write([]byte(`{"data":{"nodes":[` + strings.Join(nodes, ",") + `]}}`))
+	}))
+	defer server.Close()
+	floor := shopifyThrottleFloor
+	shopifyThrottleFloor = time.Millisecond
+	defer func() { shopifyThrottleFloor = floor }()
+	c, err := newShopifyKind(server.URL, Guard{AllowPrivate: true}).client(Source{Settings: []byte(`{"shop":"acme.myshopify.com"}`), Secret: "shpat_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fulfillments := make([]shopifyFulfillment, 20*shopifyFulfillmentBatch)
+	for i := range fulfillments {
+		fulfillments[i] = shopifyFulfillment{id: strconv.Itoa(i), order: "1"}
+	}
+	read := func(within time.Duration) (map[any]bool, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), within)
+		defer cancel()
+		rows := map[any]bool{}
+		return rows, c.lines(ctx, fulfillments, func(_ string, row map[string]any) error {
+			rows[row["id"]] = true
+			return nil
+		})
+	}
+	limited = (shopifyLinesAtOnce + 1) * (maxRetries + 1) // more than every request's retries
+	rows, err := read(time.Minute)
+	if err != nil || len(rows) != len(fulfillments) || asked != 20 {
+		t.Fatalf("%d rows of %d requests, %v", len(rows), asked, err)
+	}
+	if most < 2 || most > shopifyLinesAtOnce {
+		t.Fatalf("%d requests at once, want 2 to %d", most, shopifyLinesAtOnce)
+	}
+	limited, wait = 1000, 3600
+	started := time.Now()
+	var alone *TableLimitError
+	if _, err := read(time.Minute); !errors.As(err, &alone) || !alone.Passing || time.Since(started) > 10*time.Second {
+		t.Fatalf("a limit past the read's end: %v after %s", err, time.Since(started))
 	}
 }
 

@@ -55,6 +55,8 @@ var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
+
+	_ FullReadSpacer = (*shopifyKind)(nil)
 )
 
 // shopifyVersion is the dated version of the Admin API every request
@@ -395,7 +397,8 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // files are written one at a time as they finish. Without read_all_orders,
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
-// leaves out was deleted, and goes.
+// leaves out was deleted, and goes. The fulfillments' lines and the sessions
+// report come last, and one that fails, fails alone (TableFailer).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -452,8 +455,19 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	if err := c.read(ctx, reads, asked["fulfillment_lines"], write, nil); err != nil {
+	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], write, nil)
+	if err != nil {
 		return tables, err
+	}
+	if asked[shopifyFulfillmentLines] {
+		err := c.lines(ctx, fulfillments, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyFulfillmentLines].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
 	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()

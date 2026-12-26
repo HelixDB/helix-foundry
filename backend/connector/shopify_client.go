@@ -548,7 +548,7 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 			continue
 		}
 		r := newShopifyRouter(op, add)
-		_, r.lines = index["fulfillment_lines"]
+		_, r.lines = index[shopifyFulfillmentLines]
 		if err := c.paged(ctx, op, "", true, r.route); err != nil {
 			return err
 		}
