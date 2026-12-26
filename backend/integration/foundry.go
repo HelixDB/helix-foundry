@@ -597,6 +597,8 @@ type FoundryJobOutput struct {
 	// preparing its attempt, and a retry keeps the phase it reached.
 	Phase    string                    `json:"phase" jsonschema:"The step the job is on. provisioning: a load or apply job not started yet, parked while People enrichment looks people up, or, running, preparing its attempt (usually under a second). ingest: writing the tables' rows. documents: reading documents and writing what they state; an extract or resend starts here. finishing: documents done, recording the result. deleting: a delete job removing the load. A queued job keeps the phase its last attempt reached; the next attempt carries on from there, at documents once the tables are in."`
 	Progress *FoundryJobProgressOutput `json:"progress,omitempty"`
+	// LastProgressAt is a time only.
+	LastProgressAt string `json:"last_progress_at,omitempty" jsonschema:"When progress last counted a chunk or document (RFC 3339): a running job whose time stays far back may have stalled. Absent until it has counted one."`
 	// Error is why its last attempt failed, written for the customer. The
 	// claim that takes a job from the queue clears it (claimLease).
 	Error      string `json:"error,omitempty" jsonschema:"Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."`
@@ -2327,6 +2329,7 @@ func (s *Service) GetFoundryLoad(
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
 			Error: job.GetError(), USDMicros: job.GetUsdMicros(), CreatedAt: protoTimestamp(job.GetCreatedAt()),
 			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()), Subgraphs: job.GetSubgraphs(),
+			LastProgressAt: protoTimestamp(job.GetLastProgressAt()),
 		})
 	}
 	return out, 1, nil

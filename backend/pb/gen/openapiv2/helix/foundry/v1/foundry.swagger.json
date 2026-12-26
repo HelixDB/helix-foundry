@@ -15161,6 +15161,11 @@
             "type": "string"
           },
           "description": "A reload's subgraphs, in name order; empty for every other kind."
+        },
+        "lastProgressAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When progress last counted a chunk or document: a running job's that\nstays far back may have stalled. Unset until it has counted one."
         }
       },
       "description": "FoundryGraphJob is one job on an ontology's database: a load job creates a\nload (whose id is its own) from a version's tables, then the documents; an\nextract adds documents to a load; a delete removes one."
@@ -19911,6 +19916,10 @@
             "type": "string"
           },
           "description": "Product catalog ids (digits) to read into product_catalogs and\nproduct_items, whose retailer_id is the shop's own id of an item. The\ntoken needs catalog_management and the system user the catalog."
+        },
+        "monthlyInvoices": {
+          "type": "boolean",
+          "description": "Read business invoices and credit memos for the selected ad accounts."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."

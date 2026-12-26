@@ -1090,6 +1090,7 @@ function responseConfig(
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
         productInsights: !!settings.metaAds.productInsights,
+        monthlyInvoices: settings.metaAds.monthlyInvoices,
         ...(settings.metaAds.productMonths
           ? { productMonths: settings.metaAds.productMonths }
           : {}),
