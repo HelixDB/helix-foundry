@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -144,6 +145,9 @@ var (
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
+	// metaAdsInteractiveTimeout bounds a request a person waits on: the
+	// site gives up on the answer after 60 seconds. Tests shorten it.
+	metaAdsInteractiveTimeout = 30 * time.Second
 	// metaAdsThrottleWait is the wait of a throttle that names none.
 	metaAdsThrottleWait = time.Minute
 	// metaAdsNow is the clock a read dates its days by. Tests set it.
@@ -319,8 +323,9 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 // breakdowns, which key it after ad_id and date. actions is
 // ad_actions_daily's, a row per action type of each ad's day; products is
 // ad_insights_product_daily's, a connector's choice (product_insights),
-// which also carries the ad set's attribution setting and each
-// metaAdsFromActions metric by attribution window; option names the
+// which also carries the ad set's attribution setting; a report with
+// breakdowns carries each metaAdsFromActions metric by attribution window,
+// as it has no ad_actions_daily rows; option names the
 // breakdowns choice that reads the report, "" for one every connector
 // reads.
 type metaAdsReport struct {
@@ -440,7 +445,7 @@ func (r metaAdsReport) columns() []Column {
 	for _, a := range metaAdsFromActions {
 		columns = append(columns, number(a.column))
 	}
-	if r.products {
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				columns = append(columns, number(a.column+"_"+w))
@@ -1406,6 +1411,8 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 	if r.products {
 		row["product_item_id"] = metaAdsProductItem(raw["product_id"])
 		row["attribution_setting"] = metaAdsTextOrNil(raw["attribution_setting"])
+	}
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				row[a.column+"_"+w] = metaAdsActionOf(raw[a.list], a.actionType, w)
@@ -1714,11 +1721,18 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
 // (retryBackoff); a rejected token, a refusal and anything else come back
-// at once.
+// at once. A sync's GET that times out is sent again the same way.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
 		target += "?" + query.Encode()
+	}
+	client := c.k.http
+	_, waiting := ctx.Value(interactiveKey{}).(time.Time)
+	if waiting {
+		short := *client
+		short.Timeout = metaAdsInteractiveTimeout
+		client = &short
 	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -1736,16 +1750,49 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		res, err := c.k.http.Do(req)
+		// one slow page must not end a read of hours
+		again := func(err *error, wait string) bool {
+			var timeout net.Error
+			if waiting || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+				!errors.As(*err, &timeout) || !timeout.Timeout() {
+				return false
+			}
+			select {
+			case <-ctx.Done():
+				*err = ctx.Err()
+				return false
+			case <-time.After(retryBackoff(attempt, wait)):
+				return true
+			}
+		}
+		res, err := client.Do(req)
 		if err != nil {
+			if again(&err, "") {
+				continue
+			}
 			return nil, refused(err, "could not reach Meta; try again")
+		}
+		regain := c.observe(res.Header)
+		limited := func() error {
+			return refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
+				"Meta is rate limiting this app's reads of the ad account; Helix will retry")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			// the headers may name a limit the lost body would have
+			var wait string
+			if regain > 0 {
+				wait = strconv.Itoa(int(regain.Seconds()))
+				if longWait(ctx, wait) {
+					return nil, limited()
+				}
+			}
+			if again(&err, wait) {
+				continue
+			}
 			return nil, refused(err, "could not read Meta's answer; try again")
 		}
-		regain := c.observe(res.Header)
 		if res.StatusCode < 300 {
 			return out, nil
 		}
@@ -1755,8 +1802,7 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		case e.throttled():
 			wait = strconv.Itoa(int(max(regain, metaAdsThrottleWait).Seconds()))
 			if attempt >= maxRetries || longWait(ctx, wait) {
-				return nil, refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
-					"Meta is rate limiting this app's reads of the ad account; Helix will retry")
+				return nil, limited()
 			}
 		case e.transient() && attempt < maxRetries:
 		default:

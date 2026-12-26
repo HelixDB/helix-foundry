@@ -154,8 +154,10 @@ const (
 // no answer for fails alone (tableAlone), when it is asked and when it is
 // read.
 type sevdeskTable struct {
-	name, path  string
-	query       url.Values
+	name, path string
+	query      url.Values
+	// also is a second query of a paged list, for rows query's leaves out.
+	also        url.Values
 	key         string
 	read        sevdeskRead
 	unpublished bool
@@ -196,7 +198,9 @@ var sevdeskTables = []sevdeskTable{
 	// (base_object_id, base_object_type Voucher), so a voucher no row names
 	// has no receipt file. Their bytes aren't read.
 	{name: "documents", path: "/Document", key: "id", unpublished: true, late: true},
-	{name: "check_accounts", path: "/CheckAccount", key: "id"},
+	// sevdesk's list leaves archived accounts out; with status=0 (not in its
+	// published API) it answers them beside the active ones.
+	{name: "check_accounts", path: "/CheckAccount", key: "id", also: url.Values{"status": {"0"}}},
 	// Each check account's balance at the end of each month from its first
 	// transaction's to this one (this month's: so far), as sevdesk sums the
 	// transactions it knows up to that day.
@@ -764,7 +768,11 @@ func (c *sevdeskClient) reader(t sevdeskTable, write func(map[string]any) error)
 func (r *sevdeskReader) all(ctx context.Context) error {
 	switch r.t.read {
 	case sevdeskPaged:
-		return r.paged(ctx, r.t.query, r.seen)
+		if err := r.paged(ctx, r.t.query, r.seen); err != nil || r.t.also == nil {
+			return err
+		}
+		// Its own found: each query's ids reach its own count.
+		return r.paged(ctx, r.t.also, map[uint64]struct{}{})
 	case sevdeskWindowed:
 		return r.windowed(ctx, r.t.query)
 	case sevdeskOneAnswer:
