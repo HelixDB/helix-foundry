@@ -67,7 +67,12 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   A table names at most 200 columns. Without `columns` or `project` its
   columns are the fields its rows held, at most 1,000 different ones, each
   name at most 255 bytes.
-  Each key value is a non-empty string or integer.
+  Each key value is a non-empty string or integer. A grouped report may name
+  an empty bucket with `""`: list that key column in the table's `empty_keys`,
+  as `"key": ["date", "page"], "empty_keys": ["page"]`, to keep it as its own
+  row. It needs a composite key (a child's includes its parent's), and `null`
+  or a missing value still fails the read. A parent key that fills a child's
+  path cannot be empty.
 - Values are stored as the source writes them, but for what a load can't
   read: half an emoji (a lone surrogate) or bytes that aren't UTF-8 become
   `�`, in field names too, and a number beyond a 64-bit float's range becomes
