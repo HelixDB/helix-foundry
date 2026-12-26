@@ -442,6 +442,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return plain(table, row)
 		}
 	}
+	began := time.Now()
 	var reads []shopifyRead
 	for _, op := range shopifyOps {
 		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
@@ -452,7 +453,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		return tables, err
 	}
 	if months != nil {
-		if err := c.compareOrders(ctx, months, check); err != nil {
+		if err := c.compareOrders(ctx, began, months, check); err != nil {
 			return tables, err
 		}
 	}

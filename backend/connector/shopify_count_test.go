@@ -15,20 +15,26 @@ func (s *shortSink) Short(why string) { s.why = why }
 
 // A full read of orders is held against Shopify's count, month by month.
 func TestShopifyOrdersCount(t *testing.T) {
+	const prefix = "table orders may be incomplete by month of processed_at: "
 	for name, tc := range map[string]struct {
-		october int
-		want    string
+		counts map[string]int // by the start of the query
+		want   string
 	}{
-		"complete": {2, ""},
-		"short":    {3, "table orders is incomplete by month of processed_at: 2026-10 (Shopify counts 3, 2 read)"},
+		"complete": {map[string]int{"processed_at:>='2026-10": 2}, ""},
+		"short":    {map[string]int{"processed_at:>='2026-10": 3}, prefix + "2026-10 (Shopify counts 3, 2 read)"},
+		"orders before the first read, and a month with none read": {
+			map[string]int{"processed_at:<": 4, "processed_at:>='2026-11": 1},
+			prefix + "before 2026-10 (Shopify counts 4, 0 read), 2026-11 (Shopify counts 1, 0 read)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shopifyFullStore(t)
 			s.bulk["orders"] = strings.ReplaceAll(s.bulk["orders"], `"__typename":"Order",`,
 				`"__typename":"Order","processedAt":"2026-10-05T10:00:00Z",`)
 			s.ordersCount = func(query string) int {
-				if strings.HasPrefix(query, "processed_at:>='2026-10-01") {
-					return tc.october
+				for start, n := range tc.counts {
+					if strings.HasPrefix(query, start) {
+						return n
+					}
 				}
 				return 0
 			}

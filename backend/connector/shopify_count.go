@@ -12,9 +12,10 @@ import (
 // compareOrders holds the orders a full read gave, counted by the month of
 // processed_at (YYYY-MM, UTC), against Shopify's own count: a bulk read's
 // result can leave orders out that its rootObjectCount leaves out too. The
-// current month is not compared, as orders still arrive in it.
-func (c *shopifyClient) compareOrders(ctx context.Context, read map[string]int, to Shortfaller) error {
-	now := time.Now().UTC()
+// month the read began in (now) and later ones are not compared, as orders
+// still arrive in them.
+func (c *shopifyClient) compareOrders(ctx context.Context, now time.Time, read map[string]int, to Shortfaller) error {
+	now = now.UTC()
 	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	first := current
 	for _, month := range slices.Sorted(maps.Keys(read)) {
@@ -50,9 +51,10 @@ func (c *shopifyClient) compareOrders(ctx context.Context, read map[string]int, 
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case err != nil:
-		to.Short("table orders could not be checked for completeness: " + err.Error())
-	case len(short) > 0:
-		to.Short("table orders is incomplete by month of processed_at: " + strings.Join(short, ", "))
+		short = append(short, "not every month could be checked: "+err.Error())
+	}
+	if len(short) > 0 {
+		to.Short("table orders may be incomplete by month of processed_at: " + strings.Join(short, ", "))
 	}
 	return nil
 }
