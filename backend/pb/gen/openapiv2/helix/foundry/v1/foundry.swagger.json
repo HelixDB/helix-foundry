@@ -19889,6 +19889,10 @@
             "type": "string"
           },
           "description": "Product catalog ids (digits) to read into product_catalogs and\nproduct_items, whose retailer_id is the shop's own id of an item. The\ntoken needs catalog_management and the system user the catalog."
+        },
+        "monthlyInvoices": {
+          "type": "boolean",
+          "description": "Read business invoices and credit memos for the selected ad accounts."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."
