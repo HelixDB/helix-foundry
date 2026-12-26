@@ -760,6 +760,7 @@ test("connects Klaviyo with a private key, a history start and segments, and say
     "segment_members: choose the segments whose members to read in the connection's settings",
     "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
   ]);
@@ -827,15 +828,18 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .getByRole("textbox", { name: /^Ad accounts/ })
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
+  const invoices = form.getByRole("checkbox", { name: /^Monthly invoices/ });
+  await expect(invoices).not.toBeChecked();
   await test();
-  // The ten insight and object tables, and the accounts' own objects:
-  // images, videos, pixels and their stats, labels, pages and Instagram
-  // accounts.
-  await expect(
-    form
-      .getByRole("group", { name: "Meta Ads tables to sync" })
-      .locator(".table-selection > .selection-row"),
-  ).toHaveCount(17);
+  const tables = form.getByRole("group", { name: "Meta Ads tables to sync" });
+  await expect(tables.locator(".table-selection > .selection-row")).toHaveCount(
+    17,
+  );
+  const invoiceTable = tables.getByRole("checkbox", { name: /^ad_invoices\b/ });
+  await expect(invoiceTable).toHaveCount(0);
+  await invoices.check();
+  await test();
+  await expect(invoiceTable).toBeChecked();
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -851,9 +855,9 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(17);
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(18);
+  await expect(synced.getByText("ad_invoices", { exact: true })).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -913,6 +917,39 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
     "Read for this month and the one before; earlier months kept",
   );
   for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("tests a PayPal app and shows the merchant reporting tables", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=paypal");
+  const form = addData(page);
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("synthetic-paypal-client");
+  await form
+    .getByLabel("Client secret", { exact: true })
+    .fill("synthetic-paypal-secret");
+  const start = new Date(Date.now() - 3 * 86400_000)
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z");
+  await form.getByLabel("History start", { exact: true }).fill(start);
+  await form.getByRole("button", { name: "Test connection" }).click();
+  const tables = form.getByRole("group", { name: "PayPal tables to sync" });
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^transactions Key transaction_id, transaction_event_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^balances Key as_of_time, currency_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", { name: /^disputes Key dispute_id$/ }),
+  ).toBeChecked();
 });
 
 test("connects sevdesk with an API token and says what a token can't read", async ({
@@ -1000,6 +1037,32 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
   ).toHaveCount(30);
   for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Mollie with settlement-only read access", async ({ page }) => {
+  const token = "synthetic-settlements-only";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=mollie");
+  await addData(page).getByLabel("Advanced access token").fill(token);
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /^current_settlements/ }),
+  ).toBeChecked();
+  await expect(addData(page).locator(".dc-unavailable")).toContainText(
+    "payments.read",
+  );
+  await addData(page)
+    .getByRole("checkbox", { name: /^settlements/ })
+    .uncheck();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(1);
+  await expect(tables).toContainText("current_settlements");
+  for (const body of bodies) expect(body).not.toContain(token);
 });
 
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({

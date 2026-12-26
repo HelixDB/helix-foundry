@@ -29,6 +29,44 @@ The generated code in `pb/gen` is committed. After changing a `.proto` under `pb
 buf generate && buf generate --template buf.internal.gen.yaml
 ```
 
+## PayPal merchant reporting
+
+Connect a live PayPal REST app for one merchant using its client ID and secret.
+Foundry exchanges the secret for an OAuth bearer and otherwise makes only reads.
+The connection test lists each table the app can read and the permissions missing
+from the others:
+
+| Table | PayPal read |
+| --- | --- |
+| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting and other entries; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
+| `balances` | Transaction Search v1 Balances, `reporting/balances/read`. Historical UTC daily observations by currency, with total, available and withheld amounts separate. A sub-day window reads its end observation. |
+| `balance_net_summary`, `daily_summary` | Transaction Search v1, `reporting/dataapiserv/balance-net-activity/read` and `reporting/dataapiserv/daily/read`. Provider summaries for completed UTC dates; separate scopes, not substitutes for balance or transaction rows. |
+| `disputes` | [Customer Disputes v1](https://developer.paypal.com/api/customer-disputes/v1/), `disputes/read-seller`. Pages of dispute IDs and one merchant-view detail per dispute, keyed by dispute ID. |
+
+Set an RFC 3339 history start within PayPal’s rolling three-year transaction
+and balance retention. Omit the end to follow activity through three hours ago,
+the reporting delay. Foundry reads transactions in windows of no more than 31 days,
+500 per page. A window over PayPal’s 10,000-record limit is halved until it
+fits. A connection syncs at most once a day, and a start date that ages past
+three years moves up with PayPal’s retention, so older rows leave the snapshot.
+PayPal lists only disputes updated
+within the last 180 days and offers no parameter to reach further back, so older
+disputes are missing from a first sync. One a sync read stays as last read once
+it ages past those days; one updated within them that PayPal no longer lists goes,
+and a history start within them keeps none. Connect another merchant as its own
+connection: a client ID changed to that merchant’s app would leave the first
+one’s aged disputes in the table.
+An access token that runs out in the middle of a read is replaced once and the
+request sent again.
+PayPal does not promise the same three-year history for disputes or for the
+separately entitled summary APIs. Compare source coverage before relying on old dates.
+
+There is no merchant-wide list for Checkout Orders v2, Payments v2 payment
+details, or payout batches/items. Invoicing, Subscriptions and other product
+APIs have separate app grants and are not merchant reporting tables. PayPal
+payment subjects, notes, payer identities, addresses and dispute messages and
+evidence are not stored. There are no payment, payout or dispute writes.
+
 ## Run it
 
 [`../local`](../local) runs Foundry on one machine: the site, this backend, the ontology agent, MySQL, SeaweedFS and HelixDB. It runs Foundry's release images; with `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in its `.env`, `docker compose build` there builds the site and the backend from this checkout instead. The image's `foundry init-secrets --dir DIR` writes an install's secrets once (the compose file's first service), and `local.secrets_dir` (`HELIX_LOCAL__SECRETS_DIR`) reads them; with no `foundry.ai.default.provider`, `foundry` finds its AI default on the machine (package `ai/detect`).
@@ -335,6 +373,20 @@ Slack never sends an event again once the last retry is answered or dropped, so 
 Repair is capped: a connection spends at most `backfill.gap_calls_per_day` (60) calls a UTC day on gaps (`foundry_slack_gap_budget`), the gap's history and the threads whose latest reply was within `feed.gap_thread_lookback` before it. A gap past the budget is cancelled and its days close `lossy` (`helix_foundry_slack_backfill_total{outcome="lossy"}`): their documents say some messages may be missing, and `slackStatus.lossy_days` counts them. Raising the budget spends Tier-1 calls the history backfill needs; a day already lossy stays so.
 
 The backfill's other outcomes: `busy` (another replica had the slot) and `deferred` (Slack's 429) are normal; `scopes` is an install without a history scope (adding the app again fixes it); `refused` is a token Slack refuses (the uninstall path ends it); `failed` is a window's last attempt after `backfill.max_attempts`; `error` is the store or keyring. A staged switch that never flips shows as `helix_foundry_slack_sweep_total{step="flip",outcome="waiting"}` (a sync live, or its settings changed) while its backfill is done.
+
+## Mollie
+
+Connect using an organization-level [advanced access token](https://docs.mollie.com/reference/authentication) with read scopes only. For reconciliation, start with `settlements.read`, `payments.read`, `refunds.read`, `balances.read` and `profiles.read`. Discover checks the token's permission list, and lists missing scopes as unavailable tables. The payments API needs a profile for an organization-level token, so Foundry lists every readable profile for those collections. Use the table chooser to leave out reads the account does not need.
+
+- `settlements` is the paginated history. `current_settlements` is a replacement snapshot of `/settlements/open` and `/settlements/next`; it is not history. When both responses name the same ID, the latest row names both endpoints. Mollie can return the literal aliases `open` and `next` instead of a historical ID. Distinct aliases cannot establish distinct payouts; never sum these observations or add them to settlement history.
+- `settlement_payments` and `settlement_captures` expose separate memberships. The [settlement payments endpoint](https://docs.mollie.com/reference/list-settlement-payments) does not return capture-based payments such as Klarna. A settlement capture retains its own amount (and settlement amount when provided), and joins to the original payment by `payment_id`. The method comes from the embedded payment or a read by ID, never from a description. Do not sum payment totals with capture amounts.
+- `balances` holds available and pending amounts. `balance_transactions` retains initial and result amounts, deductions and linked IDs from the transaction context. Amounts are numbers paired with their currency; there is no conversion or rounding. Mollie's documentation shows a balance's transactions newest first but doesn't promise it: a change read stops at the first one older than its seven-day replay, and the table's daily full read brings in any listed out of that order.
+- Refunds and chargebacks have their own lists and settlement memberships, and `invoices` holds Mollie’s invoices to the merchant. Other Mollie resources are not read.
+- Reads follow server cursors without a local date cutoff. Collection retention must be checked with the provider before assuming a complete historical window.
+
+The connector does not create reports or other resources, and does not import file contents or customer contact fields.
+
+The first sync and scheduled reconciliation read history. Between reconciliations, Foundry replays the newest payments, refunds and chargebacks with a seven-day overlap from the last successful read; older status changes and deletions are picked up at reconciliation. Settlement child lists skip payouts already settled before that overlap. Captures on individual payments only fetch child lists when the payment advertises a capture link, mode or captured amount. Settlement captures also include later captures of older payments once they settle. An incomplete read retains the previous snapshot and does not advance the failed change read.
 
 ## Dashboards
 

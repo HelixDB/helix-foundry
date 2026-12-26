@@ -67,7 +67,12 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   A table names at most 200 columns. Without `columns` or `project` its
   columns are the fields its rows held, at most 1,000 different ones, each
   name at most 255 bytes.
-  Each key value is a non-empty string or integer.
+  Each key value is a non-empty string or integer. A grouped report may name
+  an empty bucket with `""`: list that key column in the table's `empty_keys`,
+  as `"key": ["date", "page"], "empty_keys": ["page"]`, to keep it as its own
+  row. It needs a composite key (a child's includes its parent's), and `null`
+  or a missing value still fails the read. A parent key that fills a child's
+  path cannot be empty.
 - Values are stored as the source writes them, but for what a load can't
   read: half an emoji (a lone surrogate) or bytes that aren't UTF-8 become
   `�`, in field names too, and a number beyond a 64-bit float's range becomes
@@ -202,7 +207,16 @@ day. The lower bound is `{from}`; set the upper bound as exclusive `{to}`
 or inclusive `{through}`. Bounds must occupy whole query values or JSON
 strings. The configured output date must be in the requested window. With
 an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
-UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
+UTC mode also accepts RFC 3339 timestamps.
+
+For an API that takes date-times only, set `format` to `"rfc3339"`: `{from}`
+and `{to}` become midnight in the window's timezone
+(`2026-01-01T00:00:00+01:00`), and `{through}` the second before `{to}`. The
+output date may then also be an RFC 3339 timestamp in any timezone setting,
+with or without the colon in its offset. Across a change to winter time a part
+is an hour longer than `days` days, so keep `days` below a provider's limit.
+
+Foundry keeps older rows outside
 the window. A window with a child requires a single-column parent key.
 
 For a history, set `history_start` (`"2023-01-01"`) in the window. Every sync

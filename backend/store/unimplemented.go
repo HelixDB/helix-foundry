@@ -353,7 +353,7 @@ func (u Unimplemented) RenewConnectorSyncLease(context.Context, string, string, 
 	u.unimplemented("RenewConnectorSyncLease")
 	return nil
 }
-func (u Unimplemented) MarkConnectorSyncProgress(context.Context, string, string) error {
+func (u Unimplemented) MarkConnectorSyncProgress(context.Context, string, string, model.ConnectorSyncState, bool) error {
 	u.unimplemented("MarkConnectorSyncProgress")
 	return nil
 }

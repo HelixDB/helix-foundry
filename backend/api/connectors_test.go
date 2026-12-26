@@ -24,6 +24,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -1013,6 +1014,9 @@ func TestKeyOnlyConnectorConfigs(t *testing.T) {
 		kind, key, hint string
 		config          func(key string) *foundryv1.ConnectorConfig
 	}{
+		{"mollie", "test-token", "Mollie advanced access token", func(key string) *foundryv1.ConnectorConfig {
+			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{ApiKey: key}}}
+		}},
 		{"calcom", "cal_live_0123456789abcdef01234567894f2a", "cal_live…4f2a", func(key string) *foundryv1.ConnectorConfig {
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Calcom{Calcom: &foundryv1.CalcomConnectorConfig{ApiKey: key}}}
 		}},
@@ -1745,6 +1749,38 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestPayPalConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	end := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
+	input := &foundryv1.PayPalConnectorConfig{
+		ClientId: "fixture-client", ClientSecret: "fixture-secret",
+		StartDate: end.Add(-31 * 24 * time.Hour).Format(time.RFC3339), EndDate: end.Format(time.RFC3339),
+	}
+	config := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Paypal{Paypal: input}}
+	kind, src, secretless, err := sourceFromProto(catalog, config)
+	if err != nil || kind.Name() != "paypal" || secretless || src.Secret != "fixture-secret" {
+		t.Fatalf("unexpected PayPal source: %v", err)
+	}
+	stored, err := kind.Prepare(src)
+	if err != nil || bytes.Contains(stored, []byte("fixture-secret")) {
+		t.Fatalf("invalid prepared settings: %v", err)
+	}
+	got, err := configToProto("paypal", stored)
+	input.ClientSecret = ""
+	if err != nil || !proto.Equal(got, config) {
+		t.Fatalf("stored PayPal config did not round-trip: %v", err)
+	}
+	input.StartDate = end.AddDate(-4, 0, 0).Format(time.RFC3339)
+	_, src, _, err = sourceFromProto(catalog, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Secret = "fixture-secret"
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "within the last three years") {
+		t.Fatalf("expected a window refusal, got %v", err)
+	}
+}
+
 // A DealHub connector stores its host and client ID; the client secret is
 // the credential, which never comes back, and a host off dealhub.io is refused.
 func TestDealhubConnectorConfig(t *testing.T) {
@@ -1989,26 +2025,28 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real token.
 	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
-	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
-		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true,
-			ProductMonths: 6, Breakdowns: []string{"hourly", "region"}, CatalogIds: []string{"5502", "5501"}}}})
+	var config foundryv1.ConnectorConfig
+	if err := protojson.Unmarshal([]byte(`{"metaAds":{"apiKey":" `+token+`\n","adAccountIds":["act_20","10 ","20"],"historyStart":"2022-06-01","productInsights":true,"productMonths":6,"breakdowns":["hourly","region"],"catalogIds":["5502","5501"],"monthlyInvoices":true}}`), &config); err != nil {
+		t.Fatal(err)
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &config)
 	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
 	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true,"product_months":6,`+
-		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"]}` || kind.Hint(src.Secret) != "…WXYZ" {
+		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"],"monthly_invoices":true}` || kind.Hint(src.Secret) != "…WXYZ" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("meta_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true, ProductMonths: 6,
-		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}}}}
+		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}, MonthlyInvoices: true}}}
 	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
-	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() {
-		t.Fatalf("a connector without the choice reads products: (%v, %v)", got, err)
+	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() || got.GetMetaAds().GetMonthlyInvoices() {
+		t.Fatalf("a connector without the choices reads products or invoices: (%v, %v)", got, err)
 	}
 	if _, err := configToProto("meta_ads", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")

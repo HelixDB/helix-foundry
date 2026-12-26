@@ -27,6 +27,7 @@ import type {
   KlaviyoConnectorConfig,
   ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  PayPalConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
@@ -330,6 +331,8 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "paypal", displayName: "PayPal", requiresPro: false },
+  { name: "mollie", displayName: "Mollie", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
@@ -419,6 +422,103 @@ const microsoftAdsObjects = [
     90,
   ),
 ];
+
+const mollieScopes = new Map([
+  ["settlements", "settlements.read"],
+  ["current_settlements", "settlements.read"],
+  ["settlement_payments", "settlements.read payments.read profiles.read"],
+  ["settlement_captures", "settlements.read payments.read"],
+  ["settlement_refunds", "settlements.read refunds.read"],
+  ["settlement_chargebacks", "settlements.read payments.read"],
+  ["payments", "payments.read profiles.read"],
+  ["captures", "payments.read profiles.read"],
+  ["refunds", "refunds.read profiles.read"],
+  ["chargebacks", "payments.read profiles.read"],
+  ["balances", "balances.read"],
+  ["balance_transactions", "balances.read"],
+  ["invoices", "invoices.read"],
+]);
+const mollieLinks: Record<string, string[]> = {
+  settlements: ["balance_id", "invoice_id"],
+  payments: ["settlement_id"],
+  settlement_payments: ["settlement_id", "payment_id"],
+  settlement_captures: ["settlement_id", "payment_id"],
+  settlement_refunds: ["settlement_id", "payment_id"],
+  settlement_chargebacks: ["settlement_id", "payment_id"],
+  captures: ["payment_id"],
+  refunds: ["payment_id", "settlement_id"],
+  chargebacks: ["payment_id", "settlement_id"],
+  balance_transactions: ["balance_id"],
+};
+const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
+  name,
+  key: ["id"],
+  columns: [
+    "id",
+    "status",
+    "amount_value",
+    "amount_currency",
+    ...new Set([
+      ...(mollieLinks[name] ?? []),
+      ...(name === "current_settlements" ? ["observation"] : []),
+      ...(name === "settlement_captures" ? ["method"] : []),
+    ]),
+  ],
+  rows: 2,
+}));
+const mollieForeignKeys = Object.fromEntries(
+  Object.entries(mollieLinks).map(([table, columns]) => [
+    table,
+    columns.map((column) => ({
+      column,
+      referencedTable: (
+        {
+          balance_id: "balances",
+          invoice_id: "invoices",
+          settlement_id: "settlements",
+          payment_id: "payments",
+        } as Record<string, string>
+      )[column]!,
+      referencedColumn: "id",
+    })),
+  ]),
+);
+
+function prepareMollie(
+  raw: { apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!key) return invalid("enter a Mollie advanced access token");
+  return {
+    kind: "mollie",
+    settings: { mollie: {} },
+    secret: key,
+    workspaceId,
+  };
+}
+
+function discoverMollie(s: { mollie: { apiKey?: string } }, secret: string) {
+  const readable = (name: string) =>
+    !secret.includes("settlements-only") ||
+    name === "settlements" ||
+    name === "current_settlements";
+  return {
+    discovery: apiDiscovery(
+      mollieObjects,
+      mollieForeignKeys,
+      readable,
+      (name) =>
+        "Mollie token needs " +
+        mollieScopes
+          .get(name)!
+          .split(" ")
+          .filter((scope) => scope !== "settlements.read")
+          .join(", "),
+    ),
+    settings: s,
+  };
+}
 
 const stripeObjects = [
   object(
@@ -7504,6 +7604,15 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["payouts", 180, []],
@@ -8174,6 +8283,21 @@ const klaviyoObjects = [
     9310,
   ),
   object(
+    "flow_message_monthly",
+    ["flow_message_id", "send_channel", "month"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "month",
+      "flow_id",
+      "window_start",
+      "window_end",
+      "conversion_metric_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    480,
+  ),
+  object(
     "metrics",
     "id",
     [
@@ -8287,6 +8411,7 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   flow_actions: [fk("flow_id", "flows", "id")],
   flow_messages: [fk("flow_action_id", "flow_actions", "id")],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
@@ -8432,7 +8557,11 @@ function discoverKlaviyo(
       : {}),
     ...(!filled.conversionMetricId
       ? Object.fromEntries(
-          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+          [
+            "campaign_message_stats",
+            "flow_message_daily",
+            "flow_message_monthly",
+          ].map((t) => [
             t,
             "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
           ]),
@@ -8515,6 +8644,27 @@ const META_ADS_ID_COLUMNS = [
   "campaign_id",
 ];
 const metaAdsObjects = [
+  object(
+    "ad_invoices",
+    "invoice_node_id",
+    [
+      "invoice_node_id",
+      "business_id",
+      "ad_account_ids",
+      "type",
+      "account_id",
+      "invoice_number",
+      "invoice_date",
+      "billing_period",
+      "amount",
+      "currency",
+      "due_date",
+      "amount_due",
+      "amount_due_currency",
+      "payment_status",
+    ],
+    2,
+  ),
   object(
     "ad_accounts",
     "account_id",
@@ -8618,8 +8768,10 @@ const metaAdsObjects = [
       "link_url",
       "url_tags",
       "image_url",
+      "image_hash",
       "thumbnail_url",
       "video_id",
+      "product_set_id",
       "effective_object_story_id",
       "instagram_permalink_url",
       "status",
@@ -8865,6 +9017,7 @@ const metaAdsObjects = [
   ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ad_invoices: [fk("account_id", "ad_accounts")],
   campaigns: [fk("account_id", "ad_accounts")],
   ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
   ads: [
@@ -9003,6 +9156,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
@@ -9073,6 +9227,7 @@ function discoverMetaAds(
   const listed = metaAdsObjects.filter(
     (o) =>
       (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (s.monthlyInvoices || o.name !== "ad_invoices") &&
       (catalogs.length ||
         !["product_catalogs", "product_items"].includes(o.name)) &&
       META_ADS_BREAKDOWN_OPTIONS.every(
@@ -10275,6 +10430,156 @@ function discoverTripleWhale(
   };
 }
 
+// ---------------------------------------------------------------- PayPal
+
+const paypalObjects: ApiObject[] = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_event_code"],
+    [
+      "transaction_id",
+      "transaction_event_code",
+      "transaction_initiation_date",
+      "transaction_updated_date",
+      "transaction_status",
+      "amount",
+      "currency_code",
+      "fee",
+      "fee_currency_code",
+      "paypal_reference_id",
+      "paypal_reference_id_type",
+      "invoice_id",
+    ],
+    3,
+  ),
+  object(
+    "balances",
+    ["as_of_time", "currency_code"],
+    [
+      "as_of_time",
+      "currency_code",
+      "last_refresh_time",
+      "is_primary",
+      "total_balance",
+      "available_balance",
+      "withheld_balance",
+    ],
+    2,
+  ),
+  object(
+    "disputes",
+    "dispute_id",
+    [
+      "dispute_id",
+      "create_time",
+      "update_time",
+      "status",
+      "reason",
+      "dispute_state",
+      "lifecycle_stage",
+      "channel",
+      "amount",
+      "currency_code",
+      "asset_symbol",
+      "asset_quantity",
+      "seller_transaction_ids",
+      "outcome_code",
+      "amount_refunded",
+      "refund_currency_code",
+    ],
+    2,
+  ),
+  object(
+    "balance_net_summary",
+    ["from_date", "to_date"],
+    [
+      "from_date",
+      "to_date",
+      "last_refresh_date",
+      "reconciliation_passed",
+      "balance_summary",
+      "net_activity",
+    ],
+    1,
+  ),
+  object(
+    "daily_summary",
+    ["from_date", "to_date"],
+    ["from_date", "to_date", "currencies", "summaries"],
+    1,
+  ),
+];
+
+const paypalDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+const paypalISO = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function paypalStart(value: string): number | null {
+  const earliest = new Date();
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 3);
+  const start = Date.parse(value);
+  return paypalDateTime.test(value) && start > earliest.getTime()
+    ? start
+    : null;
+}
+
+// An empty end means "up to the latest PayPal serves".
+function paypalEnd(value: string, start: number): number | null {
+  const latest = Date.now() - 3 * 3600_000;
+  if (value && !paypalDateTime.test(value)) return null;
+  const end = value ? Date.parse(value) : latest;
+  return end > start && end <= latest ? end : null;
+}
+
+function preparePaypal(
+  raw: PayPalConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    clientId = trimmed(raw.clientId),
+    secret = trimmed(raw.clientSecret),
+    startDate = trimmed(raw.startDate),
+    endDate = trimmed(raw.endDate);
+  if (!clientId || /[:\r\n]/.test(clientId))
+    return invalid("enter a PayPal app client ID");
+  if (!secret) return invalid("enter the PayPal app client secret");
+  const start = paypalStart(startDate);
+  if (start === null)
+    return invalid(
+      "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+    );
+  const end = paypalEnd(endDate, start);
+  if (end === null)
+    return invalid(
+      "the PayPal end date must follow the start and be at least three hours ago",
+    );
+  return {
+    kind: "paypal",
+    settings: {
+      paypal: {
+        clientId,
+        startDate: paypalISO(start),
+        endDate: endDate ? paypalISO(end) : "",
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
+  if (secret.includes("bad"))
+    return refused("check the PayPal app client ID and secret");
+  const discovery = apiDiscovery(
+    paypalObjects,
+    {},
+    (name) => name !== "disputes" || !secret.includes("no-disputes"),
+    () => "enable PayPal seller disputes read permission for the app",
+  );
+  return { discovery, settings: s };
+}
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -11100,6 +11405,7 @@ const apolloScopes: Record<string, string> = {
 type RestStream = {
   name: string;
   key: string[];
+  empty_keys?: string[];
   columns?: string[];
   project?: Record<string, string>;
   total_rows?: string;
@@ -11117,6 +11423,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    format?: string;
   };
 };
 
@@ -11127,10 +11434,10 @@ const restFields = {
       " ",
     ),
   stream:
-    "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
+    "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start".split(" "),
+  window: "days column timezone completed_days history_start format".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11216,8 +11523,30 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
 function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  const emptyKeys = restEmptyKeysError(d);
+  if (emptyKeys) return emptyKeys;
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of empty_keys; a child is keyed by its parent's key too.
+function restEmptyKeysError({ root, child }: RestDefinition) {
+  for (const [at, t, parts] of [
+    ["root", root, 0],
+    ["child", child, root.key.length],
+  ] as const) {
+    const empty = t?.empty_keys ?? [];
+    if (
+      t &&
+      empty.length &&
+      (parts + t.key.length < 2 ||
+        new Set(empty).size !== empty.length ||
+        !empty.every((k) => t.key.includes(k)))
+    )
+      return `REST definition field ${at}.empty_keys must list different key columns of a composite key`;
+  }
 }
 
 // rest.go's checks of window.history_start.
@@ -11393,6 +11722,8 @@ export function prepare(
   const kind = set[0]!,
     raw = c[field(kind)] || {};
   switch (kind) {
+    case "mollie":
+      return prepareMollie(raw, workspaceId);
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
       const key = String(raw.apiKey || "").trim();
@@ -12185,6 +12516,8 @@ export function prepare(
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
       return prepareTripleWhale(raw, workspaceId);
+    case "paypal":
+      return preparePaypal(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12613,6 +12946,7 @@ export function discover(
       discovery: apiDiscovery(microsoftAdsObjects, {}, () => true),
       settings: s,
     };
+  if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12636,6 +12970,7 @@ export function discover(
       ...refused(
         (
           {
+            mollie: "Mollie rejected this access token",
             stripe: "Stripe rejected this key; check it and test again",
             workos: "WorkOS rejected this key; check it and test again",
             posthog:
@@ -12674,6 +13009,7 @@ export function discover(
       ),
       rejected: true,
     };
+  if ("mollie" in s) return discoverMollie(s, src.secret);
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
@@ -13023,6 +13359,7 @@ export function hint(src: Source) {
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
+  if (src.kind === "mollie") return "Mollie advanced access token";
   // An Attio token has no prefix: only its last four characters.
   if (
     src.kind === "attio" ||
@@ -13060,6 +13397,7 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  if (src.kind === "paypal") return "";
   // The refresh token's prefix and last four characters, as
   if (src.kind === "microsoft_ads") return "Microsoft Ads OAuth";
   // amazon_seller.go's Hint.
@@ -13192,6 +13530,7 @@ export function syncTables(
     : (shops[src.kind] ??
       (
         {
+          mollie: mollieObjects,
           stripe: stripeObjects,
           workos: workosObjects,
           posthog: posthogObjects,
@@ -13234,6 +13573,7 @@ export function syncTables(
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
           triple_whale: tripleWhaleObjects,
+          paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
