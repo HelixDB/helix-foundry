@@ -127,7 +127,7 @@ func TestMollieSettlementRead(t *testing.T) {
 			if got := r.URL.Query().Get("embed"); got != "payment" {
 				t.Errorf("embed = %q", got)
 			}
-			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":{"value":"6.02","currency":"EUR"}},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}}`, "null")
+			page("captures", `{"id":"cpt_1","paymentId":"tr_k","amount":{"value":"6.01","currency":"EUR"}},{"id":"cpt_2","paymentId":"tr_k","amount":null},{"id":"cpt_3","paymentId":"tr_c","amount":{"value":"7.97","currency":"EUR"},"_embedded":{"payment":{"id":"tr_c","method":"creditcard","amount":{"value":"50.00","currency":"EUR"}}}}`, "null")
 		case "/v2/settlements/stl_last/captures":
 			page("captures", "", "null")
 		case "/v2/payments/tr_k":
@@ -180,7 +180,7 @@ func TestMollieSettlementRead(t *testing.T) {
 		for _, row := range captures {
 			pairs = append(pairs, row["method"], row["amount_value"])
 		}
-		if want := []any{"klarna", json.Number("6.01"), "klarna", json.Number("6.02"), "creditcard", json.Number("7.97")}; !reflect.DeepEqual(pairs, want) {
+		if want := []any{"klarna", json.Number("6.01"), "klarna", nil, "creditcard", json.Number("7.97")}; !reflect.DeepEqual(pairs, want) {
 			t.Fatalf("captures: %#v", captures)
 		}
 		var payments []string

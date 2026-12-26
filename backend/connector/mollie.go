@@ -314,9 +314,6 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 				}
 			}
 			if t.name == "settlement_captures" {
-				if row["amount_value"] == nil || row["amount_currency"] == nil {
-					return refused(nil, "Mollie returned a settlement capture without an amount")
-				}
 				paymentID := o.text("paymentId")
 				if !mollieID(paymentID) {
 					return refused(nil, "Mollie returned a capture without a valid payment id")
