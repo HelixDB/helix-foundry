@@ -95,6 +95,31 @@ func toAnySlice(ids []string) []any {
 	return out
 }
 
+// lockByID locks table's rows that match which (with args), in id order,
+// until the transaction ends, and returns their ids. It finds them without
+// a lock, then locks them by primary key: a locking scan of another index
+// locks that index's entry before the row, where a write that holds the row
+// takes them the other way round, and locks the entries beside those it
+// wants, other workspaces' among them. A row that no longer matches once
+// locked is left out; one that came to match since the transaction first
+// read is missed, so the caller holds a lock that keeps any from doing so.
+func (s *mysqlDB) lockByID(ctx context.Context, table, which string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM `+table+` WHERE `+which, args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT id FROM `+table+` FORCE INDEX (PRIMARY)
+WHERE id IN (`+idPlaceholders(len(ids))+`) AND `+which+` ORDER BY id FOR UPDATE`, append(toAnySlice(ids), args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
+}
+
 type timeIDCursor struct {
 	CreatedAt time.Time `json:"created_at"`
 	ID        string    `json:"id"`

@@ -88,7 +88,7 @@ func TestConverseStreamsWithTheBearerKey(t *testing.T) {
 	messages := b["messages"].([]any)
 	require.Len(t, messages, 3)
 	assistant := messages[1].(map[string]any)["content"].([]any)
-	require.Len(t, assistant, 2, "reasoning never goes back")
+	require.Len(t, assistant, 2, "another model's reasoning never goes back")
 	assert.Equal(t, map[string]any{"toolUseId": "call_0", "name": "helix_foundry_list_ontologies", "input": map[string]any{"workspace_id": "ws1"}},
 		assistant[1].(map[string]any)["toolUse"])
 	last := messages[2].(map[string]any)["content"].([]any)
@@ -124,6 +124,48 @@ func TestConverseOtherModels(t *testing.T) {
 	assert.Equal(t, "error", last[0].(map[string]any)["toolResult"].(map[string]any)["status"], "Nova takes a result's status")
 }
 
+// Claude's thinking on Bedrock is read block by block, where it came among
+// the rest, and what isn't signed, another model's, isn't kept.
+func TestConverseReadsThinking(t *testing.T) {
+	var got recorded
+	frames := []frame{
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"Look "}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"it up."}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"sig"}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"-1"}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"Again."}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"sig-2"}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":1,"delta":{"reasoningContent":{"redactedContent":"cg=="}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":1,"delta":{"reasoningContent":{"redactedContent":"ZWQ="}}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":2,"delta":{"text":"Checking."}}`),
+		event("contentBlockDelta", `{"contentBlockIndex":3,"delta":{"reasoningContent":{"text":"unsigned"}}}`),
+		event("contentBlockStart", `{"contentBlockIndex":4,"start":{"toolUse":{"toolUseId":"tooluse_1","name":"helix_foundry_list_ontologies"}}}`),
+		event("messageStop", `{"stopReason":"tool_use"}`),
+		event("metadata", `{"usage":{"inputTokens":1,"outputTokens":2}}`),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record(t, &got, r)
+		writeFrames(t, w, frames...)
+	}))
+	defer server.Close()
+	m := newConverse(server.URL, "k", "global.anthropic.claude-sonnet-5-5", 0, local)
+	chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10, Messages: []Message{
+		{Role: User, Content: []Block{Text{Text: "One."}}}, {Role: User, Content: []Block{Text{Text: "Two."}}},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, []Chunk{
+		TextDelta{Text: "Checking."},
+		Reasoning{Writer: m.writer, Signature: "sig-1", Text: "Look it up."}, Reasoning{Writer: m.writer, Signature: "sig-2", Text: "Again."},
+		Reasoning{Writer: m.writer, Redacted: "cmVk"}, Text{Text: "Checking."},
+		ToolUse{ID: "tooluse_1", Name: "helix_foundry_list_ontologies", Input: json.RawMessage(`{}`)},
+		Usage{In: 1, Out: 2}, Stop{Reason: StopToolUse},
+	}, chunks)
+	messages := got.body["messages"].([]any)
+	require.Len(t, messages, 1, "one side's messages in a row are one")
+	assert.Equal(t, []any{map[string]any{"text": "One."}, map[string]any{"text": "Two."}, map[string]any{"cachePoint": map[string]any{"type": "default"}}},
+		messages[0].(map[string]any)["content"])
+}
+
 func TestConverseStopsAndFailures(t *testing.T) {
 	fastRetries(t)
 	for name, c := range map[string]struct {
@@ -138,6 +180,8 @@ func TestConverseStopsAndFailures(t *testing.T) {
 		"length": {frames: []frame{event("messageStop", `{"stopReason":"max_tokens"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)}, stop: StopMaxTokens},
 		"guarded": {frames: []frame{event("messageStop", `{"stopReason":"guardrail_intervened"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)},
 			stop: StopRefusal},
+		"guarded in a call": {frames: []frame{event("contentBlockStart", `{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`),
+			event("messageStop", `{"stopReason":"content_filtered"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)}, stop: StopRefusal},
 		"window": {frames: []frame{event("messageStop", `{"stopReason":"model_context_window_exceeded"}`), event("metadata", `{"usage":{"inputTokens":1,"outputTokens":1}}`)},
 			stop: StopContext},
 		"throttled":  {frames: []frame{event("messageStart", `{}`), {"exception", "throttlingException", `{"message":"Too many tokens"}`}}, fail: ErrRateLimited, words: "Too many tokens"},
