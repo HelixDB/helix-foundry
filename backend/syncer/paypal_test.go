@@ -73,7 +73,7 @@ func TestPayPalSnapshot(t *testing.T) {
 				fmt.Fprint(w, `{"total_items":10001,"total_pages":10001,"page":1,"transaction_details":[]}`)
 				return
 			}
-			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "N" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "Y" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
 				t.Error("unexpected transaction search scope")
 				w.WriteHeader(400)
 				return
