@@ -95,6 +95,8 @@ type agent interface {
 type Draft struct {
 	Models TurnModels
 	Key    ModelKey
+	// Rates are what the agent charges Models.Draft's tokens at.
+	Rates Rates
 	// Failure is the attempt's *ontologygen.Failure for a turn whose model
 	// calls failed with f.
 	Failure func(ctx context.Context, f ModelFailure) error
@@ -102,6 +104,10 @@ type Draft struct {
 	// progress a person reads while the attempt goes on ("" says nothing).
 	CallFailure func(FailedCall) string
 }
+
+// Rates are a model's price in nano-USD per token, uncached; both 0 for one
+// that is free.
+type Rates struct{ Input, Output uint64 }
 
 // drafter resolves what each attempt drafts on; *ai.Resolver is one.
 type drafter interface {
@@ -1157,6 +1163,19 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			for _, pin := range read {
 				if pin.S3Key == missing.Key {
 					missing.ConnectorID, missing.ConnectorName, missing.Table = pin.ConnectorID, names[pin.ConnectorID], pin.Table
+					break
+				}
+			}
+		}
+		// A download that failed names its table too: the retry's message is
+		// all a user sees of why the load is not moving.
+		var unread *unreadError
+		var failure *ontologygen.Failure
+		if errors.As(err, &unread) && errors.As(err, &failure) && !failure.Permanent {
+			for _, pin := range read {
+				if pin.S3Key == unread.key {
+					failure.Message = "could not read the synced data of " +
+						strconv.Quote(TableDisplayName(names[pin.ConnectorID], pin.Table)) + "; Helix will retry"
 					break
 				}
 			}

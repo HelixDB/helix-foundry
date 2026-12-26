@@ -23,8 +23,16 @@ import (
 // schema/plan_result.json).
 
 const (
-	// PlanMaxUSD is the most one Plan call may spend: one structured answer.
-	PlanMaxUSD = 0.5
+	// minPlanUSD is the least a Plan call may spend: what a cheap or free
+	// model's is given, since the agent takes no cap of 0.
+	minPlanUSD = 0.5
+	// planPromptTokens and planAnswerTokens are the most a Plan call's
+	// prompt and answer are priced at before it is made: the agent fits the
+	// prompt to 400 KiB (agent::plan::prompt::MAX_PROMPT_BYTES), counts
+	// three bytes a token, and prices an answer of 16,384 tokens
+	// (plan::OUTPUT_ESTIMATE_TOKENS).
+	planPromptTokens = 400<<10/3 + 1
+	planAnswerTokens = 16_384
 	// maxInventoryColumns is how many of a table's columns an inventory
 	// names, so 200 tables stay within a local model's context.
 	maxInventoryColumns = 24
@@ -52,6 +60,17 @@ type PlanModels struct {
 // PlanLimits are what a Plan call may spend.
 type PlanLimits struct {
 	MaxUSD float64 `json:"max_usd"`
+}
+
+// planMaxUSD is what a Plan call on a model of these rates may spend: the
+// most the agent can price one at before it makes it, so the call isn't
+// refused for the model's price or the sources' width, within ceiling, the
+// most a whole draft may spend. short says the ceiling is under that most,
+// so a call over many sources may still be refused.
+func planMaxUSD(rates Rates, ceiling float64) (maxUSD float64, short bool) {
+	most := max(minPlanUSD, (planPromptTokens*float64(rates.Input)+planAnswerTokens*float64(rates.Output))/1e9)
+	maxUSD = min(most, max(minPlanUSD, ceiling))
+	return maxUSD, maxUSD < most
 }
 
 // SplitInput is the version a split plan cuts: its two files.
@@ -232,7 +251,7 @@ func (c *Client) Plan(ctx context.Context, request []byte, key ModelKey) (json.R
 }
 
 // Propose runs a planning generation (Input.Propose) through the agent's
-// Plan call, on the workspace's draft model and at most PlanMaxUSD:
+// Plan call, on the workspace's draft model and at most planMaxUSD:
 //   - a draft proposal sends the inventory of the generation's sources
 //     (Inventory: its tables with their columns, rows and the foreign keys
 //     between them, its table files and its sets, as a draft would read
@@ -260,11 +279,12 @@ func (g *Generator) Propose(ctx context.Context, gen *model.OntologyGeneration, 
 	}
 	result.Model, result.ModelProvider = draft.Models.Draft.Name, string(draft.Models.Endpoint.Provider.Kind())
 	limits := g.Limits
-	progress := model.OntologyGenerationProgress{Phase: model.GenerationPreparing, MaxSteps: 1, MaxUSD: PlanMaxUSD,
+	maxUSD, short := planMaxUSD(draft.Rates, limits.MaxUSD)
+	progress := model.OntologyGenerationProgress{Phase: model.GenerationPreparing, MaxSteps: 1, MaxUSD: maxUSD,
 		MaxWallSecs: limits.MaxWallSecs, UpdatedAt: g.Now()}
 	report(ctx, progress)
 	request := PlanRequest{RequestID: gen.ID, Models: PlanModels{Endpoint: draft.Models.Endpoint, Plan: draft.Models.Draft},
-		Limits: PlanLimits{MaxUSD: PlanMaxUSD}}
+		Limits: PlanLimits{MaxUSD: maxUSD}}
 	var named map[string]model.PlanSource
 	switch propose.Kind {
 	case model.ProposeDraft:
@@ -312,7 +332,11 @@ func (g *Generator) Propose(ctx context.Context, gen *model.OntologyGeneration, 
 	case planned.Status == PlanFailed && planned.Failure != "":
 		return result, draft.Failure(ctx, planned.Failure)
 	case planned.Status == PlanFailed:
-		return result, &ontologygen.Failure{Message: "the ontology agent could not propose a plan: " + planned.Error, Permanent: true}
+		message := "the ontology agent could not propose a plan: " + planned.Error
+		if short && planned.Usage.USD == 0 {
+			message += ". Choose a less expensive model for drafting in Settings › AI models, or plan over fewer sources"
+		}
+		return result, &ontologygen.Failure{Message: message, Permanent: true}
 	case propose.Kind == model.ProposeSplit && planned.Partition == nil, propose.Kind == model.ProposeDraft && planned.Draft == nil:
 		return result, &ontologygen.Failure{Message: "the ontology agent returned another kind of plan than was asked", Permanent: true}
 	case propose.Kind == model.ProposeDraft:

@@ -25,6 +25,7 @@ import type {
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
   MetaAdsConnectorConfig,
+  TripleWhaleConnectorConfig,
   MongoDBConnectorConfig,
   NotionConnectorConfig,
   GranolaConnectorConfig,
@@ -100,9 +101,11 @@ export const KINDS: readonly ConnectorKindName[] = [
   "meta_ads",
   "google_ads",
   "amazon_seller",
+  "triple_whale",
   "sevdesk",
   "dealhub",
   "apollo",
+  "rest",
   "clay",
   "events",
   "sharepoint_server",
@@ -611,7 +614,8 @@ export const canLeaveTablesOut = (kind: string) =>
   isKnownKind(kind) &&
   !hasTableChoice(kind) &&
   !isEventSource(kind) &&
-  kind !== "sharepoint_server";
+  kind !== "sharepoint_server" &&
+  kind !== "rest";
 
 /**
  * The tables a connection leaves out, sorted.
@@ -1712,6 +1716,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Sales engagement: contacts, accounts, deals, lists, sequences, outreach emails and tasks",
     "applications",
   ],
+  ["rest", "REST API", "Read JSON from a public HTTPS API", "applications"],
   [
     "shopify",
     "Shopify",
@@ -1740,6 +1745,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "amazon_seller",
     "Amazon Seller Central",
     "Orders, finances and fees, inventory, listings, returns, reimbursements and sales and traffic",
+    "applications",
+  ],
+  [
+    "triple_whale",
+    "Triple Whale",
+    "Daily advertising spend and order attribution by model",
     "applications",
   ],
   [
@@ -2340,6 +2351,18 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "triple_whale";
+      apiKey: string;
+      // The shop-id in Triple Whale's address, such as example.myshopify.com.
+      shopId: string;
+      // ISO 4217, such as USD.
+      currency: string;
+      // IANA, such as America/New_York.
+      timezone: string;
+      // YYYY-MM-DD; blank is a year before the connection is made.
+      historyStart: string;
+    }
+  | {
       kind: "granola";
       apiKey: string;
       // Each note's transcript as a document too, in a Transcripts set
@@ -2413,6 +2436,7 @@ export type ConnectionForm =
       // Read catalog product insights too, and how many months of them
       // (blank is 2).
       productInsights: boolean;
+      monthlyInvoices: boolean;
       productMonths: string;
       // More breakdowns, of META_ADS_BREAKDOWNS.
       breakdowns: string[];
@@ -2617,6 +2641,11 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "rest";
+      definitionJson: string;
+      apiKey: string;
+    }
+  | {
       kind: "convex";
       // https://<name>.convex.cloud, a bare host, or a self-hosted origin.
       deploymentUrl: string;
@@ -2631,6 +2660,7 @@ export type ConnectionForm =
       clientId: string;
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
+      historyStart: string;
     }
   | {
       kind: "google_ads";
@@ -2714,6 +2744,15 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "sevdesk":
     case "apollo":
       return { kind, apiKey: "" };
+    case "triple_whale":
+      return {
+        kind,
+        apiKey: "",
+        shopId: "",
+        currency: "",
+        timezone: "",
+        historyStart: "",
+      };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
     case "slack":
@@ -2755,6 +2794,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        monthlyInvoices: false,
         productMonths: "",
         breakdowns: [],
         catalogIds: "",
@@ -2868,10 +2908,12 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sampleSize: "",
         ca: "",
       };
+    case "rest":
+      return { kind, definitionJson: "", apiKey: "" };
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "" };
+      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
     case "google_ads":
       return {
         kind,
@@ -3031,6 +3073,18 @@ function databaseOf(
         : undefined;
 }
 
+function shopifyFormFromConfig(
+  form: Extract<ConnectionForm, { kind: "shopify" }>,
+  settings: ShopifyConnectorConfig,
+): ConnectionForm {
+  return {
+    ...form,
+    shop: settings.shop || "",
+    clientId: settings.clientId || "",
+    historyStart: settings.historyStart || "",
+  };
+}
+
 /**
  * A stored connector's settings as its form, for editing. The credential
  * never comes back from the WFE, so it starts blank: left blank, the WFE keeps
@@ -3077,6 +3131,17 @@ export function formFromConfig(
         historyDays: String(d.historyDays || 90),
       };
     }
+    case "triple_whale": {
+      const tw = (config as { tripleWhale: TripleWhaleConnectorConfig })
+        .tripleWhale;
+      return {
+        ...form,
+        shopId: tw.shopId || "",
+        currency: tw.currency || "",
+        timezone: tw.timezone || "",
+        historyStart: tw.historyStart || "",
+      };
+    }
     case "klaviyo": {
       const k = (config as { klaviyo: KlaviyoConnectorConfig }).klaviyo;
       return {
@@ -3095,6 +3160,7 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        monthlyInvoices: !!m.monthlyInvoices,
         productMonths: m.productMonths ? String(m.productMonths) : "",
         breakdowns: m.breakdowns || [],
         catalogIds: (m.catalogIds || []).join("\n"),
@@ -3268,14 +3334,21 @@ export function formFromConfig(
         ca: m.ca || "",
       };
     }
+    case "rest":
+      return {
+        ...form,
+        definitionJson:
+          "rest" in config ? config.rest.definitionJson || "" : "",
+      };
     case "convex": {
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
-    case "shopify": {
-      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
-      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
-    }
+    case "shopify":
+      return shopifyFormFromConfig(
+        form,
+        (config as { shopify: ShopifyConnectorConfig }).shopify,
+      );
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
@@ -3911,6 +3984,7 @@ export function toConfig(
           shop: form.shop.trim(),
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
         },
       };
     case "klaviyo":
@@ -3922,6 +3996,16 @@ export function toConfig(
           segmentIds: form.segmentIds.split(/[\s,]+/).filter(Boolean),
           conversionMetricId: form.conversionMetricId.trim(),
           predictiveAnalytics: form.predictiveAnalytics,
+        },
+      };
+    case "triple_whale":
+      return {
+        tripleWhale: {
+          apiKey: form.apiKey.trim(),
+          shopId: form.shopId.trim(),
+          currency: form.currency.trim().toUpperCase(),
+          timezone: form.timezone.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
         },
       };
     case "sevdesk":
@@ -3946,6 +4030,13 @@ export function toConfig(
       };
     case "apollo":
       return { apollo: { apiKey: form.apiKey.trim() } };
+    case "rest":
+      return {
+        rest: {
+          definitionJson: form.definitionJson.trim(),
+          credential: form.apiKey,
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -4012,6 +4103,7 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          monthlyInvoices: form.monthlyInvoices,
           ...(form.productInsights && Number(form.productMonths) > 2
             ? { productMonths: Number(form.productMonths) }
             : {}),
@@ -4439,6 +4531,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret's value";
     case "s3":
       return "the secret access key";
+    case "rest":
+      return "the read-only credential";
     case "convex":
       return "the deploy key";
     case "notion":
@@ -4578,6 +4672,10 @@ export function suggestedName(
         ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
         : "Google Ads";
     }
+    case "triple_whale":
+      return form.shopId.trim()
+        ? `${form.shopId.trim()} (Triple Whale)`
+        : "Triple Whale";
     case "sevdesk":
       return "sevdesk";
     case "dealhub": {
@@ -4588,6 +4686,8 @@ export function suggestedName(
     }
     case "apollo":
       return "Apollo";
+    case "rest":
+      return "REST API";
     case "slack":
       return "Slack";
     case "notion":
@@ -4689,6 +4789,27 @@ export function suggestedName(
   }
 }
 
+export function restTarget(
+  definition: string,
+): { origin: string; auth: string } | undefined {
+  try {
+    const { url, auth } = JSON.parse(definition);
+    const origin = new URL(url).origin;
+    return { origin, auth };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a REST definition keeps rows older than a rolling window. */
+export function restWindowed(definition: string): boolean {
+  try {
+    return !!JSON.parse(definition).window;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Where a connector reads from, in a line: "foundry@db.example.com:5432/app",
  * "s3://acme-exports/foundry/" or a GitHub connection's repositories. Never
@@ -4719,6 +4840,8 @@ export function sourceSummary(c: Connector): string {
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
+  if ("rest" in config)
+    return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
   if ("googleAds" in config) {
@@ -4735,6 +4858,7 @@ export function sourceSummary(c: Connector): string {
       .join(" · ");
   }
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
+  if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

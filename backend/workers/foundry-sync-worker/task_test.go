@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,9 +42,15 @@ type queue struct {
 	replaced   []*model.ReplacedSnapshot
 	replacedBy time.Time
 	pinned     []string
-	forgotten  []string
-	expired    []*model.ConnectorChangeBatch
-	refreshes  []*model.FoundryOntology
+	// replacedErr and pinnedErr fail the sweep's lists; loadHolds are the
+	// snapshots current loads hold, and jobEnds ends the live load job
+	// between the sweep's two lists (endJob).
+	replacedErr, pinnedErr error
+	loadHolds              []string
+	jobEnds                bool
+	forgotten              []string
+	expired                []*model.ConnectorChangeBatch
+	refreshes              []*model.FoundryOntology
 	// rereads are the ontologies owed a re-read, in id order; rereadable
 	// those QueueFoundryReread queues, and reread what it was offered.
 	rereads    []*model.FoundryOntology
@@ -188,15 +199,30 @@ func (q *queue) QueueDueConnectorSyncs(_ context.Context, limit int, eventsAfter
 	return n, nil
 }
 
-func (q *queue) ListReplacedSnapshots(_ context.Context, before time.Time, _ int) ([]*model.ReplacedSnapshot, error) {
+// ListReplacedSnapshots pages q.replaced, which are in age order, leaving out
+// those a current load holds (q.loadHolds), as the store does.
+func (q *queue) ListReplacedSnapshots(_ context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+	[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error) {
+	if q.replacedErr != nil {
+		return nil, model.ReplacedSnapshotCursor{}, q.replacedErr
+	}
+	defer q.endJob()
 	q.replacedBy = before
 	var out []*model.ReplacedSnapshot
+	looked := 0
 	for _, r := range q.replaced {
-		if r.ReplacedAt.Before(before) {
+		if !r.ReplacedAt.Before(before) || r.ReplacedAt.Before(after.ReplacedAt) || r.ReplacedAt.Equal(after.ReplacedAt) && r.ID <= after.ID ||
+			slices.Contains(q.forgotten, r.ID) {
+			continue
+		}
+		if !slices.Contains(q.loadHolds, r.S3Key) {
 			out = append(out, r)
 		}
+		if looked++; looked == limit {
+			return out, model.ReplacedSnapshotCursor{ReplacedAt: r.ReplacedAt, ID: r.ID}, nil
+		}
 	}
-	return out, nil
+	return out, model.ReplacedSnapshotCursor{}, nil
 }
 
 func (q *queue) DeleteReplacedSnapshot(_ context.Context, id string) error {
@@ -204,7 +230,18 @@ func (q *queue) DeleteReplacedSnapshot(_ context.Context, id string) error {
 	return nil
 }
 
-func (q *queue) ListPinnedSnapshotKeys(context.Context) ([]string, error) { return q.pinned, nil }
+func (q *queue) ListPinnedSnapshotKeys(context.Context) ([]string, error) {
+	defer q.endJob()
+	return q.pinned, q.pinnedErr
+}
+
+// endJob ends the live load job after either of the sweep's lists, with
+// jobEnds: its load becomes current and holds what the job read.
+func (q *queue) endJob() {
+	if q.jobEnds {
+		q.loadHolds, q.pinned, q.jobEnds = q.pinned, nil, false
+	}
+}
 
 func (q *queue) ListExpiredChangeBatches(context.Context, time.Time, int) ([]*model.ConnectorChangeBatch, error) {
 	return q.expired, nil
@@ -633,7 +670,8 @@ func TestNewWiresAPISourceExtraction(t *testing.T) {
 
 func TestSweepTemp(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "foundry-convex-1/table-0", "foundry-convex-page-2", "other/keep.txt"} {
+	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "foundry-convex-1/table-0", "foundry-convex-page-2",
+		"foundry-posthog-1/events.parquet", "foundry-triple-whale-1", "foundry-read-1", "foundry-rows-1", "other/keep.txt"} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -646,8 +684,72 @@ func TestSweepTemp(t *testing.T) {
 	task.tempDir = dir
 	task.sweepTemp(context.Background())
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 || entries[0].Name() != "other" {
+	// The document worker's files are its own: it may be reading them.
+	if len(entries) != 3 || entries[0].Name() != "foundry-read-1" || entries[1].Name() != "foundry-rows-1" || entries[2].Name() != "other" {
 		t.Fatalf("left %v", entries)
+	}
+}
+
+// A sync's temp files are named across the packages it runs, so the sweep is
+// checked against every name they give one: a new connector's can't be
+// missed. document/read is left out, as the document worker runs it.
+func TestSweepTempCoversEverySyncFile(t *testing.T) {
+	dir := t.TempDir()
+	madeAt := map[string]string{} // the file's name, and the call that names files so
+	for _, pkg := range []string{"connector", "document", "events", "filesource", "snapshot", "syncer"} {
+		paths, err := filepath.Glob(filepath.Join("..", "..", pkg, "*.go"))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no source of %s: %v", pkg, err)
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if fn := types.ExprString(call.Fun); fn != "os.CreateTemp" && fn != "os.MkdirTemp" {
+					return true
+				}
+				at := fset.Position(call.Pos()).String()
+				name, ok := call.Args[1].(*ast.BasicLit)
+				if !ok {
+					t.Errorf("%s: name the temp file with a string literal, so this test can read it", at)
+					return true
+				}
+				pattern, err := strconv.Unquote(name.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.CreateTemp(dir, pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+				madeAt[filepath.Base(f.Name())] = at
+				return true
+			})
+		}
+	}
+	if len(madeAt) == 0 {
+		t.Fatal("found no temp file in the packages a sync runs")
+	}
+	task := newTask(newQueue(), nil)
+	task.tempDir = dir
+	task.sweepTemp(context.Background())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("%s: sweepTemp leaves %s", madeAt[e.Name()], e.Name())
 	}
 }
 
@@ -1128,6 +1230,64 @@ func TestFoundrySyncSweep(t *testing.T) {
 		store := task.snapshots.(*objects)
 		if !q.replacedBy.Equal(now.Add(-time.Hour)) || len(store.deleted) != 1 || store.deleted[0] != "free" || len(q.forgotten) != 1 || q.forgotten[0] != "r1" {
 			t.Fatalf("deleted = %v, forgotten = %v, before = %v", store.deleted, q.forgotten, q.replacedBy)
+		}
+	})
+	// Those kept or not deleted never hold back the rest: a tick takes the
+	// next page, and one past the end starts over.
+	t.Run("goes through every replaced snapshot, a page a tick", func(t *testing.T) {
+		q := newQueue()
+		old := now.Add(-2 * time.Hour)
+		for i := range sweepBatch {
+			key := fmt.Sprintf("kept-%03d", i)
+			q.replaced = append(q.replaced, &model.ReplacedSnapshot{ID: key, S3Key: key, ReplacedAt: old})
+			q.pinned = append(q.pinned, key)
+		}
+		q.replaced = append(q.replaced, &model.ReplacedSnapshot{ID: "z", S3Key: "free", ReplacedAt: old})
+		task := newTask(q, nil)
+		store := task.snapshots.(*objects)
+		task.sweep(context.Background())
+		if len(store.deleted) != 0 {
+			t.Fatalf("deleted = %v, want none of the first page", store.deleted)
+		}
+		// A list that fails is tried again from the same place.
+		q.replacedErr = errors.New("connection refused")
+		task.sweep(context.Background())
+		q.replacedErr = nil
+		task.sweep(context.Background())
+		if !slices.Equal(store.deleted, []string{"free"}) {
+			t.Fatalf("deleted = %v, want the one past the first page", store.deleted)
+		}
+		q.pinned = q.pinned[1:]
+		task.sweep(context.Background())
+		if !slices.Equal(store.deleted, []string{"free", "kept-000"}) {
+			t.Fatalf("deleted = %v, want the oldest too, let go since the last pass", store.deleted)
+		}
+	})
+	// The load of a job that ends as the sweep runs holds what the job read.
+	t.Run("keeps the snapshots of a job that ends meanwhile", func(t *testing.T) {
+		q := newQueue()
+		q.replaced = []*model.ReplacedSnapshot{{ID: "r1", S3Key: "held", ReplacedAt: now.Add(-2 * time.Hour)}}
+		q.pinned, q.jobEnds = []string{"held"}, true
+		task := newTask(q, nil)
+		task.sweep(context.Background())
+		task.sweep(context.Background())
+		if store := task.snapshots.(*objects); len(store.deleted) != 0 {
+			t.Fatalf("deleted = %v", store.deleted)
+		}
+	})
+	t.Run("deletes change batches though the snapshots can't be listed", func(t *testing.T) {
+		for name, fail := range map[string]func(*queue){
+			"replaced": func(q *queue) { q.replacedErr = errors.New("connection refused") },
+			"pinned":   func(q *queue) { q.pinnedErr = errors.New("connection refused") },
+		} {
+			q := newQueue()
+			q.replaced = []*model.ReplacedSnapshot{{ID: "r1", S3Key: "free", ReplacedAt: now.Add(-2 * time.Hour)}}
+			q.expired = []*model.ConnectorChangeBatch{{ID: "b1"}}
+			fail(q)
+			newTask(q, nil).sweep(context.Background())
+			if !slices.Equal(q.forgotten, []string{"b1"}) {
+				t.Fatalf("%s: forgotten = %v", name, q.forgotten)
+			}
 		}
 	})
 	// A purged document goes once the grace has passed and no live load holds

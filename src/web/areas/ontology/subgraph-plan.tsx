@@ -36,7 +36,7 @@ import * as subgraphs from "./subgraphs";
 
 // Add a subgraph or Redraft a subgraph (Generate's modes over a split newest
 // version, and the Subgraphs tab's Redraft): a person's plan of one entry
-// over the newest version, made proposed, which opens the plan page to
+// over the newest finished version, made proposed, which opens the plan page to
 // confirm and run. Add names a new subgraph, says what it holds and which
 // of the version's subgraphs it uses; Redraft picks one of them (its
 // description and uses stay as the version has them) and may redraft those
@@ -48,7 +48,7 @@ import * as subgraphs from "./subgraphs";
 // was pressed or the field was filled in; plan-wide ones show throughout. A
 // plan already proposed is replaced, which `replacing` says first.
 
-/** What starts the form: the newest version (read alone) and its generation's goal. */
+/** What starts the form: the newest finished version (read alone) and its generation's goal. */
 export type SubgraphPlanProps = {
   kind: SubgraphForm["kind"];
   version: OntologyVersion;

@@ -74,6 +74,8 @@ type shopifyOp struct {
 	adjustments bool
 	page        int
 	since       func(at time.Time) string
+	// custom reads an op the query can't be rendered for, in full.
+	custom func(c *shopifyClient, ctx context.Context, preview bool, each func(shopifyNode) error) error
 }
 
 // shopifyAfter is a filter on field from at.
@@ -127,6 +129,9 @@ var shopifyOps = []shopifyOp{
 		children: []*shopifyLevel{{field: "inventoryLevels", typename: "InventoryLevel", table: "inventory_levels"}}}},
 	{name: "balance_transactions", bulk: true, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("processed_at", shopifyRecent),
 		root: &shopifyLevel{field: "balanceTransactions", typename: "ShopifyPaymentsBalanceTransaction", table: "balance_transactions"}},
+	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
+		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
+			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
 	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
@@ -318,6 +323,9 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write fun
 // after it, naming it as their parent as a bulk file does) to each: every
 // page, or one of shopifyPreviewRows for a preview.
 func (c *shopifyClient) paged(ctx context.Context, op shopifyOp, filter string, preview bool, each func(shopifyNode) error) error {
+	if op.custom != nil {
+		return op.custom(c, ctx, preview, each)
+	}
 	page := op.page
 	if preview || page == 0 {
 		page = shopifyPreviewRows

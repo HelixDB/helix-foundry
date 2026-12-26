@@ -656,6 +656,69 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Triple Whale with a key and a shop, and says why a key or a shop is refused", async ({
+  page,
+}) => {
+  const key = "test-key-not-a-vendor-credential";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Triple Whale");
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Data → APIs");
+  await expect(guide).toContainText("expires after 90 days");
+  await expect(guide).toContainText("never add them together");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByLabel("API key").fill("a-bad-key");
+  await form.getByLabel("Shop ID").fill("missing.myshopify.com");
+  await form.getByLabel("Reporting currency").fill("usd");
+  await form.getByLabel("Shop time zone").fill("America/New_York");
+  await form.getByLabel(/^History start/).fill("2025-01-01");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one.",
+  );
+  await form.getByLabel("API key").fill(key);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    'check that the shop ID "missing.myshopify.com" is a store this API key\'s account has connected',
+  );
+  await form.getByLabel("Shop ID").fill("example.myshopify.com");
+  await test();
+  // Each table's rows, against the most one may hold.
+  await expect(form).toContainText("about 9,840 rows");
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "example.myshopify.com (Triple Whale)",
+    }),
+  ).toBeVisible();
+  await expect(page.locator(".hf-kv")).toContainText("History from2025-01-01");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("daily_spend", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("order_attribution", { exact: true }),
+  ).toBeVisible();
+
+  // An edit starts with the key blank and the settings as stored.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit example.myshopify.com (Triple Whale)",
+  });
+  await expect(edit.getByLabel("API key")).toHaveValue("");
+  await expect(edit.getByLabel("Shop ID")).toHaveValue("example.myshopify.com");
+  await expect(edit.getByLabel("Reporting currency")).toHaveValue("USD");
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Klaviyo with a private key, a history start and segments, and says which tables wait for what", async ({
   page,
 }) => {
@@ -764,15 +827,18 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .getByRole("textbox", { name: /^Ad accounts/ })
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
+  const invoices = form.getByRole("checkbox", { name: /^Monthly invoices/ });
+  await expect(invoices).not.toBeChecked();
   await test();
-  // The ten insight and object tables, and the accounts' own objects:
-  // images, videos, pixels and their stats, labels, pages and Instagram
-  // accounts.
-  await expect(
-    form
-      .getByRole("group", { name: "Meta Ads tables to sync" })
-      .locator(".table-selection > .selection-row"),
-  ).toHaveCount(17);
+  const tables = form.getByRole("group", { name: "Meta Ads tables to sync" });
+  await expect(tables.locator(".table-selection > .selection-row")).toHaveCount(
+    17,
+  );
+  const invoiceTable = tables.getByRole("checkbox", { name: /^ad_invoices\b/ });
+  await expect(invoiceTable).toHaveCount(0);
+  await invoices.check();
+  await test();
+  await expect(invoiceTable).toBeChecked();
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -788,9 +854,9 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(17);
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(18);
+  await expect(synced.getByText("ad_invoices", { exact: true })).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -2379,6 +2445,121 @@ test("connects MongoDB from a connection string, keeping its password apart", as
   for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
 });
 
+test("connects a public REST source without returning its credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page),
+    guide = form.locator(".connection-guide"),
+    definition = form.getByLabel("REST definition (JSON)");
+  await expect(guide).toContainText('"cursor_path": "next"');
+  await expect(
+    guide.getByRole("link", { name: "The REST API guide" }),
+  ).toHaveAttribute("href", /docs\/rest-connector\.md$/);
+  // A mistyped field is named, never what the definition holds.
+  await definition.fill('{"url":"https://analytics.example","aut":"e2eTyped"}');
+  await form.getByLabel("Read-only credential").fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByText(/unknown field "aut"; check its spelling/),
+  ).toBeVisible();
+  await expect(form.getByRole("alert")).not.toContainText("e2eTyped");
+  await definition.fill(
+    JSON.stringify({
+      url: "https://analytics.example",
+      auth: "bearer",
+      root: {
+        name: "daily",
+        path: "/api/v2/query",
+        method: "REPORT_POST",
+        rows: "results",
+        key: ["day"],
+        project: { day: "dimensions.0", visits: "metrics.0" },
+        total_rows: "meta.total_rows",
+        body: {
+          site_id: "site.example",
+          dimensions: ["time:day"],
+          metrics: ["visits"],
+          date_range: ["{from}", "{through}"],
+          include: { total_rows: true },
+        },
+      },
+      window: {
+        days: 7,
+        column: "day",
+        timezone: "Europe/Berlin",
+        completed_days: true,
+      },
+    }),
+  );
+  const credential = form.getByLabel("Read-only credential");
+  await credential.fill("e2eSyntheticReadToken");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(header(page)).toContainText("https://analytics.example");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("daily", { exact: true }).first()).toBeVisible();
+  for (const body of bodies)
+    expect(body).not.toContain("e2eSyntheticReadToken");
+});
+
+test("a REST source that changes mid-read keeps its schedule, and a windowed one takes a longer window", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "REST API");
+  const form = addData(page);
+  const definition = (days: number, path = "/visits") =>
+    JSON.stringify({
+      url: "https://analytics.example",
+      auth: "bearer",
+      root: {
+        name: "daily",
+        path,
+        key: ["day"],
+        query: { from: "{from}", to: "{to}" },
+      },
+      window: { days, column: "day" },
+    });
+  await form.getByLabel("REST definition (JSON)").fill(definition(7));
+  await form.getByLabel("Read-only credential").fill("e2e-changing-token");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync", exact: true })
+    .click();
+  await expect(
+    page.getByText(/daily changed while Helix read it/).first(),
+  ).toBeVisible(SYNCED);
+  await expect(page.getByText(/Automatic syncs are paused/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog");
+  await expect(edit).toContainText(
+    "only its request_limit, its allow_empty and the window’s days can change",
+  );
+  // The stored definition reads as a person writes one.
+  await expect(edit.getByLabel("REST definition (JSON)")).toHaveValue(
+    JSON.stringify(JSON.parse(definition(7)), null, 2),
+  );
+  await edit
+    .getByLabel("REST definition (JSON)")
+    .fill(definition(7, "/archive"));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toContainText("create a new REST connection");
+  await edit.getByLabel("REST definition (JSON)").fill(definition(30));
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toBeHidden();
+});
+
 test("connects a Convex deployment with a deploy key and the tables chosen", async ({
   page,
 }) => {
@@ -2467,6 +2648,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  await form.getByLabel(/^Sessions history start/).fill("2025-01-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2485,6 +2667,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
+    /daily_sessions: the app lacks the read_reports scope/,
   ]);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "only the orders of the last 60 days",
@@ -2498,6 +2681,9 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
+  expect(
+    bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
+  ).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 

@@ -354,8 +354,8 @@ type OntologyPlan struct {
 	State       PlanState
 	Revision    int
 	Plan        DraftPlan
-	// BaseVersionID is the ontology's newest version when the plan was made;
-	// nil for an ontology with none.
+	// BaseVersionID is the ontology's newest finished version when the plan
+	// was made; nil for an ontology with none.
 	BaseVersionID *string
 	// ProposedByGenerationID is the proposal that made it; nil for one a
 	// person wrote (Add, Redraft).
@@ -377,6 +377,14 @@ type OntologyPlan struct {
 	ExpiresAt *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// BasedOn reports whether versionID ("" for none) is the plan's base.
+func (p *OntologyPlan) BasedOn(versionID string) bool {
+	if p.BaseVersionID == nil {
+		return versionID == ""
+	}
+	return *p.BaseVersionID == versionID
 }
 
 // ProposedPlan is the plan a draft proposal's success makes
@@ -534,7 +542,7 @@ type OntologyScopeDependent struct {
 type ProposeKind string
 
 const (
-	// ProposeDraft proposes a plan for an ontology with no version; its
+	// ProposeDraft proposes a plan for an ontology with no finished version; its
 	// success makes the plan (OntologyGenerationOutcome.ProposedPlan).
 	ProposeDraft ProposeKind = "draft"
 	// ProposeSplit proposes a partition of a version into subgraphs; its
@@ -554,8 +562,10 @@ func (k *ProposeKind) UnmarshalJSON(raw []byte) error {
 // (OntologyGenerationInput.Propose). It succeeds without a version.
 type OntologyPropose struct {
 	Kind ProposeKind `json:"kind"`
-	// BaseVersionID is the newest version when it was asked; the plan a
-	// draft proposal makes is over it. Empty for none.
+	// BaseVersionID is the ontology's newest finished version when it was
+	// asked, which the plan a draft proposal makes is over. Empty for none, as
+	// in every proposal asked today: only an ontology with no finished version
+	// takes a draft proposal.
 	BaseVersionID string `json:"base_version_id,omitempty"`
 	// VersionID is the version a split proposal partitions.
 	VersionID string `json:"version_id,omitempty"`

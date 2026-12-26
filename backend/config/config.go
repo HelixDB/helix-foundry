@@ -763,7 +763,8 @@ type GraphConfig struct {
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
 	// agent's internal error (INTERNAL) gets at most
-	// ontologyagent.InternalAttempts.
+	// ontologyagent.InternalAttempts. An attempt that reaches Timeout after
+	// writing a new chunk doesn't count.
 	MaxAttempts int `koanf:"max_attempts"`
 	// RetryBackoff is the first retry's wait, doubling after. It must exceed
 	// twice the agent's Helix timeout, so a write that timed out has settled.
@@ -2280,8 +2281,8 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources (API
 	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
-	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "triple_whale", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
+	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
 			Every: 24 * time.Hour, Shortest: 24 * time.Hour, Capture: []string{"full"}, RefreshEvery: 24 * time.Hour}},

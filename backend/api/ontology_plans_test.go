@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -561,7 +562,90 @@ func TestRunOntologyPlanConfirmStaleBase(t *testing.T) {
 	h.core()
 	_, err = h.run(h.as("user-ada"), p, &foundryv1.OntologyPlanConfirm{})
 	assert.Equal(t, codes.FailedPrecondition, codeOf(err))
-	assert.Contains(t, status.Convert(err).Message(), "a newer version exists")
+	assert.Equal(t, planBaseMovedMessage, status.Convert(err).Message())
+}
+
+// stoppedEarly is def as a draft that ran out of its budget stores it.
+func stoppedEarly(def json.RawMessage) json.RawMessage {
+	return json.RawMessage(strings.Replace(string(def), `"status":"done"`, `"status":"budget_exhausted"`, 1))
+}
+
+// A plan is made over the newest finished version: a draft that stopped
+// early after it is passed over, since every step over it would fail, and
+// one that finished after it is never drafted over.
+func TestOntologyPlanOverUnfinishedNewest(t *testing.T) {
+	sales := func() json.RawMessage {
+		return splitDefinition(t, map[string][]string{"core": {}, "sales": {"core"}}, map[string][]string{"core": {"Tcore"}}, nil, "")
+	}
+	t.Run("starts, and drafts, over the finished one before it", func(t *testing.T) {
+		h := newPlanHarness(t)
+		core := h.core()
+		stopped := h.version(stoppedEarly(sales()))
+		p, err := h.create(h.as("user-ada"), h.addSales(true))
+		require.NoError(t, err)
+		assert.Equal(t, core.ID, p.GetBaseVersionId(), "not version %d, which stopped early", stopped.Version)
+		_, err = h.s.UpdateOntologyPlan(h.as("user-ada"), &foundryv1.UpdateOntologyPlanRequest{WorkspaceId: h.ws, OntologyId: h.o.ID, PlanId: p.GetId(),
+			Revision: p.GetRevision(), Plan: h.addSales(false)})
+		require.NoError(t, err)
+		// Another that stopped early since moves nothing.
+		h.version(stoppedEarly(sales()))
+		running, err := h.run(h.as("user-olga"), h.get(p.GetId()), &foundryv1.OntologyPlanConfirm{})
+		require.NoError(t, err)
+		step, err := h.store.GetOntologyGeneration(context.Background(), h.o.ID, running.GetSteps()[0].GetGenerationId())
+		require.NoError(t, err)
+		assert.Equal(t, core.ID, step.Input.BaseVersionID)
+	})
+
+	t.Run("never drafts over a newer finished one", func(t *testing.T) {
+		h := newPlanHarness(t)
+		h.core()
+		p, err := h.create(h.as("user-ada"), h.addSales(false))
+		require.NoError(t, err)
+		h.version(sales())
+		h.version(stoppedEarly(sales()))
+		_, err = h.run(h.as("user-olga"), p, &foundryv1.OntologyPlanConfirm{})
+		assert.Equal(t, codes.FailedPrecondition, codeOf(err))
+		assert.Equal(t, planBaseMovedMessage, status.Convert(err).Message())
+	})
+
+	// With no finished version there is nothing to add to or redraft: the
+	// agent proposes a plan, and it runs from the start.
+	t.Run("proposes a plan while none finished", func(t *testing.T) {
+		h := newPlanHarness(t)
+		h.version(stoppedEarly(sales()))
+		_, err := h.create(h.as("user-ada"), h.addSales(false))
+		assert.Equal(t, codes.FailedPrecondition, codeOf(err))
+		assert.Contains(t, status.Convert(err).Message(), "no finished version yet: have the agent propose a plan")
+		out, err := h.s.ProposeOntologyPlan(h.as("user-ada"), &foundryv1.ProposeOntologyPlanRequest{WorkspaceId: h.ws, OntologyId: h.o.ID,
+			Goal: "Orders over customers.", NoConnectors: true, DocumentSetIds: []string{h.set(0)}})
+		require.NoError(t, err)
+		draft := foundrymodel.DraftPlan{Goal: "Orders over customers.", Entries: []foundrymodel.PlanEntry{{Name: "core", Description: "The core.", Uses: []string{},
+			Mode: foundrymodel.PlanEntryDraft, Sources: []foundrymodel.PlanSourceRef{{Source: foundrymodel.PlanSet{SetID: h.set(0)}}}}}}
+		planID := id.New()
+		h.finish(out.GetGeneration().GetId(), foundrymodel.OntologyGenerationOutcome{Status: foundrymodel.OntologyGenerationSucceeded,
+			Proposal: json.RawMessage(`{"status":"done"}`), ProposedPlan: &foundrymodel.ProposedPlan{ID: planID, Plan: draft}})
+		running, err := h.run(h.as("user-olga"), h.get(planID), &foundryv1.OntologyPlanConfirm{MaxUsdMicros: ptrTo[int64](5_000_000)})
+		require.NoError(t, err)
+		assert.Empty(t, running.GetBaseVersionId())
+		assert.Len(t, running.GetSteps(), 1)
+	})
+
+	// A plan stored over a version that stopped early, from before a base
+	// had to be finished, starts nothing.
+	t.Run("starts no plan stored over a stopped one", func(t *testing.T) {
+		h := newPlanHarness(t)
+		h.core()
+		p, err := h.create(h.as("user-ada"), h.addSales(false))
+		require.NoError(t, err)
+		stopped := h.version(stoppedEarly(sales()))
+		_, err = h.db.Exec(`UPDATE foundry_ontology_plans SET base_version_id=? WHERE id=?`, stopped.ID, p.GetId())
+		require.NoError(t, err)
+		_, err = h.run(h.as("user-olga"), p, &foundryv1.OntologyPlanConfirm{})
+		assert.Equal(t, codes.FailedPrecondition, codeOf(err))
+		_, err = h.s.UpdateOntologyPlan(h.as("user-ada"), &foundryv1.UpdateOntologyPlanRequest{WorkspaceId: h.ws, OntologyId: h.o.ID, PlanId: p.GetId(),
+			Revision: p.GetRevision(), Plan: h.addSales(false)})
+		assert.Contains(t, status.Convert(err).Message(), "stopped before it finished")
+	})
 }
 
 func TestRunOntologyPlanContinue(t *testing.T) {

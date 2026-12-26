@@ -369,6 +369,10 @@ func (u Unimplemented) RequeueConnectorSync(context.Context, string, string) err
 	u.unimplemented("RequeueConnectorSync")
 	return nil
 }
+func (u Unimplemented) ConnectorTableTwins(context.Context, []string) (map[string]string, error) {
+	u.unimplemented("ConnectorTableTwins")
+	return nil, nil
+}
 func (u Unimplemented) UpsertConnectorTable(context.Context, *model.ConnectorTable, *model.ConnectorChangeBatch, string) error {
 	u.unimplemented("UpsertConnectorTable")
 	return nil
@@ -421,9 +425,10 @@ func (u Unimplemented) ListExpiredChangeBatches(context.Context, time.Time, int)
 	u.unimplemented("ListExpiredChangeBatches")
 	return nil, nil
 }
-func (u Unimplemented) ListReplacedSnapshots(context.Context, time.Time, int) ([]*model.ReplacedSnapshot, error) {
+func (u Unimplemented) ListReplacedSnapshots(context.Context, time.Time, model.ReplacedSnapshotCursor, int) (
+	[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error) {
 	u.unimplemented("ListReplacedSnapshots")
-	return nil, nil
+	return nil, model.ReplacedSnapshotCursor{}, nil
 }
 func (u Unimplemented) ListPinnedSnapshotKeys(context.Context) ([]string, error) {
 	u.unimplemented("ListPinnedSnapshotKeys")
@@ -570,6 +575,10 @@ func (u Unimplemented) ListOntologyVersions(context.Context, string, int) ([]*mo
 	u.unimplemented("ListOntologyVersions")
 	return nil, nil
 }
+func (u Unimplemented) NewestFinishedOntologyVersion(context.Context, string) (string, error) {
+	u.unimplemented("NewestFinishedOntologyVersion")
+	return "", nil
+}
 func (u Unimplemented) CreateOntologyVersion(context.Context, *model.OntologyVersion) error {
 	u.unimplemented("CreateOntologyVersion")
 	return nil
@@ -668,6 +677,10 @@ func (u Unimplemented) GetFoundryDocumentSet(context.Context, string, string) (*
 }
 func (u Unimplemented) ListFoundryDocumentSets(context.Context, string) ([]*model.FoundryDocumentSet, error) {
 	u.unimplemented("ListFoundryDocumentSets")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryLiveDocumentSetIDs(context.Context, string) ([]string, error) {
+	u.unimplemented("ListFoundryLiveDocumentSetIDs")
 	return nil, nil
 }
 func (u Unimplemented) GetFoundryDocument(context.Context, string, string) (*model.FoundryDocument, error) {

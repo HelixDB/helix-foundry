@@ -61,8 +61,8 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or
-  // events.
+  // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
+  // apollo, rest, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -302,7 +302,7 @@ message GoogleWorkspaceConnectorConfig {
   int32 event_days = 3;
   // The Drive folders whose files are read, with every folder under them;
   // unset reads every file the user can open. It scopes the files table and
-  // the Docs, transcripts and PDFs made of it, not Calendar or the
+  // the documents made of it, not Calendar or the
   // Directory.
   GoogleDriveFolders drive_folders = 4;
 }
@@ -805,6 +805,9 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
+  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
+  // before the day the connector is saved. It does not bound other tables.
+  string history_start = 4;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
@@ -870,6 +873,8 @@ message MetaAdsConnectorConfig {
   // product_items, whose retailer_id is the shop's own id of an item. The
   // token needs catalog_management and the system user the catalog.
   repeated string catalog_ids = 7;
+  // Read business invoices and credit memos for the selected ad accounts.
+  bool monthly_invoices = 8;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
@@ -991,6 +996,23 @@ message ApolloConnectorConfig {
   string api_key = 1;
 }
 
+// TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and
+// order attribution, read with an API key through its SQL API up to
+// yesterday.
+message TripleWhaleConnectorConfig {
+  // Triple Whale API key, made under Data › APIs; write-only.
+  string api_key = 1;
+  // The shop ID as Triple Whale's address shows it, such as
+  // example.myshopify.com.
+  string shop_id = 2;
+  // The three-letter currency amounts are reported in, such as USD.
+  string currency = 3;
+  // The shop's IANA time zone, whose days the reports are by.
+  string timezone = 4;
+  // The first shop day kept (YYYY-MM-DD); a year before today when empty.
+  string history_start = 5;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -1036,11 +1058,15 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
+    // 45 and 46 are taken by kinds that have yet to land.
+    TripleWhaleConnectorConfig triple_whale = 47;
+    RESTConnectorConfig rest = 48;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
   // an API source, a Clay source or a SharePoint Server connection, nor
-  // Slack through Helix's Slack app): never read nor stored, and the next
+  // Slack through Helix's Slack app, nor a REST connection, whose definition
+  // names its tables): never read nor stored, and the next
   // sync drops what a table held, with the documents written from it, and
   // owes a refresh due now of each ontology with refresh on whose current
   // load reads it, which takes its records out; one with refresh off keeps
@@ -5748,4 +5774,15 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// RESTConnectorConfig reads JSON from one public HTTPS origin.
+message RESTConnectorConfig {
+  // A non-secret JSON definition (origin, auth mode, root table, optional
+  // child and date window). See the REST API connector guide.
+  string definition_json = 1;
+  // A read-only bearer token, basic username:password, signing key:secret or
+  // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
+  // Write-only.
+  string credential = 2;
 }

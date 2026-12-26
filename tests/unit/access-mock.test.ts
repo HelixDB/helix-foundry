@@ -552,6 +552,11 @@ describe("mock source grants", () => {
         .filter((g) => g.principal?.id === "usr_eve")
         .map((g) => g.target),
     ).toEqual([STORED_EVERYTHING]);
+    // The load still holds its tables, which no grant gives any longer.
+    expect((await eve("GET", `${A}/me`)).body).toMatchObject({
+      ontologyIds: ["ont_acme_contracts"],
+      partialOntologyIds: ["ont_acme_contracts"],
+    });
     // It names nothing.
     expect(
       refusal(
@@ -2761,6 +2766,47 @@ describe("subgraph grants", () => {
     const id = (await list()).subgraphGrants![0]!.id;
     await save(user("usr_eve"), [ref("billing")], [general]);
     expect((await list()).subgraphGrants!.map((g) => g.id)).toEqual([id]);
+  });
+
+  it("gives nothing of a connection once it is deleted, as its preview says, and the rest as before", async () => {
+    // Stripe's tables stay in the load: billing reads them alone, core
+    // General's contract too, so only billing's holder stops reading it.
+    const alan = user("usr_alan");
+    Object.assign(config, { memberQueryRead: false, loadStepMs: 50 });
+    await uploadContract();
+    later(10_000);
+    await save(user("usr_eve"), [ref("billing")]);
+    await save(alan, [ref("core")]);
+    expect(await me()).toMatchObject({ ontologyIds: [AREAS_ID] });
+    const { losses } = (await preview({ deleteConnector: "conn_acme_stripe" }))
+      .body as wfe.PreviewFoundryAccessChangeResponse;
+    expect(losses).toEqual([
+      { principal: user("usr_eve"), ontologyId: AREAS_ID, keepsPart: false },
+    ]);
+    const before = (await list()).ontologies!.find(
+      (o) => o.ontologyId === AREAS_ID,
+    )!;
+    expect(before.partialReaders).toEqual([user("usr_eve"), alan]);
+    expect(
+      (await call("DELETE", `${F}/connectors/conn_acme_stripe`)).status,
+    ).toBe(200);
+    const after = await list(),
+      areas = after.ontologies!.find((o) => o.ontologyId === AREAS_ID)!;
+    expect(areas.inputs!.tables!.map((t) => t.connectorId)).toContain(
+      "conn_acme_stripe",
+    );
+    expect(areas.partialReaders).toEqual([alan]);
+    expect(await me()).toMatchObject({ ontologyIds: [], hasGrants: true });
+    expect(
+      areas.subgraphs!.flatMap((s) => [
+        ...s.targets!,
+        ...s.shared!.map((x) => x.target!),
+      ]),
+    ).toEqual([general]);
+    expect(await states()).toEqual([
+      ["usr_eve", "billing", "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED"],
+      ["usr_alan", "core", "FOUNDRY_SUBGRAPH_GRANT_STATE_UNRESOLVED"],
+    ]);
   });
 
   it("refuses refs in the backend's order and words", async () => {
