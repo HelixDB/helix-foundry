@@ -471,6 +471,11 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 		read.query = q.Encode()
 		return k.list(ctx, src, read, path, func(o mollieObject) error {
 			if reported := o.text("profileId"); reported != "" && reported != id {
+				// A settlement's payments come back for every profile, whatever
+				// profileId asks for: each row is kept in its own profile's pass.
+				if t.parent == "settlements" {
+					return nil
+				}
 				return refused(nil, "Mollie returned a %s row linked to a different profile", t.name)
 			}
 			o["profileId"] = encodeJSON(id)

@@ -32,7 +32,7 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/permissions":
-			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"payments.read","granted":true},{"id":"profiles.read","granted":true}]},"_links":{}}`)
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"payments.read","granted":true},{"id":"profiles.read","granted":true},{"id":"settlements.read","granted":true}]},"_links":{}}`)
 		case "/v2/profiles":
 			fmt.Fprint(w, `{"_embedded":{"profiles":[{"id":"pfl_a"},{"id":"pfl_b"}]},"_links":{"next":null}}`)
 		case "/v2/payments":
@@ -46,6 +46,10 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 				captureMode = `,"captureMode":"manual"`
 			}
 			fmt.Fprintf(w, `{"_embedded":{"payments":[{"id":"tr_%s","profileId":%q,"method":"creditcard","amountRefunded":{"value":"0.75","currency":"EUR"}%s}]},"_links":{"next":null}}`, p, p, captureMode)
+		case "/v2/settlements":
+			fmt.Fprint(w, `{"_embedded":{"settlements":[{"id":"stl_a"}]},"_links":{"next":null}}`)
+		case "/v2/settlements/stl_a/payments":
+			fmt.Fprint(w, `{"_embedded":{"payments":[{"id":"tr_a","profileId":"pfl_a"},{"id":"tr_b","profileId":"pfl_b"}]},"_links":{"next":null}}`)
 		case "/v2/payments/tr_pfl_a/captures":
 			fmt.Fprint(w, `{"_embedded":{"captures":[{"id":"cpt_a","paymentId":"tr_pfl_a","amount":{"value":"1.00","currency":"EUR"}}]},"_links":{"next":null}}`)
 		default:
@@ -71,6 +75,13 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 	if len(payments.rows) != 2 || payments.rows[0]["profile_id"] != "pfl_a" || payments.rows[1]["profile_id"] != "pfl_b" ||
 		payments.rows[0]["amount_refunded_value"] != json.Number("0.75") || payments.rows[0]["amount_refunded_currency"] != "EUR" {
 		t.Fatalf("payments: %#v", payments.rows)
+	}
+	settled := new(mollieTestRows)
+	if _, err := k.Sync(ctx, src, tables["settlement_payments"], settled); err != nil {
+		t.Fatal(err)
+	}
+	if len(settled.rows) != 2 || settled.rows[0]["profile_id"] != "pfl_a" || settled.rows[1]["profile_id"] != "pfl_b" {
+		t.Fatalf("settlement payments: %#v", settled.rows)
 	}
 	captures := new(mollieTestRows)
 	if _, err := k.Sync(ctx, src, tables["captures"], captures); err != nil {
