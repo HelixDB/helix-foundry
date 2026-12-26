@@ -172,7 +172,7 @@ func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
 	day := func(days int) string { return now.AddDate(0, 0, -days).Format(time.RFC3339) }
 	disputes := map[string][2]string{ // opened, updated
 		"AGED":   {day(400), day(200)},
-		"GONE":   {day(400), day(20)},
+		"GONE":   {day(100), day(20)},
 		"LISTED": {day(30), day(10)},
 	}
 	var later atomic.Bool
