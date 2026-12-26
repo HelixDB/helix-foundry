@@ -235,6 +235,22 @@ func dropped(err error) bool {
 		strings.Contains(err.Error(), "http2: server sent GOAWAY and closed the connection")
 }
 
+// resend waits retryBackoff and returns nil when req, which failed with err
+// on attempt, is to be sent again: its connection dropped, it may be sent
+// again (replayable) and maxRetries aren't spent. Else it returns err, or
+// ctx's error once ctx ends during the wait.
+func resend(ctx context.Context, req *http.Request, attempt int, err error) error {
+	if ctx.Err() != nil || !dropped(err) || !replayable(req) || attempt >= maxRetries {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(retryBackoff(attempt, "")):
+		return nil
+	}
+}
+
 // fetch sends the request build makes, retrying rate limits, server errors
 // and dropped connections (fetchLimited). It returns the final status and body.
 func fetch(ctx context.Context, client *http.Client, build func() (*http.Request, error)) (int, []byte, error) {
@@ -289,15 +305,10 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 			res.Body.Close()
 		}
 		if err != nil {
-			if ctx.Err() != nil || !dropped(err) || !replayable(req) || attempt >= maxRetries {
-				return 0, nil, nil, err
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
 			}
-			select {
-			case <-ctx.Done():
-				return 0, nil, nil, ctx.Err()
-			case <-time.After(retryBackoff(attempt, "")):
-			}
-			continue
+			return 0, nil, nil, err
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
 		limited := status == http.StatusTooManyRequests ||
