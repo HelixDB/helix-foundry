@@ -2359,6 +2359,8 @@ describe("testing and creating", () => {
       "product_variants",
       "inventory_items",
       "inventory_levels",
+      "purchase_orders",
+      "purchase_order_lines",
       "locations",
       "discounts",
       "payouts",
