@@ -1746,7 +1746,7 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
-export type MicrosoftAdsConnectorConfig = {
+type MicrosoftAdsConnectorConfig = {
   clientId?: string;
   customerId?: string;
   accountId?: string;
