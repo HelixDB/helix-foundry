@@ -48,6 +48,9 @@ const foundryDocumentSetColumns = `s.id, s.workspace_id, s.name, s.description, 
 // set, if one does, for its name.
 const foundryDocumentSets = ` FROM foundry_document_sets s LEFT JOIN connectors c ON c.id=s.connector_id`
 
+// foundryLiveDocumentSetIDs reads the ids of a workspace's live sets.
+const foundryLiveDocumentSetIDs = `SELECT s.id FROM foundry_document_sets s WHERE s.workspace_id=? AND s.live_key=1 AND` + foundrySetOwnerLive
+
 // CreateFoundryDocumentSet writes a live set of the workspace, unless it has
 // max live sets already: ErrLimitExceeded. The count, the name check and the
 // insert run under the workspace's lock, so sets created at once can't pass
@@ -117,6 +120,18 @@ WHERE s.workspace_id=? AND s.live_key=1 AND`+foundrySetOwnerLive+` ORDER BY s.cr
 		return nil, err
 	}
 	return scanAll(rows, scanFoundryDocumentSet)
+}
+
+// ListFoundryLiveDocumentSetIDs returns the ids of the sets
+// ListFoundryDocumentSets returns, in no order, and counts none of their
+// documents: every call of a subgraph grantee reads them, and the counts cost
+// a read of each document the workspace holds.
+func (s *mysqlDB) ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, foundryLiveDocumentSetIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
 }
 
 // UpdateFoundryDocumentSet renames a live set or changes its description. A

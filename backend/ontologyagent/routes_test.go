@@ -141,3 +141,27 @@ func TestStatesLink(t *testing.T) {
 		})
 	}
 }
+
+func ExampleRouteSets() {
+	mappings := "[extractions.notes]\ndocuments = [\"s1\", \"s2\"]\n[extractions.calls]\ndocuments = \"all\"\n"
+	notes, _ := RouteSets(mappings, []string{"notes", "gone"})
+	calls, _ := RouteSets(mappings, []string{"calls"})
+	none, _ := RouteSets(mappings, nil)
+	fmt.Println(notes.Sets(), notes.All(), calls.All(), none.Sets(), none.All())
+	// Output: [s1 s2] false true [] false
+}
+
+func TestRouteSets(t *testing.T) {
+	// A route named that the file holds badly is an error, as it is for
+	// every route; one not named is never read.
+	bad := "[extractions.notes]\ndocuments = 3\n[extractions.calls]\ndocuments = [\"s\"]\n"
+	if _, err := RouteSets(bad, []string{"notes"}); err == nil {
+		t.Fatal("a route whose documents aren't sets read")
+	}
+	if routes, err := RouteSets(bad, []string{"calls"}); err != nil || !slices.Equal(routes.Sets(), []string{"s"}) {
+		t.Fatalf("= (%v, %v)", routes.Sets(), err)
+	}
+	if _, err := RouteSets("not toml [", []string{"calls"}); err == nil {
+		t.Fatal("mappings that don't parse read")
+	}
+}

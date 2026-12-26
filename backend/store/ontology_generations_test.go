@@ -95,7 +95,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			revision.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L1").ID
 			revision.Input.BaseVersionID = ""
 			revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), DryRun: true,
-				Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+				Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 			require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, perHour))
 			draft := newGeneration("L2")
 			draft.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L2").ID
@@ -151,7 +151,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			gen := newGeneration(suffix)
 			gen.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-"+suffix).ID
 			if revise {
-				gen.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+				gen.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 			}
 			return gen
 		}
@@ -314,7 +314,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.DeleteFoundryOntology(ctx, workspaceID, ontologyID, id26("GEN-DEL")))
 		revision := newGeneration("R")
-		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 		for _, gen := range []*model.OntologyGeneration{newGeneration("A"), revision} {
 			assert.ErrorIs(t, db.EnqueueOntologyGeneration(ctx, gen, perHour), store.ErrNotFound)
 			_, err := db.GetOntologyGeneration(ctx, ontologyID, gen.ID)
@@ -666,7 +666,7 @@ func TestFirstDraftLoad(t *testing.T) {
 		f := newFoundryFixture(t, "FDL2")
 		gen := started(t, f, "2")
 		chosen := f.version(t, "CHOSEN")
-		require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, chosen, nil))
+		require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, chosen, nil))
 		outcome := drafted(f, gen, "2")
 		require.NoError(t, f.db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", outcome))
 		succeeded(t, f, gen, outcome.Result.ID)

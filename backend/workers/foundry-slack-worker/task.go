@@ -23,13 +23,13 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.uber.org/dig"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
@@ -67,6 +67,9 @@ type Deps struct {
 	// AWS reaches the data bucket that holds the feeds' day mirror
 	// (foundry.sync.data_bucket), hosted with foundry.slack.feed on.
 	AWS aws.Config `optional:"true"`
+	// Objects is that bucket when the host keeps it elsewhere than S3;
+	// nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 	// People says who owns or administers a workspace: bot mode's
 	// approvers. Without it no one approves a bot's proposals.
 	People ports.People `optional:"true"`
@@ -145,7 +148,7 @@ func New(d Deps) (*Task, error) {
 	// The feed's mirror sits beside the sync's snapshots; a standalone
 	// install reads its history through Helix's relay.
 	if cfg.Feed.Enabled {
-		o.Objects = snapshot.NewS3(s3.NewFromConfig(d.AWS), d.Cfg.Foundry.Sync.DataBucket)
+		o.Objects = snapshot.NewS3(objectstore.Or(d.Objects, d.AWS).API, d.Cfg.Foundry.Sync.DataBucket)
 	}
 	b, err := slackbot.New(o)
 	if err != nil {

@@ -85,8 +85,12 @@ type LocalConfig struct {
 	// as http://helix:8080. It keeps no databases apart: every ontology's
 	// loads share it.
 	HelixURL string `koanf:"helix_url"`
-	// S3 is the store snapshots and documents are kept in.
+	// S3 is the store snapshots and documents are kept in, unless
+	// AzureBlob names one.
 	S3 local.S3 `koanf:"s3"`
+	// AzureBlob is the Azure storage account they are kept in instead, in
+	// the container foundry.sync.data_bucket names.
+	AzureBlob AzureBlobConfig `koanf:"azure_blob"`
 	// Listen is where the install serves.
 	Listen ListenConfig `koanf:"listen"`
 	// MCPPort is the port this machine reaches the REST listener on, as
@@ -107,10 +111,13 @@ type LocalConfig struct {
 	Team TeamConfig `koanf:"team"`
 	// AWSSecrets are secrets kept in AWS Secrets Manager, in aws.region.
 	AWSSecrets AWSSecretsConfig `koanf:"aws_secrets"`
+	// AzureKeyVault are the same secrets kept in Azure Key Vault instead.
+	AzureKeyVault AzureKeyVaultConfig `koanf:"azure_key_vault"`
 	// Mail is the SMTP server the install emails through: off unless its
-	// host is set. Its password is local.secrets_dir's smtp-password or
-	// local.aws_secrets.smtp_password, never foundry.yaml's or the
-	// environment's: local.mail has no field for it.
+	// host is set. Its password is local.secrets_dir's smtp-password or the
+	// cloud's smtp_password (local.aws_secrets's or local.azure_key_vault's),
+	// never foundry.yaml's or the environment's: local.mail has no field for
+	// it.
 	Mail localmail.Config `koanf:"mail"`
 	// mailPasswordFile is local.secrets_dir's smtp-password, when local.mail
 	// signs in with it (fillSecrets found it there, not empty): read again at
@@ -160,6 +167,38 @@ type AWSSecretsConfig struct {
 // Any reports whether a names any secret.
 func (a AWSSecretsConfig) Any() bool {
 	return a.ConnectorKey != "" || a.OIDCClientSecret != "" || a.DB != "" || a.SMTPPassword != ""
+}
+
+// AzureKeyVaultConfig names secrets in the Azure Key Vault at URL
+// (local.azure_key_vault; https://<vault>.vault.azure.net), the ones
+// local.aws_secrets names on AWS, read as the pod's workload identity: the
+// connector key (made and stored once while the vault has no such secret),
+// the identity provider's client secret (read when someone signs in, until
+// it is there), the database's credentials ({"username", "password"}, which
+// the install's Terraform writes; db.dsn then has no password), and the SMTP
+// server's password (a plain string, read at every send that signs in).
+type AzureKeyVaultConfig struct {
+	URL              string `koanf:"url"`
+	ConnectorKey     string `koanf:"connector_key"`
+	OIDCClientSecret string `koanf:"oidc_client_secret"`
+	DB               string `koanf:"db"`
+	SMTPPassword     string `koanf:"smtp_password"`
+}
+
+// names are the secrets a names, not yet opened.
+func (a AzureKeyVaultConfig) names() cloudSecrets {
+	return cloudSecrets{at: "local.azure_key_vault", connectorKey: a.ConnectorKey, oidcClientSecret: a.OIDCClientSecret, db: a.DB, smtpPassword: a.SMTPPassword}
+}
+
+// AzureBlobConfig is the Azure storage account an install on Azure keeps its
+// snapshots and documents in (local.azure_blob), reached as the pod's
+// workload identity: URL is its blob endpoint,
+// https://<account>.blob.core.windows.net. foundry.sync.data_bucket names
+// the container, which the install is given rather than makes. Browsers PUT
+// documents to it through SAS URLs, so its CORS must let local.site_origin
+// PUT with the content-type and x-ms-blob-type headers.
+type AzureBlobConfig struct {
+	URL string `koanf:"url"`
 }
 
 // RelayConfig is Helix's Slack relay (local.relay): its door, whose
@@ -269,7 +308,7 @@ func load(path string) (*Config, error) {
 	// local.mail has no password field, so one set here would be dropped
 	// unread: refused, naming where it goes.
 	if k.Exists("local.mail.password") {
-		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD) or local.aws_secrets.smtp_password")
+		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD), local.aws_secrets.smtp_password or local.azure_key_vault.smtp_password")
 	}
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
@@ -289,7 +328,11 @@ func load(path string) (*Config, error) {
 	if err := cfg.fillSecrets(); err != nil {
 		return nil, err
 	}
-	if err := cfg.fillAWSSecrets(); err != nil {
+	// Refused before any secret is read from the wrong cloud.
+	if err := cfg.validateClouds(); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
+	if err := cfg.fillCloudSecrets(); err != nil {
 		return nil, err
 	}
 	// A team install talks to no Helix: no Slack through Helix's relay.
@@ -316,7 +359,7 @@ func load(path string) (*Config, error) {
 
 // validate refuses a team configuration the install can't sign anyone in
 // with; a standalone install's is not read.
-func (t TeamConfig) validate(secrets AWSSecretsConfig) error {
+func (t TeamConfig) validate(secrets cloudSecrets) error {
 	if !t.Enabled {
 		return nil
 	}
@@ -326,8 +369,8 @@ func (t TeamConfig) validate(secrets AWSSecretsConfig) error {
 		return fmt.Errorf("local.team.oidc.issuer must be the identity provider's issuer URL, got %q", t.OIDC.Issuer)
 	case strings.TrimSpace(t.OIDC.ClientID) == "":
 		return errors.New("local.team.oidc.client_id is required")
-	case t.OIDC.ClientSecret == "" && secrets.OIDCClientSecret == "":
-		return errors.New("local.team.oidc.client_secret, or local.aws_secrets.oidc_client_secret, is required")
+	case t.OIDC.ClientSecret == "" && secrets.oidcClientSecret == "":
+		return fmt.Errorf("local.team.oidc.client_secret, or %s.oidc_client_secret, is required", secrets.at)
 	case len(t.OwnerEmails) == 0:
 		return errors.New("local.team.owner_emails names at least one owner")
 	case t.SessionIdle <= 0 || t.SessionMax <= 0 || t.SessionIdle > t.SessionMax:
@@ -387,16 +430,21 @@ func (c *Config) validate() error {
 	if c.Local.MCPPort < 1 || c.Local.MCPPort > 65535 {
 		return fmt.Errorf("local.mcp_port is a port, 1 to 65535, got %d", c.Local.MCPPort)
 	}
+	// A store in two clouds is said as such, before what either lacks.
+	if err := c.validateClouds(); err != nil {
+		return err
+	}
 	if (c.Local.S3.AccessKeyID == "") != (c.Local.S3.SecretAccessKey == "") {
 		return errors.New("local.s3.access_key_id and local.s3.secret_access_key go together: both, or neither for the default AWS credentials")
 	}
 	if c.Local.S3.Endpoint != "" && c.Local.S3.AccessKeyID == "" {
 		return errors.New("local.s3.access_key_id and local.s3.secret_access_key are required for the store at local.s3.endpoint")
 	}
-	if err := c.Local.Team.validate(c.Local.AWSSecrets); err != nil {
+	secrets := c.cloudSecrets()
+	if err := c.Local.Team.validate(secrets); err != nil {
 		return err
 	}
-	if err := c.Local.Mail.Validate(c.Local.Team.Enabled, c.Local.mailPasswordFile != "" || c.Local.AWSSecrets.SMTPPassword != ""); err != nil {
+	if err := c.Local.Mail.Validate(c.Local.Team.Enabled, c.Local.mailPasswordFile != "" || secrets.smtpPassword != ""); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.AWS.Region) == "" {
@@ -427,4 +475,49 @@ func (c *Config) validate() error {
 	// The install's AI default, which the API reads when it starts.
 	_, err := ai.NewDeployment(f)
 	return err
+}
+
+// validateClouds refuses an install kept in two clouds at once, or in Azure
+// without the addresses it reaches: its objects in local.s3 or
+// local.azure_blob, and its secrets in local.aws_secrets or
+// local.azure_key_vault, never both.
+func (c *Config) validateClouds() error {
+	blob, kv := c.Local.AzureBlob, c.Local.AzureKeyVault
+	s3 := c.Local.S3
+	if blob.URL != "" {
+		if s3.Endpoint != "" || s3.AccessKeyID != "" || s3.SecretAccessKey != "" {
+			return errors.New("local.azure_blob and local.s3 name two object stores: set one")
+		}
+		if err := azureURL("local.azure_blob.url", blob.URL, true); err != nil {
+			return err
+		}
+		if strings.TrimSpace(c.Foundry.Sync.DataBucket) == "" {
+			return errors.New("local.azure_blob needs foundry.sync.data_bucket: the container the install keeps its objects in")
+		}
+	}
+	if !kv.names().any() && kv.URL == "" {
+		return nil
+	}
+	if c.Local.AWSSecrets.Any() {
+		return errors.New("local.azure_key_vault and local.aws_secrets name two secret stores: set one")
+	}
+	if kv.URL == "" {
+		return errors.New("local.azure_key_vault.url is required for the secrets it names")
+	}
+	return azureURL("local.azure_key_vault.url", kv.URL, false)
+}
+
+// azureURL refuses raw unless it is an https origin, such as
+// https://acme.vault.azure.net; with path, it may hold a path (an emulator's
+// account, http://127.0.0.1:10000/devstoreaccount1, over http too).
+func azureURL(name, raw string, path bool) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
+	case u.Scheme == "https" && (path || strings.TrimSuffix(u.Path, "/") == ""):
+		return nil
+	case u.Scheme == "http" && path && strings.TrimSuffix(u.Path, "/") != "":
+		return nil
+	}
+	return fmt.Errorf("%s must be an https origin, got %q", name, raw)
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
@@ -57,6 +58,7 @@ type store interface {
 	WorkspaceDeleting(ctx context.Context, id string) (bool, error)
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
 	ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error)
+	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
@@ -80,7 +82,7 @@ type store interface {
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	BreakConnectorAccount(ctx context.Context, workspaceID, connectorID string, generation int, reason string) (bool, error)
 	MarkConnectorAccountChecked(ctx context.Context, workspaceID, connectorID string) error
-	MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error
+	MarkConnectorSyncProgress(ctx context.Context, id, workerID string, state model.ConnectorSyncState, read bool) error
 }
 
 type planReader interface {
@@ -218,7 +220,8 @@ const releaseTimeout = 30 * time.Second
 //     (accountFailure); a broker that can't be reached is retried.
 //     Re-discover with it, which also proves it still works.
 //     A table in scope (chosen, or synced before when none is chosen) that the
-//     source now cannot read fails rather than vanishing, alone (failTable).
+//     source now cannot read fails rather than vanishing, alone (failTable),
+//     as does one whose name MySQL takes as another's it reads.
 //  4. Read in full or read changes (readMode); in full when a stream
 //     catches up on what a paused sync skipped (Allowances). A full read
 //     compares each table with its snapshot; a change read merges into it,
@@ -230,7 +233,8 @@ const releaseTimeout = 30 * time.Second
 //     over a limit fails alone, as an unreadable one does: it keeps its
 //     snapshot and the rest go on, and a followed one is read in full
 //     again no more than once a reconcile interval (failTable). The sync fails for good only when every
-//     table in scope failed, before storing anything more; otherwise it
+//     table in scope failed, before storing anything more (and is retried
+//     when one of those failures may pass, such as an outage); otherwise it
 //     goes on to the end and then fails naming them (TablesFailed).
 //  5. Once every table is in, empty the document sets of streams no longer
 //     written, drop the tables no longer selected or discovered, then store
@@ -373,8 +377,20 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	ctx = connector.WithReportWait(ctx, func(waiting bool) {
+		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
+	})
+	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
+		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
+	}
+	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
+			continue
+		}
+		passing := slices.Contains(discovery.Passing, u.Name)
+		if passing && r.waits(u.Name) { // it wouldn't be read now either
+			waiting++
 			continue
 		}
 		if _, wasSynced := previous[u.Name]; slices.Contains(choice, u.Name) || len(choice) == 0 && wasSynced {
@@ -382,13 +398,43 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			if reason == "" {
 				reason = "the connection cannot read it"
 			}
-			if err := r.failTable(ctx, &tableFailure{table: u.Name, cause: tableUnreadable,
-				message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason)}); err != nil {
+			f := &tableFailure{table: u.Name, cause: tableUnreadable, message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason)}
+			if passing {
+				f.err = &connector.TableLimitError{Message: f.message, Passing: true}
+			}
+			if err := r.failTable(ctx, f); err != nil {
 				return res, err
 			}
 		}
 	}
-	inScope := len(tables) + len(r.failed)
+	// connector_tables takes some names spelled differently as one
+	// (ConnectorTableTwins), so of a source's tables named so (PostgreSQL's
+	// "Users" and "users") a connection holds one, the one it holds already or
+	// else the first listed, and each other fails alone: written too, it would
+	// take the held one's place.
+	names := slices.Clone(r.synced) // the stored tables kept above
+	for _, held := range []bool{true, false} {
+		for _, t := range tables {
+			if (previous[t.Name] != nil) == held {
+				names = append(names, t.Name)
+			}
+		}
+	}
+	twins, err := s.DB.ConnectorTableTwins(ctx, names)
+	if err != nil {
+		return res, retryable(err)
+	}
+	for _, t := range tables {
+		if held, ok := twins[t.Name]; ok {
+			if err := r.failTable(ctx, &tableFailure{table: t.Name, cause: tableUnreadable, message: fmt.Sprintf(
+				"table %s can't be synced: its name differs from table %s's by no more than case, accents or symbols, and a connection holds only one of them; leave one out",
+				t.Name, held)}); err != nil {
+				return res, err
+			}
+		}
+	}
+	tables = slices.DeleteFunc(tables, func(t connector.Table) bool { _, twin := twins[t.Name]; return twin })
+	inScope := len(tables) + len(r.failed) + waiting
 	if r.docs, err = r.openDocuments(ctx, tables); err != nil {
 		return res, err
 	}
@@ -439,6 +485,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
+		r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
 			return r.result(res), err
 		}
@@ -450,7 +497,21 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if len(r.failed) > 0 && len(r.failed) == inScope {
-		return r.result(res), r.tablesFailure(true)
+		failure := r.tablesFailure(true)
+		// Spaced tables that may pass wait their interval: the try is stored
+		// before the worker would read them again.
+		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
+		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
+			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
+				connector.KeepFullReadTries(c.ChangeCursor, r.tries), sync.ID, leaseOwner(sync)); err != nil {
+				return r.result(res), published(err, "store the change cursor")
+			}
+			failure.TablesFailed = true
+		}
+		return r.result(res), failure
+	}
+	if r.spacer != nil {
+		cursor = connector.KeepFullReadTries(cursor, r.tries)
 	}
 	if err := r.docs.prune(ctx); err != nil {
 		return r.result(res), err
@@ -647,7 +708,8 @@ func (s *Syncer) ReleaserKinds() []string {
 // as it reads every table it doesn't follow, new ones included.
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
-	if sync.Mode == model.ConnectorSyncFull || c.ChangeCursor == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
+	// Tries alone (connector.FullReadTry) say nothing of where a change read starts.
+	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
 	}
 	anyFollowed := false
@@ -757,6 +819,17 @@ type run struct {
 	failed []*tableFailure
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
+	// prior is the connector's cursor before a full read, under generation,
+	// and resumed the followed tables an earlier attempt read, kept now.
+	prior      json.RawMessage
+	generation int
+	resumed    map[string]bool
+	// spacer is the kind when it spaces its tables' full reads and the plan
+	// follows changes, else nil. tried are the full reads that failed as the
+	// connector's cursor keeps them, and tries those the next cursor keeps:
+	// this attempt's failures, and those that still wait (waits).
+	spacer       connector.FullReadSpacer
+	tried, tries map[string]connector.FullReadTry
 	// progress records that the source gives rows, through every row writer.
 	progress *progress
 }
@@ -785,6 +858,50 @@ const (
 func (f *tableFailure) Error() string { return f.message }
 func (f *tableFailure) Unwrap() error { return f.err }
 
+// passing reports a failure of this read rather than of the table
+// (connector.TableLimitError.Passing).
+func (f *tableFailure) passing() bool {
+	var limit *connector.TableLimitError
+	return errors.As(f.err, &limit) && limit.Passing
+}
+
+// soonAgain is how soon a table whose full reads are spaced is read again
+// after a failure that may pass.
+const soonAgain = time.Hour
+
+// waits reports a table whose next full read, which the kind spaces
+// (connector.FullReadSpacer), isn't due, and leaves it as it is: with its
+// snapshot, or without one if it never synced. A read that failed
+// (failTable) counts as one that worked, except that the first of a run of
+// failures is tried again soonAgain when it may pass. None waits in a sync
+// asked to read in full, as after the connection's settings change.
+func (r *run) waits(table string) bool {
+	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull {
+		return false
+	}
+	every, p := r.spacer.FullReadEvery(table), r.previous[table]
+	try, tried := r.tried[table]
+	last := try.At
+	switch {
+	case tried && try.Soon:
+		every = min(every, soonAgain)
+	case !tried && (p == nil || p.ReconciledAt == nil):
+		return false
+	case !tried:
+		last = *p.ReconciledAt
+	}
+	if r.s.now().Sub(last) >= every {
+		return false
+	}
+	if tried {
+		r.tries[table] = try
+	}
+	if p != nil {
+		r.keep(p)
+	}
+	return true
+}
+
 // failTable records that a table failed this attempt alone and keeps its
 // snapshot, if it has one, so it is neither dropped nor emptied. The
 // cursor the sync stores may be past what that snapshot holds, so a table
@@ -792,7 +909,8 @@ func (f *tableFailure) Unwrap() error { return f.err }
 // reads it in full (reconcileDue, readMode). A followed table over a
 // limit is read in full again no more than once a reconcile interval,
 // since each full read would stop at the limit again (a table no change
-// read follows is read in full, up to the limit, on every sync):
+// read follows is read in full, up to the limit, on every sync, unless the
+// kind spaces its full reads: then the cursor keeps this one too, waits):
 //   - a full read that stopped at the limit records that read
 //     (reconciled_at, after the snapshot's synced_at: overLimit), so its
 //     next is a reconcile interval away, and a pushed table, never
@@ -815,7 +933,12 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	r.failed = append(r.failed, f)
 	p := r.previous[f.table]
 	if p == nil && r.followed[f.table] {
-		return r.tablesFailure(true)
+		failure := r.tablesFailure(true)
+		failure.Permanent = !f.passing()
+		return failure
+	}
+	if f.cause == tableOverInFull && r.spacer != nil && r.spacer.FullReadEvery(f.table) > 0 {
+		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
 		"sync", r.sync.ID, "table", f.table, "reason", f.message, "err", f.err)
@@ -845,8 +968,8 @@ func overLimit(p *model.ConnectorTable) bool {
 }
 
 // tablesFailure is the sync's failure once tables failed alone, naming
-// each: for good when they are every table in scope, which nothing but the
-// owner can change, else TablesFailed.
+// each: for good when they are every table in scope and none may pass, which
+// nothing but the owner can change, retried when one may, else TablesFailed.
 func (r *run) tablesFailure(every bool) *Failure {
 	messages, errs := make([]string, len(r.failed)), make([]error, len(r.failed))
 	for i, f := range r.failed {
@@ -854,7 +977,7 @@ func (r *run) tablesFailure(every bool) *Failure {
 	}
 	message := strings.Join(messages, "; ")
 	if every {
-		return &Failure{Message: message, Permanent: true, Err: errors.Join(errs...)}
+		return &Failure{Message: message, Permanent: !slices.ContainsFunc(r.failed, (*tableFailure).passing), Err: errors.Join(errs...)}
 	}
 	return &Failure{Message: message + "; the other tables synced", TablesFailed: true, Err: errors.Join(errs...)}
 }
@@ -870,13 +993,13 @@ func (r *run) result(res Result) Result {
 }
 
 // done reports a table this sync already wrote on an earlier attempt, which
-// is not read again. A followed table is always read again: this attempt's
-// cursor is later than the one the earlier attempt read up to, so skipping
-// it would lose the changes in between. A table of a read at one snapshot
+// is not read again. A followed table is read again, since this attempt's
+// cursor is later than the one the earlier attempt read up to, unless the
+// read resumes at that attempt's cursor (resume). A table of a read at one snapshot
 // of its source is kept too, though it shows the earlier attempt's moment
 // rather than the rest's (readTables).
 func (r *run) done(table string, followed bool) bool {
-	if p := r.previous[table]; !followed && p != nil && p.SyncID == r.sync.ID {
+	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID {
 		r.keep(p)
 		return true
 	}
@@ -891,9 +1014,17 @@ func (r *run) keep(p *model.ConnectorTable) {
 
 // readFull reads every table in full. When the kind can follow some of
 // them, the cursor is taken first, so every change made during the read is
-// read again next time; it is stored once every table is in.
+// read again next time; it is stored once every table is in. A spaced table
+// whose last read failed waits all the same, and so does any spaced table
+// when none is followed, since every scheduled sync is then a full read
+// (waits).
 func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, tables []connector.Table, followed map[string]bool) (json.RawMessage, error) {
 	var cursor json.RawMessage
+	none := !slices.ContainsFunc(tables, func(t connector.Table) bool { return followed[t.Name] })
+	tables = slices.DeleteFunc(slices.Clone(tables), func(t connector.Table) bool {
+		_, tried := r.tried[t.Name]
+		return (tried || none) && r.waits(t.Name)
+	})
 	src := r.src
 	var follow []connector.Table
 	for _, t := range tables {
@@ -913,11 +1044,42 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 		if start.Source != nil {
 			src = *start.Source
 		}
+		if resumer, ok := r.kind.(connector.FullReadResumer); ok {
+			if cursor, err = r.resume(ctx, resumer, follow, cursor); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := r.readTables(ctx, src, tables, followed); err != nil {
 		return nil, err
 	}
 	return cursor, nil
+}
+
+// resume takes up an earlier attempt's full read: it marks the followed
+// tables that attempt read as kept and returns its cursor. With none to keep,
+// it records this attempt's cursor fresh for a retry and returns it.
+func (r *run) resume(ctx context.Context, kind connector.FullReadResumer, follow []connector.Table, fresh json.RawMessage) (json.RawMessage, error) {
+	if saved := connector.FullReadResumeOf(r.prior); saved != nil && saved.SyncID == r.sync.ID {
+		r.resumed = map[string]bool{}
+		for _, t := range follow {
+			p := r.previous[t.Name]
+			// reconciled since the read started: read in full by it
+			if p != nil && p.SyncID == r.sync.ID && p.ReconciledAt != nil && !p.ReconciledAt.Before(saved.At) &&
+				!overLimit(p) && kind.KeepsFullRead(saved.Cursor, fresh, t.Name) {
+				r.resumed[t.Name] = true
+			}
+		}
+		if len(r.resumed) > 0 {
+			return saved.Cursor, nil
+		}
+	}
+	next := connector.KeepFullReadResume(r.prior, &connector.FullReadResume{SyncID: r.sync.ID,
+		At: r.s.now().UTC().Truncate(time.Microsecond), Cursor: fresh})
+	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
+		return nil, published(err, "record the full read")
+	}
+	return fresh, nil
 }
 
 // readTables reads tables in full, one at a time, or all in one pass for a
@@ -962,11 +1124,17 @@ func (r *run) readTables(ctx context.Context, src connector.Source, tables []con
 			}
 		}()
 	}
+	done := len(tables) - len(todo)
 	for _, table := range todo {
+		r.progress.update(func(st *model.ConnectorSyncState) {
+			st.TablesTotal, st.TablesDone, st.CurrentTable = len(tables), done, table.Name
+		})
 		if err := r.fullTable(ctx, src, table); err != nil {
 			return err
 		}
+		done++
 	}
+	r.progress.update(func(st *model.ConnectorSyncState) { st.TablesDone, st.CurrentTable = done, "" })
 	return nil
 }
 
@@ -988,13 +1156,20 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		read = append(read, table)
 	}
+	total, done := len(tables), len(tables)-len(read)
+	tablesDone := func() {
+		r.progress.update(func(st *model.ConnectorSyncState) { st.TablesTotal, st.TablesDone = total, done })
+	}
+	tablesDone()
 	var open []*snapshot.Writer
 	defer func() {
 		for _, w := range open {
 			_ = w.Close() // best-effort: removes the temp file
 		}
 	}()
-	// Each pass that goes round again reads one table fewer than the last.
+	// Each pass that goes round again reads one table fewer than the last. A
+	// table the kind gives up on by itself (connector.TableFailer) leaves the
+	// pass whole, so nothing is read twice for it.
 	for len(read) > 0 {
 		writers := map[string]*passWriter{}
 		for _, table := range read {
@@ -1004,6 +1179,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			open = append(open, w)
 			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
+			if table.Learned {
+				writers[table.Name].keptColumns = map[string]bool{}
+			}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 				return err
@@ -1018,6 +1196,8 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 					return err
 				}
 				over = append(over, table.Name)
+				done++
+				tablesDone()
 			}
 		}
 		failed := func(t connector.Table) bool { return slices.Contains(over, t.Name) }
@@ -1040,6 +1220,8 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
+			done++
+			tablesDone()
 		}
 		return nil
 	}
@@ -1072,8 +1254,26 @@ type passWriter struct {
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
 	keptErr  error
+	// keptColumns are the columns of those rows, for a table whose columns
+	// are known only from its rows (connector.Table.Learned); nil for others.
+	keptColumns map[string]bool
 	// progress notes each row the source gave (run.progress).
 	progress *progress
+}
+
+// FailTable stops this table alone, as a limit does (connector.TableFailer):
+// limitFailure reads err once the pass ends. A writer that already met a
+// limit fails by that one; one that failed otherwise, such as on a full
+// disk, fails the pass.
+func (w *passWriter) FailTable(why *connector.TableLimitError) error {
+	if w.err == nil {
+		w.err = why
+	}
+	var limit *connector.TableLimitError
+	if errors.As(w.err, &limit) || errors.Is(w.err, snapshot.ErrRowLimit) || errors.Is(w.err, snapshot.ErrByteLimit) {
+		return nil
+	}
+	return w.err
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
@@ -1167,11 +1367,16 @@ type discard struct{ progress *progress }
 func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
 func (d discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 
+// FailTable drops nothing: the table is already published.
+func (d discard) FailTable(*connector.TableLimitError) error { return nil }
+
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or
-// asked to reset, and those whose reconcile is due. Reading a table in full
-// after the change read is safe: the next change read starts at or before
-// the full read's moment, and reading a change twice changes nothing.
+// asked to reset, and those whose reconcile is due. A table the kind spaces
+// the full reads of stays as it is until its next is due (waits). Reading a
+// table in full after the change read is safe: the next change read starts
+// at or before the full read's moment, and reading a change twice changes
+// nothing.
 func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, tables []connector.Table,
 	followed, reconcile map[string]bool, cursor json.RawMessage) (json.RawMessage, error) {
 	var follow []connector.Table
@@ -1212,6 +1417,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
+		case !followed[table.Name] && r.waits(table.Name):
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
 		case set == nil || set.Empty():
@@ -1295,7 +1501,8 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 // publishFull copies in the stored rows the read kept (keepRows), hashes a
 // table read in full, finishes its streams' documents against the hashes,
 // and compares it with its snapshot: a table that did not change keeps it,
-// one that did publishes a new one.
+// one that did publishes a new one, a Learned table's with its columns shown
+// in the rows the ontology engine learns them from (snapshot.Writer.ShowColumns).
 func (r *run) publishFull(ctx context.Context, table, written connector.Table, pw *passWriter) error {
 	s := r.s
 	if err := r.keepRows(ctx, table.Name, pw); err != nil {
@@ -1321,6 +1528,16 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		for _, name := range w.Columns() {
 			columns = append(columns, connector.Column{Name: name})
 		}
+	}
+	if len(pw.keptColumns) > 0 {
+		for _, c := range columns {
+			delete(pw.keptColumns, c.Name)
+		}
+		columns = slices.Clone(columns)
+		for name := range pw.keptColumns {
+			columns = append(columns, connector.Column{Name: name})
+		}
+		slices.SortFunc(columns, func(a, b connector.Column) int { return strings.Compare(a.Name, b.Name) })
 	}
 	reconciled := s.now()
 	row := &model.ConnectorTable{
@@ -1362,6 +1579,11 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 			batch, file = nil, nil
 		}
 	}
+	if table.Learned {
+		if err := w.ShowColumns(ontologyagent.CatalogRows); err != nil {
+			return retryable(fmt.Errorf("show table %s's columns: %w", table.Name, err))
+		}
+	}
 	return r.publish(ctx, row, w, batch, file)
 }
 
@@ -1401,7 +1623,14 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
 	}
 	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
-	kept := func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) }
+	kept := func(fields map[string]json.RawMessage) {
+		r.docs.keep(table, fields)
+		if pw.keptColumns != nil {
+			for name := range fields {
+				pw.keptColumns[name] = true
+			}
+		}
+	}
 	if pw.written != nil {
 		pw.keptKeys = map[[16]byte]struct{}{}
 		err = snapshot.KeepIf(prevPath, pw.key, pw.Writer, func(k [16]byte, fields map[string]json.RawMessage) (bool, error) {
@@ -1438,9 +1667,10 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			if json.Unmarshal(fields[column], &text) != nil {
 				continue
 			}
-			at, err := time.Parse(time.RFC3339, text)
+			at, err := connector.ParseRowTime(text)
 			if err != nil {
-				at, err = time.Parse(time.DateOnly, text)
+				// A date is that day in the window's timezone, which before carries.
+				at, err = time.ParseInLocation(time.DateOnly, text, w.before.Location())
 			}
 			if err == nil && at.Before(w.before) {
 				return true, nil

@@ -2,13 +2,16 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -172,7 +175,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		db := newTestStore(t)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
 		syncID := id26("SYNC-A")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "a queued sync reads nothing")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{}, true), store.ErrNotFound, "a queued sync reads nothing")
 		progressOf := func() *time.Time {
 			t.Helper()
 			stored, err := db.GetConnectorSync(ctx, workspaceID, syncID)
@@ -181,13 +184,18 @@ func TestConnectorSyncQueue(t *testing.T) {
 		}
 		marked := func(worker string) {
 			t.Helper()
-			require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, worker))
+			require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, worker, model.ConnectorSyncState{TablesTotal: 2, CurrentTable: "orders"}, true))
 			require.NotNil(t, progressOf())
 		}
 
 		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second, 1)
 		require.NoError(t, err)
 		assert.Nil(t, claimed.LastProgressAt)
+		require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{WaitingOnReport: true}, false))
+		assert.Nil(t, progressOf(), "a state write alone reads no row")
+		stored, err := db.GetConnectorSync(ctx, workspaceID, syncID)
+		require.NoError(t, err)
+		assert.True(t, stored.State.WaitingOnReport)
 		assert.Nil(t, progressOf(), "an attempt has read nothing when it is claimed")
 		marked("worker-1")
 
@@ -196,8 +204,12 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, again)
 		assert.Nil(t, again.LastProgressAt)
+		assert.Zero(t, again.State)
+		reclaimed, err := db.GetConnectorSync(ctx, workspaceID, syncID)
+		require.NoError(t, err)
+		assert.Zero(t, reclaimed.State, "the claim clears the attempt before's state")
 		assert.Nil(t, progressOf(), "a claim after a lapsed lease clears the attempt before's progress")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "the worker that lost the lease writes none")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{}, true), store.ErrNotFound, "the worker that lost the lease writes none")
 		marked("worker-2")
 
 		due := time.Now().Add(-time.Minute)
@@ -216,7 +228,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		last := progressOf()
 		require.NoError(t, db.FinishConnectorSync(ctx, syncID, "worker-3", succeeded(3)))
 		assert.Equal(t, last, progressOf(), "the end keeps the last attempt's progress")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-3"), store.ErrNotFound, "an ended sync reads nothing")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-3", model.ConnectorSyncState{}, true), store.ErrNotFound, "an ended sync reads nothing")
 	})
 
 	// A workspace with many connectors must not hold every worker while others wait.
@@ -613,7 +625,7 @@ func TestConnectorTables(t *testing.T) {
 		removed, err := db.PruneConnectorTables(ctx, workspaceID, connectorID, []string{"charges"}, sync.ID, "worker-1")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"customers"}, removed)
-		replaced, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), 10)
+		replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		require.Len(t, replaced, 1, "the dropped table's snapshot waits for the sweep")
 		assert.Equal(t, "ws/customers/1.jsonl.gz", replaced[0].S3Key)
@@ -629,6 +641,120 @@ func TestConnectorTables(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, others, 1, "another connector's tables are left alone")
 	})
+
+	// The pairs either collation takes as one (utf8mb4_unicode_ci here,
+	// utf8mb4_0900_ai_ci where that is the database's), and none it holds apart.
+	t.Run("tells the names it can't hold together", func(t *testing.T) {
+		db := newStore(t)
+		names := []string{"Users", "cafe", "strasse", "orders", "order_items", "orderitems", "café", "users", "straße", "USERS", "orders", `it's "?" \\`}
+		twins, err := db.ConnectorTableTwins(context.Background(), names)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"café": "cafe", "users": "Users", "USERS": "Users", "straße": "strasse"}, twins)
+		for _, names := range [][]string{nil, {"orders"}} {
+			twins, err := db.ConnectorTableTwins(context.Background(), names)
+			require.NoError(t, err)
+			assert.Empty(t, twins)
+		}
+	})
+
+	// Production's DSN sends arguments inline (cmd/foundry); a prepared
+	// statement carries as many here.
+	t.Run("tells them among 20,000 on MySQL and on Vitess", func(t *testing.T) {
+		names := make([]string, 20_000)
+		for i := range names {
+			names[i] = fmt.Sprintf("public.table_%d", i)
+		}
+		names[19_999] = "PUBLIC.table_7"
+		dbs := map[string]store.Store{"MySQL": newStore(t)}
+		// compose.test.yaml's vttestserver, as PlanetScale runs it.
+		if host := os.Getenv("HELIX_TEST_VITESS"); host != "" {
+			for _, inline := range []bool{true, false} {
+				mc := gomysql.NewConfig()
+				mc.User, mc.Net, mc.Addr, mc.DBName, mc.InterpolateParams = "root", "tcp", host+":33577", "foundry_vt", inline
+				vdb, err := sql.Open("mysql", mc.FormatDSN())
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = vdb.Close() })
+				_, err = vdb.Exec(`CREATE TABLE IF NOT EXISTS connector_tables (id CHAR(26) PRIMARY KEY, table_name VARCHAR(255) NOT NULL)`)
+				require.NoError(t, err)
+				t.Cleanup(func() { _, _ = vdb.Exec(`DROP TABLE IF EXISTS connector_tables`) })
+				dbs[fmt.Sprintf("Vitess, inline %t", inline)] = store.NewMySQL(vdb, hostWorkspaces{})
+			}
+		}
+		for name, db := range dbs {
+			twins, err := db.ConnectorTableTwins(context.Background(), names)
+			require.NoError(t, err, name)
+			assert.Equal(t, map[string]string{"PUBLIC.table_7": "public.table_7"}, twins, name)
+		}
+	})
+
+	// MySQL matches table names whatever their case and accents, so a table
+	// under another spelling meets the old one's row. It is a rename all the
+	// same: a load finds a table by its exact name (model.TableSourceID).
+	for _, tc := range []struct{ name, from, to string }{
+		{"case", "Tickets", "tickets"},
+		{"an accent", "resume", "résumé"},
+	} {
+		t.Run("renames a table by "+tc.name+" alone as by any other change", func(t *testing.T) {
+			ctx := context.Background()
+			db := newStore(t)
+			replace := func(name, key string, sync *model.ConnectorSync) *model.ConnectorChangeBatch {
+				return &model.ConnectorChangeBatch{ID: id26("TBL-B-" + key), WorkspaceID: workspaceID, ConnectorID: connectorID, TableName: name,
+					SyncID: sync.ID, Kind: model.ConnectorReplaceBatch, Inserts: 3}
+			}
+			stored := func() []string {
+				t.Helper()
+				tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+				require.NoError(t, err)
+				var out []string
+				for _, tbl := range tables {
+					out = append(out, fmt.Sprintf("%s %s %d", tbl.TableName, tbl.S3Key, tbl.ChangeSeq))
+				}
+				return out
+			}
+			first := claim(t, db, "1", "worker-1", time.Minute)
+			old := table(tc.from, "1", first)
+			reconciled := time.Now()
+			old.ReconciledAt = &reconciled
+			require.NoError(t, db.UpsertConnectorTable(ctx, old, replace(tc.from, "1", first), "worker-1"))
+			require.NoError(t, db.UpsertConnectorTable(ctx, table("messages", "1", first), nil, "worker-1"))
+			require.NoError(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded}))
+
+			second := claim(t, db, "2", "worker-1", time.Minute)
+			renamed := table(tc.to, "2", second)
+			require.ErrorIs(t, db.UpsertConnectorTable(ctx, renamed, replace(tc.to, "2", second), "worker-2"), store.ErrNotFound)
+			messages := "messages ws/messages/1.jsonl.gz 0"
+			assert.ElementsMatch(t, []string{tc.from + " ws/" + tc.from + "/1.jsonl.gz 1", messages}, stored(), "a refused rename drops nothing")
+
+			require.NoError(t, db.UpsertConnectorTable(ctx, renamed, replace(tc.to, "2", second), "worker-1"))
+			assert.Equal(t, int64(3), renamed.ChangeSeq)
+			removed, err := db.PruneConnectorTables(ctx, workspaceID, connectorID, []string{tc.to, "messages"}, second.ID, "worker-1")
+			require.NoError(t, err)
+			assert.Empty(t, removed, "the old name went with the new one's write")
+			assert.ElementsMatch(t, []string{tc.to + " ws/" + tc.to + "/2.jsonl.gz 3", messages}, stored())
+			tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+			require.NoError(t, err)
+			for _, tbl := range tables {
+				assert.Nil(t, tbl.ReconciledAt, "the new table takes nothing of the old one's")
+			}
+			replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
+			require.NoError(t, err)
+			require.Len(t, replaced, 1, "the old name's snapshot waits for the sweep")
+			assert.Equal(t, old.S3Key, replaced[0].S3Key)
+			// Both spellings share one numbering, as the batches' unique key does.
+			batches, err := db.ListConnectorChangeBatchesAfter(ctx, workspaceID, connectorID, tc.to, 0, 9)
+			require.NoError(t, err)
+			var log []string
+			for _, b := range batches {
+				log = append(log, fmt.Sprintf("%d %s %s", b.Seq, b.Kind, b.TableName))
+			}
+			assert.Equal(t, []string{"1 replace " + tc.from, "2 drop " + tc.from, "3 replace " + tc.to}, log)
+
+			// A retry of the sync writes the new name again: no second rename.
+			again := table(tc.to, "3", second)
+			require.NoError(t, db.UpsertConnectorTable(ctx, again, replace(tc.to, "3", second), "worker-1"))
+			assert.ElementsMatch(t, []string{tc.to + " ws/" + tc.to + "/3.jsonl.gz 4", messages}, stored())
+		})
+	}
 }
 
 func TestPushedConnectorSchedules(t *testing.T) {

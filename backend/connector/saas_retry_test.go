@@ -10,8 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
+	"golang.org/x/time/rate"
 )
 
 // limitServer answers every request with answer, counting them, and keeps
@@ -38,6 +42,13 @@ func newLimitServer(t *testing.T, answer func(call int, w http.ResponseWriter)) 
 	t.Cleanup(server.Close)
 	s.url = server.URL
 	return s
+}
+
+// count is calls, for a request that failed: no answer orders its handler before the read.
+func (s *limitServer) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
 }
 
 // recordWaits makes retries wait no time and records the Retry-After each asked retryBackoff for.
@@ -473,4 +484,228 @@ func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
 			t.Fatalf("waits = %v, want each retry to wait the block", *waits)
 		}
 	})
+}
+
+// dropOnce drops the first request's connection, before the answer or
+// halfway through its body, and answers the rest 200.
+func dropOnce(halfway bool) func(int, http.ResponseWriter) {
+	return func(call int, w http.ResponseWriter) {
+		if call > 1 {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		if halfway {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"half":`))
+			_ = http.NewResponseController(w).Flush()
+		}
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// TestFetchRetriesDroppedConnections sends a request whose connection
+// dropped again, as after a 503, unless sending it twice could write twice.
+func TestFetchRetriesDroppedConnections(t *testing.T) {
+	// A connection per request: net/http itself resends one lost on a reused connection.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	for name, halfway := range map[string]bool{"before the answer": false, "halfway through the body": true} {
+		t.Run(name, func(t *testing.T) {
+			waits := recordWaits(t)
+			s := newLimitServer(t, dropOnce(halfway))
+			status, body, err := fetchGet(context.Background(), client, s.url, nil, nil)
+			if err != nil || status != http.StatusOK || string(body) != "{}" || s.count() != 2 || len(*waits) != 1 {
+				t.Fatalf("status %d, body %q, err %v after %d calls, waits %v; want 200 on the second", status, body, err, s.count(), *waits)
+			}
+		})
+		t.Run(name+", a POST that may write", func(t *testing.T) {
+			recordWaits(t)
+			s := newLimitServer(t, dropOnce(halfway))
+			_, _, err := fetch(context.Background(), client, func() (*http.Request, error) {
+				return http.NewRequest(http.MethodPost, s.url, nil)
+			})
+			if err == nil || s.count() != 1 {
+				t.Fatalf("err %v after %d calls; want the drop after one", err, s.count())
+			}
+		})
+	}
+	t.Run("gives up after maxRetries", func(t *testing.T) {
+		recordWaits(t)
+		s := newLimitServer(t, func(int, http.ResponseWriter) { panic(http.ErrAbortHandler) })
+		if _, _, err := fetchGet(context.Background(), client, s.url, nil, nil); err == nil || s.count() != maxRetries+1 {
+			t.Fatalf("err %v after %d calls; want the drop after %d", err, s.count(), maxRetries+1)
+		}
+	})
+	t.Run("a cancelled call returns at once", func(t *testing.T) {
+		waits := recordWaits(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		s := newLimitServer(t, func(int, http.ResponseWriter) {
+			cancel()
+			panic(http.ErrAbortHandler)
+		})
+		if _, _, err := fetchGet(ctx, client, s.url, nil, nil); err == nil || s.count() != 1 || len(*waits) != 0 {
+			t.Fatalf("err %v after %d calls, waits %v; want an error at once", err, s.count(), *waits)
+		}
+	})
+	t.Run("a private address returns at once", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, dropOnce(false))
+		guarded := &http.Client{Transport: &http.Transport{DialContext: Guard{}.DialContext}}
+		if _, _, err := fetchGet(context.Background(), guarded, s.url, nil, nil); !errors.Is(err, ErrPrivateAddress) || len(*waits) != 0 {
+			t.Fatalf("err %v, waits %v; want ErrPrivateAddress at once", err, *waits)
+		}
+	})
+	for name, drop := range map[string]func(*httptest.Server, http.ResponseWriter){
+		"resets the stream":    func(*httptest.Server, http.ResponseWriter) { panic(http.ErrAbortHandler) },
+		"loses the connection": func(server *httptest.Server, _ http.ResponseWriter) { server.CloseClientConnections() },
+		"goes away": func(server *httptest.Server, w http.ResponseWriter) {
+			w.Header().Set("Connection", "close") // sends GOAWAY
+			_ = http.NewResponseController(w).Flush()
+			server.CloseClientConnections()
+		},
+	} {
+		t.Run("HTTP/2 "+name, func(t *testing.T) {
+			waits := recordWaits(t)
+			var calls atomic.Int32
+			var server *httptest.Server
+			server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.ProtoMajor != 2 {
+					t.Errorf("served over %s, want HTTP/2", r.Proto)
+				}
+				if calls.Add(1) == 1 {
+					drop(server, w)
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			t.Cleanup(server.Close)
+			status, body, err := fetchGet(context.Background(), server.Client(), server.URL, nil, nil)
+			if err != nil || status != http.StatusOK || string(body) != "{}" || calls.Load() != 2 || len(*waits) != 1 {
+				t.Fatalf("status %d, body %q, err %v after %d calls, waits %v; want 200 on the second", status, body, err, calls.Load(), *waits)
+			}
+		})
+	}
+}
+
+// TestOwnLoopsRetryDroppedConnections holds the kinds whose requests don't
+// go through fetch to its rule: a read whose connection dropped is sent
+// again, and a request that starts work isn't.
+func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
+	amazonNoPace(t)
+	type call func(ctx context.Context, client *http.Client, url string) error
+	meta := func(method, path string) call {
+		return func(ctx context.Context, client *http.Client, url string) error {
+			c := &metaAdsClient{k: &metaAdsKind{base: url, http: client}, pace: rate.NewLimiter(rate.Inf, 1)}
+			_, err := c.do(ctx, method, path, nil)
+			return err
+		}
+	}
+	shopify := func(query string) call {
+		return func(ctx context.Context, client *http.Client, url string) error {
+			c := &shopifyClient{k: &shopifyKind{http: client}, base: url, warned: &atomic.Bool{}}
+			return c.graphql(ctx, query, nil, nil)
+		}
+	}
+	amazon := func(op, method string) call {
+		return func(ctx context.Context, client *http.Client, url string) error {
+			c := &amazonClient{k: &amazonSellerKind{http: client}, base: url, acct: &amazonAccount{token: "token",
+				tokenUntil: time.Now().Add(time.Hour), limits: map[string]*rate.Limiter{}}}
+			_, _, err := c.do(ctx, op, method, "/", nil, nil)
+			return err
+		}
+	}
+	for _, kind := range []struct {
+		name  string
+		read  call
+		write call // nil for a kind that only reads
+		// partial is the status of the answer that breaks off: a 200 of
+		// Google Ads' is passed on as it streams, so its loop reads no other.
+		partial int
+		retries int
+	}{
+		{name: "google_ads", partial: http.StatusInternalServerError, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &googleAdsClient{kind: &googleAdsKind{base: url, http: client}, token: &oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}}
+			res, err := c.call(ctx, http.MethodPost, "/customers/1/googleAds:searchStream", map[string]string{"query": "SELECT customer.id FROM customer"}, "1")
+			if err == nil {
+				res.Body.Close()
+			}
+			return err
+		}},
+		{name: "meta_ads", partial: http.StatusOK, retries: maxRetries, read: meta(http.MethodGet, "/me"), write: meta(http.MethodPost, "/act_1/insights")},
+		{name: "shopify", partial: http.StatusOK, retries: maxRetries, read: shopify("query Probe { shop { id } }"), write: shopify("mutation Run { bulkOperationRunQuery { bulkOperation { id } } }")},
+		{name: "hubspot", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &hubspotClient{k: &hubspotKind{base: url, http: client}, pace: rate.NewLimiter(rate.Inf, 1), searchPace: rate.NewLimiter(rate.Inf, 1)}
+			_, _, err := c.do(ctx, http.MethodPost, "/crm/objects/contacts/search", nil, map[string]any{"limit": 1})
+			return err
+		}},
+		{name: "dealhub", partial: http.StatusOK, retries: dealhubServerRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &dealhubClient{base: url, http: client, pace: rate.NewLimiter(rate.Inf, 1)}
+			_, _, err := c.get(ctx, "/quotes", nil, maxPageBytes)
+			return err
+		}},
+		{name: "amazon_seller", partial: http.StatusOK, retries: maxRetries, read: amazon("getMarketplaceParticipations", http.MethodGet), write: amazon("createReport", http.MethodPost)},
+	} {
+		// A connection per request: net/http itself resends one lost on a reused connection.
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		always := func(int, http.ResponseWriter) { panic(http.ErrAbortHandler) }
+		t.Run(kind.name+" before the answer", func(t *testing.T) {
+			waits := recordWaits(t)
+			s := newLimitServer(t, dropOnce(false))
+			if err := kind.read(context.Background(), client, s.url); err != nil || s.count() != 2 || len(*waits) != 1 {
+				t.Fatalf("err %v after %d calls, waits %v; want an answer on the second", err, s.count(), *waits)
+			}
+		})
+		t.Run(kind.name+" halfway through the body", func(t *testing.T) {
+			waits := recordWaits(t)
+			half := dropOnce(true)
+			s := newLimitServer(t, func(call int, w http.ResponseWriter) {
+				if call == 1 && kind.partial != http.StatusOK {
+					w.Header().Set("Content-Length", "100")
+					w.WriteHeader(kind.partial)
+				}
+				half(call, w)
+			})
+			if err := kind.read(context.Background(), client, s.url); err != nil || s.count() != 2 || len(*waits) != 1 {
+				t.Fatalf("err %v after %d calls, waits %v; want an answer on the second", err, s.count(), *waits)
+			}
+		})
+		t.Run(kind.name+" gives up", func(t *testing.T) {
+			recordWaits(t)
+			s := newLimitServer(t, always)
+			var refusal *RefusedError
+			if err := kind.read(context.Background(), client, s.url); !errors.As(err, &refusal) || s.count() != kind.retries+1 {
+				t.Fatalf("err %v after %d calls; want a refusal after %d", err, s.count(), kind.retries+1)
+			}
+		})
+		t.Run(kind.name+" stops when cancelled during the wait", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			saved := retryBackoff
+			t.Cleanup(func() { retryBackoff = saved })
+			retryBackoff = func(int, string) time.Duration { cancel(); return time.Hour }
+			s := newLimitServer(t, always)
+			if err := kind.read(ctx, client, s.url); !errors.Is(err, context.Canceled) || s.count() != 1 {
+				t.Fatalf("err %v after %d calls; want the cancellation after one", err, s.count())
+			}
+		})
+		t.Run(kind.name+" refuses a private address at once", func(t *testing.T) {
+			waits := recordWaits(t)
+			s := newLimitServer(t, always)
+			if err := kind.read(context.Background(), Guard{}.HTTPClient(), s.url); !errors.Is(err, ErrPrivateAddress) || len(*waits) != 0 {
+				t.Fatalf("err %v, waits %v; want ErrPrivateAddress at once", err, *waits)
+			}
+		})
+		if kind.write == nil {
+			continue
+		}
+		for when, halfway := range map[string]bool{"before the answer": false, "halfway through the body": true} {
+			t.Run(kind.name+" doesn't start work twice, dropped "+when, func(t *testing.T) {
+				recordWaits(t)
+				s := newLimitServer(t, dropOnce(halfway))
+				if err := kind.write(context.Background(), client, s.url); err == nil || s.count() != 1 {
+					t.Fatalf("err %v after %d calls; want the drop after one", err, s.count())
+				}
+			})
+		}
+	}
 }

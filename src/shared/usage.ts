@@ -21,6 +21,7 @@ export const MASK_PATTERNS = [
   "/ontology/sample/**",
   "/ontology/*/versions/*",
   "/ontology/*/generations/*",
+  "/ontology/*/plans/*",
   "/ontology/*/loads/*",
   "/ontology/*/documents/*",
   "/ontology/*/usage/*/runs/*",

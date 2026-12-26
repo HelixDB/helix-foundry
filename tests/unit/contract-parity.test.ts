@@ -9,6 +9,10 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "contract/foundry.swagger.json",
     "backend/pb/gen/openapiv2/helix/foundry/v1/foundry.swagger.json",
   ],
+  [
+    "contract/directory.swagger.json",
+    "backend/pb/gen/openapiv2/helix/foundry/directory/v1/directory.swagger.json",
+  ],
   ["contract/audit-actions.json", "backend/audit/testdata/actions.json"],
   ["contract/role-uses.json", "backend/access/testdata/role-uses.json"],
   ...[
@@ -18,7 +22,14 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "ask_event.json",
     "ask_result.json",
     "probe_result.json",
+    "audit_result.json",
+    "check_result.json",
     "assess_result.json",
+    "turn_result.json",
+    "revise_request.json",
+    "revise_result.json",
+    "plan_request.json",
+    "plan_result.json",
     "catalog.json",
     "VERSION",
   ].map(

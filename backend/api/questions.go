@@ -58,6 +58,11 @@ var questionOrigins = map[ports.Source]foundrymodel.FoundryQuestionOrigin{
 //  3. The workspace's limits must allow it: questions asked in the last
 //     hour, and what the month's questions settled plus this one's cap; and,
 //     for a grantee, the same limits of its own.
+//  4. Its scope, when sent, is stored as sent (none inherits the thread's,
+//     which the ask worker resolves): auto and all whatever the version and
+//     foundry.ontology.split_subgraphs; a pick only as checkScopePick allows,
+//     against the version of the load it asks. The same client token returns
+//     the question it queued only when sent the same scope.
 //
 // A local install with no AI provider refuses it (FOUNDRY_AI_NOT_CONFIGURED).
 // With workflow_run_id (the MCP's use_case_run_id), the question is recorded
@@ -97,6 +102,13 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 		}
 		focus, _ = json.Marshal(ref) // strings and checked JSON: it can't fail
 	}
+	// A pick whose names aren't 1 to 16 distinct ones is refused here; one
+	// naming what isn't a subgraph is refused once the version says which
+	// are (checkScopePick), so the asker is told them.
+	scope, scopeErr := questionScopeOf(req.GetScope())
+	if errors.Is(scopeErr, errScopeNoMode) || errors.Is(scopeErr, foundrymodel.ErrScopePickNames) {
+		return nil, status.Error(codes.InvalidArgument, scopeErr.Error())
+	}
 	var validAt *time.Time
 	if day := req.GetValidAt(); day != "" {
 		at, err := ontologyagent.ParseValidAt(day, time.Now())
@@ -116,7 +128,8 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	asker := questionsOf(ctx)
 	existing, err := s.deps.DB.GetFoundryQuestionByClientToken(ctx, o.ID, token)
 	switch {
-	case err == nil && (existing.Question != question || !samePrincipal(asker, existing.Grantee) || !sameDay(existing.ValidAt, validAt)):
+	case err == nil && (existing.Question != question || !samePrincipal(asker, existing.Grantee) || !sameDay(existing.ValidAt, validAt) ||
+		scopeErr != nil || !foundrymodel.SameQuestionScope(existing.Scope, scope)):
 		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another question")
 	case err == nil:
 		return s.foundryQuestionResponse(ctx, o.ID, existing.ID)
@@ -149,7 +162,7 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	q := &foundrymodel.FoundryQuestion{
 		ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: load.ID, VersionID: load.VersionID, Question: question,
 		Focus: focus, ValidAt: validAt, ClientToken: &token, MaxUSDMicros: s.deps.Cfg.Foundry.Ask.MaxMicros(),
-		Origin: questionOrigins[actor(ctx).Source],
+		Origin: questionOrigins[actor(ctx).Source], Scope: scope,
 	}
 	q.ThreadID = q.ID
 	if thread := req.GetThreadId(); thread != "" {
@@ -179,6 +192,11 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 		return nil, status.Error(codes.FailedPrecondition,
 			"you read this load through grants, so it can't be asked as of a date; ask without valid_at")
 	}
+	if pick := req.GetScope().GetPick(); pick != nil {
+		if err := s.checkScopePick(ctx, o.ID, load.VersionID, pick.GetSubgraphs(), scopeErr, isGrantee && granted.Partial); err != nil {
+			return nil, err
+		}
+	}
 	if isGrantee && granted.Partial {
 		g, _ := access.GranteeFrom(ctx)
 		part, err := s.granteePart(ctx, g, load.ID)
@@ -201,7 +219,8 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	case errors.Is(err, foundrystore.ErrConflict):
 		// The same click again won the race.
 		raced, lookupErr := s.deps.DB.GetFoundryQuestionByClientToken(ctx, o.ID, token)
-		if lookupErr != nil || raced.Question != question || !samePrincipal(asker, raced.Grantee) || !sameDay(raced.ValidAt, validAt) {
+		if lookupErr != nil || raced.Question != question || !samePrincipal(asker, raced.Grantee) || !sameDay(raced.ValidAt, validAt) ||
+			!foundrymodel.SameQuestionScope(raced.Scope, scope) {
 			return nil, status.Error(codes.InvalidArgument, "client_token was already used for another question")
 		}
 		return &foundryv1.FoundryQuestionResponse{Question: foundryQuestionToProto(raced)}, nil
@@ -211,6 +230,98 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 		return nil, status.Errorf(codes.Internal, "queue question: %v", err)
 	}
 	return s.foundryQuestionResponse(ctx, o.ID, q.ID)
+}
+
+// errScopeNoMode refuses a scope sent with none of its modes, which would
+// read as neither inheriting the thread's nor any scope.
+var errScopeNoMode = errors.New(`scope is one of auto, pick and all; leave it out to keep the thread's`)
+
+// questionScopeOf is the scope a question is sent, as it is stored: nil for
+// none, ScopeAuto, ScopeAll, or the pick NewScopePick makes of its names, with
+// NewScopePick's error. A scope sent with no mode is errScopeNoMode.
+func questionScopeOf(sent *foundryv1.FoundryQuestionScope) (foundrymodel.QuestionScope, error) {
+	switch mode := sent.GetMode().(type) {
+	case *foundryv1.FoundryQuestionScope_Auto_:
+		return foundrymodel.ScopeAuto{}, nil
+	case *foundryv1.FoundryQuestionScope_All_:
+		return foundrymodel.ScopeAll{}, nil
+	case *foundryv1.FoundryQuestionScope_Pick_:
+		return foundrymodel.NewScopePick(mode.Pick.GetSubgraphs())
+	}
+	if sent != nil {
+		return nil, errScopeNoMode
+	}
+	return nil, nil
+}
+
+// checkScopePick refuses a pick of names a question of the ontology's
+// version versionID can't be asked with, in this order:
+//   - where choosing subgraphs is off (foundry.ontology.split_subgraphs);
+//   - to a grantee holding part of the load (partial) that its subgraph
+//     grants tell no subgraph of (granteeSubgraphs), in one answer whatever
+//     it names, so a pick never probes for the names of subgraphs of what
+//     it doesn't hold: it asks with auto or all;
+//   - on a version without subgraphs;
+//   - naming one the version doesn't declare, listing those it does (a
+//     grantee holding the whole load reads the same version's);
+//   - for a partial grantee told of some, naming one it isn't told of, in
+//     the same words whether the version declares it or not.
+//
+// pickErr is NewScopePick's for names, past its count, which the API has
+// already refused: a name no subgraph may have is one the version lacks, so
+// it is refused in the version's words.
+func (s *Service) checkScopePick(ctx context.Context, ontologyID, versionID string, names []string, pickErr error, partial bool) error {
+	if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs {
+		return status.Error(codes.FailedPrecondition, "choosing subgraphs isn't on for this workspace")
+	}
+	subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, ontologyID, versionID)
+	if err != nil {
+		return status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
+	}
+	if partial {
+		told, err := s.granteeVersionSubgraphs(ctx, ontologyID, subgraphs)
+		if err != nil {
+			return err
+		}
+		if len(told) == 0 {
+			return status.Error(codes.InvalidArgument,
+				"you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access")
+		}
+		readable := func(name string) bool {
+			return slices.ContainsFunc(told, func(sg foundrymodel.OntologyVersionSubgraph) bool { return sg.Name == name })
+		}
+		if i := slices.IndexFunc(names, func(name string) bool { return !readable(name) }); i >= 0 {
+			return status.Errorf(codes.InvalidArgument, "scope.pick names `%s`, which is not a subgraph of this ontology you can read", names[i])
+		}
+	}
+	if len(subgraphs) == 0 {
+		return status.Error(codes.InvalidArgument, "this ontology's version has no subgraphs to pick from")
+	}
+	declared := make([]string, len(subgraphs))
+	for i, sg := range subgraphs {
+		declared[i] = sg.Name
+	}
+	if i := slices.IndexFunc(names, func(name string) bool { return !slices.Contains(declared, name) }); i >= 0 {
+		return status.Errorf(codes.InvalidArgument, "scope.pick names `%s`; this version's subgraphs are %s", names[i], strings.Join(declared, ", "))
+	}
+	if pickErr != nil {
+		return status.Error(codes.InvalidArgument, pickErr.Error())
+	}
+	return nil
+}
+
+// questionScopeToProto is scope as the API answers it; nil for none.
+func questionScopeToProto(scope foundrymodel.QuestionScope) *foundryv1.FoundryQuestionScope {
+	switch scope := scope.(type) {
+	case foundrymodel.ScopeAuto:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Auto_{Auto: &foundryv1.FoundryQuestionScope_Auto{}}}
+	case foundrymodel.ScopeAll:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_All_{All: &foundryv1.FoundryQuestionScope_All{}}}
+	case foundrymodel.ScopePick:
+		return &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_Pick_{
+			Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: scope.Subgraphs()}}}
+	}
+	return nil
 }
 
 // foundryQuestionLimits are foundry.ask's limits this month on workspaceID's
@@ -530,6 +641,7 @@ func foundryQuestionToProto(q *foundrymodel.FoundryQuestion) *foundryv1.FoundryQ
 		Id: q.ID, LoadId: q.LoadID, VersionId: q.VersionID, ThreadId: q.ThreadID, Question: q.Question, FocusJson: string(q.Focus),
 		Status: string(q.Status), ResultJson: string(q.Result), UsdMicros: q.Spend.USDMicros, LastSeq: int32(q.LastSeq),
 		Attempts: int32(q.Attempts), ReservedMicros: q.ReservedMicros, CreatedAt: timestamppb.New(q.CreatedAt),
+		Scope: questionScopeToProto(q.Scope),
 	}
 	if q.Error != nil {
 		out.Error = *q.Error

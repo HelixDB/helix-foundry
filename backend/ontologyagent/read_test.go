@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -408,6 +409,7 @@ func TestVisibility(t *testing.T) {
 		"some":    got,
 		"all":     VisibilityOf(access.Part{AllDocuments: true}),
 		"nothing": VisibilityOf(access.Part{}),
+		"told":    {Sources: []string{}, Sets: []string{}, Withheld: []WithheldProp{}, Subgraphs: []string{"billing", "core"}},
 	} {
 		body, err := json.Marshal(ReadRequest{
 			RequestID: "r", Database: "d", Load: "l", OntologyTOML: "o", OntologyVersion: "v", AskedAt: "2026-10-30", Budget: DefaultReadBudget, Reads: reads,
@@ -424,12 +426,19 @@ func TestVisibility(t *testing.T) {
 		if err := json.Unmarshal(raw, &back); err != nil {
 			t.Fatal(err)
 		}
-		if back.Documents.All != visibility.Documents.All || fmt.Sprint(back.Rows) != fmt.Sprint(visibility.Rows) {
+		if back.Documents.All != visibility.Documents.All || fmt.Sprint(back.Rows) != fmt.Sprint(visibility.Rows) ||
+			!slices.Equal(back.Subgraphs, visibility.Subgraphs) {
 			t.Fatalf("%s: %+v", name, back)
 		}
 		// An engine before 4.32.0 refuses rows: a reader holding none sends none.
 		if _, sent := mustFields(t, raw)["rows"]; sent != (len(visibility.Rows) > 0) {
 			t.Fatalf("%s: rows sent = %v\n%s", name, sent, raw)
+		}
+		// A reader told of no subgraph is sent no list (it is sent the version
+		// whole); one told of some, those (contract 4.50.0).
+		if told, sent := mustFields(t, raw)["subgraphs"]; sent != (len(visibility.Subgraphs) > 0) ||
+			sent && string(told) != `["billing","core"]` {
+			t.Fatalf("%s: subgraphs = %s\n%s", name, told, raw)
 		}
 	}
 	for _, bad := range []string{`{"source":"s","field":"f"}`, `{"source":"s","field":"f","values":[],"prefixes":[]}`, `[]`} {

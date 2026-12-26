@@ -102,6 +102,48 @@ export function recordTypes(naming: Naming): TypeNaming[] {
     .slice(0, RECORDS_LIMITS.maxTypes);
 }
 
+/** The listed types under one heading: a subgraph's, or all of a whole version's. */
+export type TypeGroup = {
+  // The subgraph's name; null for a version without subgraphs.
+  title: string | null;
+  types: TypeNaming[];
+  // How many types the heading has in the version, listed or not.
+  of: number;
+};
+
+/**
+ * The listed types by subgraph: one untitled group holding `types` itself
+ * for a version without subgraphs; for a split one, a group for every
+ * subgraph in name order, with the listed types that live there. Records
+ * lists at most maxTypes types by name, so a subgraph may list fewer than
+ * it holds (`of`), or none: it still has its group. A listed type with no
+ * subgraph (a version that breaks the grammar) is never dropped: those come
+ * last, under "Not in a subgraph".
+ *
+ * @example
+ * groupedTypes([], NO_NAMING); // [{ title: null, types: [], of: 0 }]
+ */
+export function groupedTypes(types: TypeNaming[], naming: Naming): TypeGroup[] {
+  const { layout } = naming;
+  if (layout.kind === "whole")
+    return [{ title: null, types, of: types.length }];
+  const homes = [...layout.homes.types.values()],
+    declared = new Set(layout.subgraphs.map((s) => s.name)),
+    unhomed = types.filter(
+      (t) => !declared.has(layout.homes.types.get(t.name) ?? ""),
+    );
+  return [
+    ...layout.subgraphs.map((s) => ({
+      title: s.name,
+      types: types.filter((t) => layout.homes.types.get(t.name) === s.name),
+      of: homes.filter((home) => home === s.name).length,
+    })),
+    ...(unhomed.length
+      ? [{ title: "Not in a subgraph", types: unhomed, of: unhomed.length }]
+      : []),
+  ];
+}
+
 /**
  * How many nodes each type has in the scope, from bitmaps: the type's and
  * the load's intersected. At most maxTypes types, in requests of at most

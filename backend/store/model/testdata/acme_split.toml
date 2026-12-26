@@ -1,0 +1,155 @@
+version = "draft"
+
+[subgraphs.billing]
+description = "Plans, subscriptions and invoices."
+uses = ["core"]
+
+[subgraphs.core]
+description = "Accounts, their contacts and tickets, and what was said and promised to them."
+exports = ["Account"]
+
+[subgraphs.usage]
+description = "Each account's monthly product usage."
+uses = ["core"]
+
+[types.Account]
+subgraph = "core"
+description = "A customer organisation that buys Acme Corp's software, identified by its account id."
+props = { account_id = "string", account_name = "string", country = "string", customer_since = "date", industry = "string", notice_days = "integer", segment = "string", service_credit_terms = "string" }
+key = ["account_id"]
+names = ["account_name"]
+
+[types.Commitment]
+subgraph = "core"
+description = "Something Acme Corp has promised or owes a customer account, such as a feature, a deliverable, a price term or a credit, identified by what it promises."
+props = { amount_usd = "float", due_on = "date" }
+
+[types.Contact]
+subgraph = "core"
+description = "A person at a customer account whom Acme Corp deals with, identified by their contact id."
+props = { contact_id = "string", email = "string", full_name = "string", role = "string", title = "string" }
+key = ["contact_id"]
+names = ["full_name"]
+identifiers = { email = "email" }
+
+[types.Conversation]
+subgraph = "core"
+description = "A call, meeting or email exchange between Acme Corp and a customer account, identified by its title."
+props = { held_on = "date", risks = "string", summary = "string" }
+
+[types.Invoice]
+subgraph = "billing"
+description = "A bill issued for a subscription, identified by its invoice id."
+props = { amount_usd = "float", due_on = "date", invoice_id = "string", issued_on = "date", paid_on = "date", status = "string" }
+key = ["invoice_id"]
+identifiers = { invoice_id = "code" }
+
+[types.MonthlyUsage]
+subgraph = "usage"
+description = "One account's product usage in one calendar month, identified by the account and the month."
+props = { account_ref = "string", active_users = "integer", jobs_scheduled = "integer", month = "date" }
+key = ["account_ref", "month"]
+
+[types.Plan]
+subgraph = "billing"
+description = "A product tier Acme Corp sells, identified by its name."
+
+[types.Subscription]
+subgraph = "billing"
+description = "An account's paid subscription to a plan for a number of seats over a term, identified by its subscription id."
+props = { cancel_reason = "string", current_term_end = "date", discount_pct = "integer", ended_on = "date", monthly_amount_usd = "float", price_per_seat_usd = "float", seats = "integer", started_on = "date", status = "string", subscription_id = "string", term_months = "integer" }
+key = ["subscription_id"]
+identifiers = { subscription_id = "code" }
+
+[types.Ticket]
+subgraph = "core"
+description = "A support request raised by a customer contact, identified by its ticket id."
+props = { category = "string", closed_at = "datetime", opened_at = "datetime", priority = "string", status = "string", subject = "string", ticket_id = "string" }
+key = ["ticket_id"]
+identifiers = { ticket_id = "code" }
+
+[links.attended_by]
+from = "Conversation"
+to = "Contact"
+description = "The contact took part in the conversation."
+
+[links.contact_at]
+from = "Contact"
+to = "Account"
+description = "The contact works at the account."
+cardinality = "one"
+required = true
+
+[links.conversation_with]
+from = "Conversation"
+to = "Account"
+description = "The conversation was held with the account."
+
+[links.discussed]
+from = "Conversation"
+to = "Ticket"
+description = "The ticket came up in the conversation."
+
+[links.invoice_for]
+from = "Invoice"
+to = "Subscription"
+description = "The invoice bills the subscription."
+cardinality = "one"
+required = true
+
+[links.on_plan]
+from = "Subscription"
+to = "Plan"
+description = "The subscription is on the plan."
+cardinality = "one"
+required = true
+
+[links.promised_to]
+from = "Commitment"
+to = "Account"
+description = "The commitment is owed to the account."
+
+[links.requested_by]
+from = "Ticket"
+to = "Contact"
+description = "The ticket was raised by the contact."
+cardinality = "one"
+required = true
+
+[links.subscription_of]
+from = "Subscription"
+to = "Account"
+description = "The subscription is held by the account."
+cardinality = "one"
+required = true
+
+[links.ticket_for]
+from = "Ticket"
+to = "Account"
+description = "The ticket was raised for the account."
+cardinality = "one"
+required = true
+
+[links.usage_of]
+from = "MonthlyUsage"
+to = "Account"
+description = "The usage figures are the account's."
+cardinality = "one"
+required = true
+
+[rules.renewal_due]
+subgraph = "billing"
+description = "A subscription is due for renewal when it is not canceled and its current term ends within ninety days."
+datalog = 'renewal_due(s) :- Subscription(s), s.status != "canceled", s.current_term_end != null, s.current_term_end <= today + 90d.'
+
+[constraints.ended_after_started]
+subgraph = "billing"
+description = "A subscription ends no earlier than it starts."
+severity = "block"
+datalog = "violation(s) :- Subscription(s), s.ended_on < s.started_on."
+
+[constraints.ticket_closed_after_opened]
+subgraph = "core"
+description = "A ticket closes no earlier than it opens."
+severity = "block"
+datalog = "violation(t) :- Ticket(t), t.closed_at < t.opened_at."

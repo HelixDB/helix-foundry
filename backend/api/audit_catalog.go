@@ -215,6 +215,19 @@ var auditRecorded = map[string]auditEntry{
 		keep: []auditPath{rq("use_defaults"), rq("round")}, count: rq("answers")},
 	foundryv1.FoundryService_CancelOntologyGeneration_FullMethodName: {action: audit.ActionOntologyGenerationCancelled, durability: afterSuccess,
 		resource: audit.ResourceTypeOntologyGeneration, id: rq("id"), name: rs("generation.title")},
+	foundryv1.FoundryService_ProposeOntologyPlan_FullMethodName: {action: audit.ActionOntologyGenerationStarted, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyGeneration, id: rs("generation.id"), name: rs("generation.title"),
+		keep: []auditPath{rq("no_connectors"), rq("load_when_done")}},
+	foundryv1.FoundryService_ProposeOntologySubgraphs_FullMethodName: {action: audit.ActionOntologyGenerationStarted, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyGeneration, id: rs("generation.id"), name: rs("generation.title"), keep: []auditPath{rq("version_id")}},
+	foundryv1.FoundryService_CreateOntologyPlan_FullMethodName: {action: audit.ActionOntologyPlanCreated, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyPlan, id: rs("plan.id"), count: rq("plan.entries")},
+	foundryv1.FoundryService_UpdateOntologyPlan_FullMethodName: {action: audit.ActionOntologyPlanUpdated, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyPlan, id: rq("plan_id"), keep: []auditPath{rq("revision")}, count: rq("plan.entries")},
+	foundryv1.FoundryService_RunOntologyPlan_FullMethodName: {action: audit.ActionOntologyPlanRun, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyPlan, id: rq("plan_id"), keep: []auditPath{rqCase("action"), rq("revision")}},
+	foundryv1.FoundryService_VerifyOntologySubgraph_FullMethodName: {action: audit.ActionOntologySubgraphVerified, durability: afterSuccess,
+		resource: audit.ResourceTypeOntologyVersion, id: rq("version_id"), keep: []auditPath{rq("name"), rq("digest")}},
 
 	// Reviews.
 	foundryv1.FoundryService_SettleFoundryReview_FullMethodName: {action: audit.ActionReviewSettled, durability: afterSuccess,
@@ -251,6 +264,9 @@ var auditRecorded = map[string]auditEntry{
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
 	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName: {action: audit.ActionLoadCancelled, durability: afterSuccess,
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
+	// The selection's size is kept, not its names.
+	foundryv1.FoundryService_ReloadFoundryLoad_FullMethodName: {action: audit.ActionLoadReloaded, durability: afterSuccess,
+		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rq("version_id"), rs("load.version")}, count: rq("subgraphs")},
 	foundryv1.FoundryService_StopFoundryLoadEnrichment_FullMethodName: {action: audit.ActionLoadEnrichmentStopped, durability: afterSuccess,
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
 
@@ -339,7 +355,7 @@ var auditRecorded = map[string]auditEntry{
 	// Access.
 	foundryv1.FoundryService_SetFoundryAccessGrants_FullMethodName: {action: audit.ActionAccessGrantsSet, durability: inTx,
 		resource: audit.ResourceTypePrincipal, id: rq("principal.id"), keep: []auditPath{rq("principal.kind"), rq("workflows")},
-		count: rq("targets")},
+		count: rq("targets"), changed: []string{"subgraph_grants"}},
 	foundryv1.FoundryService_SetFoundryMemberRestricted_FullMethodName: {action: audit.ActionMemberRestrictionSet, durability: inTx,
 		resource: audit.ResourceTypeMember, id: rq("user_id"), keep: []auditPath{rq("restricted")}},
 	foundryv1.FoundryService_CreateFoundryTeam_FullMethodName: {action: audit.ActionTeamCreated, durability: inTx,
@@ -449,6 +465,7 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_GetOntologyVersion_FullMethodName,
 		foundryv1.FoundryService_GetOntologyGeneration_FullMethodName,
 		foundryv1.FoundryService_ListOntologyGenerations_FullMethodName,
+		foundryv1.FoundryService_GetOntologyPlan_FullMethodName,
 		foundryv1.FoundryService_ListFoundryReviews_FullMethodName,
 		foundryv1.FoundryService_ListFoundryReviewDecisions_FullMethodName,
 		foundryv1.FoundryService_ListFoundryReviewLabels_FullMethodName,
@@ -522,6 +539,7 @@ var auditSkipped = map[auditSkipReason][]string{
 	skipDraft: {
 		foundryv1.FoundryService_ResearchFoundryCompany_FullMethodName,
 		foundryv1.FoundryService_DraftFoundryGoal_FullMethodName,
+		foundryv1.FoundryService_AdviseOntologyPlan_FullMethodName,
 	},
 	skipPieceSend: {
 		foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName,

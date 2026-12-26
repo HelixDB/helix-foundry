@@ -144,7 +144,9 @@ describe("the sample company", () => {
   // whole by a count, a group or a few rows, never a list of every account's
   // records, which one answer can't hold.
   it("suggests questions one answer holds whole", () => {
-    expect(askSuggestions({ id: "v1", definition: acme })).toEqual([
+    expect(
+      askSuggestions({ id: "v1", definition: acme }).map((s) => s.question),
+    ).toEqual([
       "Which roles do our contacts play, and how many hold each?",
       "How much do active subscriptions on each plan bring in each month?",
       "Which invoices are overdue, which accounts owe them, and how much?",

@@ -214,7 +214,116 @@ type IntervalFloor interface {
 	MinInterval(src Source) time.Duration
 }
 
+// FullReadSpacer is a ChangeReader with tables no change read follows that
+// cost too much to read in full on every sync, and change little between
+// two: a sync that reads changes keeps such a table as it is while its last
+// full read is younger than FullReadEvery (0: it is read every time). A
+// full read that failed counts too (FullReadTry).
+type FullReadSpacer interface {
+	ChangeReader
+	FullReadEvery(table string) time.Duration
+}
+
+// FullReadTry is the last full read of a FullReadSpacer's table, when it
+// failed: at what time, and whether the next comes sooner than FullReadEvery.
+// The connector's change cursor keeps it, since a table that never synced
+// has no row of its own to say it was tried, and would be read up to its
+// limit again on every sync.
+type FullReadTry struct {
+	At   time.Time `json:"at"`
+	Soon bool      `json:"soon,omitempty"`
+}
+
+// fullReadTries is the field of a change cursor that holds them, by table. A
+// kind's own cursor never uses the name, and ignores it.
+const fullReadTries = "full_read_tries"
+
+// FullReadTries are the failed full reads cursor keeps, by table; empty for
+// a cursor that keeps none.
+func FullReadTries(cursor json.RawMessage) map[string]FullReadTry {
+	var c struct {
+		Tries map[string]FullReadTry `json:"full_read_tries"`
+	}
+	if json.Unmarshal(cursor, &c) != nil || c.Tries == nil {
+		return map[string]FullReadTry{}
+	}
+	return c.Tries
+}
+
+// KeepFullReadTries is cursor, a JSON object or none, keeping tries in
+// place of those it keeps. One left with nothing else is no cursor.
+func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
+		return cursor
+	}
+	_, kept := fields[fullReadTries]
+	delete(fields, fullReadTries)
+	switch {
+	case len(tries) > 0:
+		fields[fullReadTries] = encodeJSON(tries)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
+}
+
 // ChangeOverlap is how far a time cursor reaches back before the read that
 // set it: "updated after" filters and clocks are not exact, and a row read
 // twice changes nothing.
 var ChangeOverlap = 2 * time.Minute
+
+// FullReadResumer is a ChangeReader whose full read a retry of the same sync
+// takes up where the earlier attempt stopped: a table that attempt read in
+// full is kept, and the read stores the earlier attempt's cursor, so the next
+// change read covers what changed since.
+type FullReadResumer interface {
+	// KeepsFullRead reports a table an attempt that started at cursor saved
+	// read in full as still good for one that starts at cursor fresh.
+	KeepsFullRead(saved, fresh json.RawMessage, table string) bool
+}
+
+// FullReadResume is the full read of a sync that hasn't finished: the sync,
+// when it started and the cursor it took then.
+type FullReadResume struct {
+	SyncID string          `json:"sync_id"`
+	At     time.Time       `json:"at"`
+	Cursor json.RawMessage `json:"cursor"`
+}
+
+// fullReadResume is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadResume = "full_read_resume"
+
+// FullReadResumeOf is the unfinished full read cursor keeps, if any.
+func FullReadResumeOf(cursor json.RawMessage) *FullReadResume {
+	var c struct {
+		Resume *FullReadResume `json:"full_read_resume"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
+		return nil
+	}
+	return c.Resume
+}
+
+// KeepFullReadResume is cursor, a JSON object or none, keeping resume in
+// place of what it keeps. One left with nothing else is no cursor.
+func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
+		return cursor
+	}
+	_, kept := fields[fullReadResume]
+	delete(fields, fullReadResume)
+	switch {
+	case resume != nil:
+		fields[fullReadResume] = encodeJSON(resume)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
+}

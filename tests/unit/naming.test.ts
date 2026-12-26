@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import acme from "../../backend/sample/acme.json";
 import agentBundle from "../../mock/fixtures/agent-bundle.json";
 import contractsBundle from "../../mock/fixtures/agent-bundle-contracts.json";
 import foundryDefinition from "../../mock/fixtures/foundry-definition.json";
+import { ACME_SPLIT } from "../../mock/fixtures/subgraphs";
 import { normName } from "../../mock/graph/extract";
 import {
   MAX_NAMING_KEYS,
   NO_NAMING,
   displayProp,
+  groupsOf,
   isInternal,
   keyText,
   nameRank,
@@ -18,6 +21,7 @@ import {
   shortId,
   type Naming,
 } from "@/web/areas/explore/naming";
+import { checkPlan } from "@/web/areas/ontology/subgraphs";
 
 // The readable-name rules: by the current version's types, names first,
 // then a prop naming the node, then a key that reads as more than an id,
@@ -101,6 +105,114 @@ describe("namingOf", () => {
         definition: { entities: [{ name: "Note" }] },
       }).types.get("Note"),
     ).toEqual({ name: "Note", props: [], key: [], names: [] });
+  });
+});
+
+describe("a version's subgraphs", () => {
+  // The worked split of the sample's draft: core, billing and usage.
+  const cut = checkPlan(
+    { ontologyToml: acme.ontology_toml, mappingsToml: acme.mappings_toml },
+    ACME_SPLIT,
+  );
+  if (!("ontologyToml" in cut)) throw new Error("the worked split is refused");
+  const worked = (ontology_toml: string) =>
+    namingOf({
+      id: "ver_2",
+      format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+      definition: { ...acme, ontology_toml },
+    });
+  const listed = (naming: Naming) =>
+    groupsOf(naming)?.map((g) => ({
+      title: g.title,
+      nodes: [...g.nodes].sort(),
+      edges: [...g.edges].sort(),
+    }));
+
+  it("are none for a whole draft, Definition v1, no version and a broken file", () => {
+    for (const naming of [
+      contracts,
+      shop,
+      v1,
+      NO_NAMING,
+      namingOf({
+        id: "ver_x",
+        format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+        definition: { ontology_toml: "[types.A" },
+      }),
+    ]) {
+      expect(naming.layout).toEqual({ kind: "whole" });
+      expect(groupsOf(naming)).toBeNull();
+    }
+  });
+
+  it("are a split draft's, with where each type and link lives", () => {
+    const naming = worked(cut.ontologyToml);
+    if (naming.layout.kind !== "split") throw new Error("a whole layout");
+    expect(naming.layout.subgraphs.map((s) => s.name)).toEqual([
+      "billing",
+      "core",
+      "usage",
+    ]);
+    expect(naming.layout.homes.types.get("Invoice")).toBe("billing");
+    expect(naming.layout.homes.links.get("usage_of")).toBe("usage");
+    expect(naming.layout.problems).toEqual([]);
+  });
+
+  it("group its labels by subgraph in name order, then its bridges", () => {
+    expect(listed(worked(cut.ontologyToml))).toEqual([
+      {
+        title: "billing",
+        nodes: ["Invoice", "Plan", "Subscription"],
+        edges: ["invoice_for", "on_plan"],
+      },
+      {
+        title: "core",
+        nodes: ["Account", "Commitment", "Contact", "Conversation", "Ticket"],
+        edges: [
+          "attended_by",
+          "contact_at",
+          "conversation_with",
+          "discussed",
+          "promised_to",
+          "requested_by",
+          "ticket_for",
+        ],
+      },
+      { title: "usage", nodes: ["MonthlyUsage"], edges: [] },
+      // Each links two subgraphs: listed once, under neither.
+      { title: "Bridges", nodes: [], edges: ["subscription_of", "usage_of"] },
+    ]);
+  });
+
+  it("group a projected file that would fail the checks, which nothing runs on it", () => {
+    // What a grantee of part of it may be shown: core no longer exports
+    // Account, which the bridges into it need.
+    const projected = worked(
+      cut.ontologyToml.replace('exports = ["Account"]\n', ""),
+    );
+    if (projected.layout.kind !== "split") throw new Error("a whole layout");
+    expect(projected.layout.problems.length).toBeGreaterThan(0);
+    expect(listed(projected)).toEqual(listed(worked(cut.ontologyToml)));
+  });
+
+  it("have no Bridges group when no link crosses", () => {
+    // One subgraph holding everything.
+    const one = checkPlan(
+      { ontologyToml: acme.ontology_toml, mappingsToml: acme.mappings_toml },
+      {
+        subgraphs: { core: { description: "All of it." } },
+        homes: {
+          types: Object.fromEntries(
+            Object.keys(ACME_SPLIT.homes.types).map((t) => [t, "core"]),
+          ),
+        },
+      },
+    );
+    if (!("ontologyToml" in one)) throw new Error("refused");
+    const groups = listed(worked(one.ontologyToml))!;
+    expect(groups.map((g) => g.title)).toEqual(["core"]);
+    expect(groups[0]!.nodes).toHaveLength(9);
+    expect(groups[0]!.edges).toHaveLength(11);
   });
 });
 
