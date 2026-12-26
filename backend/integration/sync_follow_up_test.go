@@ -29,18 +29,25 @@ func (a liveSync) SyncConnector(_ context.Context, r *foundryv1.SyncConnectorReq
 	return &foundryv1.ConnectorSyncResponse{Sync: &foundryv1.ConnectorSync{Id: "next"}}, nil
 }
 
+type liveConnector struct{ FoundryBackendAPI }
+
+func (liveConnector) GetConnector(context.Context, *foundryv1.GetConnectorRequest, ...grpc.CallOption) (*foundryv1.ConnectorResponse, error) {
+	return &foundryv1.ConnectorResponse{Connector: &foundryv1.Connector{LastSync: &foundryv1.ConnectorSync{Id: "live"}}}, nil
+}
+
 func TestSyncConnectorBesideALiveSync(t *testing.T) {
 	op := SyncConnectorOperation{req: &foundryv1.SyncConnectorRequest{WorkspaceId: "ws1", Id: "c1"}}
 	run := func(followUp error) (any, error) {
-		return op.Execute(context.Background(), &Service{Actions: liveSync{followUp: followUp}}, nil, "")
+		return op.Execute(context.Background(), &Service{Actions: liveSync{followUp: followUp}, Foundry: liveConnector{}}, nil, "")
 	}
 
 	got, err := run(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, FoundrySync(&foundryv1.ConnectorSync{Id: "next"}), got)
 
-	_, err = run(status.Error(codes.FailedPrecondition, "this source syncs when pieces arrive"))
-	assert.Equal(t, codes.AlreadyExists, status.Code(err), "a source without follow-ups keeps the first answer")
+	got, err = run(status.Error(codes.FailedPrecondition, "this source syncs when pieces arrive"))
+	assert.NoError(t, err)
+	assert.Equal(t, FoundrySync(&foundryv1.ConnectorSync{Id: "live"}), got, "a source without follow-ups answers the live sync")
 
 	_, err = run(status.Error(codes.Unavailable, "gone"))
 	assert.Equal(t, codes.Unavailable, status.Code(err))

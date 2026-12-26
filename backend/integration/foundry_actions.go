@@ -1119,9 +1119,11 @@ func (o SyncConnectorOperation) Execute(ctx context.Context, s *Service, _ *Iden
 		followUp, followErr := s.Actions.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{
 			WorkspaceId: o.req.GetWorkspaceId(), Id: o.req.GetId(), FollowUp: true,
 		})
-		// A source that takes pieces has no follow-up: it keeps the first answer.
-		if status.Code(followErr) != codes.FailedPrecondition {
-			response, err = followUp, followErr
+		response, err = followUp, followErr
+		// A source that takes pieces has no follow-up: the live sync reads them.
+		if status.Code(followErr) == codes.FailedPrecondition {
+			live, liveErr := s.Foundry.GetConnector(ctx, &foundryv1.GetConnectorRequest{WorkspaceId: o.req.GetWorkspaceId(), Id: o.req.GetId()})
+			response, err = &foundryv1.ConnectorSyncResponse{Sync: live.GetConnector().GetLastSync()}, liveErr
 		}
 	}
 	if err != nil {
