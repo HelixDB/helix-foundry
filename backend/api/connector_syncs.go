@@ -207,6 +207,11 @@ func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connect
 			}
 		}
 	}
+	if c.SyncDailyAt != "" {
+		if next, err := foundrymodel.NextDailyRun(c.SyncDailyAt, time.Now(), max(floor, plan.Sync.Shortest)); err == nil {
+			return &next
+		}
+	}
 	every, ok := plan.Sync.Interval(c.SyncEverySeconds, floor)
 	if !ok {
 		return nil

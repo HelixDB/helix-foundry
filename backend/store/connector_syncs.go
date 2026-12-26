@@ -364,8 +364,8 @@ WHERE id=? AND status='running' AND lease_owner=?`, outcome.RetryAt.UTC(), outco
 		// the next one by it; the outcome, worked out from the old one, gives way.
 		schedule = `UPDATE connectors c JOIN connector_syncs s ON s.connector_id = c.id
 SET c.next_sync_at = ?, c.schedule_paused = NULLIF(?, '')
-WHERE s.id=? AND c.deleted_at IS NULL AND c.sync_every_seconds <=> ? AND c.account_broken IS NULL`
-		scheduleArgs = []any{utcPtr(next.NextSyncAt), next.Paused, id, next.Every}
+WHERE s.id=? AND c.deleted_at IS NULL AND c.sync_every_seconds <=> ? AND COALESCE(c.sync_daily_at, '') = ? AND c.account_broken IS NULL`
+		scheduleArgs = []any{utcPtr(next.NextSyncAt), next.Paused, id, next.Every, next.DailyAt}
 		if next.Generation != nil {
 			schedule += ` AND c.account_generation = ?`
 			scheduleArgs = append(scheduleArgs, *next.Generation)

@@ -189,6 +189,9 @@ type ConnectorScheduleOutcome struct {
 	// Every is the connector's sync_every_seconds the outcome was worked out
 	// from; a schedule the owner changed during the sync stays as they set it.
 	Every *int
+	// DailyAt is its sync_daily_at likewise: every daily time has the same
+	// Every, so Every alone would not show a change.
+	DailyAt string
 	// Generation is the account generation the sync read with (0 for a
 	// connector with a key); nil when it never read the connector. A
 	// connector signed in again since is no longer this outcome's: its pause

@@ -453,6 +453,11 @@ func TestFoundryConnectorRPCs(t *testing.T) {
 		assert.True(t, store.rows[id].NextSyncAt.Equal(want))
 
 		bad := "02:30"
+		// A cancelled sync's next run is the daily time, not an interval away.
+		got := s.nextScheduledSync(ctx, &foundrymodel.Connector{Kind: "stripe", SyncDailyAt: daily}, s.planOrFree(ctx, "ws-1"))
+		require.NotNil(t, got)
+		local := got.In(must(time.LoadLocation("Europe/Berlin")))
+		assert.Equal(t, "02:30", local.Format("15:04"))
 		for _, req := range []*foundryv1.UpdateConnectorRequest{{SyncDailyAt: &bad}, {SyncDailyAt: &daily, SyncEverySeconds: &hourly}} {
 			req.WorkspaceId, req.Id = "ws-1", id
 			_, err = s.UpdateConnector(ctx, req)

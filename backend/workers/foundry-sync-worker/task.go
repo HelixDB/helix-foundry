@@ -588,7 +588,7 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	if err == nil {
 		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}
 		if result.Pushed == nil {
-			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
+			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds, DailyAt: result.SyncDailyAt,
 				Generation: result.AccountGeneration}
 		} else {
 			outcome.Schedule = t.pushedNext(result.Pushed)
@@ -625,11 +625,11 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	case failure.PlanRequired:
 		// Buying the plan again is the fix, and nothing tells the schedule; it checks back daily.
 		day := t.now().Add(24 * time.Hour)
-		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: &day, Paused: message, Every: result.SyncEverySeconds,
+		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: &day, Paused: message, Every: result.SyncEverySeconds, DailyAt: result.SyncDailyAt,
 			Generation: result.AccountGeneration}
 	case failure.Permanent:
 		// The same refusal comes back every time until the owner changes something.
-		schedule = &model.ConnectorScheduleOutcome{Paused: message, Every: result.SyncEverySeconds, Generation: result.AccountGeneration}
+		schedule = &model.ConnectorScheduleOutcome{Paused: message, Every: result.SyncEverySeconds, DailyAt: result.SyncDailyAt, Generation: result.AccountGeneration}
 	case failure.TablesFailed && result.Pushed != nil:
 		// The rest published and the cursor moved on, so what waits beyond
 		// it decides, as after a success: a table that fails alone again
@@ -642,7 +642,7 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 		schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(max(result.StoredRows, rows)))}}
 	default:
 		message = gaveUp
-		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
+		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds, DailyAt: result.SyncDailyAt,
 			Generation: result.AccountGeneration}
 	}
 	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule}
@@ -668,7 +668,11 @@ func (t *Task) pushedNext(pushed *syncer.PushedResult) *model.ConnectorScheduleO
 // manual only. A daily time is kept exactly.
 func (t *Task) next(result syncer.Result) *time.Time {
 	if result.SyncDailyAt != "" {
-		if at, err := model.NextDailySync(result.SyncDailyAt, t.now()); err == nil {
+		gap := result.MinEvery
+		if result.Plan != nil {
+			gap = max(gap, result.Plan.Sync.Shortest)
+		}
+		if at, err := model.NextDailyRun(result.SyncDailyAt, t.now(), gap); err == nil {
 			return &at
 		}
 	}

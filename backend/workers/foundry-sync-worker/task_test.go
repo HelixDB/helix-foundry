@@ -805,6 +805,25 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})
+	// A daily time closer than the kind's shortest interval waits a day; a
+	// daily minimum does not skip the next night.
+	t.Run("keeps the shortest interval before a daily time", func(t *testing.T) {
+		for _, tc := range []struct {
+			daily string
+			floor time.Duration
+			want  time.Time
+		}{
+			{"12:01 UTC", time.Hour, time.Date(2026, time.October, 18, 12, 1, 0, 0, time.UTC)},
+			{"02:30 UTC", 24 * time.Hour, time.Date(2026, time.October, 18, 2, 30, 0, 0, time.UTC)},
+		} {
+			got := syncOnce(t, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+				return syncer.Result{Plan: planNamed(t, "pro"), SyncEverySeconds: seconds(86400), SyncDailyAt: tc.daily, MinEvery: tc.floor}, nil
+			})
+			if !got.Schedule.NextSyncAt.Equal(tc.want) || got.Schedule.DailyAt != tc.daily {
+				t.Fatalf("%s: schedule = %+v", tc.daily, got.Schedule)
+			}
+		}
+	})
 	// A downgrade lowers what an owner's choice may be; the plan's shortest wins.
 	t.Run("raises an interval below the plan's shortest", func(t *testing.T) {
 		got := syncOnce(t, result(planNamed(t, "free"), seconds(3600)))

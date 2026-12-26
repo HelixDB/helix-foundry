@@ -28,3 +28,10 @@ func NextDailySync(daily string, after time.Time) (time.Time, error) {
 	}
 	return next, nil
 }
+
+// NextDailyRun is NextDailySync no sooner than gap after now, the plan's or
+// the kind's shortest interval. A gap over half a day counts as half a day,
+// so a daily minimum does not skip every other day.
+func NextDailyRun(daily string, now time.Time, gap time.Duration) (time.Time, error) {
+	return NextDailySync(daily, now.Add(min(gap, 12*time.Hour)))
+}
