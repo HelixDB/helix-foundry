@@ -323,6 +323,7 @@ export const kinds: MockKind[] = [
   { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
   { name: "google_ads", displayName: "Google Ads", requiresPro: false },
+  { name: "ebay", displayName: "eBay", requiresPro: false },
   {
     name: "amazon_seller",
     displayName: "Amazon Seller Central",
@@ -398,6 +399,175 @@ const object = (
   columns,
   rows,
 });
+
+const ebayObjects = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_type", "booking_entry"],
+    [
+      "amount_converted_from_currency",
+      "amount_converted_from_value",
+      "amount_converted_to_currency",
+      "amount_converted_to_value",
+      "amount_currency",
+      "amount_exchange_rate",
+      "amount_value",
+      "booking_entry",
+      "ebay_collected_tax_amount_converted_from_currency",
+      "ebay_collected_tax_amount_converted_from_value",
+      "ebay_collected_tax_amount_converted_to_currency",
+      "ebay_collected_tax_amount_converted_to_value",
+      "ebay_collected_tax_amount_currency",
+      "ebay_collected_tax_amount_exchange_rate",
+      "ebay_collected_tax_amount_value",
+      "fee_jurisdiction_region_name",
+      "fee_jurisdiction_region_type",
+      "fee_type",
+      "order_id",
+      "order_line_items",
+      "payments_entity",
+      "payout_details_payout_ids",
+      "payout_details_payout_reference",
+      "payout_id",
+      "references",
+      "sales_record_reference",
+      "taxes",
+      "total_fee_amount_converted_from_currency",
+      "total_fee_amount_converted_from_value",
+      "total_fee_amount_converted_to_currency",
+      "total_fee_amount_converted_to_value",
+      "total_fee_amount_currency",
+      "total_fee_amount_exchange_rate",
+      "total_fee_amount_value",
+      "total_fee_basis_amount_converted_from_currency",
+      "total_fee_basis_amount_converted_from_value",
+      "total_fee_basis_amount_converted_to_currency",
+      "total_fee_basis_amount_converted_to_value",
+      "total_fee_basis_amount_currency",
+      "total_fee_basis_amount_exchange_rate",
+      "total_fee_basis_amount_value",
+      "transaction_date",
+      "transaction_id",
+      "transaction_memo",
+      "transaction_status",
+      "transaction_type",
+    ],
+    90,
+  ),
+  object(
+    "payouts",
+    ["payout_id"],
+    [
+      "amount_converted_from_currency",
+      "amount_converted_from_value",
+      "amount_converted_to_currency",
+      "amount_converted_to_value",
+      "amount_currency",
+      "amount_exchange_rate",
+      "amount_value",
+      "bank_reference",
+      "last_attempted_payout_date",
+      "payout_date",
+      "payout_id",
+      "payout_instrument_instrument_type",
+      "payout_instrument_payout_percentage",
+      "payout_memo",
+      "payout_reference",
+      "payout_status",
+      "payout_status_description",
+      "total_amount_converted_from_currency",
+      "total_amount_converted_from_value",
+      "total_amount_converted_to_currency",
+      "total_amount_converted_to_value",
+      "total_amount_currency",
+      "total_amount_exchange_rate",
+      "total_amount_value",
+      "total_fee_converted_from_currency",
+      "total_fee_converted_from_value",
+      "total_fee_converted_to_currency",
+      "total_fee_converted_to_value",
+      "total_fee_currency",
+      "total_fee_exchange_rate",
+      "total_fee_value",
+      "total_fee_details",
+      "transaction_count",
+    ],
+    90,
+  ),
+  object(
+    "orders",
+    ["order_id"],
+    [
+      "buyer_tax_address_country_code",
+      "cancel_status_cancelled_date",
+      "cancel_status_cancel_requests",
+      "cancel_status_cancel_state",
+      "creation_date",
+      "ebay_collect_and_remit_tax",
+      "fulfillment_hrefs",
+      "last_modified_date",
+      "line_items",
+      "order_fulfillment_status",
+      "order_id",
+      "order_payment_status",
+      "payment_summary_payments",
+      "payment_summary_refunds",
+      "payment_summary_total_due_seller_converted_from_currency",
+      "payment_summary_total_due_seller_converted_from_value",
+      "payment_summary_total_due_seller_currency",
+      "payment_summary_total_due_seller_value",
+      "pricing_summary_adjustment_converted_from_currency",
+      "pricing_summary_adjustment_converted_from_value",
+      "pricing_summary_adjustment_currency",
+      "pricing_summary_adjustment_value",
+      "pricing_summary_delivery_cost_converted_from_currency",
+      "pricing_summary_delivery_cost_converted_from_value",
+      "pricing_summary_delivery_cost_currency",
+      "pricing_summary_delivery_cost_value",
+      "pricing_summary_delivery_discount_converted_from_currency",
+      "pricing_summary_delivery_discount_converted_from_value",
+      "pricing_summary_delivery_discount_currency",
+      "pricing_summary_delivery_discount_value",
+      "pricing_summary_fee_converted_from_currency",
+      "pricing_summary_fee_converted_from_value",
+      "pricing_summary_fee_currency",
+      "pricing_summary_fee_value",
+      "pricing_summary_price_discount_converted_from_currency",
+      "pricing_summary_price_discount_converted_from_value",
+      "pricing_summary_price_discount_currency",
+      "pricing_summary_price_discount_value",
+      "pricing_summary_price_subtotal_converted_from_currency",
+      "pricing_summary_price_subtotal_converted_from_value",
+      "pricing_summary_price_subtotal_currency",
+      "pricing_summary_price_subtotal_value",
+      "pricing_summary_tax_converted_from_currency",
+      "pricing_summary_tax_converted_from_value",
+      "pricing_summary_tax_currency",
+      "pricing_summary_tax_value",
+      "pricing_summary_total_converted_from_currency",
+      "pricing_summary_total_converted_from_value",
+      "pricing_summary_total_currency",
+      "pricing_summary_total_value",
+      "program_authenticity_verification_outcome_reason",
+      "program_authenticity_verification_status",
+      "program_ebay_shipping_shipping_label_provided_by",
+      "program_ebay_vault_fulfillment_type",
+      "program_ebay_international_shipping_returns_managed_by",
+      "program_fulfillment_program_fulfilled_by",
+      "sales_record_reference",
+      "seller_id",
+      "total_fee_basis_amount_converted_from_currency",
+      "total_fee_basis_amount_converted_from_value",
+      "total_fee_basis_amount_currency",
+      "total_fee_basis_amount_value",
+      "total_marketplace_fee_converted_from_currency",
+      "total_marketplace_fee_converted_from_value",
+      "total_marketplace_fee_currency",
+      "total_marketplace_fee_value",
+    ],
+    90,
+  ),
+];
 
 const stripeObjects = [
   object(
@@ -12111,6 +12281,46 @@ export function prepare(
       return prepareMetaAds(raw, workspaceId);
     case "google_ads":
       return prepareGoogleAds(raw, workspaceId);
+    case "ebay": {
+      const clientId = String(raw.clientId || "").trim();
+      const marketplaceId = String(raw.marketplaceId || "")
+        .trim()
+        .toUpperCase();
+      const historyStart = String(raw.historyStart || "").trim();
+      if (!clientId || !/^EBAY_[A-Z]{2}(_[A-Z]{2})?$/.test(marketplaceId))
+        return invalid(
+          "enter the eBay App ID and the seller's marketplace ID, such as EBAY_DE",
+        );
+      const secret = String(raw.credentialsJson || "").trim();
+      try {
+        const grant = JSON.parse(secret);
+        if (
+          ![
+            "client_secret",
+            "refresh_token",
+            "signing_key_jwe",
+            "signing_key_private",
+          ].every((key) => String(grant?.[key] || "").trim())
+        )
+          throw new Error();
+      } catch {
+        return invalid(
+          "enter the eBay client secret, refresh token, signing key JWE and Ed25519 private key",
+        );
+      }
+      return {
+        kind,
+        settings: {
+          ebay: {
+            clientId,
+            marketplaceId,
+            ...(historyStart ? { historyStart } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
@@ -12538,6 +12748,11 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("ebay" in s)
+    return {
+      discovery: apiDiscovery(ebayObjects, {}, () => true),
+      settings: s,
+    };
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12987,6 +13202,7 @@ export function hint(src: Source) {
   }
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
+  if (src.kind === "ebay") return "eBay OAuth";
   if (src.kind === "amazon_seller") {
     const token = amazonSecretPair(src.secret).refreshToken;
     return token.length < 12 ? "…" : "Atzr|…" + token.slice(-4);
@@ -13173,6 +13389,7 @@ export function syncTables(
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
           shopify: shopifyTables(),
           meta_ads: metaAdsObjects,
+          ebay: ebayObjects,
           google_ads: googleAdsTables.map((t) =>
             object(t.name, t.key, t.columns, t.rows),
           ),

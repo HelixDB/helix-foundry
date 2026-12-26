@@ -951,6 +951,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
 		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart(),
 			RecentDays: int(g.GetRecentDays())}
+	case *foundryv1.ConnectorConfig_Ebay:
+		e := k.Ebay
+		name, secret = "ebay", strings.TrimSpace(e.GetCredentialsJson())
+		settings = connector.EbaySettings{ClientID: e.GetClientId(), MarketplaceID: e.GetMarketplaceId(), HistoryStart: e.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_AmazonSeller:
 		a := k.AmazonSeller
 		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
@@ -1292,6 +1296,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
 			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart, RecentDays: int32(g.RecentDays),
+		}}}, nil
+	case "ebay":
+		var e connector.EbaySettings
+		if err := json.Unmarshal(settings, &e); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: e.ClientID, MarketplaceId: e.MarketplaceID, HistoryStart: e.HistoryStart,
 		}}}, nil
 	case "amazon_seller":
 		var a connector.AmazonSellerSettings

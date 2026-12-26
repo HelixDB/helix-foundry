@@ -6,6 +6,7 @@ import {
   Globe2,
   ReceiptText,
   Rocket,
+  ShoppingBag,
   Sheet,
   Workflow,
   type LucideIcon,
@@ -99,6 +100,7 @@ const labels: Record<string, string> = {
   klaviyo: "Klaviyo",
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
+  ebay: "eBay",
   amazon_seller: "Amazon Seller Central",
   triple_whale: "Triple Whale",
   sevdesk: "sevdesk",
@@ -139,6 +141,7 @@ const generic: Record<string, LucideIcon> = {
   dealhub: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
+  ebay: ShoppingBag,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

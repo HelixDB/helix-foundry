@@ -1147,6 +1147,7 @@ export type ConnectorKindName =
   | "triple_whale"
   | "meta_ads"
   | "google_ads"
+  | "ebay"
   | "amazon_seller"
   | "sevdesk"
   | "dealhub"
@@ -1745,6 +1746,14 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
+type EbayConnectorConfig = {
+  clientId?: string;
+  marketplaceId?: string;
+  historyStart?: string;
+  /** Write only. */
+  credentialsJson?: string;
+};
+
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
  * Ads API with the customer's own Google credential (no developer token):
@@ -1984,6 +1993,7 @@ export type ConnectorConfig = (
   | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
+  | { ebay: EbayConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }

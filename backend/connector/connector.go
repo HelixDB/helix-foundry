@@ -644,6 +644,10 @@ type Endpoints struct {
 	Meta string
 	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
 	GoogleAds string
+	// Ebay is eBay's REST API root (tokens and Fulfillment); EbayFinances the
+	// Finances API's.
+	Ebay         string
+	EbayFinances string
 	// AmazonSeller is the Selling Partner API's root, "{region}" where the
 	// region goes (na, eu, fe); tests give one without it, which every
 	// region's requests reach. AmazonLWA is Login with Amazon's token
@@ -663,26 +667,28 @@ type Endpoints struct {
 
 func DefaultEndpoints() Endpoints {
 	return Endpoints{
-		Stripe:      "https://api.stripe.com",
-		WorkOS:      "https://api.workos.com",
-		PostHogUS:   "https://us.posthog.com",
-		PostHogEU:   "https://eu.posthog.com",
-		GitHub:      "https://api.github.com",
-		Linear:      "https://api.linear.app",
-		Calcom:      "https://api.cal.com",
-		Granola:     "https://public-api.granola.ai",
-		Slack:       "https://slack.com/api",
-		Notion:      "https://api.notion.com",
-		Google:      "https://www.googleapis.com",
-		GoogleToken: "https://oauth2.googleapis.com/token",
-		Databuddy:   "https://api.databuddy.cc",
-		Attio:       "https://api.attio.com",
-		HubSpot:     "https://api.hubapi.com",
-		Klaviyo:     "https://a.klaviyo.com",
-		Atlassian:   "https://{site}.atlassian.net",
-		Shopify:     "https://{shop}.myshopify.com",
-		BigQuery:    "https://bigquery.googleapis.com",
-		GoogleAds:   "https://googleads.googleapis.com",
+		Stripe:       "https://api.stripe.com",
+		WorkOS:       "https://api.workos.com",
+		PostHogUS:    "https://us.posthog.com",
+		PostHogEU:    "https://eu.posthog.com",
+		GitHub:       "https://api.github.com",
+		Linear:       "https://api.linear.app",
+		Calcom:       "https://api.cal.com",
+		Granola:      "https://public-api.granola.ai",
+		Slack:        "https://slack.com/api",
+		Notion:       "https://api.notion.com",
+		Google:       "https://www.googleapis.com",
+		GoogleToken:  "https://oauth2.googleapis.com/token",
+		Databuddy:    "https://api.databuddy.cc",
+		Attio:        "https://api.attio.com",
+		HubSpot:      "https://api.hubapi.com",
+		Klaviyo:      "https://a.klaviyo.com",
+		Atlassian:    "https://{site}.atlassian.net",
+		Shopify:      "https://{shop}.myshopify.com",
+		BigQuery:     "https://bigquery.googleapis.com",
+		Ebay:         "https://api.ebay.com",
+		EbayFinances: "https://apiz.ebay.com",
+		GoogleAds:    "https://googleads.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
@@ -766,6 +772,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A search stream of a quarter's search terms may take minutes to send.
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
+		&ebayKind{api: endpoints.Ebay, finances: endpoints.EbayFinances, http: saas},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},

@@ -896,6 +896,7 @@ const secretFields: Partial<Record<string, string>> = {
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
   google_ads: "credentialsJson",
+  ebay: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
@@ -1008,6 +1009,8 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("ebay" in settings)
+    return { ebay: { credentialsJson: "", ...settings.ebay } };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
   if ("amazonSeller" in settings)

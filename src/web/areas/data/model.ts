@@ -100,6 +100,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "klaviyo",
   "meta_ads",
   "google_ads",
+  "ebay",
   "amazon_seller",
   "triple_whale",
   "sevdesk",
@@ -1742,6 +1743,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "ebay",
+    "eBay",
+    "Transactions, fees, payouts and orders of one eBay seller account",
+    "applications",
+  ],
+  [
     "amazon_seller",
     "Amazon Seller Central",
     "Orders, finances and fees, inventory, listings, returns, reimbursements and sales and traffic",
@@ -2662,6 +2669,16 @@ export type ConnectionForm =
       historyStart: string;
     }
   | {
+      kind: "ebay";
+      clientId: string;
+      marketplaceId: string;
+      historyStart: string;
+      clientSecret: string;
+      refreshToken: string;
+      signingKeyJwe: string;
+      signingKeyPrivate: string;
+    }
+  | {
       kind: "google_ads";
       // Both credentials stay in the form; `auth` says which is sent: a
       // JSON key (a service account's, or authorized-user JSON) or the
@@ -2912,6 +2929,17 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
       return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+    case "ebay":
+      return {
+        kind,
+        clientId: "",
+        marketplaceId: "",
+        historyStart: "",
+        clientSecret: "",
+        refreshToken: "",
+        signingKeyJwe: "",
+        signingKeyPrivate: "",
+      };
     case "google_ads":
       return {
         kind,
@@ -3346,6 +3374,15 @@ export function formFromConfig(
         form,
         (config as { shopify: ShopifyConnectorConfig }).shopify,
       );
+    case "ebay": {
+      if (!("ebay" in config)) return form;
+      const {
+        clientId = "",
+        marketplaceId = "",
+        historyStart = "",
+      } = config.ebay;
+      return { ...form, clientId, marketplaceId, historyStart };
+    }
     case "google_ads": {
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
@@ -4333,6 +4370,32 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "ebay": {
+      const client_secret = form.clientSecret.trim(),
+        refresh_token = form.refreshToken.trim(),
+        signing_key_jwe = form.signingKeyJwe.trim(),
+        signing_key_private = form.signingKeyPrivate.trim();
+      return {
+        ebay: {
+          clientId: form.clientId.trim(),
+          marketplaceId: form.marketplaceId.trim(),
+          ...(form.historyStart ? { historyStart: form.historyStart } : {}),
+          ...(client_secret ||
+          refresh_token ||
+          signing_key_jwe ||
+          signing_key_private
+            ? {
+                credentialsJson: JSON.stringify({
+                  client_secret,
+                  refresh_token,
+                  signing_key_jwe,
+                  signing_key_private,
+                }),
+              }
+            : {}),
+        },
+      };
+    }
     case "google_ads": {
       // An OAuth grant is sent whole or not at all: a blank one keeps the
       // stored credential, and the form requires every part once one is set.
@@ -4535,6 +4598,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the integration secret";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
+    case "ebay":
+      return "the client secret, refresh token and signing key";
     case "google_ads":
       return form.auth === "oauth"
         ? "the client secret and refresh token"
@@ -4569,6 +4634,13 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "ebay":
+      return [
+        form.clientSecret,
+        form.refreshToken,
+        form.signingKeyJwe,
+        form.signingKeyPrivate,
+      ].every((part) => part.trim());
     case "google_ads":
       return form.auth === "oauth"
         ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
@@ -4662,6 +4734,8 @@ export function suggestedName(
     }
     case "klaviyo":
       return "Klaviyo";
+    case "ebay":
+      return "eBay";
     case "google_ads": {
       const ids = form.customerIds.split(/[\s,]+/).filter(Boolean);
       return ids.length === 1
@@ -4840,6 +4914,7 @@ export function sourceSummary(c: Connector): string {
     return restTarget(config.rest.definitionJson || "")?.origin || "";
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
+  if ("ebay" in config) return config.ebay.marketplaceId || "";
   if ("googleAds" in config) {
     const g = config.googleAds,
       ids = g.customerIds || [];

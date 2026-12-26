@@ -61,7 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
+  // meta_ads, google_ads, ebay, amazon_seller, triple_whale, sevdesk, dealhub,
   // apollo, rest, clay or events.
   string kind = 1;
   string display_name = 2;
@@ -1059,6 +1059,8 @@ message ConnectorConfig {
     // 45 and 46 are taken by kinds that have yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
+    // 49 is taken by a kind that has yet to land.
+    EbayConnectorConfig ebay = 50;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -5783,4 +5785,17 @@ message RESTConnectorConfig {
   // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
   // Write-only.
   string credential = 2;
+}
+
+// EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.
+message EbayConnectorConfig {
+  // The app's App ID.
+  string client_id = 1;
+  // The seller's marketplace, such as EBAY_DE.
+  string marketplace_id = 2;
+  // Optional YYYY-MM-DD. By default the last 90 days are read.
+  string history_start = 3;
+  // Write only: JSON with client_secret, refresh_token, signing_key_jwe and
+  // signing_key_private. Omit when updating the settings to keep it.
+  string credentials_json = 4;
 }

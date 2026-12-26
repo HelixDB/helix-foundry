@@ -2015,6 +2015,21 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestEbayConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	want := &foundryv1.EbayConnectorConfig{ClientId: "fixture-app", MarketplaceId: "EBAY_DE", HistoryStart: "2025-01-01"}
+	input := proto.CloneOf(want)
+	input.CredentialsJson = `{"client_secret":"fixture-client"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: input}})
+	if err != nil || kind.Name() != "ebay" || secretless || src.Secret != input.CredentialsJson {
+		t.Fatalf("eBay credential did not reach the connector: %v", err)
+	}
+	out, err := configToProto(kind.Name(), src.Settings)
+	if err != nil || !proto.Equal(out.GetEbay(), want) {
+		t.Fatal("returned configuration did not match the non-secret settings")
+	}
+}
+
 // A Google Ads connector stores its manager account, its accounts as
 // 10 digits and its first day of history; the credential never comes back.
 func TestGoogleAdsConnectorConfig(t *testing.T) {
