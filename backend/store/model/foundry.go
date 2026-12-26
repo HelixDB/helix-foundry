@@ -459,7 +459,8 @@ type FoundryDocumentSetOwner struct {
 	// for it ("notes"); it never changes.
 	Stream string
 	// OverCap counts documents offered past the limit on the last full
-	// read of this stream. Change reads cannot tell how many still lie beyond it.
+	// read of this stream, 0 once it is turned off. Change reads cannot tell
+	// how many still lie beyond it.
 	OverCap int64
 }
 

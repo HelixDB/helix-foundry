@@ -731,13 +731,8 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 		if s.reading == readingFull && s.pause != paused {
 			// Count offers, not the size of the set: a document within the
 			// limit may have failed to download or been too large to keep.
-			over := int64(max(0, s.offers-cmp.Or(s.Keep.Newest(), d.r.s.MaxPerStream)))
-			if over != s.overCap {
-				sync := d.r.sync
-				if err := d.r.s.DB.SetConnectorDocumentsOverCap(ctx, sync.WorkspaceID, s.setID, over, sync.ID, leaseOwner(sync)); err != nil {
-					return d.fail(published(err, "record documents past the "+s.Name+" limit"))
-				}
-				s.overCap = over
+			if err := d.leftOut(ctx, s, int64(max(0, s.offers-cmp.Or(s.Keep.Newest(), d.r.s.MaxPerStream)))); err != nil {
+				return err
 			}
 		}
 		if s.pause == catchingUp && s.reading == readingFull {
@@ -752,21 +747,42 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 	return nil
 }
 
+// leftOut records how many documents past its limit the stream's last full
+// read offered, when that changed.
+func (d *documents) leftOut(ctx context.Context, s *stream, over int64) error {
+	if over == s.overCap {
+		return nil
+	}
+	sync := d.r.sync
+	if err := d.r.s.DB.SetConnectorDocumentsOverCap(ctx, sync.WorkspaceID, s.setID, over, sync.ID, leaseOwner(sync)); err != nil {
+		return d.fail(published(err, "record documents past the "+s.Name+" limit"))
+	}
+	s.overCap = over
+	return nil
+}
+
 // prune empties the connector's sets that this sync writes no stream of:
 // the stream was turned off, or its table is no longer synced. Each set
 // stays, so turning the stream on again fills the same one. A paused
 // stream is written, so its set stays as it is, and so does a kept one's.
 func (d *documents) prune(ctx context.Context) error {
 	for _, set := range d.sets {
-		if d.streams[set.Owner.Stream] != nil || d.kept[set.Owner.Stream] || set.Documents == 0 {
+		if d.streams[set.Owner.Stream] != nil || d.kept[set.Owner.Stream] {
 			continue
 		}
-		held, err := d.index(ctx, set.ID)
-		if err != nil {
+		s := &stream{Stream: connector.Stream{Name: set.Owner.Stream}, setID: set.ID, overCap: set.Owner.OverCap}
+		// Nothing is read of the stream now, so nothing is left out of it.
+		if err := d.leftOut(ctx, s, 0); err != nil {
 			return err
 		}
-		s := &stream{Stream: connector.Stream{Name: set.Owner.Stream}, setID: set.ID, held: held}
-		if err := d.remove(ctx, s, slices.Collect(maps.Keys(held))); err != nil {
+		if set.Documents == 0 {
+			continue
+		}
+		var err error
+		if s.held, err = d.index(ctx, set.ID); err != nil {
+			return err
+		}
+		if err := d.remove(ctx, s, slices.Collect(maps.Keys(s.held))); err != nil {
 			return err
 		}
 	}

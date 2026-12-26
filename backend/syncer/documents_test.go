@@ -722,6 +722,21 @@ func TestSyncerDocuments(t *testing.T) {
 			t.Fatalf("transcripts = %v", got)
 		}
 	})
+	t.Run("a stream turned off leaves no document out", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, n2, n1)
+		kind.streams = []connector.Stream{notesStream, transcriptsStream}
+		f := newNoteFixture(t, kind)
+		f.syncer.MaxPerStream = 1
+		f.run(t, "sync-1")
+		if got := f.store.setOf("transcripts").Owner.OverCap; got != 1 {
+			t.Fatalf("documents past the cap = %d, want 1", got)
+		}
+		kind.streams = []connector.Stream{notesStream}
+		f.run(t, "sync-2")
+		if off, on := f.store.setOf("transcripts").Owner.OverCap, f.store.setOf("notes").Owner.OverCap; off != 0 || on != 1 {
+			t.Fatalf("documents past the cap = %d of the stream turned off, %d of the other", off, on)
+		}
+	})
 	// A table that turns unavailable fails alone and keeps its snapshot, so
 	// its stream's set keeps its documents too.
 	t.Run("keeps the set of a stream whose table turned unavailable", func(t *testing.T) {
