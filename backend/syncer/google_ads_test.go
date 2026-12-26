@@ -285,7 +285,8 @@ func TestGoogleAdsWindowSync(t *testing.T) {
 }
 
 // A window never merges into rows of another account: after an account change
-// one report fails to read and keeps the old account's rows.
+// one report fails to read and keeps the old account's rows. It fails alone,
+// named, while the others take the window's days.
 func TestGoogleAdsWindowAfterAccountChange(t *testing.T) {
 	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
 	f := googleAdsFixture(t, "pro", account)
@@ -294,16 +295,41 @@ func TestGoogleAdsWindowAfterAccountChange(t *testing.T) {
 	f.store.tables["campaign_daily"].SourceScope = "another account"
 	before := f.snapshotRows(t, "campaign_daily")
 	account.mu.Lock()
-	account.spans = nil
+	account.clicks = map[string]int{googleAdsDay(3): 7}
 	account.mu.Unlock()
-	sync := newSync("window")
-	sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
-	_, err := f.syncer.Run(context.Background(), sync)
-	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "full first") {
+	window := func(id string) *Failure {
+		sync := newSync(id)
+		sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+		_, err := f.syncer.Run(context.Background(), sync)
+		return failure(t, err)
+	}
+	if fl := window("window-1"); fl.Permanent || !fl.TablesFailed || fl.Message != "table campaign_daily wasn't updated: its stored days "+
+		"may be of other settings, which only a sync in full replaces; the other tables synced" {
 		t.Fatalf("failure = %+v", fl)
 	}
-	if len(account.spans) != 0 || !slices.Equal(f.snapshotRows(t, "campaign_daily"), before) {
-		t.Fatalf("the window read %v", account.spans)
+	if !slices.Equal(f.snapshotRows(t, "campaign_daily"), before) {
+		t.Fatalf("the window wrote %v", f.snapshotRows(t, "campaign_daily"))
+	}
+	if rows := f.snapshotRows(t, "campaign_device_daily"); len(rows) != 1 || !strings.Contains(rows[0], `"clicks":7`) {
+		t.Fatalf("campaign days by device = %v", rows)
+	}
+	// With no report left to read, the window is refused for good.
+	scopes := map[string]string{}
+	for name, table := range f.store.tables {
+		if scopes[name] = table.SourceScope; table.SourceScope != "" {
+			table.SourceScope = "another account"
+		}
+	}
+	account.mu.Lock()
+	account.spans = nil
+	account.mu.Unlock()
+	if fl := window("window-2"); !fl.Permanent || !strings.Contains(fl.Message, "full first") || len(account.spans) != 0 {
+		t.Fatalf("failure = %+v, read %v", fl, account.spans)
+	}
+	for name, table := range f.store.tables {
+		if name != "campaign_daily" {
+			table.SourceScope = scopes[name]
+		}
 	}
 	// A change sync reads that table in full, never merging into it.
 	f.run(t, "sync-2")

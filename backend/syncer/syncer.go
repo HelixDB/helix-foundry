@@ -1478,6 +1478,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 
 // readWindow reads the sync's days again of the stored daily tables and
 // merges them: every other row and table stays, as does the change cursor.
+// A report stored under other settings fails alone (failOtherScope).
 func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *foundryplan.Plan, res Result) (Result, error) {
 	reader, ok := r.kind.(connector.WindowReader)
 	from, ferr := time.Parse(time.DateOnly, r.sync.WindowStart)
@@ -1486,22 +1487,32 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 		return res, &Failure{Message: "this source can't sync that window of days", Permanent: true}
 	}
 	var read []connector.Table
+	var other []string
 	for _, t := range tables {
 		p := r.previous[t.Name]
 		if p == nil || !reader.Windows(t.Name) {
+			continue
+		}
+		if r.otherScope(t.Name) {
+			other = append(other, t.Name)
 			continue
 		}
 		if len(t.Columns) == 0 {
 			_ = json.Unmarshal(p.Columns, &t.Columns) // written by jsonArray, always an array
 			t.PrimaryKey = prevKey(p)
 		}
-		if p.SourceScope != r.scopes[t.Name] {
-			return res, &Failure{Message: "sync the connection in full first: its stored days may be of other settings", Permanent: true}
-		}
 		read = append(read, t)
 	}
-	if len(read) == 0 {
+	switch {
+	case len(read) == 0 && len(other) > 0:
+		return res, &Failure{Message: "sync the connection in full first: its stored days may be of other settings", Permanent: true}
+	case len(read) == 0:
 		return res, &Failure{Message: "no daily report has synced yet: sync the connection in full first", Permanent: true}
+	}
+	for _, table := range other {
+		if err := r.failOtherScope(ctx, table); err != nil {
+			return r.result(res), err
+		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
 		columns: map[string][]connector.Column{}}
