@@ -72,6 +72,8 @@ type ebayFake struct {
 	// answers every GraphQL query with that error code.
 	status   map[string]int
 	graphErr string
+	// refuses answers a path with an HTTP status and one of eBay's error IDs.
+	refuses map[string][2]int
 	// retryAfter is the Retry-After such an answer carries, "" for none.
 	retryAfter string
 	calls      []string
@@ -168,6 +170,11 @@ func (f *ebayFake) serve() string {
 			fmt.Fprint(w, `{"errors":[{"errorId":2001,"message":"Too many requests"}]}`)
 			return
 		}
+		if refusal, ok := f.refuses[r.URL.Path]; ok {
+			w.WriteHeader(refusal[0])
+			fmt.Fprintf(w, `{"errors":[{"errorId":%d,"message":"not found"}]}`, refusal[1])
+			return
+		}
 		if r.URL.Path == "/graphql" {
 			f.graphql(w, r)
 			return
@@ -180,7 +187,7 @@ func (f *ebayFake) serve() string {
 		q := r.URL.Query()
 		if strings.HasPrefix(r.URL.Path, "/sell/finances/") && f.signWith != nil {
 			if why := ebayCheckSignature(r, f.signWith); why != "" {
-				w.WriteHeader(http.StatusBadRequest)
+				w.WriteHeader(http.StatusForbidden)
 				fmt.Fprintf(w, `{"errors":[{"errorId":215001,"message":%q}]}`, why)
 				return
 			}
@@ -594,8 +601,28 @@ func TestEbayDiscover(t *testing.T) {
 		}
 		other, _ := ebayTestKey(t)
 		_, err = k.Discover(context.Background(), ebaySource(t, k, "", other))
-		if got := refusedMessage(t, err); !strings.Contains(got, "signature") {
+		var rejected *AuthError
+		if got := refusedMessage(t, err); !strings.Contains(got, "check the signing key's private key") || !errors.As(err, &rejected) {
 			t.Fatalf("a wrong key: %q", got)
+		}
+		// eBay failing to check a signature says nothing of the key.
+		f.refuses = map[string][2]int{"/sell/finances/v1/transaction": {http.StatusForbidden, 215002}}
+		t.Cleanup(func() { f.refuses = nil })
+		for _, key := range []string{key, ""} {
+			_, err = k.Discover(context.Background(), ebaySource(t, k, "", key))
+			if got := refusedMessage(t, err); !strings.Contains(got, "Helix will retry") || errors.As(err, &rejected) {
+				t.Fatalf("a check eBay couldn't make: %q", got)
+			}
+		}
+	})
+
+	t.Run("a seller without feedback", func(t *testing.T) {
+		f.refuses = map[string][2]int{"/commerce/feedback/v1/feedback": {http.StatusBadRequest, 501039},
+			"/commerce/feedback/v1/feedback_rating_summary": {http.StatusNotFound, 501023}}
+		t.Cleanup(func() { f.refuses = nil })
+		d, err := k.Discover(context.Background(), ebaySource(t, k, "", ""))
+		if err != nil || len(d.Unavailable) != 0 || len(d.Tables) != len(ebayTables) {
+			t.Fatalf("Discover = %v, unavailable %v", err, d.Unavailable)
 		}
 	})
 

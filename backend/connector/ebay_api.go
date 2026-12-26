@@ -175,6 +175,11 @@ type ebayScopeError struct{ message string }
 
 func (e *ebayScopeError) Error() string { return "eBay refused the call: " + e.message }
 
+// ebayRefusal is the ID of the error a REST answer refused a call with.
+type ebayRefusal int
+
+func (e ebayRefusal) Error() string { return "eBay error " + strconv.Itoa(int(e)) }
+
 // ebaySignatureError is Finances refusing an unsigned, or badly signed, request.
 type ebaySignatureError struct{ id int }
 
@@ -256,6 +261,10 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 			return nil
 		case status == http.StatusNoContent:
 			return nil
+		// eBay's own failures to read a key, and a signature it dates past or
+		// ahead of its clock: signed again, the request may pass.
+		case id == 215002 || id == 215003 || id == 215123 || id == 215113 || id == 215114:
+			return refused(ebayRefusal(id), "eBay could not check the request's signature (error %d); Helix will retry", id)
 		case id >= 215000 && id <= 215999:
 			return &ebaySignatureError{id: id}
 		case status == http.StatusUnauthorized && !retried:
@@ -270,7 +279,7 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 		case status >= 500:
 			return refused(nil, "eBay failed (HTTP %d) on %s; Helix will retry", status, path)
 		}
-		return refused(nil, "eBay refused %s (HTTP %d): %s", path, status, cmp.Or(message, "no reason given"))
+		return refused(ebayRefusal(id), "eBay refused %s (HTTP %d): %s", path, status, cmp.Or(message, "no reason given"))
 	}
 }
 
@@ -416,7 +425,7 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 		case errors.As(err, &sig) && r.client.signer == nil:
 			p.why[probe.group] = ebayUnsigned
 		case errors.As(err, &sig):
-			return nil, refused(nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
+			return nil, rejectedCredential("eBay", nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
 		case err != nil:
 			return nil, err
 		}
@@ -691,7 +700,7 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 		query := url.Values{"user_id": {r.user.Username}, "feedback_type": {"FEEDBACK_RECEIVED"}, "sort": {"TIME"},
 			"limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa(offset)}}
 		if err := r.client.get(ctx, false, "/commerce/feedback/v1/feedback", query, false, &page); err != nil {
-			return err
+			return ebayNoFeedback(err)
 		}
 		for _, f := range page.Entries {
 			if err := write("feedback", ebayFeedbackRow(f)); err != nil {
@@ -702,6 +711,16 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 			return nil
 		}
 	}
+}
+
+// ebayNoFeedback is err but for eBay's "not found" of a seller no one has
+// left feedback for, which is none.
+func ebayNoFeedback(err error) error {
+	var id ebayRefusal
+	if errors.As(err, &id) && (id == 501039 || id == 501023) {
+		return nil
+	}
+	return err
 }
 
 // ebayRatingTypes are the rating summaries eBay keeps.
@@ -715,7 +734,7 @@ func (r *ebayRead) ratings(ctx context.Context, write ebayWrite) error {
 			Summaries []map[string]any `json:"feedbackRatingSummary"`
 		}
 		query := url.Values{"user_id": {r.user.Username}, "filter": {"ratingType:" + kind}}
-		if err := r.client.get(ctx, false, "/commerce/feedback/v1/feedback_rating_summary", query, false, &page); err != nil {
+		if err := ebayNoFeedback(r.client.get(ctx, false, "/commerce/feedback/v1/feedback_rating_summary", query, false, &page)); err != nil {
 			return err
 		}
 		for _, s := range page.Summaries {
