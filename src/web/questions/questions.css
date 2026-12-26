@@ -248,9 +248,6 @@
   font-size: var(--hf-text-md);
   font-weight: 600;
 }
-.qf-review-title:focus {
-  outline: none;
-}
 .qf-review-list {
   display: grid;
   gap: 0;
