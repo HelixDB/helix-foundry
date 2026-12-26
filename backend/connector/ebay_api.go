@@ -707,9 +707,10 @@ func (r *ebayRead) funds(ctx context.Context, write ebayWrite) error {
 }
 
 // feedback reads the feedback the seller received, newest first; limit 0
-// reads it all, else one page of limit.
+// reads it all, else one page of limit. New feedback moves the rest down,
+// onto the next page, so each is written once.
 func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) error {
-	size := cmp.Or(limit, 200)
+	size, seen := cmp.Or(limit, 200), map[string]bool{}
 	for offset := 0; ; {
 		var page struct {
 			Entries    []map[string]any `json:"feedbackEntries"`
@@ -723,6 +724,11 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 			return ebayNoFeedback(err)
 		}
 		for _, f := range page.Entries {
+			id := ebayString(f, "feedbackId")
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 			if err := write("feedback", ebayFeedbackRow(f)); err != nil {
 				return err
 			}

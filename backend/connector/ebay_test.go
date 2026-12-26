@@ -936,6 +936,13 @@ func TestEbayPages(t *testing.T) {
 		}
 	}
 
+	feedback := func() {
+		f.feedback = nil
+		for i := range 250 {
+			f.feedback = append(f.feedback, map[string]any{"feedbackId": fmt.Sprintf("FB%03d", i), "feedbackEnteredDate": ebayDays(1)})
+		}
+	}
+
 	t.Run("an order that leaves the list hides none", func(t *testing.T) {
 		orders()
 		left := false
@@ -966,16 +973,31 @@ func TestEbayPages(t *testing.T) {
 
 	t.Run("pages eBay caps below their limit hide none", func(t *testing.T) {
 		orders()
-		f.feedback = nil
-		for i := range 250 {
-			f.feedback = append(f.feedback, map[string]any{"feedbackId": fmt.Sprintf("FB%03d", i), "feedbackEnteredDate": ebayDays(1)})
-		}
+		feedback()
 		f.most = 90
 		t.Cleanup(func() { f.most = 0 })
 		for table, want := range map[string]int{"orders": 401, "feedback": 250} {
 			if sink, err := read(table); err != nil || len(sink.rows) != want {
 				t.Errorf("read %d of %s, want %d: %v", len(sink.rows), table, want, err)
 			}
+		}
+	})
+
+	t.Run("feedback left during the read repeats none", func(t *testing.T) {
+		feedback()
+		left := false
+		f.paged = func() {
+			if !left {
+				left, f.feedback = true, append([]map[string]any{{"feedbackId": "FBnew", "feedbackEnteredDate": ebayDays(0)}}, f.feedback...)
+			}
+		}
+		t.Cleanup(func() { f.paged = nil })
+		sink, err := read("feedback")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Compact(ebayColumn(sink.rows, "feedback_id")); len(got) != 250 || len(sink.rows) != 250 {
+			t.Fatalf("read %d feedback in %d rows", len(got), len(sink.rows))
 		}
 	})
 
