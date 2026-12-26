@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -27,6 +28,9 @@ const (
 	ebayFinancesYears    = 5
 	ebayFulfillmentsDays = 90
 )
+
+// ebayTestTime bounds a test, inside the 60s the site waits for one.
+const ebayTestTime = 40 * time.Second
 
 // ebayEarliestHistory is the earliest history start a connector takes:
 // Finances, the deepest of eBay's reads, reaches five years back.
@@ -395,6 +399,19 @@ func ebayLater(a, b time.Time) time.Time {
 // unavailable. A test shows the rows those pages hold and stores the seller
 // in the settings (EbaySellerChanged).
 func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	if !src.ForSync {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, ebayTestTime)
+		defer cancel()
+	}
+	d, err := k.discover(ctx, src)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return Discovery{}, refused(err, "eBay took too long to answer; try again")
+	}
+	return d, err
+}
+
+func (k *ebayKind) discover(ctx context.Context, src Source) (Discovery, error) {
 	r, err := k.read(ctx, src)
 	if err != nil {
 		return Discovery{}, err
@@ -555,7 +572,7 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		case ebayFeedback:
 			err = r.feedback(ctx, 0, write)
 		case ebayRatings:
-			err = r.ratings(ctx, write)
+			err = r.ratings(ctx, ebayRatingTypes, write)
 		}
 		if err != nil {
 			return tables, err

@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 )
 
@@ -352,14 +353,20 @@ type ebayProbes struct {
 	preview map[string][]map[string]any
 }
 
-// probe asks each group's read for one page. Previews are only a test's.
+// probe asks each group's read for one page, a few at a time. Previews are
+// only a test's.
 func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error) {
 	p := &ebayProbes{why: map[ebayGroup]string{}, preview: map[string][]map[string]any{}}
 	limit := 1
 	if preview {
 		limit = 5
 	}
+	var mu sync.Mutex // guards p
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(ebayBurst)
 	sample := func(table string, row map[string]any) error {
+		mu.Lock()
+		defer mu.Unlock()
 		if preview && len(p.preview[table]) < 5 {
 			p.preview[table] = append(p.preview[table], row)
 		}
@@ -411,26 +418,31 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 		{ebayCancellations, func() error { return r.graphPage(ctx, ebayGraphOf[ebayCancellations], since, r.now, limit, sample) }},
 		{ebayInquiries, func() error { return r.graphPage(ctx, ebayGraphOf[ebayInquiries], since, r.now, limit, sample) }},
 		{ebayFeedback, func() error { return r.feedback(ctx, max(limit, 25), sample) }},
-		{ebayRatings, func() error { return r.ratings(ctx, sample) }},
+		{ebayRatings, func() error { return r.ratings(ctx, ebayRatingTypes[:1], sample) }},
 	}
 	for _, probe := range probes {
-		err := probe.read()
-		var (
-			scope *ebayScopeError
-			sig   *ebaySignatureError
-		)
-		switch {
-		case errors.As(err, &scope):
-			p.why[probe.group] = ebayLacks(probe.group)
-		case errors.As(err, &sig) && r.client.signer == nil:
-			p.why[probe.group] = ebayUnsigned
-		case errors.As(err, &sig):
-			return nil, rejectedCredential("eBay", nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
-		case err != nil:
-			return nil, err
-		}
+		g.Go(func() error {
+			err := probe.read()
+			var (
+				scope *ebayScopeError
+				sig   *ebaySignatureError
+			)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.As(err, &scope):
+				p.why[probe.group] = ebayLacks(probe.group)
+			case errors.As(err, &sig) && r.client.signer == nil:
+				p.why[probe.group] = ebayUnsigned
+			case errors.As(err, &sig):
+				return rejectedCredential("eBay", nil, "eBay refused the request's signature (error %d); check the signing key's private key and JWE, made together by the Key Management API", sig.id)
+			case err != nil:
+				return err
+			}
+			return nil
+		})
 	}
-	return p, nil
+	return p, g.Wait()
 }
 
 // ebayWindows splits [from, to) into windows of at most days days.
@@ -731,9 +743,9 @@ func ebayNoFeedback(err error) error {
 var ebayRatingTypes = []string{"OVERALL_EXPERIENCE", "ON_TIME_DELIVERY", "DSR_ITEM_AS_DESCRIBED", "DSR_COMMUNICATION",
 	"DSR_SHIPPING_CHARGES", "DSR_SHIPPING_TIME", "ITEM_RATING"}
 
-// ratings reads the seller's rating summary of each rating type.
-func (r *ebayRead) ratings(ctx context.Context, write ebayWrite) error {
-	for _, kind := range ebayRatingTypes {
+// ratings reads the seller's rating summary of each of the rating types.
+func (r *ebayRead) ratings(ctx context.Context, types []string, write ebayWrite) error {
+	for _, kind := range types {
 		var page struct {
 			Summaries []map[string]any `json:"feedbackRatingSummary"`
 		}

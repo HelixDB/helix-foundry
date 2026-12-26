@@ -87,6 +87,14 @@ func newEbayFake(t *testing.T) *ebayFake {
 		status: map[string]int{}}
 }
 
+// edit changes the fake between reads: a test eBay refused may have calls
+// still under way.
+func (f *ebayFake) edit(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
 func (f *ebayFake) count(prefix string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -572,8 +580,8 @@ func TestEbayDiscover(t *testing.T) {
 	}
 
 	t.Run("scopes the token lacks", func(t *testing.T) {
-		f.forbidden["/sell/finances/v1/transaction"], f.forbidden["sellerOrderReturns"] = true, true
-		t.Cleanup(func() { f.forbidden = map[string]bool{} })
+		f.edit(func() { f.forbidden["/sell/finances/v1/transaction"], f.forbidden["sellerOrderReturns"] = true, true })
+		t.Cleanup(func() { f.edit(func() { f.forbidden = map[string]bool{} }) })
 		src := ebaySource(t, k, "", "")
 		src.ForSync = true
 		d, err := k.Discover(context.Background(), src)
@@ -604,8 +612,8 @@ func TestEbayDiscover(t *testing.T) {
 
 	t.Run("a seller Finances asks to sign", func(t *testing.T) {
 		key, public := ebayTestKey(t)
-		f.signWith = public
-		t.Cleanup(func() { f.signWith = nil })
+		f.edit(func() { f.signWith = public })
+		t.Cleanup(func() { f.edit(func() { f.signWith = nil }) })
 		d, err := k.Discover(context.Background(), ebaySource(t, k, "", ""))
 		if err != nil {
 			t.Fatal(err)
@@ -630,8 +638,8 @@ func TestEbayDiscover(t *testing.T) {
 			t.Fatalf("a wrong key: %q", got)
 		}
 		// eBay failing to check a signature says nothing of the key.
-		f.refuses = map[string][2]int{"/sell/finances/v1/transaction": {http.StatusForbidden, 215002}}
-		t.Cleanup(func() { f.refuses = nil })
+		f.edit(func() { f.refuses = map[string][2]int{"/sell/finances/v1/transaction": {http.StatusForbidden, 215002}} })
+		t.Cleanup(func() { f.edit(func() { f.refuses = nil }) })
 		for _, key := range []string{key, ""} {
 			_, err = k.Discover(context.Background(), ebaySource(t, k, "", key))
 			if got := refusedMessage(t, err); !strings.Contains(got, "Helix will retry") || errors.As(err, &rejected) {
@@ -640,10 +648,45 @@ func TestEbayDiscover(t *testing.T) {
 		}
 	})
 
+	t.Run("an eBay that hangs", func(t *testing.T) {
+		hung := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/identity/v1/oauth2/token" {
+				fmt.Fprint(w, `{"access_token":"a","expires_in":7200}`)
+				return
+			}
+			<-hung
+		}))
+		t.Cleanup(server.Close)
+		t.Cleanup(func() { close(hung) })
+		k := ebayTestKind(t, server.URL)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := k.Discover(ctx, ebaySource(t, k, "", "")); !strings.Contains(refusedMessage(t, err), "took too long") {
+			t.Fatalf("Discover = %v", err)
+		}
+		if ebayTestTime >= time.Minute {
+			t.Fatalf("a test may take %s, past the site's 60s", ebayTestTime)
+		}
+	})
+
+	t.Run("a test asks each read once", func(t *testing.T) {
+		before := f.count("/")
+		if _, err := k.Discover(context.Background(), ebaySource(t, k, "", "")); err != nil {
+			t.Fatal(err)
+		}
+		// The seller, and one page of each group.
+		if got := f.count("/") - before; got > 1+len(ebayScopeOf) {
+			t.Fatalf("a test made %d calls", got)
+		}
+	})
+
 	t.Run("a seller without feedback", func(t *testing.T) {
-		f.refuses = map[string][2]int{"/commerce/feedback/v1/feedback": {http.StatusBadRequest, 501039},
-			"/commerce/feedback/v1/feedback_rating_summary": {http.StatusNotFound, 501023}}
-		t.Cleanup(func() { f.refuses = nil })
+		f.edit(func() {
+			f.refuses = map[string][2]int{"/commerce/feedback/v1/feedback": {http.StatusBadRequest, 501039},
+				"/commerce/feedback/v1/feedback_rating_summary": {http.StatusNotFound, 501023}}
+		})
+		t.Cleanup(func() { f.edit(func() { f.refuses = nil }) })
 		d, err := k.Discover(context.Background(), ebaySource(t, k, "", ""))
 		if err != nil || len(d.Unavailable) != 0 || len(d.Tables) != len(ebayTables) {
 			t.Fatalf("Discover = %v, unavailable %v", err, d.Unavailable)
@@ -670,9 +713,7 @@ func TestEbayDiscover(t *testing.T) {
 
 	t.Run("an access token eBay rejects is exchanged again", func(t *testing.T) {
 		before := f.count("/identity/v1/oauth2/token")
-		f.mu.Lock()
-		f.expired = 1
-		f.mu.Unlock()
+		f.edit(func() { f.expired = 1 })
 		src := ebaySource(t, k, "", "")
 		src.ForSync = true
 		if _, err := k.Discover(context.Background(), src); err != nil {
@@ -684,8 +725,8 @@ func TestEbayDiscover(t *testing.T) {
 	})
 
 	t.Run("without the identity scope nothing is read", func(t *testing.T) {
-		f.forbidden["/commerce/identity/v1/user/"] = true
-		t.Cleanup(func() { f.forbidden = map[string]bool{} })
+		f.edit(func() { f.forbidden["/commerce/identity/v1/user/"] = true })
+		t.Cleanup(func() { f.edit(func() { f.forbidden = map[string]bool{} }) })
 		_, err := k.Discover(context.Background(), ebaySource(t, k, "", ""))
 		if got := refusedMessage(t, err); !strings.Contains(got, "commerce.identity.readonly") {
 			t.Fatalf("Discover = %q", got)
