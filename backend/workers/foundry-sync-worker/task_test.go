@@ -773,6 +773,19 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})
+	// A windowed sync, succeeded or failed for good, only restores the schedule.
+	t.Run("a windowed sync leaves the schedule", func(t *testing.T) {
+		for _, failure := range []error{nil, &syncer.Failure{Message: "no daily report has synced yet", Permanent: true}} {
+			q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1, WindowStart: "2026-01-01", WindowEnd: "2026-01-02"})
+			newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+				return syncer.Result{Plan: planNamed(t, "pro")}, failure
+			}).drainWait(context.Background())
+			got := q.outcomes["s1"].Schedule
+			if got == nil || got.NextSyncAt != nil || got.Paused != "" || got.Pushed != (model.ScheduleRestore{}) {
+				t.Fatalf("schedule of %v = %+v", failure, got)
+			}
+		}
+	})
 	// The finish writes the schedule only while the connector still reads
 	// with the account generation the sync read with.
 	t.Run("carries the account generation the sync read with", func(t *testing.T) {

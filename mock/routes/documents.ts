@@ -304,8 +304,14 @@ type StoredSet = {
   description: string;
   createdAt: string;
   // The connector and stream whose documents it holds, and the stream's
-  // keepNewest (MockStream); none for a set a person made.
-  connector?: { connectorId: string; stream: string; keepNewest?: number };
+  // keepNewest (MockStream), with how many documents its last sync left out
+  // at the limit; none for a set a person made.
+  connector?: {
+    connectorId: string;
+    stream: string;
+    keepNewest?: number;
+    overCap?: number;
+  };
 };
 // In creation order: oldest first.
 const sets = new Map<string, StoredSet>();
@@ -951,6 +957,7 @@ function toSet(s: StoredSet): FoundryDocumentSet {
             ? { maxMonthSystemUsdMicros: String(allowance.max) }
             : {}),
           paused: !!allowance?.paused,
+          overCap: String(s.connector.overCap || 0),
         }
       : null,
   };
@@ -1191,7 +1198,8 @@ function documentName(title: string, externalId: string) {
  * first sync with the stream's title and description (each sync that
  * writes it says them again), which keeps the
  * first `documentsPerStream` documents offered (the newest; an id offered
- * again counts once), or the stream's keepNewest. One held at the same
+ * again counts once), or the stream's keepNewest, and counts the rest
+ * (overCap; none for a stream turned off). One held at the same
  * version is kept, and in a keepNewest stream takes the offered time, so a
  * piece sent again as it was moves up in place; a new version with the same
  * text changes it in place; new text is a new document that replaces it;
@@ -1258,8 +1266,13 @@ export function writeConnectorDocuments(
     );
     const kept = new Set<string>(),
       added: StoredDocument[] = [];
+    let over = 0;
     for (const doc of offered || []) {
-      if (kept.has(doc.externalId) || kept.size >= max) continue;
+      if (kept.has(doc.externalId)) continue;
+      if (kept.size >= max) {
+        over++;
+        continue;
+      }
       kept.add(doc.externalId);
       const was = held.get(doc.externalId);
       if (was?.source?.version === doc.version) {
@@ -1298,6 +1311,7 @@ export function writeConnectorDocuments(
       contents.set(d.id, bytes);
       added.push(d);
     }
+    set.connector!.overCap = over;
     for (const [externalId, d] of held)
       if (!kept.has(externalId)) removeSourceDocument(d);
     const readers = workspaceOntologies(workspaceId).sort(
