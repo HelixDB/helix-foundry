@@ -916,6 +916,17 @@ func TestMetaAdsSyncReports(t *testing.T) {
 			t.Fatalf("err = %v, reports %v", err, f.reports(""))
 		}
 	})
+	t.Run("says while it waits for a report", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		var waits []bool
+		noted := WithReportWait(ctx, func(waiting bool) { waits = append(waits, waiting) })
+		_, err := f.serve().Sync(noted, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
+		if err != nil || !slices.Equal(waits, []bool{true, false}) {
+			t.Fatalf("err = %v, waits %v", err, waits)
+		}
+	})
 	t.Run("starts an expired report again", func(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)

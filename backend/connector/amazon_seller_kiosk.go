@@ -108,7 +108,8 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 			return fmt.Errorf("amazon createQuery: the answer has no query id")
 		}
 		deadline := time.Now().Add(amazonReportWait)
-		defer reportWait(ctx)()
+		waited := reportWait(ctx)
+		defer waited() // for the returns in the poll; a second call changes nothing
 		var q struct {
 			ProcessingStatus string `json:"processingStatus"`
 			DataDocumentID   string `json:"dataDocumentId"`
@@ -131,6 +132,7 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 				return err
 			}
 		}
+		waited()
 		switch {
 		case q.ProcessingStatus == "CANCELLED":
 			return refused(nil, "Amazon cancelled a sales and traffic query; Helix will retry")
