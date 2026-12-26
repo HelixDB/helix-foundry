@@ -210,6 +210,63 @@ const CDC_HINT = {
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
 
+function MetaAdsChoices({
+  form,
+  setForm,
+  setDirty,
+}: {
+  form: Extract<Form, { kind: "meta_ads" }>;
+  setForm: (update: (f: Form) => Form) => void;
+  setDirty: (dirty: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.productInsights}
+            onChange={(e) => {
+              const productInsights = e.target.checked;
+              setForm((f) => ({ ...f, productInsights }) as Form);
+              setDirty(true);
+            }}
+          />
+          <span>
+            Catalog product insights
+            <small>
+              Each catalog ad’s daily results by product, for this month and the
+              one before unless you choose more months; older months are kept as
+              read. Meta builds one report a day for these, so syncs take
+              longer.
+            </small>
+          </span>
+        </label>
+      </div>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.monthlyInvoices}
+            onChange={(e) => {
+              const monthlyInvoices = e.target.checked;
+              setForm((f) => ({ ...f, monthlyInvoices }) as Form);
+              setDirty(true);
+            }}
+          />
+          <span>
+            Monthly invoices
+            <small>
+              Read invoice and credit memo records for business-linked ad
+              accounts. Documents covering unselected accounts are omitted.
+            </small>
+          </span>
+        </label>
+      </div>
+    </>
+  );
+}
+
 function ShopifyFields({
   form,
   update,
@@ -1418,28 +1475,7 @@ export function ConnectionForm({
                 Meta stops serving it.
               </small>
             </label>
-            <div className="span2 selection-row">
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={form.productInsights}
-                  onChange={(e) => {
-                    const productInsights = e.target.checked;
-                    setForm((f) => ({ ...f, productInsights }) as Form);
-                    setDirty(true);
-                  }}
-                />
-                <span>
-                  Catalog product insights
-                  <small>
-                    Each catalog ad’s daily results by product, for this month
-                    and the one before unless you choose more months; older
-                    months are kept as read. Meta builds one report a day for
-                    these, so syncs take longer.
-                  </small>
-                </span>
-              </label>
-            </div>
+            <MetaAdsChoices form={form} setForm={setForm} setDirty={setDirty} />
             {form.productInsights && (
               <label className="span2">
                 Months of product insights (optional)

@@ -827,15 +827,18 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
     .getByRole("textbox", { name: /^Ad accounts/ })
     .fill("act_1234567890\n2345678901");
   await form.getByLabel(/^History start/).fill("2022-06-01");
+  const invoices = form.getByRole("checkbox", { name: /^Monthly invoices/ });
+  await expect(invoices).not.toBeChecked();
   await test();
-  // The ten insight and object tables, and the accounts' own objects:
-  // images, videos, pixels and their stats, labels, pages and Instagram
-  // accounts.
-  await expect(
-    form
-      .getByRole("group", { name: "Meta Ads tables to sync" })
-      .locator(".table-selection > .selection-row"),
-  ).toHaveCount(17);
+  const tables = form.getByRole("group", { name: "Meta Ads tables to sync" });
+  await expect(tables.locator(".table-selection > .selection-row")).toHaveCount(
+    17,
+  );
+  const invoiceTable = tables.getByRole("checkbox", { name: /^ad_invoices\b/ });
+  await expect(invoiceTable).toHaveCount(0);
+  await invoices.check();
+  await test();
+  await expect(invoiceTable).toBeChecked();
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "Meta serves insights only from",
   );
@@ -851,9 +854,9 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(17);
+  const synced = page.getByRole("list", { name: "Synced tables" });
+  await expect(synced.getByRole("listitem")).toHaveCount(18);
+  await expect(synced.getByText("ad_invoices", { exact: true })).toBeVisible();
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
