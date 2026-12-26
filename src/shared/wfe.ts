@@ -1694,6 +1694,8 @@ export type ShopifyConnectorConfig = {
   apiKey?: string;
   // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
+  // Also sync sales: one row per sale of every order's agreements.
+  sales?: boolean;
 };
 /**
  * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key

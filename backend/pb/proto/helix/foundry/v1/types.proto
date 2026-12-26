@@ -809,6 +809,10 @@ message ShopifyConnectorConfig {
   // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
   // before the day the connector is saved. It does not bound other tables.
   string history_start = 4;
+  // Also sync sales: one row per sale of every order's agreements, its
+  // order's, edits', refunds' and returns'. The largest table: a store with
+  // more sales than one table may hold fails that table alone.
+  bool sales = 5;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its

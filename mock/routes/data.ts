@@ -921,6 +921,7 @@ function shopifyResponseConfig(
     shop: settings.shop || "",
     clientId: settings.clientId || "",
     historyStart: settings.historyStart || "",
+    sales: !!settings.sales,
     apiKey: "",
   };
 }

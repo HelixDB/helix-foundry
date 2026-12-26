@@ -124,7 +124,7 @@ var shopifyOps = []shopifyOp{
 	// lines. Grouped, so an order's adjustments follow it.
 	{name: "adjustments", bulk: true, group: true, adjustments: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", children: []*shopifyLevel{
-			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: "sales"}}},
+			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: shopifySales}}},
 			{field: "returns", typename: "Return", table: "returns",
 				children: []*shopifyLevel{{field: "returnLineItems", table: "return_lines"}}}}}},
 	{name: "customers", bulk: true, since: shopifyDayAfter("updated_at"),
@@ -498,8 +498,7 @@ func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error 
 // agreements and returns, each followed by its sales or lines (the bulk
 // read groups them so). A sale is written with its agreement's details,
 // and one of a refund's or return's agreement is a refund line too. A node
-// whose parent the
-// read hasn't given is refused: the file is out of order.
+// whose parent the read hasn't given is refused: the file is out of order.
 func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 	id := shopifyString(n["id"])
 	switch {
@@ -516,7 +515,7 @@ func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 		a := r.agreements[parent]
 		n["agreement"] = map[string]any{"order": r.order, "refund": a["refund"], "return": a["return"], "reason": a["reason"],
 			"happenedAt": a["happenedAt"]}
-		if err := r.emit("sales", nil, n); err != nil {
+		if err := r.emit(shopifySales, nil, n); err != nil {
 			return err
 		}
 		switch shopifyString(a["__typename"]) {

@@ -270,9 +270,38 @@ func TestShopifyDiscover(t *testing.T) {
 		}
 		return out
 	}
+	// Off, the sales table isn't there at all, whatever the app may read, and
+	// the store is asked for nothing more; on, it is as any order table.
+	t.Run("sales only when asked for", func(t *testing.T) {
+		for _, approved := range []bool{true, false} {
+			s := shopifyFullStore(t)
+			s.notApproved["orders"] = !approved
+			off, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := len(s.queries)
+			on, err := shopifyTestKind(t, s).Discover(ctx, shopifySalesSource(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, why := reasons(off)["sales"]; why || slices.Contains(tableNames(off), "sales") {
+				t.Errorf("off: tables = %v, unavailable = %v", tableNames(off), off.Unavailable)
+			}
+			if _, why := reasons(on)["sales"]; why == approved || slices.Contains(tableNames(on), "sales") != approved {
+				t.Errorf("on: tables = %v, unavailable = %v", tableNames(on), on.Unavailable)
+			}
+			if len(s.queries) != 2*asked {
+				t.Errorf("%d queries off, %d on", asked, len(s.queries)-asked)
+			}
+			if without := slices.DeleteFunc(tableNames(on), func(n string) bool { return n == "sales" }); !slices.Equal(tableNames(off), without) {
+				t.Errorf("off: tables = %v, want %v", tableNames(off), without)
+			}
+		}
+	})
 	t.Run("every table, with previews", func(t *testing.T) {
 		s := shopifyFullStore(t)
-		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySalesSource(s))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +357,7 @@ func TestShopifyDiscover(t *testing.T) {
 	t.Run("a sync's discovery probes protected data and shows nothing", func(t *testing.T) {
 		s := shopifyFullStore(t)
 		s.notApproved["orders"] = true
-		src := shopifySource(s)
+		src := shopifySalesSource(s)
 		src.ForSync = true
 		d, err := shopifyTestKind(t, s).Discover(ctx, src)
 		if err != nil {
@@ -781,6 +810,18 @@ func TestShopifySync(t *testing.T) {
 			"line_type": "PRODUCT", "quantity": 2, "total_amount": "30.00"})
 		check("sales", 1, map[string]any{"id": "gid://shopify/Sale/72", "refund_id": "gid://shopify/Refund/31",
 			"happened_at": "2026-11-03T00:00:00Z", "total_amount": "-10.00"})
+		// Each day's total is what was sold and given back that day.
+		days := map[string]float64{}
+		for _, r := range got["sales"] {
+			amount, err := strconv.ParseFloat(r["total_amount"].(string), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			days[r["happened_at"].(string)[:len(time.DateOnly)]] += amount
+		}
+		if want := map[string]float64{"2026-11-01": 30, "2026-11-03": -10}; !maps.Equal(days, want) {
+			t.Errorf("sales by day = %v, want %v", days, want)
+		}
 		check("abandoned_checkouts", 0, map[string]any{"id": "gid://shopify/AbandonedCheckout/71", "completed_at": nil,
 			"total_price": "24.00", "currency_code": "USD"})
 		check("abandoned_checkout_lines", 0, map[string]any{"checkout_id": "gid://shopify/AbandonedCheckout/71",

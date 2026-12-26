@@ -706,3 +706,10 @@ func shopifySource(s *shopifyStore) Source {
 	}
 	return Source{Settings: json.RawMessage(`{"shop":"acme.myshopify.com"}`), Secret: shopifyTestToken}
 }
+
+// shopifySalesSource is shopifySource with the sales table asked for.
+func shopifySalesSource(s *shopifyStore) Source {
+	src := shopifySource(s)
+	src.Settings = append(src.Settings[:len(src.Settings)-1:len(src.Settings)-1], `,"sales":true}`...)
+	return src
+}

@@ -1978,6 +1978,20 @@ func TestShopifyConnectorConfig(t *testing.T) {
 	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
+	// Asked for, sales are stored and come back.
+	want.GetShopify().Sales, want.GetShopify().ApiKey = true, secret
+	_, src, _, err = sourceFromProto(catalog, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = kind.Prepare(src)
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2025-01-01","sales":true}` {
+		t.Fatalf("prepare with sales = (%s, %v)", settings, err)
+	}
+	want.GetShopify().ApiKey = ""
+	if got, err := configToProto("shopify", settings); err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config with sales = (%v, %v)", got, err)
+	}
 	if _, err := configToProto("shopify", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")
 	}

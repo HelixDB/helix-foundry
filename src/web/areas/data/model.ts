@@ -2713,6 +2713,8 @@ export type ConnectionForm =
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
       historyStart: string;
+      // The sales table too: every order agreement's sales.
+      sales: boolean;
     }
   | {
       kind: "microsoft_ads";
@@ -3013,7 +3015,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+      return {
+        kind,
+        shop: "",
+        clientId: "",
+        apiKey: "",
+        historyStart: "",
+        sales: false,
+      };
     case "microsoft_ads":
       return {
         kind,
@@ -3195,6 +3204,7 @@ function shopifyFormFromConfig(
     shop: settings.shop || "",
     clientId: settings.clientId || "",
     historyStart: settings.historyStart || "",
+    sales: !!settings.sales,
   };
 }
 
@@ -4118,6 +4128,7 @@ export function toConfig(
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
           historyStart: form.historyStart.trim(),
+          sales: form.sales,
         },
       };
     case "klaviyo":

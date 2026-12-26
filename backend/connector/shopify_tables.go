@@ -327,11 +327,16 @@ const shopifyNoCheckouts = "Shopify denies this app the abandoned checkouts: the
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
 var shopifyOrderTables = []string{"orders", "order_journeys", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-	shopifyFulfillmentLines, "refund_lines", "sales", "returns", "return_lines"}
+	shopifyFulfillmentLines, "refund_lines", shopifySales, "returns", "return_lines"}
 
 // shopifyFulfillmentLines is the table read a few fulfillments a request
 // (fulfillmentLines), where every other large one comes from a bulk read.
 const shopifyFulfillmentLines = "fulfillment_lines"
+
+// shopifySales is every agreement's sales, read only when the settings ask
+// for it (ShopifySettings.Sales): at least a row per order line, it reaches
+// what one table may hold before any other.
+const shopifySales = "sales"
 
 // shopifyTables are the tables, in the order Discover lists them. Ids are
 // Shopify's global ids (gid://shopify/Order/123), as bulk files link
@@ -416,7 +421,7 @@ var shopifyTables = []shopifyTable{
 	// holds every agreement's. Both are written with their agreement's
 	// columns (shopifyRouter.adjust).
 	{name: "refund_lines", fks: shopifySaleKeys, columns: shopifySaleColumns},
-	{name: "sales", fks: shopifySaleKeys, columns: shopifySaleColumns},
+	{name: shopifySales, fks: shopifySaleKeys, columns: shopifySaleColumns},
 	{name: "returns", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("order_id"), shopifyStr("name", "name"), shopifyStr("status", "status"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("closed_at", "closedAt"), shopifyNum("total_quantity", "totalQuantity")}},
