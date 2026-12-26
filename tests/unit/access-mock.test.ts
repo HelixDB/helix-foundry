@@ -246,6 +246,11 @@ describe("mock source grants", () => {
       `POST ${F}/slack/links:preview`,
       `POST ${F}/slack/links`,
       `DELETE ${F}/slack/links/{slackUserId}`,
+      // Its own Gmail.
+      `GET ${F}/gmail`,
+      `POST ${F}/gmail:start`,
+      `POST ${F}/gmail:finish`,
+      `DELETE ${F}/gmail`,
     ]);
     const foundry = routes.filter((r) =>
       /^\/v1\/(foundry|workspaces\/\{workspaceId\}\/foundry)/.test(r.path),
