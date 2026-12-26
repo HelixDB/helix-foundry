@@ -1,6 +1,9 @@
 package connector
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 type reportWaitKey struct{}
 
@@ -10,12 +13,13 @@ func WithReportWait(ctx context.Context, note func(waiting bool)) context.Contex
 	return context.WithValue(ctx, reportWaitKey{}, note)
 }
 
-// reportWait notes a wait; call what it returns when the wait ends.
+// reportWait notes a wait; call what it returns when the wait ends. Further
+// calls change nothing.
 func reportWait(ctx context.Context) func() {
 	note, ok := ctx.Value(reportWaitKey{}).(func(bool))
 	if !ok {
 		return func() {}
 	}
 	note(true)
-	return func() { note(false) }
+	return sync.OnceFunc(func() { note(false) })
 }

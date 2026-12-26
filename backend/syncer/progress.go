@@ -67,6 +67,9 @@ func (p *progress) update(change func(*model.ConnectorSyncState)) {
 func (p *progress) write(read bool, change func(*model.ConnectorSyncState)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.ctx.Err() != nil {
+		return // cancelled or stopping: the read ends, nothing left to say
+	}
 	if change != nil {
 		change(&p.state)
 	}

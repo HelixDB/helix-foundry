@@ -160,7 +160,8 @@ type ConnectorSync struct {
 	// source (MarkConnectorSyncProgress): nil until it reads one, and while
 	// it is queued.
 	LastProgressAt *time.Time
-	// State is how far its running attempt is; zero once it is not running.
+	// State is how far its latest attempt got; it says something only while
+	// the sync runs.
 	State  ConnectorSyncState
 	Origin ConnectorSyncOrigin
 	Mode   ConnectorSyncMode

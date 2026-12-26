@@ -109,7 +109,7 @@ func (c *amazonClient) kioskLines(ctx context.Context, query string, each func(m
 		}
 		deadline := time.Now().Add(amazonReportWait)
 		waited := reportWait(ctx)
-		defer waited() // for the returns in the poll; a second call changes nothing
+		defer waited() // for the returns in the poll
 		var q struct {
 			ProcessingStatus string `json:"processingStatus"`
 			DataDocumentID   string `json:"dataDocumentId"`

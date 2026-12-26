@@ -69,6 +69,23 @@ func TestSyncProgress(t *testing.T) {
 		}
 	})
 
+	t.Run("counts each table of a pass once", func(t *testing.T) {
+		kind := &passKind{noteKind: &noteKind{changeKind: *twoTablesKind()}}
+		f := newFixture(t, "http://unused", "fake", `{}`, nil)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		f.run(t, "sync-1")
+		var done []int
+		for _, st := range f.store.states {
+			if st.TablesTotal != 2 || st.CurrentTable != "" {
+				t.Fatalf("states = %+v", f.store.states)
+			}
+			done = append(done, st.TablesDone)
+		}
+		if got := slices.Compact(done); !slices.Equal(got, []int{0, 1, 2}) {
+			t.Fatalf("tables done = %v", got)
+		}
+	})
+
 	// A fast read of many rows writes once.
 	t.Run("writes once for a read within one interval", func(t *testing.T) {
 		f := newFixture(t, "http://unused", "fake", `{}`, nil)
