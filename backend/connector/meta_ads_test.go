@@ -1349,6 +1349,22 @@ func products(t *testing.T) metaAdsReport {
 	return r
 }
 
+func TestMetaAdsReportWait(t *testing.T) {
+	metaClock(t)
+	saved := metaAdsReportWait
+	metaAdsReportWait = 0
+	t.Cleanup(func() { metaAdsReportWait = saved })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"async_status":"Job Running","async_percent_completion":40}`))
+	}))
+	t.Cleanup(server.Close)
+	k := &metaAdsKind{base: server.URL, http: server.Client()}
+	err := k.client(metaSource(`{}`)).await(context.Background(), &metaAdsJob{run: "7001"})
+	if got, want := metaRefusal(err), "Meta did not finish a report within 0s (Job Running, 40%); Helix will retry"; got != want {
+		t.Fatalf("error = %q", got)
+	}
+}
+
 func TestMetaAdsKeepsFullRead(t *testing.T) {
 	cursor := func(history, account string, tables ...string) json.RawMessage {
 		return encodeJSON(metaAdsCursor{Accounts: []string{account}, HistoryStart: history, Since: "2026-01-01", Tables: tables})
