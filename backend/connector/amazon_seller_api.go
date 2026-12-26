@@ -676,6 +676,7 @@ func (c *amazonClient) createReport(ctx context.Context, spec amazonReportSpec) 
 // refused, so the sync tries again.
 func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (string, error) {
 	deadline := time.Now().Add(amazonReportWait)
+	defer reportWait(ctx)()
 	for {
 		var r struct {
 			ProcessingStatus string `json:"processingStatus"`

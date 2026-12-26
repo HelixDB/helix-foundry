@@ -917,6 +917,17 @@ func TestMetaAdsSyncReports(t *testing.T) {
 			t.Fatalf("err = %v, reports %v", err, f.reports(""))
 		}
 	})
+	t.Run("says while it waits for a report", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		var waits []bool
+		noted := WithReportWait(ctx, func(waiting bool) { waits = append(waits, waiting) })
+		_, err := f.serve().Sync(noted, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
+		if err != nil || !slices.Equal(waits, []bool{true, false}) {
+			t.Fatalf("err = %v, waits %v", err, waits)
+		}
+	})
 	t.Run("starts an expired report again", func(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)
@@ -1336,6 +1347,22 @@ func products(t *testing.T) metaAdsReport {
 		t.Fatal("no product report")
 	}
 	return r
+}
+
+func TestMetaAdsReportWait(t *testing.T) {
+	metaClock(t)
+	saved := metaAdsReportWait
+	metaAdsReportWait = 0
+	t.Cleanup(func() { metaAdsReportWait = saved })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"async_status":"Job Running","async_percent_completion":40}`))
+	}))
+	t.Cleanup(server.Close)
+	k := &metaAdsKind{base: server.URL, http: server.Client()}
+	err := k.client(metaSource(`{}`)).await(context.Background(), &metaAdsJob{run: "7001"})
+	if got, want := metaRefusal(err), "Meta did not finish a report within 0s (Job Running, 40%); Helix will retry"; got != want {
+		t.Fatalf("error = %q", got)
+	}
 }
 
 func TestMetaAdsKeepsFullRead(t *testing.T) {

@@ -441,6 +441,11 @@ func (t googleAdsTable) floor(today time.Time) time.Time {
 	return googleAdsFloor(today)
 }
 
+// googleAdsImpact is a message Google Ads selects only whole: a query that
+// names a field inside it is refused, so its columns' fields are read from
+// the message in the answer.
+const googleAdsImpact = "recommendation.impact"
+
 // googleAdsMetrics are the metrics of the campaign, ad group, ad and
 // keyword days.
 var googleAdsMetrics = []googleAdsColumn{
@@ -585,7 +590,7 @@ var googleAdsTables = []googleAdsTable{
 			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
 		}},
 	// Google's recommendations as they stand, with what each is expected
-	// to change.
+	// to change (googleAdsImpact).
 	{name: "recommendations", from: "recommendation", key: []string{"recommendation_id"}, columns: []googleAdsColumn{
 		{"recommendation_id", "recommendation.resource_name", googleAdsName}, {"type", "recommendation.type", googleAdsText},
 		{"campaign_id", "recommendation.campaign", googleAdsResourceID}, {"ad_group_id", "recommendation.ad_group", googleAdsResourceID},
@@ -823,8 +828,12 @@ func (t googleAdsTable) since(start, today time.Time, recent int) time.Time {
 func (t googleAdsTable) query(from, to time.Time, limit int) string {
 	var fields []string
 	for _, c := range t.stored() {
-		if c.field != "" && !slices.Contains(fields, c.field) {
-			fields = append(fields, c.field)
+		field := c.field
+		if strings.HasPrefix(field, googleAdsImpact+".") {
+			field = googleAdsImpact
+		}
+		if field != "" && !slices.Contains(fields, field) {
+			fields = append(fields, field)
 		}
 	}
 	var where []string

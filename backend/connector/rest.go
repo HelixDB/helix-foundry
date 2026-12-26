@@ -112,6 +112,7 @@ type restStream struct {
 	Method      string            `json:"method,omitempty"`
 	Rows        string            `json:"rows"`
 	Key         []string          `json:"key"`
+	EmptyKeys   []string          `json:"empty_keys,omitempty"`
 	Columns     []string          `json:"columns,omitempty"`
 	CursorPath  string            `json:"cursor_path,omitempty"`
 	CursorParam string            `json:"cursor_param,omitempty"`
@@ -303,6 +304,11 @@ func (s restStream) validate(at string, parentKey []string) error {
 	}
 	if len(s.Key) == 0 || !restNames(s.Key) {
 		return invalid("REST definition field %s.key must list one or more different column names", at)
+	}
+	// A child's rows are keyed by their parent's key too.
+	if len(s.EmptyKeys) != 0 && (len(parentKey)+len(s.Key) < 2 || !restNames(s.EmptyKeys) ||
+		slices.ContainsFunc(s.EmptyKeys, func(c string) bool { return !slices.Contains(s.Key, c) })) {
+		return invalid("REST definition field %s.empty_keys must list different key columns of a composite key", at)
 	}
 	if len(s.Columns) != 0 && len(s.Project) != 0 {
 		return invalid("REST columns and project cannot be used together")
@@ -1316,7 +1322,7 @@ func (r *restRead) row(s restStream, paths *restPaths, item gjson.Result, projec
 		}
 	}
 	for _, column := range s.Key {
-		if restScalar(row[column]) == "" {
+		if restScalar(row[column]) == "" && !(string(row[column]) == `""` && slices.Contains(s.EmptyKeys, column)) {
 			return nil, invalid("REST table %s has a row without a usable key: %s must be non-empty text or a whole number", s.Name, column)
 		}
 	}

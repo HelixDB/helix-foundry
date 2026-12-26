@@ -1322,6 +1322,17 @@ message ConnectorSync {
   // every 30 seconds while it reads: unset until the attempt reads a row,
   // and while it is queued. A running sync with a recent one is reading.
   google.protobuf.Timestamp last_progress_at = 14;
+  // While it runs: the tables a full read reads and how many of them it has
+  // finished. Both 0 before the first table and for a read of changes.
+  int32 tables_total = 15;
+  int32 tables_done = 16;
+  // While it runs, the table being read; empty when one pass reads several.
+  string current_table = 17;
+  // While it runs, the rows its attempt has read from the source, as of the
+  // last write of its progress, which can be later than last_progress_at.
+  int64 rows_read = 18;
+  // While it runs, whether it waits for the vendor to build a report.
+  bool waiting_on_report = 19;
 }
 
 // ConnectorTableChange is one sync's change to one table.
@@ -2672,6 +2683,9 @@ message FoundryGraphJob {
   string load_id = 12;
   // A reload's subgraphs, in name order; empty for every other kind.
   repeated string subgraphs = 13;
+  // When progress last counted a chunk or document: a running job's that
+  // stays far back may have stalled. Unset until it has counted one.
+  google.protobuf.Timestamp last_progress_at = 14;
 }
 
 // FoundryLoad is one write of an approved version into an ontology's
