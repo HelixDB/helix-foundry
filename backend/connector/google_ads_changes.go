@@ -3,6 +3,8 @@ package connector
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -74,8 +76,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Equal(prev.Customers, s.CustomerIDs) || prev.Login != s.LoginCustomerID || prev.HistoryStart != s.HistoryStart ||
-		cmp.Or(prev.RecentDays, googleAdsRecentDays) != s.recentDays() {
+	if !prev.of(s) {
 		return nil, fmt.Errorf("google ads change cursor of other accounts or settings: %w", ErrCursorExpired)
 	}
 	today := googleAdsDay(googleAdsNow())
@@ -106,25 +107,94 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
 		first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
 		from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
-		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
-			if err := w.DeleteWhere(table.Name, "date", day.Format(time.DateOnly)); err != nil {
-				return nil, err
-			}
-		}
-		for _, customer := range s.CustomerIDs {
-			err := c.days(ctx, t, customer, from, to, func(r map[string]any) error {
-				row, err := t.row(customer, r)
-				if err != nil {
-					return err
-				}
-				return w.Upsert(table.Name, row)
-			})
-			if err != nil {
-				return nil, err
-			}
+		if err := c.replace(ctx, t, s, from, to, w); err != nil {
+			return nil, err
 		}
 	}
 	return googleAdsCursorAt(tables, today, s)
+}
+
+// of says the cursor was stored by a read with these settings.
+func (c googleAdsCursor) of(s GoogleAdsSettings) bool {
+	return slices.Equal(c.Customers, s.CustomerIDs) && c.Login == s.LoginCustomerID && c.HistoryStart == s.HistoryStart &&
+		cmp.Or(c.RecentDays, googleAdsRecentDays) == s.recentDays()
+}
+
+// replace deletes t's rows of the days from to to, then upserts every row
+// Google returns of them for each account.
+func (c *googleAdsClient) replace(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, from, to time.Time, w ChangeWriter) error {
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		if err := w.DeleteWhere(t.name, "date", day.Format(time.DateOnly)); err != nil {
+			return err
+		}
+	}
+	for _, customer := range s.CustomerIDs {
+		err := c.days(ctx, t, customer, from, to, func(r map[string]any) error {
+			row, err := t.row(customer, r)
+			if err != nil {
+				return err
+			}
+			return w.Upsert(t.name, row)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Windows are the daily reports; an observed table holds each day as it was
+// seen, which Google serves no more.
+func (k *googleAdsKind) Windows(table string) bool {
+	t, ok := googleAdsTableOf(table)
+	return ok && t.daily && !t.observed
+}
+
+// Scope is the accounts, login customer, history start and recent days.
+func (k *googleAdsKind) Scope(src Source) (string, error) {
+	s, _, err := googleAdsSettingsOf(src.Settings)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal([]any{s.CustomerIDs, s.LoginCustomerID, s.HistoryStart, s.recentDays()})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), err
+}
+
+// Window reads the days from to to of each table again, no earlier than the
+// table's first day or Google's floor and no later than tomorrow.
+func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, from, to time.Time, w ChangeWriter) error {
+	c, s, start, err := k.client(src)
+	if err != nil {
+		return err
+	}
+	today := googleAdsDay(googleAdsNow())
+	read := false
+	for _, table := range tables {
+		t, ok := googleAdsTableOf(table.Name)
+		if !ok {
+			return invalid("Google Ads has no table %q", table.Name)
+		}
+		first := slices.MaxFunc([]time.Time{from, t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
+		last := slices.MinFunc([]time.Time{to, today.AddDate(0, 0, 1)}, time.Time.Compare)
+		if t.eachDay {
+			last = slices.MinFunc([]time.Time{last, today}, time.Time.Compare)
+		}
+		if first.After(last) {
+			continue
+		}
+		if columns, ok := w.(ColumnWriter); ok {
+			columns.Columns(table.Name, t.schema().Columns)
+		}
+		if err := c.replace(ctx, t, s, first, last, w); err != nil {
+			return err
+		}
+		read = true
+	}
+	if !read {
+		return invalid("Google Ads has no days of this window to read: it starts at the history start and goes no further back than 37 months")
+	}
+	return nil
 }
 
 // observeChanges replaces an observed table's today with the entities as

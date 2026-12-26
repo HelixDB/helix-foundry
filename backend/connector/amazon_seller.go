@@ -66,8 +66,8 @@ import (
 //     rotate every 180 days.
 
 var (
-	_ ChangeReader = (*amazonSellerKind)(nil)
-	_ Targeted     = (*amazonSellerKind)(nil)
+	_ FullReadSpacer = (*amazonSellerKind)(nil)
+	_ Targeted       = (*amazonSellerKind)(nil)
 )
 
 // amazonRegion is a Selling Partner API region: the host it reads and the
@@ -152,7 +152,8 @@ func AmazonSellerSecret(clientSecret, refreshToken string) string {
 type amazonFollow int
 
 const (
-	// amazonFull: every sync reads the table in full.
+	// amazonFull: every sync reads the table in full, or the first once
+	// `every` has passed (FullReadEvery).
 	amazonFull amazonFollow = iota
 	// amazonUpdated: orders Amazon says were updated since the cursor.
 	amazonUpdated
@@ -263,6 +264,9 @@ var amazonTables = []amazonTable{
 	// read in full again once a day.
 	{name: "fba_fee_estimates", key: []string{"sku", "amazon_store"}, nullable: []string{"amazon_store"}, source: amazonFromStream,
 		roles: []string{amazonRoleFulfillment}, report: amazonFeePreview, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
+	{name: "fba_inventory_ledger", key: []string{"date", "location", "fnsku", "msku", "disposition", "store"}, nullable: []string{"store"},
+		source: amazonFromStream, windowed: true, roles: []string{amazonRoleFulfillment}, report: amazonLedger, span: amazonMonthly,
+		every: 24 * time.Hour, optional: true},
 	{name: "storage_fees", key: []string{"month", "fnsku", "fulfillment_center"}, source: amazonFromStream, windowed: true,
 		roles: []string{amazonRoleFulfillment}, report: amazonStorageFees, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
 	{name: "long_term_storage_fees", key: []string{"month", "sku", "fnsku", "country", "surcharge_age_tier"}, nullable: []string{"fnsku", "country", "surcharge_age_tier"},
@@ -634,6 +638,8 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	switch {
 	case (t.source == amazonFromTransactions || t.source == amazonFromBreakdowns) && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "posted_date")
+	case t.report == amazonLedger:
+		// ledger keeps its own.
 	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
 		// A dated stream reads its last report_months: the months before
 		// them stay as read, as Amazon writes a closed month once.
@@ -662,6 +668,9 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	case amazonFromBreakdowns:
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
+		if t.report == amazonLedger {
+			return table, r.ledger(ctx, t, now, w)
+		}
 		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)

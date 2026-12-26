@@ -172,6 +172,7 @@ describe("a Granola sync's documents", () => {
     expect(await setOf("transcripts")).toMatchObject({
       id: transcripts!.id,
       documents: 0,
+      connector: { overCap: "0" },
     });
     expect((await setOf("notes"))!.documents).toBe(418);
     expect((await byIds([newest!.id]))[0]!.status).toBe("deleted");
@@ -183,6 +184,7 @@ describe("a Granola sync's documents", () => {
     const notes = (await setOf("notes"))!;
     expect(notes.documents).toBe(5);
     expect(notes.connector!.maxDocuments).toBe(5);
+    expect(notes.connector!.overCap).toBe("413");
     const before = (await page(`setId=${notes.id}`)).documents;
     expect(externalIds(before)).toEqual([
       "not_mock0001",

@@ -43,6 +43,9 @@ type shopifyStore struct {
 	t   *testing.T
 	mu  sync.Mutex
 	url string
+	// fulfillmentLines are each fulfillment's pages of line items.
+	fulfillmentLines map[string][]string
+	lineReads        int
 
 	// clientID set: it takes client credentials and gives token; else it
 	// takes token as a custom app's.
@@ -74,10 +77,12 @@ type shopifyStore struct {
 	old map[string]bool
 	// bulkOff refuses the app bulk reads, as Shopify does until a Dev
 	// Dashboard app enables bulk queries; probes counts a test's probes.
-	bulkOff        bool
-	probes         int
-	noPayments     bool
-	deniedPayments bool
+	bulkOff         bool
+	probes          int
+	balances        string // JSON of the account balance list
+	noPayments      bool
+	deniedPayments  bool
+	deniedCheckouts bool
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -256,6 +261,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"customers":{"edges":[]}}`, ""
 		}
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
+	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
+		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
@@ -295,6 +302,13 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"shopifyPaymentsAccount":null}`, `[{"message":"Access denied for shopifyPaymentsAccount field.","extensions":{"code":"ACCESS_DENIED"}}]`
 		case s.noPayments:
 			return `{"shopifyPaymentsAccount":null}`, ""
+		}
+		if strings.Contains(q, "balance { amount currencyCode }") {
+			balances := s.balances
+			if balances == "" {
+				balances = `[{"amount":"0.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`
+			}
+			return `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1","balance":` + balances + `}}`, ""
 		}
 		return `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`, ""
 	case strings.HasPrefix(q, "query Running"):
@@ -371,6 +385,23 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return shopifyFakeEmpty(name), ""
 		}
 		return pages[page], ""
+	case strings.HasPrefix(q, "query FulfillmentLines("):
+		s.lineReads++
+		var nodes []string
+		for _, id := range vars["ids"].([]any) {
+			page := "null"
+			if pages := s.fulfillmentLines[id.(string)]; len(pages) > 0 {
+				page = fmt.Sprintf(`{"id":%q,"fulfillmentLineItems":%s}`, id, pages[0])
+			}
+			nodes = append(nodes, page)
+		}
+		return `{"nodes":[` + strings.Join(nodes, ",") + `]}`, ""
+	case strings.HasPrefix(q, "query FulfillmentLinePage("):
+		page, _ := strconv.Atoi(vars["after"].(string))
+		if p := s.fulfillmentLines[vars["id"].(string)][page]; p != "" {
+			return `{"fulfillment":{"fulfillmentLineItems":` + p + `}}`, ""
+		}
+		return `{"fulfillment":null}`, ""
 	}
 	if !s.unexpected {
 		s.t.Errorf("unexpected query %s", q)
@@ -522,9 +553,14 @@ func shopifyFakeName(q string) string {
 		if strings.Contains(q, "agreements") {
 			return "adjustments"
 		}
+		if strings.Contains(q, "customerJourneySummary") {
+			return "order_journeys"
+		}
 		return "orders"
 	case "inventoryItems":
 		return "inventory"
+	case "abandonedCheckouts":
+		return "abandoned_checkouts"
 	case "balanceTransactions":
 		return "balance_transactions"
 	case "discountNodes":
@@ -597,6 +633,24 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"amount":{"amount":"30.00","currencyCode":"USD"},"fee":{"amount":"1.17"},"net":{"amount":"28.83"},"sourceOrderTransactionId":"11",` +
 			`"associatedOrder":{"id":"gid://shopify/Order/1"},"associatedPayout":{"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID"},` +
 			`"__parentId":"gid://shopify/ShopifyPaymentsAccount/1"}`,
+	)
+	s.fulfillmentLines = map[string][]string{"gid://shopify/Fulfillment/41": {
+		`{"nodes":[{"id":"gid://shopify/FulfillmentLineItem/45","quantity":2,"lineItem":{"id":"gid://shopify/LineItem/21"}}],"pageInfo":{"hasNextPage":false}}`}}
+	s.bulk["abandoned_checkouts"] = shopifyLines(
+		`{"__typename":"AbandonedCheckout","id":"gid://shopify/AbandonedCheckout/71","name":"#C1","createdAt":"2026-11-01T00:00:00Z",`+
+			`"updatedAt":"2026-11-02T00:00:00Z","completedAt":null,"totalPriceSet":{"shopMoney":{"amount":"24.00","currencyCode":"USD"}}}`,
+		`{"__typename":"AbandonedCheckoutLineItem","id":"gid://shopify/AbandonedCheckoutLineItem/72","quantity":2,`+
+			`"variant":{"id":"gid://shopify/ProductVariant/101"},"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
+		`{"__typename":"AbandonedCheckoutLineItem","id":"gid://shopify/AbandonedCheckoutLineItem/73","quantity":1,`+
+			`"variant":null,"__parentId":"gid://shopify/AbandonedCheckout/71"}`,
+	)
+	visit := func(utm string) string {
+		return `{"occurredAt":"2026-10-30T00:00:00Z","utmParameters":` + utm + `}`
+	}
+	s.bulk["order_journeys"] = shopifyLines(
+		`{"__typename":"Order","id":"gid://shopify/Order/1","customerJourneySummary":{"ready":true,"firstVisit":`+
+			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+strings.Replace(visit(`{"source":"google"}`), "10-30", "10-31", 1)+`}}`,
+		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
 	line := func(id, quantity int) string {
 		return fmt.Sprintf(`{"id":"gid://shopify/InventoryPurchaseOrderLineItem/%d","totalQuantity":%d,`+

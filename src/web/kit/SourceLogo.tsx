@@ -1,6 +1,7 @@
 import {
   Braces,
   ChartNoAxesCombined,
+  ChartNoAxesColumn,
   Database,
   FileUp,
   Globe2,
@@ -99,6 +100,7 @@ const labels: Record<string, string> = {
   klaviyo: "Klaviyo",
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
+  microsoft_ads: "Microsoft Ads",
   amazon_seller: "Amazon Seller Central",
   triple_whale: "Triple Whale",
   paypal: "PayPal",
@@ -143,6 +145,7 @@ const generic: Record<string, LucideIcon> = {
   mollie: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
+  microsoft_ads: ChartNoAxesColumn,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

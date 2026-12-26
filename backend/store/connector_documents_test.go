@@ -138,6 +138,27 @@ func members(t *testing.T, loadID string) []string {
 	return out
 }
 
+func TestSetConnectorDocumentsOverCap(t *testing.T) {
+	ctx := context.Background()
+	c := newConnectorSync(t, newFoundryFixture(t, "CAP1"), "CAP1")
+	ws := c.ontology.WorkspaceID
+	other := c.connectorSet(t, "CAP-other", "Orders")
+	for _, n := range []int64{200, 200, 0} {
+		require.NoError(t, c.db.SetConnectorDocumentsOverCap(ctx, ws, c.setID, n, c.sync.ID, syncWorker))
+		set, err := c.db.GetFoundryDocumentSet(ctx, ws, c.setID)
+		require.NoError(t, err)
+		assert.Equal(t, n, set.Owner.OverCap)
+	}
+	for name, tc := range map[string]struct{ workspace, set, worker string }{
+		"lost lease":      {ws, c.setID, "other-worker"},
+		"wrong workspace": {id26("another"), c.setID, syncWorker},
+		"other connector": {ws, other.ID, syncWorker},
+		"personal set":    {ws, generalSetID(c.ontology.ID), syncWorker},
+	} {
+		assert.ErrorIs(t, c.db.SetConnectorDocumentsOverCap(ctx, tc.workspace, tc.set, 10, c.sync.ID, tc.worker), store.ErrNotFound, name)
+	}
+}
+
 func TestEnsureConnectorDocumentSet(t *testing.T) {
 	// A connector has one set per stream for as long as it lives: every
 	// sync asks for it and gets the id it has had since, named and

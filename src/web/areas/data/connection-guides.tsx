@@ -738,9 +738,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
-        transactions, refunds, returns and fulfillments; customers; products,
-        variants and inventory; purchase orders; discounts; locations; and
-        Shopify Payments payouts, balance transactions and disputes. The
+        transactions, refunds, returns, fulfillments and their lines, and visit
+        attribution; customers; products, variants and inventory; purchase
+        orders; abandoned checkouts; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it. The
         ShopifyQL <code>daily_sessions</code> table reads complete UTC days
         starting at Sessions history start (two years back if blank); every sync
         reads that whole history again. Shopify requires{" "}
@@ -1636,6 +1638,58 @@ db.createUser({
       </li>
     </ol>
   ),
+  microsoft_ads: () => (
+    <ol>
+      <li>
+        Give the delegated Microsoft Advertising user the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/account-hierarchy-permissions#user-roles-permissions"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Viewer role
+        </a>{" "}
+        on the advertiser account.
+      </li>
+      <li>
+        Register an{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/authentication-oauth-register"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Entra web app
+        </a>{" "}
+        with the redirect URI <code>http://localhost:31544</code> and obtain the
+        user's consent for <code>https://ads.microsoft.com/msads.manage</code>{" "}
+        and <code>offline_access</code>. Enter the client secret and the user's
+        refresh token.
+      </li>
+      <li>
+        Plan to enter a new refresh token about every 90 days: Microsoft ends
+        one 90 days after it was issued, however often it is used, and Foundry
+        can’t renew it. Obtain it the same way and enter it in Edit connection
+        with the client secret and developer token. Once it runs out, syncs stop
+        until you do, and what was read stays.
+      </li>
+      <li>
+        Copy the{" "}
+        <a
+          href="https://learn.microsoft.com/en-us/advertising/guides/get-started#get-developer-token"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          production developer token
+        </a>{" "}
+        and the numeric customer and advertiser account IDs.
+      </li>
+      <li>
+        It syncs once a day. The default is 90 settled days, ending two days
+        ago; earlier days stay as they were last read. Microsoft keeps 36 months
+        of daily campaign reports.
+      </li>
+    </ol>
+  ),
   google_ads: (form) => {
     const oauth = form.kind === "google_ads" && form.auth === "oauth";
     return (
@@ -1825,6 +1879,14 @@ db.createUser({
         its last 3 months on each full read (choose up to 18) and keeps the
         months before as first read, so each one ticked adds a few reports, and
         a few minutes, to every full read.
+      </li>
+      <li>
+        The FBA inventory ledger shows each day’s opening stock, movements and
+        closing stock by FNSKU, merchant SKU, disposition and the country the
+        stock is in, which may be one you don’t sell in. Amazon publishes a day
+        up to a few days late, so the newest ones arrive with later syncs. If it
+        skips a day between two others, Foundry keeps the ledger as it was and
+        reads it again, while the other tables sync.
       </li>
     </ol>
   ),
