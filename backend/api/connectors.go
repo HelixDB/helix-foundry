@@ -947,7 +947,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
 		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights(),
-			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds()}
+			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds(), MonthlyInvoices: m.GetMonthlyInvoices()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
@@ -1287,7 +1287,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
-			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs,
+			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs, MonthlyInvoices: m.MonthlyInvoices,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings
