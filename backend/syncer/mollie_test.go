@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,6 +70,80 @@ func TestMollieReplaysNewAndRecentPayments(t *testing.T) {
 	}
 	if want := map[string]string{"tr_new": "paid", "tr_recent": "paid", "tr_old": "paid", "tr_deep": "paid"}; !reflect.DeepEqual(statuses, want) {
 		t.Fatalf("payments snapshot: %v", statuses)
+	}
+}
+
+// A token that reads only balances still follows their transactions: a change
+// read stops at the replay window, and the daily full read brings in what
+// Mollie listed out of order.
+func TestMollieFollowsBalanceTransactions(t *testing.T) {
+	now := time.Now().UTC()
+	stamp := func(days int) string { return now.AddDate(0, 0, days).Format(time.RFC3339) }
+	var later atomic.Bool
+	var deepReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/permissions":
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"balances.read","granted":true}]},"_links":{}}`)
+		case "/v2/balances":
+			amount := "1.00"
+			if later.Load() {
+				amount = "2.00"
+			}
+			fmt.Fprintf(w, `{"_embedded":{"balances":[{"id":"bal_a","availableAmount":{"value":%q,"currency":"EUR"}}]},"_links":{}}`, amount)
+		case "/v2/balances/bal_a/transactions":
+			if r.URL.Query().Get("from") == "baltr_deep" {
+				deepReads.Add(1)
+				late := ""
+				if later.Load() {
+					late = fmt.Sprintf(`,{"id":"baltr_late","createdAt":%q}`, stamp(0))
+				}
+				fmt.Fprintf(w, `{"_embedded":{"balance_transactions":[{"id":"baltr_deep","createdAt":%q}%s]},"_links":{}}`, stamp(-40), late)
+				return
+			}
+			fresh := ""
+			if later.Load() {
+				fresh = fmt.Sprintf(`{"id":"baltr_new","createdAt":%q},`, stamp(0))
+			}
+			fmt.Fprintf(w, `{"_embedded":{"balance_transactions":[%s{"id":"baltr_old","createdAt":%q}]},"_links":{"next":{"href":"?from=baltr_deep"}}}`, fresh, stamp(-30))
+		default:
+			t.Errorf("unexpected Mollie path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+	f.syncer.Now = func() time.Time { return now }
+	endpoints := connector.DefaultEndpoints()
+	endpoints.Mollie = server.URL + "/v2"
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	ids := func() []string {
+		var out []string
+		for _, raw := range f.snapshotRows(t, "balance_transactions") {
+			var row struct{ ID string }
+			if err := json.Unmarshal([]byte(raw), &row); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, row.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	f.run(t, "mollie-full")
+	if got := ids(); deepReads.Load() != 1 || !slices.Equal(got, []string{"baltr_deep", "baltr_old"}) {
+		t.Fatalf("full read: %v, deep reads = %d", got, deepReads.Load())
+	}
+	later.Store(true)
+	now = now.Add(time.Hour)
+	res := f.run(t, "mollie-change")
+	if res.Mode != model.ConnectorSyncChanges || deepReads.Load() != 1 || !slices.Equal(ids(), []string{"baltr_deep", "baltr_new", "baltr_old"}) ||
+		!slices.Contains(res.Changed, "balances") {
+		t.Fatalf("change read: %+v, %v, deep reads = %d", res, ids(), deepReads.Load())
+	}
+	now = now.Add(24 * time.Hour)
+	f.run(t, "mollie-reconcile")
+	if got := ids(); deepReads.Load() != 2 || !slices.Contains(got, "baltr_late") {
+		t.Fatalf("daily full read: %v, deep reads = %d", got, deepReads.Load())
 	}
 }
 

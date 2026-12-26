@@ -13,7 +13,11 @@ var errMollieOlder = errors.New("Mollie: end of newest-first replay window")
 
 func (*mollieKind) Capture(_ Source, table string) Capture {
 	switch table {
-	case "payments", "refunds", "chargebacks", "captures",
+	// Mollie's documentation shows a balance's transactions newest first but
+	// doesn't promise it. Out of that order a change read would stop early, and
+	// the table's next reconcile brings in what it missed.
+	case "balance_transactions",
+		"payments", "refunds", "chargebacks", "captures",
 		"settlement_payments", "settlement_captures", "settlement_refunds", "settlement_chargebacks":
 		return CaptureCursor
 	default:

@@ -287,6 +287,9 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 		}
 		id := p.text("id")
 		return k.readList(ctx, src, t, fmt.Sprintf(t.path, url.PathEscape(id)), func(o mollieObject) error {
+			if t.name == "balance_transactions" && mollieBefore(o, "createdAt", since) {
+				return errMollieOlder
+			}
 			row := mollieRow(o)
 			if reported := row[t.parentKey]; reported != nil && reported != id {
 				return refused(nil, "Mollie returned a %s row linked to a different parent", t.name)
