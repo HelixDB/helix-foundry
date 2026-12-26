@@ -5241,7 +5241,10 @@ func TestInDoubt(t *testing.T) {
 }
 
 // A write Helix aborted as a retryable conflict gives its attempt back and is
-// retried after a jittered pause, on every graph call.
+// retried after a jittered pause, on every graph call, until conflictWait
+// after the job's first attempt began, however long it was queued before. Past
+// it the conflict counts: it backs off as any failure, and fails the job at
+// max_attempts.
 func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
 	const conflict = `helix: Got Error from server: {"error":"transaction_conflict","msg":"transaction conflict","retryable":true}`
 	result, err := json.Marshal(map[string]any{"status": "store_failed", "error": conflict})
@@ -5294,13 +5297,28 @@ func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			tc.setup(h)
-			job := tc.job()
-			job.Attempts = h.task.cfg.MaxAttempts
-			outcome := h.run(t, job)
 			now := h.task.now()
-			if outcome.Status != "" || !outcome.Uncounted || outcome.RetryAt == nil ||
-				outcome.RetryAt.Before(now.Add(busyRetry)) || !outcome.RetryAt.Before(now.Add(2*busyRetry)) {
-				t.Fatalf("outcome = %+v", outcome)
+			run := func(ran time.Duration, attempts int) model.FoundryGraphJobOutcome {
+				job := tc.job()
+				began := now.Add(-ran)
+				job.CreatedAt, job.StartedAt, job.Attempts = began.Add(-2*conflictWait), &began, attempts
+				return h.run(t, job)
+			}
+			last := h.task.cfg.MaxAttempts
+			for _, ran := range []time.Duration{0, conflictWait} {
+				outcome := run(ran, last)
+				if outcome.Status != "" || !outcome.Uncounted || outcome.RetryAt == nil ||
+					outcome.RetryAt.Before(now.Add(busyRetry)) || !outcome.RetryAt.Before(now.Add(2*busyRetry)) {
+					t.Fatalf("%s after the job began: outcome = %+v, want an uncounted retry", ran, outcome)
+				}
+			}
+			past := conflictWait + time.Second
+			if outcome := run(past, 1); outcome.Status != "" || outcome.Uncounted || outcome.RetryAt == nil ||
+				!outcome.RetryAt.Equal(now.Add(h.task.cfg.RetryBackoff)) {
+				t.Fatalf("past conflictWait: outcome = %+v, want a counted retry", outcome)
+			}
+			if outcome := run(past, last); outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.Uncounted {
+				t.Fatalf("past conflictWait, on the last attempt: outcome = %+v, want a failure", outcome)
 			}
 		})
 	}

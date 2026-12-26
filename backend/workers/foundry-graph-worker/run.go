@@ -142,7 +142,8 @@ type failure struct {
 	Busy      bool
 	Internal  bool
 	// Conflict is a write Helix aborted against another writer's and marked
-	// retryable: the attempt is given back, retried after a jittered pause.
+	// retryable: the attempt is given back, retried after a jittered pause,
+	// until conflictWait after the job's first attempt began.
 	Conflict bool
 	// Yielded is a delete that gave its slot to a job waiting for one
 	// (yield): queued again at once, the attempt given back.
