@@ -2,10 +2,12 @@ package syncer
 
 import (
 	"cmp"
+	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -43,6 +45,36 @@ type ebayShop struct {
 	graph        map[string][]any
 	denied       map[string]bool
 	signedBy     ed25519.PublicKey
+	// down are the HTTP statuses paths and GraphQL fields answer instead, and
+	// downInFull those paths answer pages of more than 25 rows, which only a
+	// read, not Discover's probe, asks for.
+	down, downInFull map[string]int
+	// asked, when set, is told each path as it is asked for.
+	asked func(path string)
+	// since is the earliest time each path was asked from.
+	since map[string]time.Time
+}
+
+// set edits the shop between syncs.
+func (s *ebayShop) set(edit func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	edit()
+}
+
+// fails answers r for a name that is down.
+func (s *ebayShop) fails(w http.ResponseWriter, name string, inFull bool) bool {
+	status := s.down[name]
+	if status == 0 && inFull {
+		status = s.downInFull[name]
+	}
+	if status == 0 {
+		return false
+	}
+	w.Header().Set("Retry-After", "7200")
+	w.WriteHeader(status)
+	fmt.Fprint(w, `{"errors":[{"errorId":2001,"message":"The list is broken"}]}`)
+	return true
 }
 
 // ebayOrdersAlone is a shop whose refresh token reads orders alone.
@@ -158,6 +190,15 @@ func (s *ebayShop) serve(t *testing.T) string {
 			_ = json.NewEncoder(w).Encode(map[string]any{"total": len(rows), "pagination": map[string]any{"total": len(rows)},
 				list: rows[min(offset, len(rows)):min(offset+limit, len(rows))]})
 		}
+		if at, err := time.Parse(time.RFC3339, from); err == nil && (s.since[r.URL.Path].IsZero() || at.Before(s.since[r.URL.Path])) && s.since != nil {
+			s.since[r.URL.Path] = at
+		}
+		if s.asked != nil {
+			s.asked(r.URL.Path)
+		}
+		if limit, _ := strconv.Atoi(q.Get("limit")); s.fails(w, r.URL.Path, limit > 25) {
+			return
+		}
 		if s.denied[r.URL.Path] {
 			w.WriteHeader(http.StatusForbidden)
 			fmt.Fprint(w, `{"errors":[{"errorId":1100,"message":"Access denied"}]}`)
@@ -191,6 +232,9 @@ func (s *ebayShop) serve(t *testing.T) string {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			_, search, _ := strings.Cut(body.Query, "{ ")
 			search, _, _ = strings.Cut(search, "(")
+			if s.fails(w, search, false) {
+				return
+			}
 			if s.denied[search] {
 				fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions","extensions":{"errorCode":"FORBIDDEN"}}],"data":null}`)
 				return
@@ -471,6 +515,255 @@ func TestEbayKeepsWhatEbayNoLongerServes(t *testing.T) {
 	f.store.connectors["conn-1"].Config = json.RawMessage(ebaySettings(now.AddDate(-1, 0, 0)))
 	f.run(t, "sync-3")
 	holds("sync-3", "OLD", false)
+}
+
+// TestEbayFailsOneListAlone: a list eBay fails fails its own tables, which
+// keep their rows, while the others publish and the sync says which failed.
+func TestEbayFailsOneListAlone(t *testing.T) {
+	t.Parallel()
+	const (
+		orders, payouts, transactions = "/sell/fulfillment/v1/order", "/sell/finances/v1/payout", "/sell/finances/v1/transaction"
+		feedback                      = "/commerce/feedback/v1/feedback"
+	)
+	orderTables := []string{"order_line_items", "orders", "shipping_fulfillment_line_items", "shipping_fulfillments"}
+	month, year := time.Now().AddDate(0, 0, -20), time.Now().AddDate(-1, 0, 0)
+	noPostOrder := func() *ebayShop {
+		shop := ebayWholeShop()
+		shop.denyPostOrder()
+		return shop
+	}
+	// fails runs a sync that must fail tables alone, whose others synced.
+	fails := func(t *testing.T, f fixture, id string, tables ...string) {
+		t.Helper()
+		_, err := f.syncer.Run(t.Context(), newSync(id))
+		got := failure(t, err)
+		if !got.TablesFailed || got.Permanent || strings.Count(got.Message, "can't be synced") != len(tables) {
+			t.Fatalf("%s failed as %+v, want %v alone", id, got, tables)
+		}
+		for _, table := range tables {
+			if !strings.Contains(got.Message, "table "+table+" can't be synced: ") {
+				t.Errorf("%s: %q doesn't name %s", id, got.Message, table)
+			}
+		}
+	}
+
+	t.Run("free reads the rest, and keeps what a failed list held", func(t *testing.T) {
+		t.Parallel()
+		shop := ebayWholeShop()
+		f := ebayFixture(t, "free", shop, month, "")
+		failed := []string{"payouts", "returns", "return_line_items", "feedback"}
+		broken := func() {
+			shop.down = map[string]int{feedback: http.StatusBadRequest, "sellerOrderReturns": http.StatusNotImplemented}
+			shop.downInFull = map[string]int{payouts: http.StatusBadRequest}
+		}
+		shop.set(broken)
+		fails(t, f, "sync-1", failed...)
+		for _, table := range failed {
+			if f.store.tables[table] != nil {
+				t.Errorf("%s has a snapshot of a list eBay failed", table)
+			}
+		}
+		if len(f.store.tables) != 13 {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		shop.set(func() { shop.down, shop.downInFull = nil, nil })
+		f.run(t, "sync-2")
+		shop.set(func() {
+			broken()
+			shop.feedback, shop.payouts = nil, nil
+			shop.orders["O2"] = ebayShopOrder("O2", month.AddDate(0, 0, 1), month.AddDate(0, 0, 1), "O2-1")
+		})
+		fails(t, f, "sync-3", failed...)
+		for table, want := range map[string][]string{"feedback": {"FB1"}, "payouts": {"P1"}, "returns": {"R1"}, "orders": {"O1", "O2"}} {
+			column := map[string]string{"feedback": "feedback_id", "payouts": "payout_id", "returns": "return_id", "orders": "order_id"}[table]
+			if got := ebayRows(t, f, table, column); !slices.Equal(got, want) {
+				t.Errorf("%s = %v, want %v", table, got, want)
+			}
+		}
+	})
+
+	t.Run("pro publishes the orders while Finances' first read fails", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		shop.downInFull = map[string]int{payouts: http.StatusBadRequest, transactions: http.StatusBadRequest}
+		f := ebayFixture(t, "pro", shop, year, "")
+		fails(t, f, "sync-1", "transactions", "transaction_fees", "payouts")
+		if f.store.tables["orders"] == nil || f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		shop.set(func() { shop.downInFull = nil })
+		f.run(t, "sync-2")
+		if got := ebayRows(t, f, "transactions", "transaction_key"); !slices.Equal(got, []string{"T1:REFUND", "T1:SALE"}) {
+			t.Fatalf("transactions = %v", got)
+		}
+		// Stored, they are followed: the next sync reads their last 60 days.
+		shop.set(func() { shop.since = map[string]time.Time{} })
+		if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		if from := shop.since[transactions]; time.Since(from) > 62*24*time.Hour {
+			t.Fatalf("the change read asked for transactions since %s", from)
+		}
+	})
+
+	t.Run("pro misses no order changed while the orders were down", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		f := ebayFixture(t, "pro", shop, year, "")
+		f.run(t, "sync-1")
+		shop.set(func() {
+			shop.down = map[string]int{orders: http.StatusBadRequest}
+			shop.feedback["FB2"] = map[string]any{"feedbackId": "FB2", "feedbackEnteredDate": ebayStamp(time.Now())}
+			// Changed further back than a change read of a later cursor reaches.
+			shop.orders["O2"] = ebayShopOrder("O2", month, time.Now().Add(-2*time.Hour), "O2-1")
+		})
+		fails(t, f, "sync-2", orderTables...)
+		if got := ebayRows(t, f, "feedback", "feedback_id"); !slices.Equal(got, []string{"FB1", "FB2"}) {
+			t.Fatalf("feedback = %v", got)
+		}
+		if got := ebayRows(t, f, "orders", "order_id"); !slices.Equal(got, []string{"O1"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		shop.set(func() { shop.down = nil })
+		f.run(t, "sync-3")
+		if got := ebayRows(t, f, "orders", "order_id"); !slices.Equal(got, []string{"O1", "O2"}) {
+			t.Fatalf("orders = %v", got)
+		}
+	})
+
+	t.Run("orders a full read of a followed connection fails on fail the sync", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		f := ebayFixture(t, "pro", shop, year, "")
+		f.run(t, "sync-1")
+		cursor := string(f.store.connectors["conn-1"].ChangeCursor)
+		shop.set(func() { shop.downInFull = map[string]int{orders: http.StatusBadRequest} })
+		full := newSync("sync-2")
+		full.Mode = model.ConnectorSyncFull
+		_, err := f.syncer.Run(t.Context(), full)
+		if got := failure(t, err); got.TablesFailed || !strings.Contains(got.Message, "The list is broken") {
+			t.Fatalf("failure = %+v", got)
+		}
+		if got := string(f.store.connectors["conn-1"].ChangeCursor); got != cursor {
+			t.Fatalf("the cursor moved from %s to %s", cursor, got)
+		}
+	})
+
+	t.Run("a sync that fails reads no list again for one that failed alone", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		shop.downInFull = map[string]int{payouts: http.StatusBadRequest, feedback: http.StatusTooManyRequests}
+		reads := 0
+		shop.asked = func(path string) {
+			if path == orders {
+				reads++
+			}
+		}
+		f := ebayFixture(t, "free", shop, month, "")
+		_, err := f.syncer.Run(t.Context(), newSync("sync-1"))
+		if got := failure(t, err); got.TablesFailed || !ebayWaits(err) {
+			t.Fatalf("failure = %+v", got)
+		}
+		if reads != 2 { // the probe's page and the read's
+			t.Fatalf("asked for the orders %d times", reads)
+		}
+	})
+
+	t.Run("a list that stays down is read in full once it is back", func(t *testing.T) {
+		t.Parallel()
+		shop := noPostOrder()
+		f := ebayFixture(t, "pro", shop, year, "")
+		f.run(t, "sync-1")
+		f.run(t, "sync-2")
+		shop.set(func() {
+			shop.down = map[string]int{transactions: http.StatusBadGateway, orders: http.StatusBadRequest}
+			// Older than the 60 days a change read restates.
+			shop.transactions["T0"] = ebayShopTransaction("T0", "SALE", time.Now().AddDate(0, 0, -100), "FEE")
+			shop.orders["O2"] = ebayShopOrder("O2", month, time.Now().Add(-2*time.Hour), "O2-1")
+		})
+		down := append([]string{"transactions", "transaction_fees"}, orderTables...)
+		fails(t, f, "sync-3", down...)
+		fails(t, f, "sync-4", down...)
+		shop.set(func() { shop.down = nil })
+		f.run(t, "sync-5")
+		if got := ebayRows(t, f, "transactions", "transaction_key"); !slices.Equal(got, []string{"T0:SALE", "T1:REFUND", "T1:SALE"}) {
+			t.Fatalf("transactions = %v", got)
+		}
+		if got := ebayRows(t, f, "orders", "order_id"); !slices.Equal(got, []string{"O1", "O2"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		if res := f.run(t, "sync-6"); res.Mode != model.ConnectorSyncChanges || len(res.Changed) != 0 {
+			t.Fatalf("sync-6 = %+v", res)
+		}
+	})
+
+	t.Run("a first sync no list answers fails", func(t *testing.T) {
+		t.Parallel()
+		shop := ebayOrdersAlone()
+		shop.down = map[string]int{orders: http.StatusBadRequest}
+		f := ebayFixture(t, "free", shop, month, "")
+		_, err := f.syncer.Run(t.Context(), newSync("sync-1"))
+		if got := failure(t, err); got.TablesFailed || got.Permanent || !strings.Contains(got.Message, "table orders can't be synced: ") {
+			t.Fatalf("failure = %+v", got)
+		}
+	})
+
+	t.Run("what is every list's fails the sync", func(t *testing.T) {
+		t.Parallel()
+		key, _ := ebaySigningKey(t)
+		_, other := ebaySigningKey(t)
+		for _, c := range []struct {
+			name, signingKey string
+			shop             func(s *ebayShop, cancel func())
+			permanent        bool
+			is               func(error) bool
+		}{
+			{"a spent limit", "", func(s *ebayShop, _ func()) { s.down = map[string]int{feedback: http.StatusTooManyRequests} }, false, ebayWaits},
+			{"a limit spent mid-read", "", func(s *ebayShop, _ func()) { s.downInFull = map[string]int{feedback: http.StatusTooManyRequests} }, false, ebayWaits},
+			{"a rejected token", "", func(s *ebayShop, _ func()) { s.down = map[string]int{feedback: http.StatusUnauthorized} }, true, nil},
+			{"a token rejected mid-read", "", func(s *ebayShop, _ func()) { s.downInFull = map[string]int{feedback: http.StatusUnauthorized} }, true, nil},
+			{"a wrong signing key", key, func(s *ebayShop, _ func()) { s.signedBy = other }, true, nil},
+			{"a sign-in eBay fails mid-read", "", func(s *ebayShop, _ func()) {
+				s.downInFull = map[string]int{feedback: http.StatusUnauthorized}
+				s.asked = func(path string) {
+					if path == orders {
+						s.down = map[string]int{"/identity/v1/oauth2/token": http.StatusServiceUnavailable}
+					}
+				}
+			}, false, nil},
+			{"a cancelled sync", "", func(s *ebayShop, cancel func()) {
+				s.downInFull = map[string]int{feedback: http.StatusBadRequest}
+				reads := 0
+				s.asked = func(path string) {
+					if path == feedback {
+						if reads++; reads == 2 { // the probe asks first
+							cancel()
+						}
+					}
+				}
+			}, false, nil},
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			shop := noPostOrder()
+			c.shop(shop, cancel)
+			f := ebayFixture(t, "free", shop, month, c.signingKey)
+			_, err := f.syncer.Run(ctx, newSync("sync-1"))
+			cancel()
+			got := failure(t, err)
+			if got.TablesFailed || got.Permanent != c.permanent || c.is != nil && !c.is(err) {
+				t.Errorf("%s: failure = %+v", c.name, got)
+			}
+			if len(f.store.tables) != 0 {
+				t.Errorf("%s: published %v", c.name, slices.Sorted(maps.Keys(f.store.tables)))
+			}
+		}
+	})
+}
+
+// ebayWaits says err is a limit the sync waits out.
+func ebayWaits(err error) bool {
+	var limited *connector.RateLimitError
+	return errors.As(err, &limited)
 }
 
 // TestEbayLiveSyncs syncs a real seller twice on Pro, a full read and a

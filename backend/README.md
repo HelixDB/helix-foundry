@@ -382,6 +382,7 @@ Connect with a seller's own Production keyset: its App ID and Cert ID, and a use
 - `transactions` are keyed by `transaction_key`, eBay's transaction ID and type: a sale and its refund may share an ID. Amounts are the decimal strings eBay sends, each with its currency.
 - eBay serves orders for 2 years, returns, cancellations, inquiries and payment disputes for 18 months and Finances for 5 years. Shipping fulfillments take one call an order, so a full read reads those of the last 90 days' orders and keeps older ones.
 - Pro and Max follow orders by their last change and read Finances' last 60 days again; every other table is read in full. Calls are kept to 4 a second, and scheduled syncs to one an hour.
+- A list eBay fails (an outage, a refusal) fails its own tables, which keep their rows; the others sync, and the sync says which failed. The next sync that can read them reads them in full. A rejected credential or signing key, a sign-in eBay fails, a rate limit, a failure during a change read, and one of the orders' during a full read on Pro and Max fail the sync, which is retried where that can help.
 - A buyer's name, username, address, email, phone and notes are never stored.
 
 `FOUNDRY_LIVE_EBAY` (its shape is in `connector/ebay_live_test.go`) runs the live tests against a real seller; without it they skip.

@@ -289,6 +289,10 @@ type Discovery struct {
 	// Passing names the Unavailable tables whose source gave no answer about
 	// them this time (oneTables): the next discovery may well list them.
 	Passing []string
+	// PassingFails has a sync fail a Passing table that never synced too, so
+	// a first sync names what it couldn't read. A kind leaves it unset for
+	// tables the connection can do without until their source answers.
+	PassingFails bool
 	// Settings replaces the stored settings when discovery decided a value,
 	// such as the PostHog project; nil keeps them.
 	Settings json.RawMessage

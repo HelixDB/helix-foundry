@@ -46,6 +46,16 @@ func (k *ebayKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
+// FullReadEvery has Finances' tables followed only once a full read has
+// stored them (FullReadSpacer), so a first read eBay fails leaves the others
+// to publish. Nothing waits: every sync reads a table not yet followed.
+func (k *ebayKind) FullReadEvery(table string) time.Duration {
+	if g := ebayFollowed[table]; g == ebayTransactions || g == ebayPayouts {
+		return time.Nanosecond
+	}
+	return 0
+}
+
 // Start takes the cursor before the full read lists anything.
 func (k *ebayKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
 	r, err := k.read(ctx, src)
@@ -56,8 +66,11 @@ func (k *ebayKind) Start(ctx context.Context, src Source, tables []Table) (Start
 	return Start{Cursor: raw}, err
 }
 
+// ebayCursorFor is the cursor of a read of tables that began at at. It holds
+// Finances' tables whether or not they are followed yet, so the sync after
+// the one that first stores them (FullReadEvery) follows them.
 func ebayCursorFor(user string, tables []Table, at time.Time) ebayCursor {
-	c := ebayCursor{User: user, Tables: make(map[string]time.Time, len(tables))}
+	c := ebayCursor{User: user, Tables: map[string]time.Time{"transactions": at, "transaction_fees": at, "payouts": at}}
 	for _, t := range tables {
 		c.Tables[t.Name] = at
 	}

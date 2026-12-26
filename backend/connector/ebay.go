@@ -397,8 +397,11 @@ func ebayLater(a, b time.Time) time.Time {
 // Discover proves the credential by reading the seller's identity, then
 // asks each group's read for one page: a group whose scope the refresh token
 // lacks, or Finances for a seller it asks to sign without a signing key, is
-// unavailable. A test shows the rows those pages hold and stores the seller
-// in the settings (EbaySellerChanged).
+// unavailable. So, to a sync, is a list eBay fails alone (Passing): its
+// tables keep their rows, no change read passes over them meanwhile, and
+// the next sync that can read them reads them in full. A test shows the
+// rows those pages hold and stores the seller in the settings
+// (EbaySellerChanged).
 func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	if !src.ForSync {
 		var cancel context.CancelFunc
@@ -421,14 +424,17 @@ func (k *ebayKind) discover(ctx context.Context, src Source) (Discovery, error) 
 	if err != nil {
 		return Discovery{}, err
 	}
-	var d Discovery
+	d := Discovery{PassingFails: true}
 	readable := func(name string) bool {
 		t, _ := ebayTableOf(name)
-		return probes.why[t.group] == ""
+		return probes.why[t.group] == "" || probes.passing[t.group]
 	}
 	for _, t := range ebayTables {
 		if why := probes.why[t.group]; why != "" {
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why})
+			if probes.passing[t.group] {
+				d.Passing = append(d.Passing, t.name)
+			}
 			continue
 		}
 		table := Table{Name: t.name, PrimaryKey: slices.Clone(t.key)}
@@ -484,6 +490,14 @@ func (k *ebayKind) SyncDocuments(ctx context.Context, src Source, table Table, r
 // for, so nothing before it is kept. Shipping fulfillments, one call per
 // order, are read for the orders of the last 90 days; older orders keep the
 // ones stored.
+//
+// A list eBay fails alone (ebayOneLists) fails its own tables, and the
+// others go on; the syncer is told once all are read, since it reads a pass
+// that also fails again, without the tables it was told of. The orders'
+// fails the read where change reads follow it: the cursor taken before this
+// read is past what the stored rows hold, and nothing would read what
+// changed between until the next full read.
+// Finances' change reads begin 60 days back, so its tables miss nothing.
 func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	r, err := k.read(ctx, src)
 	if err != nil {
@@ -507,11 +521,12 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		}
 		return nil
 	}
+	var stopped error // a writer's own failure, such as a table's limit
 	write := func(table string, row map[string]any) error {
 		if out := w(table); out != nil {
-			return out.Write(row)
+			stopped = out.Write(row)
 		}
-		return nil
+		return stopped
 	}
 	// Each table says which stored rows it keeps before it writes one; a
 	// parent's before its children's.
@@ -551,6 +566,7 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			return tables, err
 		}
 	}
+	failed := map[string]*TableLimitError{}
 	for _, g := range []ebayGroup{ebayOrders, ebayDisputes, ebayTransactions, ebayPayouts, ebayFunds, ebayReturns,
 		ebayCancellations, ebayInquiries, ebayFeedback, ebayRatings} {
 		if !groups[g] {
@@ -575,7 +591,25 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		case ebayRatings:
 			err = r.ratings(ctx, ebayRatingTypes, write)
 		}
-		if err != nil {
+		if err == nil {
+			continue
+		}
+		why, alone := ebayOneLists(ctx, err)
+		if !alone || stopped != nil || g == ebayOrders && slices.Contains(src.Captures, CaptureCursor) {
+			return tables, err
+		}
+		for _, t := range ebayTables {
+			if t.group != g || !asked[t.name] {
+				continue
+			}
+			if _, ok := rows[t.name].(TableFailer); !ok {
+				return tables, err
+			}
+			failed[t.name] = &TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", t.name, why), Err: err, Passing: true}
+		}
+	}
+	for table, why := range failed {
+		if err := rows[table].(TableFailer).FailTable(why); err != nil {
 			return tables, err
 		}
 	}
