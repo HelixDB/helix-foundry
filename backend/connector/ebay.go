@@ -227,6 +227,9 @@ var ebayTables = []ebayTable{
 
 var ebayMarketplaceRE = regexp.MustCompile(`^EBAY_[A-Z]{2}(_[A-Z]{2})?$`)
 
+// ebayPEMRE is what PEM adds to a key: its markers, and line breaks JSON escaped.
+var ebayPEMRE = regexp.MustCompile(`-----(BEGIN|END) PRIVATE KEY-----|\\n`)
+
 func (*ebayKind) Name() string                     { return "ebay" }
 func (*ebayKind) DisplayName() string              { return "eBay" }
 func (*ebayKind) Hint(string) string               { return "eBay OAuth" }
@@ -264,14 +267,10 @@ func ebayCredentials(value string) (ebaySecret, error) {
 	if s.SigningKeyJWE == "" || strings.ContainsFunc(s.SigningKeyJWE, unprintable) {
 		return s, bad
 	}
-	// eBay hands out the key as base64 PKCS #8, with or without PEM lines.
-	var body strings.Builder
-	for _, line := range strings.Split(strings.ReplaceAll(s.SigningKeyPrivate, `\n`, "\n"), "\n") {
-		if !strings.HasPrefix(line, "-----") {
-			body.WriteString(strings.TrimSpace(line))
-		}
-	}
-	der, err := base64.StdEncoding.DecodeString(body.String())
+	// eBay hands out the key as base64 PKCS #8. Its guide adds PEM's lines,
+	// which a form's one-line field runs together.
+	body := strings.Fields(ebayPEMRE.ReplaceAllString(s.SigningKeyPrivate, " "))
+	der, err := base64.StdEncoding.DecodeString(strings.Join(body, ""))
 	if err != nil {
 		return s, bad
 	}

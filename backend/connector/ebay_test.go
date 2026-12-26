@@ -200,3 +200,23 @@ func TestEbayRetention(t *testing.T) {
 		}
 	}
 }
+
+// The form's one-line field runs a PEM key's lines together.
+func TestEbayReadsAPEMKey(t *testing.T) {
+	_, src := ebayFake(t, func(string, string) (int, string) { return http.StatusNoContent, "" })
+	var secret map[string]string
+	if err := json.Unmarshal([]byte(src.Secret), &secret); err != nil {
+		t.Fatal(err)
+	}
+	key := secret["signing_key_private"]
+	for _, sep := range []string{"", "\n", "\r\n", `\n`} {
+		secret["signing_key_private"] = "-----BEGIN PRIVATE KEY-----" + sep + key + sep + "-----END PRIVATE KEY-----" + sep
+		sealed, err := json.Marshal(secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ebayCredentials(string(sealed)); err != nil {
+			t.Errorf("lines ended by %q: %v", sep, err)
+		}
+	}
+}
