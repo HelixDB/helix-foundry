@@ -166,6 +166,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
       "paypal:true",
@@ -213,6 +214,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
       "paypal:true",
@@ -1658,6 +1660,56 @@ describe("testing and creating", () => {
     expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
   });
 
+  it("refuses a Microsoft Ads grant and first day as microsoft_ads.go does, and reads its columns", () => {
+    const day = (ago: number) =>
+      new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const microsoftAds = (
+      grant: Record<string, string> = {},
+      historyStart = "",
+    ) => ({
+      microsoftAds: {
+        clientId: "01234567-89ab-cdef-0123-456789abcdef",
+        customerId: "101",
+        accountId: "202",
+        historyStart,
+        credentialsJson: JSON.stringify({
+          client_secret: "synthetic-secret",
+          refresh_token: "synthetic-refresh",
+          developer_token: "synthetic-developer",
+          ...grant,
+        }),
+      },
+    });
+    const test = (config: unknown) =>
+      call("POST", `${base()}/connectors:test`, { config });
+    const source = readFileSync("backend/connector/microsoft_ads.go", "utf8")
+      // A string Go joins over two lines, as one.
+      .replaceAll(/" ?\+\n\s*"/g, "");
+    for (const config of [
+      microsoftAds({ refresh_token: "expired-refresh" }),
+      microsoftAds({ client_secret: "bad-secret" }),
+      microsoftAds({}, day(1)),
+      microsoftAds({}, "2026-02-30"),
+    ]) {
+      const { status, message } = refusal(test(config));
+      expect(status).toBe(400);
+      expect(source).toContain(message);
+    }
+    ok(test(microsoftAds({}, day(2))));
+
+    const { id } = create(microsoftAds(), "Microsoft Ads");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)),
+    ).toEqual(
+      [...source.matchAll(/\{"[A-Za-z]+", "([a-z_]+)", "/g)].map((m) => m[1]!),
+    );
+  });
+
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));
@@ -2390,14 +2442,18 @@ describe("testing and creating", () => {
     expect(Object.keys(keys(all))).toEqual([
       "shop",
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",
       "refunds",
       "fulfillments",
+      "fulfillment_lines",
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
       "products",
       "product_variants",
@@ -2407,6 +2463,7 @@ describe("testing and creating", () => {
       "purchase_order_lines",
       "locations",
       "discounts",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -2465,18 +2522,23 @@ describe("testing and creating", () => {
     );
     expect(lacking("noprotected")).toEqual([
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",
       "refunds",
       "fulfillments",
+      "fulfillment_lines",
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
       "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
+      "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
@@ -3307,7 +3369,7 @@ describe("testing and creating", () => {
       },
     });
     expect(test(seller({ extraTables: ["orders"] })).message).toBe(
-      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
     );
     expect(
       test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
@@ -3319,6 +3381,7 @@ describe("testing and creating", () => {
             "seller_performance",
             "transaction_breakdowns",
             "replacements",
+            "fba_inventory_ledger",
             "storage_fees",
           ],
           reportMonths: 6,
@@ -3329,6 +3392,7 @@ describe("testing and creating", () => {
     expect(chosen.config.amazonSeller).toMatchObject({
       extraTables: [
         "transaction_breakdowns",
+        "fba_inventory_ledger",
         "storage_fees",
         "replacements",
         "seller_performance",
@@ -3337,6 +3401,7 @@ describe("testing and creating", () => {
     });
     expect(keys(chosen)).toMatchObject({
       transaction_breakdowns: "transaction_id+line+breakdown",
+      fba_inventory_ledger: "date+location+fnsku+msku+disposition+store",
       storage_fees: "month+fnsku+fulfillment_center",
     });
     expect(chosen.discovery.unavailable).toEqual([
