@@ -1,0 +1,3 @@
+interface:
+  display_name: "Media controls"
+  short_description: "Video and audio players with chapter scrubbing, frame previews, J/K/L keys and controls that hide only when nobody needs them"

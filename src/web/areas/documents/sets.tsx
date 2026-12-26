@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { Button, Dialog, Select, SkeletonText } from "../../kit";
+import { Button, Dialog, Field, Select, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { ontologyQueries } from "../ontology/queries";
 import {
@@ -22,6 +22,7 @@ import {
   setNameProblem,
 } from "./model";
 import { useAccessCheck } from "../workspace/access-guard";
+import { errorText } from "../../api";
 
 // Document sets are the workspace's folders of documents: each document is
 // in one, a version reads the sets of its scope (picked when it was
@@ -84,14 +85,13 @@ export function SetDialog({
             notify(set ? `Saved ${body.name}.` : `Created ${body.name}.`);
             onClose();
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }
         }}
       >
-        <label className="hf-field">
-          <span>Name</span>
+        <Field label="Name" error={(name.trim() && problem) || ""}>
           <input
             required
             data-autofocus
@@ -100,8 +100,7 @@ export function SetDialog({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          {name.trim() && problem && <small>{problem}</small>}
-        </label>
+        </Field>
         <label className="hf-field">
           <span>Description</span>
           <textarea
@@ -197,7 +196,7 @@ export function MoveDialog({
             );
             onClose();
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorText(err));
           } finally {
             setPending(false);
           }

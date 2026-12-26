@@ -377,7 +377,7 @@ func TestConnectorChangeBatches(t *testing.T) {
 		require.Len(t, batches, 1)
 		assert.Equal(t, int64(2), batches[0].Seq)
 		assert.Equal(t, int64(3), batches[0].Deletes)
-		replaced, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), 10)
+		replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		require.Len(t, replaced, 1, "the replaced snapshot waits for the sweep instead of being deleted")
 		assert.Equal(t, "ws/customers/a", replaced[0].S3Key)
@@ -433,7 +433,7 @@ func TestConnectorChangeBatches(t *testing.T) {
 		assert.Equal(t, "ws/customers/a", tables[0].S3Key)
 		assert.Equal(t, second.ID, tables[0].SyncID)
 		assert.NotNil(t, tables[0].ReconciledAt)
-		replaced, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), 10)
+		replaced, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Minute), model.ReplacedSnapshotCursor{}, 10)
 		require.NoError(t, err)
 		assert.Empty(t, replaced)
 	})
@@ -601,6 +601,22 @@ func refreshJob(tag string) *model.FoundryGraphJob {
 }
 
 func TestFoundryRefresh(t *testing.T) {
+	// A version split into subgraphs reads its parent's tables, which its
+	// generation's input names beside the partition.
+	t.Run("owes a refresh for a split version's tables", func(t *testing.T) {
+		ctx := context.Background()
+		f, connectorID, _ := refreshFixture(t, "OWS")
+		split, err := json.Marshal(model.OntologyGenerationInput{Tables: []model.OntologyGenerationTable{{ConnectorID: connectorID, Table: "customers"}},
+			Revise: &model.OntologyRevision{ParentVersionID: id26("FV-OWS-parent"), Change: model.OntologyPartition{
+				Subgraphs: map[string]model.OntologySubgraphPlan{"core": {Description: "Customers."}},
+				Homes:     model.OntologyHomes{Types: map[string]string{"Customer": "core"}},
+			}}})
+		require.NoError(t, err)
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET input=? WHERE id=?`, string(split), id26("RG-OWS"))
+		require.NoError(t, err)
+		require.NoError(t, f.db.OweFoundryRefreshes(ctx, f.ontology.WorkspaceID, connectorID, "", []string{"customers"}, time.Hour))
+		assert.NotNil(t, f.ontologyNow(t).RefreshDueAt)
+	})
 	// Only a change to a table the current load reads makes its graph stale.
 	t.Run("owes a refresh only for ontologies that read a changed table", func(t *testing.T) {
 		ctx := context.Background()

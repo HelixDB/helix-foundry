@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { ButtonLink, Segmented, useTitle } from "../../kit";
@@ -32,10 +32,34 @@ export function ExplorerTop({
 }) {
   useTitle("Explorer");
   const { id: o, ontology } = useOntology(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    lead = useRef<HTMLDivElement>(null);
+  // On a phone the lead is one row that scrolls sideways: a fade at an edge
+  // says there is more past it.
+  useEffect(() => {
+    const el = lead.current;
+    if (!el) return;
+    const edges = () => {
+      const more = [
+        el.scrollLeft > 1 && "start",
+        el.scrollLeft + el.clientWidth < el.scrollWidth - 1 && "end",
+      ].filter(Boolean);
+      if (more.length) el.dataset.more = more.join(" ");
+      else delete el.dataset.more;
+    };
+    edges();
+    const observer = new ResizeObserver(edges);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    el.addEventListener("scroll", edges, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", edges);
+    };
+  }, [selection, view]);
   return (
     <header className="ex-top">
-      <div className="ex-top-lead">
+      <div ref={lead} className="ex-top-lead">
         <ButtonLink
           to={paths.ontology(o)}
           variant="ghost"

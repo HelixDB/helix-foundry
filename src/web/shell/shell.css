@@ -5,19 +5,41 @@
   min-height: calc(100dvh - var(--hf-shell-top));
   background: var(--hf-bg);
 }
+/* The skip link: out of sight until the first Tab reaches it, then a solid
+   button in the top-left corner, in from 8px above (out quicker). Hidden by
+   opacity, never display or visibility, so it stays in the Tab order. */
 .hf-skip {
   position: fixed;
   top: 8px;
   left: 8px;
   z-index: 100;
-  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
   border-radius: var(--hf-radius);
   background: var(--hf-ink);
   color: var(--hf-on-ink);
-  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 -8px;
 }
 .hf-skip:focus {
-  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  translate: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hf-skip {
+    transition:
+      opacity 120ms cubic-bezier(0.4, 0, 1, 1),
+      translate 120ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  .hf-skip:focus {
+    transition:
+      opacity 180ms cubic-bezier(0.2, 0, 0, 1),
+      translate 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
 }
 
 /* An area's banner (AreaShell's): above the sidebar and the page, in view as
@@ -86,52 +108,6 @@ html {
 }
 .hf-shell.is-resizing .hf-sidebar {
   transition: width var(--hf-sidebar-motion) var(--hf-ease);
-}
-/* The right edge of the sidebar, or of a section's, as a handle
-   (width-handle.tsx): it takes no width of its own, and shows on the border
-   while it's hovered, focused or dragged. */
-.hf-width-handle {
-  position: absolute;
-  top: 0;
-  right: -5px;
-  bottom: 0;
-  z-index: 2;
-  width: 9px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.hf-app .hf-width-handle:focus-visible {
-  outline-offset: -2px;
-}
-.hf-width-handle::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  transition: background var(--hf-duration) var(--hf-ease);
-}
-.hf-width-handle:hover::after,
-.hf-width-handle:focus-visible::after,
-.hf-width-handle.is-dragging::after {
-  background: var(--hf-focus);
-}
-/* While it is dragged, the page under the pointer neither selects text nor
-   changes the cursor. */
-:root:has(.hf-width-handle.is-dragging) {
-  cursor: col-resize;
-  user-select: none;
-}
-/* A finger needs more to hold: the strip widens either side of the border. */
-@media (hover: none) {
-  .hf-width-handle {
-    right: -10px;
-    width: 20px;
-  }
-  .hf-width-handle::after {
-    left: 10px;
-  }
 }
 /* One column of rows in both forms (Sidebar.tsx): each row's icon sits in a
    36px slot whose centre is the rail's (12px of padding each side of 36px
@@ -297,12 +273,11 @@ html {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  margin-top: 6px;
   /* A long chat history scrolls here, keeping the footer in view. The
-     gutter leaves room for focus rings. */
-  margin-right: -4px;
-  margin-left: -4px;
-  padding: 0 4px;
+     gutter on every side leaves room for focus rings, which the scroller
+     would otherwise clip (the first row's top edge). */
+  margin: 2px -4px -4px;
+  padding: 4px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -337,7 +312,16 @@ html {
   display: flex;
   flex: 1;
   flex-direction: column;
-  margin: 4px -12px 0;
+  /* Half the handle's target, so at its top it never covers the sections. */
+  margin: 6px -12px 0;
+}
+/* The handle sits on the section's top border (its pane's top edge). */
+.hf-sidebar-pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 .hf-sidebar-section {
   display: flex;
@@ -356,41 +340,6 @@ html {
 }
 .hf-sidebar-block + .hf-sidebar-block {
   border-top: 1px solid var(--hf-border);
-}
-/* The section's top border is the line this drags: it takes no height of its
-   own, and shows on the border while it's hovered, focused or dragged. */
-.hf-sidebar-handle {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  height: 8px;
-  margin: -4px 0;
-  cursor: row-resize;
-  touch-action: none;
-}
-.hf-app .hf-sidebar-handle:focus-visible {
-  outline-offset: -2px;
-}
-.hf-sidebar-handle::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 1px;
-  transition: background var(--hf-duration) var(--hf-ease);
-}
-.hf-sidebar-handle:hover::after,
-.hf-sidebar-handle:focus-visible::after,
-.hf-sidebar-handle.is-dragging::after {
-  background: var(--hf-focus);
-}
-/* A finger needs more to hold, within the padding of what's under it. */
-@media (hover: none) {
-  .hf-sidebar-handle {
-    height: 20px;
-    margin: -10px 0;
-  }
 }
 /* A row: New chat, a section's link, Feedback, Founder's dock, settings. */
 .hf-nav-link {
@@ -432,6 +381,12 @@ html {
   color: var(--hf-faint);
   font-family: var(--hf-font-sans);
   font-size: var(--hf-text-xs);
+}
+/* A shortcut is a keyboard's: a touch screen has none to press. */
+@media (hover: none) and (pointer: coarse) {
+  .hf-nav-kbd {
+    display: none;
+  }
 }
 .hf-nav-link:hover {
   background: var(--hf-hover);
@@ -509,6 +464,7 @@ html {
   font-weight: 650;
   line-height: 18px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Chat history under Analyst: every chat, newest first. Styled like the
@@ -759,7 +715,7 @@ html {
   align-items: flex-end;
   overflow: hidden;
 }
-.hf-section-panel:is(.is-entering, .is-leaving) > :not(.hf-width-handle) {
+.hf-section-panel:is(.is-entering, .is-leaving) > :not(.hf-splitter) {
   width: calc(var(--hf-sidebar-width) - 1px);
 }
 .hf-section-panel.is-entering {
@@ -807,20 +763,49 @@ html {
 }
 
 /* Founder's dock (areas/agent): a column right of the page, in view as
-   it scrolls; below 1100px, a drawer from the right. */
+   it scrolls, as wide as this browser chose by its left edge (Shell.tsx
+   sets --hf-dock-width on the root, which the toasts outside the shell read
+   too); where the page would keep too little beside it, a
+   drawer from the right. */
 .hf-assistant {
   position: sticky;
   top: var(--hf-shell-top);
   z-index: 19;
   flex: none;
-  width: 400px;
+  width: var(--hf-dock-width, 400px);
   height: calc(100dvh - var(--hf-shell-top));
+}
+/* The sheet is clipped by a frame inside the column, not by the column, so
+   the Splitter on its left edge keeps the half of its target outside it. */
+.hf-assistant-frame {
+  height: 100%;
+  overflow: clip;
+}
+/* The column is a sheet on the right edge: the page narrows once, and the
+   sheet slides in within the column's box (never over the sidebar), on the
+   kit's opening spring; it goes back out quicker, on the return curve, and
+   the page widens once it has (Shell.tsx keeps it, inert, meanwhile). With
+   less motion asked for, it is simply there and gone (workspace.css). */
+.hf-assistant-sheet {
+  height: 100%;
   border-left: 1px solid var(--hf-border);
   background: var(--hf-surface);
+  translate: 0 0;
+  transition: translate 300ms var(--hf-ease-spring);
+}
+@starting-style {
+  .hf-assistant.is-sliding .hf-assistant-sheet {
+    translate: 100% 0;
+  }
+}
+.hf-assistant.is-closing .hf-assistant-sheet {
+  translate: 100% 0;
+  transition-duration: 210ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* Toasts and the star prompt sit left of the column, off its composer. */
-:root:has(.hf-assistant) :is(.hf-toast, .hf-star-prompt) {
-  right: calc(400px + 20px);
+:root:has(.hf-assistant) :is(.hf-toaster, .hf-star-prompt) {
+  right: calc(var(--hf-dock-width, 400px) + 20px);
 }
 .hf-assistant-drawer.hf-dialog--drawer {
   width: min(440px, 100vw);
@@ -848,6 +833,38 @@ main.hf-main {
 main.hf-main:focus {
   outline: none;
 }
+/* A page on its way (route-pending.ts): the one left dims at once, so the
+   click reads as taken, and past 300ms a line creeps along the top. */
+main.hf-main {
+  transition: opacity 120ms var(--hf-ease);
+}
+main.hf-main[data-pending] {
+  opacity: 0.6;
+  transition-delay: 60ms;
+}
+.hf-route-progress {
+  position: sticky;
+  z-index: 30;
+  top: var(--hf-shell-top);
+  height: 0;
+}
+.hf-route-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--hf-accent);
+  transform-origin: left;
+  animation: hf-route-creep 10s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+}
+@keyframes hf-route-creep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.92);
+  }
+}
 .hf-mobile-bar {
   display: none;
 }
@@ -864,9 +881,10 @@ main.hf-main:focus {
   color: var(--hf-text);
   overflow: visible;
 }
+/* A tint that fades in with the card, never a blur (kit.css's dialogs). */
 .hf-palette::backdrop {
   background: var(--hf-overlay);
-  backdrop-filter: blur(2px);
+  animation: hf-fade 200ms linear;
 }
 .hf-palette-card {
   display: flex;
@@ -877,8 +895,16 @@ main.hf-main:focus {
   background: var(--hf-raised);
   box-shadow: var(--hf-shadow-3);
   overflow: hidden;
-  animation: hf-pop 150ms var(--hf-ease);
+  /* Opened by a key as often as a click: it has no trigger to grow from, so
+     it scales in where it is, from its top, where the search box is. */
+  transform-origin: 50% 0;
+  animation: hf-surface-in 200ms var(--hf-ease-spring);
   font-family: var(--hf-font-sans);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .hf-palette-card {
+    animation: hf-fade 150ms linear !important;
+  }
 }
 .hf-palette-input {
   display: flex;
@@ -910,9 +936,9 @@ main.hf-main:focus {
   padding: 10px 10px 4px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .hf-palette-option {
@@ -1011,49 +1037,12 @@ main.hf-main:focus {
   margin: 0;
 }
 
-/* Toast */
-.hf-toast {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: min(440px, calc(100vw - 32px));
-  padding: 11px 12px 11px 16px;
-  border-radius: var(--hf-radius-lg);
-  background: var(--hf-ink);
-  color: var(--hf-on-ink);
-  box-shadow: var(--hf-shadow-3);
-  font-size: var(--hf-text-base);
-  animation: hf-pop 160ms var(--hf-ease);
-}
-.hf-toast.is-error {
-  background: var(--hf-danger);
-  color: var(--hf-on-danger);
-}
-.hf-toast button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: var(--hf-radius-sm);
-  background: transparent;
-  color: inherit;
-  opacity: 0.75;
-  cursor: pointer;
-}
-.hf-toast button:hover {
-  opacity: 1;
-}
-
-/* GitHub star prompt (star-prompt.tsx): a card where toasts show, under them. */
+/* GitHub star prompt (star-prompt.tsx): a card where toasts show, above
+   them: the Toaster says where its stack ends (--hf-toast-clear). */
 .hf-star-prompt {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: max(20px, var(--hf-toast-clear, 0px));
   z-index: 89;
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1066,6 +1055,7 @@ main.hf-main:focus {
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-3);
   font-size: var(--hf-text-base);
+  transition: bottom 300ms var(--hf-ease);
   animation: hf-pop 160ms var(--hf-ease);
 }
 .hf-star-prompt-icon {
@@ -1106,16 +1096,26 @@ main.hf-main:focus {
 
 /* Mobile */
 .hf-nav-drawer.hf-dialog--drawer {
-  margin: 0 auto 0 0;
   width: min(300px, 88vw);
 }
 .hf-nav-drawer .hf-dialog-card {
-  border-width: 0 1px 0 0;
   background: var(--hf-sidebar);
 }
 .hf-nav-drawer .hf-dialog-body {
   height: 100%;
   padding: 0;
+}
+/* Its lists scroll up and down; a flick sideways closes it (kit Dialog). */
+:is(.hf-nav-drawer, .hf-assistant-drawer)
+  :is(
+    .hf-sidebar-inner,
+    .hf-nav,
+    .hf-sidebar-section,
+    .hf-side-body,
+    .ag-log,
+    .ex-panel-body
+  ) {
+  touch-action: pan-y pinch-zoom;
 }
 /* With a section's panel: the rail and the panel side by side. */
 .hf-nav-drawer.has-panel.hf-dialog--drawer {
@@ -1180,11 +1180,10 @@ main.hf-main:focus {
   .hf-palette-subtitle {
     display: none;
   }
-  .hf-toast,
   .hf-star-prompt {
     right: 12px;
     left: 12px;
-    bottom: 12px;
+    bottom: max(12px, var(--hf-toast-clear, 0px));
   }
   .hf-star-prompt {
     width: auto;
@@ -1196,9 +1195,15 @@ main.hf-main:focus {
   gap: 12px;
   color: var(--hf-text-2);
 }
-/* Headings that take focus after navigation need no ring. */
-.hf-main h1[tabindex="-1"]:focus {
+/* A heading that takes focus after a navigation or the skip link says
+   "you are here" to the keyboard: a ring with a heading's soft corners, none
+   after a click. */
+.hf-main h1[tabindex="-1"]:focus:not(:focus-visible) {
   outline: none;
+}
+.hf-app .hf-main h1[tabindex="-1"]:focus-visible {
+  border-radius: 6px;
+  outline-offset: 4px;
 }
 .hf-sidebar-fallback {
   display: grid;
@@ -1214,4 +1219,42 @@ main.hf-main:focus {
 }
 .hf-sidebar-fallback a:hover {
   background: var(--hf-hover);
+}
+
+/* The single-key shortcuts switch (single-keys.tsx): Settings › Appearance
+   and the shortcut sheets. */
+.hf-single-keys {
+  display: grid;
+  gap: 4px;
+}
+.hf-single-keys-note {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.hf-dialog-body .hf-single-keys {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hf-border);
+}
+
+/* The shell's shape while it opens (shell-skeleton.tsx). */
+.hf-shell-skeleton-rows {
+  display: grid;
+  gap: 18px;
+  padding: 16px 14px;
+}
+.hf-shell-skeleton-rows > :nth-child(2) {
+  margin-bottom: 8px;
+}
+.hf-shell-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 4px;
+}
+.hf-shell-skeleton .hf-page > .hf-skeleton:first-child {
+  margin-bottom: 20px;
 }

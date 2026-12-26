@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "./ui";
+import { originIn, RETURN, reducedMotion } from "../../../kit/motion";
 
 import type { ExpandOptions } from "./useExplorerGraph";
 import { menuRelationships } from "./lib/graph-store";
@@ -41,6 +42,8 @@ export interface ContextMenuState {
   target: Selection | null;
   x: number;
   y: number;
+  /** Each opening's own, so a menu opened while another leaves is a new one. */
+  id: number;
 }
 
 export interface ContextMenuProps {
@@ -140,12 +143,14 @@ export function ContextMenu(props: ContextMenuProps) {
     left: menu.x,
     top: menu.y,
     ready: false,
+    origin: "0px 0px",
   });
   const [subOpen, setSubOpen] = useState(false);
   const [subPosition, setSubPosition] = useState<{
     left: number;
     top: number;
     maxHeight: number;
+    origin: string;
   } | null>(null);
   /** False when the menu closes because focus is going elsewhere anyway (a click outside, the window). */
   const restoreFocus = useRef(true);
@@ -167,7 +172,12 @@ export function ContextMenu(props: ContextMenuProps) {
       left = Math.max(GUTTER, menu.x - width);
     if (top + height > viewportHeight - GUTTER)
       top = Math.max(GUTTER, viewportHeight - height - GUTTER);
-    setPosition({ left, top, ready: true });
+    // It grows from the corner at the pointer, wherever it was placed.
+    const origin = originIn(
+      { left: menu.x, top: menu.y, width: 0, height: 0 },
+      { left, top, width, height },
+    );
+    setPosition({ left, top, ready: true, origin });
   }, [menu.x, menu.y]);
 
   useEffect(() => {
@@ -175,17 +185,27 @@ export function ContextMenu(props: ContextMenuProps) {
   }, [position.ready]);
 
   // Closing hands focus back to where it was (the canvas, for Shift+F10 or a right-click), unless an
-  // action already moved it somewhere else. A layout cleanup runs while the menu is still in the DOM.
+  // action already moved it somewhere else: as its exit starts, or as it unmounts without one (a layout
+  // cleanup runs while the menu is still in the DOM).
+  const giveBack = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     const previous =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     const element = menuRef.current;
-    return () => {
+    let done = false;
+    giveBack.current = () => {
+      if (done) return;
+      done = true;
       if (!restoreFocus.current) return;
       const active = document.activeElement;
-      if (active && active !== document.body && !element?.contains(active))
+      if (
+        active &&
+        active !== document.body &&
+        !element?.contains(active) &&
+        !subRef.current?.contains(active)
+      )
         return;
       const back =
         previous &&
@@ -196,7 +216,41 @@ export function ContextMenu(props: ContextMenuProps) {
           : (fallbackFocus.current?.() ?? null);
       back?.focus({ preventScroll: true });
     };
+    return () => giveBack.current();
   }, []);
+
+  // A menu closes back into where it opened: it fades and shrinks toward .96 at its origin, quicker than
+  // it opened and from wherever it is, takes no focus or click meanwhile, and goes once it has (onClose).
+  const exit = useRef<Animation | null>(null);
+  const close = () => {
+    const element = menuRef.current;
+    if (exit.current) return;
+    if (!element) return onClose();
+    const red = reducedMotion(),
+      { opacity, scale } = getComputedStyle(element);
+    element.getAnimations().forEach((a) => a.cancel());
+    // Its submenu goes at once: only one surface moves.
+    setSubOpen(false);
+    element.inert = true;
+    element.setAttribute("aria-hidden", "true");
+    giveBack.current();
+    exit.current = element.animate(
+      red
+        ? { opacity: [opacity, "0"] }
+        : {
+            opacity: [opacity, "0"],
+            scale: [scale === "none" ? "1" : scale, "0.96"],
+          },
+      { duration: red ? 100 : 140, easing: RETURN, fill: "forwards" },
+    );
+    exit.current.onfinish = onClose;
+  };
+  useEffect(
+    () => () => {
+      if (exit.current) exit.current.onfinish = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -204,12 +258,12 @@ export function ContextMenu(props: ContextMenuProps) {
       if (menuRef.current?.contains(target) || subRef.current?.contains(target))
         return;
       restoreFocus.current = false;
-      onClose();
+      close();
     };
-    const onResize = () => onClose();
+    const onResize = () => close();
     const onBlur = () => {
       restoreFocus.current = false;
-      onClose();
+      close();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("resize", onResize);
@@ -222,7 +276,7 @@ export function ContextMenu(props: ContextMenuProps) {
   }, [onClose]);
 
   const act = (action: () => void) => () => {
-    onClose();
+    close();
     action();
   };
 
@@ -264,7 +318,8 @@ export function ContextMenu(props: ContextMenuProps) {
   })();
 
   // The Expand submenu goes beside the menu where it fits, else over it below the Expand row (phones),
-  // and is clamped to the viewport's height (it scrolls when there are many edge labels).
+  // and is clamped to the viewport's height (it scrolls when there are many edge labels). The menu is
+  // measured from its layout, not its paint: it may still be growing in from .96 when Expand opens.
   useLayoutEffect(() => {
     if (!subOpen) return;
     const sub = subRef.current;
@@ -273,8 +328,19 @@ export function ContextMenu(props: ContextMenuProps) {
     if (!sub || !element || !anchor) return;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    const menuRect = element.getBoundingClientRect();
-    const anchorRect = anchor.getBoundingClientRect();
+    const menuRect = {
+      left: position.left,
+      top: position.top,
+      right: position.left + element.offsetWidth,
+    };
+    const anchorTop = position.top + element.clientTop + anchor.offsetTop;
+    const anchorRect = {
+      left: position.left + element.clientLeft + anchor.offsetLeft,
+      top: anchorTop,
+      width: anchor.offsetWidth,
+      height: anchor.offsetHeight,
+      bottom: anchorTop + anchor.offsetHeight,
+    };
     const width = sub.offsetWidth;
     const maxHeight = Math.max(0, viewportHeight - GUTTER * 2);
     const height = Math.min(
@@ -295,13 +361,16 @@ export function ContextMenu(props: ContextMenuProps) {
       top = anchorRect.bottom;
     }
     top = Math.max(GUTTER, Math.min(top, viewportHeight - GUTTER - height));
+    // It grows from the edge nearest its Expand row, at that row's height.
+    const origin = originIn(anchorRect, { left, top, width, height });
     setSubPosition((current) =>
       current &&
       current.left === left &&
       current.top === top &&
-      current.maxHeight === maxHeight
+      current.maxHeight === maxHeight &&
+      current.origin === origin
         ? current
-        : { left, top, maxHeight },
+        : { left, top, maxHeight, origin },
     );
   }, [
     subOpen,
@@ -317,10 +386,10 @@ export function ContextMenu(props: ContextMenuProps) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      close();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      onClose();
+      close();
     } else if (
       event.key === "ArrowRight" &&
       document.activeElement === expandRef.current
@@ -341,7 +410,7 @@ export function ContextMenu(props: ContextMenuProps) {
       expandRef.current?.focus();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      onClose();
+      close();
     }
   };
 
@@ -485,30 +554,39 @@ export function ContextMenu(props: ContextMenuProps) {
     );
   }
 
+  // The submenu is the menu's sibling, so the menu's scale as it grows or shrinks never moves it (a
+  // transformed ancestor would hold its fixed position).
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={title}
-      onKeyDown={onMenuKeyDown}
-      onContextMenu={(event) => event.preventDefault()}
-      className={cn(
-        MENU_SURFACE,
-        "ex-context-menu",
-        !position.ready && "is-measuring",
-      )}
-      style={{ left: position.left, top: position.top }}
-    >
-      <div className="ex-menu-title ex-truncate" title={title}>
-        {title}
+    <>
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={title}
+        onKeyDown={onMenuKeyDown}
+        onContextMenu={(event) => event.preventDefault()}
+        className={cn(
+          MENU_SURFACE,
+          "ex-context-menu",
+          !position.ready && "is-measuring",
+        )}
+        style={{
+          left: position.left,
+          top: position.top,
+          transformOrigin: position.origin,
+        }}
+      >
+        <div className="ex-menu-title ex-truncate" title={title}>
+          {title}
+        </div>
+        {body}
       </div>
-      {body}
       {node && subOpen && (
         <div
           ref={subRef}
           role="menu"
           aria-label="Expand"
           onKeyDown={onSubKeyDown}
+          onContextMenu={(event) => event.preventDefault()}
           className={cn(
             MENU_SURFACE,
             "ex-context-menu is-sub",
@@ -520,6 +598,7 @@ export function ContextMenu(props: ContextMenuProps) {
                   left: subPosition.left,
                   top: subPosition.top,
                   maxHeight: subPosition.maxHeight,
+                  transformOrigin: subPosition.origin,
                 }
               : { left: 0, top: 0 }
           }
@@ -564,7 +643,7 @@ export function ContextMenu(props: ContextMenuProps) {
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
 

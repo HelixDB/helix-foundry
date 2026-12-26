@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { capitalised } from "../../api";
+import { errorText, sentence } from "../../api";
 import { Button, ButtonLink, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -22,15 +22,16 @@ import {
   WORK_HISTORY_DEFAULT,
   type ProfileField,
 } from "./enrichment-fields";
-import { cluesText, isProbeRoute, type AgentBundle } from "./model";
 import {
-  CardFields,
-  EnrichmentNotes,
-  EvidenceFields,
-  EvidenceWithheld,
-} from "./version-parts";
+  cluesText,
+  isProbeRoute,
+  revisionKind,
+  type AgentBundle,
+} from "./model";
+import { CardFields, EnrichmentNotes, EvidenceWithheld } from "./version-parts";
 import {
   HAND_EDITED,
+  batchBoundaryProblems,
   batchEnrichmentRefusal,
   canCreateRevision,
   clueOptions,
@@ -47,11 +48,17 @@ import {
   editItem,
   editItems,
   identifierEdit,
+  editBoundaryProblem,
+  itemInSubgraph,
+  newItemSnippet,
   routeSetRefusal,
   stageEdit,
   stageEnrichment,
   undoEdit,
   validateEdit,
+  refusalText,
+  FINDING_TEXT,
+  VERDICT_TEXT,
   type EditKind,
   type EnrichmentForm,
 } from "./edit-model";
@@ -61,8 +68,11 @@ import {
   reviseOntologyVersion,
   setCurrentVersion,
 } from "./queries";
+import { PlanLiveNote, isPlanLive, usePlanLive } from "./plan-live";
 import { isSampleSet } from "./sample";
+import { useMakeCurrentConfirm } from "./make-current";
 import { useOntology } from "./scope";
+import type * as subgraphs from "./subgraphs";
 import { useSampleOntology } from "./use-sample-ontology";
 import { documentSetQueries } from "../documents/documents-api";
 import {
@@ -92,25 +102,36 @@ export function RevisionEvidence({
 }: {
   generation: wfe.OntologyGeneration;
 }) {
-  const result = readRevisionResult(g.revision?.resultJson),
+  const result = readRevisionResult(g.revision?.resultJson, {
+      split: !!g.revision?.split,
+    }),
     withheld = !!g.revision?.resultWithheld;
   // Revise fails a refusal, so a withheld result that succeeded revised.
   const revised = withheld
     ? g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED"
     : result?.status === "revised";
+  // A split changes only where things live: made current, it is read by
+  // the load there is, where an edited version is loaded.
+  const split = revisionKind(g) === "split";
   return (
     <section className="on-stack" aria-label="Revision result">
       <p role="status">
         {isLive(g)
-          ? "Checking edits…"
+          ? split
+            ? "Checking the split…"
+            : "Checking edits…"
           : result?.status === "refused"
-            ? "Edits refused."
+            ? split
+              ? "Split refused."
+              : "Edits refused."
             : g.status === "ONTOLOGY_GENERATION_STATUS_FAILED"
               ? "Revision failed."
               : revised
                 ? g.revision?.dryRun
                   ? "Preview ready. No version created."
-                  : "Version created. Load it to apply these changes."
+                  : split
+                    ? "Version created. Make it current to read the current load by subgraph."
+                    : "Version created. Load it to apply these changes."
                 : "Revision result unavailable."}
       </p>
       {withheld && <EvidenceWithheld />}
@@ -134,15 +155,18 @@ export function RevisionEvidence({
       {result?.findings.map((finding, i) => (
         <div className="on-item" key={i}>
           <strong>
-            Finding {i + 1}: {finding.code}
+            {finding.item_id && (
+              <span className="hf-mono">{finding.item_id} · </span>
+            )}
+            {FINDING_TEXT[finding.code]}
           </strong>
-          <EvidenceFields value={finding} />
+          {finding.message && <p>{refusalText(finding.message)}</p>}
         </div>
       ))}
       {result?.cards.map((card, i) => (
         <div className="on-item" key={i}>
           <strong>
-            {card.item} · {card.verdict}
+            {card.item} · {VERDICT_TEXT[card.verdict]}
           </strong>
           <CardFields card={card.card} />
         </div>
@@ -167,6 +191,8 @@ export function AgentEdit({
   setRun,
   tryBase,
   setTryBase,
+  splitStaged = false,
+  subgraph = null,
 }: {
   bundle: AgentBundle;
   version: wfe.OntologyVersion;
@@ -176,6 +202,12 @@ export function AgentEdit({
   setRun: Dispatch<SetStateAction<RevisionRun | null>>;
   tryBase: TryBase | null;
   setTryBase: Dispatch<SetStateAction<TryBase | null>>;
+  // A split is staged on the Subgraphs tab: one revision carries edits or a
+  // split, so nothing here is previewed or created until it is done with.
+  splitStaged?: boolean;
+  // The subgraph the page reads a split version through (`?subgraph=`):
+  // only its items are listed, and a new rule or constraint starts in it.
+  subgraph?: subgraphs.SubgraphName | null;
 }) {
   const { id: ws, role } = useWorkspace(),
     { id: o } = useOntology(),
@@ -198,6 +230,15 @@ export function AgentEdit({
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  // A subgraph plan runs or holds (or the WFE said so): nothing is
+  // previewed or created over it.
+  const planLive = usePlanLive(),
+    [planRefused, setPlanRefused] = useState(false),
+    planHeld = !!planLive || planRefused;
+  // Its refusal holds until the plan the ontology then names has ended.
+  useEffect(() => {
+    if (!planLive) setPlanRefused(false);
+  }, [planLive?.id]);
   const query = useQuery({
     ...ontologyQueries.generation(ws, o, run?.id || ""),
     enabled: !!run,
@@ -253,6 +294,8 @@ export function AgentEdit({
   ) {
     if (
       pending ||
+      splitStaged ||
+      planHeld ||
       (isLive(g) && !save) ||
       dirty ||
       !batch.length ||
@@ -286,7 +329,10 @@ export function AgentEdit({
         queryKey: ontologyQueries.versions(ws, o).queryKey,
       });
     } catch (e) {
-      setError((e as Error).message);
+      if (isPlanLive(e)) {
+        setPlanRefused(true);
+        void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
+      } else setError(errorText(e));
       if (save) setRun(null);
     } finally {
       setPending(false);
@@ -319,7 +365,7 @@ export function AgentEdit({
     JSON.stringify(edits.filter((e) => ids(editItem(e))));
   return (
     <div className="on-stack">
-      <h2>Edit version</h2>
+      <h2 className="on-tab-title">Edit version</h2>
       <p>
         Change document routes, identifiers, People enrichment, rules and
         constraints. Preview the edits, then create a new version. Ask the agent
@@ -330,7 +376,7 @@ export function AgentEdit({
           bundle={bundle}
           ask={ask}
           setName={sets.data?.find((x) => x.id === ask.setId)?.name || ""}
-          busy={busy}
+          busy={busy || splitStaged || planHeld}
           onSave={saveLink}
         />
       )}
@@ -347,8 +393,10 @@ export function AgentEdit({
             options={[
               { value: "", label: "Choose an item…" },
               ...Object.keys(items)
-                .filter((id) =>
-                  HAND_EDITED.includes(id.split(".")[0] as EditKind),
+                .filter(
+                  (id) =>
+                    HAND_EDITED.includes(id.split(".")[0] as EditKind) &&
+                    itemInSubgraph(bundle, id, subgraph),
                 )
                 .map((id) => {
                   // A route found in sample documents has a made-up name
@@ -397,6 +445,7 @@ export function AgentEdit({
             selected={selected}
             items={items}
             edits={edits}
+            subgraph={subgraph}
             // A route names a set its version then reads: the sample
             // company's only in the sample's own ontology.
             sets={
@@ -438,7 +487,7 @@ export function AgentEdit({
             before={before(selected.slice("type.".length))}
             settings={settings.data}
             nextVersion={nextVersion}
-            blocked={dirty}
+            blocked={dirty || splitStaged || planHeld}
             onSave={(batch) =>
               saveAsVersion(selected.slice("type.".length), batch)
             }
@@ -488,20 +537,27 @@ export function AgentEdit({
         )}
       </fieldset>
       {dirty && <p>Stage this item before previewing.</p>}
+      {splitStaged && (
+        <p>Finish or discard the split on the Subgraphs tab first.</p>
+      )}
+      {planHeld && <PlanLiveNote plan={planLive} />}
       {(error || query.error) && (
         <p role="alert" className="hf-form-error">
-          {error || query.error?.message}
+          {error || errorText(query.error)}
         </p>
       )}
       <div className="hf-form-actions">
         <Button
-          disabled={!edits.length || busy || dirty}
+          disabled={!edits.length || busy || dirty || splitStaged || planHeld}
           pending={pending}
           onClick={() => void start(true)}
         >
           Preview edits
         </Button>
-        <Button disabled={!ready} onClick={() => void start(false)}>
+        <Button
+          disabled={!ready || splitStaged || planHeld}
+          onClick={() => void start(false)}
+        >
           Create version
         </Button>
       </div>
@@ -565,10 +621,7 @@ function SaveStatus({
     <div className="on-stack">
       <p role="alert" className="hf-form-error">
         Couldn’t save:{" "}
-        {(finding?.message || g.error || "the revision failed.").replace(
-          /^[A-Za-z]+: /,
-          "",
-        )}
+        {refusalText(finding?.message || g.error || "the revision failed.")}
       </p>
       <ButtonLink to={paths.generation(o, g.id)} size="sm">
         View revision
@@ -608,9 +661,20 @@ function SavedVersion({ versionId }: { versionId: string }) {
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   const n = version.data?.version?.version;
+  // Its subgraphs nobody verified are said first; nothing else asks.
+  const confirm = useMakeCurrentConfirm(
+    versionId,
+    `Make version ${n ?? "?"} current and load it?`,
+    "Make current and load",
+  );
   const makeCurrent = async () => {
     setPending(true);
-    if (!(await access.check({ loadVersion: { ontologyId: o, versionId } })))
+    if (
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId } },
+        n ? `Make v${n} current` : "Make current",
+      ))
+    )
       return setPending(false);
     try {
       await setCurrentVersion(ws, o, {
@@ -621,7 +685,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
       // The new version's page opens its load dialog.
       navigate(paths.version(o, versionId), { state: { openLoad: true } });
     } catch (e) {
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
     } finally {
       setPending(false);
@@ -634,8 +698,8 @@ function SavedVersion({ versionId }: { versionId: string }) {
         <Button
           variant="primary"
           icon={DatabaseZap}
-          pending={pending}
-          onClick={() => void makeCurrent()}
+          pending={pending || confirm.checking}
+          onClick={() => confirm.ask(makeCurrent)}
         >
           Make current and load
         </Button>
@@ -643,6 +707,7 @@ function SavedVersion({ versionId }: { versionId: string }) {
           View version {n ?? ""}
         </ButtonLink>
       </div>
+      {confirm.dialog}
       {access.dialog}
     </div>
   );
@@ -756,16 +821,20 @@ export function EnrichPeople({
   const save = () => {
     if (form.on) {
       if (!form.clues.email && !form.clues.linkedinUrl)
-        return setError("pick the field an email or LinkedIn URL comes from.");
+        return setError(
+          "Choose the field that holds an email or LinkedIn URL.",
+        );
       const props = form.fields.map((f) => f.prop);
       if (new Set(props).size !== props.length)
-        return setError("each profile field needs a field of its own.");
+        return setError("Give each profile field a field of its own.");
     }
     const batch = stageEnrichment(bundle, edits, type, form, before);
-    const problem = batch
-      .map((e) => validateEdit(bundle, e, batch))
-      .find(Boolean);
-    if (problem) setError(problem.replace(/^[A-Za-z]+: /, ""));
+    // Then what the batch would break of a split version's subgraphs: a
+    // work history link no subgraph may hold says so, with its fix.
+    const problem =
+      batch.map((e) => validateEdit(bundle, e, batch)).find(Boolean) ??
+      batchBoundaryProblems(bundle, batch)[0]?.message;
+    if (problem) setError(refusalText(problem));
     else onSave(batch);
   };
   const clueHint = (prop: string | undefined, other: string | undefined) =>
@@ -1064,6 +1133,7 @@ function ItemEditor({
   selected,
   items,
   edits,
+  subgraph,
   sets,
   onDirty,
   onSave,
@@ -1072,6 +1142,8 @@ function ItemEditor({
   selected: string;
   items: Record<string, string>;
   edits: wfe.OntologyEdit[];
+  // The subgraph the page is read through, if one.
+  subgraph: subgraphs.SubgraphName | null;
   // The workspace’s document sets, id to name; undefined until read.
   sets: ReadonlyMap<string, string> | undefined;
   onDirty: () => void;
@@ -1083,8 +1155,13 @@ function ItemEditor({
     isNew ? "" : selected.slice(selected.indexOf(".") + 1),
   );
   const previous = edits.find((e) => editItem(e) === selected)?.put;
+  // A new rule or constraint of a split version starts with its subgraph
+  // line, which follows the item's name until the snippet is written in.
+  const { layout } = bundle;
+  const starting = (n: string) =>
+    isNew ? newItemSnippet(bundle, kind, n, subgraph) : "";
   const [snippet, setSnippet] = useState(
-    previous ? previous.toml : items[selected] || "",
+    previous ? previous.toml : items[selected] || starting(""),
   );
   const [identifiers, setIdentifiers] = useState<Record<string, string>>(() => {
     if (kind !== "type") return {};
@@ -1105,15 +1182,22 @@ function ItemEditor({
       );
       return;
     }
+    const staged = stageEdit(bundle, edits, edit);
+    // What the files it leaves would break of a split version's subgraphs,
+    // in the sentence that carries the fix.
+    const crossing = batchBoundaryProblems(bundle, staged)[0];
+    const boundary = editBoundaryProblem(bundle, edit);
     const problem =
+      (boundary && sentence(boundary.message)) ??
       validateEdit(bundle, edit, edits) ??
-      batchEnrichmentRefusal(bundle, stageEdit(bundle, edits, edit))?.message ??
+      batchEnrichmentRefusal(bundle, staged)?.message ??
+      (crossing && sentence(crossing.message)) ??
       (kind !== "extraction" || !edit.put
         ? undefined
         : sets
           ? routeSetRefusal(edit, sets)
           : "The document sets are still loading. Stage the route again in a moment.");
-    if (problem) setError(problem);
+    if (problem) setError(refusalText(problem));
     else onSave(edit);
   };
   const type = bundle.ontology.ok
@@ -1127,6 +1211,8 @@ function ItemEditor({
           <input
             value={name}
             onChange={(e) => {
+              if (snippet === starting(name))
+                setSnippet(starting(e.target.value));
               setName(e.target.value);
               onDirty();
             }}
@@ -1171,6 +1257,9 @@ function ItemEditor({
             {kind === "extraction"
               ? 'Use one [extractions.name] item with documents = "all" or set ids, scoped types, properties and links.'
               : "Use one [rules.name] or [constraints.name] item with description and datalog. Constraints also need severity (block, warn or info). today, including today - 30d, is allowed only in rules."}
+            {layout.kind === "split" &&
+              kind !== "extraction" &&
+              ` Its subgraph line names the subgraph it belongs to: ${layout.subgraphs.map((s) => s.name).join(", ")}.`}
           </p>
           {kind === "extraction" && sets && (
             <p className="on-muted">

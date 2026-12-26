@@ -10,10 +10,12 @@ import {
   EmptyState,
   SearchInput,
   Segmented,
+  Skeleton,
   SourceLogo,
   StatusBadge,
   Tag,
   cx,
+  useMedia,
 } from "../../kit";
 import { paths } from "../../paths";
 import { Loading, canManage, useWorkspace } from "../../ui";
@@ -41,6 +43,7 @@ import {
 } from "./model";
 import { RequestConnectorDialog } from "./request-connector";
 import { AgentSignIn, SignInReturn } from "./sign-in";
+import { errorText } from "../../api";
 
 // Adding data: the kinds the WFE's catalog offers as tiles (KindTile), the
 // new-connector picker of them (ConnectorPicker: a search, then the kinds by
@@ -210,7 +213,8 @@ export function ConnectorPicker({
   onPick?: (entry: CatalogEntry) => void;
 }) {
   const [term, setTerm] = useState(""),
-    [requesting, setRequesting] = useState(false);
+    [requesting, setRequesting] = useState(false),
+    fine = useMedia("(pointer: fine)");
   const { query, kinds } = useAddableKinds({ term }),
     count = useKindCounts(),
     groups = catalogGroups(kinds);
@@ -222,13 +226,15 @@ export function ConnectorPicker({
         onChange={setTerm}
         label="Search connectors"
         placeholder="Search connectors"
-        autoFocus
+        // A keyboard starts typing at once; a phone isn't handed its
+        // keyboard over the list it came to browse.
+        autoFocus={fine}
       />
       {query.isPending ? (
-        <Loading />
+        <KindTilesLoading />
       ) : query.error ? (
         <p role="alert" className="error-box">
-          {query.error.message}
+          {errorText(query.error)}
         </p>
       ) : !groups.length ? (
         <EmptyState
@@ -345,7 +351,7 @@ export function KindForm({
   if (kinds.error)
     return (
       <p role="alert" className="error-box">
-        {kinds.error.message}
+        {errorText(kinds.error)}
       </p>
     );
   if (!chosen || (isGatewaySource(kind) && !GATEWAY_URL))
@@ -514,5 +520,23 @@ export function ConnectData({
         <ConnectorPicker onPick={setEntry} />
       )}
     </Dialog>
+  );
+}
+
+// The picker's shape while the kinds are read: tiles where tiles will be, so
+// nothing moves when they come and a fresh page never shows a lone spinner.
+function KindTilesLoading() {
+  return (
+    <div className="dc-tiles" role="status" aria-label="Loading connectors">
+      {Array.from({ length: 9 }, (_, i) => (
+        <div key={i} className="dc-tile is-bone" aria-hidden>
+          <Skeleton width={44} height={44} radius={8} />
+          <span className="dc-tile-text">
+            <Skeleton width="55%" height={14} />
+            <Skeleton width="85%" height={12} />
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

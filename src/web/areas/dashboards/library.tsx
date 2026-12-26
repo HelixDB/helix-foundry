@@ -6,10 +6,10 @@ import type { FoundryDashboard } from "../../../shared/wfe";
 import {
   DropdownMenu,
   MenuItem,
+  RelativeTime,
   Tag,
   cx,
   formatDate,
-  formatRelative,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { useCopyLink } from "./publish";
@@ -146,10 +146,8 @@ function Miniature({
 /** One dashboard in the library: its miniature, name, edit time and badges; it opens the dashboard. */
 export function DashboardCard({
   dashboard: d,
-  now,
 }: {
   dashboard: FoundryDashboard;
-  now: number;
 }) {
   const { id: ws } = useWorkspace(),
     copy = useCopyLink();
@@ -193,7 +191,7 @@ export function DashboardCard({
           {d.updatedAt && (
             <span className="db-card-time">
               <Clock size={13} aria-hidden />
-              {formatRelative(d.updatedAt, now)}
+              <RelativeTime value={d.updatedAt} />
             </span>
           )}
           {d.pinned && <Tag tone="accent">Pinned</Tag>}

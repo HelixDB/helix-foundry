@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   PAD,
+  TOOLBAR,
   ZOOM,
   clamp,
   fit,
+  limits,
+  pans,
   reveal,
   zoomAt,
 } from "@/web/areas/ontology/schema-view";
 
-const frame = { w: 800, h: 500 };
+// 500px of room above the zoom toolbar's strip.
+const frame = { w: 800, h: 500 + TOOLBAR };
 
 describe("fit", () => {
   it("shrinks a large schema to the frame, centred", () => {
@@ -34,6 +38,38 @@ describe("fit", () => {
     expect(fit({ w: 400, h: 2000 }, frame).k).toBeCloseTo(
       (500 - 2 * PAD) / 2000,
     );
+  });
+});
+
+describe("the toolbar's strip", () => {
+  it("is kept clear below a fitted schema", () => {
+    const v = fit({ w: 300, h: 1000 }, frame);
+    expect(v.y + 1000 * v.k).toBeCloseTo(frame.h - TOOLBAR - PAD);
+  });
+  it("is the furthest up a panned schema's foot rests", () => {
+    expect(clamp({ x: 0, y: -5000, k: 1 }, { w: 100, h: 1000 }, frame).y).toBe(
+      frame.h - TOOLBAR - 1000 - PAD,
+    );
+  });
+});
+
+describe("limits and pans", () => {
+  const content = { w: 2000, h: 1000 };
+  it("gives an overflowing axis a range and a fitting one a single place", () => {
+    expect(limits(1, content, frame)).toEqual({
+      x: [800 - 2000 - PAD, PAD],
+      y: [500 - 1000 - PAD, PAD],
+    });
+    expect(limits(0.2, content, frame)).toEqual({
+      x: [200, 200],
+      y: [150, 150],
+    });
+  });
+  it("says which way a drag can move the schema", () => {
+    expect(pans(1, content, frame)).toEqual({ x: true, y: true });
+    // Wide but short: only sideways, so a finger's vertical drag is the page's.
+    expect(pans(0.38, content, frame)).toEqual({ x: true, y: false });
+    expect(pans(0.2, content, frame)).toEqual({ x: false, y: false });
   });
 });
 

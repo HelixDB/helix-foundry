@@ -1490,7 +1490,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1676,6 +1676,26 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "pat-na1-short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no service key")
+	}
+}
+
+// A Triple Whale connector's settings are its shop, currency, time zone and
+// first day; its key never comes back.
+func TestTripleWhaleConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := &foundryv1.TripleWhaleConnectorConfig{ApiKey: "fake-test-token", ShopId: "example.myshopify.com", Currency: "USD", Timezone: "America/New_York", HistoryStart: "2025-01-01"}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: config}})
+	if err != nil || kind.Name() != "triple_whale" || secretless || src.Secret != config.ApiKey {
+		t.Fatalf("invalid source for Triple Whale: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || strings.Contains(string(settings), config.ApiKey) {
+		t.Fatal("Triple Whale did not prepare secret-free settings")
+	}
+	got, err := configToProto("triple_whale", settings)
+	want := &foundryv1.TripleWhaleConnectorConfig{ShopId: config.ShopId, Currency: config.Currency, Timezone: config.Timezone, HistoryStart: config.HistoryStart}
+	if err != nil || !proto.Equal(got.GetTripleWhale(), want) {
+		t.Fatalf("Triple Whale settings did not roundtrip without the key: %v", err)
 	}
 }
 
@@ -1908,17 +1928,17 @@ func TestShopifyConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	secret := "fake-client-secret-0000"
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{
-		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n"}}})
+		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n", HistoryStart: " 2025-01-01 "}}})
 	if err != nil || kind.Name() != "shopify" || kind.DisplayName() != "Shopify" || secretless || src.Secret != secret {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123"}` || kind.Hint(src.Secret) != "…0000" {
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2025-01-01"}` || kind.Hint(src.Secret) != "…0000" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("shopify", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-		Shop: "acme.myshopify.com", ClientId: "abc123"}}}
+		Shop: "acme.myshopify.com", ClientId: "abc123", HistoryStart: "2025-01-01"}}}
 	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
@@ -1963,24 +1983,27 @@ func TestKlaviyoConnectorConfig(t *testing.T) {
 }
 
 // A Meta Ads connector stores its ad accounts as digits, sorted and once
-// each, its history start and its choice of catalog product insights; the
-// token never comes back.
+// each, its history start, its choice of catalog product insights and their
+// months, its breakdowns and its catalogs; the token never comes back.
 func TestMetaAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real token.
 	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
-		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true}}})
+		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true,
+			ProductMonths: 6, Breakdowns: []string{"hourly", "region"}, CatalogIds: []string{"5502", "5501"}}}})
 	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true}` || kind.Hint(src.Secret) != "…WXYZ" {
+	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true,"product_months":6,`+
+		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"]}` || kind.Hint(src.Secret) != "…WXYZ" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("meta_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
-		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true}}}
+		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true, ProductMonths: 6,
+		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}}}}
 	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
@@ -2000,18 +2023,18 @@ func TestGoogleAdsConnectorConfig(t *testing.T) {
 	secret := `{"type":"authorized_user","client_id":"48210-fake.apps.googleusercontent.com","client_secret":"fake-` + `secret","refresh_token":"fake-` + `refresh"}`
 	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{
 		GoogleAds: &foundryv1.GoogleAdsConnectorConfig{CredentialsJson: " " + secret + "\n", LoginCustomerId: "111-111-1111",
-			CustomerIds: []string{"333-333-3333", "2222222222", "333 333 3333"}, HistoryStart: "2025-01-01"}}})
+			CustomerIds: []string{"333-333-3333", "2222222222", "333 333 3333"}, HistoryStart: "2025-01-01", RecentDays: 400}}})
 	if err != nil || kind.Name() != "google_ads" || kind.DisplayName() != "Google Ads" || secretless || src.Secret != secret {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
-	if err != nil || string(settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` ||
+	if err != nil || string(settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01","recent_days":400}` ||
 		kind.Hint(src.Secret) != "OAuth client …8210" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("google_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
-		LoginCustomerId: "1111111111", CustomerIds: []string{"2222222222", "3333333333"}, HistoryStart: "2025-01-01"}}}
+		LoginCustomerId: "1111111111", CustomerIds: []string{"2222222222", "3333333333"}, HistoryStart: "2025-01-01", RecentDays: 400}}}
 	if err != nil || !proto.Equal(got, want) || got.GetGoogleAds().GetCredentialsJson() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
@@ -2031,7 +2054,8 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	cfg := func(secret, token string) *foundryv1.ConnectorConfig {
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 			Region: " EU ", MarketplaceIds: []string{"a1pa6795ukmfr9", "A1F83G8C2ARO7P", "A1PA6795UKMFR9"},
-			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01"}}}
+			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01",
+			ExtraTables: []string{"storage_fees", "transaction_breakdowns"}, ReportMonths: 6}}}
 	}
 	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+secret+"\n", token+" "))
 	if err != nil || kind.Name() != "amazon_seller" || kind.DisplayName() != "Amazon Seller Central" || secretless {
@@ -2042,13 +2066,14 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	}
 	settings, err := kind.Prepare(src)
 	if err != nil || string(settings) != `{"region":"eu","marketplace_ids":["A1F83G8C2ARO7P","A1PA6795UKMFR9"],`+
-		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
+		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01",`+
+		`"extra_tables":["transaction_breakdowns","storage_fees"],"report_months":6}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("amazon_seller", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 		Region: "eu", MarketplaceIds: []string{"A1F83G8C2ARO7P", "A1PA6795UKMFR9"}, ClientId: "amzn1.application-oa2-client.fake0000",
-		HistoryStart: "2022-06-01"}}}
+		HistoryStart: "2022-06-01", ExtraTables: []string{"transaction_breakdowns", "storage_fees"}, ReportMonths: 6}}}
 	if err != nil || !proto.Equal(got, want) || got.GetAmazonSeller().GetClientSecret() != "" || got.GetAmazonSeller().GetRefreshToken() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}

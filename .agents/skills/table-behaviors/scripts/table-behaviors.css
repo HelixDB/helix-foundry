@@ -1,0 +1,280 @@
+/* table-behaviors.css — a data table that reads like a product, not a default <table>: a sticky
+   header and pinned first column with opaque backgrounds and their own stacking order, a shadow under
+   the header and a hairline beside the pinned column only once content is under them, row hover on
+   pointer devices only, selection, row actions that wait for hover with a mouse and are always there
+   on touch, numbers right-aligned in tabular figures, truncation, inline edits laid over the cell,
+   status pills, three densities, skeleton, empty and error rows inside the frame, and the focus ring,
+   resize guide and progress line the runtime places. Pair it with table-behaviors.js. Use the
+   classes as they are, or copy the rules onto your own components and keep the tokens.
+
+   Markup:
+   <div class="tb-frame"><div class="tb-scroll"><table class="tb">
+     <thead><tr><th class="tb-check"><input type="checkbox" aria-label="Select all"></th>
+       <th class="tb-pin" data-key="app" data-width="240"><button class="tb-sorter"><span class="tb-label">App</span><svg class="tb-arrow">…</svg></button></th>
+       <th class="tb-num" data-key="risk" data-width="96">…</th>…</tr></thead>
+     <tbody><tr data-key="okta"><td class="tb-check"><input type="checkbox" aria-label="Select Okta"></td>…</tr></tbody>
+   </table></div><div class="tb-bulk">…</div></div> */
+
+/* Tokens. The defaults are a quiet neutral foundation: 13 px text on 22 px lines, muted 13 px headers at
+   weight 400, hairlines at 8% of the text color, hover at 4%, a 10 px radius, and color only where it
+   means something (status dots, a destructive risk, the keyboard cell). Each one reads a shadcn-style
+   project token first (--foreground, --muted-foreground, --background, --border, --ring, --primary,
+   --destructive, --radius…), so a design system that has them restyles the table without touching
+   this file; override any --tb-* to go further. */
+:root, .light {
+  --tb-font: inherit;
+  --tb-text: 0.8125rem;            /* 13px, the UI size for cells and headers */
+  --tb-leading: 22px;
+  --tb-text-xs: 0.75rem;           /* 12px: tooltips, secondary lines */
+  --tb-text-2xs: 0.625rem;         /* 10px: uppercase badges */
+  --tb-ink: var(--foreground, oklch(0.175 0 0));
+  --tb-muted: var(--muted-foreground, oklch(0.538 0 0));
+  --tb-surface: var(--background, oklch(1 0 0));
+  --tb-popover: var(--popover, oklch(0.998 0 0));
+  --tb-border: var(--border, oklch(0.96 0 0));                     /* the frame's edge */
+  --tb-line: color-mix(in oklab, var(--tb-ink) 8%, transparent);   /* hairlines between rows and under the header */
+  --tb-edge: color-mix(in oklab, var(--tb-ink) 13%, var(--tb-surface));   /* the pinned column's edge, once scrolled */
+  --tb-hover: color-mix(in oklab, var(--tb-ink) 4%, var(--tb-surface));
+  --tb-select: var(--ring, oklch(0.556 0 0));                      /* selection, the resize handle and guide: neutral */
+  --tb-head-fill: color-mix(in oklab, var(--tb-ink) 2.5%, var(--tb-surface));   /* the header row, a step off the rows */
+  --tb-selected: color-mix(in oklab, var(--tb-ring) 6%, var(--tb-surface));     /* selected rows: a breath of the focus blue */
+  --tb-selected-hover: color-mix(in oklab, var(--tb-ring) 9%, var(--tb-surface));
+  --tb-ring: var(--option-blue, oklch(0.56 0.18 258));             /* the keyboard cell: the one blue in the table */
+  --tb-control: var(--control-background, rgb(0 0 0 / 5%));       /* pills, quiet buttons, the skeleton */
+  --tb-control-hover: var(--control-hover, rgb(0 0 0 / 8%));
+  --tb-primary: var(--primary, oklch(0.21 0 0));
+  --tb-on-primary: var(--primary-foreground, oklch(0.985 0 0));
+  --tb-danger: var(--destructive, oklch(0.577 0.245 27.325));
+  --tb-green: var(--option-green, oklch(0.6 0.13 165));
+  --tb-orange: var(--option-orange, oklch(0.72 0.16 70));
+  --tb-red: var(--option-red, oklch(0.6 0.2 16));
+  --tb-blue: var(--option-blue, oklch(0.56 0.18 258));
+  --tb-quiet: color-mix(in oklab, var(--tb-muted) 40%, transparent);
+  --tb-bar: oklch(0.21 0 0); --tb-on-bar: oklch(0.985 0 0);          /* the bulk bar: a floating dark pill in both themes */
+  --tb-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.3l2.6 2.6L12 5.4' fill='none' stroke='%23fafafa' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --tb-mixed-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8h7' fill='none' stroke='%23fafafa' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  --tb-pad: 10px;                  /* cell padding left and right */
+  --tb-head: 36px;                 /* header row height */
+  --tb-radius: calc(var(--radius, 0.625rem) + 4px);              /* the frame: 14px */
+  --tb-radius-control: calc(var(--radius, 0.625rem) - 2px);      /* buttons, the editor: 8px */
+  --tb-radius-pill: 7px;
+  --tb-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));       /* hover and colour changes */
+  --tb-ease: cubic-bezier(.65, 0, .25, 1);                         /* things that move */
+}
+/* Dark: the same roles, with the dark foundation as fallbacks. Applied by a .dark class (as in shadcn
+   projects) or by the system setting when the page has no theme class. */
+.dark, :root.dark {
+  /* mixed tokens are resolved where they're declared, so they're declared again with the dark inputs */
+  --tb-line: color-mix(in oklab, var(--tb-ink) 8%, transparent);
+  --tb-edge: color-mix(in oklab, var(--tb-ink) 13%, var(--tb-surface));
+  --tb-hover: color-mix(in oklab, var(--tb-ink) 4%, var(--tb-surface));
+  --tb-head-fill: color-mix(in oklab, var(--tb-ink) 3%, var(--tb-surface));
+  --tb-selected: color-mix(in oklab, var(--tb-ring) 9%, var(--tb-surface));
+  --tb-selected-hover: color-mix(in oklab, var(--tb-ring) 12%, var(--tb-surface));
+  --tb-quiet: color-mix(in oklab, var(--tb-muted) 40%, transparent);
+  --tb-bar: rgb(38 38 38); --tb-on-bar: oklch(0.985 0 0);
+  --tb-ink: var(--foreground, oklch(0.985 0 0));
+  --tb-muted: var(--muted-foreground, oklch(0.708 0 0));
+  --tb-surface: var(--background, rgb(17 17 17));
+  --tb-popover: var(--popover, rgb(26 26 26));
+  --tb-border: var(--border, oklch(1 0 0 / 6%));
+  --tb-control: var(--control-background, rgb(255 255 255 / 3%));
+  --tb-control-hover: var(--control-hover, rgb(255 255 255 / 6%));
+  --tb-primary: var(--primary, oklch(0.922 0 0));
+  --tb-on-primary: var(--primary-foreground, oklch(0.205 0 0));
+  --tb-danger: var(--destructive, oklch(0.704 0.191 22.216));
+  --tb-green: var(--option-green, oklch(0.66 0.14 163));
+  --tb-orange: var(--option-orange, oklch(0.66 0.15 70));
+  --tb-red: var(--option-red, oklch(0.66 0.19 16));
+  --tb-blue: var(--option-blue, oklch(0.64 0.16 258));
+  --tb-ring: var(--option-blue, oklch(0.64 0.16 258));
+  --tb-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.3l2.6 2.6L12 5.4' fill='none' stroke='%23262626' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --tb-mixed-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8h7' fill='none' stroke='%23262626' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light, .dark) {
+    --tb-line: color-mix(in oklab, var(--tb-ink) 8%, transparent);
+    --tb-edge: color-mix(in oklab, var(--tb-ink) 13%, var(--tb-surface));
+    --tb-hover: color-mix(in oklab, var(--tb-ink) 4%, var(--tb-surface));
+    --tb-head-fill: color-mix(in oklab, var(--tb-ink) 3%, var(--tb-surface));
+    --tb-selected: color-mix(in oklab, var(--tb-ring) 9%, var(--tb-surface));
+    --tb-selected-hover: color-mix(in oklab, var(--tb-ring) 12%, var(--tb-surface));
+    --tb-quiet: color-mix(in oklab, var(--tb-muted) 40%, transparent);
+    --tb-bar: rgb(38 38 38); --tb-on-bar: oklch(0.985 0 0);
+    --tb-ink: var(--foreground, oklch(0.985 0 0)); --tb-muted: var(--muted-foreground, oklch(0.708 0 0)); --tb-surface: var(--background, rgb(17 17 17));
+    --tb-popover: var(--popover, rgb(26 26 26)); --tb-border: var(--border, oklch(1 0 0 / 6%)); --tb-control: var(--control-background, rgb(255 255 255 / 3%));
+    --tb-control-hover: var(--control-hover, rgb(255 255 255 / 6%)); --tb-primary: var(--primary, oklch(0.922 0 0)); --tb-on-primary: var(--primary-foreground, oklch(0.205 0 0));
+    --tb-danger: var(--destructive, oklch(0.704 0.191 22.216)); --tb-green: var(--option-green, oklch(0.66 0.14 163)); --tb-orange: var(--option-orange, oklch(0.66 0.15 70));
+    --tb-red: var(--option-red, oklch(0.66 0.19 16)); --tb-blue: var(--option-blue, oklch(0.64 0.16 258)); --tb-ring: var(--option-blue, oklch(0.64 0.16 258));
+    --tb-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.3l2.6 2.6L12 5.4' fill='none' stroke='%23262626' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --tb-mixed-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8h7' fill='none' stroke='%23262626' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+}
+/* the row height is a registered length so density() can ease it instead of snapping */
+@property --tb-row { syntax: "<length>"; inherits: true; initial-value: 36px; }
+@property --tb-top { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --tb-left { syntax: "<number>"; inherits: true; initial-value: 0; }
+.tb { --tb-row: 36px; }
+.tb[data-density="compact"] { --tb-row: 32px; }
+.tb[data-density="comfortable"] { --tb-row: 48px; }
+
+/* Frame and scroller. The frame clips to its radius and holds the overlays (ring, guide, progress,
+   bulk bar); the scroller scrolls both ways, never chains to the page, and keeps its gutter. Edge
+   fades on the scroller are scroll-craft's edges(); don't add a fixed gradient here. */
+.tb-frame { position: relative; background: var(--tb-surface); border-radius: var(--tb-radius); overflow: clip; box-shadow: 0 0 0 1px var(--tb-border); }
+.tb-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; max-height: 100%; }
+
+/* Separate borders: collapsed borders don't travel with sticky cells (they stay behind in the
+   scroller and the header loses its line). table-layout: fixed so data never sets a width. */
+.tb { border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: 100%; color: var(--tb-ink); font-family: var(--tb-font);
+  font-size: var(--tb-text); line-height: var(--tb-leading); font-variant-numeric: tabular-nums; }
+.tb th, .tb td { padding: 0 var(--tb-pad); text-align: left; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb th { overflow: visible; }    /* the resize handle straddles the divider; the label truncates itself */
+.tb td { height: var(--tb-row); border-bottom: 1px solid var(--tb-line); background: var(--tb-cell, var(--tb-surface));
+  transition: background-color 160ms var(--tb-out); }
+.tb tbody tr:last-child > td { border-bottom-color: transparent; }
+
+/* Sticky header: the whole thead sticks, with an opaque background on its cells (or rows show
+   through) and its own stacking level above pinned cells and anything positioned inside rows. One
+   sticky thead rather than sticky th: each sticky th would be its own stacking context, and the
+   next header cell would cover the half of the resize handle that straddles the divider. The shadow under it exists only once rows are
+   under it: --tb-top goes 0 → 1 over the first 12 px of scroll (stuck() in the runtime). */
+.tb thead { position: sticky; top: 0; z-index: 3; }
+.tb thead th { position: relative; height: var(--tb-head); background: var(--tb-head-fill);
+  font-size: var(--tb-text-xs); font-weight: 500; letter-spacing: .01em; color: var(--tb-muted); box-shadow: inset 0 -1px 0 var(--tb-line); }
+.tb thead th::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; pointer-events: none;
+  background: linear-gradient(color-mix(in oklab, var(--tb-ink) 6%, transparent), transparent); opacity: var(--tb-top, 0); }
+/* Pinned columns: sticky to the left with the same opaque cell background; the last pinned column
+   draws a hairline and a soft shadow on its right only once columns have scrolled under it. */
+.tb .tb-pin { position: sticky; z-index: 1; }
+.tb thead .tb-pin { z-index: 2; }
+.tb .tb-pin-edge { box-shadow: inset -1px 0 0 color-mix(in oklab, var(--tb-edge) calc(var(--tb-left, 0) * 100%), transparent),
+  10px 0 12px -10px rgb(0 0 0 / calc(var(--tb-left, 0) * .12)); }
+.tb thead .tb-pin-edge { box-shadow: inset 0 -1px 0 var(--tb-line), inset -1px 0 0 color-mix(in oklab, var(--tb-edge) calc(var(--tb-left, 0) * 100%), transparent),
+  10px 0 12px -10px rgb(0 0 0 / calc(var(--tb-left, 0) * .12)); }
+
+/* Rows: hover only where a pointer hovers (in 100 ms, out 160 ms), selection that isn't colour alone
+   (the checkbox is filled too). The cell background is one variable, so pinned cells follow it. */
+@media (hover: hover) and (pointer: fine) {
+  .tb tbody tr:not([data-tb-state]):hover { --tb-cell: var(--tb-hover); }
+  .tb tbody tr:not([data-tb-state]):hover > td { transition-duration: 100ms; }
+  .tb tbody tr[aria-selected="true"]:hover { --tb-cell: var(--tb-selected-hover); }
+}
+.tb tbody tr[aria-selected="true"] { --tb-cell: var(--tb-selected); }
+.tb.tb-clickable tbody tr:not([data-tb-state], .tb-detail) { cursor: pointer; }
+.tb.tb-clickable tbody td { user-select: text; }
+
+/* Sorting: the label is a real button; the arrow rotates between ascending and descending instead
+   of swapping glyphs, fades in from none, and fades out before it resets its rotation. */
+.tb-sorter { all: unset; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: middle; cursor: pointer; border-radius: 4px; }
+/* middle: in a numeric header the arrow comes first (row-reverse), and an inline-flex box would sit on its baseline */
+.tb-sorter:focus-visible { outline: 2px solid var(--tb-ring); outline-offset: 2px; }
+.tb-label { overflow: hidden; text-overflow: ellipsis; }
+.tb-arrow { width: 14px; height: 14px; flex: none; opacity: 0; rotate: 0deg;
+  transition: opacity 160ms var(--tb-out), rotate 0s 160ms; }
+@media (hover: hover) { .tb th:not([aria-sort]):hover .tb-arrow { opacity: .4; transition: opacity 160ms var(--tb-out), rotate 0s; } }
+.tb th[aria-sort] { color: var(--tb-ink); }
+.tb th[aria-sort] .tb-arrow { opacity: 1; transition: opacity 160ms var(--tb-out), rotate 200ms var(--tb-ease); }
+.tb th[aria-sort="descending"] .tb-arrow { rotate: 180deg; }
+.tb th.tb-num .tb-sorter { flex-direction: row-reverse; }
+
+/* Resizing: an 8 px hit area centred on the divider, a 1 px line that darkens on hover, and the
+   runtime's guide across the full height while dragging. */
+.tb .tb-resize { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; z-index: 4; cursor: col-resize; touch-action: none; }
+.tb .tb-resize::after { content: ""; position: absolute; left: 3.5px; top: 25%; bottom: 25%; width: 1px; border-radius: 1.5px; background: var(--tb-line);
+  transition: background-color 120ms var(--tb-out), top 120ms var(--tb-out), bottom 120ms var(--tb-out); }
+@media (hover: hover) { .tb th:hover > .tb-resize::after { background: var(--tb-edge); } }
+.tb .tb-resize:hover::after, .tb .tb-resize[data-active]::after { left: 2.5px; width: 3px; top: 0; bottom: 0; background: var(--tb-select); }
+.tb-guide { width: 2px; margin-left: -1px; border-radius: 1px; background: var(--tb-select); z-index: 5; }
+[data-tb-resizing] { cursor: col-resize; user-select: none; }
+
+/* Selection column: a fixed narrow column; shift-click never selects text. */
+.tb .tb-check { width: 40px; padding: 0 0 0 calc(var(--tb-pad) + 2px); user-select: none; overflow: visible; }
+.tb-check input { appearance: none; width: 16px; height: 16px; margin: 0; display: block; border-radius: 5px; cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--tb-ink) 26%, transparent);
+  background: center / 16px no-repeat; transition: background-color 150ms var(--tb-out), box-shadow 150ms var(--tb-out); }
+.tb-check input:checked, .tb-check input:indeterminate { background-color: var(--tb-primary); box-shadow: inset 0 0 0 1.6px var(--tb-primary); }
+.tb-check input:checked { background-image: var(--tb-check-mark); }
+.tb-check input:indeterminate { background-image: var(--tb-mixed-mark); }
+.tb-check input:focus-visible { outline: 2px solid var(--tb-ring); outline-offset: 2px; }
+
+/* Row actions: hidden until the row is hovered, focused or selected, only where a pointer hovers.
+   On touch (hover: none) they are always visible: there is no hover to find them with. */
+.tb-actions { display: flex; justify-content: flex-end; gap: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .tb tbody tr .tb-actions { opacity: 0; transition: opacity 120ms var(--tb-out); }
+  .tb tbody tr:hover .tb-actions, .tb tbody tr:focus-within .tb-actions, .tb tbody tr[aria-selected="true"] .tb-actions { opacity: 1; }
+}
+
+/* Cells. Numbers: right-aligned, tabular figures, decimals padded by alignDecimals() with hidden
+   zeros. Empty values are an em dash in the muted colour. The first (pinned) column is the row's
+   name, at weight 500. Truncated text ends in an ellipsis and
+   gets the full value in a tooltip only when it is actually cut. */
+.tb .tb-num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.tb-pad { visibility: hidden; }
+.tb-none { color: var(--tb-muted); }
+.tb tbody .tb-pin:not(.tb-check) { font-weight: 500; }
+.tb-trunc { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tb-tip { position: absolute; z-index: 6; max-width: 360px; padding: 4px 8px; border-radius: 6px; background: var(--tb-primary); color: var(--tb-on-primary);
+  font-size: var(--tb-text-xs); line-height: 16px; white-space: normal; translate: 0 -100%; pointer-events: none; }
+/* Status: a soft tinted pill, the tone at 12% behind the word, the word in the tone mixed toward the
+   text colour, and a 6 px dot in the tone. Never colour alone, never a saturated fill. */
+.tb-pill { --tone: var(--tb-muted); display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 8px 0 7px; border-radius: var(--tb-radius-pill);
+  font-size: var(--tb-text-xs); font-weight: 500; line-height: 16px; white-space: nowrap;
+  background: color-mix(in oklab, var(--tone) 12%, transparent); color: color-mix(in oklab, var(--tone) 78%, var(--tb-ink)); }
+.tb-pill::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--tone); }
+.tb-pill.green { --tone: var(--tb-green); } .tb-pill.amber { --tone: var(--tb-orange); } .tb-pill.red { --tone: var(--tb-red); } .tb-pill.blue { --tone: var(--tb-blue); }
+.tb-pill.quiet { --tone: var(--tb-muted); }
+.tb .tb-danger { color: var(--tb-danger); }
+
+/* Inline edit: the input sits over the cell's padding box with the same font, size and alignment;
+   the value under it keeps its place, so nothing moves. */
+.tb .tb-editing { position: relative; overflow: visible; }
+.tb-editing .tb-value { visibility: hidden; }
+.tb-editor { position: absolute; inset: 4px; margin: 0; padding: 0 calc(var(--tb-pad) - 4px); border: 0; border-radius: 6px; font: inherit; color: inherit;
+  letter-spacing: inherit; text-align: inherit; background: var(--tb-surface); box-shadow: inset 0 0 0 2px var(--tb-ring); outline: 2px solid transparent; }
+.tb [data-tb-error] { box-shadow: inset 0 -2px 0 var(--tb-danger); }
+
+/* The keyboard focus ring: one element the runtime glides from cell to cell (120 ms), a 2 px inset
+   ring with a 7% fill. The cells keep a transparent outline for forced-colors mode, which drops the
+   ring's box-shadow. */
+.tb-ring { z-index: 5; border-radius: 4px; box-shadow: inset 0 0 0 2px var(--tb-ring); background: color-mix(in oklab, var(--tb-ring) 7%, transparent); }
+.tb td:focus, .tb th:focus { outline: 2px solid transparent; outline-offset: -2px; }
+@media (forced-colors: active) { .tb td:focus-visible, .tb th:focus-visible { outline-color: Highlight; } .tb-ring { display: none; } }
+
+/* Expandable rows: tr.tb-detail > td[colspan] > .tb-reveal > content. The detail cell has no
+   padding or border of its own, so the runtime can animate the wrapper's real height from 0 with
+   nothing below moving on the first frame. */
+.tb .tb-detail > td { height: auto; padding: 0; border-bottom: 0; white-space: normal; background: color-mix(in oklab, var(--tb-ink) 2.5%, var(--tb-surface)); }
+.tb-reveal > * { box-shadow: inset 0 -1px 0 var(--tb-line); }   /* the line lives inside the moving height, so a closed row adds nothing */
+.tb-reveal { overflow: clip; }
+.tb-toggle svg { transition: rotate 240ms var(--tb-ease); }
+.tb tr[aria-expanded="true"] .tb-toggle svg { rotate: 90deg; }
+
+/* States, inside the frame and under the header. */
+.tb-skel { display: inline-block; height: 8px; max-width: 100%; border-radius: 4px; background: color-mix(in oklab, var(--tb-muted) 14%, transparent); vertical-align: middle;
+  animation: tb-pulse 1.6s ease-in-out infinite; }
+.tb .tb-num .tb-skel { float: right; }
+@keyframes tb-pulse { 50% { opacity: .55; } }
+.tb [data-tb-state] > td { height: auto; white-space: normal; background: var(--tb-surface); }
+.tb-state { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: calc(var(--tb-row) * 5); text-align: center; color: var(--tb-muted); }
+.tb-state b { font-weight: 500; color: var(--tb-ink); }
+[data-tb-state="error"] .tb-state { min-height: var(--tb-row); grid-auto-flow: column; gap: 12px; color: var(--tb-danger); }
+.tb-btn { font: inherit; font-size: var(--tb-text); font-weight: 400; height: 30px; padding: 0 12px; border-radius: var(--tb-radius-control); border: 0; color: var(--tb-ink);
+  background: var(--tb-surface); box-shadow: inset 0 0 0 1px var(--tb-border); cursor: pointer; }
+.tb-progress { position: absolute; left: 0; right: 0; height: 2px; z-index: 4; overflow: hidden; }
+.tb-progress::after { content: ""; position: absolute; inset: 0; width: 30%; background: var(--tb-select); animation: tb-run 1.1s var(--tb-ease) infinite; }
+@keyframes tb-run { from { translate: -100%; } to { translate: 340%; } }
+
+/* The bulk bar: floats over the bottom of the frame; the runtime slides it in and rolls the count. */
+.tb-bulk { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; z-index: 6; display: flex; align-items: center; gap: 2px; height: 40px; padding: 4px 4px 4px 16px;
+  border-radius: 999px; background: var(--tb-bar); color: var(--tb-on-bar); font-size: var(--tb-text); white-space: nowrap;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 1px 2px rgb(0 0 0 / .12), 0 12px 32px -8px rgb(0 0 0 / .28); }
+.tb-count { display: inline-grid; overflow: clip; vertical-align: bottom; font-variant-numeric: tabular-nums; text-align: right; }
+.tb-roll { grid-area: 1 / 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tb td, .tb-arrow, .tb-toggle svg, .tb-actions, .tb .tb-resize::after { transition: none !important; }
+  .tb-skel, .tb-progress::after { animation: none; }
+  .tb-progress::after { width: 100%; opacity: .5; }
+}

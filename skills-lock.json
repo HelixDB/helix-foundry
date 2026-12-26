@@ -1,0 +1,138 @@
+{
+  "skills": {
+    "chart-motion": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "288b0eb9e1e129513ca3a2d51a8f22c2dccfe665b7c0b58ddfb1d19e68d2a020",
+      "skillPath": "skills/chart-motion/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "date-craft": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "4851c6328e90cc750eb45f293b67503ff3b3c2ac46021b45acb052e56a97f41d",
+      "skillPath": "skills/date-craft/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "dimensional-icons": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "47688658887ffe5d5885db05ff2c1d3a9bc521a04a1d1fb1255347a0ebf13603",
+      "skillPath": "skills/dimensional-icons/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "drag-physics": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "6c52673c3724f9eff7c2cbaf1c37c2aaafa05128a3b3fcef7a08ff88af836c79",
+      "skillPath": "skills/drag-physics/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "editor-craft": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "178d6c4c56f4b3b0def8b70aec320e58b3564b6a575143b470f79d83dd2d9234",
+      "skillPath": "skills/editor-craft/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "focus-flow": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "37d49c3084fb22817f13467013aff4de6612c4173f882ad2f74bfc9aa833375c",
+      "skillPath": "skills/focus-flow/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "interaction-states": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "2d68b3b6c7be0026d4b54538daa905c2d66deefb1b8cffc7a86cc09886ca22ad",
+      "skillPath": "skills/interaction-states/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "line-illustrations": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "54129e0640bfe2313681a85632159b370145bebb29a18b17fd0b4f0c2659fa89",
+      "skillPath": "skills/line-illustrations/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "marquee-select": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "dc15b924b177f3d623591f0130c169aecb2a947e7ee2021cb6551f4114fcd838",
+      "skillPath": "skills/marquee-select/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "media-controls": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "b8480904f2bca9597b689de046204046842979d875da58e21cea2fbfc7f1c59c",
+      "skillPath": "skills/media-controls/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "perceived-speed": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "4d7bbe9159f3087bc377eacc1049e38f5cd4427967e6617e6a503d31b8091813",
+      "skillPath": "skills/perceived-speed/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "resizable-panels": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "fd672bbaeb96650a42c373a4adfea69bca8a2ef8b3c4a3d8d965312ccd5fedb9",
+      "skillPath": "skills/resizable-panels/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "smart-guides": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "54d8ad15128644414ca34295dbe2d3f662163f085fcecd6671a438bde99f59d8",
+      "skillPath": "skills/smart-guides/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "surface-morph": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "976e98717f36d0886cbe191fcf712d957774707a638778e2b41cca6cb4d29627",
+      "skillPath": "skills/surface-morph/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "table-behaviors": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "ccb35c8e5cd1815c9533f6431d8b2b3b971e84ed2615ad09a9ecf8d22fa1f8ed",
+      "skillPath": "skills/table-behaviors/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "text-motion": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "a8719dd44c316e743a98f4194e3c7a086f6bc28837ed0b729f292f9a1e701333",
+      "skillPath": "skills/text-motion/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "toast-stack": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "fac6407a0447a2e7451fad0628afaca62fdd06f20b3d16787ea1a232fbedb522",
+      "skillPath": "skills/toast-stack/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "ui-casing": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "a7c555b5c782e48bd096d23323c1a8f17ea7daa824f2c5654662a2d449f3609b",
+      "skillPath": "skills/ui-casing/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    },
+    "ux-writing": {
+      "commit": "13b8cc03768e03fa30c6b4f65ff233ab5667dac5",
+      "computedHash": "850d593273f692a98289384b115e07adb898ae2b38cd5a3478efaa0fc999c6d7",
+      "skillPath": "skills/ux-writing/SKILL.md",
+      "source": "batuhankarasakal/Skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

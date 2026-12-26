@@ -63,7 +63,7 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
   );
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveText(
-    "this service account cannot read Drive folder 1deniedXyz as ada@example.com; check its id and that it is shared with them",
+    "This service account cannot read Drive folder 1deniedXyz as ada@example.com; check its id and that it is shared with them.",
   );
   await folders.fill(
     `https://drive.google.com/drive/u/0/folders/${SALES}\n${SALES}`,
@@ -106,7 +106,9 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
     "Saving reads Drive again in full: every file that user can open, and its documents, join this connection.",
   );
   await edit.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Connection saved" }),
+  ).toBeVisible();
   await expect(detail(page, "Drive folders")).toHaveText("Every folder");
   expect(patches).toEqual([
     {

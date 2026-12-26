@@ -66,7 +66,7 @@ test("says why the WFE refused feedback, and keeps what was written", async ({
   await text.fill("It broke");
   await dialog.getByRole("button", { name: "Send feedback" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "at most 20 feedback messages an hour",
+    "At most 20 feedback messages an hour",
   );
   await expect(text).toHaveValue("It broke");
 });

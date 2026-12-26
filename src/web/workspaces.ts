@@ -40,20 +40,40 @@ export function useSendsEmail(): boolean {
 }
 
 // Every page of them: the WFE answers at most 200 a page, newest first.
+// `signIn: false` reports a 401 to the caller instead of leaving for
+// sign-in (api.ts).
+async function listWorkspaces(signIn = true): Promise<ListWorkspacesResponse> {
+  const workspaces: Workspace[] = [];
+  let token = "";
+  do {
+    const q = new URLSearchParams({ "page.size": "200" });
+    if (token) q.set("page.token", token);
+    const page = await api<ListWorkspacesResponse>(
+      `/v1/workspaces?${q}`,
+      undefined,
+      "GET",
+      undefined,
+      { signIn },
+    );
+    workspaces.push(...(page.workspaces || []));
+    token = page.nextPageToken || "";
+  } while (token);
+  return { workspaces };
+}
+
 export const workspacesQuery = {
   queryKey: ["workspaces"],
-  queryFn: async (): Promise<ListWorkspacesResponse> => {
-    const workspaces: Workspace[] = [];
-    let token = "";
-    do {
-      const q = new URLSearchParams({ "page.size": "200" });
-      if (token) q.set("page.token", token);
-      const page = await api<ListWorkspacesResponse>(`/v1/workspaces?${q}`);
-      workspaces.push(...(page.workspaces || []));
-      token = page.nextPageToken || "";
-    } while (token);
-    return { workspaces };
-  },
+  queryFn: () => listWorkspaces(),
+} as const;
+
+/**
+ * The same read, started beside whoami before anyone knows the session is
+ * good: a 401 is whoami's to answer (a client-side redirect to sign-in),
+ * never this one's (a full page load of it).
+ */
+export const workspacesBesideWhoami = {
+  queryKey: workspacesQuery.queryKey,
+  queryFn: () => listWorkspaces(false),
 } as const;
 
 export const shellRoles: Record<WfeRole, WorkspaceRole> = {

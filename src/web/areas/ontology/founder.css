@@ -95,6 +95,7 @@
    one segmented row of equal kinds, the chosen one tinted, then that kind's
    cards in two columns. Both stand on the dots on their own ground. */
 .fd-suggest {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--hf-space-1);
@@ -124,11 +125,21 @@
     color var(--hf-duration) var(--hf-ease);
 }
 .fd-kinds .hf-tab > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .fd-kinds .hf-tab > svg {
   flex: none;
+}
+/* Too narrow for four kinds in a row (a phone, a side chat): two by two,
+   so every kind keeps its name, rather than the last cut off at the edge. */
+@container (max-width: 440px) {
+  .fd-kinds {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+  }
 }
 .fd-kinds .hf-tab:hover {
   background: var(--hf-hover);
@@ -215,8 +226,9 @@
   max-width: 60%;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .fd-card-topic > svg {
@@ -266,12 +278,26 @@
    Close. */
 .fd-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* The side chat's share is the reader's (--fd-side, in percent, set by
+     founder-page.tsx), held only where it leaves each chat its least width
+     (CHAT_MIN_WIDTH in founder-model.ts), half each where nothing can; the
+     main pane takes the rest. */
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(
+      0,
+      clamp(
+        min(360px, 50%),
+        calc(var(--fd-side, 50) * 1%),
+        max(50%, 100% - 360px)
+      )
+    );
   min-width: 0;
 }
 .fd-split.is-single {
   grid-template-columns: minmax(0, 1fr);
 }
 .fd-side {
+  position: relative;
   border-left: 1px solid var(--hf-border);
 }

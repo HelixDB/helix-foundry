@@ -5,7 +5,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
-import { api } from "../../api";
+import { api, errorText } from "../../api";
 import {
   KeyValue,
   Page,
@@ -69,7 +69,7 @@ function GeneralTab() {
           <SkeletonText lines={4} />
         ) : workspace.error ? (
           <p role="alert" className="hf-form-error">
-            Couldn’t load the workspace. {workspace.error.message}
+            Couldn’t load the workspace. {errorText(workspace.error)}
           </p>
         ) : (
           <KeyValue

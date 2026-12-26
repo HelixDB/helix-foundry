@@ -1,0 +1,178 @@
+/* date-craft.css — the look of date-craft.js: a date field whose date phrase is highlighted as it is
+   recognised, a preview chip that says what the text means, a range calendar (presets, N months of
+   six weeks each, a band between the ends that previews before it commits, today marked, a summary
+   line with the length and the time zone), times shown in a chosen zone, and relative <time> labels.
+   Pair it with date-craft.js. Use the classes as they are, or copy the rules onto your own
+   components and keep the tokens.
+
+   Markup:
+   <div class="dc-field"><input class="dc-input" placeholder="Due… try “fri 3pm”"></div>
+   <button class="dc-chip"><svg class="dc-chip-icon">…</svg><span class="dc-chip-text dc-swap">Due date</span></button>
+   <div class="dc-picker"></div>                       rangePicker() fills it
+   <time datetime="2026-12-09T10:24:00+03:00" data-relative>3 min ago</time> */
+
+/* Tokens. A quiet neutral foundation: 13 px text on 20 px lines, hairlines at 8% of the text colour,
+   a 36 px day cell, an 8 px day radius, the range's ends filled with the primary colour and the
+   band between them a 7% tint of the text colour, today in the red accent, and the one blue for the
+   recognised phrase. Each reads a shadcn-style project token first (--foreground, --muted-foreground,
+   --background, --popover, --border, --primary, --primary-foreground, --destructive, --radius…). */
+:root, .light {
+  --dc-font: inherit;
+  --dc-text: 0.8125rem;            /* 13px */
+  --dc-leading: 20px;
+  --dc-ink: var(--foreground, oklch(0.175 0 0));
+  --dc-muted: var(--muted-foreground, oklch(0.538 0 0));
+  --dc-surface: var(--popover, oklch(0.998 0 0));
+  --dc-border: var(--border, oklch(0.96 0 0));
+  --dc-line: color-mix(in oklab, var(--dc-ink) 8%, transparent);
+  --dc-hover: color-mix(in oklab, var(--dc-ink) 5%, transparent);
+  --dc-band: color-mix(in oklab, var(--dc-ink) 7%, var(--dc-surface));          /* the committed range */
+  --dc-band-preview: color-mix(in oklab, var(--dc-ink) 4.5%, var(--dc-surface)); /* the range under the pointer */
+  --dc-control: var(--control-background, rgb(0 0 0 / 5%));
+  --dc-control-hover: var(--control-hover, rgb(0 0 0 / 8%));
+  --dc-primary: var(--primary, oklch(0.21 0 0));
+  --dc-on-primary: var(--primary-foreground, oklch(0.985 0 0));
+  --dc-accent: var(--option-blue, oklch(0.56 0.18 258));        /* the recognised phrase, focus */
+  --dc-today: var(--option-red, oklch(0.6 0.2 16));
+  --dc-warn: var(--option-orange, oklch(0.72 0.16 70));
+  --dc-danger: var(--destructive, oklch(0.577 0.245 27.325));
+  --dc-cell: 36px;                 /* a day: 36 × 36, the number in a 32 px tall pill */
+  --dc-gap: 24px;                  /* between months */
+  --dc-radius: calc(var(--radius, 0.625rem) - 2px);              /* days, presets, chips: 8px */
+  --dc-radius-frame: calc(var(--radius, 0.625rem) + 4px);        /* the picker: 14px */
+  --dc-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 12px 32px -12px rgb(0 0 0 / .1);
+  --dc-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));      /* colour changes */
+  --dc-ease: cubic-bezier(.65, 0, .25, 1);                        /* things that move */
+}
+.dark, :root.dark {
+  --dc-ink: var(--foreground, oklch(0.985 0 0));
+  --dc-muted: var(--muted-foreground, oklch(0.708 0 0));
+  --dc-surface: var(--popover, rgb(26 26 26));
+  --dc-border: var(--border, oklch(1 0 0 / 6%));
+  --dc-line: color-mix(in oklab, var(--dc-ink) 8%, transparent);
+  --dc-hover: color-mix(in oklab, var(--dc-ink) 6%, transparent);
+  --dc-band: color-mix(in oklab, var(--dc-ink) 9%, var(--dc-surface));
+  --dc-band-preview: color-mix(in oklab, var(--dc-ink) 5.5%, var(--dc-surface));
+  --dc-control: var(--control-background, rgb(255 255 255 / 3%));
+  --dc-control-hover: var(--control-hover, rgb(255 255 255 / 6%));
+  --dc-primary: var(--primary, oklch(0.922 0 0));
+  --dc-on-primary: var(--primary-foreground, oklch(0.205 0 0));
+  --dc-accent: var(--option-blue, oklch(0.64 0.16 258));
+  --dc-today: var(--option-red, oklch(0.66 0.19 16));
+  --dc-warn: var(--option-orange, oklch(0.66 0.15 70));
+  --dc-danger: var(--destructive, oklch(0.704 0.191 22.216));
+  --dc-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -12px rgb(0 0 0 / .5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light, .dark) {
+    --dc-ink: var(--foreground, oklch(0.985 0 0)); --dc-muted: var(--muted-foreground, oklch(0.708 0 0)); --dc-surface: var(--popover, rgb(26 26 26));
+    --dc-border: var(--border, oklch(1 0 0 / 6%)); --dc-line: color-mix(in oklab, var(--dc-ink) 8%, transparent); --dc-hover: color-mix(in oklab, var(--dc-ink) 6%, transparent);
+    --dc-band: color-mix(in oklab, var(--dc-ink) 9%, var(--dc-surface)); --dc-band-preview: color-mix(in oklab, var(--dc-ink) 5.5%, var(--dc-surface));
+    --dc-control: var(--control-background, rgb(255 255 255 / 3%)); --dc-control-hover: var(--control-hover, rgb(255 255 255 / 6%));
+    --dc-primary: var(--primary, oklch(0.922 0 0)); --dc-on-primary: var(--primary-foreground, oklch(0.205 0 0));
+    --dc-accent: var(--option-blue, oklch(0.64 0.16 258)); --dc-today: var(--option-red, oklch(0.66 0.19 16)); --dc-warn: var(--option-orange, oklch(0.66 0.15 70));
+    --dc-danger: var(--destructive, oklch(0.704 0.191 22.216)); --dc-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -12px rgb(0 0 0 / .5);
+  }
+}
+
+/* A value that changes in place (swap() in the runtime): one line, clipped to its own box, so the
+   old text slides up out of its slot and the new one in from below while the width eases. */
+.dc-swap { position: relative; display: inline-block; vertical-align: top; white-space: nowrap; clip-path: inset(0 -6px); }
+.dc-swap-in { display: inline-block; }
+.dc-swap-out { position: absolute; top: 0; white-space: nowrap; pointer-events: none; }
+
+/* The field. With inText, the input's own text is transparent and a mirror under it draws the
+   same text with the recognised phrase marked, so the caret and selection stay the browser's. */
+.dc-field { position: relative; }
+.dc-field[data-in-text] .dc-input { position: relative; z-index: 1; background: transparent; color: transparent; caret-color: var(--dc-ink); }
+.dc-field[data-in-text] .dc-input::placeholder { color: var(--dc-muted); }
+.dc-field[data-in-text] .dc-input::selection { background: color-mix(in oklab, var(--dc-accent) 24%, transparent); color: transparent; }
+.dc-mirror { position: absolute; pointer-events: none; white-space: pre; overflow: hidden; color: var(--dc-ink); border-color: transparent !important; background: none; }
+.dc-mark { background: color-mix(in oklab, var(--dc-accent) 13%, transparent); color: color-mix(in oklab, var(--dc-accent) 85%, var(--dc-ink));
+  border-radius: 4px; box-shadow: 0 0 0 2px color-mix(in oklab, var(--dc-accent) 13%, transparent); }
+.dc-input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--dc-danger); }
+
+/* The preview chip: says what the text means; holds the last answer dimmed while a word is half
+   typed; a hint after a pause; amber when the input could be read two ways. */
+.dc-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: var(--dc-radius);
+  background: var(--dc-control); color: var(--dc-ink); font: 500 var(--dc-text) / var(--dc-leading) var(--dc-font); font-variant-numeric: tabular-nums;
+  transition: background-color 160ms var(--dc-out), color 160ms var(--dc-out), opacity 200ms var(--dc-out); }
+.dc-chip-icon { width: 14px; height: 14px; flex: none; color: var(--dc-muted); transition: color 200ms var(--dc-out); }
+.dc-chip-text { line-height: 20px; }
+.dc-chip-rel, .dc-chip-note { color: var(--dc-muted); font-weight: 400; margin-left: 2px; }
+.dc-chip-note { color: color-mix(in oklab, var(--dc-warn) 80%, var(--dc-ink)); }
+.dc-chip[data-state="empty"], .dc-chip:not([data-state]) { color: var(--dc-muted); }
+.dc-chip:is([data-state="ok"], [data-state="pending"]) { background: color-mix(in oklab, var(--dc-accent) 11%, transparent); color: color-mix(in oklab, var(--dc-accent) 78%, var(--dc-ink)); }
+.dc-chip:is([data-state="ok"], [data-state="pending"]) .dc-chip-icon { color: var(--dc-accent); }
+.dc-chip:is([data-state="ok"], [data-state="pending"]) .dc-chip-rel { color: color-mix(in oklab, var(--dc-accent) 55%, var(--dc-muted)); }
+.dc-chip[data-state="ambiguous"] .dc-chip-icon { color: var(--dc-warn); }
+.dc-chip[data-state="pending"] { opacity: .55; }
+.dc-chip[data-state="hint"] { color: var(--dc-muted); font-weight: 400; }
+.dc-chip[data-state="error"] { color: var(--dc-danger); }
+@media (hover: hover) and (pointer: fine) { .dc-chip:hover { background: var(--dc-control-hover); } }
+
+/* The range picker: presets | months, with the summary under both */
+.dc-picker { --dc-months: 2; display: grid; grid-template-columns: auto auto; grid-template-areas: "presets cal" "foot foot"; width: max-content;
+  background: var(--dc-surface); color: var(--dc-ink); border-radius: var(--dc-radius-frame); box-shadow: 0 0 0 1px var(--dc-border), var(--dc-shadow);
+  font: var(--dc-text) / var(--dc-leading) var(--dc-font); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+.dc-picker:not(:has(.dc-presets)) { grid-template-areas: "cal" "foot"; grid-template-columns: auto; }
+.dc-presets { grid-area: presets; display: flex; flex-direction: column; gap: 2px; width: 148px; padding: 10px 8px; box-shadow: inset -1px 0 0 var(--dc-line); }
+.dc-preset { all: unset; box-sizing: border-box; height: 30px; padding: 0 10px; border-radius: var(--dc-radius); display: flex; align-items: center; color: var(--dc-muted); white-space: nowrap;
+  transition: background-color 160ms var(--dc-out), color 160ms var(--dc-out); }
+.dc-preset[aria-pressed="true"] { background: var(--dc-control); color: var(--dc-ink); font-weight: 500; }
+@media (hover: hover) and (pointer: fine) { .dc-preset:hover { background: var(--dc-hover); color: var(--dc-ink); } .dc-preset[aria-pressed="true"]:hover { background: var(--dc-control-hover); } }
+.dc-preset:focus-visible, .dc-day:focus-visible, .dc-nav button:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
+
+.dc-cal { grid-area: cal; position: relative; padding: 12px 16px 12px; }
+.dc-nav { position: absolute; top: 12px; left: 12px; right: 12px; height: 28px; display: flex; justify-content: space-between; pointer-events: none; z-index: 2; }
+.dc-nav button { all: unset; pointer-events: auto; width: 28px; height: 28px; border-radius: var(--dc-radius); display: grid; place-items: center; color: var(--dc-muted);
+  transition: background-color 160ms var(--dc-out), color 160ms var(--dc-out); }
+@media (hover: hover) and (pointer: fine) { .dc-nav button:hover { background: var(--dc-hover); color: var(--dc-ink); } }
+.dc-viewport { position: relative; overflow: hidden; width: calc(var(--dc-months) * 7 * var(--dc-cell) + (var(--dc-months) - 1) * var(--dc-gap)); }
+.dc-track { display: flex; gap: var(--dc-gap); width: max-content; }
+.dc-ghost { position: absolute; left: 0; top: 0; pointer-events: none; }
+.dc-month { flex: none; width: calc(7 * var(--dc-cell)); }
+.dc-caption { height: 28px; display: grid; place-items: center; font-weight: 500; letter-spacing: -.005em; }
+.dc-row { display: grid; grid-template-columns: repeat(7, var(--dc-cell)); }
+.dc-wk { height: 28px; align-items: center; margin-top: 6px; }
+.dc-wk span { text-align: center; font-size: 0.75rem; color: var(--dc-muted); }
+.dc-cell { position: relative; height: var(--dc-cell); }
+/* the band: a strip behind the days from one end to the other, rounded where a week or the month
+   ends, starting and stopping at the middle of the end days so the end pills sit on it */
+.dc-cell::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; right: 0; background: var(--dc-band); opacity: 0;
+  transition: opacity 120ms var(--dc-out), left 120ms var(--dc-out), right 120ms var(--dc-out), background-color 200ms var(--dc-out); }
+.dc-cell[data-range]:not([data-range="single"])::before, .dc-cell[data-preview]:not([data-preview="single"])::before { opacity: 1; }
+.dc-cell[data-preview]::before { background: var(--dc-band-preview); }
+.dc-cell[data-range="start"]::before, .dc-cell[data-preview="start"]::before { left: 50%; }
+.dc-cell[data-range="end"]::before, .dc-cell[data-preview="end"]::before { right: 50%; }
+.dc-cell[data-l]::before { border-top-left-radius: var(--dc-radius); border-bottom-left-radius: var(--dc-radius); }
+.dc-cell[data-r]::before { border-top-right-radius: var(--dc-radius); border-bottom-right-radius: var(--dc-radius); }
+.dc-day { all: unset; box-sizing: border-box; position: absolute; inset: 2px 2px; border-radius: var(--dc-radius); display: grid; place-items: center; z-index: 1;
+  color: var(--dc-ink); cursor: default; transition: background-color 160ms var(--dc-out), color 160ms var(--dc-out), box-shadow 160ms var(--dc-out); }
+.dc-day[data-today] { color: var(--dc-today); font-weight: 600; }
+.dc-day[aria-disabled="true"] { color: var(--dc-muted); opacity: .45; }
+@media (hover: hover) and (pointer: fine) { .dc-day:not([aria-disabled="true"]):hover { background: var(--dc-hover); } }
+/* the ends: filled with the primary colour; a preview's moving end is an outline until it commits */
+.dc-cell:is([data-range="start"], [data-range="end"], [data-range="single"]) .dc-day,
+.dc-cell[data-anchor] .dc-day { background: var(--dc-primary); color: var(--dc-on-primary); font-weight: 500; }
+.dc-cell:is([data-preview="end"], [data-preview="start"]):not([data-anchor]) .dc-day { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--dc-ink) 55%, transparent); }
+
+/* the summary under the months: the range in words, its length, the zone it's counted in */
+.dc-foot { grid-area: foot; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 12px 10px 16px; box-shadow: inset 0 1px 0 var(--dc-line); }
+.dc-summary { display: flex; align-items: baseline; gap: 8px; margin-right: auto; min-width: 0; }
+.dc-out { font-weight: 500; transition: color 200ms var(--dc-out); }
+.dc-len, .dc-zone { color: var(--dc-muted); }
+.dc-picker[data-previewing] .dc-out { color: var(--dc-muted); }
+
+/* times in a chosen zone (zoned()) */
+.dc-zoned { font-variant-numeric: tabular-nums; }
+.dc-zline { display: flex; align-items: baseline; gap: 8px; }
+.dc-zshift { opacity: 0; font-size: 0.75rem; font-weight: 500; color: var(--dc-muted); padding: 0 6px; border-radius: 6px; background: var(--dc-control); }
+.dc-zshift[data-on] { opacity: 1; }
+
+/* relative labels: tabular figures, so "9 min ago" → "10 min ago" doesn't nudge what follows */
+time[data-relative] { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-cell::before, .dc-day, .dc-chip, .dc-preset, .dc-out { transition: none; }
+}

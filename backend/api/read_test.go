@@ -44,8 +44,8 @@ func TestReadFoundryGraph(t *testing.T) {
 			ID: "v-3", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 3, Format: foundrymodel.OntologyFormatAgentBundle, Definition: def,
 		})
 		store.loads = append(store.loads,
-			&foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3, Status: loadStatus},
-			&foundrymodel.FoundryLoad{ID: "load-2", WorkspaceID: "ws-2", OntologyID: "ont-2", VersionID: "v-9", Version: 9, Status: foundrymodel.FoundryLoadReady})
+			&foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3, MarkerVersion: 3, Status: loadStatus},
+			&foundrymodel.FoundryLoad{ID: "load-2", WorkspaceID: "ws-2", OntologyID: "ont-2", VersionID: "v-9", Version: 9, MarkerVersion: 9, Status: foundrymodel.FoundryLoadReady})
 		reader := &fakeFoundryRead{result: `{"asked_at":"2026-10-19","results":[{"ok":{}}]}`}
 		s.deps.FoundryRead = reader
 		return s, store, reader
@@ -70,6 +70,23 @@ func TestReadFoundryGraph(t *testing.T) {
 				got.GetOntologyVersion() != "foundry-v3" || got.GetOntologyToml() != "version = \"v3\"\n" || got.GetReadsJson() != reads {
 				t.Fatalf("%s: foundry-read got %+v", loadStatus, got)
 			}
+		}
+	})
+
+	// A load set-current moved in place is read under the label its graph
+	// records, with the rules of the version it is read at.
+	t.Run("reads a load moved in place by its marker's label", func(t *testing.T) {
+		s, store, reader := setup(t, foundrymodel.FoundryLoadReady)
+		for _, l := range store.loads {
+			if l.ID == "load-1" {
+				l.MarkerVersion = 2
+			}
+		}
+		if _, err := read(s, "ws-1", "ont-1", "load-1", reads); err != nil {
+			t.Fatal(err)
+		}
+		if got := reader.requests[0]; got.GetLoadId() != "load-1" || got.GetOntologyVersion() != "foundry-v2" || got.GetOntologyToml() != "version = \"v3\"\n" {
+			t.Fatalf("foundry-read got %+v: want the marker's foundry-v2 and version 3's file", got)
 		}
 	})
 

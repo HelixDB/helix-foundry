@@ -21,11 +21,14 @@ import {
   SkeletonText,
   Tag,
   plural,
+  useToasts,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
+import { useMakeCurrentConfirm } from "../ontology/make-current";
 import { setCurrentVersion } from "../ontology/queries";
+import { PlanLiveNote, usePlanLive } from "../ontology/plan-live";
 import { useOntology } from "../ontology/scope";
 import { stateText } from "./add-link";
 import { dismissSuggestion, suggestionQueries } from "./api";
@@ -36,12 +39,10 @@ import {
   suggestion,
   type Suggestion,
 } from "./model";
+import { errorText } from "../../api";
 
 // How many examples a card shows before "Show all".
 const SHOWN_EXAMPLES = 3;
-// How long a dismissal waits behind its toast, for Undo, before it is sent.
-const UNDO_MS = 5000;
-
 // How often the page asks again while the current load isn't audited
 // whole, or an audit of it runs.
 const POLL_MS = 15_000;
@@ -49,14 +50,11 @@ const POLL_MS = 15_000;
 // asks no model, so it ends in seconds.
 const MOVE_POLL_MS = 2_000;
 
-// The dismissal behind the Undo toast: its finding, and the timer that
-// sends it.
-type Held = { fingerprint: string; timer: number };
-
 export function OntologySuggestions() {
   const { id: ws } = useWorkspace(),
     { id: o, ontology } = useOntology();
-  const qc = useQueryClient();
+  const qc = useQueryClient(),
+    toasts = useToasts();
   const listKey = suggestionQueries.list(ws, o).queryKey;
   const current = ontology.currentLoad?.id;
   const list = useQuery({
@@ -81,11 +79,10 @@ export function OntologySuggestions() {
   // Every dismissal not done yet stays hidden, whatever the list says:
   // the one behind the Undo toast, and those being sent. Then the last one
   // that failed.
-  const [held, setHeld] = useState<Held | null>(null),
-    [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()),
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()),
     [failed, setFailed] = useState(""),
-    heldRef = useRef<Held | null>(null);
-  heldRef.current = held;
+    // The dismissal behind the Undo toast: commit() sends it now.
+    held = useRef<{ commit: () => void } | null>(null);
   const hide = (fingerprint: string, on: boolean) =>
     setHidden((now) => {
       const next = new Set(now);
@@ -113,23 +110,15 @@ export function OntologySuggestions() {
     } catch (e) {
       // Not dismissed: it is back where it stood (unless the refreshed list
       // drops it, as superseded), and focus with it.
-      setFailed((e as Error).message);
+      setFailed(errorText(e));
       setFocusNext(fingerprint);
     }
     hide(fingerprint, false);
     void qc.invalidateQueries({ queryKey: listKey });
   };
-  // A dismissal waiting when the page goes is sent at once. A tab closed
-  // within its toast's few seconds keeps the suggestion open.
-  useEffect(
-    () => () => {
-      const h = heldRef.current;
-      if (!h) return;
-      clearTimeout(h.timer);
-      void dismissSuggestion(ws, o, h.fingerprint);
-    },
-    [ws, o],
-  );
+  // A dismissal waiting when the page goes is sent at once: its Undo
+  // would have nothing to put back.
+  useEffect(() => () => held.current?.commit(), [ws, o]);
   useEffect(() => {
     if (focusNext === null) return;
     const card =
@@ -146,7 +135,7 @@ export function OntologySuggestions() {
       <EmptyState
         icon={Lightbulb}
         title="Couldn’t load the suggestions"
-        text={list.error?.message}
+        text={errorText(list.error)}
         action={<Button onClick={() => void list.refetch()}>Retry</Button>}
       />
     );
@@ -154,31 +143,24 @@ export function OntologySuggestions() {
     current,
     shown: shown.length > 0,
   });
-  // A card goes at once, and its dismissal waits behind the toast for
-  // UNDO_MS, then is sent; one already waiting is sent now.
+  // A card goes at once, and its dismissal waits behind its Undo toast,
+  // sent when the toast leaves (kit/Toaster.tsx); one already waiting is
+  // sent now.
   const dismiss = (fingerprint: string) => {
     const at = shown.findIndex((s) => s.fingerprint === fingerprint),
       next = shown[at + 1] || shown[at - 1];
-    if (held) {
-      clearTimeout(held.timer);
-      void send(held.fingerprint);
-    }
+    held.current?.commit();
     setFailed("");
     hide(fingerprint, true);
-    const h: Held = { fingerprint, timer: 0 };
-    h.timer = window.setTimeout(() => {
-      setHeld((now) => (now === h ? null : now));
-      void send(fingerprint);
-    }, UNDO_MS);
-    setHeld(h);
+    held.current = toasts.undoable("Suggestion dismissed.", {
+      undo: () => {
+        hide(fingerprint, false);
+        setFocusNext(fingerprint);
+      },
+      commit: () => void send(fingerprint),
+      done: "Suggestion restored",
+    });
     setFocusNext(next ? next.fingerprint : "");
-  };
-  const undo = () => {
-    if (!held) return;
-    clearTimeout(held.timer);
-    setHeld(null);
-    hide(held.fingerprint, false);
-    setFocusNext(held.fingerprint);
   };
   return (
     <>
@@ -213,14 +195,6 @@ export function OntologySuggestions() {
           </ul>
         )}
       </div>
-      {held && (
-        <div role="status" className="hf-toast sg-toast">
-          <span>Suggestion dismissed.</span>
-          <button type="button" className="sg-undo" onClick={undo}>
-            Undo
-          </button>
-        </div>
-      )}
     </>
   );
 }
@@ -244,6 +218,11 @@ function SuggestionCard({
   const state = s.state,
     open = !state || state.kind === "open",
     line = state && stateText(state);
+  // The covering version's subgraphs nobody verified are said first.
+  const confirm = useMakeCurrentConfirm(
+    state?.kind === "covered" ? state.versionId : "",
+    "Make the version that adds this link current?",
+  );
   // Covered: make the version that adds the link current, moving the load.
   const makeCurrent = async (versionId: string) => {
     setPending(true);
@@ -254,7 +233,7 @@ function SuggestionCard({
         fillFinding: s.fingerprint,
       });
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
       void qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
@@ -266,7 +245,11 @@ function SuggestionCard({
   // quotes the data. Add this link opens Generate with the goal filled in.
   const titleId = `sg-title-${s.fingerprint}`,
     examplesId = `sg-examples-${s.fingerprint}`,
-    manager = canManage(role);
+    manager = canManage(role),
+    // A subgraph plan runs or holds: nothing drafts over it, so the ways
+    // to add the link wait, saying why.
+    planLive = usePlanLive(),
+    adds = open && (!!s.goal || (!!s.addLink && !!ontology.currentVersionId));
   return (
     <Panel
       title={<span id={titleId}>{s.title}</span>}
@@ -274,7 +257,18 @@ function SuggestionCard({
       actions={
         manager && (
           <>
-            {open && s.addLink && ontology.currentVersionId && (
+            {planLive && adds && (
+              <Button
+                size="sm"
+                icon={Link2}
+                disabled
+                title="A subgraph plan is running: open it."
+                aria-describedby={titleId}
+              >
+                Add this link
+              </Button>
+            )}
+            {!planLive && open && s.addLink && ontology.currentVersionId && (
               <ButtonLink
                 size="sm"
                 icon={Link2}
@@ -287,7 +281,7 @@ function SuggestionCard({
                 Add this link
               </ButtonLink>
             )}
-            {open && s.goal && (
+            {!planLive && open && s.goal && (
               <ButtonLink
                 size="sm"
                 variant={s.addLink ? "ghost" : undefined}
@@ -301,13 +295,14 @@ function SuggestionCard({
             {state?.kind === "covered" && state.versionId && (
               <Button
                 size="sm"
-                pending={pending}
-                onClick={() => void makeCurrent(state.versionId)}
+                pending={pending || confirm.checking}
+                onClick={() => confirm.ask(() => makeCurrent(state.versionId))}
                 aria-describedby={titleId}
               >
                 Make it current
               </Button>
             )}
+            {confirm.dialog}
             {state?.kind === "needs_load" && state.versionId && (
               <Button
                 size="sm"
@@ -350,6 +345,7 @@ function SuggestionCard({
             {line}
           </p>
         )}
+        {manager && planLive && adds && <PlanLiveNote plan={planLive} />}
         {manager && open && s.goal && s.support > 0 && (
           // Support is the reviews behind it: each a claim a document
           // states that no link let a load store.
@@ -379,6 +375,7 @@ function SuggestionCard({
           <Button
             size="sm"
             variant="ghost"
+            className="sg-more"
             onClick={() => setAll(!all)}
             aria-expanded={all}
             aria-controls={examplesId}

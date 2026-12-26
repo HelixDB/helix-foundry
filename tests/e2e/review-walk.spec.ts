@@ -46,7 +46,7 @@ const lane = (page: Page, name: "Decide" | "FYI" | "Covered") =>
     .getByRole("radiogroup", { name: "Lane" })
     .getByRole("radio", { name: new RegExp(`^${name}`) });
 const toast = (page: Page, text: string) =>
-  page.locator(".rv-toast").filter({ hasText: text });
+  page.locator(".hf-toast").filter({ hasText: text });
 // A card's own settle (the FYI lane, spot checks), and the walk's: through
 // its outbox, a batch of the choices made while one was in flight.
 const isSettle = (r: Request) =>
@@ -545,10 +545,20 @@ test("accepts all like this from a ticked list: untick one, see it go, then take
   );
   // It opens on its confirm.
   await expect(dialog.getByRole("button", { name: "Approve 4" })).toBeFocused();
-  const ticks = dialog.getByRole("checkbox", { name: "Include this card" });
+  // Each box is named by its card; the head's ticks or unticks them all.
+  const ticks = dialog.getByRole("checkbox", { name: /^Include (?!all$)/ }),
+    all = dialog.getByRole("checkbox", { name: "Include all" });
   await expect(ticks).toHaveCount(4);
   for (const t of await ticks.all()) await expect(t).toBeChecked();
-  await ticks.nth(3).uncheck();
+  await expect(all).toBeChecked();
+  await all.uncheck();
+  for (const t of await ticks.all()) await expect(t).not.toBeChecked();
+  // A shift-click ticks every card from the last one clicked.
+  await ticks.nth(0).check();
+  await ticks.nth(2).click({ modifiers: ["Shift"] });
+  for (const i of [0, 1, 2]) await expect(ticks.nth(i)).toBeChecked();
+  await expect(ticks.nth(3)).not.toBeChecked();
+  await expect(all).toBeChecked({ indeterminate: true });
   const settles: Request[] = [],
     removes: Request[] = [];
   page.on("request", (r) => {
@@ -573,6 +583,62 @@ test("accepts all like this from a ticked list: untick one, see it go, then take
   await expect(progress(page)).toHaveText(
     "0 of 6 · 0 accepted · 0 changed · 0 skipped",
   );
+});
+
+test("closing Accept all like this while it sends stops it and stays to say what was saved and what wasn't, with Undo", async ({
+  page,
+}) => {
+  await walk(
+    page,
+    [file("variant.md", HEDGED), file("second.md", SECOND)],
+    MEASURED(80),
+  );
+  await mock.configure({ settleRefusals: 2 });
+  // The batch's request waits, so it is still sending while it is closed.
+  let send = () => {};
+  const held = new Promise<void>((resolve) => (send = resolve));
+  await page.route(/\/reviews:batchSettle$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const dialog = page.getByRole("dialog", { name: "Accept all like this" });
+  await page.keyboard.press("g");
+  const sent = page.waitForRequest(isBatch);
+  await dialog.getByRole("button", { name: "Approve 4" }).click();
+  await sent;
+  for (const close of [
+    () => page.keyboard.press("Escape"),
+    () => page.keyboard.press("Escape"),
+    () => dialog.getByRole("button", { name: "Close" }).click(),
+    () => page.mouse.click(5, 5),
+  ]) {
+    await close();
+    await expect(dialog).toContainText("Accepting 0 of 4");
+    await expect(page.locator("dialog[data-closing]")).toHaveCount(0);
+  }
+  send();
+  // What was in flight landed: two saved, which Undo takes back, two refused
+  // and why.
+  await expect(dialog.getByRole("status")).toHaveText("Saved 2 choices.");
+  await expect(
+    dialog.getByRole("list", { name: "Not saved" }).getByRole("listitem"),
+  ).toHaveCount(2);
+  await expect(
+    dialog.getByRole("button", { name: "Undo these 2" }),
+  ).toBeVisible();
+  // Nothing sending, it closes, the card the walk shows has the focus, and
+  // it opens again from a refused one, on the two still to decide.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+  await page
+    .getByRole("navigation", { name: "Next cards" })
+    .getByRole("button", { name: /Held claim/ })
+    .first()
+    .click();
+  await expect(heading(page)).toContainText("signed_with");
+  await page.keyboard.press("g");
+  await expect(dialog.getByRole("button", { name: "Approve 2" })).toBeFocused();
 });
 
 test("puts a refused choice back next, saying why, to choose again", async ({
@@ -601,7 +667,7 @@ test("puts a refused choice back next, saying why, to choose again", async ({
   await page.keyboard.press("s");
   await expect(heading(page)).toContainText(first);
   await expect(card(page).getByRole("alert")).toHaveText(
-    "Couldn’t save it: this claim reads differently now; reload the review and decide on what it says Choose again.",
+    "Couldn’t save it. This claim reads differently now; reload the review and decide on what it says. Choose again.",
   );
   const again = page.waitForResponse((r) => isBatch(r.request()));
   await page.keyboard.press("1");

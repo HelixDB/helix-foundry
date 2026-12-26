@@ -122,7 +122,7 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
     // A version from its history read, with when it held: a document's day
     // as that day; when it was recorded in UTC.
     expect.stringMatching(
-      /^As recorded .+ UTC · Valid from Oct 1, 2026: the signed_on of Contract Master services agreement$/,
+      /^As recorded .+ UTC · Valid from Oct 1(, 2026)?: the signed_on of Contract Master services agreement$/,
     ),
   ]);
   // The graph query the model wrote opens on its code, with no Output:
@@ -310,7 +310,7 @@ test("shows query results after the paragraphs that introduce them, as charts an
   await expect(bars).toHaveCount(5);
   // Hovering a bar says its exact value.
   await bars.first().hover();
-  await expect(byStatus.locator(".ak-viz-tip")).toContainText(/^\d+\w+/);
+  await expect(byStatus.locator(".hf-chart-tip")).toContainText(/\d+Count/);
   // The toggle shows its table: every group, sortable.
   await byStatus.getByRole("radio", { name: "Table" }).click();
   const statuses = byStatus.getByRole("grid", { name: "Invoices by status" });
@@ -463,7 +463,7 @@ test("draws counts by day as a line on a time axis, every day there is", async (
   const plot = byDay.locator(".recharts-cartesian-grid");
   await plot.scrollIntoViewIfNeeded();
   const box = (await plot.boundingBox())!;
-  const tip = byDay.locator(".ak-viz-tip");
+  const tip = byDay.locator(".hf-chart-tip");
   await page.mouse.move(box.x + 2, box.y + box.height / 2);
   await expect(tip).toContainText("20");
   await expect(tip).toContainText("Oct 1, 2026");
@@ -777,11 +777,11 @@ test("shows valid time beside a citation's recording time", async ({
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toHaveAttribute(
     "title",
-    /^As recorded Oct 3, 2026, 09:00 AM UTC · Valid from Oct 1, 2026, 12:00 AM UTC until Oct 2, 2026, 12:00 AM UTC: a break of required$/,
+    /^As recorded Oct 3(, 2026)?, 9:00\sAM UTC · Valid from Oct 1(, 2026)?, 12:00\sAM UTC until Oct 2(, 2026)?, 12:00\sAM UTC: a break of required$/,
   );
   await expect(cards.nth(1)).toHaveAttribute(
     "title",
-    /^As recorded Oct 3, 2026, 09:00 AM UTC: a break of required$/,
+    /^As recorded Oct 3(, 2026)?, 9:00\sAM UTC: a break of required$/,
   );
   await expect(
     question.getByRole("button", {
@@ -847,28 +847,31 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   await uploadAndLoadContract(page);
   await page.getByRole("link", { name: "New chat" }).click();
   await page.getByLabel("Answer as of").fill("2026-03-01");
+  // The day is said with its month as a word ("Mar 1"), never as ISO.
+  const asOf = /As of (Mar 1|1 Mar)(?!\d)/,
+    caption = /as of (Mar 1|1 Mar)(?!\d)/;
   const form = page.getByRole("form", { name: "Ask a question" });
-  await expect(form).toContainText("as of 2026-03-01");
+  await expect(form).toContainText(caption);
   const first = "Who signed the services agreement?";
   await form.getByRole("textbox", { name: /^Question/ }).fill(first);
   await form.getByRole("button", { name: "Ask", exact: true }).click();
   const asked = page.getByRole("article", { name: `Question: ${first}` });
-  await expect(asked).toContainText("As of 2026-03-01");
+  await expect(asked).toContainText(asOf);
   await expect(asked.getByRole("region", { name: "Answer" })).toContainText(
-    "As of 2026-03-01",
+    asOf,
     { timeout: 20_000 },
   );
-  await expect(page.locator(".ak-bar .hf-tag")).toHaveText("As of 2026-03-01");
+  await expect(page.locator(".ak-bar .hf-tag")).toHaveText(asOf);
 
   const followUp = page.getByRole("form", { name: "Ask a follow-up" });
-  await expect(followUp).toContainText("as of 2026-03-01");
+  await expect(followUp).toContainText(caption);
   const second = "And when did it start?";
   await followUp.getByRole("textbox", { name: /^Question/ }).fill(second);
   await followUp.getByRole("button", { name: "Ask", exact: true }).click();
   const next = page.getByRole("article", { name: `Question: ${second}` });
-  await expect(next).toContainText("As of 2026-03-01");
+  await expect(next).toContainText(asOf);
   await expect(next.getByRole("region", { name: "Answer" })).toContainText(
-    "As of 2026-03-01",
+    asOf,
     { timeout: 20_000 },
   );
 });

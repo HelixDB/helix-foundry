@@ -1,3 +1,4 @@
+import "../explore/explore.css";
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import type {
 } from "../../../shared/wfe";
 import { Button, ButtonLink, Select } from "../../kit";
 import { paths } from "../../paths";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { canManage, useWorkspace } from "../../ui";
 import { ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
@@ -407,7 +408,7 @@ export function SettleReview({
           queryKey: reviewQueries.list(ws, o).queryKey,
         });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -530,7 +531,7 @@ export function SettleReview({
           )}
           {(error || query.error) && (
             <p role="alert" className="hf-form-error">
-              {error || query.error?.message}
+              {error || errorText(query.error)}
             </p>
           )}
           <div className={compact ? "rq-verdict" : "hf-form-actions"}>
@@ -602,7 +603,7 @@ export function SettleReview({
           </p>
           {(error || query.error) && (
             <p role="alert" className="hf-form-error">
-              {error || query.error?.message}
+              {error || errorText(query.error)}
             </p>
           )}
           <div className="hf-form-actions">
@@ -769,7 +770,7 @@ export function SavedDecisions({
     <div className="on-stack">
       {query.error && (
         <p role="alert" className="on-error-text">
-          Couldn’t read saved decisions: {query.error.message}
+          Couldn’t read saved decisions. {errorText(query.error)}
         </p>
       )}
       {own.length > 0 && (
@@ -839,7 +840,7 @@ export function SavedDecisions({
                                       : "Decision removed. Later loads won’t read it.",
                         );
                       } catch (e) {
-                        setError((e as Error).message);
+                        setError(errorText(e));
                       } finally {
                         setPending("");
                       }

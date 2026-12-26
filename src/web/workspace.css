@@ -21,6 +21,8 @@
   --hf-helix-tracking: var(--hf-user-tracking, -0.01em);
   --hf-tracking: var(--hf-helix-tracking);
   --hf-width: var(--hf-user-width, 96);
+  /* .hf-mono's size: the same face as the text, so the same size. */
+  --hf-mono-size: 1em;
 
   --hf-text-xs: 11px;
   --hf-text-sm: 12px;
@@ -30,6 +32,13 @@
   --hf-text-xl: 20px;
   --hf-text-2xl: 26px;
   --hf-text-3xl: 34px;
+  /* The overline: small uppercase meta text over a group (a section's or a
+     menu's label, a table's head). Written in Sentence case and uppercased
+     here only; kit.css's .hf-overline, and any rule that draws one, reads
+     these. */
+  --hf-overline-font: var(--hf-font-mono);
+  --hf-overline-weight: 500;
+  --hf-overline-tracking: 0.05em;
 
   --hf-space-05: 4px;
   --hf-space-1: 8px;
@@ -81,6 +90,11 @@
   --hf-muted: #685c48;
   /* Icons, borders and decoration only: too light for text. */
   --hf-faint: #a3967d;
+  /* Line illustrations' ink, a step softer than text; their tones dim it. */
+  --hf-illustration: #3a3126;
+  /* Skeleton bones and the soft band of light that sweeps across them. */
+  --hf-bone: rgba(43, 36, 27, 0.07);
+  --hf-sheen: rgba(255, 255, 255, 0.6);
   --hf-ink: #17140f;
   --hf-ink-hover: #3a3125;
   --hf-on-ink: #fdfcf9;
@@ -105,6 +119,10 @@
   --hf-danger-text: #a3271f;
   /* Text on solid danger fills (buttons, error toasts). */
   --hf-on-danger: #ffffff;
+  /* Alignment guides on the Agents canvas, and text on their pills: apart
+     from the accent the selection is drawn in. */
+  --hf-guide: #d11a66;
+  --hf-on-guide: #ffffff;
   --hf-info: #4f82b3;
   --hf-info-soft: #e7eef6;
   --hf-info-text: #36608a;
@@ -170,6 +188,8 @@
     var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas,
     monospace;
   --hf-tracking: normal;
+  /* Geist Mono's letters stand taller than Geist's. */
+  --hf-mono-size: 0.92em;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -188,6 +208,9 @@
     --hf-text-2: #cbbd9f;
     --hf-muted: #a59779;
     --hf-faint: #857860;
+    --hf-illustration: #e2d6bd;
+    --hf-bone: rgba(239, 229, 207, 0.07);
+    --hf-sheen: rgba(239, 229, 207, 0.06);
     --hf-ink: #fdfbf0;
     --hf-ink-hover: #ebd9af;
     --hf-on-ink: #171410;
@@ -208,6 +231,8 @@
     --hf-danger-soft: #361a17;
     --hf-danger-text: #f5a39a;
     --hf-on-danger: #17140f;
+    --hf-guide: #ff5c9d;
+    --hf-on-guide: #17140f;
     --hf-info: #74a6d8;
     --hf-info-soft: #16212e;
     --hf-info-text: #a3c6ea;
@@ -263,6 +288,9 @@
   --hf-text-2: #cbbd9f;
   --hf-muted: #a59779;
   --hf-faint: #857860;
+  --hf-illustration: #e2d6bd;
+  --hf-bone: rgba(239, 229, 207, 0.07);
+  --hf-sheen: rgba(239, 229, 207, 0.06);
   --hf-ink: #fdfbf0;
   --hf-ink-hover: #ebd9af;
   --hf-on-ink: #171410;
@@ -283,6 +311,8 @@
   --hf-danger-soft: #361a17;
   --hf-danger-text: #f5a39a;
   --hf-on-danger: #17140f;
+  --hf-guide: #ff5c9d;
+  --hf-on-guide: #17140f;
   --hf-info: #74a6d8;
   --hf-info-soft: #16212e;
   --hf-info-text: #a3c6ea;
@@ -330,8 +360,17 @@ body {
   color: var(--hf-text);
 }
 html {
+  /* The page is the scroller: its scrollbar's room is kept from the start,
+     so a page that grows tall enough to scroll never shifts sideways. */
+  scrollbar-gutter: stable;
   letter-spacing: var(--hf-tracking);
   font-variation-settings: "wdth" var(--hf-width);
+}
+/* A page that fills the viewport (a chat, the Explorer's graph, an agent's
+   canvas) scrolls inside itself, never the document: no room to keep, so
+   it reaches the window's edge where scrollbars take room. */
+html:has(.hf-main :is(.ak-chat, .ex-view.is-graph, .au-page)) {
+  scrollbar-gutter: auto;
 }
 /* The helixfoundry wordmark keeps the release's width, whatever the text's. */
 .hf-brand-name {
@@ -357,6 +396,30 @@ textarea {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
 }
+/* A text field shows its focus once: its border takes the focus colour,
+   with a soft halo, rather than a second ring around the border. It
+   matches :focus-visible however it was focused (a click, autofocus), so
+   the cue stays calm. :where() keeps it at the rule above's weight, so a
+   field that draws its focus elsewhere (the composer's box) still wins.
+   :root, not .hf-app: dialogs and menus sit outside the app, in <body>. */
+:root
+  :where(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"]
+    ),
+    textarea
+  ):focus-visible {
+  border-color: var(--hf-focus);
+  outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
+  outline-offset: 0;
+}
 .hf-sr-only {
   position: absolute;
   width: 1px;
@@ -367,7 +430,7 @@ textarea {
 }
 .hf-mono {
   font-family: var(--hf-font-mono);
-  font-size: 0.92em;
+  font-size: var(--hf-mono-size);
 }
 .hf-num {
   font-variant-numeric: tabular-nums;
@@ -404,6 +467,98 @@ textarea {
     transform: none;
   }
 }
+/* Surfaces (kit Menu, Dialog, the command palette). A menu grows from its
+   trigger at .96, never from 0, opaque by 60% of the move; nothing a trigger
+   opened fades from the middle. --hf-ease-spring is the critically damped
+   spring kit/motion.ts opens on, as a linear() curve where it is supported. */
+:root {
+  --hf-ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --hf-ease-spring: linear(
+      0,
+      0.0106,
+      0.0384,
+      0.0783,
+      0.1263,
+      0.1793,
+      0.2348,
+      0.2912,
+      0.347,
+      0.4012,
+      0.4533,
+      0.5026,
+      0.549,
+      0.5922,
+      0.6322,
+      0.6691,
+      0.703,
+      0.7339,
+      0.762,
+      0.7875,
+      0.8106,
+      0.8314,
+      0.8501,
+      0.8669,
+      0.882,
+      0.8954,
+      0.9074,
+      0.9182,
+      0.9277,
+      0.9362,
+      0.9437,
+      0.9504,
+      0.9563,
+      0.9615,
+      0.9662,
+      0.9703,
+      0.9739,
+      0.9771,
+      0.9799,
+      0.9823,
+      0.9845,
+      0.9864,
+      0.9881,
+      0.9896,
+      0.9909,
+      0.992,
+      0.993,
+      0.9939,
+      0.9947,
+      0.9954,
+      0.9959,
+      0.9965,
+      0.9969,
+      0.9973,
+      0.9976,
+      0.9979,
+      0.9982,
+      0.9984,
+      0.9986,
+      0.9988,
+      1
+    );
+  }
+}
+@keyframes hf-surface-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes hf-fade {
+  from {
+    opacity: 0;
+  }
+}
 .hf-spin {
   animation: hf-spin 0.9s linear infinite;
 }
@@ -414,6 +569,20 @@ textarea {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* A spinner's turn is information, not decoration: stopped, a working
+     button or page looks stuck. */
+  .hf-app .hf-spin,
+  .hf-app .spin {
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+/* Windows High Contrast and other forced colors drop backgrounds and
+   shadows: every focus cue is drawn as an outline in the system's color. */
+@media (forced-colors: active) {
+  .hf-app :focus-visible {
+    outline-color: Highlight;
   }
 }
 
@@ -514,16 +683,6 @@ textarea {
 :where(.hf-app) .badge.red {
   background: var(--hf-danger-soft);
   color: var(--hf-danger-text);
-}
-:where(.hf-app) .tabs {
-  border-color: var(--hf-border);
-}
-:where(.hf-app) .tabs button {
-  color: var(--hf-muted);
-}
-:where(.hf-app) .tabs button.active {
-  color: var(--hf-text);
-  border-color: var(--hf-accent);
 }
 :where(.hf-app) .panel-title {
   border-color: var(--hf-border);

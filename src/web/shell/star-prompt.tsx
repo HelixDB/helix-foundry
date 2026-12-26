@@ -184,7 +184,7 @@ export function StarPrompt() {
                 pending={step === "starring"}
                 onClick={() => void starInPlace()}
               >
-                {step === "starring" ? "Starring…" : "Star on GitHub"}
+                Star on GitHub
               </Button>
             ) : (
               <a

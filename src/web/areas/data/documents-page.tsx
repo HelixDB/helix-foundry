@@ -14,6 +14,7 @@ import {
   plural,
 } from "../../kit";
 import { paths } from "../../paths";
+import { errorText } from "../../api";
 import {
   documentQueries,
   documentSetQueries,
@@ -95,7 +96,7 @@ export function DocumentsPage() {
           <EmptyState
             icon={FileText}
             title="Couldn’t load the documents"
-            text={(sets.error || documents.error)?.message}
+            text={errorText(sets.error ?? documents.error)}
             action={
               <Button
                 onClick={() => {
@@ -109,7 +110,7 @@ export function DocumentsPage() {
           />
         ) : !setList.length ? (
           <EmptyState
-            icon={FileText}
+            illustration="no-documents"
             title="No documents yet"
             text={
               manage
@@ -145,7 +146,7 @@ export function DocumentsPage() {
                   )}
                   <span className="dt-set-text">
                     <strong>{label}</strong>
-                    <span>
+                    <span title={s.description || undefined}>
                       {plural(held, "document")} ·{" "}
                       {readersText(label, readers, name)}
                       {s.description ? ` ${s.description}` : ""}

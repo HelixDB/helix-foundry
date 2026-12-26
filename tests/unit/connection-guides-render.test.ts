@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import type * as wfe from "@/shared/wfe";
 import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
+import { restDefinition } from "../../mock/routes/data-sources";
 
 // The setup guides as they render: every link to a vendor's page opens in a
 // new tab that can't reach this one, steps link the exact page (filled in from
@@ -381,6 +382,28 @@ describe("SaaS guides", () => {
     expect(text(oauth)).toContain("the Google account you authorized");
   });
 
+  it("Triple Whale says where to make a key and find the shop ID, that keys expire, and what each model's revenue is", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("triple_whale"));
+    expect(hrefs(markup)).toEqual([
+      "https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys",
+    ]);
+    for (const words of [
+      "Data → APIs",
+      "Generate API Key",
+      "leave out Customer PII: Read",
+      "expires after 90 days",
+      "syncs pause until you paste a new one",
+      "after shop-id=. It looks like example.myshopify.com",
+      "never add them together",
+      "Within one of the first three, add up attributed_revenue",
+      "repeats the whole order on every row, as full_order_revenue",
+      "A year of history",
+      "at most 2,000,000",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
   it("sevdesk asks for an administrator's token, and says the API has no BWA", async () => {
     const t = await load();
     const markup = t.guide(t.form("sevdesk"));
@@ -415,6 +438,21 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("at most once a day");
     expect(text(markup)).toContain("10,050 quotes");
     expect(text(markup)).toContain("phone numbers and addresses are left out");
+  });
+
+  it("REST API shows a definition that works and links the guide to the rest", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("rest"));
+    expect(hrefs(markup)).toEqual([
+      "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md",
+    ]);
+    const example = text(markup).match(/\{\s*"url"[\s\S]*\n\}/)?.[0] || "";
+    expect(restDefinition(example)).toMatchObject({
+      root: { name: "tickets" },
+      child: { name: "messages" },
+    });
+    expect(text(markup)).toContain("never in the definition");
+    expect(text(markup)).toContain("at most once an hour");
   });
 
   it("Apollo asks for a scoped key ticking exactly the endpoints it reads, none that spends credits", async () => {

@@ -235,7 +235,7 @@ test("adds an Analyst answer's charts to a dashboard, then edits it", async ({
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Delete dashboard" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Invoice health?" })
+    .getByRole("dialog", { name: "Delete “Invoice health”?" })
     .getByRole("button", { name: "Delete dashboard" })
     .click();
   await expect(page).toHaveURL(/\/dashboards$/);
@@ -266,8 +266,11 @@ test("publishes a snapshot that a fresh browser opens, until it is unpublished",
   const link = await dialog.getByLabel("Link", { exact: true }).inputValue();
   expect(link).toMatch(/\/share\/hxd_[A-Za-z0-9_-]{43}$/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await dialog.getByRole("button", { name: "Copy link" }).click();
-  await expect(page.getByText("Public link copied.")).toBeVisible();
+  const copyLink = dialog.getByRole("button", { name: "Copy link" });
+  await copyLink.click();
+  // The button confirms in place (kit/CopyButton.tsx).
+  await expect(copyLink).toHaveAttribute("data-copied", "");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(
     page.getByRole("main").getByText("Public link", { exact: true }),
@@ -602,10 +605,17 @@ test("a public dashboard's wide table scrolls inside its tile, never the page", 
   await table.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
   await expect(wrap).toHaveClass(/is-scrolled-left/);
   await expect(wrap).not.toHaveClass(/is-scrolled-right/);
-  // A header cut short shows whole on hover; numbers sit right.
-  await expect(
-    table.getByRole("columnheader").last().getByRole("button"),
-  ).toHaveAttribute("title", /amount_due|Amount due/i);
+  // A header shows whole on hover only when it is cut short; numbers sit
+  // right.
+  const label = table.getByRole("columnheader").last().locator(".hf-grid-text");
+  await label.hover();
+  expect(
+    await label.evaluate((el) =>
+      el.scrollWidth > el.clientWidth
+        ? el.getAttribute("title") === el.textContent
+        : !el.hasAttribute("title"),
+    ),
+  ).toBe(true);
   await expect(table.getByRole("columnheader").last()).toHaveClass(/is-right/);
 
   // On a desktop it fits or scrolls the same way, the page never sideways.
@@ -759,6 +769,39 @@ test("says why a tile shows nothing: no load, a failed read, a deleted ontology"
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Dashboard saved.")).toBeVisible();
   await expect(main.getByRole("figure")).toHaveCount(2);
+});
+
+test("a tile keeps its drawing while its read changes, never a skeleton", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Steady");
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main");
+  const figure = main.getByRole("figure", { name: "Invoices by status" });
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+
+  // Removing a tile is a new read of the rest; held back by busy slots
+  // (graph-read retries a 429 after 0.5, 1 and 2 s), the tile stays drawn.
+  await mock.configure({ readsBusy: 3 });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Tile: Customers" })
+    .getByRole("button", { name: "Arrange Customers" })
+    .click();
+  await page.getByRole("menuitem", { name: "Remove tile" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Dashboard saved.")).toBeVisible();
+  await expect(figure).toHaveAttribute("aria-busy", "true");
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+  await expect(
+    main.getByRole("status", { name: "Reading Invoices by status" }),
+  ).toHaveCount(0);
+  await expect(figure).not.toHaveAttribute("aria-busy", "true", {
+    timeout: 10_000,
+  });
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
 });
 
 test("the share page says when its link is busy or failed", async ({

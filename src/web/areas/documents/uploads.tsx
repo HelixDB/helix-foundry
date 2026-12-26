@@ -6,7 +6,7 @@ import type { FoundryDocumentSet } from "../../../shared/wfe";
 import { jobStarted, trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
-import { Button, IconButton, SourceLogo, cx } from "../../kit";
+import { Button, IconButton, ProgressLine, SourceLogo, cx } from "../../kit";
 import { AiGate, SettingsLinked, useAiConfigured } from "../workspace/ai-gate";
 import { documentsChanged, uploadDocument } from "./documents-api";
 import {
@@ -15,6 +15,7 @@ import {
   formatOf,
   kindText,
   readsText,
+  uploadProgress,
   uploadText,
   type UploadStep,
 } from "./model";
@@ -130,7 +131,14 @@ export function UploadCard({
 }) {
   const s = u.state,
     done = s.step === "done",
-    failed = s.step === "failed";
+    failed = s.step === "failed",
+    // The bytes sent, as the card shows them beside its step.
+    sent =
+      s.step === "uploading"
+        ? s.total
+          ? Math.floor((100 * s.loaded) / s.total)
+          : 0
+        : null;
   // The document may be the workspace's already, in another set.
   const set = done ? sets.find((x) => x.id === s.document.setId) : undefined,
     where = set?.name || u.setName;
@@ -148,12 +156,22 @@ export function UploadCard({
             u.file.name
           )}
         </strong>
-        <span role={failed ? "alert" : "status"}>
-          {formatBytes(u.file.size)} · <SettingsLinked text={uploadText(s)} />
-          {done &&
-            (s.result.kind === "existing"
-              ? `: it’s in ${where}${s.document.name !== u.file.name.trim() ? ` as ${s.document.name}` : ""}`
-              : ` into ${where}`)}
+        <span>
+          <span role={failed ? "alert" : "status"}>
+            {formatBytes(u.file.size)} · <SettingsLinked text={uploadText(s)} />
+            {done &&
+              (s.result.kind === "existing"
+                ? `: it’s in ${where}${s.document.name !== u.file.name.trim() ? ` as ${s.document.name}` : ""}`
+                : ` into ${where}`)}
+          </span>
+          {/* Shown, never announced: the bar holds the value for a screen
+              reader to ask for. */}
+          {sent !== null && (
+            <span className="hf-num" aria-hidden>
+              {" "}
+              {sent}%
+            </span>
+          )}
         </span>
         {done && s.result.kind === "uploaded" && (
           <small className="dc-upload-reads">
@@ -165,17 +183,13 @@ export function UploadCard({
               })}
           </small>
         )}
-        {!done && !failed && (
-          <progress
-            aria-label={`Uploading ${u.file.name}`}
-            max={s.step === "uploading" ? s.total || 1 : 1}
-            value={
-              s.step === "uploading"
-                ? s.loaded
-                : s.step === "completing"
-                  ? 1
-                  : undefined
-            }
+        {/* Kept once done, so the line finishes and fades in its place. */}
+        {!failed && (
+          <ProgressLine
+            {...uploadProgress(s)}
+            className="dc-upload-progress"
+            label={`Uploading ${u.file.name}`}
+            valueText={sent === null ? uploadText(s) : `${sent}% sent`}
           />
         )}
       </div>

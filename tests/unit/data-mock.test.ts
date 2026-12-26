@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
@@ -166,9 +167,11 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "rest:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -209,9 +212,11 @@ describe("connector kinds", () => {
       "meta_ads:true",
       "google_ads:true",
       "amazon_seller:true",
+      "triple_whale:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
+      "rest:false",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -275,6 +280,226 @@ describe("connector kinds", () => {
 });
 
 describe("testing and creating", () => {
+  const restConfig = (
+    definition: object | string,
+    credential = "synthetic-read-key",
+  ) => ({
+    rest: {
+      credential,
+      definitionJson:
+        typeof definition === "string"
+          ? definition
+          : JSON.stringify(definition),
+    },
+  });
+  const helpdesk = {
+    url: "https://helpdesk.example",
+    auth: "bearer",
+    root: { name: "tickets", path: "/tickets", key: ["id"] },
+    child: { name: "messages", path: "/tickets/{id}/messages", key: ["id"] },
+  };
+
+  it("says which part of a REST definition to fix, never what it holds", () => {
+    const { root, child } = helpdesk;
+    for (const [definition, message] of [
+      [
+        '{\n  "url": "https://helpdesk.example"\n  "auth": "pasted"\n}',
+        "the REST definition is not valid JSON; check line 3",
+      ],
+      ["", "the REST definition is not valid JSON; check line 1"],
+      ["[]", "a REST definition must be an object"],
+      [
+        { ...helpdesk, root: { ...root, rwos: "data" } },
+        'REST definition has an unknown field "rwos"; check its spelling and where it goes',
+      ],
+      [
+        { ...helpdesk, url: "https://helpdesk.example/api" },
+        "REST definition field url must be an HTTPS origin without a path, query or credentials",
+      ],
+      [
+        { ...helpdesk, auth: "oauth" },
+        "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256",
+      ],
+      [
+        { ...helpdesk, child: { name: "messages", path: child.path } },
+        "REST definition field child.key must list one or more different column names",
+      ],
+      [
+        { ...helpdesk, child: { ...child, name: "Tickets" } },
+        "REST root and child need different table names, and upper and lower case don't tell them apart",
+      ],
+      [
+        { ...helpdesk, root: { ...root, project: { subject: "subject" } } },
+        "REST table tickets must have its key column id in columns or project",
+      ],
+      [
+        { ...helpdesk, request_limit: 1 },
+        "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+      ],
+    ] as const)
+      expect(
+        refusal(
+          call("POST", `${base()}/connectors:test`, {
+            config: restConfig(definition),
+          }),
+        ),
+      ).toEqual({ status: 400, message });
+  });
+
+  it("refuses a REST source that denies, limits or shows nothing", () => {
+    const test = (credential: string, definition: object = helpdesk) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(definition, credential),
+      });
+    expect(refusal(test("synthetic-bad")).message).toBe(
+      "REST source denied access; check the credential and read scope",
+    );
+    expect(refusal(test("synthetic-limited")).message).toBe(
+      "REST source rate limited the read",
+    );
+    expect(refusal(test("synthetic-empty")).message).toMatch(
+      /^REST table tickets came back with no rows; .* or set allow_empty in the definition/,
+    );
+    ok(test("synthetic-empty", { ...helpdesk, allow_empty: true }));
+    ok(
+      test("synthetic-empty", {
+        ...helpdesk,
+        root: { ...helpdesk.root, total_rows: "total" },
+      }),
+    );
+  });
+
+  it("looks for a REST history's rows in its newest 24 parts only", () => {
+    const test = (partDays: number, more: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig(
+          {
+            ...helpdesk,
+            window: {
+              days: partDays,
+              column: "id",
+              completed_days: true,
+              history_start: new Date(Date.now() - 50 * 86_400_000)
+                .toISOString()
+                .slice(0, 10),
+            },
+            ...more,
+          },
+          "synthetic-empty",
+        ),
+      });
+    // 25 parts of two days are one more than a test asks for.
+    for (const more of [{}, { allow_empty: true }])
+      expect(ok<any>(test(2, more)).discovery.warnings).toEqual([
+        expect.stringMatching(/^REST table tickets has no rows in the newest/),
+      ]);
+    expect(refusal(test(3)).message).toMatch(/^REST table tickets came back/);
+    expect(ok<any>(test(3, { allow_empty: true })).discovery.warnings).toEqual(
+      [],
+    );
+    expect(refusal(test(2, { request_limit: 24 })).message).toMatch(
+      /^REST page budget exhausted/,
+    );
+  });
+
+  it("syncs REST tables with their columns, and retries one that changed meanwhile", () => {
+    const synced = (credential: string) => {
+      const c = create(restConfig(helpdesk, credential));
+      syncOf(c.id);
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${c.id}`),
+      ).connector;
+    };
+    const good = synced("synthetic-read-key");
+    expect(
+      good.tables!.map((t) => [
+        t.name,
+        t.rowCount,
+        t.columns!.map((col) => col.name),
+      ]),
+    ).toEqual([
+      ["messages", "1", ["id", "parent_id"]],
+      ["tickets", "1", ["id"]],
+    ]);
+    const changing = synced("synthetic-changing");
+    expect(changing.lastSync?.error).toBe(
+      "REST table tickets changed while Helix read it (it repeats a row key); Helix will read it again",
+    );
+    expect(changing.schedule?.pausedReason).toBe("");
+  });
+
+  it("keeps a REST credential for its origin and auth, and a window's rows for its definition", () => {
+    const edit = (id: string, definition: object, credential = "", more = {}) =>
+      call("PATCH", `${base()}/connectors/${id}`, {
+        config: { ...restConfig(definition, credential), ...more },
+      });
+    const { id, config } = create(restConfig(helpdesk));
+    // Given back indented, as the backend gives it, to be edited by hand.
+    expect(config).toEqual({
+      rest: { definitionJson: JSON.stringify(helpdesk, null, 2) },
+    });
+    for (const moved of [{ url: "https://other.example" }, { auth: "basic" }])
+      expect(refusal(edit(id, { ...helpdesk, ...moved })).status).toBe(400);
+    expect(
+      refusal(
+        edit(id, helpdesk, "", { excludedTables: { tables: ["messages"] } }),
+      ).message,
+    ).toBe("REST chooses its related tables in its definition");
+    ok(edit(id, { ...helpdesk, root: { ...helpdesk.root, rows: "data" } }));
+
+    const windowed = {
+      ...helpdesk,
+      window: { days: 7, column: "day" },
+      request_limit: 1000,
+    };
+    const rolling = create(restConfig(windowed)).id;
+    for (const changed of [
+      { ...windowed, allow_empty: true, url: "https://other.example" },
+      { ...windowed, window: { days: 7, column: "other" } },
+      helpdesk,
+    ])
+      expect(refusal(edit(rolling, changed)).message).toMatch(
+        /^a REST definition with a window can change only its request_limit, its allow_empty/,
+      );
+    ok(
+      edit(rolling, {
+        ...windowed,
+        request_limit: 5000,
+        allow_empty: true,
+        window: { ...windowed.window, days: 30 },
+      }),
+    );
+  });
+
+  it("discovers projected REST report columns", () => {
+    const body = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          rest: {
+            credential: "synthetic-read-key",
+            definitionJson: JSON.stringify({
+              url: "https://analytics.example",
+              auth: "bearer",
+              root: {
+                name: "daily",
+                path: "/api/v2/query",
+                method: "REPORT_POST",
+                rows: "results",
+                key: ["day"],
+                project: { day: "dimensions.0", visits: "metrics.0" },
+                body: { site_id: "site.example" },
+              },
+            }),
+          },
+        },
+      }),
+    );
+    expect(
+      body.discovery.tables[0].columns.map((col: { name: string }) => col.name),
+    ).toEqual(["day", "visits"]);
+  });
+
   it("tests a Stripe key without echoing it", () => {
     const reply = call("POST", `${base()}/connectors:test`, {
       config: { stripe: { apiKey: ` ${stripeKey} ` } },
@@ -1220,7 +1445,15 @@ describe("testing and creating", () => {
       campaign_message_stats: "campaign_message_id+send_channel",
       flow_message_daily: "flow_message_id+send_channel+date",
       metric_daily: "metric_id+date",
+      metric_channel_daily: "metric_id+date+channel",
+      metric_message_monthly: "metric_id+message_id+month",
+      coupons: "id",
+      coupon_codes: "id",
     });
+    expect(links(all, "coupon_codes")).toEqual([
+      "coupon_id>coupons.id",
+      "profile_id>profiles.id",
+    ]);
     expect(links(all, "events")).toEqual([
       "metric_id>metrics.id",
       "profile_id>profiles.id",
@@ -1240,6 +1473,7 @@ describe("testing and creating", () => {
       "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+      "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     ]);
     expect(unordered.config.klaviyo.eventMetricIds).toEqual([]);
 
@@ -1267,6 +1501,117 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key());
+  });
+
+  it("checks a Triple Whale key and shop as the backend does, and lists its two tables", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const tw = (extra: object = {}) => ({
+      tripleWhale: {
+        apiKey: "tw-test-key-a1b2",
+        shopId: "example.myshopify.com",
+        currency: "USD",
+        timezone: "America/New_York",
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [{ apiKey: "" }, "enter a Triple Whale API key"],
+      [{ apiKey: "two words" }, "enter a Triple Whale API key"],
+      [
+        { shopId: "not a shop" },
+        "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+      ],
+      [
+        { currency: "usd" },
+        "enter the reporting currency as a three-letter uppercase code, such as USD",
+      ],
+      [
+        { timezone: "Mars/Base" },
+        "enter the shop's IANA time zone (for example America/New_York)",
+      ],
+      ...["1999-12-31", "2999-01-01", "2025-02-30", "last year"].map(
+        (historyStart) => [
+          { historyStart },
+          "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+        ],
+      ),
+      [
+        { apiKey: "tw-bad-key" },
+        "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
+      ],
+      [
+        { apiKey: "tw-limited-key" },
+        "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+      ],
+      [
+        { shopId: "refused.myshopify.com" },
+        'Triple Whale refused the shop ID "refused.myshopify.com"; copy it from Triple Whale\'s address, after shop-id=, such as example.myshopify.com',
+      ],
+      [
+        { shopId: "missing.myshopify.com" },
+        expect.stringMatching(
+          /^Triple Whale failed its daily_spend report for \d{4}-\d{2}-\d{2} \(HTTP 500\); check that the shop ID "missing\.myshopify\.com" is a store this API key's account has connected, else Helix will retry$/,
+        ),
+      ],
+    ] as [object, unknown][])
+      expect(test(tw(extra)), JSON.stringify(extra)).toEqual({
+        status: 400,
+        message,
+      });
+
+    const found = tested(tw({ shopId: " example.myshopify.com " }));
+    expect(found.config.tripleWhale).toMatchObject({
+      apiKey: "",
+      shopId: "example.myshopify.com",
+      currency: "USD",
+      timezone: "America/New_York",
+      historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(keys(found)).toEqual({
+      daily_spend: "shop_id+account_id+channel+day",
+      order_attribution: "shop_id+day+order_id+model+touch_key",
+    });
+    expect(
+      found.discovery.tables.map(
+        (t: { estimatedRows: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840"]);
+
+    const made = create(tw(), "Example (Triple Whale)");
+    expect(made.secretHint).toBe("…a1b2");
+    syncOf(made.id);
+    vi.advanceTimersByTime(3000);
+    const { connector: synced } = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${made.id}`),
+    );
+    // The columns are the backend's (triple_whale.go's Discover).
+    const source = readFileSync("backend/connector/triple_whale.go", "utf8"),
+      discover = source.slice(
+        source.indexOf("func (k *tripleWhaleKind) Discover"),
+        source.indexOf("type tripleWhalePreview struct"),
+      ),
+      touches = source
+        .slice(source.indexOf("var tripleWhaleTouchFields"))
+        .split("\n")[0]!,
+      names = (text: string) =>
+        [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+    const columns = synced.tables!.map((t) => t.columns!.map((c) => c.name));
+    for (const [i, table] of discover
+      .split('{Name: "')
+      .filter((t) => /^(daily_spend|order_attribution)"/.test(t))
+      .entries())
+      for (const key of names(table.slice(table.indexOf("PrimaryKey"))))
+        if (key !== "string") expect(columns[i]).toContain(key);
+    expect(columns[1]).toEqual(expect.arrayContaining(names(touches)));
+    for (const column of discover.matchAll(/\{Name: "([a-z_]+)", Type/g))
+      expect(columns.flat()).toContain(column[1]);
+    expect(columns.flat()).not.toContain("weight");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain("tw-test-key-a1b2");
   });
 
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
@@ -1306,7 +1651,11 @@ describe("testing and creating", () => {
       "contacts",
       "contact_addresses",
       "communication_ways",
+      "communication_way_keys",
       "accounting_contacts",
+      "contact_custom_field_settings",
+      "contact_custom_fields",
+      "categories",
       "invoices",
       "invoice_positions",
       "credit_notes",
@@ -1315,15 +1664,20 @@ describe("testing and creating", () => {
       "order_positions",
       "vouchers",
       "voucher_positions",
+      "documents",
       "check_accounts",
+      "check_account_balances",
       "check_account_transactions",
       "transaction_bookings",
+      "private_transaction_rules",
       "accounts",
+      "datev_accounts",
       "accounting_types",
       "tax_rules",
       "parts",
       "tags",
       "tag_relations",
+      "tenant",
     ]);
     // The form offers the same tables before a test.
     expect(Object.keys(keys(all))).toEqual([...SEVDESK_TABLES]);
@@ -1331,7 +1685,17 @@ describe("testing and creating", () => {
       contacts: "id",
       accounts: "account_datev_id",
       tax_rules: "id",
+      check_account_balances: "check_account_id+day",
+      datev_accounts: "id",
+      tenant: "id",
     });
+    expect(links(all, "communication_ways")).toEqual([
+      "contact_id>contacts.id",
+      "key_id>communication_way_keys.id",
+    ]);
+    expect(links(all, "check_account_balances")).toEqual([
+      "check_account_id>check_accounts.id",
+    ]);
     // Each document names its tax rule by id; a position reaches it through
     // its document.
     for (const name of ["invoices", "orders", "vouchers"])
@@ -1365,15 +1729,20 @@ describe("testing and creating", () => {
       tested({ sevdesk: { apiKey: token("face") } }).discovery.unavailable,
     ).toEqual([
       "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+      "check_account_balances: the sevdesk user this token belongs to may not read check account balances; use an administrator's API token",
       "check_account_transactions: the sevdesk user this token belongs to may not read check account transactions; use an administrator's API token",
       "transaction_bookings: the sevdesk user this token belongs to may not read transaction bookings; use an administrator's API token",
     ]);
     expect(
       tested({ sevdesk: { apiKey: token("dead") } }).discovery.unavailable,
     ).toEqual([
+      "categories: sevdesk no longer serves /Category, which is not part of its published API",
+      "documents: sevdesk no longer serves /Document, which is not part of its published API",
       "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
+      "datev_accounts: sevdesk no longer serves /AccountDatev, which is not part of its published API",
       "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
       "tax_rules: sevdesk no longer serves /TaxRule, which is not part of its published API",
+      "tenant: sevdesk no longer serves /SevClient, which is not part of its published API",
     ]);
 
     const key = token();
@@ -1882,7 +2251,12 @@ describe("testing and creating", () => {
       [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
     const token = (word = "") => secret(word, "shp" + "at");
     const app = (word = "", shop = "acme") => ({
-      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+      shopify: {
+        shop,
+        clientId: "abc123",
+        apiKey: secret(word),
+        historyStart: "2025-01-01",
+      },
     });
     const domain =
       "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
@@ -1952,12 +2326,22 @@ describe("testing and creating", () => {
         shop: " https://admin.shopify.com/store/Acme/orders ",
         clientId: " abc123 ",
         apiKey: ` ${secret()}\n`,
+        historyStart: " 2025-01-01 ",
       },
     });
     expect(all.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
-    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.unavailable).toEqual([
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
+    ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
       "shop",
@@ -1997,7 +2381,12 @@ describe("testing and creating", () => {
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
         .config,
     ).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "",
+        apiKey: "",
+        historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
     });
 
     const lacking = (word: string) =>
@@ -2006,7 +2395,9 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual([]);
+    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
+    expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
       expect.stringContaining("only the orders of the last 60 days"),
     ]);
@@ -2021,6 +2412,7 @@ describe("testing and creating", () => {
       "inventory_levels",
       "payouts",
       "balance_transactions",
+      "daily_sessions",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2036,11 +2428,15 @@ describe("testing and creating", () => {
       "returns",
       "return_lines",
       "customers",
+      "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
+      expect.stringContaining(
+        "daily_sessions: the app lacks the read_reports scope",
+      ),
     ]);
     // A table it can't read takes the links to it away.
     expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
@@ -2063,7 +2459,12 @@ describe("testing and creating", () => {
     const c = create(app(), "Shopify", GLOBEX);
     expect(c.secretHint).toBe("shpss…4f2a");
     expect(c.config).toEqual({
-      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+      shopify: {
+        shop: "acme.myshopify.com",
+        clientId: "abc123",
+        apiKey: "",
+        historyStart: "2025-01-01",
+      },
     });
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);
@@ -2143,6 +2544,13 @@ describe("testing and creating", () => {
       ad_sets: "ad_set_id",
       ads: "ad_id",
       ad_creatives: "creative_id",
+      ad_images: "image_id",
+      ad_videos: "account_id+video_id",
+      ads_pixels: "account_id+pixel_id",
+      ads_pixel_stats: "pixel_id+aggregation+start_time+value",
+      ad_labels: "label_id",
+      promoted_pages: "account_id+page_id",
+      instagram_accounts: "account_id+instagram_account_id",
       ad_insights_daily: "ad_id+date",
       ad_insights_age_gender_daily: "ad_id+date+age+gender",
       ad_insights_country_daily: "ad_id+date+country",
@@ -2233,6 +2641,114 @@ describe("testing and creating", () => {
     ).not.toContain(key);
   });
 
+  it("lists Meta Ads breakdowns, catalogs and deeper product months only when chosen", () => {
+    const test = (config: unknown) =>
+      call("POST", `${base()}/connectors:test`, { config });
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    const plain = ok<any>(test({ metaAds: { apiKey: token() } }));
+    for (const t of [
+      "ad_insights_region_daily",
+      "ad_insights_hourly",
+      "product_catalogs",
+      "product_items",
+    ])
+      expect(keys(plain)).not.toHaveProperty(t);
+
+    // Breakdowns in the backend's order, each its own table.
+    const chosen = ok<any>(
+      test({
+        metaAds: {
+          apiKey: token(),
+          breakdowns: ["hourly", " region", "region"],
+        },
+      }),
+    );
+    expect(chosen.config.metaAds.breakdowns).toEqual(["region", "hourly"]);
+    expect(keys(chosen)).toMatchObject({
+      ad_insights_region_daily: "ad_id+date+region",
+      ad_insights_hourly:
+        "ad_id+date+hourly_stats_aggregated_by_advertiser_time_zone",
+    });
+    expect(keys(chosen)).not.toHaveProperty(
+      "ad_insights_device_platform_daily",
+    );
+    expect(
+      refusal(test({ metaAds: { apiKey: token(), breakdowns: ["dma"] } }))
+        .message,
+    ).toBe(
+      '"dma" is no breakdown this connector reads: choose region, device_platform, impression_device or hourly',
+    );
+
+    // A named catalog lists its items, which the product report joins.
+    const catalog = ok<any>(
+      test({
+        metaAds: {
+          apiKey: token(),
+          productInsights: true,
+          catalogIds: ["4567890123456789"],
+        },
+      }),
+    );
+    expect(keys(catalog)).toMatchObject({
+      product_catalogs: "catalog_id",
+      product_items: "product_id",
+    });
+    expect(links(catalog, "product_items")).toContain(
+      "catalog_id>product_catalogs.catalog_id",
+    );
+    expect(links(catalog, "ad_insights_product_daily")).toContain(
+      "product_item_id>product_items.product_id",
+    );
+    expect(
+      refusal(test({ metaAds: { apiKey: token(), catalogIds: ["5502"] } }))
+        .message,
+    ).toBe(
+      "the system user can't read product catalog 5502; assign it the catalog in Business settings › Data sources › Catalogs and generate its token with the catalog_management permission, or remove the catalog from this connector",
+    );
+    expect(
+      refusal(test({ metaAds: { apiKey: token(), catalogIds: ["cat"] } }))
+        .message,
+    ).toBe('a product catalog id is its digits: "cat" isn\'t');
+
+    // Product months: kept past 2, refused outside 2 to 37, warned of.
+    const deep = ok<any>(
+      test({
+        metaAds: { apiKey: token(), productInsights: true, productMonths: 6 },
+      }),
+    );
+    expect(deep.config.metaAds.productMonths).toBe(6);
+    expect(deep.discovery.warnings).toEqual([
+      "catalog product insights read 6 months, one report a day: every daily full read builds 171 reports for each ad account again, which can take hours; fewer months read faster",
+    ]);
+    expect(
+      ok<any>(
+        test({
+          metaAds: { apiKey: token(), productInsights: true, productMonths: 2 },
+        }),
+      ).config.metaAds,
+    ).not.toHaveProperty("productMonths");
+    expect(
+      refusal(
+        test({
+          metaAds: {
+            apiKey: token(),
+            productInsights: true,
+            productMonths: 40,
+          },
+        }),
+      ).message,
+    ).toBe("catalog product insights read 2 to 37 months");
+
+    // A token that can't read pixels lists their tables unavailable.
+    const nopixels = ok<any>(test({ metaAds: { apiKey: token("nopixels") } }));
+    expect(keys(nopixels)).not.toHaveProperty("ads_pixels");
+    expect(nopixels.discovery.unavailable).toEqual([
+      "ads_pixels: Meta refused reading the ads pixels of ad account act_1234567890: (#200) Requires business_management permission to manage the object",
+      "ads_pixel_stats: it reads the ads pixels: Meta refused reading the ads pixels of ad account act_1234567890: (#200) Requires business_management permission to manage the object",
+    ]);
+  });
+
   it("lists and syncs Meta Ads catalog product insights only when chosen", () => {
     const tested = (config: unknown) =>
       ok<any>(call("POST", `${base()}/connectors:test`, { config }));
@@ -2271,7 +2787,7 @@ describe("testing and creating", () => {
     expect(
       tested({ metaAds: { apiKey: token("noproducts"), adAccountIds: [] } })
         .discovery.tables.length,
-    ).toBe(10);
+    ).toBe(17);
 
     const c = create(
       { metaAds: { apiKey: token(), productInsights: true } },
@@ -2363,6 +2879,13 @@ describe("testing and creating", () => {
       expect(test(ads({ historyStart })).message).toBe(
         "the first day of history must be between 2000-01-01 and today",
       );
+    for (const recentDays of [29, 1131, 45.5])
+      expect(test(ads({ recentDays })).message).toBe(
+        "keep between 30 and 1130 days of the detailed reports",
+      );
+    expect(test(ads({ developerToken: "x" })).message).toBe(
+      "this connector takes only its credential, its login customer ID, its account IDs, the first day of history to keep and the days of detailed reports to keep",
+    );
 
     // The credential, by the header's words.
     const rejected = call("POST", `${base()}/connectors:test`, {
@@ -2451,7 +2974,20 @@ describe("testing and creating", () => {
         "ad_group_id+keyword_criterion_id+search_term+match_type+date",
       pmax_search_terms_daily: "campaign_id+search_term+date",
       shopping_product_daily: "campaign_id+ad_group_id+product_item_id+date",
+      campaign_assets: "campaign_id+asset_id+field_type",
+      campaign_budgets: "budget_id+date",
+      campaign_device_daily: "campaign_id+device+date",
+      geographic_daily:
+        "campaign_id+country_criterion_id+location_type+region_criterion_id+date",
+      campaign_audience_daily: "campaign_id+criterion_id+date",
+      clicks: "gclid_sha256+date",
+      change_events: "event_id+date",
     });
+    expect(links(direct, "campaign_audience_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaign_audiences.campaign_id",
+      "criterion_id>campaign_audiences.criterion_id",
+    ]);
     expect(links(direct, "ad_daily")).toEqual([
       "customer_id>customers.customer_id",
       "ad_group_id>ads.ad_group_id",
@@ -2492,6 +3028,13 @@ describe("testing and creating", () => {
     expect(
       create(ads({ credentialsJson: googleKey() }), "Ads key").secretHint,
     ).toBe("foundry@acme-data.iam.gserviceaccount.com…9f3a");
+    // Days of detailed reports are kept, 90 (the default) as none.
+    expect(
+      (create(ads({ recentDays: 400 }), "Ads 400").config as any).googleAds,
+    ).toMatchObject({ recentDays: 400 });
+    expect(
+      (create(ads({ recentDays: 90 }), "Ads 90").config as any).googleAds,
+    ).not.toHaveProperty("recentDays");
     syncOf(c.id, GLOBEX);
     vi.advanceTimersByTime(3000);
     const read = ok<{ connector: Connector }>(
@@ -2505,17 +3048,28 @@ describe("testing and creating", () => {
       "ad_labels",
       "ads",
       "asset_groups",
+      "assets",
+      "bidding_strategies",
+      "campaign_assets",
+      "campaign_audience_daily",
+      "campaign_audiences",
+      "campaign_budgets",
       "campaign_daily",
+      "campaign_device_daily",
       "campaign_labels",
       "campaigns",
+      "change_events",
+      "clicks",
       "conversion_actions",
       "conversions_daily",
       "customers",
+      "geographic_daily",
       "keyword_daily",
       "keyword_labels",
       "keywords",
       "labels",
       "pmax_search_terms_daily",
+      "recommendations",
       "search_terms_daily",
       "shopping_product_daily",
     ]);
@@ -2687,6 +3241,92 @@ describe("testing and creating", () => {
     const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
     expect(listed).not.toContain(secret());
     expect(listed).not.toContain(token());
+    expect(read.tables!.map((t) => t.name)).not.toContain("storage_fees");
+  });
+
+  it("lists Amazon's optional tables only once chosen, with the backend's checks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const seller = (extra: Record<string, unknown> = {}, word = "") => ({
+      amazonSeller: {
+        region: "eu",
+        clientId: "amzn1.application-oa2-client." + "0123abcd",
+        clientSecret: "amzn1.oa2-cs.v1." + "s3cr3t",
+        refreshToken: "Atzr|" + word + "IwEBIrefresh9f2a",
+        marketplaceIds: ["A1PA6795UKMFR9"],
+        historyStart: "2026-01-01",
+        ...extra,
+      },
+    });
+    expect(test(seller({ extraTables: ["orders"] })).message).toBe(
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+    );
+    expect(
+      test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
+    ).toBe("the report streams read 1 to 18 months back");
+    const chosen = tested(
+      seller(
+        {
+          extraTables: [
+            "seller_performance",
+            "transaction_breakdowns",
+            "replacements",
+            "storage_fees",
+          ],
+          reportMonths: 6,
+        },
+        "noinsights",
+      ),
+    );
+    expect(chosen.config.amazonSeller).toMatchObject({
+      extraTables: [
+        "transaction_breakdowns",
+        "storage_fees",
+        "replacements",
+        "seller_performance",
+      ],
+      reportMonths: 6,
+    });
+    expect(keys(chosen)).toMatchObject({
+      transaction_breakdowns: "transaction_id+line+breakdown",
+      storage_fees: "month+fnsku+fulfillment_center",
+    });
+    expect(chosen.discovery.unavailable).toEqual([
+      "replacements: Amazon reports replacements only in North America and India",
+      "seller_performance: the app lacks the Selling Partner Insights role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+    ]);
+    // Months go only with a dated stream, and 3 is the default.
+    expect(
+      tested(seller({ extraTables: ["stranded_inventory"], reportMonths: 6 }))
+        .config.amazonSeller,
+    ).not.toHaveProperty("reportMonths");
+    expect(
+      tested(seller({ extraTables: ["storage_fees"], reportMonths: 3 })).config
+        .amazonSeller,
+    ).not.toHaveProperty("reportMonths");
+    // Each stream's reports count toward a long first read: 18 months of
+    // every dated stream from two years back.
+    const deep = tested(
+      seller({
+        historyStart: "",
+        marketplaceIds: [],
+        extraTables: [
+          "storage_fees",
+          "long_term_storage_fees",
+          "storage_overage_fees",
+          "reimbursements",
+          "removal_orders",
+          "removal_shipments",
+          "seller_feedback",
+        ],
+        reportMonths: 18,
+      }),
+    );
+    expect(deep.discovery.warnings).toEqual([
+      "a full read asks Amazon for about 234 reports, which takes about 3.8 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

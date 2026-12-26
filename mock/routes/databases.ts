@@ -160,6 +160,23 @@ function seed() {
 }
 onReset(seed);
 
+/**
+ * Adds a fixture's empty database to Acme's Production project, for seeds
+ * that span areas (../fixtures/subgraphs.ts).
+ */
+export function seedTenant(id: string, slug: string, createdAt: string) {
+  state.tenants.push({
+    id,
+    workspaceId: "ws_acme",
+    projectId: "prj_acme_prod",
+    name: slug,
+    slug,
+    status: "RESOURCE_STATUS_ACTIVE",
+    createdAt,
+  });
+  state.graphs.set(id, new MockGraph());
+}
+
 /** A live database of the workspace, or undefined. */
 export function liveTenant(workspaceId: string, tenantId: string) {
   return state.tenants.find(

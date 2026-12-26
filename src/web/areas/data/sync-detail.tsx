@@ -1,10 +1,11 @@
-import { Copy } from "lucide-react";
 import type { ConnectorSync } from "../../../shared/wfe";
-import { useWorkspace } from "../../ui";
 import {
+  CopyButton,
   Button,
   Dialog,
   KeyValue,
+  NoValue,
+  RelativeTime,
   StatusBadge,
   formatDate,
   formatNumber,
@@ -26,15 +27,28 @@ export function SyncDetailDialog({
   sync: ConnectorSync;
   onClose: () => void;
 }) {
-  const { notify } = useWorkspace(),
-    badge = syncBadge(s),
-    // A time, and how long ago where that says more than its date.
-    at = (iso?: string | null) => {
-      if (!iso) return "—";
-      const when = formatDate(iso),
-        ago = formatRelative(iso);
-      return when.startsWith(ago) ? when : `${when} · ${ago}`;
-    },
+  const badge = syncBadge(s),
+    // A time to the second with its zone (it is pasted into support
+    // threads), and how long ago or how far off where that says more than
+    // its date.
+    at = (iso?: string | null, future = false) =>
+      iso ? (
+        <>
+          <time dateTime={iso}>
+            {formatDate(iso, true, { zone: true, seconds: true })}
+          </time>
+          {formatRelative(iso, Date.now(), { future }) !==
+            formatDate(iso, false) && (
+            // Muted, under the time, so the line never breaks at a
+            // dangling "·" on a phone.
+            <small>
+              <RelativeTime value={iso} future={future} />
+            </small>
+          )}
+        </>
+      ) : (
+        <NoValue />
+      ),
     // A queued sync's next attempt, while it is ahead.
     next =
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" &&
@@ -45,6 +59,7 @@ export function SyncDetailDialog({
   return (
     <Dialog
       title="Sync details"
+      initialFocus="heading"
       description={<StatusBadge status={badge.status} label={badge.label} />}
       size="md"
       onClose={onClose}
@@ -70,7 +85,7 @@ export function SyncDetailDialog({
                 },
               ]
             : []),
-          ...(next ? [{ label: "Next attempt", value: at(next) }] : []),
+          ...(next ? [{ label: "Next attempt", value: at(next, true) }] : []),
           // The rows its tables held once it ended, not the rows it
           // changed (as the connection's Recent syncs says).
           {
@@ -90,19 +105,14 @@ export function SyncDetailDialog({
                 ? "Why it failed"
                 : "Last attempt’s error"}
             </strong>
-            <Button
+            <CopyButton
               size="sm"
               variant="ghost"
-              icon={Copy}
-              onClick={() =>
-                void navigator.clipboard.writeText(s.error!).then(
-                  () => notify("Error copied"),
-                  () => notify("Couldn’t copy the error.", true),
-                )
-              }
+              text={s.error}
+              what="the error"
             >
               Copy
-            </Button>
+            </CopyButton>
           </div>
           <pre aria-labelledby="dc-sync-error-label" tabIndex={0}>
             {s.error}

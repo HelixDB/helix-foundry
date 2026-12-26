@@ -32,6 +32,7 @@ import {
 } from "./lod";
 import { boundsOf } from "./placement";
 import { placeTooltip } from "./tooltip";
+import { velocity } from "../../../../kit/motion";
 import {
   useGraphSimulation,
   type SimNode,
@@ -117,6 +118,8 @@ interface Press {
   longPress: ReturnType<typeof setTimeout> | null;
   /** A long-press opened the context menu; the release does nothing. */
   consumed: boolean;
+  /** A pan's last 100 ms of points ([time, x, y]), for the speed it is let go at. */
+  samples: [number, number, number][];
 }
 
 interface Pinch {
@@ -203,6 +206,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
     builtAt: 0,
   });
   const gestureRef = useRef<Gesture>({ kind: "idle" });
+  /** The canvas's box, read once a press starts and kept while pointers are down: a move reads no layout. */
+  const pressRectRef = useRef<DOMRect | null>(null);
   const pointersRef = useRef(
     new Map<number, { x: number; y: number; type: string }>(),
   );
@@ -287,6 +292,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
       if (width === prev.width && height === prev.height && dpr === prev.dpr)
         return;
       sizeRef.current = { width, height, dpr };
+      if (pressRectRef.current)
+        pressRectRef.current = canvas.getBoundingClientRect();
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
       if (!(width > 0 && height > 0)) return;
@@ -626,7 +633,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
   // ---- Hit testing -------------------------------------------------------
 
   function local(e: { clientX: number; clientY: number }) {
-    const rect = canvasRef.current!.getBoundingClientRect();
+    const rect =
+      pressRectRef.current ?? canvasRef.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
@@ -801,6 +809,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
     // A pointer is in play: the next context menu isn't the keyboard's.
     menuKeyAtRef.current = -Infinity;
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
+    pressRectRef.current = canvas.getBoundingClientRect();
     const { x, y } = local(e);
     pointersRef.current.set(e.pointerId, { x, y, type: e.pointerType });
     try {
@@ -845,6 +854,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       mode: e.button === 1 ? "pan" : "pending",
       longPress: null,
       consumed: false,
+      samples: [[e.timeStamp, x, y]],
     };
     if (e.pointerType === "touch") {
       press.longPress = setTimeout(() => {
@@ -902,8 +912,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
           e.pointerType === "touch"
             ? DRAG_THRESHOLD_PX.touch
             : DRAG_THRESHOLD_PX.mouse;
-        if (Math.hypot(x - gesture.startX, y - gesture.startY) < threshold)
-          return;
+        const moved = Math.hypot(x - gesture.startX, y - gesture.startY);
+        if (moved < threshold) return;
         if (gesture.longPress) clearTimeout(gesture.longPress);
         gesture.longPress = null;
         markInteracted();
@@ -912,10 +922,25 @@ export function GraphCanvas(props: GraphCanvasProps) {
           layout.startDrag(gesture.nodeId);
         } else {
           gesture.mode = "pan";
+          // The pan starts where the pointer left the threshold's circle,
+          // so the view doesn't jump by the threshold at once.
+          const k = threshold / moved;
+          gesture.lastX = gesture.startX + (x - gesture.startX) * k;
+          gesture.lastY = gesture.startY + (y - gesture.startY) * k;
         }
         setCursor("grabbing");
       }
       if (gesture.mode === "pan") {
+        // Every point the pointer passed, for the speed it is let go at.
+        const points = e.getCoalescedEvents?.() ?? [];
+        for (const c of points) {
+          const p = local(c);
+          gesture.samples.push([c.timeStamp, p.x, p.y]);
+        }
+        if (!points.length) gesture.samples.push([e.timeStamp, x, y]);
+        gesture.samples = gesture.samples.filter(
+          ([t]) => e.timeStamp - t <= 100,
+        );
         view.panBy(x - gesture.lastX, y - gesture.lastY);
       } else if (gesture.mode === "drag" && gesture.nodeId) {
         const world = screenToWorld(view.transformRef.current, x, y);
@@ -944,6 +969,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
 
   function onPointerUp(e: PointerEvent) {
     const wasTracked = pointersRef.current.delete(e.pointerId);
+    if (!pointersRef.current.size) pressRectRef.current = null;
     const canvas = canvasRef.current;
     try {
       if (canvas?.hasPointerCapture(e.pointerId))
@@ -974,6 +1000,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           mode: "pan",
           longPress: null,
           consumed: false,
+          samples: [],
         };
       } else {
         gestureRef.current = { kind: "idle" };
@@ -993,6 +1020,18 @@ export function GraphCanvas(props: GraphCanvasProps) {
     const nodeId = gesture.nodeId;
     endPress();
     if (tap) handleTap(nodeId, x, y, e.pointerType);
+    // A pan let go at speed glides on, as a map does; a node drag doesn't.
+    if (gesture.mode === "pan" && !cancelled)
+      view.glide(
+        velocity(
+          gesture.samples.map(([t, sx]) => [t, sx]),
+          e.timeStamp,
+        ),
+        velocity(
+          gesture.samples.map(([t, , sy]) => [t, sy]),
+          e.timeStamp,
+        ),
+      );
     hoverRef.current.dirty = true;
     hoverRef.current.x = x;
     hoverRef.current.y = y;

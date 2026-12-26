@@ -722,6 +722,9 @@ export function typedRecordsRead(
     : undefined;
   const searching = !!view.search.trim() || !!filter;
   const offset = typedOffset(view.page, narrowed);
+  // A field's label mid-sentence: lowercase but an acronym ("customer ID").
+  const inSentence = (field: string) =>
+    fieldName(field).replace(/^[A-Z](?=[a-z]|$|\s)/, (c) => c.toLowerCase());
   const refusal = (pointer = ""): TypedRecords => {
     const by = pointer.includes("/offset")
       ? "paging"
@@ -739,9 +742,9 @@ export function typedRecordsRead(
       refusedBy: by,
       refused: `You can’t ${
         by === "sort"
-          ? `sort by ${fieldName(by_ || "")}`
+          ? `sort by ${inSentence(by_ || "")}`
           : by === "filter"
-            ? `filter by ${fieldName(filter?.field || "")}`
+            ? `filter by ${inSentence(filter?.field || "")}`
             : `search ${t.name} records`
       }: only part of it is in the sources shared with you.`,
     };

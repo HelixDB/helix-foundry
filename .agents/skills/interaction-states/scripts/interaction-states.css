@@ -1,0 +1,248 @@
+/* interaction-states.css — the states every control needs, in one place: hover only where a pointer
+   can hover, a press that sinks in 100 ms and springs back, one focus ring that grows out of the edge
+   and follows the radius, disabled and busy that stop answering clicks, hit areas that fit a finger,
+   errors next to the field. Pair it with interaction-states.js. Use the classes as they are, or copy
+   the rules onto your own components and keep the tokens.
+
+   Every state change moves transform or opacity (state layers over a fixed fill), so it stays on
+   the compositor and never repaints the label. */
+
+:root {
+  --ix-ink: #1d1d1f;
+  --ix-bg: #f6f6f7;
+  --ix-surface: #fff;
+  --ix-danger: #d4373a;
+  --ix-ring-width: 2px;
+  --ix-ring-offset: 2px;
+  /* --ix-gap: the color of the gap between control and ring; defaults to --ix-surface */
+  --ix-radius: 8px;                /* controls; fields 8, cards 12 */
+  --ix-press: .97;                 /* .98 for controls wider than ~240px, .92 for round icon buttons */
+  --ix-hit: 24px;                  /* the smallest target on a mouse or trackpad */
+  --ix-out: cubic-bezier(.2, 0, 0, 1);
+  --ix-down: cubic-bezier(.3, .6, .3, 1);   /* quick but spread: a sharper curve puts most of the press in one frame */
+  --ix-spring: cubic-bezier(.25, .9, .35, 1);
+}
+/* a critically damped spring: soft, no overshoot, no wobble */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --ix-spring: linear(0, .079, .237, .404, .552, .672, .765, .834, .884, .92, .945, .962, .975, .983, .988, .992, 1); }
+}
+@media (pointer: coarse) { :root { --ix-hit: 44px; } }
+@media (prefers-color-scheme: dark) {
+  :root { --ix-ink: #ededef; --ix-bg: #111113; --ix-surface: #19191b; --ix-danger: #ff6166; }
+}
+
+/* Focus: one ring for everything, offset from the edge, following the radius. Never remove it
+   without this. On the ix- controls the ring grows out of the edge in 160 ms: it is drawn as a
+   box-shadow (a gap in --ix-gap, then the ring), because browsers snap outline width and offset to
+   whole device pixels, so an animated outline steps and lands with a jump. A transparent outline
+   stays beside it: forced-colors mode drops box-shadows and draws that outline instead.
+   --ix-ring is unset by default so the ring follows --ix-ink wherever a theme class redefines it. */
+:focus-visible {
+  outline: var(--ix-ring-width) solid var(--ix-ring, var(--ix-ink));
+  outline-offset: var(--ix-ring-offset);
+}
+:where(.ix-btn, .ix-field, .ix-card) {
+  --ix-focus: 0 0 0 0 transparent, 0 0 0 0 transparent;
+  outline: var(--ix-ring-width) solid transparent; outline-offset: var(--ix-ring-offset);
+}
+:where(.ix-btn, .ix-field, .ix-card):focus-visible {
+  outline: var(--ix-ring-width) solid transparent; outline-offset: var(--ix-ring-offset);
+  --ix-focus: 0 0 0 var(--ix-ring-offset) var(--ix-gap, var(--ix-surface)),
+    0 0 0 calc(var(--ix-ring-offset) + var(--ix-ring-width)) var(--ix-ring, var(--ix-ink));
+}
+@supports not selector(:focus-visible) {
+  :focus { outline: var(--ix-ring-width) solid var(--ix-ring, var(--ix-ink)); outline-offset: var(--ix-ring-offset); }
+}
+
+/* Buttons. Primary is the ink fill; .ix-quiet a tinted one; .ix-outline the white one with a border.
+   The fill never changes: ::before is the hover layer (the label color, lifting), ::after the press
+   layer (darker, sinking). overflow: clip keeps both, and the delete drain, inside the radius while
+   the button scales; it doesn't clip the outline. */
+.ix-btn {
+  --ix-fill: var(--ix-ink);
+  --ix-on: var(--ix-bg);
+  --ix-lift: var(--ix-on);         /* hover layer color */
+  --ix-sink: #000;                 /* press layer color */
+  --ix-lift-o: .12;
+  --ix-sink-o: .2;
+  position: relative; isolation: isolate; overflow: clip;
+  display: inline-flex; align-items: center; justify-content: center; gap: .5em;
+  min-height: max(32px, var(--ix-hit));
+  padding: 0 .75em;                /* the hit area grows with padding, never margin */
+  border: 0; border-radius: var(--ix-radius);
+  background: var(--ix-fill); color: var(--ix-on);
+  font: inherit; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; white-space: nowrap;
+  cursor: pointer;
+  user-select: none; -webkit-user-select: none;
+  touch-action: manipulation;      /* no double-tap-to-zoom wait */
+  -webkit-tap-highlight-color: transparent;
+  will-change: transform;          /* its own layer: the rounded edge stays smooth while it scales */
+  box-shadow: var(--ix-focus);
+  transition: transform 220ms var(--ix-spring), color 160ms var(--ix-out), box-shadow 160ms var(--ix-out);
+}
+.ix-btn::before, .ix-btn::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+}
+.ix-btn::before { background: var(--ix-lift); transition: opacity 160ms var(--ix-out); }
+.ix-btn::after { background: var(--ix-sink); transition: opacity 220ms var(--ix-spring); }
+.ix-btn.ix-quiet {
+  --ix-fill: color-mix(in oklab, var(--ix-ink) 6%, transparent);
+  --ix-on: var(--ix-ink);
+  --ix-lift: var(--ix-ink); --ix-lift-o: .04;
+  --ix-sink: var(--ix-ink); --ix-sink-o: .1;
+}
+.ix-btn.ix-outline {
+  --ix-fill: var(--ix-surface);
+  --ix-on: var(--ix-ink);
+  --ix-lift: var(--ix-ink); --ix-lift-o: .04;
+  --ix-sink: var(--ix-ink); --ix-sink-o: .09;
+  box-shadow: var(--ix-focus), inset 0 0 0 1px color-mix(in oklab, var(--ix-ink) 13%, transparent), 0 1px 2px color-mix(in oklab, #000 6%, transparent);
+}
+@media (hover: hover) {
+  .ix-btn:not(:disabled, [aria-disabled="true"], [data-ix-state]):hover::before { opacity: var(--ix-lift-o); }
+}
+.ix-btn:not(:disabled, [aria-disabled="true"], [data-ix-state]):is(:active, [data-pressed]) {
+  transform: scale(var(--ix-press));
+  transition-duration: 100ms; transition-timing-function: var(--ix-down);   /* a short ease down; the spring brings it back */
+}
+.ix-btn:not(:disabled, [aria-disabled="true"], [data-ix-state]):is(:active, [data-pressed])::after {
+  opacity: var(--ix-sink-o); transition: opacity 100ms var(--ix-down);
+}
+.ix-btn:is(:disabled, [aria-disabled="true"]):not([data-ix-state]) { opacity: .45; cursor: default; }
+/* Busy: the label keeps its place at opacity 0 (width and accessible name stay), the icon layer sits
+   over it. These rules are here, not only in the runtime, so server-rendered buttons don't shift. */
+.ix-btn > .ix-icon { position: absolute; inset: 0; margin: auto; width: 1.2em; height: 1.2em; opacity: 0; pointer-events: none; }
+.ix-btn[data-ix-state] { cursor: progress; }
+.ix-btn[data-ix-state="success"] { cursor: default; }
+
+/* Copy-style buttons: the done label (aria-hidden, announced instead) is stacked in the same grid
+   cell as the label, so the wider of the two sets the width and nothing jumps. */
+.ix-swap { display: inline-grid; }
+.ix-swap > * { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: .4em; }
+.ix-done { opacity: 0; }
+.ix-swap svg, .ix-round svg { width: 1em; height: 1em; flex: none; }
+[data-ix-state="success"] .ix-done path { stroke-dasharray: 1 2; animation: ix-draw 360ms cubic-bezier(.65, 0, .25, 1) 160ms both; }
+/* starts a little past the end: a zero-length dash with round caps would show as a dot */
+@keyframes ix-draw { from { stroke-dashoffset: 1.1; } to { stroke-dashoffset: 0; } }
+
+/* Two-step destructive buttons: confirm() swaps .ix-label for .ix-confirm and drains a danger tint
+   (.ix-drain, inside the button's clip) from right to left over its timeout. */
+.ix-btn.ix-danger { --ix-on: var(--ix-danger); --ix-lift: var(--ix-danger); --ix-sink: var(--ix-danger); }
+.ix-btn > .ix-confirm, .ix-btn[data-ix-armed] > .ix-label { display: none; }
+.ix-btn[data-ix-armed] > .ix-confirm { display: inline; }
+.ix-btn[data-ix-armed] { color: var(--ix-danger); }
+.ix-drain { position: absolute; inset: 0; z-index: -1; transform-origin: left; pointer-events: none;
+  background: color-mix(in oklab, var(--ix-danger) 14%, transparent); }
+
+/* Round icon buttons (like, bookmark, share): a soft circle on hover, a deeper press because the
+   control is small, the ring follows the circle. A toggle's state is aria-pressed; toggle() flips it
+   and pops the icon once when it turns on (1 → 1.12 → 1), never on load and never when it turns off. */
+.ix-btn.ix-round {
+  --ix-fill: transparent;
+  --ix-on: color-mix(in oklab, var(--ix-ink) 62%, var(--ix-surface));   /* opaque: where a translucent stroke overlaps its fill, the overlap shows as a ring */
+  --ix-lift: var(--ix-ink); --ix-lift-o: .07;
+  --ix-sink: var(--ix-ink); --ix-sink-o: .12;
+  --ix-press: .92;
+  width: max(2.25em, var(--ix-hit)); height: max(2.25em, var(--ix-hit)); min-height: 0; padding: 0; border-radius: 50%;
+}
+.ix-btn.ix-round svg { width: 1.2em; height: 1.2em; fill: currentColor; fill-opacity: 0; }   /* fills at once under the pop, then the color eases: a fading fill inside a colored stroke reads as two hearts */
+.ix-btn.ix-round[aria-pressed="true"] { --ix-on: var(--ix-ink); }
+.ix-btn.ix-round[aria-pressed="true"] svg { fill-opacity: 1; }
+.ix-btn.ix-round.ix-like[aria-pressed="true"] { --ix-on: var(--ix-danger); }
+
+/* Button groups: joined items get the press layer but no scale (a scaled item breaks the row). */
+.ix-group { display: inline-flex; gap: 2px; padding: 3px; border-radius: calc(var(--ix-radius) + 3px); background: color-mix(in oklab, var(--ix-ink) 6%, transparent); }
+.ix-group .ix-btn { --ix-press: 1; --ix-fill: transparent; }
+
+/* Tooltips that explain: shown on hover after 400 ms, on keyboard focus at once, linked to the
+   control with aria-describedby. Wrap the control: a disabled control can't show its own. */
+.ix-tipped { position: relative; display: inline-flex; }
+.ix-tipped > [role="tooltip"] {
+  position: absolute; bottom: calc(100% + .5em); left: 50%; translate: -50% .25em; z-index: 1;
+  padding: .4em .65em; border-radius: var(--ix-radius); white-space: nowrap; font-size: .8em; font-weight: 450;
+  background: var(--ix-ink); color: var(--ix-bg); opacity: 0; pointer-events: none;
+  transition: opacity 120ms var(--ix-out), translate 120ms var(--ix-out);
+}
+@media (hover: hover) { .ix-tipped:hover > [role="tooltip"] { opacity: 1; translate: -50% 0; transition-duration: 180ms; transition-delay: 400ms; } }
+.ix-tipped:has(:focus-visible) > [role="tooltip"] { opacity: 1; translate: -50% 0; }
+
+/* Press feedback for anything press() is attached to: cards, rows, custom controls. */
+[data-pressed]:not(.ix-btn, .ix-card, .ix-link) { transform: scale(.98); transition: transform 100ms var(--ix-down); }
+
+/* Fields. Errors change the border and the ring, and the message sits right under the field with
+   one line reserved, so nothing below it jumps. */
+.ix-field {
+  min-height: max(32px, var(--ix-hit));
+  padding: 0 .75em;
+  border: 1px solid color-mix(in oklab, var(--ix-ink) 14%, transparent);
+  border-radius: var(--ix-radius);
+  background: var(--ix-surface); color: inherit;
+  font: inherit; font-size: max(16px, 1em); letter-spacing: -.01em;   /* below 16px iOS zooms the page on focus */
+  box-shadow: var(--ix-focus);
+  transition: border-color 160ms var(--ix-out), box-shadow 160ms var(--ix-out);
+}
+@media (hover: hover) { .ix-field:hover { border-color: color-mix(in oklab, var(--ix-ink) 24%, transparent); } }
+.ix-field:focus-visible { border-color: color-mix(in oklab, var(--ix-ink) 32%, transparent); }
+.ix-field[aria-invalid="true"] { border-color: var(--ix-danger); --ix-ring: var(--ix-danger); }
+.ix-message { min-height: 1lh; margin: .4em 0 0; font-size: .875em; color: var(--ix-danger); }
+.ix-message:empty::before { content: "\200b"; }
+
+/* Field extras: a caption that darkens with focus, a status slot inside the field (a check once
+   valid, a lock when it can't be edited), a counter in tabular figures that warns near the limit. */
+.ix-control { display: grid; gap: .4em; }
+.ix-caption { font-size: .875em; font-weight: 500; color: color-mix(in oklab, var(--ix-ink) 62%, transparent); transition: color 160ms var(--ix-out); }
+.ix-control:focus-within > .ix-caption { color: var(--ix-ink); }
+.ix-box { position: relative; display: grid; }
+.ix-box > .ix-field { padding-right: 2.2em; }
+.ix-status { position: absolute; right: .8em; top: 50%; translate: 0 -50%; width: 1em; height: 1em; pointer-events: none; color: color-mix(in oklab, var(--ix-ink) 55%, transparent); }
+.ix-status > svg { display: none; width: 100%; height: 100%; }
+.ix-field[data-valid]:not([aria-invalid="true"]) ~ .ix-status > .ix-ok { display: block; }
+.ix-field[data-valid] ~ .ix-status > .ix-ok path { stroke-dasharray: 1 2; animation: ix-draw 360ms cubic-bezier(.65, 0, .25, 1) both; }
+.ix-field:is(:disabled, [aria-disabled="true"]) ~ .ix-status > .ix-lock { display: block; }
+.ix-field:is(:disabled, [aria-disabled="true"]) { background: color-mix(in oklab, var(--ix-ink) 4%, transparent); border-color: color-mix(in oklab, var(--ix-ink) 8%, transparent); color: color-mix(in oklab, var(--ix-ink) 45%, transparent); cursor: default; }
+.ix-foot { display: flex; justify-content: space-between; gap: 1em; font-size: .8em; color: color-mix(in oklab, var(--ix-ink) 50%, transparent); }
+.ix-count { margin-left: auto; font-variant-numeric: tabular-nums; transition: color 160ms var(--ix-out); }
+.ix-count[data-near] { color: var(--ix-danger); }
+
+/* Links: a quiet underline that thickens and darkens on hover, a lighter color while pressed.
+   Cards: lift only where a pointer hovers (the deeper shadow is a layer that fades in), press like
+   a button everywhere. Neither card nor its parents clip, so the lift shadow and the ring show. */
+.ix-link {
+  color: inherit; text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .22em;
+  text-decoration-color: color-mix(in oklab, currentColor 30%, transparent); cursor: pointer; border-radius: .15em;
+  transition: text-decoration-color 160ms var(--ix-out), text-decoration-thickness 160ms var(--ix-out), color 220ms var(--ix-out);
+}
+@media (hover: hover) { .ix-link:hover { text-decoration-color: currentColor; text-decoration-thickness: .1em; } }
+.ix-link:is(:active, [data-pressed]) { color: color-mix(in oklab, var(--ix-ink) 55%, transparent); transition-duration: 100ms; }
+.ix-card {
+  position: relative; isolation: isolate; display: block; color: inherit; text-decoration: none; border-radius: calc(var(--ix-radius) * 1.5);
+  background: var(--ix-surface);
+  box-shadow: var(--ix-focus), 0 0 0 1px color-mix(in oklab, var(--ix-ink) 9%, transparent), 0 1px 2px color-mix(in oklab, #000 5%, transparent);
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; will-change: transform;
+  transition: transform 220ms var(--ix-spring), box-shadow 160ms var(--ix-out);
+}
+.ix-card::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 14px 32px -10px color-mix(in oklab, #000 22%, transparent), 0 4px 10px -4px color-mix(in oklab, #000 10%, transparent);
+  transition: opacity 220ms var(--ix-out);
+}
+@media (hover: hover) {
+  .ix-card:hover { transform: translateY(calc(-1 * var(--ix-lift-y, 3px))); }
+  .ix-card:hover::after { opacity: 1; }
+}
+.ix-card:is(:active, [data-pressed]) { transform: scale(.98); transition-duration: 100ms; transition-timing-function: var(--ix-down); }
+
+/* Small targets (not .ix-btn, which sizes itself): keep the icon small, grow the clickable area to
+   --ix-hit around it. Leave at least the same gap between neighbours, or the areas overlap. */
+.ix-hit:not(.ix-btn) { position: relative; }
+.ix-hit:not(.ix-btn)::before { content: ""; position: absolute; inset: min(0px, (100% - var(--ix-hit)) / 2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ix-btn, [data-pressed], .ix-card { transform: none !important; }
+  .ix-done path, .ix-ok path { animation: none !important; }
+}
+@media (forced-colors: active) {
+  :where(.ix-btn, .ix-field, .ix-card) { outline-width: 0; }   /* forced colors would draw the transparent rest ring */
+  :focus-visible, :where(.ix-btn, .ix-field, .ix-card):focus-visible { outline-color: Highlight; outline-width: var(--ix-ring-width); }
+  .ix-btn { border: 1px solid ButtonText; }
+}

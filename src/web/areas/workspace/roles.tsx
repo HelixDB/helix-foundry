@@ -8,7 +8,7 @@ import {
   SkeletonText,
   formatDate,
 } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 import { rolesQuery, setRoles } from "./roles-api";
 import {
   AREAS,
@@ -22,6 +22,7 @@ import {
   toRequest,
   type Matrix,
 } from "./roles-model";
+import { errorText } from "../../api";
 
 // Settings › Roles: what admins and members may do in each area, a row per
 // area and a column per role. Owners may do everything, so their column is
@@ -47,12 +48,11 @@ export function RolesTab() {
   if (!query.data)
     return (
       <Panel title={title} subtitle={subtitle}>
-        <p role="alert" className="hf-form-error">
-          Couldn’t read the roles. {query.error?.message}
-        </p>
-        <Button size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <LoadFailed
+          what="the roles"
+          error={query.error}
+          retry={query.refetch}
+        />
       </Panel>
     );
   const p = query.data;
@@ -99,7 +99,7 @@ function RolesForm({
       notify("Roles saved");
     } catch (e) {
       setConfirming(false);
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -126,11 +126,11 @@ function RolesForm({
                   {a.label}
                   <small>{a.covers}</small>
                 </th>
-                <td>
+                <td data-role="Owner">
                   <span className="wk-roles-fixed">Edit</span>
                 </td>
                 {ROLES.map((r) => (
-                  <td key={r.key}>
+                  <td key={r.key} data-role={r.label}>
                     <Select
                       label={`${r.label}s: ${a.label}`}
                       value={draft[r.key][a.key]}

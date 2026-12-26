@@ -27,7 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
-import { number, relative } from "../../api";
+import { errorText, number } from "../../api";
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
@@ -43,6 +43,7 @@ import {
   SourceLogo,
   cx,
   formatDate,
+  formatRelative,
   plural,
   useStoredState,
 } from "../../kit";
@@ -325,14 +326,13 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </div>
       ) : failed ? (
-        <p className="dt-note">
+        <div className="dt-note dx-failed">
           <span role="alert">
-            Couldn’t load the documents:{" "}
-            {(sets.error || documents.error)?.message}
-          </span>{" "}
+            Couldn’t load the documents.{" "}
+            {errorText(sets.error ?? documents.error)}
+          </span>
           <Button
             size="sm"
-            variant="ghost"
             onClick={() => {
               void sets.refetch();
               void documents.refetch();
@@ -340,7 +340,7 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
           >
             Retry
           </Button>
-        </p>
+        </div>
       ) : !folders.length ? (
         <p className={cx("dx-none", files.over === "documents" && "is-over")}>
           {term ? (
@@ -450,6 +450,7 @@ function SetItem({
 }) {
   const { id } = useWorkspace(),
     action = useAction(),
+    qc = useQueryClient(),
     name = useOntologyNames(),
     kind = useQuery({
       ...connectorsQuery(id),
@@ -497,10 +498,10 @@ function SetItem({
             maxLength={MAX_SET_NAME * 2}
             check={(value) => setNameProblem(value, sets, s.id)}
             save={(value) =>
-              action.run(
-                () => updateDocumentSet(id, s.id, { name: value }),
-                "Set renamed",
-              )
+              action.run(async () => {
+                await updateDocumentSet(id, s.id, { name: value });
+                return true;
+              }, "Set renamed")
             }
           />
         )}
@@ -524,14 +525,12 @@ function SetItem({
             <IconButton
               icon={Trash2}
               label={`Delete ${label}`}
-              title={
-                held
-                  ? "Move or delete its documents to delete it"
-                  : `Delete ${label}`
+              disabledReason={
+                held ? "Move or delete its documents to delete it" : undefined
               }
               size="sm"
               variant="ghost"
-              disabled={held > 0 || action.pending}
+              disabled={action.pending}
               onClick={() => setDeleting(true)}
             />
           </span>
@@ -565,16 +564,22 @@ function SetItem({
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${label}?`}
+          title={`Delete “${label}”?`}
           description="It holds no documents. Versions that read it read nothing more from it."
-          confirmLabel="Delete"
+          confirmLabel="Delete set"
+          permanent
           tone="danger"
           pending={action.pending}
           onConfirm={async () => {
-            await action.run(
-              () => deleteDocumentSet(id, s.id),
-              `Deleted ${label}.`,
-            );
+            // Gone from the tree with the toast, before the sets are read
+            // again.
+            await action.run(async () => {
+              await deleteDocumentSet(id, s.id);
+              qc.setQueryData<FoundryDocumentSet[]>(
+                documentSetQueries.list(id).queryKey,
+                (sets) => sets?.filter((x) => x.id !== s.id),
+              );
+            }, `Deleted ${label}.`);
             setDeleting(false);
           }}
           onCancel={() => setDeleting(false)}
@@ -613,7 +618,7 @@ function ConnectorDocuments({
       ) : documents.isError && !shown.length ? (
         <Note>
           <span role="alert">
-            Couldn’t load its documents: {documents.error.message}
+            Couldn’t load its documents. {errorText(documents.error)}
           </span>{" "}
           <Button
             size="sm"
@@ -664,10 +669,10 @@ function ConnectorDocuments({
           <Button
             size="sm"
             variant="ghost"
-            disabled={documents.isFetchingNextPage}
+            pending={documents.isFetchingNextPage}
             onClick={() => void documents.fetchNextPage()}
           >
-            {documents.isFetchingNextPage ? "Loading…" : "Show more"}
+            Show more
           </Button>
         </Note>
       )}
@@ -718,7 +723,7 @@ function DocumentItem({
               ? "Its upload didn’t finish. Upload the file again."
               : [
                   formatBytes(d.sizeBytes),
-                  `uploaded ${relative(d.createdAt || "")}`,
+                  d.createdAt && `uploaded ${formatRelative(d.createdAt)}`,
                   fileReadLabel(d),
                 ]
                   .filter(Boolean)
@@ -728,10 +733,10 @@ function DocumentItem({
           maxLength={MAX_DOCUMENT_NAME * 2}
           check={documentNameProblem}
           save={(value) =>
-            action.run(
-              () => renameDocument(id, d.id, value),
-              "Document renamed",
-            )
+            action.run(async () => {
+              await renameDocument(id, d.id, value);
+              return true;
+            }, "Document renamed")
           }
         />
         {unfinished && (

@@ -277,8 +277,9 @@
 .qf-review-name {
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-family: var(--hf-overline-font);
+  font-weight: var(--hf-overline-weight);
+  letter-spacing: var(--hf-overline-tracking);
   text-transform: uppercase;
 }
 .qf-review-q {

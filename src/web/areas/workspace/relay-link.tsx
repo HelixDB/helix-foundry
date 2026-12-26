@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link2Off, MessageSquare } from "lucide-react";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -68,7 +68,7 @@ export function RelayLinkPage() {
       clearSlackReturn(tabStorage());
       window.location.assign(back);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };

@@ -102,6 +102,30 @@ describe("keyCommand", () => {
     expect(press("q")).toBeNull();
     expect(press("Tab")).toBeNull();
   });
+  it("reads no letter, digit or ? with single-key shortcuts off (WCAG 2.1.4)", () => {
+    const off = (key: string, mods = {}) =>
+      keyCommand(
+        {
+          key,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          repeat: false,
+          ...mods,
+        },
+        "page",
+        3,
+        false,
+      );
+    for (const key of ["1", "n", "X", "g", "z", "s", "o", "f", "?"])
+      expect(off(key)).toBeNull();
+    expect(off("Enter")).toEqual({ kind: "accept" });
+    expect(off("ArrowRight")).toEqual({ kind: "skip" });
+    expect(off("ArrowLeft")).toEqual({ kind: "back" });
+    expect(off("z", { metaKey: true })).toEqual({ kind: "undo" });
+  });
+
   it("reads ⌘Z and Ctrl+Z as Undo", () => {
     expect(press("z", { metaKey: true })).toEqual({ kind: "undo" });
     expect(press("z", { ctrlKey: true })).toEqual({ kind: "undo" });

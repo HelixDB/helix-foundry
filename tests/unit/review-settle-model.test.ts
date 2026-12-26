@@ -1192,6 +1192,16 @@ describe("why a load kept an approved claim held", () => {
     expect(model.waitingText("load")).toBe(
       "Approved. A load is running, so this waits: it’s written when that ends, to the load that is current then.",
     );
+    // A subgraph reload keeps this load current: it waits for its end.
+    expect(model.waitingText("reload")).toBe(
+      "Approved. A reload is running, so this waits: it’s written to this load when that ends.",
+    );
+    expect(model.waitingText("reload", "prop")).toBe(
+      "Decision saved. A reload is running, so this waits: it’s applied to this load when that ends.",
+    );
+    expect(model.waitingText("reload", "resolve")).toBe(
+      "Decision saved. A reload is running, so this waits: it’s linked in this load when that ends.",
+    );
   });
   it("says what became of a name chosen in this load at once", () => {
     expect(model.resolvedText({ status: "pending" })).toBe(

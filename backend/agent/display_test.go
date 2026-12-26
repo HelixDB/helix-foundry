@@ -160,6 +160,21 @@ func TestEveryOperationIsACard(t *testing.T) {
 	}
 }
 
+// A card has no shape for a split into subgraphs: Founder refuses one and
+// says where a person makes it, while a revision's edits are a card as before.
+func TestASplitIsNoCard(t *testing.T) {
+	h := workspaceHarness(t)
+	a, result := prepared(t, h, "Split the Sales graph", "revise_version", "ontology:ws1/ont1",
+		`{"version_id":"ver3","partition":{"subgraphs":{"core":{"description":"Accounts."}},"homes":{"types":{"Account":"core"}}}}`)
+	assert.Nil(t, a)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "split an ontology on its version's Subgraphs tab in Foundry")
+	a, result = prepared(t, h, "Revise it", "revise_version", "ontology:ws1/ont1", `{"version_id":"ver3","edits":[{"remove":{"item_id":"type.Old"}}]}`)
+	require.NotNil(t, a, result.Content)
+	assert.JSONEq(t, `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},"edits":[{"kind":"remove","item_id":"type.Old"}],"dry_run":false}`,
+		string(a.Display))
+}
+
 // What the Assistant may not prepare isn't offered to its model, and is
 // refused before it is checked.
 func TestUploadsAndAPISourcesAreRefused(t *testing.T) {

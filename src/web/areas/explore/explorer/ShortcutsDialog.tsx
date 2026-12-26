@@ -1,5 +1,6 @@
-import { Dialog } from "../../../kit";
+import { Dialog, formatKeys } from "../../../kit";
 
+import { SingleKeysSwitch } from "../../../shell/single-keys";
 import { KBD } from "./ui";
 
 const GROUPS: { title: string; rows: [string[], string][] }[] = [
@@ -39,17 +40,15 @@ const GROUPS: { title: string; rows: [string[], string][] }[] = [
 export function ShortcutsDialog({
   open,
   onOpenChange,
-  primaryModifier,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  primaryModifier: string;
 }) {
   if (!open) return null;
   return (
     <Dialog
       title="Keyboard shortcuts"
-      description={`Single keys work when you aren’t typing in a field. ${primaryModifier}K stays Foundry’s search.`}
+      description={`Single keys work when you aren’t typing in a field. ${formatKeys("mod+K")} stays Foundry’s search.`}
       onClose={() => onOpenChange(false)}
       size="md"
     >
@@ -74,6 +73,7 @@ export function ShortcutsDialog({
           </section>
         ))}
       </div>
+      <SingleKeysSwitch />
     </Dialog>
   );
 }

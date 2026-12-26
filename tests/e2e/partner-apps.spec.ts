@@ -626,7 +626,7 @@ test("an install's sources are edited, alone, and it is revoked", async ({
   await expect(confirm).toContainText(
     "Northwind Insights stops reading Acme at once",
   );
-  await confirm.getByRole("button", { name: "Revoke" }).click();
+  await confirm.getByRole("button", { name: "Revoke app" }).click();
   await expect(confirm).toBeHidden();
   await expect(
     page.getByRole("heading", { name: "No apps are connected" }),

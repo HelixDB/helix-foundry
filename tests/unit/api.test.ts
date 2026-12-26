@@ -385,6 +385,45 @@ describe("refusalOf()", () => {
   });
 });
 
+describe("errorText()", () => {
+  it("says a failure in the reader's words, never the code's", async () => {
+    const { ApiError, errorText } = await load();
+    expect(errorText(new ApiError("permission denied", 403))).toBe(
+      "Permission denied.",
+    );
+    expect(errorText(new ApiError("The load is gone.", 404))).toBe(
+      "The load is gone.",
+    );
+    // A request that never reached the site, in each browser's words.
+    for (const words of [
+      "Failed to fetch",
+      "Load failed",
+      "NetworkError when attempting to fetch resource.",
+      "fetch failed",
+    ])
+      expect(errorText(new TypeError(words))).toBe(
+        "Couldn’t reach Helix Foundry. Check your connection and try again.",
+      );
+    // An answer with nothing to say, or the page's own bug.
+    for (const e of [
+      new ApiError("Request failed", 502),
+      new ApiError("", 500),
+      new TypeError("Cannot read properties of undefined (reading 'map')"),
+      new RangeError("Invalid time value"),
+      "a string thrown",
+    ])
+      expect(errorText(e)).toBe(
+        "Helix Foundry hit a problem. Try again in a moment.",
+      );
+    // The site's own errors already say what happened.
+    expect(errorText(new Error("the file is over 3 MiB"))).toBe(
+      "The file is over 3 MiB.",
+    );
+    expect(errorText(null)).toBe("");
+    expect(errorText(undefined)).toBe("");
+  });
+});
+
 describe("sentence()", () => {
   it("makes the WFE's fragments sentences, and keeps its sentences as written", async () => {
     const { sentence } = await load();

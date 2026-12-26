@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/dig"
 	"google.golang.org/grpc/status"
@@ -32,6 +31,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/enrichment"
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
@@ -80,6 +80,9 @@ type Deps struct {
 	// the AI resolver which may read documents on their own provider.
 	Plans ports.PlanReader `optional:"true"`
 	AWS   aws.Config       `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 }
 
 type jobQueue interface {
@@ -144,19 +147,19 @@ func New(d Deps) (*Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foundry-graph-worker: %w", err)
 	}
-	client := s3.NewFromConfig(d.AWS)
+	objects := objectstore.Or(d.Objects, d.AWS)
 	bucket := d.Cfg.Foundry.Sync.DataBucket
 	workerID := id.NewWorkerID()
 	t := &Task{deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, closeFn: agent.Close, workerID: workerID, now: time.Now, refreshLag: refreshLag,
 		slots: make(chan struct{}, cfg.Concurrency)}
-	snapshots := snapshot.NewS3(client, bucket)
+	snapshots := snapshot.NewS3(objects.API, bucket)
 	enrich := &enrichment.Load{DB: d.DB, Files: &enrichment.Files{Store: snapshots}, Cfg: d.Cfg.Foundry.Enrichment, Now: time.Now}
 	// Without Foundry plans sold no workspace is on Pro: loads apply the
 	// profiles found before, look no one up, and read documents on Helix's
 	// Claude alone.
 	enrich.Pro = d.Plans
 	t.runner = &runner{
-		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.New(client, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
+		db: d.DB, dbs: d.Databases, boosts: d.Boosts, agent: agent, ai: resolver, documents: document.On(objects, bucket), cfg: d.Cfg, bucket: bucket, workerID: workerID, now: time.Now,
 		syncWait: boostSyncWait, syncPoll: boostSyncPoll, yieldAfter: deleteYieldAfter, yieldCheck: deleteYieldCheck, deleteWindow: deleteWindow, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
@@ -281,10 +284,19 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 	// A job claimed again after its lease ran out has had no outcome for that
 	// attempt; one that keeps killing the pod stops here rather than loop.
 	if job.Attempts > t.cfg.MaxAttempts {
-		t.finish(ctx, job, model.FoundryGraphJobOutcome{
+		outcome := model.FoundryGraphJobOutcome{
 			Status: model.FoundryGraphJobFailed, Progress: job.Progress,
 			Error: fmt.Sprintf("the load stopped without finishing %d times; Helix gave up", job.Attempts-1),
-		})
+		}
+		// A reload no attempt marked touched never sent an Ingest: its load
+		// is as it was. One that did is loaded again in full.
+		if job.Kind == model.FoundryGraphJobReload {
+			outcome.GraphUntouched = job.GraphTouchedAt == nil
+			if !outcome.GraphUntouched {
+				outcome.Error = reloadStopped(0)
+			}
+		}
+		t.finish(ctx, job, outcome)
 		return
 	}
 	runCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), t.cfg.Timeout, errAttemptTimedOut)
@@ -306,15 +318,20 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 
 	var wait *parked
 	ended := "parked"
+	var outcome model.FoundryGraphJobOutcome
 	if errors.As(err, &wait) {
 		t.park(ctx, job, wait.until)
 	} else {
-		ended = t.finish(ctx, job, t.outcome(runCtx, job, a, err, ctx.Err() != nil))
+		outcome = t.outcome(runCtx, job, a, err, ctx.Err() != nil)
+		ended = t.finish(ctx, job, outcome)
 	}
 	seconds := t.now().Sub(start).Seconds()
 	jobSeconds.WithLabelValues(string(job.Kind), string(job.Origin), ended).Observe(seconds)
-	if job.Kind == model.FoundryGraphJobApply {
+	switch job.Kind {
+	case model.FoundryGraphJobApply:
 		countApply(ended, a, err)
+	case model.FoundryGraphJobReload:
+		countReload(ended, a, outcome)
 	}
 	log.From(ctx).Info("graph job attempt ended", "job", job.ID, "kind", job.Kind, "origin", job.Origin, "outcome", ended,
 		"seconds", seconds, "rows", a.rows, "chunks", a.progress.ChunksDone, "documents", a.progress.DocumentsDone)
@@ -499,7 +516,16 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	if !errors.As(err, &f) {
 		f = &failure{Message: "the load failed; Helix will retry", Err: err}
 	}
-	if !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut) {
+	// The agent holds the attempt's deadline too (gRPC carries it), so its
+	// end of a call can arrive the moment the deadline passes, before the
+	// timer has ended ctx: the client then reads its own deadline as passed
+	// and reports DeadlineExceeded with no cause yet. Past the deadline,
+	// ctx ends at once, so wait for it to say why.
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		<-ctx.Done()
+	}
+	timedOut := !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut)
+	if timedOut {
 		// The attempt's own deadline ended whatever call was running, which
 		// would otherwise read as that call's failure (an agent "unavailable").
 		limit := t.cfg.Timeout.String()
@@ -578,11 +604,27 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		retryAt := t.now().Add(unreachableRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case timedOut && a.wroteChunk:
+		// A load larger than one attempt's time finishes over several: a
+		// retry skips the stored chunks, so only attempts that wrote none count.
+		retryAt := t.now().Add(t.cfg.RetryBackoff)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 	case job.Attempts < maxAttempts:
 		retryAt := t.now().Add(t.cfg.RetryBackoff << (job.Attempts - 1))
 		outcome.RetryAt, outcome.Error = &retryAt, f.Message
 	default:
 		outcome.Status, outcome.Error = model.FoundryGraphJobFailed, fmt.Sprintf("%s (gave up after %d attempts)", f.Message, job.Attempts)
+	}
+	// A reload that ends failed with its tables not in either left its load
+	// as it was, or may have written part of it, which a full refresh then
+	// replaces (FinishFoundryGraphJob), whatever the attempt failed for.
+	if job.Kind == model.FoundryGraphJobReload && outcome.Status == model.FoundryGraphJobFailed && outcome.RetryAt == nil && !outcome.IngestDone {
+		if reloadUntouched(job, a) {
+			outcome.GraphUntouched = true
+		} else {
+			logger.Warn("graph job: a reload stopped part way; a full load replaces it", "failure", outcome.Error)
+			outcome.Error = reloadStopped(a.version)
+		}
 	}
 	return outcome
 }

@@ -191,7 +191,7 @@ test("an agent's run shows its request, what it read and asked, and its answer",
   await page.goto(`${O}/usage/${workflow}`);
   await page.getByRole("button", { name: "Delete" }).click();
   await page
-    .getByRole("dialog", { name: "Delete Renewal desk?" })
+    .getByRole("dialog", { name: "Delete “Renewal desk”?" })
     .getByRole("button", { name: "Delete use case" })
     .click();
   await expect(page).toHaveURL(new RegExp(`${O}/usage$`));

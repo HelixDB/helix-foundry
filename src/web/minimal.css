@@ -888,18 +888,6 @@ td {
 .settings-panel .modal-actions {
   flex-wrap: wrap;
 }
-.tabs {
-  border-color: var(--border);
-}
-.tabs button {
-  font-size: 13px;
-  color: var(--muted);
-}
-.tabs button.active {
-  color: var(--hf-text);
-  border-color: var(--hf-muted);
-  background: transparent;
-}
 .graph-node {
   background: var(--hf-field);
   border-color: var(--border);
@@ -1146,10 +1134,6 @@ td {
   }
   .settings-panel .pad {
     padding: 18px;
-  }
-  .tabs button {
-    padding: 11px;
-    font-size: 12px;
   }
   .workspace-menu-content {
     max-width: 230px;

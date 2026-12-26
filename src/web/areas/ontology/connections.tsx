@@ -2,7 +2,7 @@ import "../data/data.css";
 import "../documents/documents.css";
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cable, Folder, FolderOpen, Plus, Sparkles } from "lucide-react";
 import {
   Button,
@@ -18,7 +18,10 @@ import {
   Tag,
   connectorLabel,
   plural,
+  useIntentPrefetch,
 } from "../../kit";
+import { preloadArea } from "../../area-loaders";
+import { connectorKindsQuery } from "../data/data-api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorBadge } from "../data/model";
@@ -33,6 +36,7 @@ import {
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
+import { errorText } from "../../api";
 
 // /ontology/:ontologyId/connections (?status= filters its documents): what
 // the ontology reads, read only. First the connections its current version
@@ -46,7 +50,9 @@ import { useSources } from "./sources";
 export function ConnectionsPage() {
   const { id, role } = useWorkspace(),
     manage = canManage(role),
-    { id: o, ontology } = useOntology();
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient(),
+    intent = useIntentPrefetch();
   const versionId = ontology.currentVersionId || "";
   const version = useQuery({
     ...ontologyQueries.version(id, o, versionId),
@@ -113,7 +119,7 @@ export function ConnectionsPage() {
             <EmptyState
               icon={Cable}
               title="Couldn’t load its connections"
-              text={(version.error || sources.error)?.message}
+              text={errorText(version.error ?? sources.error)}
               action={
                 <Button
                   onClick={() => {
@@ -139,7 +145,15 @@ export function ConnectionsPage() {
               action={
                 manage && (
                   <>
-                    <ButtonLink icon={Plus} to={paths.newConnector()}>
+                    <ButtonLink
+                      icon={Plus}
+                      to={paths.newConnector()}
+                      // The kinds to add, and the Data area's code.
+                      {...intent(() => {
+                        preloadArea(paths.newConnector());
+                        void qc.prefetchQuery(connectorKindsQuery(id));
+                      })}
+                    >
                       Add data
                     </ButtonLink>
                     <ButtonLink
@@ -170,7 +184,7 @@ export function ConnectionsPage() {
           ) : !sets.data ? (
             <p className="dt-note">
               <span role="alert">
-                Couldn’t load the document sets: {sets.error?.message}
+                Couldn’t load the document sets. {errorText(sets.error)}
               </span>{" "}
               <Button
                 size="sm"
@@ -246,6 +260,8 @@ function ConnectionsGrid({
       getRowKey={(c) => c.id}
       rowHeight={44}
       onRowClick={(c) => navigate(paths.connection(c.id))}
+      typeIcons={false}
+      pinFirst
       columns={[
         {
           key: "name",
@@ -256,16 +272,14 @@ function ConnectionsGrid({
               <SourceLogo source={c.connector.kind} size={18} />
               <Link
                 to={paths.connection(c.id)}
-                className="on-row-link dc-clip"
-                title={c.name}
-                onClick={(e) => e.stopPropagation()}
+                className="on-row-link hf-grid-text"
               >
                 {c.name}
               </Link>
             </span>
           ),
         },
-        { key: "kind", label: "Kind", width: 130 },
+        { key: "kind", label: "Kind", width: 130, hideBelow: 720 },
         {
           key: "status",
           label: "Status",
@@ -285,11 +299,8 @@ function ConnectionsGrid({
           key: "reads",
           label: "Reads",
           width: 280,
-          render: (c) => (
-            <span className="on-cell-text" title={c.reads}>
-              {c.reads}
-            </span>
-          ),
+          grow: true,
+          render: (c) => c.reads,
         },
       ]}
     />

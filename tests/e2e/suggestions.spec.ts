@@ -19,7 +19,8 @@ const suggestions = (page: Page) =>
   cards = (page: Page) => suggestions(page).locator(":scope > li"),
   dismissOf = (card: ReturnType<typeof cards>) =>
     card.getByRole("button", { name: "Dismiss", exact: true });
-// A dismissal's Undo window (index.tsx UNDO_MS), and then some.
+// A dismissal's Undo window: its toast's readTime with a button (the kit's
+// toasts.ts), 6 s.
 const UNDO = 6_000;
 
 // Makes version 3 current and loads it; again, loads the current version
@@ -367,7 +368,7 @@ test("takes a dismissal back with Undo, before it is sent", async ({
   await dismissOf(cards(page).first()).click();
   await expect(cards(page)).toHaveCount(3);
   await page
-    .getByRole("status")
+    .locator(".hf-toast")
     .filter({ hasText: "Suggestion dismissed." })
     .getByRole("button", { name: "Undo" })
     .click();

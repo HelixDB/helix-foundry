@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Link2Off, Plug } from "lucide-react";
 import type { GetPartnerAppAuthorizationResponse } from "../../../shared/wfe";
 import { trackBeforeLeaving, trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   EmptyState,
@@ -113,7 +113,7 @@ export function PartnerAuthorizePage() {
         title="This app can’t connect"
         text={
           auth.error
-            ? sentence(auth.error.message)
+            ? errorText(auth.error)
             : "Helix’s answer didn’t go back to the app. Start connecting from the app again."
         }
       />
@@ -127,7 +127,7 @@ export function PartnerAuthorizePage() {
         title="Couldn’t read your workspaces"
         text={
           me.error || list.error
-            ? sentence((me.error || list.error)!.message)
+            ? errorText(me.error || list.error)
             : "Try again in a moment."
         }
         action={
@@ -323,7 +323,7 @@ function ConsentSources({
     return (
       <>
         <p role="alert" className="hf-form-error">
-          Couldn’t load the workspace’s sources. {data.failed.message}
+          Couldn’t load the workspace’s sources. {errorText(data.failed)}
         </p>
         <Button size="sm" onClick={data.retry}>
           Retry
@@ -337,7 +337,7 @@ function ConsentSources({
       <>
         <p role="alert" className="hf-form-error">
           Couldn’t read the workspace’s connected apps.{" "}
-          {sentence(installs.error.message)}
+          {errorText(installs.error)}
         </p>
         <div className="hf-form-actions">
           <Button size="sm" onClick={() => void installs.refetch()}>
@@ -381,7 +381,7 @@ function ConsentSources({
       clearSlackReturn(tabStorage());
       window.location.assign(back);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setPending(false);
     }
   };

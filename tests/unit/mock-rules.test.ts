@@ -10,6 +10,7 @@ import { contractErrors } from "../../mock/agent-contract";
 import {
   answer,
   compile,
+  dateSpan,
   evaluate,
   ianaZone,
   readsOf,
@@ -658,6 +659,84 @@ key = ["deal_id"]
       expect(answer(ret), JSON.stringify(ret)).toMatchObject({
         error: { code: "invalid" },
       });
+  });
+
+  it("compares a date with a month or year by its days, as the engine does", () => {
+    const g = new MockGraph().view("load_1");
+    // As the engine's own fixtures (extraction/tests/typed.rs): a date to
+    // the month only is its own text, ordered with the days.
+    for (const [k, issued_on] of [
+      ["i1", "2026-08-01"],
+      ["i2", "2026-10-01"],
+      ["i3", "2026-08"],
+      ["i4", "2026-09-15"],
+      ["i5", undefined],
+      ["i6", "2026-09-29"],
+    ] as const)
+      g.addNode("Invoice", {
+        entity_key: k,
+        invoice_id: k,
+        name: k,
+        ...(issued_on ? { issued_on } : {}),
+      });
+    // A rule with a sign or abs is the engine's alone: the mock leaves it out.
+    const model = evaluate(
+      g,
+      compile(`version = "draft"
+[types.Invoice]
+description = "A bill."
+props = { invoice_id = "string", issued_on = "date", amount = "float" }
+key = ["invoice_id"]
+
+[rules.large_debit]
+description = "A debit of over 1000."
+datalog = "large_debit(x) :- Invoice(x), abs(x.amount) > 1000, -x.amount > 0."
+`),
+    );
+    const answerOf = (op: string, value: unknown) =>
+      read(model, {
+        query: {
+          start: {
+            type: "Invoice",
+            where: [{ prop: "issued_on", op, value }],
+          },
+          return: { count: {} },
+        } as never,
+      });
+    const count = (op: string, value: unknown) => {
+      const a = answerOf(op, value);
+      if (!("ok" in a)) throw new Error(JSON.stringify(a));
+      return (a.ok as { result: { count: number } }).result.count;
+    };
+    expect(count("=", "2026-09")).toBe(2);
+    expect(count("=", "2026-08")).toBe(2);
+    expect(count("=", "2026")).toBe(5);
+    expect(count("<=", "2026-08")).toBe(2);
+    expect(count(">", "2026-09")).toBe(1);
+    expect(count("<", "2026-09")).toBe(2);
+    expect(count(">=", "2026-09")).toBe(3);
+    // A day stays exact.
+    expect(count("=", "2026-09-15")).toBe(1);
+    // Outside a month is two ranges; a value that's no date is refused,
+    // saying the forms it takes, never a silent 0.
+    expect(answerOf("!=", "2026-09")).toMatchObject({
+      error: {
+        code: "invalid",
+        pointer: "/start/where/0/value",
+        message: expect.stringContaining("is two ranges"),
+      },
+    });
+    for (const bad of ["September", "2026-13", "2026-02-30", 2026])
+      expect(answerOf("=", bad), String(bad)).toMatchObject({
+        error: {
+          code: "invalid",
+          pointer: "/start/where/0/value",
+          message: expect.stringContaining("an ISO month or year"),
+        },
+      });
+    expect(dateSpan("2028-02")).toEqual(["2028-02", "2028-02-29"]);
+    expect(dateSpan("2026")).toEqual(["2026", "2026-12-31"]);
+    expect(dateSpan("2026-03-14")).toBeUndefined();
   });
 
   it("takes dates' least and greatest, and groups by calendar period, as the engine does (contract 4.38.0)", () => {

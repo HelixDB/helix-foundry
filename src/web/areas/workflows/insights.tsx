@@ -6,7 +6,7 @@
 // its task goes and why: a strip of its numbers with where its runs went,
 // then its runs, then what to change for it. Both narrow to one who started
 // runs and a window; counts stand in for rates of too few runs (MIN_SAMPLE).
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
@@ -16,10 +16,13 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
+  matchByDataKey,
+  type RectangleProps,
 } from "recharts";
 import type {
   FoundryWorkflowInsightIssue,
@@ -29,16 +32,19 @@ import type {
 import {
   Button,
   ButtonLink,
+  ChartTip,
   EmptyState,
   FilterSelect,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   Tag,
   cx,
   formatNumber,
-  formatRelative,
+  formatDate,
   plural,
+  useChartMotion,
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -54,9 +60,11 @@ import {
   VERDICT_LABELS,
   callsPerRun,
   claimsOf,
+  dayTicks,
   funnelSteps,
   funnelText,
   gapKindLabel,
+  heldDomain,
   insightChange,
   insightSeries,
   issueKey,
@@ -70,19 +78,17 @@ import {
   suggestionGoal,
   verdictParts,
   verdictRuns,
+  type ChartDomain,
   type InsightMetric,
   type Verdict,
 } from "./model";
+import { errorText } from "../../api";
 
 const METRICS = Object.keys(INSIGHT_METRICS) as InsightMetric[];
 // The issues a list shows before Show all.
 const ISSUES_SHOWN = 5;
-const day = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+// A UTC day ("2026-12-03") the insights count by, as that day: "Dec 3".
+const day = (date: string) => formatDate(date, false);
 
 /** The window, metric and who started the runs a page shows, and the read of them. */
 export function useInsights(workflowId?: string) {
@@ -197,7 +203,7 @@ export function InsightsPending({ state }: { state: InsightsState }) {
       size="sm"
       icon={Sparkles}
       title="Couldn’t read what the runs came to"
-      text={query.error?.message}
+      text={errorText(query.error)}
       action={<Button onClick={() => void query.refetch()}>Retry</Button>}
     />
   );
@@ -234,7 +240,10 @@ export function VerdictBar({
   );
 }
 
-/** Runs a day, as a tiny line. */
+/**
+ * Runs a day, as a tiny line. Its days are keyed by how long ago they were,
+ * so a new window slides them from today's edge rather than redrawing.
+ */
 export function Spark({
   values,
   label,
@@ -242,13 +251,18 @@ export function Spark({
   values: (number | undefined)[];
   label: string;
 }) {
-  const data = values.map((value, i) => ({ i, value }));
+  const motion = useChartMotion(values, 360);
+  const data = values.map((value, i) => ({
+    ago: values.length - 1 - i,
+    value,
+  }));
   return (
     <div className="wf-spark" role="img" aria-label={label}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart
           data={data}
           margin={{ top: 2, right: 0, bottom: 0, left: 0 }}
+          accessibilityLayer={false}
         >
           <Area
             type="monotone"
@@ -257,8 +271,8 @@ export function Spark({
             strokeWidth={2}
             fill="var(--hf-chart-1)"
             fillOpacity={0.1}
-            connectNulls
-            isAnimationActive={false}
+            {...motion.series}
+            animationMatchBy={matchByDataKey("ago")}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -319,8 +333,8 @@ export function ImpactCards({
         const body = (
           <>
             <span className="wf-card-label">{m.label}</span>
-            <span className="wf-card-value">{value.text}</span>
-            <span className="wf-card-detail">
+            <span className="wf-card-figure">
+              <span className="wf-card-value">{value.text}</span>
               {change && change.tone !== "flat" && (
                 <span
                   className={`wf-change is-${change.tone}`}
@@ -329,6 +343,8 @@ export function ImpactCards({
                   {change.text}
                 </span>
               )}
+            </span>
+            <span className="wf-card-detail">
               {metricDetail(key, t, value.few)}
             </span>
           </>
@@ -353,35 +369,13 @@ export function ImpactCards({
   );
 }
 
-function ChartTip({
-  active,
-  label,
-  rows,
-}: {
-  active?: boolean;
-  label?: string;
-  rows: { key: string; label: string; value: string; color?: string }[];
-}) {
-  if (!active || !rows.length) return null;
-  return (
-    <div className="wf-tip">
-      <strong>{label && day(label)}</strong>
-      {rows.map((r) => (
-        <span key={r.key}>
-          <span>
-            {r.color && <i style={{ background: r.color }} aria-hidden />}
-            {r.label}
-          </span>
-          <span>{r.value}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
 /**
  * The chosen metric by day, in a panel. Runs a day show as bars; a rate as a
- * line, a dot while only one day has a value (a line needs two).
+ * line, a dot on a day with a value but none beside it (a line needs two),
+ * dashed across days with no value. A new window or rate moves the marks from
+ * where they are (days matched by date), the axis holding while the data
+ * still fits it; the labels are dates every window shares. The keyboard
+ * scrubs the chart (recharts' layer), and a table under it says the same.
  */
 export function TrendPanel({
   data,
@@ -390,19 +384,38 @@ export function TrendPanel({
   data: FoundryWorkflowInsights;
   metric: InsightMetric;
 }) {
+  const [width, setWidth] = useState(0);
+  const held = useRef<ChartDomain>(undefined);
   const m = INSIGHT_METRICS[metric];
   const rolling = m.share ? rollingDays(data.days || 0) : 1;
-  const series = insightSeries(metric, data.series, rolling);
-  const tickEvery = Math.max(1, Math.ceil(series.length / 8));
-  const ticks = series.filter((_, i) => i % tickEvery === 0).map((d) => d.date);
+  // Kept while the read is, so a re-render never restarts a move.
+  const series = useMemo(
+    () => insightSeries(metric, data.series, rolling),
+    [metric, data.series, rolling],
+  );
+  const days = useMemo(
+    () => (data.series || []).map(verdictDay),
+    [data.series],
+  );
+  // Runs are bars, a rate a line: a switch between them remounts the panel
+  // (its caller keys it so), so only a change within one kind moves.
+  const motion = useChartMotion(metric === "runs" ? days : series);
+  // The plot is the chart less its y axis (60px) and margins.
+  const ticks = dayTicks(
+    series.map((d) => d.date),
+    width - 66,
+  );
   const axis = {
     stroke: "var(--hf-border)",
     tick: { fill: "var(--hf-muted)", fontSize: 11 },
     tickLine: false,
   };
+  const scale = (max: number) =>
+    (held.current = heldDomain(max, held.current, true));
+  const tip = { ...motion.tip, position: { y: 0 } };
+  const match = matchByDataKey("date");
   if (metric === "runs") {
     // Runs a day, stacked by verdict: how many, and how the ontology did.
-    const days = (data.series || []).map(verdictDay);
     const keys = [...VERDICTS, "not_called", "pending"].filter((k) =>
       days.some((d) => Number(d[k]) > 0),
     );
@@ -418,10 +431,20 @@ export function TrendPanel({
         : k === "not_called"
           ? "Didn’t use the ontology"
           : VERDICT_LABELS[k as Verdict].label;
+    // The topmost verdict a day has runs of, whose segment is rounded.
+    const top = (d: Record<string, number | string>) =>
+      keys.findLast((k) => Number(d[k]) > 0);
+    const y = scale(
+      Math.max(
+        0,
+        ...days.map((d) => keys.reduce((n, k) => n + Number(d[k]), 0)),
+      ),
+    );
+    const title = "Runs a day, by how much the ontology helped";
     return (
       <Panel
-        title="Runs a day, by how much the ontology helped"
-        subtitle={`The last ${data.days} days, by the day each run started.${data.truncated ? " The newest 5,000 runs." : ""}`}
+        title={title}
+        subtitle={`The last ${data.days} days, by the UTC day each run started.${data.truncated ? " The newest 5,000 runs." : ""}`}
       >
         <ul className="wf-legend" aria-label="Verdicts">
           {keys.map((k) => (
@@ -431,11 +454,16 @@ export function TrendPanel({
             </li>
           ))}
         </ul>
-        <div className="wf-chart" role="img" aria-label="Runs a day by verdict">
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="wf-chart">
+          <ResponsiveContainer
+            width="100%"
+            height="100%"
+            onResize={(w) => setWidth(w)}
+          >
             <BarChart
               data={days}
-              margin={{ top: 4, right: 4, bottom: 0, left: -18 }}
+              aria-label="Runs a day by verdict: arrow keys move between days"
+              margin={{ top: 4, right: 24, bottom: 0, left: -18 }}
               barCategoryGap={2}
             >
               <CartesianGrid
@@ -446,90 +474,185 @@ export function TrendPanel({
               <XAxis
                 dataKey="date"
                 ticks={ticks}
+                interval={0}
                 tickFormatter={day}
                 {...axis}
               />
-              <YAxis allowDecimals={false} {...axis} axisLine={false} />
-              <Tooltip
-                cursor={{ fill: "var(--hf-border)", fillOpacity: 0.4 }}
-                content={({ active, label, payload }) => (
-                  <ChartTip
-                    active={active}
-                    label={String(label ?? "")}
-                    rows={(payload || [])
-                      .filter((p) => Number(p.value) > 0)
-                      .reverse()
-                      .map((p) => ({
-                        key: String(p.dataKey),
-                        label: name(String(p.dataKey)),
-                        value: String(p.value),
-                        color: color(String(p.dataKey)),
-                      }))}
-                  />
-                )}
+              <YAxis
+                {...axis}
+                axisLine={false}
+                domain={[0, y.top]}
+                ticks={y.ticks}
               />
-              {keys.map((k, i) => (
+              <Tooltip
+                {...tip}
+                cursor={{ fill: "var(--hf-border)", fillOpacity: 0.4 }}
+                content={({ active, label, payload }) =>
+                  active && (
+                    <ChartTip
+                      title={day(String(label ?? ""))}
+                      rows={(payload || [])
+                        .filter((p) => Number(p.value) > 0)
+                        .reverse()
+                        .map((p) => ({
+                          key: String(p.dataKey),
+                          label: name(String(p.dataKey)),
+                          value: formatNumber(Number(p.value)),
+                          swatch: color(String(p.dataKey)),
+                        }))}
+                      note={
+                        (payload || []).some((p) => Number(p.value) > 0)
+                          ? undefined
+                          : "No runs"
+                      }
+                    />
+                  )
+                }
+              />
+              {keys.map((k) => (
                 <Bar
                   key={k}
                   dataKey={k}
                   stackId="runs"
                   fill={color(k)}
-                  radius={i === keys.length - 1 ? [2, 2, 0, 0] : 0}
-                  isAnimationActive={false}
+                  {...motion.series}
+                  animationMatchBy={match}
+                  shape={(
+                    props: RectangleProps & {
+                      payload?: Record<string, number | string>;
+                    },
+                  ) => (
+                    <Rectangle
+                      {...props}
+                      radius={
+                        props.payload && top(props.payload) === k
+                          ? [4, 4, 0, 0]
+                          : 0
+                      }
+                    />
+                  )}
                 />
               ))}
             </BarChart>
           </ResponsiveContainer>
         </div>
+        <table className="hf-sr-only">
+          <caption>{title}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day (UTC)</th>
+              {keys.map((k) => (
+                <th key={k} scope="col">
+                  {name(k)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={String(d.date)}>
+                <th scope="row">{day(String(d.date))}</th>
+                {keys.map((k) => (
+                  <td key={k}>{formatNumber(Number(d[k]))}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </Panel>
     );
   }
   const color =
     m.better === "down" ? "var(--hf-verdict-misleading)" : "var(--hf-chart-1)";
-  const points = series.filter((d) => d.value !== undefined).length;
+  // A day with a value and none either side has no segment of its own.
+  const alone = (i: number) =>
+    series[i]?.value !== undefined &&
+    series[i - 1]?.value === undefined &&
+    series[i + 1]?.value === undefined;
+  const y = m.share
+    ? undefined
+    : scale(Math.max(0, ...series.map((d) => d.value ?? 0)));
+  const title = `${m.label}, by day`;
   return (
     <Panel
-      title={`${m.label}, by day`}
-      subtitle={`The last ${data.days} days, by the day each run started${rolling > 1 ? `; each day over the ${rolling} days up to it` : ""}.${data.truncated ? " The newest 5,000 runs." : ""}`}
+      title={title}
+      subtitle={`The last ${data.days} days, by the UTC day each run started${rolling > 1 ? `; each day over the ${rolling} days up to it` : ""}.${data.truncated ? " The newest 5,000 runs." : ""}`}
     >
-      <div className="wf-chart" role="img" aria-label={`${m.label} by day`}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="wf-chart">
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          onResize={(w) => setWidth(w)}
+        >
           <AreaChart
             data={series}
-            margin={{ top: 4, right: 4, bottom: 0, left: -18 }}
+            aria-label={`${m.label} by day: arrow keys move between days`}
+            margin={{ top: 4, right: 24, bottom: 0, left: -18 }}
           >
             <CartesianGrid
               vertical={false}
               stroke="var(--hf-border)"
               strokeOpacity={0.5}
             />
-            <XAxis dataKey="date" ticks={ticks} tickFormatter={day} {...axis} />
+            <XAxis
+              dataKey="date"
+              ticks={ticks}
+              interval={0}
+              tickFormatter={day}
+              {...axis}
+            />
             <YAxis
               {...axis}
               axisLine={false}
-              allowDecimals={!m.share ? false : undefined}
-              domain={m.share ? [0, 1] : [0, "auto"]}
+              domain={y ? [0, y.top] : [0, 1]}
+              ticks={y?.ticks}
               tickFormatter={(v: number) => (m.share ? m.format(v) : String(v))}
             />
             <Tooltip
+              {...tip}
               cursor={{ stroke: "var(--hf-border-strong)" }}
-              content={({ active, label, payload }) => (
-                <ChartTip
-                  active={active}
-                  label={String(label ?? "")}
-                  rows={
-                    payload?.[0]?.value === undefined
-                      ? [{ key: "none", label: "No assessed runs", value: "" }]
-                      : [
-                          {
-                            key: "value",
-                            label: m.label,
-                            value: m.format(Number(payload[0].value)),
-                          },
-                        ]
-                  }
-                />
-              )}
+              content={({ active, label, payload }) => {
+                const value = payload?.find(
+                  (p) => p.dataKey === "value",
+                )?.value;
+                return (
+                  active && (
+                    <ChartTip
+                      title={day(String(label ?? ""))}
+                      rows={
+                        value === undefined
+                          ? []
+                          : [
+                              {
+                                key: "value",
+                                label: m.label,
+                                value: m.format(Number(value)),
+                              },
+                            ]
+                      }
+                      note={
+                        value === undefined ? "No assessed runs" : undefined
+                      }
+                    />
+                  )
+                );
+              }}
+            />
+            {/* Days with no value, bridged apart from the data: dashed,
+                muted, under the line. */}
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke="var(--hf-muted)"
+              strokeWidth={1.5}
+              strokeDasharray="2 4"
+              fill="none"
+              connectNulls
+              dot={false}
+              activeDot={false}
+              tooltipType="none"
+              {...motion.series}
+              animationMatchBy={match}
             />
             <Area
               type="monotone"
@@ -538,14 +661,38 @@ export function TrendPanel({
               strokeWidth={2}
               fill={color}
               fillOpacity={0.1}
-              connectNulls
-              dot={points < 2 ? { r: 4, fill: color, stroke: color } : false}
+              connectNulls={false}
+              dot={({ index, cx, cy }) =>
+                alone(index) && cx !== undefined && cy !== undefined ? (
+                  <circle cx={cx} cy={cy} r={4} fill={color} stroke={color} />
+                ) : null
+              }
               activeDot={{ r: 4 }}
-              isAnimationActive={false}
+              {...motion.series}
+              animationMatchBy={match}
             />
           </AreaChart>
         </ResponsiveContainer>
       </div>
+      <table className="hf-sr-only">
+        <caption>{title}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day (UTC)</th>
+            <th scope="col">{m.label}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {series.map((d) => (
+            <tr key={d.date}>
+              <th scope="row">{day(d.date)}</th>
+              <td>
+                {d.value === undefined ? "No assessed runs" : m.format(d.value)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </Panel>
   );
 }
@@ -578,8 +725,8 @@ export function StatStrip({ data }: { data: FoundryWorkflowInsights }) {
             className={cx("wf-strip-cell", c.alert && "is-alert")}
           >
             <dt>{c.label}</dt>
-            <dd className="wf-strip-value">{c.value}</dd>
-            <dd className="wf-strip-detail">
+            <dd className="wf-card-figure">
+              <span className="wf-strip-value">{c.value}</span>
               {c.change && c.change.tone !== "flat" && (
                 <span
                   className={`wf-change is-${c.change.tone}`}
@@ -588,8 +735,8 @@ export function StatStrip({ data }: { data: FoundryWorkflowInsights }) {
                   {c.change.text}
                 </span>
               )}
-              {c.detail}
             </dd>
+            <dd className="wf-strip-detail">{c.detail}</dd>
           </div>
         ))}
       </dl>
@@ -703,7 +850,7 @@ export function ChangesPanel({
           <>
             {" · latest "}
             <Link to={paths.workflowRun(o, s.lastWorkflowId, s.lastRunId)}>
-              {formatRelative(s.lastAt)}
+              <RelativeTime value={s.lastAt} />
             </Link>
           </>
         )}

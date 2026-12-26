@@ -16,17 +16,43 @@ import (
 const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, client_token, lease_owner,
        lease_until, attempts, next_attempt_at, error, report, chunks_done, documents_done, documents_total, usd_micros,
        input_tokens, output_tokens, requested_by_user_id, created_at, started_at, finished_at, sources,
-       indexes_pending_since`
+       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at`
 
 // insertFoundryGraphJob inserts job as queued. The caller holds the
 // ontology's lock and has checked no job of it is live. ErrConflict means
 // the ontology has a live job, or one with the same client token.
+//
+// A reload (Kind FoundryGraphJobReload, with its Reload) is inserted with
+// the snapshots it reads (Sources), pinned as it is queued; no other kind
+// may carry a Reload, and only a reload is inserted with Sources.
 func (s *mysqlDB) insertFoundryGraphJob(ctx context.Context, job *model.FoundryGraphJob) error {
+	if (job.Kind == model.FoundryGraphJobReload) != (job.Reload != nil) {
+		return fmt.Errorf("foundry graph job %s is a %s with reload=%t", job.ID, job.Kind, job.Reload != nil)
+	}
+	var sources, subgraphs, remapFrom any
+	if job.Reload != nil {
+		names, err := json.Marshal(job.Reload.Subgraphs())
+		if err != nil {
+			return err
+		}
+		subgraphs = string(names)
+		if len(job.Sources) > 0 {
+			pins, err := json.Marshal(job.Sources)
+			if err != nil {
+				return err
+			}
+			sources = string(pins)
+		}
+		if from, ok := job.Reload.RemapFrom(); ok {
+			remapFrom = from
+		}
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_load_jobs
-  (id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, active_key, client_token, requested_by_user_id)
-VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?)`,
+  (id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, active_key, client_token, requested_by_user_id,
+   sources, subgraphs, remap_from_version_id)
+VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?, CAST(? AS JSON), CAST(? AS JSON), ?)`,
 		job.ID, job.WorkspaceID, job.OntologyID, job.VersionID, job.LoadID, string(job.Kind), string(job.Phase), job.ClientToken,
-		job.RequestedByUserID)
+		job.RequestedByUserID, sources, subgraphs, remapFrom)
 	if isDuplicateKey(err) {
 		return ErrConflict
 	}
@@ -204,6 +230,16 @@ func (s *mysqlDB) SetFoundryGraphJobSources(ctx context.Context, id, workerID st
 		return err
 	}
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs SET sources=CAST(? AS JSON)`+ownedFoundryGraphJob, string(raw), id, workerID)
+}
+
+// MarkFoundryGraphJobTouched records that an attempt of the job is about to
+// send the engine an Ingest, while workerID holds its lease; ErrNotFound
+// means it lost it. The first such attempt's time stays: a job once touched
+// may have written its load, so its failure queues a full refresh
+// (FoundryGraphJobOutcome.GraphUntouched).
+func (s *mysqlDB) MarkFoundryGraphJobTouched(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs SET graph_touched_at=COALESCE(graph_touched_at, NOW(6))`+
+		ownedFoundryGraphJob, id, workerID)
 }
 
 // RenewFoundryGraphJobLease extends the lease; ErrNotFound means workerID lost it.
@@ -511,6 +547,8 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 	switch {
 	case len(outcome.HeldSets) > 0 && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobBudgetExhausted):
 		return "", fmt.Errorf("foundry graph job outcome %q holds sets back, which only a budget stop does", outcome.Status)
+	case outcome.GraphUntouched && (outcome.RetryAt != nil || outcome.IngestDone || outcome.Status != model.FoundryGraphJobFailed):
+		return "", fmt.Errorf("foundry graph job outcome %q is untouched, which only a failure before Ingest is", outcome.Status)
 	case outcome.RetryAt != nil:
 	case outcome.Uncounted:
 		return "", fmt.Errorf("foundry graph job outcome %q is uncounted but not a retry", outcome.Status)
@@ -546,6 +584,9 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		if job.Kind == model.FoundryGraphJobDelete && outcome.Status == model.FoundryGraphJobBudgetExhausted {
 			return fmt.Errorf("foundry graph job %s deletes a load; it spends no budget", jobID)
 		}
+		if outcome.GraphUntouched && job.Kind != model.FoundryGraphJobReload {
+			return fmt.Errorf("foundry graph job %s is a %s; only a reload ends untouched", jobID, job.Kind)
+		}
 		// An Extract (its sweep, its value decisions) or an apply's diff may
 		// have changed reviews past the documents it recorded: the load's
 		// review cards are owed a full pass.
@@ -567,7 +608,8 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 			finish = model.FoundryGraphJobRetried
 			// A retry resumes where the tables are.
 			phase := job.Phase
-			if outcome.IngestDone && (job.Kind == model.FoundryGraphJobLoad || job.Kind == model.FoundryGraphJobApply) {
+			if outcome.IngestDone && (job.Kind == model.FoundryGraphJobLoad || job.Kind == model.FoundryGraphJobApply ||
+				job.Kind == model.FoundryGraphJobReload) {
 				phase = model.FoundryGraphJobDocuments
 			}
 			givenBack := 0
@@ -641,6 +683,19 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 				return tx.queueFullFoundryRefresh(ctx, o, job.VersionID, &model.FoundryGraphJob{ID: outcome.Next.RefreshID})
 			}
 		}
+		// So does a reload that may have written part of its selection: one
+		// that sent the engine an Ingest, whatever the auto-refresh setting
+		// (the load may be half new). One that ended untouched left the load
+		// as it was. The refresh's client token names the reload, so the
+		// subgraph's status finds it (FoundryReloadRefreshToken).
+		if job.Kind == model.FoundryGraphJobReload && outcome.Status == model.FoundryGraphJobFailed && !outcome.IngestDone &&
+			!outcome.GraphUntouched && o.DeletedAt == nil && o.CurrentLoadID != nil && *o.CurrentLoadID == job.LoadID {
+			if outcome.Next.RefreshID == "" {
+				return fmt.Errorf("a reload that ends failed needs the full refresh's id")
+			}
+			token := model.FoundryReloadRefreshToken(job.ID)
+			return tx.queueFullFoundryRefresh(ctx, o, job.VersionID, &model.FoundryGraphJob{ID: outcome.Next.RefreshID, ClientToken: &token})
+		}
 		if job.Kind == model.FoundryGraphJobApply && outcome.Status == model.FoundryGraphJobSucceeded && outcome.IngestDone &&
 			o.DeletedAt == nil && o.CurrentLoadID != nil && *o.CurrentLoadID == job.LoadID && !outcome.Next.RebuildBefore.IsZero() {
 			rebuilt, err := tx.queueFoundryRebuild(ctx, o, job, outcome.Next)
@@ -675,8 +730,10 @@ func (s *mysqlDB) endFoundryLoadWork(ctx context.Context, o *model.FoundryOntolo
 	switch job.Kind {
 	case model.FoundryGraphJobExtract:
 		return "", s.completeFoundryLoad(ctx, job.LoadID, status)
-	case model.FoundryGraphJobApply:
-		// What the apply brought the load's tables up to is what it pinned.
+	case model.FoundryGraphJobApply, model.FoundryGraphJobReload:
+		// What the apply or reload brought the load's tables up to is what
+		// it pinned. A reload writes no new load: no load_ready, no
+		// notification, as an apply.
 		if !ingestDone {
 			return "", nil
 		}
@@ -844,10 +901,11 @@ WHERE id=? AND origin='refresh' AND status IN ('ready', 'partial')`, *replaced);
 
 // dropFoundryLoadRows removes what Foundry keeps of a deleted load beside
 // its row: the decisions, documents, sources, access mark, resends,
-// extractions and heal fills it was written with.
+// extractions and heal fills it was written with, and its move between
+// versions.
 func (s *mysqlDB) dropFoundryLoadRows(ctx context.Context, loadID string) error {
 	for _, table := range []string{"foundry_load_decisions", "foundry_load_documents", "foundry_load_sources", "foundry_load_access",
-		"foundry_load_resends", "foundry_load_extractions", "foundry_heal_fills"} {
+		"foundry_load_resends", "foundry_load_extractions", "foundry_heal_fills", "foundry_load_moves"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE load_id=?`, loadID); err != nil {
 			return err
 		}
@@ -896,13 +954,13 @@ func (s *mysqlDB) queueAfterFoundryGraphJob(ctx context.Context, o *model.Foundr
 func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 	var job model.FoundryGraphJob
 	var kind, status, phase string
-	var clientToken, leaseOwner, errText, report, requestedBy, sources sql.NullString
-	var leaseUntil, startedAt, finishedAt, indexesPendingSince sql.NullTime
+	var clientToken, leaseOwner, errText, report, requestedBy, sources, subgraphs, remapFrom sql.NullString
+	var leaseUntil, startedAt, finishedAt, indexesPendingSince, graphTouchedAt sql.NullTime
 	p, spend := &job.Progress, &job.Spend
 	if err := scanner.Scan(&job.ID, &job.WorkspaceID, &job.OntologyID, &job.VersionID, &job.LoadID, &kind, &status, &phase, &clientToken,
 		&leaseOwner, &leaseUntil, &job.Attempts, &job.NextAttemptAt, &errText, &report, &p.ChunksDone, &p.DocumentsDone,
 		&p.DocumentsTotal, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &requestedBy, &job.CreatedAt, &startedAt,
-		&finishedAt, &sources, &indexesPendingSince,
+		&finishedAt, &sources, &indexesPendingSince, &subgraphs, &remapFrom, &graphTouchedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -918,6 +976,24 @@ func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 			return nil, fmt.Errorf("decode load job %s sources: %w", job.ID, err)
 		}
 	}
+	if (job.Kind == model.FoundryGraphJobReload) != subgraphs.Valid {
+		return nil, fmt.Errorf("foundry graph job %s is a %s with subgraphs=%t", job.ID, kind, subgraphs.Valid)
+	}
+	if subgraphs.Valid {
+		var names []string
+		if err := json.Unmarshal([]byte(subgraphs.String), &names); err != nil {
+			return nil, fmt.Errorf("decode reload job %s subgraphs: %w", job.ID, err)
+		}
+		var from *string
+		if remapFrom.Valid {
+			from = &remapFrom.String
+		}
+		reload, err := model.NewFoundryReload(names, from)
+		if err != nil {
+			return nil, fmt.Errorf("reload job %s: %w", job.ID, err)
+		}
+		job.Reload = &reload
+	}
 	for _, f := range []struct {
 		src sql.NullString
 		dst **string
@@ -930,7 +1006,7 @@ func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 		src sql.NullTime
 		dst **time.Time
 	}{{leaseUntil, &job.LeaseUntil}, {startedAt, &job.StartedAt}, {finishedAt, &job.FinishedAt},
-		{indexesPendingSince, &job.IndexesPendingSince}} {
+		{indexesPendingSince, &job.IndexesPendingSince}, {graphTouchedAt, &job.GraphTouchedAt}} {
 		if f.src.Valid {
 			*f.dst = &f.src.Time
 		}

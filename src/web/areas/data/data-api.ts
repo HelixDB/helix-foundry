@@ -8,6 +8,7 @@ import type {
   ConnectorConfig,
   ConnectorResponse,
   ConnectorSignInResponse,
+  ConnectorSync,
   ConnectorSyncResponse,
   CreateConnectorRequest,
   CreateFoundryEventSourceTokenResponse,
@@ -259,15 +260,20 @@ export const cancelSyncs = async (
   syncIds: string[],
 ) => {
   // Nothing to cancel is no cancel to report.
-  if (!syncIds.length) return;
-  for (const syncId of syncIds)
-    await api<ConnectorSyncResponse>(
+  if (!syncIds.length) return [];
+  // Each sync as its cancel left it.
+  const cancelled: ConnectorSync[] = [];
+  for (const syncId of syncIds) {
+    const r = await api<ConnectorSyncResponse | undefined>(
       `${foundry(workspaceId)}/connector-syncs/${enc(syncId)}:cancel`,
       {},
     );
+    if (r?.sync) cancelled.push(r.sync);
+  }
   trackEvent("connector_sync_cancelled", {
     kind: isKnownKind(kind) ? kind : "other",
   });
+  return cancelled;
 };
 
 // Connecting by signing in at the provider (GitHub, Linear): a sign-in is

@@ -45,7 +45,7 @@ export async function shot(
     animations: "disabled",
     caret: "hide",
     // A toast from the step before is not part of the page either.
-    style: ".toast, .hf-toast { display: none !important; }",
+    style: ".toast, .hf-toaster { display: none !important; }",
   });
 }
 

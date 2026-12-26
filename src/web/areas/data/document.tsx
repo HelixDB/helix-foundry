@@ -19,7 +19,7 @@ import type {
   FoundryOntology,
   ListOntologiesResponse,
 } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import {
@@ -32,13 +32,13 @@ import {
   Page,
   PageHeader,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   StatusBadge,
   Tag,
   connectorLabel,
   formatDate,
-  formatRelative,
 } from "../../kit";
 import { DeepReadCallout, isScan } from "../documents/deep-read";
 import { DocumentView, PdfReadCallout } from "../documents/document-view";
@@ -147,7 +147,16 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
   if (doc.isPending)
     return (
       <Page>
-        <PageHeader breadcrumbs={crumbs} title="Document" />
+        <PageHeader
+          breadcrumbs={crumbs}
+          icon={
+            <span className="dc-table-icon">
+              <FileText size={18} aria-hidden />
+            </span>
+          }
+          eyebrow="Document"
+          loading={{ meta: true, actions: true }}
+        />
         <SkeletonText lines={6} />
       </Page>
     );
@@ -162,7 +171,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
               ? "This document doesn’t exist in this workspace"
               : "Couldn’t load this document"
           }
-          text={doc.error?.message}
+          text={errorText(doc.error)}
           action={
             <ButtonLink to={paths.dataDocuments()}>
               Back to Documents
@@ -214,7 +223,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       notify(`Deleted ${d.name}.`);
       navigate(paths.dataDocuments());
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
       setDeleting(false);
     } finally {
       setPending(false);
@@ -257,9 +266,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
             <>
               {set && <Tag icon={FolderOpen}>{set.name}</Tag>}
               <span>{formatBytes(d.sizeBytes)}</span>
-              <span title={formatDate(d.createdAt || "")}>
-                Uploaded {formatRelative(d.createdAt || "")}
-              </span>
+              <RelativeTime value={d.createdAt || ""} prefix="Uploaded " />
             </>
           )
         }
@@ -482,10 +489,11 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       {moving && <MoveDialog document={d} onClose={() => setMoving(false)} />}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${d.name}?`}
+          title={`Delete “${d.name}”?`}
           description={`It’s removed from Foundry now. What loads read from it stays in their ontologies’ databases.${mappedBy.length ? ` ${mapsText(mappedBy, name)}: the next load of ${mappedBy.length === 1 ? "it" : "each"} fails until the version is revised to stop mapping it, or the file is uploaded again.` : ""}`}
-          confirmLabel="Delete"
+          confirmLabel="Delete document"
           tone="danger"
+          permanent
           pending={pending}
           onConfirm={remove}
           onCancel={() => setDeleting(false)}
@@ -552,8 +560,8 @@ function RowsPanel({
           />
         ) : (
           read.state === "ready" && (
-            <p>
-              <Table2 size={14} aria-hidden />{" "}
+            <p className="dc-rows-read">
+              <Table2 size={14} aria-hidden />
               {read.rows === undefined
                 ? "Its rows were read."
                 : `${read.rows.toLocaleString("en-US")} ${read.rows === 1 ? "row" : "rows"} read.`}

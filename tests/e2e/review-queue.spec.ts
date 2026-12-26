@@ -175,7 +175,9 @@ test("offers a second person a re-check of another's queue decision, with what t
   );
   await held.getByRole("button", { name: "Reject" }).click();
   const decision = (await (await saved).json()).results[0].decision;
-  await expect(page.locator(".rv-toast")).toContainText("Rejected.");
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Rejected." }),
+  ).toBeVisible();
   const id = sampledId();
   await page.route(/\/review-spot-checks(:draw)?$/, async (route) => {
     const response = await route.fetch();

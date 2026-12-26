@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundryRelayLink } from "../../../shared/wfe";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
   Button,
   ConfirmDialog,
@@ -11,7 +11,7 @@ import {
   formatDate,
   formatNumber,
 } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { useWorkspace, LoadFailed } from "../../ui";
 import { relayLinksKey, relayLinksQuery, revokeRelayLink } from "./relay-api";
 
 // Connectors › Slack's linked Foundry installs (hosted, owners and admins):
@@ -39,7 +39,7 @@ export function RelayLinks() {
       notify(`${revoking.name || "The install"} is revoked`);
       setRevoking(null);
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(false);
     }
@@ -56,12 +56,11 @@ export function RelayLinks() {
         </div>
       ) : links.error ? (
         <div className="wk-pad">
-          <p role="alert" className="hf-form-error">
-            Couldn’t read the linked installs. {links.error.message}
-          </p>
-          <Button size="sm" onClick={() => void links.refetch()}>
-            Retry
-          </Button>
+          <LoadFailed
+            what="the linked installs"
+            error={links.error}
+            retry={links.refetch}
+          />
         </div>
       ) : links.data.length ? (
         <ul
@@ -113,9 +112,13 @@ export function RelayLinks() {
       )}
       {revoking && (
         <ConfirmDialog
-          title={`Revoke ${revoking.name || "this install"}?`}
+          title={
+            revoking.name
+              ? `Revoke “${revoking.name}”?`
+              : "Revoke this install?"
+          }
           description="Its link stops working, and Helix Foundry leaves the Slack workspaces it serves through it. Its owner can link it again."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke install"
           tone="danger"
           pending={pending}
           onConfirm={revoke}

@@ -22,7 +22,11 @@ import (
 //
 // Bulk history comes from Amazon's reports (orders, settlements, returns,
 // listings), Finances (transactions, payouts) and Data Kiosk (sales and
-// traffic by day). Every date-windowed table starts at the history start
+// traffic by day). The owner may add optional tables (settings.extra_tables,
+// amazon_seller_streams.go): each transaction's fee breakdowns, flat, and
+// report streams of fees, storage, reimbursements, removals, stranded
+// inventory, replacements and the seller's service metrics. Every
+// date-windowed table starts at the history start
 // (settings.history_start, stored as a date: two years before the connector
 // was made unless the owner chose one), clamped to what Amazon serves:
 // order reports show orders under two years old, so older windows read the
@@ -48,7 +52,9 @@ import (
 //
 // Limits this kind can't lift without changes the owner hasn't approved:
 //   - Every full read, the daily reconcile included, reads the whole history
-//     again, closed settlement months and order windows included: about one
+//     of the tables every connector reads again, closed settlement months
+//     and order windows included (the optional report streams read only
+//     their last report_months, keeping closed months): about one
 //     report a minute after a burst of 15 (getReportDocument's 0.0167 rps),
 //     so two years cost about 1.5 hours of the app's report quota a day.
 //   - A full read longer than one sync attempt (foundry.sync.timeout, 2
@@ -105,12 +111,23 @@ const amazonArchiveAge = 2 * 365 * 24 * time.Hour
 // AmazonSellerSettings are an Amazon seller connector's settings: the
 // selling region, the marketplaces read (none is every one the seller sells
 // in there), the private app's LWA client id, and the first day of history
-// the date-windowed tables read, stored as a date.
+// the date-windowed tables read, stored as a date. ExtraTables are the
+// optional tables chosen (amazonOptional), in display order, and
+// ReportMonths how many months a dated report stream's full read asks for
+// (0 is amazonReportMonths; kept only with a dated stream chosen).
 type AmazonSellerSettings struct {
 	Region         string   `json:"region"`
 	MarketplaceIDs []string `json:"marketplace_ids,omitempty"`
 	ClientID       string   `json:"client_id"`
 	HistoryStart   string   `json:"history_start"`
+	ExtraTables    []string `json:"extra_tables,omitempty"`
+	ReportMonths   int      `json:"report_months,omitempty"`
+}
+
+// offers says the settings read table t: every connector reads it, or the
+// owner chose it.
+func (s AmazonSellerSettings) offers(t amazonTable) bool {
+	return !t.optional || slices.Contains(s.ExtraTables, t.name)
 }
 
 // amazonSellerSecret is the sealed credential, as JSON: the app's client
@@ -159,6 +176,11 @@ const (
 	amazonFromInventory
 	amazonFromCatalog
 	amazonFromKiosk
+	// amazonFromBreakdowns: the transactions' breakdowns, a row each.
+	amazonFromBreakdowns
+	// amazonFromStream: an optional report stream (span says how it covers
+	// time).
+	amazonFromStream
 )
 
 // amazonTable is one table: its key, what reads it, the roles any one of
@@ -176,6 +198,12 @@ type amazonTable struct {
 	follow     amazonFollow
 	recentDays int
 	every      time.Duration
+	// optional is a table read only when the owner chooses it
+	// (settings.extra_tables); span how a report stream covers time, and
+	// nullable the key columns a stream's rows may leave empty.
+	optional bool
+	span     amazonSpan
+	nullable []string
 }
 
 const (
@@ -195,6 +223,7 @@ const (
 	amazonRolePricing     = "Pricing"
 	amazonRoleListing     = "Product Listing"
 	amazonRoleBrand       = "Brand Analytics"
+	amazonRoleInsights    = "Selling Partner Insights"
 )
 
 // amazonTables are the tables in display order.
@@ -206,6 +235,9 @@ var amazonTables = []amazonTable{
 		roles: []string{amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing}, report: amazonOrdersByDate, windowDays: 30, follow: amazonUpdated},
 	{name: "transactions", key: []string{"transaction_id", "line"}, source: amazonFromTransactions, windowed: true,
 		roles: []string{amazonRoleFinance}, follow: amazonRecent, recentDays: 30, every: 4 * time.Hour},
+	// A breakdown is its place in its line's tree of breakdowns ("2.1").
+	{name: "transaction_breakdowns", key: []string{"transaction_id", "line", "breakdown"}, source: amazonFromBreakdowns, windowed: true,
+		roles: []string{amazonRoleFinance}, follow: amazonRecent, recentDays: 30, every: 4 * time.Hour, optional: true},
 	{name: "financial_event_groups", key: []string{"financial_event_group_id"}, source: amazonFromEventGroups, windowed: true,
 		roles: []string{amazonRoleFinance}},
 	{name: "settlement_lines", key: []string{"settlement_id", "line"}, source: amazonFromReport, windowed: true,
@@ -225,6 +257,36 @@ var amazonTables = []amazonTable{
 		roles: []string{amazonRoleBrand}, follow: amazonRecent, recentDays: 60, every: 4 * time.Hour},
 	{name: "sales_traffic_asin_daily", key: []string{"marketplace_id", "date", "asin"}, source: amazonFromKiosk, windowed: true,
 		roles: []string{amazonRoleBrand}, follow: amazonRecent, recentDays: 60, every: 4 * time.Hour},
+	// The optional report streams (amazon_seller_streams.go): a dated one is
+	// keyed by its month where Amazon's rows are a month's charges, and
+	// followed by its current and previous month once a day; a snapshot is
+	// read in full again once a day.
+	{name: "fba_fee_estimates", key: []string{"sku", "amazon_store"}, nullable: []string{"amazon_store"}, source: amazonFromStream,
+		roles: []string{amazonRoleFulfillment}, report: amazonFeePreview, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
+	{name: "storage_fees", key: []string{"month", "fnsku", "fulfillment_center"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleFulfillment}, report: amazonStorageFees, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "long_term_storage_fees", key: []string{"month", "sku", "fnsku", "country", "surcharge_age_tier"}, nullable: []string{"fnsku", "country", "surcharge_age_tier"},
+		source: amazonFromStream, windowed: true, roles: []string{amazonRoleFulfillment}, report: amazonLongTermStorage, span: amazonMonthly,
+		follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "storage_overage_fees", key: []string{"month", "country_code", "storage_type"}, nullable: []string{"storage_type"}, source: amazonFromStream,
+		windowed: true, roles: []string{amazonRoleFulfillment}, report: amazonStorageOverage, span: amazonMonthly, follow: amazonRecent, recentDays: 31,
+		every: 24 * time.Hour, optional: true},
+	{name: "reimbursements", key: []string{"reimbursement_id", "sku", "fnsku"}, nullable: []string{"sku", "fnsku"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleFulfillment}, report: amazonReimbursements, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "removal_orders", key: []string{"order_id", "sku", "fnsku", "disposition"}, nullable: []string{"sku", "fnsku", "disposition"}, source: amazonFromStream,
+		windowed: true, roles: []string{amazonRoleFulfillment}, report: amazonRemovalOrders, span: amazonMonthly, follow: amazonRecent, recentDays: 31,
+		every: 24 * time.Hour, optional: true},
+	{name: "removal_shipments", key: []string{"order_id", "sku", "fnsku", "disposition", "shipment_date", "tracking_number"},
+		nullable: []string{"sku", "fnsku", "disposition", "shipment_date", "tracking_number"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleFulfillment}, report: amazonRemovalShipments, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "stranded_inventory", key: []string{"sku", "fnsku"}, nullable: []string{"fnsku"}, source: amazonFromStream,
+		roles: []string{amazonRoleFulfillment}, report: amazonStranded, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
+	{name: "replacements", key: []string{"replacement_amazon_order_id", "sku"}, nullable: []string{"sku"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleFulfillment}, report: amazonReplacements, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "seller_feedback", key: []string{"order_id", "date"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleInsights}, report: amazonFeedback, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
+	{name: "seller_performance", key: []string{"marketplace_id", "metric", "fulfillment_channel"}, source: amazonFromStream,
+		roles: []string{amazonRoleInsights}, report: amazonSellerPerformance, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
 }
 
 // amazonForeignKeys tie the marketplace tables to marketplaces and
@@ -233,6 +295,8 @@ var amazonTables = []amazonTable{
 var amazonForeignKeys = map[string][]ForeignKey{
 	"order_items":              {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"transactions":             {foreignKey("financial_event_group_id", "financial_event_groups", "financial_event_group_id")},
+	"transaction_breakdowns":   {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
+	"seller_performance":       {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"fba_inventory":            {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"listings":                 {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"catalog_items":            {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
@@ -290,7 +354,7 @@ func (k *amazonSellerKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its region, marketplaces, LWA client id and history start besides its secrets")
+		return nil, invalid("this connector takes only its region, marketplaces, LWA client id, history start, optional tables and report months besides its secrets")
 	}
 	region := amazonRegion(strings.ToLower(strings.TrimSpace(s.Region)))
 	table, ok := amazonMarketplaces[region]
@@ -329,6 +393,30 @@ func (k *amazonSellerKind) Prepare(src Source) (json.RawMessage, error) {
 		case start.Before(amazonEarliestHistory):
 			return nil, invalid("the history start can't be before %s", amazonEarliestHistory.Format(time.DateOnly))
 		}
+	}
+	optional := amazonOptional()
+	chosen := map[string]bool{}
+	for _, name := range s.ExtraTables {
+		name = strings.TrimSpace(name)
+		if !slices.Contains(optional, name) {
+			return nil, invalid("%q is no table this connector can add: choose %s or %s", name,
+				strings.Join(optional[:len(optional)-1], ", "), optional[len(optional)-1])
+		}
+		chosen[name] = true
+	}
+	s.ExtraTables = nil
+	dated := false
+	for _, t := range amazonTables {
+		if chosen[t.name] {
+			s.ExtraTables = append(s.ExtraTables, t.name)
+			dated = dated || t.span == amazonMonthly
+		}
+	}
+	switch {
+	case s.ReportMonths != 0 && (s.ReportMonths < 1 || s.ReportMonths > amazonMaxReportMonths):
+		return nil, invalid("the report streams read 1 to %d months back", amazonMaxReportMonths)
+	case !dated || s.ReportMonths == amazonReportMonths:
+		s.ReportMonths = 0
 	}
 	if _, err := amazonSecretOf(src.Secret); err != nil {
 		return nil, err
@@ -444,7 +532,13 @@ func (k *amazonSellerKind) Discover(ctx context.Context, src Source) (Discovery,
 	}
 	var d Discovery
 	for _, t := range amazonTables {
-		if !probes.readable[t.name] {
+		switch {
+		case !r.settings.offers(t):
+			continue
+		case t.name == "replacements" && !r.replacementsServed():
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: "Amazon reports replacements only in North America and India"})
+			continue
+		case !probes.readable[t.name]:
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: amazonLacks(t.roles)})
 			continue
 		}
@@ -476,7 +570,7 @@ func amazonWarnings(r *amazonRead, readable map[string]bool, now time.Time) []st
 		out = append(out, "Amazon serves transactions, payouts and sales and traffic for the last 2 years and settlement reports for the last 90 days, "+
 			"whatever the history start; what earlier syncs read before then is kept, and orders older than 2 years come from Amazon's archived-orders report")
 	}
-	if w := amazonFirstReadWarning(r.historyStart, now, len(r.marketplaces), readable); w != "" {
+	if w := amazonFirstReadWarning(r, now, readable); w != "" {
 		out = append(out, w)
 	}
 	return out
@@ -485,13 +579,20 @@ func amazonWarnings(r *amazonRead, readable map[string]bool, now time.Time) []st
 // amazonFirstReadWarning says when a full read's reports take longer than
 // one sync attempt: Amazon hands out one report document a minute after a
 // burst of 15, each windowed report table needs one a window, and the
-// listings, catalog and settlements need about 9 a marketplace.
-func amazonFirstReadWarning(start, now time.Time, marketplaces int, readable map[string]bool) string {
+// listings, catalog and settlements need about 9 a marketplace, a dated
+// report stream one a month of its last report_months and a snapshot
+// stream one.
+func amazonFirstReadWarning(r *amazonRead, now time.Time, readable map[string]bool) string {
+	start, marketplaces := r.historyStart, len(r.marketplaces)
 	days := int(now.Sub(start)/(24*time.Hour)) + 1
 	reports := 0
 	for _, t := range amazonTables {
 		switch {
-		case !readable[t.name]:
+		case !readable[t.name] || !r.settings.offers(t):
+		case t.span == amazonMonthly:
+			reports += len(amazonMonths(r.streamFloor(now), now))
+		case t.span == amazonSnapshot:
+			reports++
 		case t.windowDays > 0:
 			reports += (days + t.windowDays - 1) / t.windowDays
 		case t.name == "listings" || t.name == "catalog_items":
@@ -519,6 +620,9 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	if err != nil {
 		return table, err
 	}
+	if !r.settings.offers(t) {
+		return table, invalid("the Amazon %s table is off: choose it in the connection's settings", table.Name)
+	}
 	now := time.Now().UTC()
 	// A full read replaces the table's rows, so what Amazon no longer serves
 	// is kept as earlier syncs read it: transactions and payouts before
@@ -528,8 +632,12 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	finance := amazonFinanceFloor(now)
 	kiosk, _, _ := amazonKioskRange(r.historyStart, now)
 	switch {
-	case t.source == amazonFromTransactions && r.historyStart.Before(finance):
+	case (t.source == amazonFromTransactions || t.source == amazonFromBreakdowns) && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "posted_date")
+	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
+		// A dated stream reads its last report_months: the months before
+		// them stay as read, as Amazon writes a closed month once.
+		err = keepUnwrittenBefore(w, r.streamFloor(now), "month")
 	case t.source == amazonFromEventGroups && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "group_start")
 	case t.source == amazonFromKiosk && r.historyStart.Before(kiosk):
@@ -551,6 +659,10 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.fullReport(ctx, t, now, w.Write)
 	case amazonFromTransactions:
 		err = r.transactions(ctx, r.historyStart, now, w.Write)
+	case amazonFromBreakdowns:
+		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
+	case amazonFromStream:
+		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)
 	case amazonFromInventory:

@@ -100,12 +100,16 @@ func (s *Service) readLoad(ctx context.Context, o *foundrymodel.FoundryOntology,
 		return nil, nil, status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
 	read := &foundryreadv1.ReadRequest{
-		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: load.ID, OntologyVersion: load.OntologyVersion(),
+		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: load.ID, OntologyVersion: string(load.OntologyVersion()),
 		OntologyToml: def.OntologyTOML, ReadsJson: req.GetReadsJson(), ValidAt: req.GetValidAt(),
 	}
 	if granted, ok := granteeLoad(ctx); ok && granted.Partial {
 		g, _ := access.GranteeFrom(ctx)
-		if read.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID); err != nil {
+		var told []foundrymodel.OntologyVersionSubgraph
+		if read.OntologyToml, told, err = s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML); err != nil {
+			return nil, nil, err
+		}
+		if read.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID, told); err != nil {
 			return nil, nil, err
 		}
 		read.MappingsToml = def.MappingsTOML

@@ -1,6 +1,5 @@
-import { ArrowRight, Copy, KeyRound, ListChecks } from "lucide-react";
-import { Button, DataGrid, EmptyState, Tag } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { ArrowRight, KeyRound, ListChecks } from "lucide-react";
+import { CopyButton, DataGrid, EmptyState, Tag, NoValue } from "../../kit";
 import { foundryGraph, type FoundryView } from "./model";
 import type { Sources } from "./sources";
 import { TypeCards } from "./version-parts";
@@ -88,7 +87,7 @@ export function FoundryRelationships({ view }: { view: FoundryView }) {
                 {r.from}.{r.from_property} = {r.to}.{r.to_property}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
         {
@@ -96,7 +95,7 @@ export function FoundryRelationships({ view }: { view: FoundryView }) {
           label: "Cardinality",
           width: 140,
           render: (r) =>
-            cardinality[r.cardinality || ""] || r.cardinality || "—",
+            cardinality[r.cardinality || ""] || r.cardinality || <NoValue />,
         },
       ]}
     />
@@ -171,7 +170,7 @@ export function FoundryConstraints({ view }: { view: FoundryView }) {
           width: 200,
           render: (r) => (
             <span className="hf-mono on-cell-text">
-              {r.properties.join(", ") || "—"}
+              {r.properties.join(", ") || <NoValue />}
             </span>
           ),
         },
@@ -185,7 +184,7 @@ export function FoundryConstraints({ view }: { view: FoundryView }) {
                 {r.expression}
               </span>
             ) : (
-              "—"
+              <NoValue />
             ),
         },
       ]}
@@ -199,24 +198,14 @@ export function FoundryJson({
 }: {
   definition: Record<string, unknown>;
 }) {
-  const { notify } = useWorkspace();
   const json = JSON.stringify(definition, null, 2);
   return (
     <div className="on-toml">
       <div className="on-graph-bar">
         <span className="on-muted">definition.json</span>
-        <Button
-          size="sm"
-          icon={Copy}
-          onClick={() =>
-            navigator.clipboard
-              .writeText(json)
-              .then(() => notify("Copied the definition."))
-              .catch(() => notify("Couldn’t copy the definition.", true))
-          }
-        >
+        <CopyButton size="sm" text={json} what="the definition">
           Copy
-        </Button>
+        </CopyButton>
       </div>
       <pre className="on-code on-code--file" aria-label="definition.json">
         <code>{json}</code>

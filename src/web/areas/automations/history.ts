@@ -3,15 +3,25 @@
 // undone (`future`, next first). Each entry keeps its draft (null: as
 // saved), the automation it builds on (`base`, whose revision a save names)
 // and `where` the change after it was made, so undoing one made on another
-// tab can say so. No React, no calls.
+// tab can say so; or, for steps moved on the canvas (which save on their
+// own, apart from the draft), where those steps were. No React, no calls.
 
 /** A draft kept to go back or forward to, and where the change it led to was made. */
 export type Kept<D, B> = { draft: D | null; base?: B; where: Where };
+/** Steps moved on the canvas: each one's place before the move. */
+export type Moved<P> = { places: P; where: Where };
 export type Where = "steps" | "settings";
+/** An entry as given to undo or redo: its `where` is the change undone's. */
+export type Now<K> = K extends unknown ? Omit<K, "where"> : never;
 export type History<K> = { past: K[]; future: K[] };
 
 /** Changes kept to undo. */
 export const HISTORY = 100;
+
+// An entry as given, with the `where` of the change undone: a K, which
+// TypeScript can't see through the distributed Omit.
+const withWhere = <K>(now: Now<K>, where: Where) =>
+  ({ ...now, where }) as unknown as K;
 
 export const emptyHistory = <K>(): History<K> => ({ past: [], future: [] });
 
@@ -41,17 +51,17 @@ export function record<K>(
  * @example
  * undo({ past: [a], future: [] }, now)?.to; // a
  */
-export function undo<D, B>(
-  h: History<Kept<D, B>>,
-  now: Omit<Kept<D, B>, "where">,
-): { to: Kept<D, B>; history: History<Kept<D, B>> } | undefined {
+export function undo<K extends { where: Where }>(
+  h: History<K>,
+  now: Now<K>,
+): { to: K; history: History<K> } | undefined {
   const to = h.past[h.past.length - 1];
   if (!to) return undefined;
   return {
     to,
     history: {
       past: h.past.slice(0, -1),
-      future: [{ ...now, where: to.where }, ...h.future],
+      future: [withWhere(now, to.where), ...h.future],
     },
   };
 }
@@ -63,16 +73,16 @@ export function undo<D, B>(
  * @example
  * redo({ past: [], future: [b] }, now)?.to; // b
  */
-export function redo<D, B>(
-  h: History<Kept<D, B>>,
-  now: Omit<Kept<D, B>, "where">,
-): { to: Kept<D, B>; history: History<Kept<D, B>> } | undefined {
+export function redo<K extends { where: Where }>(
+  h: History<K>,
+  now: Now<K>,
+): { to: K; history: History<K> } | undefined {
   const to = h.future[0];
   if (!to) return undefined;
   return {
     to,
     history: {
-      past: [...h.past, { ...now, where: to.where }],
+      past: [...h.past, withWhere(now, to.where)],
       future: h.future.slice(1),
     },
   };

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -11,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -23,7 +25,11 @@ import (
 // into a load of its own, beside the loads already there, then extracts the
 // ontology's documents into it. Authz has checked the caller may write the
 // database.
-//  1. The same client token returns the load it queued.
+//  1. The same client token returns the load it queued, for the version it
+//     named or one that differs from it only in its subgraphs: set-current
+//     moves a load's live job with it between such versions
+//     (SameFoundrySplitRoot), so the job of a replayed create may be at
+//     another than it was queued at.
 //  2. The version must be one ontologyagent.LoadRefusal accepts: one of the
 //     ontology's agent drafts, finished (done) and drafted by a generation,
 //     whose tables the load reads.
@@ -102,14 +108,22 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 
 // replayedFoundryLoad answers a create whose client token already queued
 // job: its load, unless the request differs from what queued it, which is
-// InvalidArgument. Another version always differs; staged differs only
-// while the load still shows how it was asked for: a staged load replayed
-// without staged, or a user's load being written or failed replayed with it
-// (a staged load that failed stays staged). A staged load made current is a
-// user's, ready or partial, so its replay with staged returns it.
+// InvalidArgument. Another version always differs, except one that differs
+// from the job's only in its subgraphs, which the job may have moved to;
+// staged differs only while the load still shows how it was asked for: a
+// staged load replayed without staged, or a user's load being written or
+// failed replayed with it (a staged load that failed stays staged). A staged
+// load made current is a user's, ready or partial, so its replay with staged
+// returns it.
 func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, job *foundrymodel.FoundryGraphJob,
 	req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
-	if job.VersionID != req.GetVersionId() {
+	// The job may have moved with its load since it was queued: a version
+	// that differs from it only in its subgraphs is the same version.
+	same, err := s.deps.DB.SameFoundrySplitRoot(ctx, o.ID, job.VersionID, req.GetVersionId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "compare the load's version: %v", err)
+	}
+	if !same {
 		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another version")
 	}
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, job.LoadID)
@@ -129,7 +143,8 @@ func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.Found
 const foundryLoadJobsShown = 20
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first, each with its newest jobs. Retention keeps the list short.
+// first, each with its newest jobs, and the current one with its subgraphs
+// (foundryLoadSubgraphs). Retention keeps the list short.
 func (s *Service) ListFoundryLoads(ctx context.Context, req *foundryv1.ListFoundryLoadsRequest) (*foundryv1.ListFoundryLoadsResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -172,7 +187,11 @@ func (s *Service) ListFoundryLoads(ctx context.Context, req *foundryv1.ListFound
 	}
 	resp := &foundryv1.ListFoundryLoadsResponse{}
 	for _, l := range loads {
-		resp.Loads = append(resp.Loads, foundryLoadToProto(l, o, jobs[l.ID], steps[l.ID], sources[l.ID], unread[l.ID], rereads))
+		out := foundryLoadToProto(l, o, jobs[l.ID], steps[l.ID], sources[l.ID], unread[l.ID], rereads)
+		if err := s.foundryLoadSubgraphs(ctx, o, l, out); err != nil {
+			return nil, err
+		}
+		resp.Loads = append(resp.Loads, out)
 	}
 	return resp, nil
 }
@@ -194,6 +213,10 @@ func (s *Service) GetFoundryLoad(ctx context.Context, req *foundryv1.GetFoundryL
 		if err != nil {
 			return nil, err
 		}
+		// Of the connectors its sources name: those of the tables it reads.
+		if load.Connectors, err = s.foundryLoadConnectors(ctx, o.WorkspaceID, load.GetSources()); err != nil {
+			return nil, err
+		}
 		return &foundryv1.FoundryLoadResponse{Load: load}, nil
 	}
 	resp, err := s.foundryLoadResponse(ctx, o, req.GetId())
@@ -205,12 +228,16 @@ func (s *Service) GetFoundryLoad(ctx context.Context, req *foundryv1.GetFoundryL
 	if resp.Load.DocumentSets, err = s.foundryLoadDocumentSets(ctx, o.ID, resp.Load); err != nil {
 		return nil, err
 	}
+	if resp.Load.Connectors, err = s.foundryLoadConnectors(ctx, o.WorkspaceID, resp.Load.GetSources()); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
 // granteeFoundryLoad is the load a grantee reads, as it may see it: which
-// version it holds and when it was written, without its jobs, their spend,
-// its tables' syncs or its People enrichment step.
+// version it holds, when it was written and the snapshots it holds of the
+// tables the grantee reads (Grants.ReadsTable), without its jobs, their
+// spend, its other tables or its People enrichment step.
 func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, loadID string) (*foundryv1.FoundryLoad, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, loadID)
 	if errors.Is(err, foundrystore.ErrNotFound) {
@@ -220,7 +247,7 @@ func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	out := &foundryv1.FoundryLoad{
-		Id: load.ID, VersionId: load.VersionID, Version: load.OntologyVersion(), Status: string(load.Status), Current: true,
+		Id: load.ID, VersionId: load.VersionID, Version: load.VersionLabel(), Status: string(load.Status), Current: true,
 		CreatedAt: timestamppb.New(load.CreatedAt), Origin: string(load.Origin),
 	}
 	if load.FinishedAt != nil {
@@ -229,7 +256,114 @@ func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.Foundr
 	if load.AppliedAt != nil {
 		out.AppliedAt = timestamppb.New(*load.AppliedAt)
 	}
+	g, ok := access.GranteeFrom(ctx)
+	if !ok {
+		return out, nil
+	}
+	grants, err := s.grantsOf(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := s.deps.DB.ListFoundryLoadSources(ctx, []string{load.ID})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list load sources: %v", err)
+	}
+	for _, src := range sources[load.ID] {
+		if grants.ReadsTable(access.TableRef{ConnectorID: src.ConnectorID, Table: src.Table}) {
+			out.Sources = append(out.Sources, foundryLoadSourceToProto(src))
+		}
+	}
 	return out, nil
+}
+
+// foundryLoadConnectors is how fresh each connector the load's sources name
+// is, in the order they first name it (FoundryLoadConnector): what it is
+// called, when the tables they name were last synced, its newest sync and
+// its schedule. It reads nothing else of a connector, so a grantee, whose
+// sources name only the tables it reads, learns nothing of the rest. A
+// connector deleted since the load was written has none.
+func (s *Service) foundryLoadConnectors(ctx context.Context, workspaceID string, sources []*foundryv1.FoundryLoadSource) (
+	[]*foundryv1.FoundryLoadConnector, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	var order []string
+	tables := map[string][]string{}
+	for _, src := range sources {
+		if _, seen := tables[src.GetConnectorId()]; !seen {
+			order = append(order, src.GetConnectorId())
+		}
+		tables[src.GetConnectorId()] = append(tables[src.GetConnectorId()], src.GetTable())
+	}
+	list, err := s.deps.DB.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
+	}
+	live := map[string]*foundrymodel.Connector{}
+	for _, c := range list {
+		live[c.ID] = c
+	}
+	plan := s.planOrFree(ctx, workspaceID)
+	out := []*foundryv1.FoundryLoadConnector{}
+	for _, id := range order {
+		c, ok := live[id]
+		if !ok {
+			continue
+		}
+		fresh := &foundryv1.FoundryLoadConnector{ConnectorId: c.ID, Name: c.Name, Kind: c.Kind}
+		schedule, pushed := s.connectorSchedule(c, plan)
+		fresh.Pushed, fresh.NextSyncAt = pushed || c.Pushed, schedule.GetNextSyncAt()
+		if !fresh.Pushed {
+			fresh.SyncEverySeconds = schedule.GetEffectiveEverySeconds()
+		}
+		synced, err := s.deps.DB.ListConnectorTables(ctx, workspaceID, c.ID)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "list connector %s tables: %v", c.ID, err)
+		}
+		var oldest time.Time
+		for _, t := range synced {
+			if slices.Contains(tables[c.ID], t.TableName) && (oldest.IsZero() || t.SyncedAt.Before(oldest)) {
+				oldest = t.SyncedAt
+			}
+		}
+		if !oldest.IsZero() {
+			fresh.SyncedAt = timestamppb.New(oldest)
+		}
+		syncs, err := s.deps.DB.ListConnectorSyncs(ctx, workspaceID, c.ID, 1)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "list connector %s syncs: %v", c.ID, err)
+		}
+		var newest *foundrymodel.ConnectorSync
+		if len(syncs) > 0 {
+			newest = syncs[0]
+			fresh.LastSyncId, fresh.LastSyncStatus = newest.ID, syncStatusToProto[newest.Status]
+			if newest.FinishedAt != nil {
+				fresh.LastSyncFinishedAt = timestamppb.New(*newest.FinishedAt)
+			}
+		}
+		fresh.Problem = connectorProblem(c, newest)
+		out = append(out, fresh)
+	}
+	return out, nil
+}
+
+// connectorProblem is what keeps c from syncing as it should, given its
+// newest sync (nil before its first), in FoundryLoadConnector.problem's
+// closed set: never a sync's or a pause's own words.
+func connectorProblem(c *foundrymodel.Connector, newest *foundrymodel.ConnectorSync) string {
+	switch {
+	case c.Account != nil && c.Account.Broken != nil:
+		return "needs_sign_in"
+	case c.SchedulePaused != nil:
+		return "paused"
+	case newest == nil:
+		return ""
+	case newest.Status == foundrymodel.ConnectorSyncFailed:
+		return "failed"
+	case newest.Status == foundrymodel.ConnectorSyncQueued && newest.Attempts > 0 && newest.Error != nil:
+		return "retrying"
+	}
+	return ""
 }
 
 // SetCurrentFoundryLoad points the ontology's reads and uploads at a ready or
@@ -312,7 +446,9 @@ func foundryLoadError(what string, err error) error {
 	return status.Errorf(codes.Internal, "%s: %v", what, err)
 }
 
-// foundryLoadResponse is one of o's loads with its newest jobs; a deleted load is NotFound.
+// foundryLoadResponse is one of o's loads with its newest jobs, and, the
+// current load, its subgraphs (foundryLoadSubgraphs); a deleted load is
+// NotFound.
 func (s *Service) foundryLoadResponse(ctx context.Context, o *foundrymodel.FoundryOntology, loadID string) (*foundryv1.FoundryLoadResponse, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, loadID)
 	if errors.Is(err, foundrystore.ErrNotFound) || err == nil && load.Status == foundrymodel.FoundryLoadDeleted {
@@ -341,8 +477,11 @@ func (s *Service) foundryLoadResponse(ctx context.Context, o *foundrymodel.Found
 	if err != nil {
 		return nil, err
 	}
-	return &foundryv1.FoundryLoadResponse{Load: foundryLoadToProto(load, o, jobs[load.ID], steps[load.ID], sources[load.ID], unread[load.ID],
-		rereads)}, nil
+	out := foundryLoadToProto(load, o, jobs[load.ID], steps[load.ID], sources[load.ID], unread[load.ID], rereads)
+	if err := s.foundryLoadSubgraphs(ctx, o, load, out); err != nil {
+		return nil, err
+	}
+	return &foundryv1.FoundryLoadResponse{Load: out}, nil
 }
 
 // foundryRereads reports whether Helix may queue a re-read of o's current
@@ -378,7 +517,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOntology, jobs foundrymodel.FoundryLoadJobs, step *foundrymodel.FoundryLoadEnrichment,
 	sources []foundrymodel.FoundryLoadSource, unread foundrymodel.FoundryLoadUnread, rereads bool) *foundryv1.FoundryLoad {
 	out := &foundryv1.FoundryLoad{
-		Id: l.ID, VersionId: l.VersionID, Version: l.OntologyVersion(), Status: string(l.Status),
+		Id: l.ID, VersionId: l.VersionID, Version: l.VersionLabel(), Status: string(l.Status),
 		Current: o.CurrentLoadID != nil && *o.CurrentLoadID == l.ID, CreatedAt: timestamppb.New(l.CreatedAt),
 		JobCount: int32(jobs.Count), UsdMicros: jobs.USDMicros, IngestViolations: l.IngestViolations, Origin: string(l.Origin),
 	}
@@ -389,11 +528,7 @@ func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOnto
 		out.AppliedAt = timestamppb.New(*l.AppliedAt)
 	}
 	for _, src := range sources {
-		s := &foundryv1.FoundryLoadSource{ConnectorId: src.ConnectorID, Table: src.Table, SyncId: src.SyncID}
-		if !src.SyncedAt.IsZero() {
-			s.SyncedAt = timestamppb.New(src.SyncedAt)
-		}
-		out.Sources = append(out.Sources, s)
+		out.Sources = append(out.Sources, foundryLoadSourceToProto(src))
 	}
 	for _, job := range jobs.Newest {
 		out.Jobs = append(out.Jobs, foundryJobToProto(job))
@@ -402,6 +537,15 @@ func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOnto
 		out.Enrichment = foundryLoadEnrichmentToProto(step)
 	}
 	out.Unread = foundryLoadUnreadToProto(l, out.Current && rereads, unread)
+	return out
+}
+
+// foundryLoadSourceToProto is the snapshot of one table a load holds.
+func foundryLoadSourceToProto(src foundrymodel.FoundryLoadSource) *foundryv1.FoundryLoadSource {
+	out := &foundryv1.FoundryLoadSource{ConnectorId: src.ConnectorID, Table: src.Table, SyncId: src.SyncID}
+	if !src.SyncedAt.IsZero() {
+		out.SyncedAt = timestamppb.New(src.SyncedAt)
+	}
 	return out
 }
 
@@ -438,6 +582,9 @@ func foundryJobToProto(job *foundrymodel.FoundryGraphJob) *foundryv1.FoundryGrap
 	}
 	if job.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*job.FinishedAt)
+	}
+	if job.Reload != nil {
+		out.Subgraphs = job.Reload.Subgraphs()
 	}
 	return out
 }

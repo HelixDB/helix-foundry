@@ -1,0 +1,202 @@
+/* media-controls.css — the look of media-controls.js: white controls over a soft eased scrim, a timeline
+   split into chapters that grows under the pointer, buffered and hover fills, a knob that appears only when
+   the timeline is touched, a frame preview card, a glass speed menu, on-screen feedback, captions that rise
+   above the controls, a volume slider that opens on hover or focus, and controls that fade away after
+   stillness while staying focusable for the keyboard. Pair it with media-controls.js.
+
+   Markup (the runtime adds everything inside .mc-layer):
+   <div class="mc"><video src="film.mp4" controls preload="metadata">
+     <track kind="captions" src="en.vtt" srclang="en" label="English">
+     <track kind="chapters" src="chapters.vtt" srclang="en"></video></div>
+
+   Tokens: override any --mc-* on .mc or :root. Timings match T in the runtime. */
+.mc {
+  --mc-ink: #fff;                                  /* controls sit on video: always light, in both themes */
+  --mc-played: var(--mc-ink);                      /* the played fill and the knob; a brand color works too */
+  --mc-rail: rgb(255 255 255 / .24);               /* the unplayed track */
+  --mc-buffered: rgb(255 255 255 / .36);
+  --mc-hovered: rgb(255 255 255 / .52);            /* from the start to the pointer */
+  --mc-glass: rgb(24 24 27 / .72);                 /* menu, preview text, on-screen feedback */
+  --mc-glass-line: rgb(255 255 255 / .1);
+  --mc-radius: 12px;                               /* the player's own corners */
+  --mc-text: 13px; --mc-btn: 36px; --mc-icon: 20px;
+  --mc-track: 4px; --mc-track-on: 5px; --mc-track-hover: 9px; --mc-gap: 3px;
+  --mc-thumb-w: 176px;                             /* preview frame width; height follows 16:9 */
+  --mc-out: cubic-bezier(.23, 1, .32, 1); --mc-in: cubic-bezier(.4, 0, 1, 1); --mc-ease: cubic-bezier(.65, 0, .25, 1);
+  position: relative; overflow: hidden; isolation: isolate; border-radius: var(--mc-radius); background: #000; color: var(--mc-ink);
+  font: 500 var(--mc-text)/1.25 var(--mc-font, inherit); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  container-type: inline-size; -webkit-tap-highlight-color: transparent; outline: none;
+}
+.mc .mc-media { display: block; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+.mc-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.mc-layer > * { pointer-events: auto; }
+.mc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mc .mc-i { width: var(--mc-icon); height: var(--mc-icon); display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.mc .mc-fillpath { fill: currentColor; stroke: none; }
+
+/* ---------- chrome: scrim + bar, shown on move, hidden after stillness ---------- */
+.mc-chrome { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 320ms var(--mc-in); }
+.mc[data-controls] .mc-chrome { opacity: 1; transition: opacity 160ms var(--mc-out); }
+.mc-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: min(180px, 62%); pointer-events: none;
+  /* an eased gradient: no visible band where a two-stop gradient starts */
+  background: linear-gradient(to top, rgb(0 0 0 / .64), rgb(0 0 0 / .5) 18%, rgb(0 0 0 / .32) 40%, rgb(0 0 0 / .15) 62%, rgb(0 0 0 / .04) 84%, transparent); }
+.mc-bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px; pointer-events: none; transform: translateY(8px); transition: transform 320ms var(--mc-in); }
+.mc[data-controls] .mc-bar { transform: none; pointer-events: auto; transition: transform 240ms var(--mc-out); }
+/* hidden controls stay focusable (opacity, never visibility or display): Tab lands in them and the runtime shows them */
+.mc[data-idle] { cursor: none; }
+
+/* ---------- timeline ---------- */
+.mc-timeline { position: relative; height: 20px; display: flex; align-items: center; cursor: pointer; touch-action: none; outline: 2px solid transparent; border-radius: 6px; }
+.mc-track { position: relative; display: flex; gap: var(--mc-gap); width: 100%; height: var(--mc-track-hover); align-items: center; }
+.mc-seg { position: relative; height: var(--mc-track); min-width: 2px; border-radius: 99px; overflow: hidden; background: var(--mc-rail);
+  transition: height 160ms var(--mc-out); }
+.mc:not([data-chapters]) .mc-track { gap: 0; }
+.mc[data-preview] .mc-seg, .mc[data-scrubbing] .mc-seg, .mc-timeline:focus-visible .mc-seg { height: var(--mc-track-on); }
+.mc .mc-seg[data-hover] { height: var(--mc-track-hover); }
+.mc-seg > i { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0); }
+.mc-buf { background: var(--mc-buffered); }
+.mc-hov { background: var(--mc-hovered); opacity: 0; transition: opacity 120ms var(--mc-out); }
+.mc[data-preview] .mc-hov { opacity: 1; }
+.mc-fill { background: var(--mc-played); }
+.mc-knob { position: absolute; left: 0; top: 50%; width: 0; height: 0; pointer-events: none; }
+.mc-knob i { position: absolute; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--mc-played); box-shadow: 0 1px 3px rgb(0 0 0 / .35);
+  transform: scale(0); transition: transform 160ms var(--mc-out); }
+.mc[data-preview] .mc-knob i, .mc-timeline:focus-visible .mc-knob i { transform: scale(1); }
+.mc[data-scrubbing] .mc-knob i { transform: scale(1.15); }
+.mc-timeline:focus-visible { box-shadow: 0 0 0 2px var(--mc-ink); }
+
+/* ---------- the preview card ---------- */
+.mc-preview { position: absolute; left: 0; bottom: calc(100% + 10px); width: var(--mc-thumb-w); pointer-events: none; display: grid; justify-items: center; gap: 8px; }
+.mc-preview > * { opacity: 0; transform: translateY(6px) scale(.96); transform-origin: 50% 100%; transition: opacity 120ms var(--mc-in), transform 120ms var(--mc-in); }
+.mc[data-preview] .mc-preview > * { opacity: 1; transform: none; transition: opacity 160ms var(--mc-out), transform 160ms var(--mc-out); }
+.mc-frame { width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: #111 no-repeat; display: none;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .22), 0 10px 28px -6px rgb(0 0 0 / .55); }
+.mc[data-thumbs] .mc-frame { display: block; }
+.mc-pv-text { display: grid; justify-items: center; gap: 1px; padding: 5px 9px; border-radius: 8px; background: var(--mc-glass); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px var(--mc-glass-line); white-space: nowrap; }
+.mc-pv-title { font-weight: 600; font-size: 12px; line-height: 16px; display: none; }
+.mc[data-pv-title] .mc-pv-title { display: inline-grid; }
+.mc-pv-time { font-size: 12px; line-height: 16px; color: rgb(255 255 255 / .74); }
+/* text that swaps in place: old and new share one grid cell */
+.mc-swap { display: inline-grid; } .mc-swap > * { grid-area: 1 / 1; white-space: nowrap; }
+
+/* ---------- the row of buttons ---------- */
+.mc-row { display: flex; align-items: center; gap: 2px; height: 40px; margin-top: 2px; }
+.mc-spacer { flex: 1; }
+.mc-btn, .mc-time { all: unset; box-sizing: border-box; position: relative; height: var(--mc-btn); min-width: var(--mc-btn); display: inline-grid; place-items: center; border-radius: 10px;
+  cursor: pointer; color: var(--mc-ink); touch-action: manipulation; user-select: none; outline: 2px solid transparent;
+  transition: background-color 160ms var(--mc-out), transform 220ms var(--mc-out), box-shadow 160ms var(--mc-out); }
+.mc-btn > * { grid-area: 1 / 1; }
+@media (hover: hover) { .mc-btn:hover, .mc-time:hover { background: rgb(255 255 255 / .12); } }
+.mc-btn:active { transform: scale(.92); transition-duration: 100ms; }
+.mc-btn:focus-visible, .mc-time:focus-visible, .mc-vslider:focus-visible { box-shadow: 0 0 0 2px rgb(0 0 0 / .55), 0 0 0 4px var(--mc-ink); }
+.mc-btn[hidden] { display: none; }
+/* play / pause / replay share one cell and trade places */
+.mc-play .mc-i { transition: opacity 160ms var(--mc-out), transform 200ms var(--mc-out); }
+.mc-play .mc-i-pause, .mc-play .mc-i-replay, .mc[data-paused] .mc-play .mc-i-pause { opacity: 0; transform: scale(.7); }
+.mc[data-paused] .mc-play .mc-i-play, .mc:not([data-paused]) .mc-play .mc-i-pause { opacity: 1; transform: none; }
+.mc:not([data-paused]) .mc-play .mc-i-play { opacity: 0; transform: scale(.7); }
+.mc[data-ended] .mc-play .mc-i-play { opacity: 0; transform: scale(.7); } .mc[data-ended] .mc-play .mc-i-replay { opacity: 1; transform: none; }
+.mc-time { padding: 0 8px; gap: 0; display: inline-flex; font-size: var(--mc-text); line-height: 1; white-space: nowrap; }
+.mc-now { display: inline-block; text-align: right; } .mc-of, .mc-dur { color: rgb(255 255 255 / .62); } .mc-dur { display: inline-block; text-align: left; } .mc-of { white-space: pre; }
+.mc-chapter { display: none; align-items: center; min-width: 0; max-width: 34%; color: rgb(255 255 255 / .82); white-space: nowrap; }
+.mc[data-has-chapter] .mc-chapter { display: inline-flex; }
+.mc-dot { margin: 0 8px 0 2px; color: rgb(255 255 255 / .5); }
+.mc-ch { overflow: hidden; text-overflow: ellipsis; }
+.mc-rate { min-width: 46px; padding: 0 6px; font-weight: 600; }
+.mc-under { position: absolute; left: 50%; bottom: 5px; width: 14px; height: 2px; margin-left: -7px; border-radius: 1px; background: currentColor; transform: scaleX(0); transition: transform 200ms var(--mc-out); }
+.mc-cc[aria-pressed="true"] .mc-under { transform: scaleX(1); }
+.mc-fs .mc-i { transition: opacity 160ms var(--mc-out); } .mc-fs .mc-i-exit, .mc[data-fullscreen] .mc-fs .mc-i-full { opacity: 0; } .mc[data-fullscreen] .mc-fs .mc-i-exit { opacity: 1; }
+
+/* ---------- volume: the slider opens on hover or focus and remembers where it was ---------- */
+.mc-vol { display: flex; align-items: center; }
+.mc-vslider { position: relative; width: 0; height: var(--mc-btn); margin-right: 0; display: flex; align-items: center; cursor: pointer; border-radius: 6px; outline: 2px solid transparent; touch-action: none;
+  opacity: 0; transition: width 200ms var(--mc-out), margin 200ms var(--mc-out), opacity 160ms var(--mc-out); }
+.mc-vol:hover .mc-vslider, .mc-vol:focus-within .mc-vslider, .mc[data-vdrag] .mc-vslider { width: 72px; margin: 0 8px 0 4px; opacity: 1; }
+.mc-vtrack { position: relative; width: 100%; height: 4px; border-radius: 99px; background: var(--mc-rail); overflow: hidden; }
+.mc-vfill { position: absolute; inset: 0; background: var(--mc-ink); transform-origin: 0 50%; transform: scaleX(var(--mc-level, 1)); transition: transform 200ms var(--mc-out); }
+.mc-vknob { position: absolute; top: 50%; left: calc(var(--mc-level, 1) * 100%); width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--mc-ink); box-shadow: 0 1px 3px rgb(0 0 0 / .3);
+  transition: left 200ms var(--mc-out); }
+.mc[data-vdrag] .mc-vfill, .mc[data-vdrag] .mc-vknob { transition: none; }
+.mc-mute .mc-w1, .mc-mute .mc-w2, .mc-mute .mc-x { transition: opacity 160ms var(--mc-out), transform 200ms var(--mc-out); transform-origin: 12px 12px; }
+.mc-mute .mc-x { opacity: 0; transform: scale(.6); transform-origin: 18.7px 12px; }
+.mc[data-level="1"] .mc-mute .mc-w2 { opacity: 0; transform: scale(.85); }
+.mc[data-muted] .mc-mute .mc-w1, .mc[data-muted] .mc-mute .mc-w2 { opacity: 0; transform: scale(.85); }
+.mc[data-muted] .mc-mute .mc-x { opacity: 1; transform: none; }
+
+/* ---------- the speed menu ---------- */
+.mc-menu { position: absolute; z-index: 3; width: 152px; padding: 4px; border-radius: 12px; display: grid; gap: 1px; pointer-events: auto; transform-origin: 85% 100%;
+  background: var(--mc-glass); -webkit-backdrop-filter: blur(24px) saturate(1.7); backdrop-filter: blur(24px) saturate(1.7);
+  box-shadow: inset 0 0 0 1px var(--mc-glass-line), 0 16px 40px -8px rgb(0 0 0 / .5); }
+.mc-menu[hidden] { display: none; }
+.mc-item { all: unset; box-sizing: border-box; height: 32px; padding: 0 10px 0 8px; border-radius: 8px; display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--mc-ink);
+  font-weight: 500; outline: 2px solid transparent; transition: background-color 120ms var(--mc-out); }
+.mc-item .mc-i { width: 16px; height: 16px; opacity: 0; stroke-width: 2.2; }
+.mc-item[aria-checked="true"] .mc-i { opacity: 1; }
+@media (hover: hover) { .mc-item:hover { background: rgb(255 255 255 / .1); } }
+.mc-item:focus-visible { background: rgb(255 255 255 / .14); }
+
+/* ---------- on-screen feedback ---------- */
+.mc-osd { position: absolute; inset: 0; pointer-events: none; }
+.mc-osd > * { position: absolute; opacity: 0; display: grid; place-items: center; color: #fff; }
+.mc-osd-pulse { left: 50%; top: 50%; width: 72px; height: 72px; margin: -36px; border-radius: 50%; background: rgb(0 0 0 / .42); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.mc-osd-pulse .mc-i { width: 30px; height: 30px; }
+.mc-osd-seek { top: 50%; width: 112px; height: 112px; margin: -56px; border-radius: 50%; background: rgb(0 0 0 / .32); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  align-content: center; gap: 4px; font-size: 12px; font-weight: 600; }
+.mc-osd-seek[data-side="back"] { left: 18%; } .mc-osd-seek[data-side="ahead"] { left: 82%; }
+.mc-osd-seek .mc-i { width: 28px; height: 28px; stroke-width: 2; }
+.mc-osd-pill { left: 50%; top: 18px; height: 36px; padding: 0 14px; transform: translateX(-50%); border-radius: 99px; display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  font-weight: 600; background: var(--mc-glass); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); box-shadow: inset 0 0 0 1px var(--mc-glass-line); }
+.mc-osd-pill .mc-i { width: 18px; height: 18px; }
+.mc-pill-vol { display: flex; align-items: center; gap: 10px; }
+.mc-pill-bar { position: relative; width: 80px; height: 4px; border-radius: 99px; background: var(--mc-rail); overflow: hidden; }
+.mc-pill-bar i { position: absolute; inset: 0; background: #fff; transform-origin: 0 50%; transform: scaleX(var(--mc-level, 1)); transition: transform 160ms var(--mc-out); }
+.mc-pill-n { min-width: 5.6ch; justify-items: end; }            /* "100%" and "Muted" fit the same width */
+.mc[data-level="1"] .mc-osd-pill .mc-w2, .mc[data-muted] .mc-osd-pill .mc-w1, .mc[data-muted] .mc-osd-pill .mc-w2 { opacity: 0; }
+.mc-osd-pill .mc-x { opacity: 0; } .mc[data-muted] .mc-osd-pill .mc-x { opacity: 1; }
+
+/* ---------- captions: drawn by the runtime, lifted over the controls while they show ---------- */
+.mc-captions { position: absolute; left: 6%; right: 6%; bottom: 5%; display: flex; justify-content: center; pointer-events: none; text-align: center;
+  transform: translateY(0); transition: transform 320ms var(--mc-ease); }
+.mc[data-controls] .mc-captions { transform: translateY(calc(-1 * var(--mc-bar-h, 64px) + 2%)); transition-duration: 240ms; }
+.mc-cue { display: inline-block; max-width: 100%; padding: .12em .45em .16em; border-radius: .28em; background: rgb(0 0 0 / .74); color: #fff;
+  font-size: clamp(14px, 2.9cqi, 36px); line-height: 1.35; font-weight: 500; letter-spacing: -.005em; white-space: pre-line; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mc-cue[hidden] { display: none; }
+
+/* ---------- start, stall, picture in picture ---------- */
+.mc-big { all: unset; position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  background: rgb(0 0 0 / .38); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16);
+  opacity: 0; transform: scale(.9); pointer-events: none; transition: opacity 240ms var(--mc-out), transform 240ms var(--mc-out); }
+.mc-big .mc-i { width: 32px; height: 32px; margin-left: 3px; }
+.mc[data-fresh] .mc-big { opacity: 1; transform: none; pointer-events: auto; }
+.mc[data-fresh] .mc-osd-pulse { display: none; }
+.mc-spinner { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 3px solid rgb(255 255 255 / .22); border-top-color: #fff;
+  opacity: 0; pointer-events: none; transition: opacity 200ms var(--mc-out); animation: mc-spin 900ms linear infinite; animation-play-state: paused; }
+.mc[data-waiting] .mc-spinner { opacity: 1; animation-play-state: running; }
+@keyframes mc-spin { to { transform: rotate(1turn); } }
+.mc-pip-note { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; gap: 10px; background: #0b0b0c; color: rgb(255 255 255 / .7); pointer-events: none; }
+.mc-pip-note .mc-i { width: 32px; height: 32px; }
+.mc[data-pip] .mc-pip-note { display: grid; }
+
+/* ---------- audio: one quiet bar, never hidden ---------- */
+.mc.mc-audio { --mc-ink: var(--foreground, rgb(23 23 23)); --mc-rail: color-mix(in oklab, currentColor 16%, transparent); --mc-buffered: color-mix(in oklab, currentColor 28%, transparent);
+  --mc-hovered: color-mix(in oklab, currentColor 45%, transparent); background: var(--card, #fff); box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 8%, transparent); color: var(--mc-ink); }
+.mc.mc-audio .mc-media { display: none; }
+.mc.mc-audio .mc-layer, .mc.mc-audio .mc-chrome, .mc.mc-audio .mc-bar { position: relative; inset: auto; opacity: 1; transform: none; pointer-events: auto; }
+.mc.mc-audio .mc-scrim { display: none; } .mc.mc-audio .mc-bar { padding: 8px 12px; }
+.mc.mc-audio .mc-of, .mc.mc-audio .mc-dur { color: color-mix(in oklab, currentColor 60%, transparent); }
+
+/* ---------- touch: bigger targets, the timeline takes a thumb ---------- */
+@media (pointer: coarse) {
+  .mc { --mc-btn: 44px; }
+  .mc-timeline { height: 32px; }
+  .mc-vslider { display: none; }                   /* phones set volume with their own buttons */
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc *, .mc *::before, .mc *::after { transition-property: opacity, background-color, color !important; }
+  .mc-bar, .mc[data-controls] .mc-bar, .mc-preview > * { transform: none !important; }   /* captions still lift, without moving */
+}
+@media (forced-colors: active) {
+  .mc-fill, .mc-knob i, .mc-vfill { background: Highlight; }
+  .mc-timeline:focus-visible, .mc-btn:focus-visible { outline-color: Highlight; }
+}

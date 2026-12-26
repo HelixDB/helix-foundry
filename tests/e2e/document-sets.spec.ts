@@ -177,7 +177,9 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
   await page.getByLabel("Name for q4.md").fill("Q4/minutes.md");
   await page.getByLabel("Name for q4.md").press("Enter");
   await expect(
-    page.getByRole("alert").filter({ hasText: "can’t have a slash" }),
+    page
+      .locator(".hf-toast.is-error")
+      .filter({ hasText: "can’t have a slash" }),
   ).toBeVisible();
   await minutes.getByRole("button", { name: "Rename q4.md" }).click();
   await page.getByLabel("Name for q4.md").fill("Q4 minutes.md");
@@ -230,8 +232,8 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
     .getByRole("button", { name: "Delete Board minutes" })
     .click();
   await page
-    .getByRole("dialog", { name: "Delete Board minutes?" })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("dialog", { name: "Delete “Board minutes”?" })
+    .getByRole("button", { name: "Delete set" })
     .click();
   await expect(folder(page, "Board minutes")).toHaveCount(0);
   await expect(card(page, "Board minutes")).toHaveCount(0);
@@ -243,8 +245,8 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
     .click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Delete notes.txt?" })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("dialog", { name: "Delete “notes.txt”?" })
+    .getByRole("button", { name: "Delete document" })
     .click();
   await expect(page).toHaveURL(/\/data\/documents$/);
   await expect(card(page, "General")).toContainText("2 documents");
@@ -517,7 +519,7 @@ test("says when the sets couldn't load, and retries", async ({ page }) => {
   const failed = page
     .getByRole("alert")
     .filter({ hasText: "Couldn’t load the document sets" });
-  await expect(failed).toContainText("the sets are unavailable", {
+  await expect(failed).toContainText("The sets are unavailable.", {
     timeout: 15_000,
   });
   await expect(
@@ -778,7 +780,12 @@ test("opens a property's quote on its span; reads only its version's sets", asyn
   await expect(page.getByText("Created by documents")).toBeVisible();
   const props = page.locator(".ex-props");
   await expect(props).toContainText("signed_on");
-  await expect(props).toContainText("2026-10-01");
+  // A date prop reads as its day in words, the stored value its title.
+  await expect(props).toContainText(/Oct 1, 2026|1 Oct 2026/);
+  await expect(props.locator('time[datetime="2026-10-01"]')).toHaveAttribute(
+    "title",
+    "2026-10-01",
+  );
   await expect(props).toContainText("term_months");
   await expect(props).toContainText("24");
   await page.getByRole("tab", { name: /^Mentions/ }).click();

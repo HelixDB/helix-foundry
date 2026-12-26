@@ -1,6 +1,9 @@
 package syncer
 
 import (
+	"archive/zip"
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -65,6 +68,7 @@ type googleTestWorkspace struct {
 
 type googleTestDoc struct {
 	drive, modified, text, owner string
+	mimeType                     string // a Doc's when empty
 	trashed, withheld            bool
 }
 
@@ -155,9 +159,9 @@ func (w *googleTestWorkspace) file(id string, doc googleTestDoc) string {
 	if w.restricted[doc.drive] {
 		extra += `,"capabilities":{"canDownload":false}`
 	}
-	return fmt.Sprintf(`{"id":%q,"name":"Doc %s","mimeType":"application/vnd.google-apps.document","owners":[{"emailAddress":%q}],`+
+	return fmt.Sprintf(`{"id":%q,"name":"Doc %s","mimeType":%q,"owners":[{"emailAddress":%q}],`+
 		`"modifiedTime":%q,"webViewLink":"https://docs.google.com/document/d/%s/edit","version":"1","trashed":%t%s}`,
-		id, id, doc.owner, doc.modified, id, doc.trashed, extra)
+		id, id, cmp.Or(doc.mimeType, "application/vnd.google-apps.document"), doc.owner, doc.modified, id, doc.trashed, extra)
 }
 
 func (w *googleTestWorkspace) event(id string, e googleTestEvent) string {
@@ -255,8 +259,16 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				delete(w.after, drive)
 				after()
 			}
+		case path == "/drive/v3/files/root":
+			// My Drive's own folder, for folder paths.
+			write(`{"id":"myroot","name":"My Drive"}`)
 		case path == "/drive/v3/files":
-			// Discover's probe is no listing.
+			// Discover's probe is no listing, nor is a read's listing of its
+			// folders alone for their paths, which lists none here.
+			if strings.HasPrefix(q.Get("q"), "mimeType=") {
+				write(`{"files":[]}`)
+				return
+			}
 			if q.Has("corpora") {
 				w.asked["files"]++
 			}
@@ -266,10 +278,10 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				write(`{"error":{"code":404,"message":"Shared drive not found","errors":[{"reason":"notFound"}]}}`)
 				return
 			}
-			// A Sheet in My Drive is a row and never a document.
+			// A presentation in My Drive is a row and never a document.
 			var files []string
 			if drive == "" {
-				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","modifiedTime":"2026-10-01T09:00:00Z"}`)
+				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-10-01T09:00:00Z"}`)
 			}
 			for _, id := range slices.Sorted(maps.Keys(w.docs)) {
 				if doc := w.docs[id]; doc.drive == drive && (!doc.trashed || q.Get("q") != "trashed=false") {
@@ -471,6 +483,54 @@ func TestGoogleSyncDocuments(t *testing.T) {
 	}
 	if rows := f.snapshotRows(t, "files"); len(rows) != 2 || !strings.Contains(rows[0], `"file_id":"doc2"`) {
 		t.Fatalf("files = %v", rows)
+	}
+}
+
+// TestGoogleSyncOfficeAfterUpgrade syncs a connection whose cursor is from
+// before Sheets were read: files are read in full once, which reads the
+// Sheets and exports no Doc again.
+func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
+	var book bytes.Buffer
+	z := zip.NewWriter(&book)
+	for name, part := range map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="Terms" id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+		"xl/s.xml":                   `<worksheet><row><c t="inlineStr"><is><t>14 days</t></is></c></row></worksheet>`,
+	} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	drive := newGoogleTestWorkspace(map[string]googleTestDoc{
+		"doc1": {modified: "2026-10-01T10:00:00Z", text: "First.", owner: "ada@acme.com"},
+	}, map[string]googleTestEvent{})
+	f := googleFixture(t, "pro", drive)
+	f.run(t, "sync-1")
+	doc1 := f.liveID("docs", "doc1")
+
+	conn := f.store.connectors["conn-1"]
+	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":1,`), nil, 1)
+	drive.mu.Lock()
+	drive.docs["terms"] = googleTestDoc{modified: "2026-10-02T10:00:00Z", text: book.String(), owner: "ada@acme.com",
+		mimeType: "application/vnd.google-apps.spreadsheet"}
+	drive.mu.Unlock()
+	drive.took()
+	f.run(t, "sync-2")
+	if asked := drive.took(); asked["files"] == 0 || asked["export doc1"] != 0 || asked["export terms"] != 1 {
+		t.Fatalf("asked = %v", asked)
+	}
+	if held := f.held(t, "office"); len(held) != 1 || !strings.Contains(held["terms"], "14 days") || f.liveID("docs", "doc1") != doc1 {
+		t.Fatalf("office = %q, doc1 = %s, was %s", held, f.liveID("docs", "doc1"), doc1)
+	}
+	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":1,`)) {
+		t.Fatalf("cursor = %s", f.store.connectors["conn-1"].ChangeCursor)
 	}
 }
 

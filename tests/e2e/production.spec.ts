@@ -96,7 +96,9 @@ test("its next steps create an agent, or copy the prompt that connects the user'
   // The prompt names the workspace and the open ontology, and leaves the
   // card open.
   await connect(page).click();
-  await expect(page.getByText("Copied the prompt.")).toBeVisible();
+  await expect(
+    page.locator(".hf-toast").filter({ hasText: "Copied the prompt" }),
+  ).toBeVisible();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(prompt).toMatch(/^# Connect my agent to my Helix Foundry ontology\n/);
   expect(prompt).toContain("id `ws_acme`");
@@ -109,7 +111,11 @@ test("its next steps create an agent, or copy the prompt that connects the user'
       Promise.reject(new Error("not allowed"));
   });
   await connect(page).click();
-  await expect(page.getByText("Couldn’t copy the prompt.")).toBeVisible();
+  await expect(
+    page.locator(".hf-toast.is-error").filter({
+      hasText: "Couldn’t copy the prompt: allow this site to use the clipboard",
+    }),
+  ).toBeVisible();
 
   // Create agent opens a new agent's page.
   await card(page).getByRole("link", { name: "Create agent" }).click();

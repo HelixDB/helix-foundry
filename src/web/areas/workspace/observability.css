@@ -4,7 +4,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--hf-space-1);
-  margin: 0;
+  margin: 0 0 var(--hf-space-4);
 }
 .wk-obs-stat {
   display: grid;
@@ -31,11 +31,10 @@
   line-height: 1.25;
 }
 .wk-obs-note {
-  overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 /* Each ontology: its name and database, then its last load's badge. */
 .wk-obs-list {

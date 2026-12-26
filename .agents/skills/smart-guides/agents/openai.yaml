@@ -1,0 +1,3 @@
+interface:
+  display_name: "Smart guides"
+  short_description: "Figma-style alignment guides, equal spacing and snapping for moving and resizing on a canvas, the same at every zoom"

@@ -86,6 +86,11 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 					row += `,"age":"25-34","gender":"female"`
 				case "country":
 					row += `,"country":"DE"`
+				case "region":
+					for _, region := range []string{"Bavaria", "Hamburg"} {
+						rows = append(rows, "{"+row+fmt.Sprintf(`,"region":%q}`, region))
+					}
+					row += `,"region":"Berlin"`
 				case "publisher_platform,platform_position":
 					row += `,"publisher_platform":"instagram","platform_position":"feed"`
 				case "product_id":
@@ -124,8 +129,9 @@ func metaAdsFixture(t *testing.T, code, settings string, b *metaAdsBusiness) fix
 	return f
 }
 
-var metaAdsTableNames = []string{"ad_accounts", "ad_actions_daily", "ad_creatives", "ad_insights_age_gender_daily", "ad_insights_country_daily",
-	"ad_insights_daily", "ad_insights_placement_daily", "ad_sets", "ads", "campaigns"}
+var metaAdsTableNames = []string{"ad_accounts", "ad_actions_daily", "ad_creatives", "ad_images", "ad_insights_age_gender_daily",
+	"ad_insights_country_daily", "ad_insights_daily", "ad_insights_placement_daily", "ad_labels", "ad_sets", "ad_videos", "ads",
+	"ads_pixel_stats", "ads_pixels", "campaigns", "instagram_accounts", "promoted_pages"}
 
 // metaAdsDay is the UTC day days from today.
 func metaAdsDay(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format(time.DateOnly) }
@@ -217,6 +223,37 @@ func TestMetaAdsSyncs(t *testing.T) {
 			t.Fatalf("country rows = %v", rows)
 		}
 	})
+}
+
+// TestMetaAdsBreakdownSyncs runs a connector that chose the region
+// breakdown on Pro: its table is read in full with the others, each
+// region of an ad's day a row, and a change read reads its last 30 days
+// again, replacing a day read again rather than adding to it.
+func TestMetaAdsBreakdownSyncs(t *testing.T) {
+	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00", metaAdsDay(-1): "1.50"}}
+	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q,"breakdowns":["region"]}`, metaAdsDay(-60)), b)
+	want := append(slices.Clone(metaAdsTableNames), "ad_insights_region_daily")
+	slices.Sort(want)
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), want) {
+		t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+	}
+	if rows := f.snapshotRows(t, "ad_insights_region_daily"); len(rows) != 6 {
+		t.Fatalf("region rows = %v", rows)
+	}
+	b.took()
+	b.mu.Lock()
+	b.spend[metaAdsDay(-1)] = "2.50"
+	b.mu.Unlock()
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "ad_insights_region_daily") {
+		t.Fatalf("mode = %s, changed %v", res.Mode, res.Changed)
+	}
+	if took := b.took(); len(took) != 6 || !slices.Contains(took, "region|"+metaAdsDay(-30)+".."+metaAdsDay(0)) {
+		t.Fatalf("reports = %v", took)
+	}
+	rows := strings.Join(f.snapshotRows(t, "ad_insights_region_daily"), "\n")
+	if strings.Count(rows, `"region":"Berlin"`) != 2 || strings.Count(rows, `"spend":2.5`) != 3 || strings.Contains(rows, `"spend":1.5`) {
+		t.Fatalf("region rows = %s", rows)
+	}
 }
 
 // TestMetaAdsProductInsightsSyncs runs a connector that chose catalog

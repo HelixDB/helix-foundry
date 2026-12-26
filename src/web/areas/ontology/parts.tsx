@@ -30,7 +30,7 @@ import {
   useNow,
   type Status,
 } from "../../kit";
-import { capitalised, sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
@@ -44,17 +44,20 @@ import {
 } from "./queries";
 import { GenerationQuestions } from "./questions";
 import { versionFormat } from "./format";
-import { ProgressBar, useGenerationProgress } from "./job-progress";
+import { ProgressBar, useGenerationProgress, useHeldJob } from "./job-progress";
 import { failedCallNote } from "./progress";
 import {
   generationTitle,
   jobBadge,
   lookingUp,
+  revisionKind,
   ruleEvaluationRefusal,
 } from "./model";
 import { ontologyName, useOntology } from "./scope";
+import { madeCurrentText, readLoadMove } from "./split-model";
 import { useAccessCheck } from "../workspace/access-guard";
 import { RemovedDialog, useComparison } from "./version-changes";
+import { UnverifiedWarning, useUnverifiedSubgraphs } from "./make-current";
 
 // Pieces several Ontology pages share.
 
@@ -273,40 +276,88 @@ export function FlowStep({
 
 /**
  * The ontology's queued or running generation, if any, as a callout, or
- * the questions one waits on.
+ * the questions one waits on. A subgraph plan's steps are its plan's to
+ * show (./plan-live.tsx PlanCallout), and their questions its lanes'.
  */
 export function LiveGeneration() {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const list = useQuery(ontologyQueries.generations(id, o));
-  const live = list.data?.generations?.find(isUnderWay);
+  const running = list.data?.generations?.find(
+      (g) => isUnderWay(g) && !g.planStep,
+    ),
+    held = useHeldJob(running?.id),
+    // A generation seen live that succeeded stays until its bar has
+    // finished, drawn as it was running.
+    ended = running
+      ? undefined
+      : list.data?.generations?.find(
+          (g) =>
+            g.id === held.id &&
+            g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        ),
+    live = running ?? ended;
   const now = useNow();
   // When it ends, its version (or its failure) shows up on this page.
   const seen = useRef("");
   useEffect(() => {
-    if (live) seen.current = live.id;
+    if (running) seen.current = running.id;
     else if (seen.current) {
       seen.current = "";
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
-  }, [live?.id]);
+  }, [running?.id]);
   const progress = useGenerationProgress(id, o, live);
   if (!live) return null;
   if (isWaiting(live)) return <GenerationQuestions generation={live} />;
   const bar = progress && (
     <ProgressBar
       progress={progress}
+      id={live.id}
       label={`Progress of ${ontologyName(ontology)}`}
+      onFinished={held.finish}
     />
   );
+  if (live.propose)
+    return (
+      <Callout
+        icon={LoaderCircle}
+        live
+        title={
+          live.propose.kind === "split"
+            ? "The agent is proposing subgraphs"
+            : "The agent is planning subgraphs"
+        }
+        text={
+          isRetrying(live)
+            ? retryText(live, now)
+            : live.propose.kind === "split"
+              ? "It groups a version’s types into subgraphs. Nothing changes until you create the split."
+              : `From ${sourcesText(live)}. You review the plan before anything is drafted.`
+        }
+        action={
+          <ButtonLink size="sm" to={paths.generation(o, live.id)}>
+            View progress
+          </ButtonLink>
+        }
+      >
+        {bar}
+      </Callout>
+    );
   if (live.revision)
     return (
       <Callout
         icon={LoaderCircle}
         live
         title={
-          live.revision.dryRun ? "Checking edits" : "Creating an edited version"
+          revisionKind(live) === "split"
+            ? live.revision.dryRun
+              ? "Checking the split"
+              : "Creating the split version"
+            : live.revision.dryRun
+              ? "Checking edits"
+              : "Creating an edited version"
         }
         text={
           isRetrying(live)
@@ -329,7 +380,7 @@ export function LiveGeneration() {
       icon={LoaderCircle}
       live
       title={
-        live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
+        ended || live.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
           ? "Drafting a new ontology"
           : isRetrying(live)
             ? "Retrying a new ontology"
@@ -384,8 +435,10 @@ export function MakeCurrent({
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   // What it lacks of the current version, which the confirmation lists:
-  // read once it is asked for.
-  const comparison = useComparison(version, currentId, confirming);
+  // read once it is asked for; and its subgraphs nobody verified, which it
+  // warns of.
+  const comparison = useComparison(version, currentId, confirming),
+    unverified = useUnverifiedSubgraphs(version.id, confirming);
   if (!canManage(role) || version.id === currentId) return null;
   // Lists omit definitions. Open the immutable version to check its rules,
   // instead of fetching a potentially large definition for every list row.
@@ -404,24 +457,27 @@ export function MakeCurrent({
   const run = async () => {
     setPending(true);
     if (
-      !(await access.check({
-        loadVersion: { ontologyId: o, versionId: version.id },
-      }))
+      !(await access.check(
+        { loadVersion: { ontologyId: o, versionId: version.id } },
+        `Make v${version.version} current`,
+      ))
     ) {
       setPending(false);
       setConfirming(false);
       return;
     }
     try {
-      await setCurrentVersion(id, o, {
+      const made = await setCurrentVersion(id, o, {
         versionId: version.id,
         expectedCurrentVersionId: currentId,
       });
-      notify(`Version ${version.version} is now current.`);
+      // With what became of the current load, when the two versions'
+      // subgraphs made that a question; else the words it always had.
+      notify(madeCurrentText(version.version, readLoadMove(made.loadMove)));
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      notify(capitalised((e as Error).message), true);
+      notify(errorText(e), true);
       setConfirming(false);
     } finally {
       setPending(false);
@@ -447,7 +503,9 @@ export function MakeCurrent({
             pending={pending}
             onConfirm={() => void run()}
             onCancel={() => setConfirming(false)}
-          />
+          >
+            <UnverifiedWarning unverified={unverified} />
+          </RemovedDialog>
         ) : (
           <ConfirmDialog
             title={`Make version ${version.version} current?`}
@@ -487,6 +545,7 @@ export function MakeCurrent({
                 </button>
               </p>
             )}
+            <UnverifiedWarning unverified={unverified} />
           </ConfirmDialog>
         ))}
       {access.dialog}

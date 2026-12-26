@@ -695,6 +695,51 @@ export type AgentBlock =
   // A later attempt went on from what the first committed.
   | { kind: "retry"; attempt: number };
 
+/**
+ * The words of text the model is writing that may show: each with the
+ * whitespace before it, so the caret sits at a word's end and never after a
+ * pending space. A last word no whitespace follows yet may still grow, so
+ * it waits (showing half a word would move it to the next line as it grows)
+ * until the text is `final`. A run of more than STREAM_CHUNK characters
+ * with no space (CJK, a long URL) shows in pieces that long.
+ *
+ * @example
+ * streamWords("Hel", false); // []
+ * streamWords("Hello wor", false); // ["Hello"]
+ * streamWords("Hello wor", true); // ["Hello", " wor"]
+ * streamWords("Hi\n\nthere ", false); // ["Hi", "\n\nthere"]
+ */
+export function streamWords(text: string, final: boolean): string[] {
+  const words = text.match(/\s*\S+/g) ?? [];
+  const open = !final && words.length > 0 && !/\s$/.test(text);
+  return words.flatMap((w, i) => {
+    const space = /^\s*/.exec(w)![0],
+      chars = [...w.slice(space.length)],
+      pieces: string[] = [];
+    for (let at = 0; at < chars.length; at += STREAM_CHUNK)
+      pieces.push(
+        (at ? "" : space) + chars.slice(at, at + STREAM_CHUNK).join(""),
+      );
+    // The last word, still open: only its whole pieces.
+    if (open && i === words.length - 1 && chars.length % STREAM_CHUNK)
+      pieces.pop();
+    return pieces;
+  });
+}
+export const STREAM_CHUNK = 24;
+
+/**
+ * How long until the next word shows, with `queued` waiting: 40 ms, quicker
+ * as more wait (6 ms from 17 on), so the text keeps up with the model
+ * without showing a burst at once.
+ *
+ * @example
+ * wordPace(1); // 38
+ * wordPace(20); // 6
+ */
+export const wordPace = (queued: number) =>
+  Math.round(40 * Math.max(0.15, 1 - queued / 20));
+
 /** A turn's events so far, folded. */
 export type TurnStream = {
   // The last seq folded in: the next poll reads after it.
@@ -2161,7 +2206,7 @@ const VIEWS: {
       { label: "Description", value: d.description || "None" },
       { label: "For", value: nameOf(d.ontology) },
     ],
-    does: "Makes an empty set of documents in the workspace. Upload documents into it from Data; the agent reads its description when it drafts.",
+    does: "Makes an empty set of documents in the workspace. Upload documents into it from Connectors; the agent reads its description when it drafts.",
     run: "Create set",
     target: nameOf(d.ontology),
   }),

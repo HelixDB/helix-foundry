@@ -104,7 +104,7 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
     .locator(".wk-usage-bar-series .recharts-rectangle")
     .first()
     .hover();
-  await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  await expect(usage.locator(".hf-chart-tip")).toContainText("$0.17Total");
   // Each chart is named and in the accessibility tree, so the keyboard's
   // focus never lands on something hidden from screen readers.
   for (const name of [
@@ -770,7 +770,7 @@ test("creates workspaces only in a region the WFE accepts", async ({
   await signIn(page);
   const dialog = await createWorkspace(page, "Initech");
   await expect(dialog.getByRole("alert")).toContainText(
-    'region "us-east-2" is not enabled',
+    'Region "us-east-2" is not enabled.',
   );
 });
 
@@ -797,7 +797,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
   await expect(members.getByRole("listitem")).toHaveCount(3);
   await page.getByRole("button", { name: "Remove Eve Adler" }).click();
   confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(toast(page, "Eve Adler was removed.")).toBeVisible();
   await expect(members.getByRole("listitem")).toHaveCount(2);
 
@@ -837,7 +837,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
     .getByRole("dialog", {
       name: "Revoke the invitation to grace@example.com?",
     })
-    .getByRole("button", { name: "Revoke" })
+    .getByRole("button", { name: "Revoke invitation" })
     .click();
   await expect(
     toast(page, "Invitation to grace@example.com revoked"),
@@ -878,9 +878,11 @@ test("says in the confirm why a removal was refused, then reads the list again",
   const confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
   // It names a person, so session replay leaves it out.
   await expect(confirm).toHaveAttribute("data-replay-block", "true");
-  await confirm.getByRole("button", { name: "Remove" }).click();
+  await confirm.getByRole("button", { name: "Remove member" }).click();
   await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
-  await expect(confirm.getByRole("button", { name: "Remove" })).toBeEnabled();
+  await expect(
+    confirm.getByRole("button", { name: "Remove member" }),
+  ).toBeEnabled();
   await expect(members.getByRole("listitem")).toHaveCount(3);
   // Closing it reads the list again, without her.
   await confirm.getByRole("button", { name: "Cancel" }).click();

@@ -2,6 +2,7 @@ import { isFoundryStamp } from "../../../shared/foundry-labels";
 import type { OntologyVersion } from "../../../shared/wfe";
 import { versionFormat } from "../ontology/format";
 import { readAgentBundle, readFoundry } from "../ontology/model";
+import type * as subgraphs from "../ontology/subgraphs";
 
 // How the ontology's current version names what its database holds: every
 // place an entity shows (the Explorer's canvas, tooltips, inspector and
@@ -37,6 +38,9 @@ export type Naming = {
   ends: ReadonlyMap<string, { from: string; to: string }>;
   // The links that hold one value at a time.
   oneValued: ReadonlySet<string>;
+  // The version's subgraphs: where each type and link lives. Whole for no
+  // version, Definition v1 and a draft that doesn't parse.
+  layout: subgraphs.Layout;
 };
 
 /** No version: every label keeps its raw label and id. */
@@ -46,6 +50,7 @@ export const NO_NAMING: Naming = {
   links: new Set(),
   ends: new Map(),
   oneValued: new Set(),
+  layout: { kind: "whole" },
 };
 
 /**
@@ -76,6 +81,7 @@ export function namingOf(v?: OntologyVersion | null): Naming {
       oneValued: new Set(
         o.links.filter((l) => l.cardinality === "one").map((l) => l.name),
       ),
+      layout: bundle.layout,
     };
   }
   const view = readFoundry(v.definition);
@@ -97,7 +103,48 @@ export function namingOf(v?: OntologyVersion | null): Naming {
       view.relationships.map((r) => [r.name, { from: r.from, to: r.to }]),
     ),
     oneValued: new Set(),
+    layout: { kind: "whole" },
   };
+}
+
+/** The labels of one heading of a grouped list: a subgraph's, or the bridges. */
+export type LabelGroup = {
+  title: string;
+  nodes: ReadonlySet<string>;
+  edges: ReadonlySet<string>;
+};
+
+/**
+ * A split version's labels by subgraph, for lists of what a load holds: a
+ * group for each subgraph in name order (its types, and the links that live
+ * there with both ends), then Bridges, the links between two subgraphs.
+ * Null for a version without subgraphs, whose lists stay as they are. It
+ * reads where things live and nothing else: a layout with problems (a
+ * projected version is never checked) groups all the same.
+ *
+ * @example
+ * groupsOf(NO_NAMING); // null
+ */
+export function groupsOf(naming: Naming): LabelGroup[] | null {
+  const { layout } = naming;
+  if (layout.kind === "whole") return null;
+  const bridges = new Set(layout.bridges);
+  const homed = (homes: ReadonlyMap<string, string>, name: string) =>
+    new Set(
+      [...homes].flatMap(([item, home]) => (home === name ? [item] : [])),
+    );
+  return [
+    ...layout.subgraphs.map((s) => ({
+      title: s.name,
+      nodes: homed(layout.homes.types, s.name),
+      edges: new Set(
+        [...homed(layout.homes.links, s.name)].filter((l) => !bridges.has(l)),
+      ),
+    })),
+    ...(bridges.size
+      ? [{ title: "Bridges", nodes: new Set<string>(), edges: bridges }]
+      : []),
+  ];
 }
 
 /** How a node reads: its name and type, and what the name was made of. */

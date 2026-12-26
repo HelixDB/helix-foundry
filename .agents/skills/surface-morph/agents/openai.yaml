@@ -1,0 +1,3 @@
+interface:
+  display_name: "Surface morph"
+  short_description: "Menus, dialogs, cards and composers that open from where they came from and close back into it"

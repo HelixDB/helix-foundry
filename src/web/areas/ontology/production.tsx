@@ -11,7 +11,15 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Check, ChevronDown, Copy, Rocket, Zap } from "lucide-react";
 import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
-import { Button, ButtonLink, cx, readStorage, writeStorage } from "../../kit";
+import {
+  useCopy,
+  Button,
+  ButtonLink,
+  cx,
+  readStorage,
+  writeStorage,
+  RollingNumber,
+} from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { agentQueries } from "../agent/queries";
@@ -87,7 +95,8 @@ function useGettingStarted(open: string) {
  * so a step done meanwhile leaves it open until the next visit.
  */
 export function ProductionCard() {
-  const { id, name, role, notify } = useWorkspace(),
+  const { id, name, role } = useWorkspace(),
+    copyText = useCopy(),
     { ontology } = useOntology(),
     { state, minimise, progress } = useGettingStarted(ontology.id),
     navigate = useNavigate();
@@ -110,17 +119,15 @@ export function ProductionCard() {
   if (!progress) return null;
   const manager = canManage(role);
   const copy = () =>
-    navigator.clipboard
-      .writeText(
-        connectAgentPrompt({
-          origin: window.location.origin,
-          mcpUrl: MCP_URL,
-          workspace: { id, name },
-          ontology,
-        }),
-      )
-      .then(() => notify("Copied the prompt."))
-      .catch(() => notify("Couldn’t copy the prompt.", true));
+    copyText(
+      connectAgentPrompt({
+        origin: window.location.origin,
+        mcpUrl: MCP_URL,
+        workspace: { id, name },
+        ontology,
+      }),
+      "the prompt",
+    );
   return (
     <div className="pd-room">
       <section
@@ -141,7 +148,9 @@ export function ProductionCard() {
         >
           <Rocket size={14} className="pd-card-icon" aria-hidden />
           <span className="pd-card-title">{TITLE}</span>
-          <span className="pd-card-count">{progress.done} of 2</span>
+          <span className="pd-card-count">
+            <RollingNumber value={progress.done} /> of 2
+          </span>
           <ChevronDown size={16} className="pd-card-chevron" aria-hidden />
         </button>
         {open && (

@@ -556,6 +556,45 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 	return out, rows.Err()
 }
 
+// ConnectorTableTwins returns each of names that connector_tables can't hold
+// beside an earlier one, spelled otherwise, with that earlier one. Its
+// unique key takes names that differ by case or accents alone as one, and
+// some that differ by more, depending on the collation the database was
+// made with (ß and ss, or under utf8mb4_unicode_ci any two emoji), so MySQL
+// says which: in the union, names take table_name's collation. They go in as
+// one VALUES list, as a union of a SELECT each nests as deep as it has names:
+// several thousand overrun Vitess's stack. It gives back the twins alone,
+// since Vitess also caps the rows of an answer.
+func (s *mysqlDB) ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error) {
+	twins := map[string]string{}
+	if len(names) < 2 {
+		return twins, nil
+	}
+	places := make([]string, len(names))
+	for i := range names {
+		places[i] = fmt.Sprintf("ROW(%d, ?)", i)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT place, first FROM (
+  SELECT place, MIN(place) OVER (PARTITION BY name) AS first FROM (
+    SELECT 0 AS place, table_name AS name FROM connector_tables WHERE FALSE
+    UNION ALL VALUES `+strings.Join(places, ", ")+`) n) t
+WHERE place <> first`, toAnySlice(names)...)
+	if err != nil {
+		return nil, fmt.Errorf("compare connector table names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var place, first int
+		if err := rows.Scan(&place, &first); err != nil {
+			return nil, fmt.Errorf("scan connector table names: %w", err)
+		}
+		if names[place] != names[first] {
+			twins[names[place]] = names[first]
+		}
+	}
+	return twins, rows.Err()
+}
+
 // UpsertConnectorTable points the table at its newest snapshot, only while
 // workerID still holds t.SyncID's lease and the connector is live;
 // ErrNotFound means it lost the lease or the connector is deleted. It holds
@@ -563,15 +602,24 @@ WHERE workspace_id=? AND sync_id=? AND kind<>'drop' ORDER BY table_name`, worksp
 // table behind it. In the same transaction it records the snapshot it
 // replaced for the sweep and, with a batch, the table's next change batch,
 // setting batch.Seq and t.ChangeSeq.
+//
+// A table under another spelling of its name (Tickets renamed tickets) meets
+// the old name's row, as the two are one to the unique key
+// (ConnectorTableTwins). Every other reader goes by the exact name, which loads
+// also hash into the table's source id, so it is a rename as any other: the
+// old name is dropped as PruneConnectorTables drops it, in the same write
+// since both rows can't be held at once, and the new one starts afresh, its
+// batches numbered on from the old one's drop.
 func (s *mysqlDB) UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error {
 	return s.withConnectorSyncLease(ctx, t.SyncID, workerID, func(tx *sql.Tx) error {
 		if err := shareLiveConnector(ctx, tx, t.WorkspaceID, t.ConnectorID); err != nil {
 			return err
 		}
 		var previousKey sql.NullString
+		var stored string
 		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT s3_key, change_seq FROM connector_tables
-WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&previousKey, &seq)
+		err := tx.QueryRowContext(ctx, `SELECT table_name, s3_key, change_seq FROM connector_tables
+WHERE connector_id=? AND table_name=? FOR UPDATE`, t.ConnectorID, t.TableName).Scan(&stored, &previousKey, &seq)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			// A table dropped and chosen again keeps its batches until they
@@ -582,6 +630,11 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 			}
 		case err != nil:
 			return fmt.Errorf("lock connector table %s: %w", t.TableName, err)
+		case stored != t.TableName:
+			if _, err := dropConnectorTables(ctx, tx, t.WorkspaceID, t.ConnectorID, t.SyncID, func(table string) bool { return table == stored }); err != nil {
+				return err
+			}
+			previousKey, seq = sql.NullString{}, seq+1
 		}
 		t.ChangeSeq = seq
 		if batch != nil {
@@ -765,23 +818,95 @@ WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
 	return removed, nil
 }
 
-// ListReplacedSnapshots returns up to limit replaced snapshots recorded before before, oldest first.
-func (s *mysqlDB) ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, connector_id, s3_key, replaced_at
-FROM connector_replaced_snapshots WHERE replaced_at < ? ORDER BY replaced_at, id LIMIT ?`, before.UTC(), limit)
+// ListReplacedSnapshots looks at the next limit replaced snapshots recorded
+// before before, oldest first, from just after after, and returns those the
+// sweep may delete: all but those a subgraph reload still reads
+// (loadPinnedSnapshots). next is where the pass stands, for the next call's
+// after, and the zero cursor once it reached the end, so the next pass starts
+// over. The cursor passes over a kept snapshot as over any other, so however
+// many are kept, a call costs one page and none holds back those behind it.
+func (s *mysqlDB) ListReplacedSnapshots(ctx context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+	sweepable []*model.ReplacedSnapshot, next model.ReplacedSnapshotCursor, err error) {
+	// The index on replaced_at holds the id after it, so it gives the page in
+	// order; left to choose, MySQL may read and sort the whole table instead.
+	q, args := `SELECT id, workspace_id, connector_id, s3_key, replaced_at
+FROM connector_replaced_snapshots FORCE INDEX (connector_replaced_snapshots_age_idx) WHERE replaced_at < ?`, []any{before.UTC()}
+	if after.ID != "" {
+		q += ` AND replaced_at >= ? AND (replaced_at > ? OR id > ?)`
+		args = append(args, after.ReplacedAt.UTC(), after.ReplacedAt.UTC(), after.ID)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY replaced_at, id LIMIT ?`, append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, model.ReplacedSnapshotCursor{}, fmt.Errorf("list replaced snapshots: %w", err)
+	}
+	page, err := scanAll(rows, func(row rowScanner) (*model.ReplacedSnapshot, error) {
+		r := &model.ReplacedSnapshot{}
+		return r, row.Scan(&r.ID, &r.WorkspaceID, &r.ConnectorID, &r.S3Key, &r.ReplacedAt)
+	})
+	if err != nil {
+		return nil, model.ReplacedSnapshotCursor{}, fmt.Errorf("read replaced snapshots: %w", err)
+	}
+	if len(page) == 0 {
+		return nil, model.ReplacedSnapshotCursor{}, nil
+	}
+	pinned, err := s.loadPinnedSnapshots(ctx, page)
+	if err != nil {
+		return nil, model.ReplacedSnapshotCursor{}, err
+	}
+	for _, r := range page {
+		if !pinned[snapshotPin{r.ConnectorID, r.S3Key}] {
+			sweepable = append(sweepable, r)
+		}
+	}
+	if len(page) == limit {
+		last := page[len(page)-1]
+		next = model.ReplacedSnapshotCursor{ReplacedAt: last.ReplacedAt, ID: last.ID}
+	}
+	return sweepable, next, nil
+}
+
+// snapshotPin is a snapshot as a load records it (foundry_load_sources).
+type snapshotPin struct{ connectorID, s3Key string }
+
+// loadPinnedSnapshots says which of page the current load of a live ontology
+// holds, where that load's version declares subgraphs and the snapshot's
+// connector is live: a subgraph reload reads the tables outside its selection
+// at the snapshots the load holds, so the sweep keeps them.
+//
+// It reads each ontology of the page's workspaces once, whatever the page
+// holds, then its load, version, sources and connectors by primary key, and
+// an unsplit ontology's sources not at all. No index leads from a snapshot to
+// the ontology whose current load holds it, so asking snapshot by snapshot
+// scans every ontology for each. STRAIGHT_JOIN keeps MySQL to this order
+// whatever its statistics say.
+func (s *mysqlDB) loadPinnedSnapshots(ctx context.Context, page []*model.ReplacedSnapshot) (map[snapshotPin]bool, error) {
+	workspaces, keys := make([]string, len(page)), make([]string, len(page))
+	for i, r := range page {
+		workspaces[i], keys[i] = r.WorkspaceID, r.S3Key
+	}
+	slices.Sort(workspaces)
+	workspaces = slices.Compact(workspaces)
+	rows, err := s.db.QueryContext(ctx, `SELECT STRAIGHT_JOIN s.connector_id, s.s3_key
+FROM foundry_ontologies o
+JOIN foundry_loads l ON l.id = o.current_load_id
+JOIN foundry_ontology_versions v ON v.id = l.version_id AND v.subgraphs IS NOT NULL
+JOIN foundry_load_sources s ON s.load_id = l.id AND s.s3_key IN (`+idPlaceholders(len(keys))+`)
+JOIN connectors c ON c.id = s.connector_id AND c.deleted_at IS NULL
+WHERE o.workspace_id IN (`+idPlaceholders(len(workspaces))+`) AND o.deleted_at IS NULL`,
+		append(toAnySlice(keys), toAnySlice(workspaces)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots current loads hold: %w", err)
 	}
 	defer rows.Close()
-	var out []*model.ReplacedSnapshot
+	pinned := map[snapshotPin]bool{}
 	for rows.Next() {
-		var r model.ReplacedSnapshot
-		if err := rows.Scan(&r.ID, &r.WorkspaceID, &r.ConnectorID, &r.S3Key, &r.ReplacedAt); err != nil {
-			return nil, err
+		var p snapshotPin
+		if err := rows.Scan(&p.connectorID, &p.s3Key); err != nil {
+			return nil, fmt.Errorf("read snapshots current loads hold: %w", err)
 		}
-		out = append(out, &r)
+		pinned[p] = true
 	}
-	return out, rows.Err()
+	return pinned, rows.Err()
 }
 
 func (s *mysqlDB) DeleteReplacedSnapshot(ctx context.Context, id string) error {

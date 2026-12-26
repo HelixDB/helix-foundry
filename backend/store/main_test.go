@@ -25,10 +25,6 @@ var (
 	testDB *sql.DB
 	// testDSN opens testSchema, for a test that needs a connection of its own.
 	testDSN string
-	// findFilledTables names every table newTestStore resets that holds a
-	// row, in one round trip. The tables are listed once, in TestMain: no
-	// store test creates or drops a table in testSchema.
-	findFilledTables string
 )
 
 func TestMain(m *testing.M) {
@@ -42,10 +38,6 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testDB = db
-	if findFilledTables, err = filledTablesQuery(db); err != nil {
-		fmt.Fprintf(os.Stderr, "integration tests: %v\n", err)
-		os.Exit(1)
-	}
 	code := m.Run()
 	_ = db.Close()
 	os.Exit(code)
@@ -148,68 +140,56 @@ func id26(tag string) string {
 	return tag + strings.Repeat("0", width-len(tag))
 }
 
-// newTestStore returns a Store bound to the shared test connection, with every
-// table emptied first so tests stay independent and order-agnostic. Each test
-// empties the tables as it starts, so a test leaves its rows for the next one
-// to clear rather than clearing them again on Cleanup.
-//
-// Only the tables holding a row are truncated, in one multi-statement round
-// trip (testDSN allows multiple statements). TRUNCATE recreates a table's
-// tablespace even when it is empty, and a test fills a handful of the schema's
-// tables. TRUNCATE, not DELETE: a DELETE leaves delete-marked index records
-// until purge, which changes InnoDB's row and gap locking, and the store's
-// concurrency tests depend on starting from pristine tables. The schema has no
-// foreign keys, so a plain TRUNCATE works.
+// newTestStore returns a Store bound to the shared test connection. The
+// caller's table state is wiped on Cleanup so tests stay independent and
+// order-agnostic.
 func newTestStore(t *testing.T) store.Store {
 	t.Helper()
-	rows, err := testDB.Query(findFilledTables)
-	if err != nil {
-		t.Fatalf("find the tables holding rows: %v", err)
+	truncateAll(t)
+	t.Cleanup(func() { truncateAll(t) })
+	return store.NewMySQL(testDB, hostWorkspaces{})
+}
+
+// truncateAll empties every table of the test schema but goose's. It truncates
+// only the tables that hold rows, which one query finds: a TRUNCATE drops and
+// creates its table even when empty, and a test fills a few of them. The schema
+// has no AUTO_INCREMENT for a TRUNCATE to reset, and no foreign keys to refuse
+// it.
+func truncateAll(t *testing.T) {
+	t.Helper()
+	tables := queryNames(t, `SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'`)
+	filled := make([]string, len(tables))
+	for i, table := range tables {
+		filled[i] = fmt.Sprintf("SELECT '%[1]s' FROM DUAL WHERE EXISTS (SELECT 1 FROM %[1]s)", table)
 	}
-	var stmts []string
+	for _, table := range queryNames(t, strings.Join(filled, " UNION ALL ")) {
+		if _, err := testDB.Exec("TRUNCATE TABLE " + table); err != nil {
+			t.Fatalf("truncate %s: %v", table, err)
+		}
+	}
+}
+
+// queryNames reads a query's one column of table names.
+func queryNames(t *testing.T, query string) []string {
+	t.Helper()
+	rows, err := testDB.Query(query)
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			t.Fatal(err)
 		}
-		stmts = append(stmts, "TRUNCATE TABLE `"+name+"`")
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		t.Fatalf("find the tables holding rows: %v", err)
-	}
-	if len(stmts) > 0 {
-		if _, err := testDB.Exec(strings.Join(stmts, ";\n")); err != nil {
-			t.Fatalf("empty the tables: %v", err)
-		}
-	}
-	return store.NewMySQL(testDB, hostWorkspaces{})
-}
-
-// filledTablesQuery is one query naming every table of the test schema but
-// goose's that holds at least one row.
-func filledTablesQuery(db *sql.DB) (string, error) {
-	rows, err := db.Query(`SELECT table_name FROM information_schema.tables
-WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'
-ORDER BY table_name`)
-	if err != nil {
-		return "", fmt.Errorf("list tables: %w", err)
-	}
-	defer rows.Close()
-	var probes []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return "", err
-		}
-		probes = append(probes, "(SELECT '"+name+"' FROM `"+name+"` LIMIT 1)")
+		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
-		return "", err
+		t.Fatalf("list tables: %v", err)
 	}
-	if len(probes) == 0 {
-		return "", errors.New("the test schema has no tables")
-	}
-	return strings.Join(probes, "\nUNION ALL "), nil
+	return names
 }
 
 // createWorkspace adds a live workspace of the host's, as one would exist for

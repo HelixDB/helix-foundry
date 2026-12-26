@@ -1,8 +1,7 @@
 import { useId } from "react";
-import { Copy, KeyRound, ShieldCheck } from "lucide-react";
+import { KeyRound, ShieldCheck } from "lucide-react";
 import type { ConnectorTable, S3ConnectorSetup } from "../../../shared/wfe";
-import { Button, cx, plural } from "../../kit";
-import { useWorkspace } from "../../ui";
+import { CopyButton, cx, plural } from "../../kit";
 import { External } from "./connection-guides";
 import {
   formatBytes,
@@ -20,30 +19,20 @@ import {
 
 type S3Form = Extract<ConnectionForm, { kind: "s3" }>;
 
-export function useCopy() {
-  const { notify } = useWorkspace();
-  return (text: string, what: string) =>
-    navigator.clipboard
-      .writeText(text)
-      .then(() => notify(`Copied the ${what}.`))
-      .catch(() => notify(`Couldn’t copy the ${what}.`, true));
-}
-
 // A JSON policy the customer pastes into AWS, with its copy button.
 export function Policy({ name, json }: { name: string; json: string }) {
-  const copy = useCopy();
   return (
     <figure className="dc-policy" aria-label={name}>
       <pre>{json}</pre>
-      <Button
+      <CopyButton
         size="sm"
         variant="ghost"
-        icon={Copy}
+        text={json}
+        what={`the ${name}`}
         aria-label={`Copy ${name}`}
-        onClick={() => void copy(json, name)}
       >
         Copy
-      </Button>
+      </CopyButton>
     </figure>
   );
 }
@@ -63,8 +52,7 @@ export function S3Fields({
   storedKey: boolean;
   onChange: (patch: Partial<S3Form>) => void;
 }) {
-  const copy = useCopy(),
-    ids = useId(),
+  const ids = useId(),
     roleOn = !!setup?.principalArn,
     // AWS's IAM policies; an S3-compatible store has its own permissions.
     // A role is always AWS: the endpoint is a key's only.
@@ -178,15 +166,15 @@ export function S3Fields({
                 className="hf-mono"
                 value={setup.externalId || ""}
               />
-              <Button
+              <CopyButton
                 size="sm"
                 variant="ghost"
-                icon={Copy}
+                text={setup.externalId || ""}
+                what="the external ID"
                 aria-label="Copy external ID"
-                onClick={() => void copy(setup.externalId || "", "external ID")}
               >
                 Copy
-              </Button>
+              </CopyButton>
             </div>
             <small className="muted">
               Unique to this workspace. Your role’s trust policy must require

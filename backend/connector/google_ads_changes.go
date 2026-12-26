@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,10 +14,13 @@ import (
 // customer and history start it was read with. A change read of other
 // accounts or settings would leave days out, so it expires the cursor.
 type googleAdsCursor struct {
-	Customers    []string          `json:"customers"`
-	Login        string            `json:"login"`
-	HistoryStart string            `json:"history_start"`
-	Read         map[string]string `json:"read"`
+	Customers    []string `json:"customers"`
+	Login        string   `json:"login"`
+	HistoryStart string   `json:"history_start"`
+	// RecentDays are the settings' recent_days, 0 for the default: a wider
+	// window has days no change read reads.
+	RecentDays int               `json:"recent_days,omitempty"`
+	Read       map[string]string `json:"read"`
 }
 
 // Capture follows the daily tables, which change only in their recent
@@ -31,7 +35,7 @@ func (k *googleAdsKind) Capture(src Source, table string) Capture {
 
 // googleAdsCursorAt is the cursor of tables read through today with s.
 func googleAdsCursorAt(tables []Table, today time.Time, s GoogleAdsSettings) (json.RawMessage, error) {
-	c := googleAdsCursor{Customers: s.CustomerIDs, Login: s.LoginCustomerID, HistoryStart: s.HistoryStart,
+	c := googleAdsCursor{Customers: s.CustomerIDs, Login: s.LoginCustomerID, HistoryStart: s.HistoryStart, RecentDays: s.RecentDays,
 		Read: make(map[string]string, len(tables))}
 	for _, t := range tables {
 		if d, ok := googleAdsTableOf(t.Name); ok && d.daily {
@@ -70,7 +74,8 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Equal(prev.Customers, s.CustomerIDs) || prev.Login != s.LoginCustomerID || prev.HistoryStart != s.HistoryStart {
+	if !slices.Equal(prev.Customers, s.CustomerIDs) || prev.Login != s.LoginCustomerID || prev.HistoryStart != s.HistoryStart ||
+		cmp.Or(prev.RecentDays, googleAdsRecentDays) != s.recentDays() {
 		return nil, fmt.Errorf("google ads change cursor of other accounts or settings: %w", ErrCursorExpired)
 	}
 	today := googleAdsDay(googleAdsNow())
@@ -91,8 +96,15 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		if columns, ok := w.(ColumnWriter); ok {
 			columns.Columns(table.Name, t.schema().Columns)
 		}
-		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -googleAdsRestatedDays)
-		first := slices.MaxFunc([]time.Time{t.since(start, today), googleAdsFloor(today)}, time.Time.Compare)
+		if t.observed {
+			// Today's day as the entities are now; earlier days stay.
+			if err := c.observeChanges(ctx, t, s, today, w); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
+		first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
 		from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
 		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 			if err := w.DeleteWhere(table.Name, "date", day.Format(time.DateOnly)); err != nil {
@@ -113,4 +125,25 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		}
 	}
 	return googleAdsCursorAt(tables, today, s)
+}
+
+// observeChanges replaces an observed table's today with the entities as
+// they are now.
+func (c *googleAdsClient) observeChanges(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, today time.Time, w ChangeWriter) error {
+	if err := w.DeleteWhere(t.name, "date", today.Format(time.DateOnly)); err != nil {
+		return err
+	}
+	for _, customer := range s.CustomerIDs {
+		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+			row, err := t.row(customer, r)
+			if err != nil {
+				return err
+			}
+			return w.Upsert(t.name, row)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -903,7 +903,7 @@ export function useExplorerGraph(
         why = `${reasons.join(" and ")}. Connecting reads every relationship of each node, which takes a while on a large one; it checks sizes first and asks before reading a large node's`;
       } else {
         why =
-          "the explorer reads relationships on its own only for nodes it knows have few, a few at a time";
+          "the Explorer reads relationships on its own only for nodes it knows have few, a few at a time";
       }
       const notice: ExplorerNotice = {
         id: CONNECT_NOTICE_ID,

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.uber.org/dig"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
@@ -29,6 +28,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/document/read"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -57,6 +57,9 @@ type Deps struct {
 	Health endpoint.Health `optional:"true"`
 	DB     store.Store     `optional:"true"`
 	AWS    aws.Config      `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 	// Plans tells the AI resolver which hosted workspaces may read on their
 	// own provider (deep reads).
 	Plans ports.PlanReader `optional:"true"`
@@ -103,7 +106,7 @@ func New(d Deps) (*Task, error) {
 	if d.DB == nil {
 		return nil, errors.New("foundry-document-worker: db not configured")
 	}
-	store := document.New(s3.NewFromConfig(d.AWS), d.Cfg.Foundry.Sync.DataBucket)
+	store := document.On(objectstore.Or(d.Objects, d.AWS), d.Cfg.Foundry.Sync.DataBucket)
 	tempDir := os.TempDir()
 	cfg := d.Cfg.Foundry.Documents
 	pdfium := read.NewPDFium(read.PDFMemoryLimit)

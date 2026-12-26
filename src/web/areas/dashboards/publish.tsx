@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Copy,
   ExternalLink,
   Globe,
   Link2,
@@ -15,8 +14,9 @@ import type {
   FoundryDashboard,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import {
+  CopyButton,
   Button,
   ButtonAnchor,
   Dialog,
@@ -81,7 +81,11 @@ export function useCopyLink() {
             `Link copied. Anyone in ${name} who can read its data can open it.`,
           );
         },
-        () => notify("Couldn’t copy the link.", true),
+        () =>
+          notify(
+            "Couldn’t copy the link: allow this site to use the clipboard, then try again.",
+            true,
+          ),
       );
 }
 
@@ -93,7 +97,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_CHANGED":
       return "The dashboard changed since you opened it. Check it, then publish again.";
     case "FOUNDRY_DASHBOARD_TOO_LARGE":
-      return `The snapshot would be too large: ${(e as Error).message}.`;
+      return `The snapshot would be too large. ${errorText(e)}`;
     case "FOUNDRY_DASHBOARD_PUBLIC_UNAVAILABLE":
       return "Public links aren’t available here.";
     case "FOUNDRY_DASHBOARD_PUBLIC_OFF":
@@ -105,7 +109,7 @@ function publishError(e: unknown): string {
     case "FOUNDRY_DASHBOARD_NOT_LOADED":
     case "FOUNDRY_DASHBOARD_TILE_FAILED":
     default:
-      return sentence((e as Error).message);
+      return errorText(e);
   }
 }
 
@@ -132,6 +136,7 @@ export function ShareMenu({
     <DropdownMenu
       label="Share"
       align="end"
+      className="db-share-menu"
       triggerClassName="hf-btn hf-btn--primary hf-btn--md db-share-trigger"
       trigger={
         <>
@@ -154,7 +159,7 @@ export function ShareMenu({
             title="Public link"
             subtitle={
               !state
-                ? "For people outside the workspace, no sign-in"
+                ? "Anyone with the link, no sign-in needed"
                 : !state.live
                   ? // A link that shows nothing says why, never "on".
                     `Off: ${state.detail}`
@@ -266,7 +271,7 @@ export function ShareDialog({
       );
       onClose();
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setPending(null);
     }
@@ -344,21 +349,14 @@ export function ShareDialog({
             </p>
             {expiryField}
             <div className="db-share-actions">
-              <Button
-                icon={Copy}
+              <CopyButton
                 disabled={!url}
-                onClick={() =>
-                  void navigator.clipboard.writeText(url).then(
-                    () => {
-                      trackEvent("dashboard_link_copied");
-                      notify("Public link copied.");
-                    },
-                    () => notify("Couldn’t copy the link.", true),
-                  )
-                }
+                text={url}
+                what="the public link"
+                onCopied={() => trackEvent("dashboard_link_copied")}
               >
                 Copy link
-              </Button>
+              </CopyButton>
               <ButtonAnchor
                 href={url}
                 target="_blank"

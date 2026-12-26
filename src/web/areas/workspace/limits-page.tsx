@@ -12,6 +12,7 @@ import {
 } from "../documents/documents-api";
 import { PLACEHOLDER, heldCounts, limitsView, type LimitRow } from "./limits";
 import { usageQuery } from "./usage";
+import { errorText } from "../../api";
 
 /**
  * Settings › Limits (hosted), read-only: one table whose columns line up
@@ -54,7 +55,7 @@ export function LimitsPage() {
     <>
       {!query.data && query.isError && (
         <p role="alert" className="hf-form-error">
-          Couldn’t load the limits. {query.error.message}{" "}
+          Couldn’t load the limits. {errorText(query.error)}{" "}
           <Button
             size="sm"
             variant="ghost"

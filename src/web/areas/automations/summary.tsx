@@ -11,11 +11,11 @@ import {
   Button,
   ConfirmDialog,
   KeyValue,
+  RelativeTime,
   Select,
   StatusBadge,
   StatusDot,
   formatDate,
-  formatRelative,
   plural,
   useNow,
 } from "../../kit";
@@ -24,7 +24,6 @@ import { zoneOptions } from "./inspector";
 import {
   LIMITS,
   eventText,
-  here,
   nextFire,
   parseEvent,
   parseSpec,
@@ -37,7 +36,7 @@ import {
   type Names,
 } from "./model";
 import { OntologyImpact } from "./impact";
-import { RUN_STATUS, StepsPreview, automationStatus } from "./parts";
+import { NextRun, RUN_STATUS, StepsPreview, automationStatus } from "./parts";
 import { automationPaths as paths } from "./paths";
 import { automationQueries, deleteAutomation, type useNames } from "./queries";
 import type { Draft } from "./review";
@@ -182,7 +181,21 @@ export function Summary({
               value: capital(startsText(runsNow, lists.names)),
             },
             ...(a.nextRunAt
-              ? [{ label: "Next run", value: formatDate(a.nextRunAt) }]
+              ? [
+                  {
+                    label: "Next run",
+                    value: (
+                      <NextRun
+                        at={a.nextRunAt}
+                        zone={
+                          trigger.kind === "schedule"
+                            ? trigger.time_zone
+                            : undefined
+                        }
+                      />
+                    ),
+                  },
+                ]
               : []),
             ...(mine
               ? []
@@ -217,7 +230,7 @@ export function Summary({
                           )}
                         </span>
                         <small>
-                          {r.createdAt ? formatRelative(r.createdAt, now) : ""}
+                          {r.createdAt && <RelativeTime value={r.createdAt} />}
                         </small>
                       </Link>
                     </li>
@@ -366,9 +379,12 @@ export function SettingsPanel({
             {validZone(t.time_zone) && (
               <p className="au-hint">
                 Next:{" "}
-                {formatDate(new Date(nextFire(t, Date.now())).toISOString())}
-                {t.time_zone === here() ? "" : " your time"}. A new time zone
-                changes when it runs: it waits for approval again once saved.
+                <NextRun
+                  at={new Date(nextFire(t, Date.now())).toISOString()}
+                  zone={t.time_zone}
+                />
+                . A new time zone changes when it runs: it waits for approval
+                again once saved.
               </p>
             )}
           </>
@@ -428,8 +444,9 @@ export function SettingsPanel({
         <ConfirmDialog
           title={`Delete “${a.name}”?`}
           description="Its runs go with it, and a run still going stops. Nothing it already did is undone."
-          confirmLabel="Delete"
+          confirmLabel="Delete agent"
           tone="danger"
+          permanent
           onCancel={() => setDeleting(false)}
           onConfirm={async () => {
             await deleteAutomation(ws, a.id);

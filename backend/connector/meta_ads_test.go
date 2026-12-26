@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -59,7 +60,12 @@ type metaFake struct {
 	// in creatives, as Graph may, rather than expanding it to its id.
 	refuseGone bool
 	insights   []map[string]any
-	pageSize   int
+	// stats are each pixel's stats, by hour; catalogs each product
+	// catalog by id, and items each catalog's items.
+	stats    map[string][]map[string]any
+	catalogs map[string]map[string]any
+	items    map[string][]map[string]any
+	pageSize int
 	// status says a run's state at each poll; nil completes it at the second.
 	status func(run *metaRun) (state string, code, subcode int)
 	// start answers a report's start instead of the fake, when it returns a status.
@@ -71,7 +77,8 @@ type metaFake struct {
 
 func newMetaFake(t *testing.T) *metaFake {
 	return &metaFake{t: t, permissions: []string{"ads_read"}, pageSize: 2, objects: map[string][]map[string]any{},
-		creatives: map[string]map[string]any{}, replies: map[string][]metaReply{},
+		creatives: map[string]map[string]any{}, replies: map[string][]metaReply{}, stats: map[string][]map[string]any{},
+		catalogs: map[string]map[string]any{}, items: map[string][]map[string]any{},
 		accounts: []map[string]any{
 			{"account_id": "1", "id": "act_1", "name": "Shop EU", "currency": "EUR", "timezone_name": "Pacific/Auckland",
 				"timezone_offset_hours_utc": json.Number("13"), "account_status": json.Number("1"), "business": map[string]any{"id": "77", "name": "Shop"},
@@ -203,6 +210,17 @@ func (f *metaFake) answer(method, path string, q, form url.Values) (int, string)
 		}
 		return f.page(rows, q)
 	}
+	switch {
+	case method == http.MethodGet && len(parts) == 2 && parts[1] == "stats" && strings.HasPrefix(parts[0], "px"):
+		return f.page(f.stats[parts[0]], q)
+	case method == http.MethodGet && len(parts) == 1 && f.catalogs[parts[0]] != nil:
+		b, _ := json.Marshal(f.catalogs[parts[0]])
+		return http.StatusOK, string(b)
+	case method == http.MethodGet && len(parts) == 2 && parts[1] == "products" && f.catalogs[parts[0]] != nil:
+		return f.page(f.items[parts[0]], q)
+	case method == http.MethodGet && len(parts) <= 2 && strings.HasPrefix(parts[0], "55"):
+		return http.StatusBadRequest, metaError(100, 33, "Unsupported get request. Object with ID '"+parts[0]+"' does not exist")
+	}
 	n, err := strconv.Atoi(parts[0])
 	if err != nil || n <= 9000 || n > 9000+len(f.runs) {
 		f.t.Errorf("unexpected request %s %s", method, path)
@@ -313,8 +331,8 @@ func TestMetaAdsPrepare(t *testing.T) {
 		{"an empty token", `{}`, "", "enter a Meta system user access token"},
 		{"a short token", `{}`, "abc123", "enter a Meta system user access token"},
 		{"a token with other characters", `{}`, metaTestToken + "|x", "enter a Meta system user access token"},
-		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start and whether it reads catalog product insights"},
-		{"a product choice that isn't a choice", `{"product_insights":"yes"}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start and whether it reads catalog product insights"},
+		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, and its product catalogs"},
+		{"a product choice that isn't a choice", `{"product_insights":"yes"}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, and its product catalogs"},
 		{"an ad account by name", `{"ad_account_ids":["Shop EU"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "Shop EU" is neither`},
 		{"an empty ad account", `{"ad_account_ids":["act_"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "act_" is neither`},
 		{"a history start that isn't a date", `{"history_start":"June 2022"}`, metaTestToken, "the history start is a date, YYYY-MM-DD"},
@@ -398,7 +416,8 @@ func TestMetaAdsDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"ad_accounts", "campaigns", "ad_sets", "ads", "ad_creatives", "ad_insights_daily", "ad_insights_age_gender_daily",
+		want := []string{"ad_accounts", "campaigns", "ad_sets", "ads", "ad_creatives", "ad_images", "ad_videos", "ads_pixels",
+			"ads_pixel_stats", "ad_labels", "promoted_pages", "instagram_accounts", "ad_insights_daily", "ad_insights_age_gender_daily",
 			"ad_insights_country_daily", "ad_insights_placement_daily", "ad_actions_daily"}
 		if got := tableNames(d); !slices.Equal(got, want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
 			t.Fatalf("tables %v, unavailable %v, warnings %v", got, d.Unavailable, d.Warnings)
@@ -437,8 +456,9 @@ func TestMetaAdsDiscover(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		// /me, permissions, accounts, two insights probes: no listing.
-		if len(f.calls)-calls != 5 {
+		// /me, permissions, accounts, two insights probes and six objects'
+		// probes of each account: no listing.
+		if len(f.calls)-calls != 17 {
 			t.Fatalf("a sync's discovery made %v", f.calls[calls:])
 		}
 	})
@@ -696,6 +716,50 @@ func metaInsight(date, breakdown string, extra map[string]any) map[string]any {
 		row[k] = v
 	}
 	return row
+}
+
+// Every breakdown carries each action metric by attribution window, as the
+// product report does; a window Meta left out stays null.
+func TestMetaAdsBreakdownWindows(t *testing.T) {
+	ctx := context.Background()
+	actions := []any{map[string]any{"action_type": "omni_purchase", "value": "4", "7d_click": "3"}}
+	values := []any{map[string]any{"action_type": "omni_purchase", "value": "80", "7d_click": "60"}}
+	for name, breakdowns := range map[string]map[string]any{
+		"ad_insights_age_gender_daily": {"age": "25-34", "gender": "female"},
+		"ad_insights_country_daily":    {"country": "DE"},
+		"ad_insights_placement_daily":  {"publisher_platform": "facebook", "platform_position": "feed"},
+		"ad_insights_region_daily":     {"region": "Bavaria"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			metaClock(t)
+			f := newMetaFake(t)
+			f.accounts = f.accounts[:1]
+			report, _ := metaAdsReportOf(name)
+			row := metaInsight("2026-12-01", strings.Join(report.breakdowns, ","), map[string]any{"actions": actions, "action_values": values})
+			maps.Copy(row, breakdowns)
+			f.insights = []map[string]any{row}
+			var sink rowSink
+			_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-11-01","breakdowns":["region"]}`), Table{Name: name}, &sink)
+			if err != nil || len(sink.rows) != 1 {
+				t.Fatalf("rows %v, err %v", sink.rows, err)
+			}
+			got := sink.rows[0]
+			for column, want := range map[string]any{"purchases": 4.0, "purchases_7d_click": 3.0, "purchase_value": 80.0,
+				"purchase_value_7d_click": 60.0, "purchases_1d_view": nil, "purchase_value_28d_click": nil} {
+				if v, ok := got[column]; !ok || v != want {
+					t.Errorf("%s = %v (present %v), want %v", column, v, ok, want)
+				}
+			}
+			var declared []string
+			for _, c := range report.columns() {
+				declared = append(declared, c.Name)
+			}
+			slices.Sort(declared)
+			if written := slices.Sorted(maps.Keys(got)); !slices.Equal(written, declared) {
+				t.Errorf("row writes %v, the table declares %v", written, declared)
+			}
+		})
+	}
 }
 
 func TestMetaAdsSyncReports(t *testing.T) {

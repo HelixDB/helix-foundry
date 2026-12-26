@@ -1,0 +1,3 @@
+interface:
+  display_name: "Line illustrations"
+  short_description: "Draw Linear-style isometric line art, one object per item, as clean animated SVG"

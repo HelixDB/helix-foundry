@@ -105,32 +105,3 @@
 .wk-usage-cap-bar.is-held .recharts-rectangle {
   fill-opacity: 0.4;
 }
-/* The tooltip: its title, then a row per value. */
-.wk-usage-tip {
-  display: grid;
-  gap: 2px;
-  min-width: 160px;
-  padding: 6px 9px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-tooltip);
-  box-shadow: var(--hf-shadow-2);
-  color: var(--hf-on-tooltip-2);
-  font-size: var(--hf-text-sm);
-  line-height: 1.4;
-}
-.wk-usage-tip-title {
-  color: var(--hf-on-tooltip);
-  font-weight: 600;
-}
-.wk-usage-tip-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.wk-usage-tip-row strong {
-  margin-left: auto;
-  padding-left: 12px;
-  color: var(--hf-on-tooltip);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}

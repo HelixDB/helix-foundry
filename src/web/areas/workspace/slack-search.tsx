@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { sentence } from "../../api";
+import { errorText } from "../../api";
 import { tabStorage } from "../data/sign-ins";
 import {
   Button,
@@ -52,7 +52,7 @@ export function SlackSearchPanel() {
       window.location.assign(await startSlackSearch(id, tabStorage()));
     } catch (e) {
       connectFailed(connectFailure(e));
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
       setStarting(false);
     }
   };
@@ -67,7 +67,7 @@ export function SlackSearchPanel() {
       setConfirm(false);
       notify("Founder no longer searches your Slack");
     } catch (e) {
-      setError(sentence((e as Error).message));
+      setError(errorText(e));
     } finally {
       setRemoving(false);
     }

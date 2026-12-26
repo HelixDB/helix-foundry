@@ -7,7 +7,8 @@ export type AssistantFrom =
   | "button"
   | "palette"
   | "new_dashboard"
-  | "review";
+  | "review"
+  | "document";
 
 /** What a new thread's composer starts with; each compose is a new `n`. */
 export type DockSeed = { text: string; n: number };

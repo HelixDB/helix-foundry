@@ -17,7 +17,6 @@ import {
   Segmented,
   Skeleton,
   plural,
-  useNow,
 } from "../../kit";
 import { useShell } from "../../shell/context";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -29,6 +28,7 @@ import {
   type LibraryFilter,
 } from "./model";
 import { dashboardQueries } from "./queries";
+import { errorText } from "../../api";
 
 export function DashboardsRoutes() {
   return (
@@ -48,8 +48,7 @@ export function DashboardsRoutes() {
  */
 function DashboardsPage() {
   const { id: ws, user } = useWorkspace(),
-    shell = useShell(),
-    now = useNow(60_000);
+    shell = useShell();
   const list = useQuery(dashboardQueries.list(ws));
   const [query, setQuery] = useState(""),
     [filter, setFilter] = useState<LibraryFilter>("all");
@@ -106,7 +105,7 @@ function DashboardsPage() {
         <EmptyState
           icon={LayoutDashboard}
           title="Couldn’t load the dashboards"
-          text={list.error?.message}
+          text={errorText(list.error)}
           action={<Button onClick={() => void list.refetch()}>Retry</Button>}
         />
       </Page>
@@ -117,7 +116,8 @@ function DashboardsPage() {
       <RefreshFailed query={list} />
       {!dashboards.length ? (
         <EmptyState
-          icon={LayoutDashboard}
+          illustration="dashboards"
+          size="lg"
           title="No dashboards yet"
           text={
             canCreate
@@ -164,7 +164,7 @@ function DashboardsPage() {
             <ul className="db-cards" aria-label="Dashboards">
               {shown.map((d) => (
                 <li key={d.id}>
-                  <DashboardCard dashboard={d} now={now} />
+                  <DashboardCard dashboard={d} />
                 </li>
               ))}
             </ul>

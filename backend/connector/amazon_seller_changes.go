@@ -148,13 +148,28 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 			switch {
 			case now.Sub(at.Read) >= t.every:
 				since, read = now.AddDate(0, 0, -t.recentDays), now
-			case t.source == amazonFromTransactions:
+			case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns:
 				since = at.At.Add(-amazonTransactionLag)
 			default:
 				continue // read again once every `every`
 			}
 			since = maxTime(since, r.historyStart)
-			if err := r.recent(ctx, t, since, now, upsert); err != nil {
+			write := upsert
+			if t.source == amazonFromBreakdowns {
+				// A transaction Amazon restates (deferred, then released)
+				// may hold other breakdowns: its stored ones go first.
+				replaced := map[any]bool{}
+				write = func(row map[string]any) error {
+					if id := row["transaction_id"]; !replaced[id] {
+						replaced[id] = true
+						if err := w.DeleteWhere(table.Name, "transaction_id", id); err != nil {
+							return err
+						}
+					}
+					return upsert(row)
+				}
+			}
+			if err := r.recent(ctx, t, since, now, write); err != nil {
 				return nil, err
 			}
 			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}
@@ -183,6 +198,10 @@ func (r *amazonRead) recent(ctx context.Context, t amazonTable, since, now time.
 	switch t.source {
 	case amazonFromTransactions:
 		return r.transactions(ctx, since, now, write)
+	case amazonFromBreakdowns:
+		return r.breakdowns(ctx, since, now, write)
+	case amazonFromStream:
+		return r.stream(ctx, t, since, now, write)
 	case amazonFromKiosk:
 		return r.kiosk(ctx, t, since, now, write)
 	case amazonFromReport:

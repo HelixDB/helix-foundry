@@ -80,6 +80,9 @@ export const automationQueries = {
       )
         ? ACTIVE_POLL_MS
         : false,
+    // Another window keeps the last one's numbers on screen until its own
+    // arrive, so the figures and the chart move to them rather than blank.
+    placeholderData: (previous?: ListAutomationsResponse) => previous,
   }),
   // One automation with its spec and revision; read again while a run of
   // it is live, for a minute after one ended (its ontologies' assessments

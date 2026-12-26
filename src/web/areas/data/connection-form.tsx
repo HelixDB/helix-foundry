@@ -10,7 +10,7 @@ import type {
   SlackConnectorSetup,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { sentence } from "../../api";
+import { sentence, errorText } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -32,17 +32,22 @@ import {
 } from "./data-api";
 import {
   AMAZON_MARKETPLACES,
+  AMAZON_OPTIONAL_TABLES,
+  amazonDated,
   AMAZON_REGIONS,
   type AmazonRegion,
   DATABASE_DEFAULTS,
   DEALHUB_HOSTS,
   type DealhubInstance,
+  META_ADS_BREAKDOWNS,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
   canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  restTarget,
+  restWindowed,
   exclusionChoices,
   exclusionProblem,
   leftOutTables,
@@ -161,6 +166,7 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
+  | "triple_whale"
   | "sevdesk"
   | "apollo",
   [label: string, placeholder: string]
@@ -172,6 +178,7 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  triple_whale: ["API key", "From Data › APIs"],
   sevdesk: ["API token", "32 hexadecimal characters"],
   apollo: ["API key", "A scoped key, not a master key"],
 };
@@ -202,6 +209,81 @@ const CDC_HINT = {
     "Syncs follow the binary log and read only the rows that changed. It needs binlog_format ROW, binlog_row_image FULL, a day of retention, and REPLICATION SLAVE and REPLICATION CLIENT for this user; the test checks them.",
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
+
+function ShopifyFields({
+  form,
+  update,
+  keyFocus,
+  credentialRequired,
+  secretHint,
+  shopifyMoved,
+}: {
+  form: Extract<Form, { kind: "shopify" }>;
+  update: (key: string, value: string) => void;
+  keyFocus: { "data-autofocus"?: string };
+  credentialRequired: boolean;
+  secretHint?: string;
+  shopifyMoved: boolean;
+}) {
+  return (
+    <>
+      <label className="span2">
+        Store
+        <input
+          required
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="acme.myshopify.com"
+          value={form.shop}
+          onChange={(e) => update("shop", e.target.value)}
+        />
+      </label>
+      <label>
+        Client ID
+        <input
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Blank for an access token"
+          value={form.clientId}
+          onChange={(e) => update("clientId", e.target.value)}
+        />
+      </label>
+      <label>
+        {form.clientId.trim()
+          ? "Client secret"
+          : "Client secret or access token"}
+        <input
+          {...keyFocus}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required={credentialRequired}
+          placeholder={
+            secretHint && !shopifyMoved
+              ? `Leave blank to keep ${secretHint}`
+              : form.clientId.trim()
+                ? "From the app's Settings"
+                : "shpat_…"
+          }
+          value={form.apiKey}
+          onChange={(e) => update("apiKey", e.target.value)}
+        />
+      </label>
+      <label>
+        Sessions history start (optional)
+        <input
+          type="date"
+          value={form.historyStart}
+          onChange={(e) => update("historyStart", e.target.value)}
+        />
+        <small>
+          Defaults to two years back; only daily sessions use this date.
+        </small>
+      </label>
+    </>
+  );
+}
 
 export function ConnectionForm({
   kind,
@@ -338,7 +420,7 @@ export function ConnectionForm({
       );
     } catch (e) {
       installFailed(installFailure(e));
-      setInstallError(sentence((e as Error).message));
+      setInstallError(errorText(e));
       setInstalling(false);
     }
   };
@@ -588,7 +670,7 @@ export function ConnectionForm({
       // The first sync starts with the connection; a refusal is reported but
       // the connection is kept.
       await syncConnector(id, created.connector.id, "created").catch((e) =>
-        notify((e as Error).message, true),
+        notify(errorText(e), true),
       );
       await onDone(created.connector, "Connected. The first sync is queued");
     });
@@ -652,6 +734,12 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  const restMoved =
+    form.kind === "rest" &&
+    stored &&
+    "rest" in stored &&
+    JSON.stringify(restTarget(form.definitionJson)) !==
+      JSON.stringify(restTarget(stored.rest.definitionJson || ""));
   // A Shopify secret is one app's on one store: another store or app takes
   // its own.
   const storedShopify =
@@ -691,6 +779,7 @@ export function ConnectionForm({
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
       convexMoved ||
+      restMoved ||
       shopifyMoved ||
       amazonMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
@@ -767,6 +856,7 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
+          form.kind === "triple_whale" ||
           form.kind === "sevdesk" ||
           form.kind === "apollo") &&
           !noKey && (
@@ -1057,9 +1147,10 @@ export function ConnectionForm({
                   Only these Drive folders
                   <small>
                     Reads the files in the folders you name and every folder
-                    under them, and only their Docs, transcripts and PDFs. Leave
-                    it off to read every file {noKey ? "you" : "that user"} can
-                    open. Calendar and the Directory are read either way.
+                    under them, and only their Docs, Sheets, Office files,
+                    transcripts and PDFs. Leave it off to read every file{" "}
+                    {noKey ? "you" : "that user"} can open. Calendar and the
+                    Directory are read either way.
                   </small>
                 </span>
               </label>
@@ -1131,6 +1222,59 @@ export function ConnectionForm({
                 value={form.historyDays}
                 onChange={(e) => update("historyDays", e.target.value)}
               />
+            </label>
+          </>
+        )}
+        {form.kind === "triple_whale" && (
+          <>
+            <label>
+              Shop ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.shopId}
+                placeholder="example.myshopify.com"
+                onChange={(e) => update("shopId", e.target.value)}
+              />
+              <small className="muted">
+                In Triple Whale’s address, after shop-id=.
+              </small>
+            </label>
+            <label>
+              Reporting currency
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={3}
+                value={form.currency}
+                placeholder="USD"
+                onChange={(e) => update("currency", e.target.value)}
+              />
+            </label>
+            <label>
+              Shop time zone
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.timezone}
+                placeholder="America/New_York"
+                onChange={(e) => update("timezone", e.target.value)}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2000-01-01"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                Leave blank for a year before today.
+              </small>
             </label>
           </>
         )}
@@ -1289,12 +1433,88 @@ export function ConnectionForm({
                   Catalog product insights
                   <small>
                     Each catalog ad’s daily results by product, for this month
-                    and the one before; older months are kept as read. Meta
-                    builds one report a day for these, so syncs take longer.
+                    and the one before unless you choose more months; older
+                    months are kept as read. Meta builds one report a day for
+                    these, so syncs take longer.
                   </small>
                 </span>
               </label>
             </div>
+            {form.productInsights && (
+              <label className="span2">
+                Months of product insights (optional)
+                <input
+                  type="number"
+                  min={2}
+                  max={37}
+                  placeholder="2"
+                  value={form.productMonths}
+                  onChange={(e) => update("productMonths", e.target.value)}
+                />
+                <small className="muted">
+                  2 to 37. Every daily full read builds one report for each day
+                  of them again, for each ad account, so a year takes hours.
+                </small>
+              </label>
+            )}
+            <fieldset className="span2 plain-fieldset">
+              <legend>Breakdowns (optional)</legend>
+              <p className="muted small">
+                Each one you tick is a table of its own, one more report for
+                every 92 days of each ad account. Region and hour of day hold
+                many rows a day.
+              </p>
+              <div className="table-selection">
+                {META_ADS_BREAKDOWNS.map((b) => (
+                  <div className="selection-row" key={b.value}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.breakdowns.includes(b.value)}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          setForm(
+                            (f) =>
+                              ({
+                                ...f,
+                                breakdowns: on
+                                  ? [
+                                      ...(f as { breakdowns: string[] })
+                                        .breakdowns,
+                                      b.value,
+                                    ]
+                                  : (
+                                      f as { breakdowns: string[] }
+                                    ).breakdowns.filter((x) => x !== b.value),
+                              }) as Form,
+                          );
+                          setDirty(true);
+                        }}
+                      />
+                      <span>
+                        {b.label}
+                        <small>{b.table}</small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            <label className="span2">
+              Product catalogs (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"1234567890123456"}
+                value={form.catalogIds}
+                onChange={(e) => update("catalogIds", e.target.value)}
+              />
+              <small className="muted">
+                One catalog id per line, from Commerce Manager › Settings. Each
+                catalog’s items land in product_items, whose retailer_id is your
+                shop’s own id of the item. The token needs the
+                catalog_management permission, and the system user the catalog.
+              </small>
+            </label>
           </>
         )}
         {form.kind === "salesforce" && (
@@ -1516,6 +1736,61 @@ export function ConnectionForm({
               180 days; when you do, enter the new secret here with the refresh
               token.
             </p>
+            <fieldset className="span2 plain-fieldset">
+              <legend>Optional tables</legend>
+              <p className="muted small">
+                Each report you tick adds Amazon reports to every full read, at
+                Amazon’s pace of about one a minute: one a month for a monthly
+                one, one for the others. Fee breakdowns read no report.
+              </p>
+              <div className="table-selection">
+                {AMAZON_OPTIONAL_TABLES.map(([table, label, about]) => (
+                  <div className="selection-row" key={table}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.extraTables.includes(table)}
+                        onChange={(e) =>
+                          change({
+                            extraTables: e.target.checked
+                              ? [...form.extraTables, table]
+                              : form.extraTables.filter((t) => t !== table),
+                          } as Partial<Form>)
+                        }
+                      />
+                      <span>
+                        {label}
+                        <small>
+                          {about}
+                          {amazonDated(table) ? " · monthly" : ""}
+                        </small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            {form.extraTables.some((t) => amazonDated(t)) && (
+              <>
+                <label>
+                  Months of monthly reports (optional)
+                  <input
+                    type="number"
+                    min={1}
+                    max={18}
+                    placeholder="3"
+                    value={form.reportMonths}
+                    onChange={(e) => update("reportMonths", e.target.value)}
+                  />
+                </label>
+                <p className="span2 muted small">
+                  How many months, this one counted, each full read asks for.
+                  Earlier months stay as they were first read and are never
+                  asked for again, so choose more before the first sync for more
+                  history (Amazon keeps 18 months), then fewer for faster syncs.
+                </p>
+              </>
+            )}
           </>
         )}
         {form.kind === "microsoft365" && (
@@ -2023,6 +2298,48 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
+        {form.kind === "rest" && (
+          <>
+            <label className="span2">
+              REST definition (JSON)
+              <textarea
+                rows={10}
+                autoComplete="off"
+                spellCheck={false}
+                required
+                placeholder={
+                  '{"url":"https://api.example.com","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"]}}'
+                }
+                value={form.definitionJson}
+                onChange={(e) => update("definitionJson", e.target.value)}
+              />
+              <small className="muted">
+                {stored &&
+                "rest" in stored &&
+                restWindowed(stored.rest.definitionJson || "")
+                  ? "This definition has a window, so only its request_limit, its allow_empty and the window’s days can change. For anything else, make a new connection."
+                  : "The guide has an example to start from. Never put a credential here."}
+              </small>
+            </label>
+            <label className="span2">
+              Read-only credential
+              <input
+                type="password"
+                autoComplete="new-password"
+                required={!!credentialRequired}
+                placeholder={
+                  secretHint && !restMoved
+                    ? "Leave blank to keep the stored credential"
+                    : "Token, username:password or the pair the API issued"
+                }
+                {...keyFocus}
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+
         {form.kind === "convex" && (
           <>
             <label className="span2">
@@ -2069,51 +2386,14 @@ export function ConnectionForm({
           </>
         )}
         {form.kind === "shopify" && (
-          <>
-            <label className="span2">
-              Store
-              <input
-                required
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="acme.myshopify.com"
-                value={form.shop}
-                onChange={(e) => update("shop", e.target.value)}
-              />
-            </label>
-            <label>
-              Client ID
-              <input
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="Blank for an access token"
-                value={form.clientId}
-                onChange={(e) => update("clientId", e.target.value)}
-              />
-            </label>
-            <label>
-              {form.clientId.trim()
-                ? "Client secret"
-                : "Client secret or access token"}
-              <input
-                {...keyFocus}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                required={credentialRequired}
-                placeholder={
-                  secretHint && !shopifyMoved
-                    ? `Leave blank to keep ${secretHint}`
-                    : form.clientId.trim()
-                      ? "From the app's Settings"
-                      : "shpat_…"
-                }
-                value={form.apiKey}
-                onChange={(e) => update("apiKey", e.target.value)}
-              />
-            </label>
-          </>
+          <ShopifyFields
+            form={form}
+            update={update}
+            keyFocus={keyFocus}
+            credentialRequired={credentialRequired}
+            secretHint={secretHint}
+            shopifyMoved={shopifyMoved}
+          />
         )}
         {form.kind === "google_ads" && (
           <>
@@ -2208,6 +2488,16 @@ export function ConnectionForm({
                 onChange={(e) => update("historyStart", e.target.value)}
               />
             </label>
+            <label>
+              Days of detailed reports
+              <input
+                type="number"
+                min={30}
+                max={1130}
+                value={form.recentDays}
+                onChange={(e) => update("recentDays", e.target.value)}
+              />
+            </label>
             <label className="span2">
               Account IDs (optional)
               <textarea
@@ -2221,6 +2511,9 @@ export function ConnectionForm({
             <p className="span2 muted small">
               Blank history starts two years back. Google Ads serves 37 months
               of daily data: Foundry keeps older days only from earlier syncs.
+              Days of detailed reports is how long the days of ads, keywords,
+              products, regions and audiences, and clicks, are kept. Google
+              serves clicks for 90 days and change events for 30.
             </p>
           </>
         )}
@@ -3059,16 +3352,13 @@ export function ConnectionForm({
         )}
         {signingIn && (
           <div className="span2 dc-sign-in">
-            <button
-              className="button primary"
-              type="button"
-              disabled={start.pending}
+            <Button
+              variant="primary"
+              pending={start.pending}
               onClick={connectWithProvider}
             >
-              {start.pending
-                ? `Opening ${providerName(form.kind)}…`
-                : `Connect with ${providerName(form.kind)}`}
-            </button>
+              {`Connect with ${providerName(form.kind)}`}
+            </Button>
             <button
               type="button"
               className="text-button"
@@ -3246,7 +3536,9 @@ export function ConnectionForm({
             <div className="table-selection">
               {leftOutChoices.map((name) => {
                 const t = tables.find((t) => t.name === name),
-                  held = connector?.tables?.find((t) => t.name === name);
+                  held = connector?.tables?.find((t) => t.name === name),
+                  // What the source counts, where it does (Triple Whale's).
+                  rows = discovered && t && tableRows(t, discovered.maxRows);
                 return (
                   <div
                     className={
@@ -3269,7 +3561,13 @@ export function ConnectionForm({
                             : held
                               ? `${Number(held.rowCount || 0).toLocaleString()} rows stored`
                               : "Left out"}
+                          {rows && !rows.over && ` · ${rows.text}`}
                         </small>
+                        {rows?.over && !leftOut.has(name) && (
+                          <small className="dc-problem">
+                            {rows.text}. A sync that includes it fails.
+                          </small>
+                        )}
                       </span>
                     </label>
                     {!!t?.preview?.length && <FileTableDetails table={t} />}
@@ -3368,7 +3666,7 @@ export function ConnectionForm({
       </form>
       {start.error && (
         <p role="alert" className="error-box">
-          {start.error.message}
+          {errorText(start.error)}
         </p>
       )}
       {/* The plan can change under an open form: the WFE's Pro refusal
@@ -3388,7 +3686,7 @@ export function ConnectionForm({
           )
         ) : (
           <p role="alert" className="error-box">
-            {error.message}
+            {errorText(error)}
             {(isDatabase(kind) ||
               kind === "oracle" ||
               kind === "sap_hana" ||

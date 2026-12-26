@@ -5,16 +5,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  Bot,
-  Copy,
-  KeyRound,
-  Plus,
-  Shapes,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { Bot, KeyRound, Plus, Shapes, ShieldCheck, Users } from "lucide-react";
 import { FOUNDER } from "../../../shared/deployment";
+import { subgraphCount, trackEvent } from "../../analytics";
 import type {
   CreateServiceCredentialResponse,
   FoundryPrincipal,
@@ -23,12 +16,14 @@ import type {
   WorkspaceMember,
 } from "../../../shared/wfe";
 import {
+  CopyButton,
   Button,
   ButtonLink,
   ConfirmDialog,
   Dialog,
   EmptyState,
   Panel,
+  RelativeTime,
   Segmented,
   SkeletonText,
   SourceLogo,
@@ -64,9 +59,11 @@ import {
   addsSources,
   EVERYTHING,
   everythingNote,
+  effectiveRefs,
   grantKey,
   grantsOf,
   heldGrants,
+  heldSubgraphGrants,
   holdsEverything,
   leftOutBy,
   leftOutText,
@@ -74,6 +71,13 @@ import {
   principalKey,
   readings,
   readsText,
+  refOf,
+  sameRefs,
+  showsSubgraphs,
+  subgraphGrantsLine,
+  subgraphGrantsOf,
+  subgraphHoldersLine,
+  subgraphKey,
   holdsRawAccess,
   keyParam,
   newlyRestricted,
@@ -93,7 +97,9 @@ import {
   type PickerAudience,
   type Principal,
   type SourceTree,
+  type SubgraphRef,
 } from "./access-model";
+import { SubgraphGrants } from "./access-subgraphs";
 import { DirectoryPanel, NoSourcesNudge } from "./access-directory";
 import { membersQuery } from "./members";
 import { initials, roleLabel } from "./people";
@@ -101,6 +107,7 @@ import { partnerApps } from "./partner-apps";
 import { installsQuery } from "./partner-apps-api";
 import { appCredentialIds } from "./partner-apps-model";
 import { slackQuery } from "./slack-api";
+import { errorText } from "../../api";
 
 // Settings › Access (hosted, owners and admins): what agents, people and
 // teams may read through source grants. A grant gives a connection (its
@@ -192,21 +199,24 @@ export type AccessData = ReturnType<typeof useAccessData>;
 
 /** "Reads Customer contracts, part of Renewals", or that it reads nothing yet. */
 export function readsLine(data: AccessData, principal: Principal) {
-  return readsText(
-    readings(
-      data.access.data || {},
-      heldGrants(data.access.data || {}, principal),
-      principal,
+  const access = data.access.data || {};
+  const reads = readsText(
+      readings(access, heldGrants(access, principal), principal),
+      data.names.ontology,
     ),
-    data.names.ontology,
-  );
+    // Its own subgraph grants, a team's members holding the team's.
+    by = subgraphGrantsLine(
+      subgraphGrantsOf(access.subgraphGrants || [], principal),
+      data.names.ontology,
+    );
+  return by ? `${reads} · ${by}` : reads;
 }
 
 // What being restricted takes, said wherever saving restricts someone:
 // with everything in the workspace, only what no source gives.
 const restrictionCost = (grants: readonly Grant[]) =>
   holdsEverything(grants)
-    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Data, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
+    ? "They keep every connection and document set, now and later, but lose People enrichment unless it’s chosen, and Connectors, Settings and making ontologies, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People."
     : "They lose the rest of each ontology’s schema, other connections and other documents, and taking these sources away later doesn’t bring those back: that takes lifting the restriction under People.";
 
 /** One source of the editor: its box, and what it is. */
@@ -436,7 +446,15 @@ export function GrantsDialog({
     saved = grantsOf(access.grants || [], principal),
     savedWorkflows = workflowsOn(access, principal),
     offBy = workflowsOffBy(access, principal);
+  // Its subgraph grants: those picked one by one, and the picks whose used
+  // subgraphs go with them ("Also grant the subgraphs it uses").
+  const savedRefs = subgraphGrantsOf(
+    access.subgraphGrants || [],
+    principal,
+  ).map(refOf);
   const [chosen, setChosen] = useState<Grant[]>(saved),
+    [picks, setPicks] = useState<SubgraphRef[]>(savedRefs),
+    [alsoUses, setAlsoUses] = useState<Set<string>>(new Set()),
     [workflows, setWorkflows] = useState(savedWorkflows),
     [pending, setPending] = useState(false),
     [confirming, setConfirming] = useState(false),
@@ -454,7 +472,14 @@ export function GrantsDialog({
       .map((t) => JSON.stringify(t))
       .sort()
       .join();
-  const dirty = key(chosen) !== key(saved) || workflows !== savedWorkflows;
+  const refs = effectiveRefs(access, picks, alsoUses),
+    refsChanged = !sameRefs(refs, savedRefs),
+    // A ref it doesn't hold yet: what confining them is checked for.
+    addsRefs = refs.some(
+      (r) => !savedRefs.some((x) => subgraphKey(x) === subgraphKey(r)),
+    );
+  const dirty =
+    key(chosen) !== key(saved) || workflows !== savedWorkflows || refsChanged;
   const teams =
     principal.kind === "KIND_USER"
       ? (access.teams || []).filter((t) =>
@@ -473,30 +498,41 @@ export function GrantsDialog({
         principal,
         targetsOf(chosen, owners),
         workflows !== savedWorkflows ? workflows : undefined,
+        // Sent only when changed: left out, they stay as they are.
+        refsChanged ? refs : undefined,
       );
+      if (refsChanged && refs.length)
+        trackEvent("subgraph_access_saved", {
+          count: subgraphCount(refs.length),
+          uses_ticked: picks.some((r) => alsoUses.has(subgraphKey(r))),
+        });
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`Saved what ${name} can read.`);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setConfirming(false);
       setPending(false);
     }
   };
   // Sources are the limit: giving them restricts whoever isn't yet, so say so first.
-  const restricting =
-      chosen.length > 0 ? newlyRestricted(access, data.people, principal) : [],
+  // A subgraph grant restricts as a source grant does.
+  const holds = chosen.length > 0 || refs.length > 0;
+  const restricting = holds
+      ? newlyRestricted(access, data.people, principal)
+      : [],
     // A team's members not read yet: it can't name them, but still asks.
     unnamed =
-      chosen.length > 0 &&
+      holds &&
       principal.kind === "KIND_TEAM" &&
       (data.members.isPending ||
         !!data.members.error ||
         data.members.hasNextPage),
     // A synced team leaves out whom new sources can't confine, so say that too.
-    leaving = addsSources(saved, chosen)
-      ? leftOutBy(access, data.people, principal)
-      : [],
+    leaving =
+      addsSources(saved, chosen) || addsRefs
+        ? leftOutBy(access, data.people, principal)
+        : [],
     restricts = restricting.length > 0 || unnamed;
   const leavingText =
     leaving.length > 0
@@ -559,15 +595,29 @@ export function GrantsDialog({
         }
       >
         <div className="wk-access-grants" data-replay-block>
-          <SourcePicker
-            tree={tree}
-            follows={follows}
-            chosen={chosen}
-            onChange={setChosen}
-            audience={
-              principal.kind === "KIND_SERVICE_CREDENTIAL" ? "key" : "people"
-            }
-          />
+          <div className="wk-access-pickers">
+            {showsSubgraphs(access, principal) && (
+              <SubgraphGrants
+                access={access}
+                principal={principal}
+                picks={picks}
+                alsoUses={alsoUses}
+                granted={refs}
+                names={data.names}
+                onPicks={setPicks}
+                onAlsoUses={setAlsoUses}
+              />
+            )}
+            <SourcePicker
+              tree={tree}
+              follows={follows}
+              chosen={chosen}
+              onChange={setChosen}
+              audience={
+                principal.kind === "KIND_SERVICE_CREDENTIAL" ? "key" : "people"
+              }
+            />
+          </div>
           <section className="wk-access-reads" aria-labelledby="access-reads">
             <h4 id="access-reads">Can read</h4>
             {reads.length ? (
@@ -701,17 +751,12 @@ function Row({
 // ---------------------------------------------------------------- agents
 
 function NewKeyDialog({ onClose }: { onClose: () => void }) {
-  const { id, notify } = useWorkspace(),
+  const { id } = useWorkspace(),
     qc = useQueryClient();
   const [name, setName] = useState(""),
     [made, setMade] = useState<CreateServiceCredentialResponse>(),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
-  const copy = (token: string) =>
-    navigator.clipboard
-      .writeText(token)
-      .then(() => notify("Copied the key."))
-      .catch(() => notify("Couldn’t copy the key.", true));
   return (
     <Dialog
       title={
@@ -738,15 +783,15 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
                 aria-label="Agent key"
                 value={made.token || ""}
               />
-              <Button
+              <CopyButton
                 size="sm"
                 variant="ghost"
-                icon={Copy}
+                text={made.token || ""}
+                what="the key"
                 aria-label="Copy agent key"
-                onClick={() => void copy(made.token || "")}
               >
                 Copy
-              </Button>
+              </CopyButton>
             </div>
             <small>
               Put it in your agent’s environment, never in a chat. Then choose
@@ -769,7 +814,7 @@ function NewKeyDialog({ onClose }: { onClose: () => void }) {
               setMade(await createKey(id, name.trim()));
               await qc.invalidateQueries({ queryKey: keysQuery(id).queryKey });
             } catch (err) {
-              setError((err as Error).message);
+              setError(errorText(err));
             } finally {
               setPending(false);
             }
@@ -863,7 +908,7 @@ function AgentsPanel({
       notify(`Revoked ${k.name || "the key"}.`);
       setRevoking(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -896,7 +941,7 @@ function AgentsPanel({
         ) : keys.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {keys.error.message}
+              {errorText(keys.error)}
             </p>
             <Button size="sm" onClick={() => void keys.refetch()}>
               Retry
@@ -922,8 +967,12 @@ function AgentsPanel({
                 lines={
                   <>
                     <span className="hf-mono">{k.tokenPrefix}…</span>
-                    {k.timestamps?.createdAt &&
-                      ` · made ${formatRelative(k.timestamps.createdAt)}`}
+                    {k.timestamps?.createdAt && (
+                      <RelativeTime
+                        value={k.timestamps.createdAt}
+                        prefix=" · made "
+                      />
+                    )}
                     {" · "}
                     {readsLine(data, principal(k))}
                   </>
@@ -990,9 +1039,12 @@ function AgentsPanel({
       )}
       {revoking && (
         <ConfirmDialog
-          title={`Revoke ${revoking.name || "this key"}?`}
+          title={
+            revoking.name ? `Revoke “${revoking.name}”?` : "Revoke this key?"
+          }
           description="An agent using it stops reaching Helix at once, and its sources go with it."
-          confirmLabel="Revoke"
+          confirmLabel="Revoke key"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => revoke(revoking)}
@@ -1048,7 +1100,7 @@ function RestrictSwitch({
       );
     } catch (e) {
       setShown(restricted);
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1083,7 +1135,7 @@ function LiftButton({ member }: { member: WorkspaceMember }) {
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`${name} sees everything again.`);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1147,7 +1199,7 @@ function PeoplePanel({ data }: { data: AccessData }) {
         ) : data.members.error ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              {data.members.error.message}
+              {errorText(data.members.error)}
             </p>
             <Button size="sm" onClick={() => void data.members.refetch()}>
               Retry
@@ -1184,7 +1236,12 @@ function PeoplePanel({ data }: { data: AccessData }) {
                 // A restriction applies only while their role is member.
                 isRestricted =
                   role === "member" && restricted.has(m.user?.id || ""),
-                held = heldGrants(data.access.data || {}, principal(m));
+                held = heldGrants(data.access.data || {}, principal(m)),
+                // A subgraph grant is a source held, giving anything or not.
+                holds =
+                  held.length > 0 ||
+                  heldSubgraphGrants(data.access.data || {}, principal(m))
+                    .length > 0;
               return (
                 <Row
                   key={m.id || m.user?.id || i}
@@ -1206,7 +1263,9 @@ function PeoplePanel({ data }: { data: AccessData }) {
                       <>
                         {readsLine(data, principal(m))}
                         {holdsRawAccess(m) &&
-                          ". Also writes a project or queries its databases outside Foundry, which this doesn’t limit: take that away in the Helix dashboard."}
+                          (data.access.data?.subgraphGrantsOn
+                            ? ". Helix refuses their direct queries of ontologies’ databases while they’re restricted. A database API key or project write access they hold isn’t limited: take it away in the Helix dashboard."
+                            : ". Also writes a project or queries its databases outside Foundry, which this doesn’t limit: take that away in the Helix dashboard.")}
                       </>
                     ) : can.ok ? (
                       "Sees everything"
@@ -1220,15 +1279,17 @@ function PeoplePanel({ data }: { data: AccessData }) {
                         <RestrictSwitch
                           member={m}
                           restricted={isRestricted}
-                          holdsSources={held.length > 0}
+                          holdsSources={holds}
                         />
                         <Button
                           size="sm"
                           data-track="access-sources"
                           aria-label={`Sources for ${nameOf(m)}`}
                           // One who can't be confined is given none, but can lose what they hold.
-                          disabled={!can.ok && held.length === 0}
-                          title={can.ok ? undefined : can.why}
+                          disabledReason={
+                            !can.ok && !holds ? can.why : undefined
+                          }
+                          title={can.ok || !holds ? undefined : can.why}
                           onClick={() => setEditing(m)}
                         >
                           Sources
@@ -1281,8 +1342,15 @@ function TeamDialog({
     teamGrants = team
       ? grantsOf(access.grants || [], { kind: "KIND_TEAM", id: team.id || "" })
       : [],
+    // Its subgraph grants restrict whoever joins as its source grants do.
+    teamSubgraphs = team
+      ? subgraphGrantsOf(access.subgraphGrants || [], {
+          kind: "KIND_TEAM",
+          id: team.id || "",
+        })
+      : [],
     joining =
-      team && teamGrants.length > 0
+      team && (teamGrants.length > 0 || teamSubgraphs.length > 0)
         ? people.filter((m) => {
             const userId = m.user?.id || "";
             return (
@@ -1304,7 +1372,7 @@ function TeamDialog({
       notify(team ? `Saved ${body.name}.` : `Made ${body.name}.`);
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setConfirming(false);
       setPending(false);
@@ -1417,7 +1485,7 @@ function TeamsPanel({ data }: { data: AccessData }) {
       notify(`Deleted ${t.name}.`);
       setDeleting(undefined);
     } catch (e) {
-      notify((e as Error).message, true);
+      notify(errorText(e), true);
     } finally {
       setPending(false);
     }
@@ -1446,7 +1514,10 @@ function TeamsPanel({ data }: { data: AccessData }) {
       >
         <NoSourcesNudge
           teams={teams}
-          grants={data.access.data?.grants || []}
+          grants={[
+            ...(data.access.data?.grants || []),
+            ...(data.access.data?.subgraphGrants || []),
+          ]}
           onSources={setEditing}
         />
         {teams.length ? (
@@ -1541,9 +1612,10 @@ function TeamsPanel({ data }: { data: AccessData }) {
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${deleting.name}?`}
+          title={`Delete “${deleting.name}”?`}
           description={`Its ${plural(deleting.memberUserIds?.length || 0, "member")} stop reading what it was given. Anyone it restricted stays restricted, reading only what else they hold, until that’s lifted under People.`}
           confirmLabel="Delete team"
+          permanent
           tone="danger"
           pending={pending}
           onConfirm={() => remove(deleting)}
@@ -1586,6 +1658,13 @@ function OntologiesPanel({ data }: { data: AccessData }) {
   const who = (ps: readonly FoundryPrincipal[] = []) =>
     ps.map((p) => named.get(principalKey(p)) || "Someone").join(", ");
   const ontologies = data.access.data?.ontologies || [];
+  // Who holds each of its subgraphs, giving anything now or not.
+  const bySubgraph = (ontologyId: string) =>
+    subgraphHoldersLine(
+      data.access.data?.subgraphGrants || [],
+      ontologyId,
+      (p) => named.get(principalKey(p)) || "Someone",
+    );
   return (
     <Panel
       title="Ontologies"
@@ -1611,6 +1690,9 @@ function OntologiesPanel({ data }: { data: AccessData }) {
                   ) : null}
                   {!o.readers?.length && !o.partialReaders?.length && (
                     <small>Not shared with anyone</small>
+                  )}
+                  {bySubgraph(o.ontologyId || "") && (
+                    <small>{bySubgraph(o.ontologyId || "")}</small>
                   )}
                 </div>
               </li>
@@ -1653,7 +1735,7 @@ function SourcesPanel({ data }: { data: AccessData }) {
       ) : sources.error ? (
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
-            {sources.error.message}
+            {errorText(sources.error)}
           </p>
           <Button size="sm" onClick={() => void sources.refetch()}>
             Retry
@@ -1750,7 +1832,7 @@ function AccessTabs() {
         ) : data.failed ? (
           <div className="wk-pad">
             <p role="alert" className="hf-form-error">
-              Couldn’t load who reads what. {data.failed.message}
+              Couldn’t load who reads what. {errorText(data.failed)}
             </p>
             <Button size="sm" onClick={data.retry}>
               Retry

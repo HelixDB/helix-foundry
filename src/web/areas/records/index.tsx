@@ -29,19 +29,24 @@ import {
   FilterSelect,
   Skeleton,
   cx,
+  formatDate,
   formatNumber,
+  plural,
   type GridColumn,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { describeFailure } from "../explore/explorer/query/failure";
 import { valueText } from "../explore/model";
+import { PropValue } from "../explore/prop-value";
+import { helixDateTime } from "../../../shared/datetime";
 import type { Scope } from "../explore/load-scope";
 import type { TypeNaming } from "../explore/naming";
 import { ReadFailed, pausedOf, startingOf } from "../explore/reads";
 import { DatabasePaused, DatabaseStarting } from "../explore/starting";
 import { useGraphReader, useReadsPart } from "../explore/graph-reader";
-import { PartNote } from "../explore/part-note";
+import { PartNote, ReadSubgraphs } from "../explore/part-note";
 import { graphReadQueries } from "../explore/graph-read";
 import {
   typedColumns,
@@ -70,6 +75,7 @@ import {
   filterOf,
   pageSpan,
   readView,
+  groupedTypes,
   recordTypes,
   shownColumns,
   viewParams,
@@ -78,6 +84,7 @@ import {
   type RecordsView,
 } from "./model";
 import { recordQueries } from "./queries";
+import { errorText } from "../../api";
 
 // The grid's kind for a version's prop type: its icon, width and alignment.
 const KIND: Record<string, string> = {
@@ -104,7 +111,7 @@ function failureText(error: unknown) {
   }
   return {
     title: "Couldn’t read the records",
-    text: error instanceof Error ? error.message : undefined,
+    text: errorText(error) || undefined,
   };
 }
 
@@ -300,7 +307,7 @@ export function RecordsPage() {
       <EmptyState
         icon={CircleAlert}
         title="Couldn’t read the load’s version"
-        text={versionError.message}
+        text={errorText(versionError)}
         action={<Button onClick={refetch}>Retry</Button>}
       />,
     );
@@ -389,6 +396,12 @@ export function RecordsPage() {
   // place, or under the box while the last rows stay up. So does a filter or
   // a search of what the reader's sources hold only part of.
   const refused = filter && !filter.ok ? filter.error : data?.refused || "";
+  // A datetime filter matches one instant: what the typed text reads as, in
+  // words, as it is typed, so a wrong zone or day shows before the read.
+  const reading =
+    columns.find((c) => c.key === draft.field)?.type === "datetime"
+      ? helixDateTime(draft.value.trim())
+      : undefined;
   const pagePaused = pausedOf(page.error);
   const rows: GridRow[] = (data?.rows || []).map((r) => ({
     ...r.props,
@@ -400,39 +413,61 @@ export function RecordsPage() {
     r.entity
       ? update({ record: r.entity.id })
       : navigate(selection.link(paths.explore(o, r.dbId)));
-  const typeList = (
-    <ul className="og-legend" aria-label="Types">
-      {types.map((t) => (
-        <li key={t.name}>
-          <button
-            type="button"
-            aria-pressed={t.name === type.name}
-            className={cx("og-type", t.name === type.name && "is-current")}
-            onClick={() => {
-              slot?.onNavigate?.();
-              update({
-                type: t.name,
-                search: "",
-                filter: null,
-                sort: null,
-                page: 0,
-                record: "",
-              });
-            }}
-          >
-            <span
-              className="og-dot"
-              style={{ background: typeHue(hues, t.name) || undefined }}
-              aria-hidden
-            />
-            {t.name}
-            <span className="og-count">
-              {count(t) === null ? "—" : formatNumber(count(t)!)}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+  const typeRow = (t: TypeNaming) => (
+    <li key={t.name}>
+      <button
+        type="button"
+        aria-pressed={t.name === type.name}
+        className={cx("og-type", t.name === type.name && "is-current")}
+        onClick={() => {
+          slot?.onNavigate?.();
+          update({
+            type: t.name,
+            search: "",
+            filter: null,
+            sort: null,
+            page: 0,
+            record: "",
+          });
+        }}
+      >
+        <span
+          className="og-dot"
+          style={{ background: typeHue(hues, t.name) || undefined }}
+          aria-hidden
+        />
+        {t.name}
+        <span className="og-count">
+          {count(t) === null ? "—" : formatNumber(count(t)!)}
+        </span>
+      </button>
+    </li>
+  );
+  // One list, or, for a version split into subgraphs, a list under each
+  // subgraph's name. Every subgraph shows: one whose types the list stops
+  // short of (it holds the first by name) says how many of them it lists.
+  const typeList = groupedTypes(types, naming).map((g) =>
+    g.title === null ? (
+      <ul key="" className="og-legend" aria-label="Types">
+        {g.types.map(typeRow)}
+      </ul>
+    ) : (
+      <section key={g.title} className="rx-type-group">
+        <h3>
+          {g.title}
+          {g.types.length < g.of && (
+            <small>
+              {formatNumber(g.types.length)} of {plural(g.of, "type")}
+            </small>
+          )}
+        </h3>
+        {g.types.length > 0 && (
+          <ul className="og-legend" aria-label={`${g.title} types`}>
+            {g.types.map(typeRow)}
+          </ul>
+        )}
+      </section>
+    ),
   );
   return frame(
     <>
@@ -446,6 +481,10 @@ export function RecordsPage() {
                 <div className="ex-panel-head">
                   <h2 className="ex-section-title">Types</h2>
                 </div>
+                <ReadSubgraphs
+                  ontology={ontology}
+                  className="ex-read-subgraphs"
+                />
                 <div className="ex-panel-body rx-types">{typeList}</div>
               </div>
             </div>
@@ -529,6 +568,7 @@ export function RecordsPage() {
               <input
                 className="rx-value"
                 aria-label={`${fieldName(draft.field)} equals`}
+                aria-describedby={reading ? "rx-where-reading" : undefined}
                 placeholder={
                   columns.find((c) => c.key === draft.field)?.type ===
                   "datetime"
@@ -552,6 +592,19 @@ export function RecordsPage() {
             </>
           )}
         </FilterBar>
+        {reading && (
+          <p className="rx-hint" id="rx-where-reading">
+            Reads as{" "}
+            <time dateTime={reading}>
+              {formatDate(reading, true, {
+                year: "always",
+                weekday: true,
+                seconds: "ms",
+                zone: "UTC",
+              })}
+            </time>
+          </p>
+        )}
         {refused && rows.length > 0 && (
           <p className="rx-hint" role="status">
             {refused}
@@ -628,7 +681,27 @@ export function RecordsPage() {
               }
             />
           ) : searching ? (
-            <EmptyState size="sm" icon={SearchX} title="No records match." />
+            <EmptyState
+              size="sm"
+              icon={SearchX}
+              title={
+                view.search.trim()
+                  ? `No ${type.name} records match “${view.search.trim()}”`
+                  : `No ${type.name} records match this filter`
+              }
+              action={
+                <Button
+                  size="sm"
+                  onClick={() => update({ search: "", filter: null, page: 0 })}
+                >
+                  {!view.search.trim()
+                    ? "Clear filter"
+                    : applied
+                      ? "Clear search and filter"
+                      : "Clear search"}
+                </Button>
+              }
+            />
           ) : (
             <EmptyState
               size="sm"
@@ -654,8 +727,14 @@ export function RecordsPage() {
               })
             }
             loading={page.isPending || (page.isPlaceholderData && !rows.length)}
+            refreshing={page.isPlaceholderData && page.isFetching}
             maxHeight={620}
             rowHeight={40}
+            pinFirst
+            // A page of the type's records: where it starts, and how many
+            // there are (unknown past a capped count).
+            rowOffset={span.first ? span.first - 1 : 0}
+            rowCount={total === null || data?.matched?.capped ? -1 : total}
             footer={
               (span.prev || span.next || span.deep) && (
                 <div className="rx-pages">
@@ -719,6 +798,7 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
       label: "Record",
       type: "string",
       width: 260,
+      grow: true,
       render: (r) => {
         const key = t.key
           .map((k) => r.$row.props[k])
@@ -733,19 +813,28 @@ function gridColumn(t: TypeNaming, c: Column): GridColumn<GridRow> {
         );
       },
     };
+  const label = fieldName(c.key),
+    type = KIND[c.type] || "string";
   return {
     key: c.key,
-    label: fieldName(c.key),
-    type: KIND[c.type] || "string",
+    label,
+    type,
+    // A number or a flag is narrow, but its header (name, type icon and
+    // sort arrow) still reads whole; a time reads whole with its seconds
+    // and zone.
+    width:
+      type === "integer" || type === "number" || type === "boolean"
+        ? Math.max(110, label.length * 8 + 56)
+        : type === "timestamp"
+          ? 236
+          : undefined,
     render: (r) => {
       const v = r.$row.props[c.key];
+      if (c.role !== "key" && (c.type === "datetime" || c.type === "date") && v)
+        return <PropValue value={v} type={c.type} />;
       const text =
         c.role === "key" && v !== undefined ? String(v) : valueText(v);
-      return text ? (
-        <span title={text}>{text}</span>
-      ) : (
-        <span className="rx-blank">—</span>
-      );
+      return text || <NoValue />;
     },
   };
 }

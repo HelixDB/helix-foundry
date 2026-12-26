@@ -5,11 +5,11 @@ import {
   Button,
   DataGrid,
   EmptyState,
+  RelativeTime,
   Section,
   StatusBadge,
   Tag,
-  formatDate,
-  formatRelative,
+  NoValue,
 } from "../../kit";
 import { paths } from "../../paths";
 import { RefreshFailed, useWorkspace } from "../../ui";
@@ -18,6 +18,7 @@ import { generationTitle, versionRows } from "./model";
 import { GenerationBadge, MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { useOntology } from "./scope";
+import { errorText } from "../../api";
 
 // The overview's Schema versions section (#versions): every version, newest
 // first, named by the generation that drafted it, among the generations that
@@ -83,7 +84,7 @@ export function VersionsSection() {
           <EmptyState
             icon={History}
             title="Couldn’t load the versions"
-            text={versions.error?.message}
+            text={errorText(versions.error)}
             action={
               <Button onClick={() => void versions.refetch()}>Retry</Button>
             }
@@ -96,6 +97,7 @@ export function VersionsSection() {
             getRowKey={(r) => r.key}
             rowHeight={44}
             onRowClick={(r) => navigate(r.to)}
+            typeIcons={false}
             columns={[
               {
                 key: "number",
@@ -105,15 +107,11 @@ export function VersionsSection() {
                 align: "left",
                 render: (r) =>
                   r.row.kind === "version" ? (
-                    <Link
-                      to={r.to}
-                      className="on-row-link"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <Link to={r.to} className="on-row-link">
                       Version {r.number ?? "?"}
                     </Link>
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   ),
               },
               {
@@ -126,24 +124,24 @@ export function VersionsSection() {
                   ) : r.isCurrent ? (
                     <StatusBadge status="succeeded" label="Current" size="sm" />
                   ) : (
-                    <span className="on-muted">—</span>
+                    <NoValue />
                   ),
               },
               {
                 key: "titleText",
                 label: "Title",
                 width: 260,
+                grow: true,
                 // A version's link is its number; a failed generation's,
                 // its title, with why it failed.
                 render: (r) =>
                   r.row.kind === "failed" ? (
                     <Link
                       to={r.to}
-                      className="on-row-link on-cell-text"
+                      className="on-row-link on-row-link--plain on-cell-text"
                       title={[r.titleText, r.row.generation.error]
                         .filter(Boolean)
                         .join(": ")}
-                      onClick={(e) => e.stopPropagation()}
                     >
                       {r.titleText}
                       {r.row.generation.error && (
@@ -161,41 +159,30 @@ export function VersionsSection() {
                 label: "Format",
                 width: 150,
                 render: (r) =>
-                  r.formatText ? (
-                    <Tag>{r.formatText}</Tag>
-                  ) : (
-                    <span className="on-muted">—</span>
-                  ),
+                  r.formatText ? <Tag>{r.formatText}</Tag> : <NoValue />,
               },
               {
                 key: "createdAt",
                 label: "Created",
                 width: 150,
                 type: "timestamp",
-                render: (r) => (
-                  <span title={formatDate(r.createdAt)}>
-                    {formatRelative(r.createdAt || "")}
-                  </span>
-                ),
+                render: (r) => <RelativeTime value={r.createdAt || ""} />,
               },
               {
                 key: "actions",
                 label: <span className="hf-sr-only">Actions</span>,
-                // No type icon: the column holds buttons, not values.
                 className: "on-actions",
                 width: 185,
                 sortable: false,
                 render: (r) =>
                   r.row.kind === "version" &&
                   versions.isSuccess && (
-                    <span onClick={(e) => e.stopPropagation()}>
-                      <MakeCurrent
-                        version={r.row.version}
-                        currentId={currentId}
-                        variant="secondary"
-                        size="sm"
-                      />
-                    </span>
+                    <MakeCurrent
+                      version={r.row.version}
+                      currentId={currentId}
+                      variant="secondary"
+                      size="sm"
+                    />
                   ),
               },
             ]}
