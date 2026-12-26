@@ -1090,6 +1090,10 @@ test("connects an eBay seller in the EU, whose Finances tables take a signing ke
   );
 
   await form.getByText("Signing key (sellers in the EU or the UK)").click();
+  // Clearing a key to paste another leaves its fields open.
+  await form.getByLabel("Private key").fill("wrong-key");
+  await form.getByLabel("Private key").fill("");
+  await expect(form.getByLabel("JWE", { exact: true })).toBeVisible();
   await form.getByLabel("Private key").fill(secrets.key);
   await form.getByLabel("JWE", { exact: true }).fill("a.b.c.d.e");
   await test();

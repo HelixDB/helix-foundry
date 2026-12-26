@@ -1996,7 +1996,7 @@ export function ConnectionForm({
               changing the seller’s eBay password ends it; then enter a new one
               here.
             </p>
-            <details className="span2 disclosure" open={ebaySigning}>
+            <details className="span2 disclosure">
               <summary>Signing key (sellers in the EU or the UK)</summary>
               <div className="form-grid">
                 <p className="span2 muted small">
