@@ -88,8 +88,10 @@ const claimFoundryAgentTurnTries = 20
 //     past model.FoundryAgentExecutingFor is ended unknown;
 //   - a Slack turn that isn't private (its answer posts to a channel) goes
 //     to no thread a turn of which searched Slack (FoundryAgentSlackSearched):
-//     that thread's answers may hold what someone's own search found; nor to
-//     one a turn of which read its person's Gmail (FoundryAgentMailRead);
+//     that thread's answers may hold what someone's own search found;
+//   - no Slack turn, a private one neither, goes to a thread a turn of which
+//     read its person's Gmail (FoundryAgentMailRead): Foundry erases that
+//     thread, and can't erase what Slack was sent of it;
 //   - the principal sent fewer than limits.PerHour messages and answers in
 //     the last hour (a bot counts its own, apart from every person's);
 //   - what the month's people's turns and automation suggestions settled,
@@ -158,12 +160,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 				t.ThreadID).Scan(&runtime, &searched, &readMail); err != nil {
 				return err
 			}
-			inChannel := t.Surface == model.FoundryAgentSurfaceSlack && !slackPrivate
+			inSlack := t.Surface == model.FoundryAgentSurfaceSlack
 			switch {
-			case inChannel && readMail:
+			case inSlack && readMail:
 				return model.FoundryAgentRefusal{Reason: model.FoundryAgentMailRead,
-					Detail: "Founder read someone's own email in this thread, so it doesn't answer it in a channel: start a new thread"}
-			case inChannel && searched:
+					Detail: "Founder read someone's own email in this thread, so it doesn't answer it in Slack: start a new thread"}
+			case inSlack && !slackPrivate && searched:
 				return model.FoundryAgentRefusal{Reason: model.FoundryAgentSlackSearched,
 					Detail: "Founder searched someone's own Slack in this thread, so it doesn't answer it in a channel: start a new thread"}
 			}

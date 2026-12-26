@@ -260,9 +260,8 @@ const dueFoundryMailThread = `t.gmail_account_id IS NOT NULL AND (t.gmail_read_a
 // SweepFoundryGmail deletes the sign-ins Google ended model.GmailEndedKept
 // ago and the expired states, then erases up to limit marked threads whose
 // sign-in is gone or that first read mail model.GmailThreadKept ago, hidden
-// ones too (purgeFoundryAgentThreadText, and a Slack direct message's
-// mapping), each in a transaction of its own, and returns how many. One
-// that fails doesn't stop the rest.
+// ones too (purgeFoundryAgentThreadText), each in a transaction of its own,
+// and returns how many. One that fails doesn't stop the rest.
 func (s *mysqlDB) SweepFoundryGmail(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, fmt.Errorf("a Gmail sweep has a limit")
@@ -297,10 +296,7 @@ func (s *mysqlDB) SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 			if err != nil {
 				return err
 			}
-			if err := tx.purgeFoundryAgentThreadText(ctx, id); err != nil {
-				return err
-			}
-			return tx.purgeFoundrySlackThreadsOf(ctx, id)
+			return tx.purgeFoundryAgentThreadText(ctx, id)
 		})
 		switch {
 		case errors.Is(err, ErrNotFound):

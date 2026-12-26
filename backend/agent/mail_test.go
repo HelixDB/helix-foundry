@@ -157,8 +157,8 @@ func logged() (context.Context, *bytes.Buffer) {
 	return log.Into(context.Background(), slog.New(slog.NewJSONHandler(&b, &slog.HandlerOptions{Level: slog.LevelDebug}))), &b
 }
 
-// Mail is offered only where its person alone reads the turn, on Helix's own
-// provider, to someone signed in: each case fails one condition.
+// Mail is offered only to its person, in a chat of theirs on the site, on
+// Helix's own provider, to someone signed in: each case fails one condition.
 func TestMailIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 	dm := func() *model.FoundryAgentTurn { return slackTurn("U0ADA0001", true) }
 	for name, c := range map[string]struct {
@@ -169,26 +169,24 @@ func TestMailIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 		// couldn't read mail whatever its person did.
 		told string
 	}{
-		"on the site":         {want: true, told: mailOfferedPrompt},
-		"in a direct message": {turn: dm, want: true, told: mailOfferedPrompt},
+		"on the site": {want: true, told: mailOfferedPrompt},
+		// Slack keeps what Foundry erases, and its workspace's owners may
+		// export even a direct message.
+		"in a direct message": {turn: dm, told: mailOnSitePrompt},
+		"on the site, in a chat Slack started": {mutate: func(h *harness, _ *fakeMail) { h.db.thread("thread1").Surface = model.FoundryAgentSurfaceSlack },
+			told: mailOnSitePrompt},
 		"a restricted member's own": {mutate: func(h *harness, _ *fakeMail) { h.backend.grantee = true },
 			want: true, told: mailOfferedPrompt},
-		"not signed in":           {mutate: func(_ *harness, f *fakeMail) { f.accounts = nil }, told: mailConnectPrompt},
-		"a workspace not listed":  {mutate: func(_ *harness, f *fakeMail) { f.offered = nil }},
-		"foundry.gmail off":       {mutate: func(h *harness, _ *fakeMail) { h.runner.Mail = nil }},
-		"in a channel":            {turn: func() *model.FoundryAgentTurn { return slackTurn("U0ADA0001", false) }},
-		"a read-only direct one":  {turn: func() *model.FoundryAgentTurn { return readOnly(dm()) }},
-		"a thread of a channel's": {mutate: func(h *harness, _ *fakeMail) { h.db.thread("thread1").SlackChannel = true }},
+		"not signed in":          {mutate: func(_ *harness, f *fakeMail) { f.accounts = nil }, told: mailConnectPrompt},
+		"a workspace not listed": {mutate: func(_ *harness, f *fakeMail) { f.offered = nil }},
+		"foundry.gmail off":      {mutate: func(h *harness, _ *fakeMail) { h.runner.Mail = nil }},
+		"in a channel":           {turn: func() *model.FoundryAgentTurn { return slackTurn("U0ADA0001", false) }, told: mailOnSitePrompt},
+		"a read-only direct one": {turn: func() *model.FoundryAgentTurn { return readOnly(dm()) }},
 		"the workspace's own provider": {mutate: func(h *harness, _ *fakeMail) {
 			h.runner.AI = fixedAI{source: ai.SourceWorkspace}
 		}},
 		"an install's":            {mutate: func(h *harness, _ *fakeMail) { h.runner.AI = fixedAI{source: ai.SourceInstall} }},
 		"a store that can't tell": {mutate: func(_ *harness, f *fakeMail) { f.connErr = errors.New("down") }},
-		"no one said who asked": {turn: func() *model.FoundryAgentTurn {
-			turn := dm()
-			turn.Slack = nil
-			return turn
-		}},
 		"the shared bot": {turn: func() *model.FoundryAgentTurn {
 			turn := dm()
 			turn.Principal = model.AgentBot{CredentialID: botKey}
@@ -209,7 +207,7 @@ func TestMailIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, c.want, slices.Contains(offeredTools(h, 0), toolMailSearch))
 			assert.Equal(t, c.want, slices.Contains(offeredTools(h, 0), toolMailRead))
-			for _, prompt := range []string{mailOfferedPrompt, mailConnectPrompt, mailClosedPrompt} {
+			for _, prompt := range []string{mailOfferedPrompt, mailOnSitePrompt, mailConnectPrompt, mailClosedPrompt} {
 				assert.Equal(t, prompt == c.told, strings.Contains(h.model.requests[0].System, prompt), prompt)
 			}
 			assert.Nil(t, h.db.thread("thread1").MailRead, "offered isn't read")

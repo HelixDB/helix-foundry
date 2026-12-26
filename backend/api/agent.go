@@ -137,7 +137,7 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
 		// A channel's turn in a thread that searched someone's own Slack.
 		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
-		// A channel's turn in a thread that read someone's own Gmail.
+		// A Slack turn in a thread that read someone's own Gmail.
 		foundrymodel.FoundryAgentMailRead: "FOUNDRY_AGENT_THREAD_MAIL_READ",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {

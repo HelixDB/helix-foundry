@@ -284,7 +284,8 @@ func TestMarkFoundryAgentThreadMailRead(t *testing.T) {
 	assert.ErrorIs(t, f.db.MarkFoundryAgentThreadMailRead(ctx, f.workspaceID, thread, a.ID), store.ErrNotFound, "an ended sign-in")
 }
 
-// A thread that read mail takes no Slack turn a channel would read.
+// A thread that read mail takes no Slack turn, its person's own direct message
+// neither: Slack would keep the answer once Foundry erases the thread.
 func TestFoundryAgentMailThreadStaysPrivate(t *testing.T) {
 	f := newSlackFixture(t, "gmchannel")
 	f.readMail(t, 1, f.connected(t, 1, "ada"))
@@ -295,7 +296,8 @@ func TestFoundryAgentMailThreadStaysPrivate(t *testing.T) {
 			Slack: &model.FoundryAgentTurnSlack{UserID: "UADA", Private: private}, MaxUSDMicros: 500_000}, nil, f.limits(), nil)
 	}
 	assert.Equal(t, model.FoundryAgentMailRead, refusal(t, send(2, false)))
-	require.NoError(t, send(3, true), "their own direct message goes on")
+	assert.Equal(t, model.FoundryAgentMailRead, refusal(t, send(3, true)))
+	require.NoError(t, f.send(4, 1), "it goes on where it was started")
 }
 
 // Disconnecting hides the threads that read through the sign-in and stops
@@ -303,14 +305,11 @@ func TestFoundryAgentMailThreadStaysPrivate(t *testing.T) {
 // read, once each, and leaves every other thread.
 func TestSweepFoundryGmail(t *testing.T) {
 	ctx := context.Background()
-	f := newSlackFixture(t, "gmsweep")
+	f := newAgentFixture(t, "gmsweep")
 	_, err := f.db.SweepFoundryGmail(ctx, 0)
 	assert.Error(t, err)
-	install := f.installed(t)
 	a := f.connected(t, 1, "ada")
 	gone, old, unread := f.readMail(t, 1, a), f.readMail(t, 2, a), f.readMail(t, 3, nil)
-	// The first continues a Slack direct message.
-	require.NoError(t, f.db.CreateFoundrySlackThread(ctx, f.mapping(1, install.ID, gone)))
 	n, err := f.db.SweepFoundryGmail(ctx, 10)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a live sign-in's fresh threads stay")
@@ -340,7 +339,7 @@ func TestSweepFoundryGmail(t *testing.T) {
 	n, err = f.db.SweepFoundryGmail(ctx, 10)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	assert.True(t, purged(t, gone), "its text and its Slack mapping")
+	assert.True(t, purged(t, gone))
 	assert.True(t, dbTrue(t, `SELECT COUNT(*)=0 FROM foundry_agent_threads WHERE gmail_account_id IS NOT NULL OR gmail_read_at IS NOT NULL`))
 	n, err = f.db.SweepFoundryGmail(ctx, 10)
 	require.NoError(t, err)

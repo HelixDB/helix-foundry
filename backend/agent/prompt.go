@@ -145,6 +145,10 @@ const mailClosedPrompt = `This conversation read the person's email, so only the
 // Gmail and hasn't.
 const mailConnectPrompt = `This person can let you read their own Gmail and hasn't connected it: when they ask about their email, say they can connect it at /data/gmail.`
 
+// mailOnSitePrompt is what a turn in Slack, or in a thread Slack started, is
+// told, whether or not its person connected their Gmail.
+const mailOnSitePrompt = `This person can let you read their own Gmail, but never in Slack or in a chat that began there: when they ask about their email, say they can ask in a new chat in Foundry, at /ask, and connect their Gmail at /data/gmail first if they haven't.`
+
 // mailPrompt is what a turn is told of its person's mail, "" for nothing;
 // read is that its thread read mail before.
 func mailPrompt(offer mailOffer, read bool) string {
@@ -152,6 +156,8 @@ func mailPrompt(offer mailOffer, read bool) string {
 	switch offer.(type) {
 	case *mailReader:
 		words = append(words, mailOfferedPrompt)
+	case mailOnSite:
+		words = append(words, mailOnSitePrompt)
 	case mailNotConnected:
 		words = append(words, mailConnectPrompt)
 	}

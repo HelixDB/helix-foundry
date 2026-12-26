@@ -606,8 +606,8 @@ const (
 	// FoundryAgentSlackSearched: a Slack turn that posts to a channel, in a
 	// thread a turn of which searched someone's own Slack.
 	FoundryAgentSlackSearched FoundryAgentRefusalReason = "slack_searched"
-	// FoundryAgentMailRead: a Slack turn that posts to a channel, in a
-	// thread a turn of which read someone's own Gmail.
+	// FoundryAgentMailRead: a Slack turn, whose answer would be kept in
+	// Slack, in a thread a turn of which read someone's own Gmail.
 	FoundryAgentMailRead FoundryAgentRefusalReason = "mail_read"
 )
 

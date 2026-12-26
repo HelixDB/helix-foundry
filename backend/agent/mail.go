@@ -25,9 +25,11 @@ import (
 // made on Connectors › Gmail (foundry.gmail): toolMailSearch and
 // toolMailRead. No one else may read any of it, the workspace's owners and
 // admins included, so:
-//   - the tools are offered only to the person themselves, where no one else
-//     reads the turn, and only on Helix's own model providers: whoever runs a
-//     workspace's own provider could log what it is sent (offeredMail);
+//   - the tools are offered only to the person themselves, in a chat of theirs
+//     on the site, and only on Helix's own model providers: whoever runs a
+//     workspace's own provider could log what it is sent, and Slack keeps
+//     every answer sent there, past the erasure below and for whoever may
+//     export the Slack workspace (offeredMail);
 //   - a thread is marked (model.FoundryAgentThread.MailRead) before the first
 //     call to Google. From then on, for good, its turns use nothing but these
 //     tools and toolAskPerson (mailThreadTools): the rest of the turn is
@@ -107,33 +109,39 @@ type Mail interface {
 }
 
 // mailOffer is what a turn may do with its person's mail: mailOff,
-// mailNotConnected or *mailReader.
+// mailOnSite, mailNotConnected or *mailReader.
 type mailOffer interface{ isMailOffer() }
 
 type (
 	// mailOff offers nothing, and the model isn't told of mail.
 	mailOff struct{}
+	// mailOnSite would offer them had the chat been started on the site.
+	mailOnSite struct{}
 	// mailNotConnected would offer the tools had the person signed in.
 	mailNotConnected struct{}
 )
 
 func (mailOff) isMailOffer()          {}
+func (mailOnSite) isMailOffer()       {}
 func (mailNotConnected) isMailOffer() {}
 func (*mailReader) isMailOffer()      {}
 
 // offeredMail is what turn, of thread, may do with its person's mail.
 // mailOff for a workspace foundry.gmail doesn't list; for anyone but a person
 // (a Slack install's shared bot) and an automation, which no one reads as it
-// runs; for a turn that only reads as another's (ReadOnly); in Slack anywhere
-// but a direct message with the app, and in a thread a channel turn answered
-// (that channel's next turn reads what this one says); on any model provider
-// but Helix's own; and in a thread that read mail through another sign-in
-// than the person's now. A store that can't tell offers none.
+// runs; for a turn that only reads as another's (ReadOnly); on any model
+// provider but Helix's own; and in a thread that read mail through another
+// sign-in than the person's now. mailOnSite in Slack, a direct message with
+// the app too, and on the site in a thread Slack started, which Slack's next
+// turn would go on with. A store that can't tell offers none.
 func offeredMail(ctx context.Context, mail Mail, db Store, turn *model.FoundryAgentTurn, thread *model.FoundryAgentThread, source ai.Source, marked *atomic.Bool) mailOffer {
 	person, ok := turn.Principal.(model.AgentPerson)
-	if mail == nil || !ok || turn.Kind == model.FoundryAgentTurnAutomation || turn.ReadOnly || thread.SlackChannel || source != ai.SourceHelix ||
-		!mail.Offered(turn.WorkspaceID) || turn.Surface == model.FoundryAgentSurfaceSlack && (turn.Slack == nil || !turn.Slack.Private) {
+	if mail == nil || !ok || turn.Kind == model.FoundryAgentTurnAutomation || turn.ReadOnly || source != ai.SourceHelix ||
+		!mail.Offered(turn.WorkspaceID) {
 		return mailOff{}
+	}
+	if turn.Surface == model.FoundryAgentSurfaceSlack || thread.Surface == model.FoundryAgentSurfaceSlack {
+		return mailOnSite{}
 	}
 	account, err := mail.Connected(ctx, turn.WorkspaceID, person.UserID)
 	switch {
