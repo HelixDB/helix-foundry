@@ -109,6 +109,7 @@ import {
   noTlsLabel,
   pausedReason,
   readsThroughApp,
+  setLimitNotice,
   sourceSummary,
   syncBadge,
   syncProgress,
@@ -1417,7 +1418,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             {own.map((s) => {
               const label = s.name || s.id,
                 held = s.documents || 0,
-                max = s.connector?.maxDocuments || 0,
                 readers = s.readBy || [];
               return (
                 <li key={s.id} aria-label={label}>
@@ -1427,10 +1427,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     <span>
                       {[
                         plural(held, "document"),
-                        // At its cap, older ones at the source aren't here.
-                        max && held >= max
-                          ? `Keeps the newest ${formatNumber(max)}`
-                          : "",
+                        setLimitNotice(s),
                         readersText(label, readers, ontologyName),
                       ]
                         .filter(Boolean)
