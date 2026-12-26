@@ -151,8 +151,20 @@ ON DUPLICATE KEY UPDATE requested_at=NOW(6), attempts=0, last_load_id=NULL, done
 // pause and their live runs are cancelled;
 // its dashboards' public snapshots are deleted; and its automation
 // suggestions are deleted, so none is written for it any more (a write in
-// flight finds its row gone and records nothing but what it spent).
+// flight finds its row gone and records nothing but what it spent). The
+// caller locked the workspace, as making an automation and starting a run
+// do, before the transaction's first plain read, so neither is missed.
 func (s *mysqlDB) CancelWorkspaceFoundryWork(ctx context.Context, workspaceID string) error {
+	// Its automations, then their live runs, then its ontologies: the order
+	// every other write locks them in.
+	automations, err := s.lockByID(ctx, "foundry_automations", `workspace_id=?`, workspaceID)
+	if err != nil {
+		return err
+	}
+	live, err := s.lockLiveFoundryAutomationRuns(ctx, automations)
+	if err != nil {
+		return err
+	}
 	ontologies, err := s.lockWorkspaceFoundryOntologies(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -179,24 +191,18 @@ SET state='cancelled', live_key=NULL, hold_reason=NULL, hold_entry=NULL, hold_de
 WHERE workspace_id=? AND live_key IS NOT NULL`, workspaceID); err != nil {
 		return err
 	}
-	// Its automations stop, and their live runs end with the Assistant turns
-	// they wait on.
-	if err := s.cancelFoundryAutomationTurns(ctx, `SELECT id FROM foundry_automation_runs WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		workspaceID, "the workspace was deleted"); err != nil {
+	// Its automations' live runs end, with the steps and Assistant turns they
+	// wait on and, unassessed, the workflow runs they started; then its
+	// automations stop.
+	if err := s.cancelFoundryAutomationRuns(ctx, live, foundryAutomationRunsCancel{Run: "The workspace was deleted.",
+		Step: "The workspace was deleted.", Turn: "the workspace was deleted", Answer: "The workspace was deleted before the run finished."}); err != nil {
 		return err
 	}
-	// The workflow runs they started finish with them, unassessed.
-	if err := s.finishFoundryAutomationWorkflowRuns(ctx, `SELECT id FROM foundry_automation_runs WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		workspaceID, "The workspace was deleted before the run finished.", false); err != nil {
-		return err
-	}
-	for _, q := range []string{
-		`UPDATE foundry_automation_runs SET status='cancelled', error='The workspace was deleted.', lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
-WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		`UPDATE foundry_automations SET status='paused', paused_reason='owner_lost_access', paused_by_user_id=NULL, paused_at=NOW(6),
-    next_fire_at=NULL, cursor_at=NULL, cursor_id='' WHERE workspace_id=? AND status='active'`,
-	} {
-		if _, err := s.db.ExecContext(ctx, q, workspaceID); err != nil {
+	if len(automations) > 0 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_automations FORCE INDEX (PRIMARY)
+SET status='paused', paused_reason='owner_lost_access', paused_by_user_id=NULL,
+    paused_at=NOW(6), next_fire_at=NULL, cursor_at=NULL, cursor_id='' WHERE id IN (`+idPlaceholders(len(automations))+`) AND status='active'`,
+			toAnySlice(automations)...); err != nil {
 			return err
 		}
 	}

@@ -229,8 +229,9 @@ type AutomationsConfig struct {
 	// before each step: at least MinAutomationLease, so it outlasts the
 	// longest action a step runs.
 	Lease time.Duration `koanf:"lease"`
-	// MaxAttempts caps the attempts that failed of one run; RetryBackoff is
-	// the wait before the next, doubling.
+	// MaxAttempts caps the attempts of one run that fail in a row, with none
+	// between them that got as far as waiting on a step; RetryBackoff is the
+	// wait before the next, doubling.
 	MaxAttempts  int           `koanf:"max_attempts"`
 	RetryBackoff time.Duration `koanf:"retry_backoff"`
 	// Settle is how long after work ended an event trigger counts it: every
