@@ -347,13 +347,18 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 			}
 		}
 		// Over its limit, campaign_daily's writer reports that itself.
-		if w := writers["campaign_daily"]; w != nil && c.campaignErr != nil {
+		// With campaign_daily left out, campaign_days carries the reason.
+		table := "campaign_daily"
+		if writers[table] == nil {
+			table = "campaign_days"
+		}
+		if w := writers[table]; w != nil && c.campaignErr != nil {
 			failer, ok := w.(TableFailer)
 			if !ok {
 				return c.campaignErr
 			}
-			delete(staged, "campaign_daily")
-			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table campaign_daily had",
+			delete(staged, table)
+			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table " + table + " had",
 				Err: c.campaignErr, Passing: true}); err != nil {
 				return err
 			}

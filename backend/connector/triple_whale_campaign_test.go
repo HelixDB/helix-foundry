@@ -212,6 +212,13 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 			t.Errorf("HTTP %d: campaign_daily: why %v, %d rows", status, campaigns.why, len(campaigns.whaleRows))
 		}
 		wantRejected(t, days.whaleRows, "2026-01-30", "2026-01-31")
+		only := &failedWhaleRows{}
+		short, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := f.kind(t).read(short, whaleSource("2026-01-30"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+			map[string]RowWriter{"campaign_days": only}); err != nil || only.why == nil {
+			t.Errorf("HTTP %d: campaign_days alone: why %v, %v", status, only.why, err)
+		}
 		ads := func(r whaleRequest) bool { return strings.Contains(r.Query, " FROM ads_table ") }
 		if first := slices.IndexFunc(f.requests, ads); first < 0 || slices.ContainsFunc(f.requests[first:], func(r whaleRequest) bool { return !ads(r) }) {
 			t.Errorf("HTTP %d: campaigns were not read last", status)
