@@ -88,7 +88,7 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.ResearchSchema), companyresearch.ResearchMaxOutput, cfg); err != nil {
 		return nil, err
 	}
-	research, cost, failure := llm.CallTool(ctx, m.binding, researchRequest(system, user, companyresearch.ResearchTool,
+	research, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.ResearchTool,
 		companyresearch.ResearchToolDescription, companyresearch.ResearchSchema, companyresearch.ResearchMaxOutput), companyresearch.ResearchTool,
 		researchCalls, researchRetryWait, func(raw json.RawMessage) (companyresearch.Research, error) {
 			return companyresearch.ParseResearch(raw, site)
@@ -172,7 +172,7 @@ func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoun
 		s.deps.Cfg.Foundry.Onboarding.Research); err != nil {
 		return nil, err
 	}
-	goal, cost, failure := llm.CallTool(ctx, m.binding, researchRequest(system, user, companyresearch.GoalTool, companyresearch.GoalToolDescription,
+	goal, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.GoalTool, companyresearch.GoalToolDescription,
 		companyresearch.GoalSchema, companyresearch.GoalMaxOutput), companyresearch.GoalTool, researchCalls, researchRetryWait,
 		func(raw json.RawMessage) (companyresearch.Goal, error) {
 			return companyresearch.ParseGoal(raw, research.SuggestedName)
@@ -228,13 +228,13 @@ func (s *Service) researchModelOf(ctx context.Context, workspaceID string) (rese
 
 // startResearch records row's call before it is made, reserving its worst
 // case: every call at a prompt of promptBytes, as review advice estimates
-// one, and maxOutput tokens, under cfg, its kind's limits (research and
+// one, and the room of a maxOutput answer, under cfg, its kind's limits (research and
 // goals foundry.onboarding.research, plan advice
 // foundry.ontology.plan_advice). It is refused as researchRefusal says.
 func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, m researchModel, promptBytes, maxOutput int,
 	cfg config.CompanyResearchConfig) error {
 	now := time.Now().UTC()
-	worst := researchCalls * m.binding.Pricer.Micros(llm.Usage{In: int64(promptBytes/researchCharsPerToken + 1), Out: int64(maxOutput)})
+	worst := researchCalls * m.binding.Pricer.Micros(llm.Usage{In: int64(promptBytes/researchCharsPerToken + 1), Out: int64(m.binding.Room(maxOutput))})
 	return researchRefusal(row.WorkspaceID, cfg, s.deps.DB.StartFoundryCompanyResearch(ctx, row, foundrymodel.FoundryCompanyResearchLimits{
 		PerUserPerHour: cfg.PerUserPerHour, Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
 		WorstUSDMicros: worst, MonthlyMicros: cfg.MonthlyMicros(),
@@ -274,9 +274,9 @@ func (s *Service) finishResearch(ctx context.Context, row *foundrymodel.FoundryC
 	return err
 }
 
-// researchRequest asks for tool's one call.
-func researchRequest(system, user, tool, description string, schema json.RawMessage, maxOutput int) llm.Request {
-	return llm.Request{System: system, MaxOutput: maxOutput, Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
+// request asks m for tool's one call, its answer at most maxOutput tokens.
+func (m researchModel) request(system, user, tool, description string, schema json.RawMessage, maxOutput int) llm.Request {
+	return llm.Request{System: system, MaxOutput: m.binding.Room(maxOutput), Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
 		Tools: []llm.Tool{{Name: tool, Description: description, InputSchema: schema}}}
 }
 

@@ -20,6 +20,11 @@ var spend = promauto.NewCounter(prometheus.CounterOpts{
 	Help: "What the Assistant's turns spent, in millionths of a US dollar.",
 })
 
+var refusals = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_agent_refusals_total",
+	Help: "Assistant turns that ended as their model declined, by the category its provider gave (cyber, bio, frontier_llm, reasoning_extraction, general_harms, other), or none.",
+}, []string{"category"})
+
 var suggestionWrites = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_automation_suggestion_writes_total",
 	Help: "Writes of automation suggestions by outcome: ready, failed, or lost (the lease went to another worker, or the row with its ontology).",

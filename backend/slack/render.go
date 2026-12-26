@@ -116,7 +116,7 @@ var stopText = map[agent.StopReason]string{
 	agent.StopWallTime:  "It stopped at its time limit. Ask it to go on.",
 	agent.StopBudget:    "It stopped at this message’s spending cap.",
 	agent.StopMaxTokens: "Its answer reached its length limit.",
-	agent.StopRefused:   "The model declined to answer.",
+	agent.StopRefused:   agent.Declined,
 	agent.StopContext:   "It ran out of room in the model’s context window. Ask for less at once, or start a new thread.",
 }
 
@@ -169,6 +169,8 @@ func (s Site) Reply(r Reply) []Message {
 	last := body
 	var tail []Block
 	switch end := s.EndText(r.End); {
+	case len(r.Said) > 0 && end.s != "" && s.Text(r.Said[len(r.Said)-1]) == end:
+		// Its last word says how it ended (agent.Declined).
 	case r.End == nil:
 		status := strings.TrimSpace(r.Status)
 		if status == "" {

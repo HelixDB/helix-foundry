@@ -770,6 +770,17 @@ export const EMPTY_STREAM: TurnStream = {
 };
 
 /**
+ * What to say under a turn of how it ended, if anything: nothing where its
+ * last words say it already, as a turn whose model declined does
+ * (agent.Declined).
+ */
+export function stopNote({ ended, blocks }: TurnStream): string | null {
+  const note = ended?.status === "done" ? STOP_TEXT[ended.reason] : null,
+    last = blocks.at(-1);
+  return last?.kind === "text" && last.text === note ? null : note;
+}
+
+/**
  * Folds a page of polled events into the stream, in seq order. An event at
  * or before `lastSeq` was folded already (a poll that overlapped) and is
  * skipped. A later attempt resumes what the earlier committed, so its
@@ -3069,10 +3080,10 @@ export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
  * pick as choices offer it now, as the backend checks it, so what is sent
  * is never refused for being stale: a model they don't list drops the pick
  * (the default runs), an effort its model doesn't take is dropped, and the
- * default model, or the default effort where it is a level (low on the
- * OpenAI wires, which the backend sends as Low's knob in no pick's 8,192
- * room, not Low's 16,384), is no pick: the picker's "Low · Default" there
- * is the default.
+ * default model, or the default effort where it is a level (low: on the
+ * Claude models that think unasked, and on the OpenAI wires, which the
+ * backend sends as Low's knob in no pick's 8,192 room, not Low's 16,384),
+ * is no pick: the picker's "Low · Default" there is the default.
  *
  * @example
  * const choices = { default: "a", models: [

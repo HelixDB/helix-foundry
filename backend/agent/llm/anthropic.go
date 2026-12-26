@@ -19,15 +19,17 @@ import (
 // anthropicModel is Claude through the Messages API, streamed. The system
 // prompt and tools are cached as one prefix, and the transcript after them,
 // so each step of a turn reads what the step before wrote. With an effort,
-// Claude thinks adaptively at it, and its thinking goes back with the
-// calls it made; without one ("") it doesn't think, and no thinking goes
-// back: a call without thinking takes none.
+// Claude thinks adaptively at it; without one ("") it is told not to think,
+// or to think at low effort, by its model (claudeThinkingOf). Whatever
+// thinking comes back goes back, unchanged, with the calls it made.
 type anthropicModel struct {
 	client anthropic.Client
 	model  string
 	effort anthropic.OutputConfigEffort
-	// writer names the model: only its own thinking goes back.
-	writer string
+	// writer names the model: only its own thinking goes back, but for what
+	// it refused.
+	writer  string
+	refused refusedThinking
 }
 
 // newAnthropic is model under key, called through client. The client reads
@@ -43,6 +45,10 @@ func newAnthropic(key, model string, effort anthropic.OutputConfigEffort, timeou
 }
 
 func (m *anthropicModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
+	return m.refused.accepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
+}
+
+func (m *anthropicModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
 	return func(yield func(Chunk, error) bool) {
 		params, err := m.params(r)
 		if err != nil {
@@ -109,7 +115,11 @@ func (m *anthropicModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk,
 		if !yield(usage(), nil) {
 			return
 		}
-		yield(Stop{Reason: anthropicStop(message.StopReason)}, nil)
+		stop := Stop{Reason: anthropicStop(message.StopReason)}
+		if stop.Reason == StopRefusal {
+			stop.Refusal = anthropicRefusal(message.StopDetails.Category)
+		}
+		yield(stop, nil)
 	}
 }
 
@@ -119,9 +129,13 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 		System:       []anthropic.TextBlockParam{{Text: r.System, CacheControl: anthropic.NewCacheControlEphemeralParam()}},
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
+	thinking := claudeUnsaid
 	if m.effort != "" {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 		params.OutputConfig = anthropic.OutputConfigParam{Effort: m.effort}
+	} else if thinking = claudeThinkingOf(m.model); thinking != claudeUnsaid {
+		// As raw fields, which Bedrock takes too (converse.go).
+		params.SetExtraFields(thinking.fields())
 	}
 	for _, t := range r.Tools {
 		var schema map[string]any
@@ -160,7 +174,8 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 				blocks = append(blocks, anthropic.NewToolResultBlock(b.ToolUseID, b.Content, b.IsError))
 			case Reasoning:
 				switch {
-				case b.Writer != m.writer || m.effort == "":
+				case b.Writer != m.writer || thinking == claudeDisabled:
+					// Another model's, or a call that takes none.
 				case b.Redacted != "":
 					blocks = append(blocks, anthropic.NewRedactedThinkingBlock(b.Redacted))
 				default:
@@ -194,6 +209,16 @@ func anthropicStop(reason anthropic.StopReason) StopReason {
 		return StopContext
 	default:
 		return StopEnd
+	}
+}
+
+// anthropicRefusal is the category the API gives a refusal, which may be null.
+func anthropicRefusal(category anthropic.RefusalStopDetailsCategory) Refusal {
+	switch known := Refusal(category); known {
+	case "", RefusalCyber, RefusalBio, RefusalFrontierLLM, RefusalReasoningExtraction, RefusalGeneralHarms:
+		return known
+	default:
+		return RefusalOther
 	}
 }
 

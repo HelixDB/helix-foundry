@@ -681,6 +681,33 @@ func TestAFailedTurnFailsItsStep(t *testing.T) {
 	assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status)
 }
 
+// A turn whose model declined before it reported didn't do what its step
+// asked: the step fails, saying so, never reading as succeeded, and what
+// follows it doesn't run. A report given before stands.
+func TestATurnItsModelDeclinedFailsItsStep(t *testing.T) {
+	yes := true
+	declined := []agent.Event{agent.Said{Text: "Halfway there."}, agent.Said{Text: agent.Declined}, agent.Finished{Status: "done", Reason: agent.StopRefused}}
+	f := newFixture(t)
+	run := f.queue(weekly)
+	f.synced(t, run)
+	f.db.endTurn(t, model.FoundryAgentTurnDone, declined...)
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, model.FoundryAutomationNodeFailed, f.status(run.ID, "ask"))
+	assert.Equal(t, "The model declined to answer.", *f.db.nodes[run.ID]["ask"].Error)
+	assert.Equal(t, int64(4200), f.db.nodes[run.ID]["ask"].USDMicros, "what it spent is the step's")
+	assert.Equal(t, model.FoundryAutomationNodeBlocked, f.status(run.ID, "late"))
+	assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status)
+
+	f = newFixture(t)
+	run = f.queue(weekly)
+	f.synced(t, run)
+	f.db.endTurn(t, model.FoundryAgentTurnDone, append([]agent.Event{agent.Reported{Summary: "Two are overdue.", Answer: &yes}}, declined...)...)
+	f.task.advance(context.Background(), run)
+	assert.Equal(t, model.FoundryAutomationNodeSucceeded, f.status(run.ID, "ask"))
+	assert.Equal(t, "Two are overdue.", f.output(t, run.ID, "ask").Summary)
+	assert.Equal(t, model.FoundryAutomationRunSucceeded, f.db.finished[run.ID].Status)
+}
+
 func TestActionsResolveTheirPayloadWhenTheyRun(t *testing.T) {
 	load := spec(`[{"from":"start","to":"load"}]`, node("start", "trigger", `{"kind":"manual"}`),
 		node("load", "action", `{"operation":"create_load","ontology_id":"ont1"}`))

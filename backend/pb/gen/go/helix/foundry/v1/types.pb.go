@@ -2157,8 +2157,9 @@ func (FoundryThreadAutoSettle) EnumDescriptor() ([]byte, []int) {
 type FoundryAgentEffort int32
 
 const (
-	// No pick: the model's default. Foundry's worker runs Claude without
-	// thinking and the OpenAI wires (OpenAI, Azure OpenAI, an
+	// No pick: the model's default. Foundry's worker runs Claude
+	// without thinking or, by the model, at low (Sonnet 5.5, Opus 5 and those
+	// that always think), and the OpenAI wires (OpenAI, Azure OpenAI, an
 	// OpenAI-compatible server) at low; a helper runs its CLI's default.
 	FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED FoundryAgentEffort = 0
 	FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW         FoundryAgentEffort = 1

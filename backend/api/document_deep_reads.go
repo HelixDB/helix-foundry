@@ -72,14 +72,14 @@ func (s *Service) deepReadPlanOf(ctx context.Context, workspaceID string) (deepR
 			extract = m.Model
 		}
 	}
-	pricer, err := llm.NewPricer(s.deps.AI.Catalog, kind, extract)
+	binding, err := llm.NewFor(resolved, s.deps.AI.Catalog, ai.RoleExtract)
 	if err != nil {
 		plan.unavailable, plan.detail = foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_NO_MODEL, err.Error()
 		return plan, nil
 	}
 	plan.model = extract.Name
-	plan.typicalPage = pricer.Micros(llm.Usage{In: read.PageInputTokens, Out: read.TypicalPageOutputTokens})
-	plan.budget.WorstPageMicros = pricer.Micros(llm.Usage{In: read.PageInputTokens, Out: int64(cfg.DeepRead.MaxPageOutputTokens)})
+	plan.typicalPage = binding.Pricer.Micros(llm.Usage{In: read.PageInputTokens, Out: read.TypicalPageOutputTokens})
+	plan.budget.WorstPageMicros = binding.Pricer.Micros(llm.Usage{In: read.PageInputTokens, Out: int64(binding.Room(cfg.DeepRead.MaxPageOutputTokens))})
 	return plan, nil
 }
 

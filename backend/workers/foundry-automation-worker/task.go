@@ -818,7 +818,8 @@ func title(name string) string {
 // wait reads what the running step waits for: an action step's sync or
 // load (waitJob), else its Assistant turn. Still live, the run waits on, for
 // pause; ended, the step ends with it: succeeded with its report (else its
-// last words) and spend, or failed with why.
+// last words) and spend, or failed with why, its model declining before it
+// reported included.
 func (t *Task) wait(ctx context.Context, st *runState, nodeID string) (pause time.Duration, err error) {
 	if jobID, ok := st.jobs[nodeID]; ok {
 		return t.waitJob(ctx, st, nodeID, jobID)
@@ -845,9 +846,12 @@ func (t *Task) wait(ctx context.Context, st *runState, nodeID string) (pause tim
 		}
 		return 0, t.end(ctx, st, nodeID, model.FoundryAutomationNodeEnd{Status: model.FoundryAutomationNodeFailed, Error: why, USDMicros: usd})
 	}
-	out, err := t.reported(ctx, turn)
+	out, declined, err := t.reported(ctx, turn)
 	if err != nil {
 		return 0, err
+	}
+	if declined {
+		return 0, t.end(ctx, st, nodeID, model.FoundryAutomationNodeEnd{Status: model.FoundryAutomationNodeFailed, Error: agent.Declined, USDMicros: usd})
 	}
 	actions, err := t.db.ListFoundryAgentActions(ctx, turn.ThreadID)
 	if err != nil {
@@ -940,14 +944,15 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 	return 0, fmt.Errorf("%w: step %s waits for work its action doesn't start", errBroken, nodeID)
 }
 
-// reported is a turn's step's output: its newest report, else its last words.
-func (t *Task) reported(ctx context.Context, turn *model.FoundryAgentTurn) (automation.Output, error) {
-	var out automation.Output
+// reported is a turn's step's output: its newest report, else its last words;
+// and whether the turn's model declined before it reported, which fails the
+// step: what it was asked isn't done, and the same request would meet the same.
+func (t *Task) reported(ctx context.Context, turn *model.FoundryAgentTurn) (out automation.Output, declined bool, err error) {
 	var said string
 	for after := 0; after < turn.LastSeq; {
 		events, err := t.db.ListFoundryAgentEvents(ctx, turn.ID, after, 200)
 		if err != nil {
-			return out, err
+			return out, false, err
 		}
 		if len(events) == 0 {
 			break
@@ -971,13 +976,17 @@ func (t *Task) reported(ctx context.Context, turn *model.FoundryAgentTurn) (auto
 				if json.Unmarshal(e.Event, &text) == nil {
 					said = text.Text
 				}
+			case "finished":
+				var end agent.Finished
+				declined = json.Unmarshal(e.Event, &end) == nil && end.Reason == agent.StopRefused
 			}
 		}
 	}
-	if out.Summary == "" {
-		out.Summary = strings.TrimSpace(said)
+	if out.Summary != "" {
+		return out, false, nil
 	}
-	return out, nil
+	out.Summary = strings.TrimSpace(said)
+	return out, declined, nil
 }
 
 // runAction runs an action step once, as the owner approved it: its payload
