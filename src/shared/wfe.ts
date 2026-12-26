@@ -1366,6 +1366,8 @@ export type TripleWhaleConnectorConfig = {
   // First day kept, YYYY-MM-DD, from 2000-01-01; empty is a year before the
   // connector was made.
   historyStart?: string;
+  // Also read spend, impressions and clicks by campaign and day.
+  campaigns?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
