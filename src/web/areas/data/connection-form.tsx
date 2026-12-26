@@ -2585,6 +2585,11 @@ export function ConnectionForm({
                 />
               </label>
             ))}
+            <p className="span2 muted small">
+              A refresh token lasts about 90 days and Foundry can’t renew it.
+              Enter a new one before then, with the client secret and developer
+              token, or syncs stop.
+            </p>
           </>
         )}
         {form.kind === "google_ads" && (

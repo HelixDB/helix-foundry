@@ -1664,6 +1664,13 @@ db.createUser({
         refresh token.
       </li>
       <li>
+        Plan to enter a new refresh token about every 90 days: Microsoft ends
+        one 90 days after it was issued, however often it is used, and Foundry
+        can’t renew it. Obtain it the same way and enter it in Edit connection
+        with the client secret and developer token. Once it runs out, syncs stop
+        until you do, and what was read stays.
+      </li>
+      <li>
         Copy the{" "}
         <a
           href="https://learn.microsoft.com/en-us/advertising/guides/get-started#get-developer-token"
@@ -1675,8 +1682,9 @@ db.createUser({
         and the numeric customer and advertiser account IDs.
       </li>
       <li>
-        The default is 90 settled days, ending two days ago. Microsoft keeps 36
-        months of daily campaign reports.
+        It syncs once a day. The default is 90 settled days, ending two days
+        ago; earlier days stay as they were last read. Microsoft keeps 36 months
+        of daily campaign reports.
       </li>
     </ol>
   ),
