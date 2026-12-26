@@ -171,6 +171,10 @@ test("walks from the dock's Review N: Enter accepts, Z takes it back, S skips, a
   expect(choice(await sent)).toEqual(RELEASE);
   await expect(heading(page)).toContainText(other);
   await expect(heading(page)).toBeFocused();
+  // Focus moved to text, which takes no ring.
+  expect(
+    await heading(page).evaluate((h) => getComputedStyle(h).outlineStyle),
+  ).toBe("none");
   await expect(progress(page)).toHaveText(
     "1 of 4 · 1 accepted · 0 changed · 0 skipped",
   );

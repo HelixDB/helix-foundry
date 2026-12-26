@@ -822,6 +822,14 @@ const toSync = (s: StoredSync): ConnectorSync => {
     finishedAt: s.finishedAt,
     nextAttemptAt:
       s.status === "CONNECTOR_SYNC_STATUS_RUNNING" ? null : s.createdAt,
+    ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
+      ? {
+          tablesTotal: 3,
+          tablesDone: 1,
+          currentTable: "orders",
+          rowsRead: "1200",
+        }
+      : {}),
     lastProgressAt:
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" || Number.isNaN(from)
         ? null
@@ -902,6 +910,7 @@ const secretFields: Partial<Record<string, string>> = {
   microsoft365: "clientSecret",
   powerbi: "clientSecret",
   dealhub: "clientSecret",
+  paypal: "clientSecret",
 };
 
 function shopifyResponseConfig(
@@ -944,6 +953,7 @@ function responseConfig(
         description: settings.sharepointServer.description || "",
       },
     };
+  if ("mollie" in settings) return { mollie: { apiKey: "" } };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
   if ("workos" in settings) return { workos: { apiKey: "" } };
   if ("posthog" in settings)
@@ -1010,6 +1020,8 @@ function responseConfig(
     };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
+  if ("paypal" in settings)
+    return { paypal: { ...settings.paypal, clientSecret: "" } };
   if ("amazonSeller" in settings)
     return {
       amazonSeller: {
@@ -1082,6 +1094,7 @@ function responseConfig(
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
         productInsights: !!settings.metaAds.productInsights,
+        monthlyInvoices: settings.metaAds.monthlyInvoices,
         ...(settings.metaAds.productMonths
           ? { productMonths: settings.metaAds.productMonths }
           : {}),

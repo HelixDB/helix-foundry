@@ -11217,11 +11217,16 @@
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
         "tripleWhale": {
-          "$ref": "#/definitions/v1TripleWhaleConnectorConfig",
-          "description": "45 and 46 are taken by kinds that have yet to land."
+          "$ref": "#/definitions/v1TripleWhaleConnectorConfig"
         },
         "rest": {
           "$ref": "#/definitions/v1RESTConnectorConfig"
+        },
+        "paypal": {
+          "$ref": "#/definitions/v1PayPalConnectorConfig"
+        },
+        "mollie": {
+          "$ref": "#/definitions/v1MollieConnectorConfig"
         },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
@@ -11298,7 +11303,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
+          "description": "stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -11565,6 +11570,28 @@
           "type": "string",
           "format": "date-time",
           "description": "When its latest attempt last read rows from the source, written at most\nevery 30 seconds while it reads: unset until the attempt reads a row,\nand while it is queued. A running sync with a recent one is reading."
+        },
+        "tablesTotal": {
+          "type": "integer",
+          "format": "int32",
+          "description": "While it runs: the tables a full read reads and how many of them it has\nfinished. Both 0 before the first table and for a read of changes."
+        },
+        "tablesDone": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "currentTable": {
+          "type": "string",
+          "description": "While it runs, the table being read; empty when one pass reads several."
+        },
+        "rowsRead": {
+          "type": "string",
+          "format": "int64",
+          "description": "While it runs, the rows its attempt has read from the source, as of the\nlast write of its progress, which can be later than last_progress_at."
+        },
+        "waitingOnReport": {
+          "type": "boolean",
+          "description": "While it runs, whether it waits for the vendor to build a report."
         }
       },
       "description": "ConnectorSync is one run copying a connector's tables into snapshots."
@@ -15139,6 +15166,11 @@
             "type": "string"
           },
           "description": "A reload's subgraphs, in name order; empty for every other kind."
+        },
+        "lastProgressAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When progress last counted a chunk or document: a running job's that\nstays far back may have stalled. Unset until it has counted one."
         }
       },
       "description": "FoundryGraphJob is one job on an ontology's database: a load job creates a\nload (whose id is its own) from a version's tables, then the documents; an\nextract adds documents to a load; a delete removes one."
@@ -19889,6 +19921,10 @@
             "type": "string"
           },
           "description": "Product catalog ids (digits) to read into product_catalogs and\nproduct_items, whose retailer_id is the shop's own id of an item. The\ntoken needs catalog_management and the system user the catalog."
+        },
+        "monthlyInvoices": {
+          "type": "boolean",
+          "description": "Read business invoices and credit memos for the selected ad accounts."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."
@@ -19925,6 +19961,16 @@
         }
       },
       "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
+    },
+    "v1MollieConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Scoped advanced access token; write-only."
+        }
+      },
+      "description": "MollieConnectorConfig reads an organization's payments and settlement data."
     },
     "v1MongoDBConnectorConfig": {
       "type": "object",
@@ -21161,6 +21207,27 @@
         }
       },
       "description": "OracleConnectorConfig reads tables of an Oracle Database (12c and later,\non premises or Autonomous) over Oracle Net, as a database user signing in\nwith a password: TCPS (TLS) by default, verified without a wallet."
+    },
+    "v1PayPalConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "Only on input, kept with the connection credentials."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "RFC 3339 history start within the last three years."
+        },
+        "endDate": {
+          "type": "string",
+          "description": "Optional RFC 3339 end, at least three hours ago. Blank follows new data."
+        }
+      },
+      "description": "PayPalConnectorConfig reads a merchant app's reporting data and seller disputes."
     },
     "v1PostHogConnectorConfig": {
       "type": "object",

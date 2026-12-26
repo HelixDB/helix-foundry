@@ -279,6 +279,12 @@ func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {
 	if sync.Status != foundrymodel.ConnectorSyncRunning {
 		out.NextAttemptAt = timestamppb.New(sync.NextAttemptAt)
 	}
+	// The state is of the running attempt only.
+	if sync.Status == foundrymodel.ConnectorSyncRunning {
+		st := sync.State
+		out.TablesTotal, out.TablesDone = int32(st.TablesTotal), int32(st.TablesDone)
+		out.CurrentTable, out.RowsRead, out.WaitingOnReport = st.CurrentTable, st.RowsRead, st.WaitingOnReport
+	}
 	if sync.LastProgressAt != nil {
 		out.LastProgressAt = timestamppb.New(*sync.LastProgressAt)
 	}

@@ -331,8 +331,8 @@ func TestMetaAdsPrepare(t *testing.T) {
 		{"an empty token", `{}`, "", "enter a Meta system user access token"},
 		{"a short token", `{}`, "abc123", "enter a Meta system user access token"},
 		{"a token with other characters", `{}`, metaTestToken + "|x", "enter a Meta system user access token"},
-		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, and its product catalogs"},
-		{"a product choice that isn't a choice", `{"product_insights":"yes"}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, and its product catalogs"},
+		{"another setting", `{"history_days":90}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, its product catalogs, and whether it reads monthly invoices"},
+		{"a product choice that isn't a choice", `{"product_insights":"yes"}`, metaTestToken, "this connector takes only its token, its ad accounts, its history start, its breakdowns, whether it reads catalog product insights and how many months, its product catalogs, and whether it reads monthly invoices"},
 		{"an ad account by name", `{"ad_account_ids":["Shop EU"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "Shop EU" is neither`},
 		{"an empty ad account", `{"ad_account_ids":["act_"]}`, metaTestToken, `an ad account id is act_ and its digits, or the digits alone: "act_" is neither`},
 		{"a history start that isn't a date", `{"history_start":"June 2022"}`, metaTestToken, "the history start is a date, YYYY-MM-DD"},
@@ -540,7 +540,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		{"id": "a4", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr3"}},
 		{"id": "a5", "adset_id": "s1", "campaign_id": "c1", "account_id": "1"},
 		{"id": "a6", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr5"}}}
-	f.creatives["cr1"] = map[string]any{"id": "cr1", "account_id": "1", "name": "Hero", "body": "Shop now", "object_story_spec": map[string]any{"page_id": "9"}}
+	f.creatives["cr1"] = map[string]any{"id": "cr1", "account_id": "1", "name": "Hero", "body": "Shop now", "image_hash": "synthetic-hash", "product_set_id": "1001", "object_story_spec": map[string]any{"page_id": "9"}}
 	f.creatives["cr3"] = map[string]any{"id": "cr3", "account_id": "1", "name": "Launch"}
 	f.creatives["cr5"] = map[string]any{"id": "cr5", "account_id": "1", "name": "Solo"}
 	f.bare = map[string]bool{"cr5": true}
@@ -583,6 +583,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		}
 		if len(sink.rows) != 3 || sink.rows[0]["creative_id"] != "cr1" || sink.rows[0]["body"] != "Shop now" ||
 			sink.rows[0]["title"] != nil || sink.rows[1]["creative_id"] != "cr3" || sink.rows[1]["name"] != "Launch" ||
+			sink.rows[0]["image_hash"] != "synthetic-hash" || sink.rows[0]["product_set_id"] != "1001" || sink.rows[1]["image_hash"] != nil || sink.rows[1]["product_set_id"] != nil ||
 			sink.rows[2]["creative_id"] != "cr5" || sink.rows[2]["name"] != "Solo" {
 			t.Fatalf("rows = %v", sink.rows)
 		}
@@ -914,6 +915,17 @@ func TestMetaAdsSyncReports(t *testing.T) {
 		_, err := f.serve().Sync(ctx, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
 		if metaRefusal(err) != "Meta could not build a report of ad account act_1: the report failed" || len(f.reports("")) != 2 {
 			t.Fatalf("err = %v, reports %v", err, f.reports(""))
+		}
+	})
+	t.Run("says while it waits for a report", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		f.accounts = f.accounts[:1]
+		var waits []bool
+		noted := WithReportWait(ctx, func(waiting bool) { waits = append(waits, waiting) })
+		_, err := f.serve().Sync(noted, metaSource(`{"history_start":"2026-12-01"}`), Table{Name: "ad_insights_daily"}, &rowSink{})
+		if err != nil || !slices.Equal(waits, []bool{true, false}) {
+			t.Fatalf("err = %v, waits %v", err, waits)
 		}
 	})
 	t.Run("starts an expired report again", func(t *testing.T) {
@@ -1335,4 +1347,41 @@ func products(t *testing.T) metaAdsReport {
 		t.Fatal("no product report")
 	}
 	return r
+}
+
+func TestMetaAdsReportWait(t *testing.T) {
+	metaClock(t)
+	saved := metaAdsReportWait
+	metaAdsReportWait = 0
+	t.Cleanup(func() { metaAdsReportWait = saved })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"async_status":"Job Running","async_percent_completion":40}`))
+	}))
+	t.Cleanup(server.Close)
+	k := &metaAdsKind{base: server.URL, http: server.Client()}
+	err := k.client(metaSource(`{}`)).await(context.Background(), &metaAdsJob{run: "7001"})
+	if got, want := metaRefusal(err), "Meta did not finish a report within 0s (Job Running, 40%); Helix will retry"; got != want {
+		t.Fatalf("error = %q", got)
+	}
+}
+
+func TestMetaAdsKeepsFullRead(t *testing.T) {
+	cursor := func(history, account string, tables ...string) json.RawMessage {
+		return encodeJSON(metaAdsCursor{Accounts: []string{account}, HistoryStart: history, Since: "2026-01-01", Tables: tables})
+	}
+	const daily, country = "ad_insights_daily", "ad_insights_country_daily"
+	saved := cursor("2020-01-01", "1", daily)
+	for name, c := range map[string]struct {
+		fresh json.RawMessage
+		want  bool
+	}{
+		"same":          {cursor("2020-01-01", "1", daily), true},
+		"history start": {cursor("2021-01-01", "1", daily), false},
+		"account":       {cursor("2020-01-01", "2", daily), false},
+		"added table":   {cursor("2020-01-01", "1", daily, country), false},
+	} {
+		if got := (&metaAdsKind{}).KeepsFullRead(saved, c.fresh, daily); got != c.want {
+			t.Errorf("%s: keeps = %v", name, got)
+		}
+	}
 }
