@@ -760,6 +760,7 @@ test("connects Klaviyo with a private key, a history start and segments, and say
     "segment_members: choose the segments whose members to read in the connection's settings",
     "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
   ]);

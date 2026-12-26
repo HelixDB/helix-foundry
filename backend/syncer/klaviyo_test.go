@@ -115,7 +115,7 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			data = []resource{{"coupon-code", "ABC-SPRING", map[string]any{"unique_code": "ABC", "status": "USED"},
 				map[string]any{"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
 		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows", "/api/coupon-codes":
-		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports":
+		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports", "/api/flow-values-reports":
 			a.reports[r.URL.Path]++
 			_, _ = w.Write([]byte(`{"data":{"attributes":{"dates":[],"date_times":[],"data":[],"results":[]}}}`))
 			return
@@ -161,7 +161,7 @@ func klaviyoFixture(t *testing.T, code string, account *klaviyoAccount) fixture 
 // klaviyoTableNames are the tables a key that reads everything stores
 // without chosen segments: segment_members waits for them.
 var klaviyoTableNames = []string{"account", "campaign_audiences", "campaign_message_stats", "campaign_messages", "campaign_variations",
-	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_messages", "flows", "list_members", "lists",
+	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_message_monthly", "flow_messages", "flows", "list_members", "lists",
 	"metric_channel_daily", "metric_daily", "metric_message_monthly", "metrics", "profiles", "segment_daily", "segments"}
 
 // TestKlaviyoSyncs runs Klaviyo through the syncer on each plan. Free reads
@@ -239,7 +239,7 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 	})
 
-	extras := []string{"metric_channel_daily", "metric_message_monthly", "coupons", "coupon_codes"}
+	extras := []string{"metric_channel_daily", "metric_message_monthly", "flow_message_monthly", "coupons", "coupon_codes"}
 	const codes = "/api/coupons/SPRING/coupon-codes"
 	reporting := []string{"/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports"}
 	// before is a Pro connection that synced before Foundry read the extras.
@@ -380,18 +380,41 @@ func TestKlaviyoSyncs(t *testing.T) {
 				func(name string) bool { return slices.Contains(names, name) })
 			return a, f
 		}
-		t.Run("is retried after a refusal that may pass, and paused by a limit", func(t *testing.T) {
+		t.Run("waits after a refusal that may pass, and is paused by a limit", func(t *testing.T) {
 			t.Parallel()
 			a, f := only(t, "coupon_codes")
+			at := time.Now()
+			f.syncer.Now = func() time.Time { return at }
 			a.refused = map[string]bool{codes: true}
 			_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
-			if fl := failure(t, err); fl.Permanent || fl.TablesFailed || fl.Message != refusal {
+			// TablesFailed: the worker doesn't retry, and the try is stored.
+			if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != refusal {
 				t.Fatalf("%+v", fl)
 			}
+			if tries := connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor); !tries["coupon_codes"].Soon {
+				t.Fatalf("tries %v", tries)
+			}
+			at = at.Add(time.Hour)
 			f.syncer.Catalog = connector.NewCatalogOf(&overShare{spacedPass: klaviyoOf(t, f), over: []string{"coupon_codes"}})
 			a.refused = nil
 			if _, err = f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).Permanent {
 				t.Fatalf("%v", err)
+			}
+		})
+		t.Run("is read once an interval after it worked", func(t *testing.T) {
+			t.Parallel()
+			a, f := only(t, "coupon_codes")
+			at := time.Now()
+			f.syncer.Now = func() time.Time { return at }
+			f.run(t, "sync-1")
+			a.took()
+			at = at.Add(time.Hour)
+			if f.run(t, "sync-2"); a.took()[codes] != 0 || len(f.store.tables) != 1 {
+				t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+			}
+			at = at.Add(24 * time.Hour)
+			if f.run(t, "sync-3"); a.took()[codes] != 1 {
+				t.Fatal("not read once due")
 			}
 		})
 		t.Run("spares the one that failed", func(t *testing.T) {

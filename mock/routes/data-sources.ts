@@ -8162,6 +8162,21 @@ const klaviyoObjects = [
     9310,
   ),
   object(
+    "flow_message_monthly",
+    ["flow_message_id", "send_channel", "month"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "month",
+      "flow_id",
+      "window_start",
+      "window_end",
+      "conversion_metric_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    480,
+  ),
+  object(
     "metrics",
     "id",
     [
@@ -8275,6 +8290,7 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   flow_actions: [fk("flow_id", "flows", "id")],
   flow_messages: [fk("flow_action_id", "flow_actions", "id")],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
@@ -8420,7 +8436,11 @@ function discoverKlaviyo(
       : {}),
     ...(!filled.conversionMetricId
       ? Object.fromEntries(
-          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+          [
+            "campaign_message_stats",
+            "flow_message_daily",
+            "flow_message_monthly",
+          ].map((t) => [
             t,
             "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
           ]),
