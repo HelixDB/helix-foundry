@@ -117,7 +117,7 @@ func TestPayPalSnapshot(t *testing.T) {
 	endpoints.PayPal = server.URL
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
 	f.run(t, "paypal-first")
-	if key := string(f.store.tables["transactions"].PrimaryKey); key != `["transaction_id","transaction_event_code"]` {
+	if key := string(f.store.tables["transactions"].PrimaryKey); key != `["transaction_id","transaction_event_code","transaction_updated_date"]` {
 		t.Fatalf("stored key = %s", key)
 	}
 	rows := f.snapshotRows(t, "transactions")
