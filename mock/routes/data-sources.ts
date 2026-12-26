@@ -11096,6 +11096,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    format?: string;
   };
 };
 
@@ -11109,7 +11110,7 @@ const restFields = {
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start".split(" "),
+  window: "days column timezone completed_days history_start format".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11195,6 +11196,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
 function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
 }
