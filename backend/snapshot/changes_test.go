@@ -420,6 +420,104 @@ func TestKeepUnwritten(t *testing.T) {
 	}
 }
 
+// The first rows of a table show every column, by the row that shows it best,
+// and the rows are otherwise as they were.
+func TestShowColumns(t *testing.T) {
+	const n = 3
+	for _, tc := range []struct {
+		name string
+		rows []string
+		// front is where the rows moved to the front were; none when the
+		// first n show every column.
+		front []int
+	}{
+		{"an empty table", nil, nil},
+		{"no more rows than are read", []string{`{"id":1}`, `{"id":2}`, `{"id":3,"a":{}}`}, nil},
+		{"a column of the last row", []string{`{"id":1}`, `{"id":2}`, `{"id":3}`, `{"id":4,"a":"x"}`}, []int{0, 3}},
+		{"values kept as written", []string{`{"id": 1.0}`, `{"id":2}`, `{"id":3}`, `{"q\"<é>": 1e2,"id":4}`}, []int{0, 3}},
+		{"an object over an earlier value and null", []string{`{"id":1,"a":null}`, `{"id":2,"a":"x"}`, `{"id":3}`, `{"id":4,"a": {"b":1}}`, `{"id":5,"a":{}}`}, []int{0, 3}},
+		{"an array over an earlier value", []string{`{"id":1,"a":true}`, `{"id":2}`, `{"id":3}`, `{"id":4,"a":[]}`}, []int{0, 3}},
+		{"a value over an earlier null", []string{`{"id":1,"a":null}`, `{"id":2}`, `{"id":3}`, `{"id":4,"a":0}`}, []int{0, 3}},
+		{"a column only ever null", []string{`{"id":1}`, `{"id":2}`, `{"id":3}`, `{"id":4,"a":null}`}, []int{0, 3}},
+		{"rows without a field", []string{`{}`, `{}`, `{}`, `{"a":1}`}, []int{3}},
+		{"an early row that alone shows a column stays in front", []string{`{"id":1}`, `{"id":2}`, `{"id":3,"a":1}`, `{"id":4,"b":1}`}, []int{0, 2, 3}},
+		{"first rows that show every column", []string{`{"id":1}`, `{"id":2}`, `{"id":3,"a":{"b":1}}`, `{"id":4,"a":{"c":1}}`}, nil},
+		{"more columns than rows are read", []string{`{"a":1}`, `{"b":1}`, `{"c":1}`, `{"c":2}`, `{"d":1}`}, []int{0, 1, 2, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Moving rows takes no more of either limit than they took.
+			var size int64
+			for _, r := range tc.rows {
+				size += int64(len(r)) + 1
+			}
+			dir := t.TempDir()
+			w, err := NewWriter(dir, int64(len(tc.rows)), size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range tc.rows {
+				if err := w.WriteJSON([]byte(r)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := w.Hash([]string{"id"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.ShowColumns(n); err != nil {
+				t.Fatal(err)
+			}
+			var want, rest []string
+			for i, r := range tc.rows {
+				if slices.Contains(tc.front, i) {
+					want = append(want, r)
+				} else {
+					rest = append(rest, r)
+				}
+			}
+			want = append(want, rest...)
+			store := memStore{}
+			if err := w.Upload(context.Background(), store, "k"); err != nil {
+				t.Fatal(err)
+			}
+			if got := readLines(t, bytes.NewReader(store["k"])); !slices.Equal(got, want) || w.Rows() != int64(len(want)) {
+				t.Fatalf("rows = %q (%d), want %q", got, w.Rows(), want)
+			}
+			after, err := w.Hash([]string{"id"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(Digest(after, false), Digest(before, false)) {
+				t.Error("moving rows changed the digest")
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Errorf("temp files = %v, %v; want the snapshot alone", entries, err)
+			}
+			if err := w.Close(); err != nil {
+				t.Error(err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Errorf("temp files left = %v, %v", entries, err)
+			}
+		})
+	}
+	t.Run("a row that is no object", func(t *testing.T) {
+		w, err := NewWriter(t.TempDir(), 2, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		for _, r := range []string{`{"id":1}`, `[1]`} {
+			if err := w.WriteJSON([]byte(r)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.ShowColumns(1); err == nil {
+			t.Error("ShowColumns took it")
+		}
+	})
+}
+
 func TestMergeDense(t *testing.T) {
 	key := []string{"id"}
 	// merge applies set to prev with these dense columns, and returns the

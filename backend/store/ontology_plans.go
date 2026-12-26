@@ -26,19 +26,20 @@ import (
 // is paused, cancelled or done.
 var ErrPlanLive = errors.New("store: a subgraph plan is running on the ontology")
 
-// ErrPlanBaseMoved means a confirm found a version of the ontology newer
-// than the plan's base: the plan would draft over a stale head.
-var ErrPlanBaseMoved = errors.New("store: a newer version than the plan's base exists")
+// ErrPlanBaseMoved means a confirm found that the plan's base isn't the
+// ontology's newest finished version (NewestFinishedOntologyVersion): the
+// plan would draft over a stale head, or one no step can build on.
+var ErrPlanBaseMoved = errors.New("store: the plan's base is not the newest finished version")
 
 const ontologyPlanColumns = `id, workspace_id, ontology_id, state, revision, plan, base_version_id, proposed_by_generation_id, review_after_first,
        acknowledged, pause_requested, max_usd_micros, load_when_done, hold_reason, hold_entry, hold_detail, estimate, driver_user_id,
        created_by_user_id, confirmed_at, expires_at, created_at, updated_at`
 
 // CreateOntologyPlan stores p as its ontology's proposed plan, written by a
-// person (Add, Redraft) over the newest version, under the ontology's lock.
-// A proposed plan the ontology already has is cancelled in the same
-// transaction; a running or holding one is ErrConflict. p.State must be
-// proposed (or unset); the store sets it, the revision (0) and the expiry
+// person (Add, Redraft) over the newest finished version, under the
+// ontology's lock. A proposed plan the ontology already has is cancelled in
+// the same transaction; a running or holding one is ErrConflict. p.State must
+// be proposed (or unset); the store sets it, the revision (0) and the expiry
 // (ProposedPlanTTL from now). ErrNotFound means the ontology is gone.
 // Validating the plan itself is package ontologyplan's.
 func (s *mysqlDB) CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error {
@@ -324,13 +325,34 @@ ORDER BY updated_at, id LIMIT ?`, limit)
 	return scanAll(rows, scanOntologyPlan)
 }
 
-// ExpireOntologyPlans ends every plan left proposed or holding past its
-// expiry as expired, freeing its ontology for another, and returns how many
-// it ended. A holding plan has no live step, so nothing else ends with it.
+// expirePlansBatch is how many plans one ExpireOntologyPlans ends at most.
+const expirePlansBatch = 500
+
+// ExpireOntologyPlans ends the plans left proposed or holding past their
+// expiry as expired, freeing their ontologies for others, at most
+// expirePlansBatch a call, and returns how many it ended. A holding plan has
+// no live step, so nothing else ends with it.
+//
+// It finds them without a lock, then ends them by id: an UPDATE that looked
+// for them itself would lock every plan left waiting, due or not, so the run
+// sweep would wait behind each person's change to one, and they behind it.
 func (s *mysqlDB) ExpireOntologyPlans(ctx context.Context, now time.Time) (int, error) {
+	const due = ` state IN ('proposed', 'holding') AND expires_at < ?`
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_ontology_plans WHERE`+due+` LIMIT ?`, now.UTC(), expirePlansBatch)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanAll(rows, func(row rowScanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE foundry_ontology_plans
 SET state='expired', live_key=NULL, hold_reason=NULL, hold_entry=NULL, hold_detail=NULL, expires_at=NULL, revision=revision+1
-WHERE state IN ('proposed', 'holding') AND expires_at < ?`, now.UTC())
+WHERE id IN (`+idPlaceholders(len(ids))+`) AND`+due, append(toAnySlice(ids), now.UTC())...)
 	if err != nil {
 		return 0, err
 	}
@@ -382,19 +404,22 @@ func (s *mysqlDB) AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArg
 			return nil, fmt.Errorf("a plan's exports step, and only it, is a revision")
 		}
 	}
+	// A plan's workspace and ontology never change, so they are read before
+	// the locks they name, and outside the transaction: its first plain read
+	// fixes the snapshot every later one sees, so it must come once the locks
+	// are held, or what committed while they were waited for (a newer finished
+	// version, a generation of the hour) would go unseen.
+	var workspaceID, ontologyID string
+	if err := s.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_ontology_plans WHERE id=?`, args.PlanID).
+		Scan(&workspaceID, &ontologyID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
 	var out *model.OntologyPlan
 	err := s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
-		// A plan's workspace and ontology never change, so they are read
-		// before the locks they name.
-		var workspaceID, ontologyID string
-		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_ontology_plans WHERE id=?`, args.PlanID).
-			Scan(&workspaceID, &ontologyID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -411,15 +436,13 @@ FROM foundry_ontology_plans WHERE id=? FOR UPDATE`, args.PlanID))
 		}
 		if args.Update.Confirm {
 			// Under the ontology's lock, which every writer of its versions
-			// takes: a version written since the confirm read the base is
-			// never drafted over and dropped.
-			var newest sql.NullString
-			err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_ontology_versions WHERE ontology_id=? ORDER BY version DESC LIMIT 1`,
-				ontologyID).Scan(&newest)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			// takes: a finished version written since the confirm read the
+			// base is never drafted over and dropped.
+			newest, err := tx.NewestFinishedOntologyVersion(ctx, ontologyID)
+			if err != nil {
 				return err
 			}
-			if base := p.BaseVersionID; newest.Valid != (base != nil) || base != nil && *base != newest.String {
+			if !p.BasedOn(newest) {
 				return ErrPlanBaseMoved
 			}
 		}

@@ -40,7 +40,6 @@ import { loadOffered } from "./loads";
 import { loadVersion, type AgentBundle } from "./model";
 import { Callout } from "./parts";
 import { PlanLiveNote } from "./plan-live";
-import { newestVersion } from "./plan-forms";
 import {
   SUBGRAPH_STATUS_WORDS,
   subgraphHue,
@@ -72,7 +71,7 @@ import { useSampleOntology } from "./use-sample-ontology";
 // Where the deployment drafts subgraphs (`subgraphPlans`), each says its
 // status (plan-model's subgraphStatus: drafted, verified or changed since,
 // with who and when, by its digest); an owner or admin marks one verified
-// at the digest read, and, on the ontology's newest version, redrafts one
+// at the digest read, and, on the newest finished version, redrafts one
 // (Add and Redraft's form, ./subgraph-plan.tsx, in a dialog). A subgraph
 // without a digest (a version from before digests) can't be verified until
 // a new version is made. `?subgraph=` (a plan's Review it) marks its row.
@@ -130,9 +129,11 @@ export function VersionSubgraphs({
     ...ontologyQueries.versions(ws, o),
     enabled: plans && canSplit,
   });
-  // Redraft makes a plan over the newest version only.
-  const newest =
-    versions.data && newestVersion(versions.data.versions || [])?.id;
+  // Redraft makes a plan over the newest finished version only.
+  const base = useQuery({
+    ...ontologyQueries.finishedBase(ws, o, versions.data?.versions || []),
+    enabled: !!versions.data,
+  });
   const [verifying, setVerifying] = useState(""),
     [redrafting, setRedrafting] = useState<string | null>(null);
   // The current load, when it carries its subgraphs and is at this version
@@ -255,7 +256,8 @@ export function VersionSubgraphs({
     subgraphStatus(declared.get(name) ?? { name });
   const undigested =
     plans && layout.subgraphs.some((s) => !declared.get(s.name)?.digest);
-  const redraftable = plans && canSplit && newest === version.id;
+  const redraftable =
+    plans && canSplit && base.data?.version?.id === version.id;
   return (
     <div className="on-stack">
       <LoadBehind
@@ -572,8 +574,8 @@ function SubgraphStatusCell({ status }: { status: SubgraphStatus }) {
 }
 
 /**
- * Redraft a subgraph of the newest version: Add and Redraft's form in a
- * dialog, which leaves for the plan page once the plan is made. While a
+ * Redraft a subgraph of the newest finished version: Add and Redraft's form
+ * in a dialog, which leaves for the plan page once the plan is made. While a
  * plan runs or holds, or (locally) no AI provider is chosen, it says why
  * nothing can be planned; a proposed plan it replaces is said first.
  */

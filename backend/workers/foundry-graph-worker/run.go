@@ -221,6 +221,9 @@ type attempt struct {
 	version int
 	// sentExtract means the attempt sent the agent an Extract.
 	sentExtract bool
+	// wroteChunk means an Ingest of the attempt wrote a chunk the load did
+	// not hold, so the next attempt starts further on.
+	wroteChunk bool
 	// ingestViolations is how many violation records this attempt's Ingest
 	// left open, once its report counted them: every update records it on
 	// the load (FoundryGraphJobUpdate.IngestViolations).
@@ -1299,6 +1302,7 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 		a.rows += rows
 		chunkRows.WithLabelValues(string(job.Kind)).Add(float64(rows))
 		chunks.WithLabelValues(string(job.Kind), outcome).Inc()
+		a.wroteChunk = a.wroteChunk || outcome == "loaded"
 		a.progress.ChunksDone++
 		return r.update(ctx, job, model.FoundryGraphJobIngest, a)
 	})

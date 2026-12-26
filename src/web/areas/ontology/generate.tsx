@@ -51,6 +51,7 @@ import {
   generateModes,
   modeChoices,
   modeOf,
+  stoppedText,
   type GenerateMode,
 } from "./plan-forms";
 import {
@@ -97,11 +98,12 @@ import { useSampleOntology } from "./use-sample-ontology";
 //
 // Where the deployment drafts subgraphs (the ontologies list's
 // subgraphPlans), a control above says how (plan-forms.ts generateModes,
-// by the ontology's newest version, `?mode=`): with no version, One draft
-// or Plan subgraphs, where the agent proposes a plan from the same goal and
+// by the ontology's newest finished version, `?mode=`; a newer draft that
+// stopped early is said, not built on): with none, One draft or Plan
+// subgraphs, where the agent proposes a plan from the same goal and
 // sources (plans:propose) and its proposal's page opens, with the advice
-// on planning shown for the goal (./plan-advice.tsx); with a split newest
-// version, One draft, Add a subgraph or Redraft a subgraph
+// on planning shown for the goal (./plan-advice.tsx); with a split one,
+// One draft, Add a subgraph or Redraft a subgraph
 // (./subgraph-plan.tsx, `?subgraph=` the one a redraft starts on), which
 // make a plan and open it; with an unsplit one, Plan subgraphs is disabled
 // until the version is split, linking to its split editor. While a plan of
@@ -206,13 +208,15 @@ export function GeneratePage() {
   });
   const [error, setError] = useState<unknown>(null),
     [pending, setPending] = useState(false);
-  // How it drafts: the deployment's flag, then the newest version.
+  // How it drafts: the deployment's flag, then the newest finished version,
+  // read alone (Add and Redraft start from its subgraphs' sources).
   const list = useQuery(ontologyQueries.list(id)),
     versions = useQuery(ontologyQueries.versions(id, o)),
-    modes = generateModes(
-      list.data?.subgraphPlans,
-      versions.data ? versions.data.versions || [] : undefined,
-    ),
+    base = useQuery({
+      ...ontologyQueries.finishedBase(id, o, versions.data?.versions || []),
+      enabled: !!list.data?.subgraphPlans && !!versions.data,
+    }),
+    modes = generateModes(list.data?.subgraphPlans, base.data),
     mode = modeOf(params.get("mode"), modes),
     setMode = (next: GenerateMode) => {
       setError(null);
@@ -226,19 +230,13 @@ export function GeneratePage() {
         { replace: true },
       );
     };
-  // The newest version, read alone (its subgraphs' sources), and the goal
-  // of the generation that drafted it, for Add and Redraft.
-  const newestId =
-      modes.kind === "split" || modes.kind === "unsplit" ? modes.versionId : "",
-    subgraphMode = mode === "add" || mode === "redraft",
-    newest = useQuery({
-      ...ontologyQueries.version(id, o, newestId),
-      enabled: subgraphMode && !!newestId,
-    }),
-    newestBy = newest.data?.version?.generationId || "",
-    newestGeneration = useQuery({
-      ...ontologyQueries.generation(id, o, newestBy),
-      enabled: subgraphMode && !!newestBy,
+  // The goal of the generation that drafted it, for Add and Redraft.
+  const subgraphMode = mode === "add" || mode === "redraft",
+    baseVersion = base.data?.version,
+    baseBy = baseVersion?.generationId || "",
+    baseGeneration = useQuery({
+      ...ontologyQueries.generation(id, o, baseBy),
+      enabled: subgraphMode && !!baseBy,
     });
   // A plan of the ontology: running or holding, nothing starts here; one
   // proposed is replaced by a new plan.
@@ -336,12 +334,21 @@ export function GeneratePage() {
       />
       {modes.kind === "unsplit" && (
         <p className="on-muted">
-          To plan subgraphs, split this version into subgraphs first.{" "}
+          {base.data?.stopped.length
+            ? `To plan subgraphs, split version ${baseVersion?.version}, the newest finished one, into subgraphs first.`
+            : "To plan subgraphs, split this version into subgraphs first."}{" "}
           <Link to={paths.splitEditor(o, modes.versionId)}>
             Split it with the agent
           </Link>
         </p>
       )}
+      {((modes.kind === "first" && mode === "plan") || subgraphMode) &&
+        base.data &&
+        stoppedText(base.data) && (
+          <p className="on-muted" role="note">
+            {stoppedText(base.data)}
+          </p>
+        )}
       {modes.kind === "first" && (
         <PlanAdvice
           request={
@@ -353,24 +360,17 @@ export function GeneratePage() {
       )}
     </div>
   );
-  // Add and Redraft: their form, once the newest version and the goal of
-  // the generation that drafted it are read.
+  // Add and Redraft: their form, once the goal of the generation that
+  // drafted the version they build on is read.
   const subgraphBody = () => {
-    if (newest.error)
-      return (
-        <p className="hf-form-error" role="alert">
-          Couldn’t read the newest version. {errorText(newest.error)}
-        </p>
-      );
-    const version = newest.data?.version;
-    if (!version || (newestBy && newestGeneration.isPending))
+    if (!baseVersion || (baseBy && baseGeneration.isPending))
       return <SkeletonText lines={6} />;
     return (
       <SubgraphPlanForm
-        key={`${mode}:${version.id}`}
+        key={`${mode}:${baseVersion.id}`}
         kind={mode as "add" | "redraft"}
-        version={version}
-        startingGoal={newestGeneration.data?.generation?.goal?.trim() || ""}
+        version={baseVersion}
+        startingGoal={baseGeneration.data?.generation?.goal?.trim() || ""}
         subgraph={params.get("subgraph") || undefined}
         keepSample={keepSample}
         replacing={replacing}
@@ -387,14 +387,14 @@ export function GeneratePage() {
     draft:
       "Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise.",
     plan: "Foundry’s agent reads your synced tables and documents and proposes subgraphs to draft one at a time, each building on the last. You review the plan before anything is drafted.",
-    add: `Draft one new subgraph over version ${newest.data?.version?.version ?? ""}. Every other subgraph stays exactly as it is.`,
-    redraft: `Redraft one subgraph of version ${newest.data?.version?.version ?? ""}; every other subgraph stays exactly as it is. A redraft can only add to what other subgraphs read of it.`,
+    add: `Draft one new subgraph over version ${baseVersion?.version ?? ""}. Every other subgraph stays exactly as it is.`,
+    redraft: `Redraft one subgraph of version ${baseVersion?.version ?? ""}; every other subgraph stays exactly as it is. A redraft can only add to what other subgraphs read of it.`,
   }[mode];
   // A ?mode= link waits for the modes (the flag, then the versions) before
   // it shows anything, so no One draft form shows in the meantime; a read
   // that failed says so with a retry rather than waiting for ever.
   const linked = params.has("mode"),
-    modesFailed = linked && (list.isError || versions.isError),
+    modesFailed = linked && (list.isError || versions.isError || base.isError),
     waiting =
       linked && !modesFailed && (list.isPending || modes.kind === "loading");
   // No <form>: the pickers open the Data area's connection form, a form of
@@ -422,13 +422,16 @@ export function GeneratePage() {
           <EmptyState
             icon={Sparkles}
             title="Couldn’t read how this ontology drafts"
-            text={errorText(list.error ?? versions.error)}
+            text={errorText(list.error ?? versions.error ?? base.error)}
             action={
               <Button
-                pending={list.isFetching || versions.isFetching}
+                pending={
+                  list.isFetching || versions.isFetching || base.isFetching
+                }
                 onClick={() => {
                   if (list.isError) void list.refetch();
                   if (versions.isError) void versions.refetch();
+                  if (base.isError) void base.refetch();
                 }}
               >
                 Retry

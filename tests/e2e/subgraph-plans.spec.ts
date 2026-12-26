@@ -150,6 +150,34 @@ test("Generate keeps Plan subgraphs off until the newest version is split", asyn
   );
 });
 
+test("Generate adds a subgraph to the newest finished version when a newer draft stopped early", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  await mock.configure({ ontologyStepMs: 0, ontologyStopsEarly: true });
+  const areas = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas";
+  const { generation } = await postToWfe(page, `${areas}:generate`, {
+    connectorIds: ["conn_acme_stripe"],
+  });
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(
+        `/papi${areas}/generations/${generation.id}`,
+      );
+      return (await res.json()).generation.status;
+    })
+    .toBe("ONTOLOGY_GENERATION_STATUS_SUCCEEDED");
+
+  await page.goto(`${AREAS}/generate?mode=add`);
+  await expect(page.getByRole("note")).toHaveText(
+    "Version 3 stopped before it finished, so this builds on version 2, the newest finished one.",
+  );
+  await expect(
+    page.getByText("Draft one new subgraph over version 2."),
+  ).toBeVisible();
+});
+
 test("Generate and the wizard offer no modes while the deployment doesn't plan", async ({
   page,
 }) => {

@@ -133,11 +133,12 @@ func (s *Service) subgraphGrantsOf(ctx context.Context, workspaceID string, prin
 // ontologySubgraphAccess fills out, an ontology's current load as grants
 // see it, with its subgraphs as a grant of each reads them at the load's
 // version (none for a version that declares none, or whose subgraphs can't
-// be read), whether that version enriches people, and, when the ontology's
+// be read), what is deleted since given to none, whether that version
+// enriches people, and, when the ontology's
 // current version declares subgraphs and the load isn't at it, that
 // version's label. split says which: a version is read only when the load's
 // declares subgraphs, so a page of unsplit ontologies reads no definition.
-func (s *Service) ontologySubgraphAccess(ctx context.Context, workspaceID string, l foundrymodel.FoundryLoadInputs,
+func (s *Service) ontologySubgraphAccess(ctx context.Context, workspaceID string, live sourceaccess.Live, l foundrymodel.FoundryLoadInputs,
 	split foundrymodel.FoundryOntologySplits, out *foundryv1.FoundryOntologyAccess) error {
 	if split.SplitVersion > 0 {
 		label := fmt.Sprintf("v%d", split.SplitVersion)
@@ -146,7 +147,7 @@ func (s *Service) ontologySubgraphAccess(ctx context.Context, workspaceID string
 	if !split.LoadSplit {
 		return nil
 	}
-	v, err := sourceaccess.VersionClaims(ctx, s.deps.DB, workspaceID, out.GetOntologyId(), l.VersionID, nil)
+	v, err := sourceaccess.VersionClaims(ctx, s.deps.DB, live, workspaceID, out.GetOntologyId(), l.VersionID)
 	switch {
 	case errors.Is(err, sourceaccess.ErrSubgraphsUnreadable):
 	case err != nil:

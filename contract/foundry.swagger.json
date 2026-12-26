@@ -11216,9 +11216,16 @@
         "clay": {
           "$ref": "#/definitions/v1ClayConnectorConfig"
         },
+        "tripleWhale": {
+          "$ref": "#/definitions/v1TripleWhaleConnectorConfig",
+          "description": "45 and 46 are taken by kinds that have yet to land."
+        },
+        "rest": {
+          "$ref": "#/definitions/v1RESTConnectorConfig"
+        },
         "excludedTables": {
           "$ref": "#/definitions/v1ConnectorExcludedTables",
-          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
+          "description": "Tables the connector leaves out, for a kind whose settings don't choose\ntables (one with `tables` chooses them there) and that Helix reads (not\nan API source, a Clay source or a SharePoint Server connection, nor\nSlack through Helix's Slack app, nor a REST connection, whose definition\nnames its tables): never read nor stored, and the next\nsync drops what a table held, with the documents written from it, and\nowes a refresh due now of each ontology with refresh on whose current\nload reads it, which takes its records out; one with refresh off keeps\nthem until its next load. Each name is one the connection's test lists, readable or not, or\none it leaves out already; at least one listed table stays. Tables only:\na table's columns can't be left out. On an update, unset keeps what is\nstored; set, even empty, replaces it, and a Slack connection's switch to\nHelix's Slack app clears it. A sign-in's start refuses it: leave tables\nout once it is connected."
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -11291,7 +11298,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk, dealhub, apollo, clay or\nevents."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,\napollo, rest, clay or events."
         },
         "displayName": {
           "type": "string"
@@ -19122,7 +19129,7 @@
         },
         "driveFolders": {
           "$ref": "#/definitions/v1GoogleDriveFolders",
-          "description": "The Drive folders whose files are read, with every folder under them;\nunset reads every file the user can open. It scopes the files table and\nthe Docs, transcripts and PDFs made of it, not Calendar or the\nDirectory."
+          "description": "The Drive folders whose files are read, with every folder under them;\nunset reads every file the user can open. It scopes the files table and\nthe documents made of it, not Calendar or the\nDirectory."
         }
       },
       "description": "GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory\nas one Workspace user, through a service account with domain-wide\ndelegation."
@@ -19882,6 +19889,10 @@
             "type": "string"
           },
           "description": "Product catalog ids (digits) to read into product_catalogs and\nproduct_items, whose retailer_id is the shop's own id of an item. The\ntoken needs catalog_management and the system user the catalog."
+        },
+        "monthlyInvoices": {
+          "type": "boolean",
+          "description": "Read business invoices and credit memos for the selected ad accounts."
         }
       },
       "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type, and, when chosen, by catalog product. Values follow\neach ad set's attribution setting, as Ads Manager shows them. Every sync\nreads the last 30 days of insights again: Meta updates them for 28 days."
@@ -21290,6 +21301,20 @@
         }
       }
     },
+    "v1RESTConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "definitionJson": {
+          "type": "string",
+          "description": "A non-secret JSON definition (origin, auth mode, root table, optional\nchild and date window). See the REST API connector guide."
+        },
+        "credential": {
+          "type": "string",
+          "description": "A read-only bearer token, basic username:password, signing key:secret or\nOAuth 2 client_id:client_secret, with :refresh_token for that grant.\nWrite-only."
+        }
+      },
+      "description": "RESTConnectorConfig reads JSON from one public HTTPS origin."
+    },
     "v1ReadFoundryGraphResponse": {
       "type": "object",
       "properties": {
@@ -21594,6 +21619,10 @@
         "apiKey": {
           "type": "string",
           "description": "The Dev Dashboard app's Client secret when client_id is set, else the\ncustom app's Admin API access token (shpat_…); write-only."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years\nbefore the day the connector is saved. It does not bound other tables."
         }
       },
       "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns\nand fulfillments; customers; products, variants and inventory;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."
@@ -21844,6 +21873,32 @@
           "description": "The settings as they would be stored, write-only fields empty."
         }
       }
+    },
+    "v1TripleWhaleConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Triple Whale API key, made under Data › APIs; write-only."
+        },
+        "shopId": {
+          "type": "string",
+          "description": "The shop ID as Triple Whale's address shows it, such as\nexample.myshopify.com."
+        },
+        "currency": {
+          "type": "string",
+          "description": "The three-letter currency amounts are reported in, such as USD."
+        },
+        "timezone": {
+          "type": "string",
+          "description": "The shop's IANA time zone, whose days the reports are by."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "The first shop day kept (YYYY-MM-DD); a year before today when empty."
+        }
+      },
+      "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."
     },
     "v1WorkOSConnectorConfig": {
       "type": "object",
