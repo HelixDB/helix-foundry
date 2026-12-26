@@ -439,7 +439,13 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	if asked["payments_balances"] {
-		if err := c.balances(ctx, write); err != nil {
+		// Alone, so balances Shopify won't give never stop the orders.
+		err := tableAlone(ctx, "payments_balances", c.balances(ctx, write))
+		var alone *TableLimitError
+		if w, ok := rows["payments_balances"].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
 			return tables, err
 		}
 	}

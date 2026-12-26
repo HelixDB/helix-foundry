@@ -784,3 +784,40 @@ func TestShopifyBalancesChangeOnlyWithTheirAmounts(t *testing.T) {
 		})
 	}
 }
+
+// Balances Shopify gives no whole list of keep their last snapshot alone:
+// the orders sync, and the next list read replaces them.
+func TestShopifyBalancesFailAlone(t *testing.T) {
+	const table = "payments_balances"
+	long := time.Now().Add(-48 * time.Hour)
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", long}}, balances: "null"}
+			f := shopifyFixture(t, code, s)
+			alone := func(id string, orders int64) {
+				t.Helper()
+				_, err := f.syncer.Run(context.Background(), newSync(id))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table) {
+					t.Fatalf("%s: %+v", id, fl)
+				}
+				if got := f.store.tables["orders"].RowCount; got != orders {
+					t.Fatalf("%s: orders = %d rows, want %d", id, got, orders)
+				}
+			}
+			set := func(balances string, order int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.balances, s.orders[order] = balances, shopifyObject{fmt.Sprint("#100", order), time.Now()}
+			}
+			alone("sync-1", 1)
+			set(`[{"amount":"12.50","currencyCode":"EUR"}]`, 2)
+			f.run(t, "sync-2")
+			held := f.snapshotRows(t, table)
+			set("null", 3)
+			alone("sync-3", 3)
+			if got := f.snapshotRows(t, table); len(held) != 1 || !slices.Equal(got, held) {
+				t.Fatalf("balances = %v, want %v kept", got, held)
+			}
+		})
+	}
+}
