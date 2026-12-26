@@ -58,6 +58,9 @@ type shopifyFakeStore struct {
 	shipped   bool
 	lines     func(w http.ResponseWriter, r *http.Request)
 	lineReads int
+	// balances is the Shopify Payments balance list, which grants
+	// read_shopify_payments_accounts; "" is an app without it.
+	balances string
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -175,6 +178,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.reports {
 				data += `,{"handle":"read_reports"}`
 			}
+			if s.balances != "" {
+				data += `,{"handle":"read_shopify_payments_accounts"}`
+			}
 			data += `]}}`
 		case strings.Contains(q, "shopifyqlQuery"):
 			s.reportQueries++
@@ -205,6 +211,10 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
+		case strings.HasPrefix(q, "query PaymentsBalances "):
+			data = `{"shopifyPaymentsAccount":{"balance":` + s.balances + `}}`
+		case strings.HasPrefix(q, "query Payments "):
+			data = `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`
 		case strings.HasPrefix(q, "query Running"):
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):
@@ -959,4 +969,67 @@ func TestShopifyFulfillmentLinesAlone(t *testing.T) {
 			t.Fatalf("%d line reads, %d stored, want %d", reads, got, orders+2)
 		}
 	})
+}
+
+// TestShopifyBalancesChangeOnlyWithTheirAmounts: payments_balances is read
+// whole on every sync, and one that finds the balances it holds is no
+// change, which would refresh every ontology that reads it.
+func TestShopifyBalancesChangeOnlyWithTheirAmounts(t *testing.T) {
+	const table = "payments_balances"
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{balances: `[{"amount":"0.00","currencyCode":"USD"},{"amount":"12.50","currencyCode":"EUR"}]`}
+			f := shopifyFixture(t, code, s)
+			if res := f.run(t, "sync-1"); !slices.Contains(res.Changed, table) || len(f.snapshotRows(t, table)) != 2 {
+				t.Fatalf("the first read changed %v and stored %v", res.Changed, f.snapshotRows(t, table))
+			}
+			if res := f.run(t, "sync-2"); slices.Contains(res.Changed, table) {
+				t.Fatalf("the same balances changed %v", res.Changed)
+			}
+			s.mu.Lock()
+			s.balances = `[{"amount":"7.25","currencyCode":"USD"}]`
+			s.mu.Unlock()
+			res := f.run(t, "sync-3")
+			if rows := f.snapshotRows(t, table); !slices.Contains(res.Changed, table) || len(rows) != 1 || !strings.Contains(rows[0], `"amount":"7.25"`) {
+				t.Fatalf("a new balance changed %v and stored %v", res.Changed, rows)
+			}
+		})
+	}
+}
+
+// Balances Shopify gives no whole list of keep their last snapshot alone:
+// the orders sync, and the next list read replaces them.
+func TestShopifyBalancesFailAlone(t *testing.T) {
+	const table = "payments_balances"
+	long := time.Now().Add(-48 * time.Hour)
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", long}}, balances: "null"}
+			f := shopifyFixture(t, code, s)
+			alone := func(id string, orders int64) {
+				t.Helper()
+				_, err := f.syncer.Run(context.Background(), newSync(id))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table) {
+					t.Fatalf("%s: %+v", id, fl)
+				}
+				if got := f.store.tables["orders"].RowCount; got != orders {
+					t.Fatalf("%s: orders = %d rows, want %d", id, got, orders)
+				}
+			}
+			set := func(balances string, order int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.balances, s.orders[order] = balances, shopifyObject{fmt.Sprint("#100", order), time.Now()}
+			}
+			alone("sync-1", 1)
+			set(`[{"amount":"12.50","currencyCode":"EUR"}]`, 2)
+			f.run(t, "sync-2")
+			held := f.snapshotRows(t, table)
+			set("null", 3)
+			alone("sync-3", 3)
+			if got := f.snapshotRows(t, table); len(held) != 1 || !slices.Equal(got, held) {
+				t.Fatalf("balances = %v, want %v kept", got, held)
+			}
+		})
+	}
 }

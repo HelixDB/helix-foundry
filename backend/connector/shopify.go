@@ -24,15 +24,16 @@ import (
 // and return agreements' sales), returns, fulfillments and their lines, and
 // first and last visits; its abandoned checkouts; customers; products,
 // variants and inventory; purchase orders; discounts; locations; and Shopify
-// Payments payouts, balance transactions and disputes, as far as the app's
-// access scopes and protected customer data access allow. It keeps no
-// documents.
+// Payments balances, payouts, balance transactions and disputes, as far as
+// the app's access scopes and protected customer data access allow. It keeps
+// no documents.
 //
 // The large tables come from bulk operations (shopify_bulk.go): one JSONL
 // file per group, which Shopify writes without the paging cap (25,000) or
 // the cost limits single queries have, downloaded through the Guard and
 // checked whole (its size, its last line, its root objects) before any of
-// it is published. The small ones are paged, and the fulfillments' lines,
+// it is published. The small ones are paged, the account's current balances
+// come as a list, replaced in full on each sync, and the fulfillments' lines,
 // which a bulk read can't hold, are read last, a few fulfillments a request.
 //
 // Orders, their adjustments, customers and products are followed by their
@@ -271,12 +272,12 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		why["customers"], customer = reason, node
 	}
-	if why["payouts"] == "" || why["disputes"] == "" {
+	if why["payments_balances"] == "" {
 		reason, err := c.payments(ctx)
 		if err != nil {
 			return Discovery{}, err
 		}
-		for _, t := range []string{"payouts", "balance_transactions", "disputes"} {
+		for _, t := range []string{"payments_balances", "payouts", "balance_transactions", "disputes"} {
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
@@ -448,6 +449,17 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	}
 	if asked["shop"] {
 		if err := write("shop", shopifyTableNamed("shop").row(shop)); err != nil {
+			return tables, err
+		}
+	}
+	if asked["payments_balances"] {
+		// Alone, so balances Shopify won't give never stop the orders.
+		err := tableAlone(ctx, "payments_balances", c.balances(ctx, write))
+		var alone *TableLimitError
+		if w, ok := rows["payments_balances"].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
 			return tables, err
 		}
 	}

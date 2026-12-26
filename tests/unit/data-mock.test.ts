@@ -2411,6 +2411,7 @@ describe("testing and creating", () => {
       "purchase_order_lines",
       "locations",
       "discounts",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -2485,6 +2486,7 @@ describe("testing and creating", () => {
       "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
+      "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",

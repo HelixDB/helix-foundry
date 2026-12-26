@@ -19,7 +19,7 @@ import (
 //	{"shop": "acme-dev.myshopify.com", "client_id": "…", "secret": "…",
 //	 "writer_client_id": "…", "writer_secret": "…",
 //	 "seeded": {"orders": 5, "order_lines": 5, "customers": 3, "products": 3},
-//	 "seeded_details": {"unavailable": ["balance_transactions", "disputes", "payouts"],
+//	 "seeded_details": {"unavailable": ["balance_transactions", "disputes", "payments_balances", "payouts"],
 //	   "warnings": 1, "product_id": "gid://shopify/Product/…", "customer_id": "gid://shopify/Customer/…"}}
 //
 // client_id and secret are a Dev Dashboard app's Client ID and secret, or,

@@ -741,8 +741,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution; customers; products, variants and inventory; purchase
         orders; abandoned checkouts; discounts; locations; and Shopify Payments
-        payouts, balance transactions and disputes. The ShopifyQL{" "}
-        <code>daily_sessions</code> table reads complete UTC days starting at
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it. The
+        ShopifyQL <code>daily_sessions</code> table reads complete UTC days starting at
         Sessions history start (two years back if blank); every sync reads that
         whole history again. Shopify requires <code>read_reports</code> and
         Level 2 protected customer data access even though this report reads
