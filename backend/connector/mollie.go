@@ -407,7 +407,13 @@ func (k *mollieKind) current(ctx context.Context, src Source, write func(map[str
 
 func (k *mollieKind) get(ctx context.Context, src Source, target string) (int, []byte, error) {
 	header := http.Header{"Authorization": {"Bearer " + strings.TrimSpace(src.Secret)}, "Accept": {"application/hal+json"}}
-	status, body, err := fetchGet(ctx, k.http, target, nil, header)
+	status, answered, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err == nil {
+			req.Header = header.Clone()
+		}
+		return req, err
+	})
 	switch {
 	case ctx.Err() != nil:
 		return 0, nil, ctx.Err()
@@ -418,6 +424,8 @@ func (k *mollieKind) get(ctx context.Context, src Source, target string) (int, [
 		return 0, nil, rejectedCredential("Mollie", nil, "Mollie rejected this access token")
 	case status == http.StatusForbidden:
 		return 0, nil, refused(nil, "Mollie refused this read; check the token scopes and account access")
+	case status == http.StatusTooManyRequests:
+		return 0, nil, refused(rateLimitOf(answered), "Mollie is limiting this token's requests; Helix will retry when the limit lifts")
 	}
 	return status, body, nil
 }

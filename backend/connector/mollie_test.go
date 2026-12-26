@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -209,5 +210,42 @@ func TestMollieSettlementRead(t *testing.T) {
 	failNext = true
 	if _, err := k.Sync(ctx, src, tables["settlements"], new(mollieTestRows)); err == nil {
 		t.Fatal("later page permission failure accepted")
+	}
+}
+
+// A short Retry-After is waited out; one longer than a retry sleeps goes to
+// the sync worker, which tries again once the limit lifts.
+func TestMollieHonoursRetryAfter(t *testing.T) {
+	for _, c := range []struct {
+		retryAfter string
+		calls      int
+		waits      []string
+	}{{"30", 2, []string{"30"}}, {"600", 1, nil}} {
+		waits := recordWaits(t)
+		s := newLimitServer(t, func(call int, w http.ResponseWriter) {
+			if call == 1 {
+				w.Header().Set("Retry-After", c.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			fmt.Fprint(w, `{"_embedded":{"balances":[{"id":"bal_a"}]},"_links":{"next":null}}`)
+		})
+		k := kindOf(t, NewCatalog(Endpoints{Mollie: s.url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+		rows := new(mollieTestRows)
+		_, err := k.Sync(t.Context(), Source{Secret: "synthetic"}, Table{Name: "balances"}, rows)
+		if s.calls != c.calls || !reflect.DeepEqual(*waits, c.waits) {
+			t.Fatalf("Retry-After %s: %d calls, waits %v", c.retryAfter, s.calls, *waits)
+		}
+		if c.waits != nil {
+			if err != nil || len(rows.rows) != 1 {
+				t.Fatalf("after the wait: %v, %v", rows.rows, err)
+			}
+			continue
+		}
+		var refusal *RefusedError
+		var limit *RateLimitError
+		if !errors.As(err, &refusal) || !errors.As(err, &limit) || time.Until(limit.Until).Round(time.Minute) != 10*time.Minute {
+			t.Fatalf("error = %v", err)
+		}
 	}
 }
