@@ -1149,6 +1149,7 @@ export type ConnectorKindName =
   | "google_ads"
   | "amazon_seller"
   | "paypal"
+  | "mollie"
   | "sevdesk"
   | "dealhub"
   | "apollo"
@@ -1995,6 +1996,7 @@ export type ConnectorConfig = (
   | { googleAds: GoogleAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { paypal: PayPalConnectorConfig }
+  | { mollie: { apiKey?: string } }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }

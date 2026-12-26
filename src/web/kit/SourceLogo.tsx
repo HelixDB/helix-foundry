@@ -102,6 +102,7 @@ const labels: Record<string, string> = {
   amazon_seller: "Amazon Seller Central",
   triple_whale: "Triple Whale",
   paypal: "PayPal",
+  mollie: "Mollie",
   sevdesk: "sevdesk",
   dealhub: "DealHub",
   apollo: "Apollo",
@@ -139,6 +140,7 @@ const generic: Record<string, LucideIcon> = {
   // (public/connectors/README.md).
   dealhub: ReceiptText,
   paypal: ReceiptText,
+  mollie: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
 };

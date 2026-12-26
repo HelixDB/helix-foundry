@@ -1800,8 +1800,10 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // asks (X-Business-Use-Case-Usage's estimated_time_to_regain_access), else
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
-// (retryBackoff); a rejected token, a refusal and anything else come back
-// at once. A sync's GET that times out is sent again the same way.
+// (retryBackoff), as is a GET whose connection dropped or, in a sync, that
+// timed out, all within maxRetries; a rejected token, a refusal and anything
+// else come back at once. A POST so lost isn't sent again: Meta may have
+// started its report, whose run only the lost answer named.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
@@ -1830,11 +1832,12 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		// one slow page must not end a read of hours
+		// one slow page or lost connection must not end a read of hours
 		again := func(err *error, wait string) bool {
 			var timeout net.Error
-			if waiting || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
-				!errors.As(*err, &timeout) || !timeout.Timeout() {
+			slow := errors.As(*err, &timeout) && timeout.Timeout()
+			if c.once || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+				!(slow && !waiting) && !dropped(*err) {
 				return false
 			}
 			select {

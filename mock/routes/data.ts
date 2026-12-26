@@ -953,6 +953,7 @@ function responseConfig(
         description: settings.sharepointServer.description || "",
       },
     };
+  if ("mollie" in settings) return { mollie: { apiKey: "" } };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
   if ("workos" in settings) return { workos: { apiKey: "" } };
   if ("posthog" in settings)

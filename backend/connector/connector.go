@@ -581,6 +581,7 @@ func rejectedCredential(provider string, cause error, format string, args ...any
 // Endpoints are the SaaS API roots; tests point them at local servers.
 type Endpoints struct {
 	Stripe string
+	Mollie string
 	WorkOS string
 	// PostHogUS and PostHogEU are the cloud regions; a custom host comes from settings.
 	PostHogUS string
@@ -666,6 +667,7 @@ type Endpoints struct {
 func DefaultEndpoints() Endpoints {
 	return Endpoints{
 		Stripe:      "https://api.stripe.com",
+		Mollie:      "https://api.mollie.com/v2",
 		WorkOS:      "https://api.workos.com",
 		PostHogUS:   "https://us.posthog.com",
 		PostHogEU:   "https://eu.posthog.com",
@@ -772,6 +774,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
 		&paypalKind{base: endpoints.PayPal, http: saas},
+		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go
 		// through guard; DealHub may generate a quote's PDF as it is asked.

@@ -745,6 +745,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		secret   string
 	)
 	switch k := cfg.GetKind().(type) {
+	case *foundryv1.ConnectorConfig_Mollie:
+		name, settings, secret = "mollie", struct{}{}, strings.TrimSpace(k.Mollie.GetApiKey())
 	case *foundryv1.ConnectorConfig_Stripe:
 		name, settings, secret = "stripe", connector.StripeSettings{}, strings.TrimSpace(k.Stripe.GetApiKey())
 	case *foundryv1.ConnectorConfig_Workos:
@@ -1016,6 +1018,8 @@ func databaseSettings(c *foundryv1.DatabaseConnectorConfig) connector.DatabaseSe
 // can never carry a credential.
 func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	switch kind {
+	case "mollie":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{}}}, nil
 	case "stripe":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Stripe{Stripe: &foundryv1.StripeConnectorConfig{}}}, nil
 	case "workos":

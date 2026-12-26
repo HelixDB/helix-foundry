@@ -166,6 +166,7 @@ describe("kinds and roles", () => {
       "amazon_seller",
       "triple_whale",
       "paypal",
+      "mollie",
       "sevdesk",
       "dealhub",
       "apollo",
