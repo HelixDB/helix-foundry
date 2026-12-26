@@ -8,9 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -276,14 +276,16 @@ func ebaySecretOf(secret string) (ebaySecret, error) {
 	return c, nil
 }
 
-// ebaySigner reads a Key Management private key: PEM, or the base64 of its
-// PKCS #8 DER as the API returns it. It is Ed25519 or RSA.
+// ebayArmor is what a private key's base64 may come wrapped in: PEM's lines,
+// and line breaks, as themselves or as JSON escapes them.
+var ebayArmor = regexp.MustCompile(`-----(BEGIN|END) PRIVATE KEY-----|\\n|\s`)
+
+// ebaySigner reads a Key Management private key: the base64 of its PKCS #8
+// DER as the API returns it, or PEM, on one line too. It is Ed25519 or RSA.
 func ebaySigner(key string) (any, error) {
-	der := []byte(nil)
-	if block, _ := pem.Decode([]byte(key)); block != nil {
-		der = block.Bytes
-	} else if raw, err := base64.StdEncoding.DecodeString(key); err == nil {
-		der = raw
+	der, err := base64.StdEncoding.DecodeString(ebayArmor.ReplaceAllString(key, ""))
+	if err != nil {
+		der = nil // refused below, as any other text that is no key
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {

@@ -461,11 +461,12 @@ func TestEbayPrepare(t *testing.T) {
 	if strings.Contains(string(got), ebayTestCertID) || strings.Contains(string(got), ebayTestRefresh) {
 		t.Fatal("the settings hold a secret")
 	}
-	// A PEM key reads too.
-	der, _ := base64.StdEncoding.DecodeString(key)
-	pemKey := "-----BEGIN PRIVATE KEY-----\n" + base64.StdEncoding.EncodeToString(der) + "\n-----END PRIVATE KEY-----"
-	if _, err := ebaySigner(pemKey); err != nil {
-		t.Fatalf("a PEM key: %v", err)
+	// A PEM key reads too, with its lines, on one line and as JSON has it.
+	for _, between := range []string{"\n", " ", "", `\n`} {
+		pemKey := "-----BEGIN PRIVATE KEY-----" + between + key[:32] + between + key[32:] + between + "-----END PRIVATE KEY-----"
+		if _, err := ebaySigner(pemKey); err != nil {
+			t.Fatalf("a PEM key joined by %q: %v", between, err)
+		}
 	}
 }
 
