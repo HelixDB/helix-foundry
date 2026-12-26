@@ -95,6 +95,24 @@ func TestExchange(t *testing.T) {
 			assert.NotContains(t, err.Error(), "ada")
 		})
 	}
+	// An id token no key could be read for is Google being away, not a
+	// sign-in it refused: the person may try again.
+	for name, away := range map[string]func(*gmailtest.Google, *gmail.Endpoints){
+		"Google's keys down":        func(g *gmailtest.Google, _ *gmail.Endpoints) { g.CertsStatus = http.StatusServiceUnavailable },
+		"Google's keys unreachable": func(_ *gmailtest.Google, e *gmail.Endpoints) { e.Certs = "http://127.0.0.1:1/certs" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := gmailtest.New(t)
+			e := gmail.Endpoints{Auth: g.URL + "/auth", Token: g.URL + "/token", Issuer: g.URL, Certs: g.URL + "/certs"}
+			away(g, &e)
+			c := g.Client(site, gmail.WithEndpoints(e))
+			verifier := oauth2.GenerateVerifier()
+			_, code := g.Approve(c.AuthorizeURL("s", verifier), ada)
+			got, err := c.Exchange(context.Background(), code, verifier)
+			assert.True(t, gmail.IsKind(err, gmail.KindUnavailable), "%v", err)
+			assert.Zero(t, got)
+		})
+	}
 	t.Run("a code spent, or another verifier's", func(t *testing.T) {
 		g := gmailtest.New(t)
 		c := g.Client(site)
@@ -114,7 +132,9 @@ func TestTokenFailuresNameNoAnswer(t *testing.T) {
 		kind   gmail.Kind
 	}{
 		"revoked":           {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"` + secretText + `"}`, gmail.KindGrantEnded},
-		"another refusal":   {http.StatusBadRequest, `{"error":"invalid_request","error_description":"` + secretText + `"}`, gmail.KindRejected},
+		"another refusal":   {http.StatusBadRequest, `{"error":"invalid_request","error_description":"` + secretText + `"}`, gmail.KindUnauthorized},
+		"a forbidden one":   {http.StatusForbidden, secretText, gmail.KindUnauthorized},
+		"none there":        {http.StatusNotFound, secretText, gmail.KindUnauthorized},
 		"the client itself": {http.StatusUnauthorized, `{"error":"invalid_client","error_description":"` + secretText + `"}`, gmail.KindUnauthorized},
 		"down":              {http.StatusServiceUnavailable, secretText, gmail.KindUnavailable},
 		"busy":              {http.StatusTooManyRequests, secretText, gmail.KindRateLimited},

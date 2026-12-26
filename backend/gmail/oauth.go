@@ -1,6 +1,7 @@
 package gmail
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -61,8 +63,13 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Grant, er
 	if !ok || raw == "" {
 		return Grant{}, Error{Kind: KindMalformed}
 	}
-	idt, err := oidc.NewVerifier(c.endpoints.Issuer, oidc.NewRemoteKeySet(client, c.endpoints.Certs), &oidc.Config{ClientID: c.id}).Verify(client, raw)
-	if err != nil {
+	certs := &certsFetch{next: c.http.Transport}
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(ctx, &http.Client{Transport: certs, CheckRedirect: c.http.CheckRedirect}), c.endpoints.Certs)
+	idt, err := oidc.NewVerifier(c.endpoints.Issuer, keys, &oidc.Config{ClientID: c.id}).Verify(client, raw)
+	switch {
+	case err != nil && certs.failed.Load():
+		return Grant{}, Error{Kind: KindUnavailable}
+	case err != nil:
 		return Grant{}, Error{Kind: KindRejected}
 	}
 	var claims struct {
@@ -75,6 +82,20 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Grant, er
 	scope, _ := tok.Extra("scope").(string)
 	return Grant{Subject: idt.Subject, Address: claims.Email, RefreshToken: tok.RefreshToken,
 		ReadsMail: slices.Contains(strings.Fields(scope), scopeRead), access: tok.AccessToken}, nil
+}
+
+// certsFetch is the HTTP that fetches the keys Google signs id tokens with,
+// and remembers that it failed: an id token no key could be read for is
+// Google being away, which the verifier's error says only in words.
+type certsFetch struct {
+	next   http.RoundTripper
+	failed atomic.Bool
+}
+
+func (f *certsFetch) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := cmp.Or(f.next, http.DefaultTransport).RoundTrip(req)
+	f.failed.Store(err != nil || resp.StatusCode != http.StatusOK)
+	return resp, err
 }
 
 // AccessToken exchanges a refresh token for an access token, which is used
@@ -91,7 +112,9 @@ func (c *Client) AccessToken(ctx context.Context, refreshToken string) (string, 
 }
 
 // tokenError classifies a token request's failure, dropping what Google
-// answered.
+// answered. A refusal of any kind but these is of Foundry's client or its
+// sign-in (KindUnauthorized), never of a search or a read, which Google
+// wasn't asked for yet.
 func tokenError(err error) Error {
 	var refused *oauth2.RetrieveError
 	if !errors.As(err, &refused) || refused.Response == nil {
@@ -100,7 +123,10 @@ func tokenError(err error) Error {
 	if refused.ErrorCode == "invalid_grant" {
 		return Error{Kind: KindGrantEnded, Status: refused.Response.StatusCode}
 	}
-	return ofStatus(refused.Response.StatusCode)
+	if e := ofStatus(refused.Response.StatusCode); e.Kind == KindUnavailable || e.Kind == KindRateLimited {
+		return e
+	}
+	return Error{Kind: KindUnauthorized, Status: refused.Response.StatusCode}
 }
 
 // Revoke ends the person's whole grant to Foundry at Google: every token

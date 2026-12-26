@@ -59,8 +59,13 @@ type Google struct {
 	// TokenStatus and TokenBody answer every token request, when set.
 	TokenStatus int
 	TokenBody   string
-	// RevokeStatus answers every revocation; 0 is 200.
+	// CertsStatus answers every request for the keys id tokens are signed
+	// with, when set.
+	CertsStatus int
+	// RevokeStatus answers every revocation; 0 is 200. OnRevoke, when set,
+	// runs before each is answered.
 	RevokeStatus int
+	OnRevoke     func()
 	// Tool answers a call of the Gmail MCP server's tool: a tools/call
 	// result, or an Answer.
 	Tool func(name string, args map[string]any) any
@@ -100,6 +105,10 @@ func New(t testing.TB) *Google {
 	g := &Google{t: t, key: key, codes: map[string]approval{}, refresh: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /certs", func(w http.ResponseWriter, _ *http.Request) {
+		if g.CertsStatus != 0 {
+			w.WriteHeader(g.CertsStatus)
+			return
+		}
 		answer(w, http.StatusOK, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
 	})
 	mux.HandleFunc("POST /token", g.token)
@@ -233,6 +242,9 @@ func (g *Google) sign(claims map[string]any) string {
 // revoke ends the whole grant of the token's account, as Google does.
 func (g *Google) revoke(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	if g.OnRevoke != nil {
+		g.OnRevoke()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	token := r.Form.Get("token")

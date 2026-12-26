@@ -88,7 +88,8 @@ const (
 	// KindGrantEnded: Google refused the refresh token for good
 	// (invalid_grant): revoked, expired, or its account's password changed.
 	KindGrantEnded
-	// KindUnauthorized: Google refused the access token, or the client.
+	// KindUnauthorized: Google refused the access token, or Foundry's client
+	// or sign-in a token.
 	KindUnauthorized
 	// KindForbidden: the account may not read mail this way.
 	KindForbidden
@@ -103,7 +104,8 @@ const (
 	KindNotFound
 	// KindTooLarge: the answer is over maxResponseBytes.
 	KindTooLarge
-	// KindRejected: Google refused the request itself.
+	// KindRejected: Google refused the read asked for itself, or gave an id
+	// token that isn't to be trusted.
 	KindRejected
 	// KindMalformed: the answer isn't one this package reads. Never "no mail".
 	KindMalformed
