@@ -2238,6 +2238,61 @@ func TestEbayConnectorConfig(t *testing.T) {
 	}
 }
 
+// An eBay connector keeps rows eBay no longer serves, so an edit takes a new
+// refresh token of its own seller and refuses another seller's.
+func TestEbayKeepsItsSeller(t *testing.T) {
+	// The refresh token's last word is its seller, whose access token is it.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/identity/v1/oauth2/token":
+			token := r.FormValue("refresh_token")
+			fmt.Fprintf(w, `{"access_token":%q,"expires_in":7200}`, token[strings.LastIndex(token, "#")+1:])
+		case "/commerce/identity/v1/user/":
+			fmt.Fprintf(w, `{"userId":%q,"username":"acme-shop"}`, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		case "/graphql":
+			fmt.Fprint(w, `{"errors":[{"message":"no scope","extensions":{"code":"FORBIDDEN"}}]}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.Ebay, endpoints.EbayZ, endpoints.EbayGraphQL = server.URL, server.URL, server.URL+"/graphql"
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	token := func(use, seller string) string { return "v^1.1#" + strings.Repeat(use, 20) + "#" + seller }
+	config := func(token, start string) *foundryv1.ConnectorConfig {
+		c := &foundryv1.EbayConnectorConfig{ClientId: "Helix-Test-PRD-0a0a0a0a", RefreshToken: token, HistoryStart: start}
+		if token != "" {
+			c.ClientSecret = "PRD-" + strings.Repeat("1b", 10)
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: c}}
+	}
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "eBay",
+		Config: config(token("a", "u-ada"), "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(token, start string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(token, start)})
+		return err
+	}
+	if err := change(token("b", "u-ada"), ""); err != nil {
+		t.Fatalf("a new token of the same seller: %v", err)
+	}
+	before := string(store.rows[id].SecretCiphertext)
+	if err := change(token("c", "u-eve"), ""); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "another eBay seller") {
+		t.Fatalf("another seller's token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) != before {
+		t.Fatal("a refused edit stored the other seller's token")
+	}
+	if err := change("", time.Now().AddDate(0, -1, 0).UTC().Format(time.DateOnly)); err != nil {
+		t.Fatalf("an edit that keeps the credential: %v", err)
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.

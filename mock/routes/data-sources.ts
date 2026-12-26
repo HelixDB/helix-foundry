@@ -135,7 +135,8 @@ import { layout, type Listed } from "./data-files";
 //   containing "nofinance" lacks sell.finances (transactions,
 //   transaction_fees, payouts and seller_funds), "noreturns"
 //   sell.return.read (returns and return_line_items), and "euseller" a seller
-//   in the EU, whose Finances tables need a signing key. A signing key
+//   in the EU, whose Finances tables need a signing key; one containing
+//   "otherseller" reads another seller, which an edit refuses. A signing key
 //   containing "bad" isn't one eBay made. A history start over two years
 //   back is warned of as the backend warns.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
@@ -10739,6 +10740,12 @@ export function ebaySecretParts(secret: string) {
     };
   }
 }
+
+/** The seller a stored eBay secret reads, which an edit never changes. */
+export const ebaySeller = (secret: string) =>
+  ebaySecretParts(secret).refreshToken.includes("otherseller")
+    ? "other-shop"
+    : "acme-shop";
 
 // ebay.go's Discover and ebayWarnings, in their words.
 function discoverEbay(

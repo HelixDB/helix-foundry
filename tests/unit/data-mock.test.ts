@@ -3605,6 +3605,23 @@ describe("testing and creating", () => {
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );
+    // Another refresh token is taken for the same seller alone.
+    expect(
+      refusal(patch(seller({ refreshToken: token("otherseller") }))),
+    ).toEqual({
+      status: 400,
+      message:
+        "this refresh token reads another eBay seller; create a new connection for that seller",
+    });
+    ok(
+      patch(
+        seller({
+          ...signed,
+          refreshToken: token("eusellerrenewed"),
+          historyStart: "2025-01-01",
+        }),
+      ),
+    );
     vi.advanceTimersByTime(3000);
     const read = ok<{ connector: Connector }>(
       call("GET", `${base()}/connectors/${c.id}`),

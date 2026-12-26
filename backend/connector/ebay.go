@@ -53,6 +53,18 @@ const (
 type EbaySettings struct {
 	ClientID     string `json:"client_id"`
 	HistoryStart string `json:"history_start"`
+	// SellerID is eBay's ID of the seller the refresh token reads, as the
+	// last test found it.
+	SellerID string `json:"seller_id,omitempty"`
+}
+
+// EbaySellerChanged says next, as a test found it, reads another seller
+// than current: a connector keeps rows eBay no longer serves, which would
+// mix two sellers' money.
+func EbaySellerChanged(current, next json.RawMessage) bool {
+	was, errWas := ebaySettingsOf(current)
+	now, errNow := ebaySettingsOf(next)
+	return errWas != nil || errNow != nil || was.SellerID != now.SellerID
 }
 
 // ebaySecret is the sealed credential, as JSON: the keyset's Cert ID, the
@@ -320,10 +332,11 @@ func ebaySettingsOf(raw json.RawMessage) (EbaySettings, error) {
 // ebayRead is one read: its client, the seller, and where each group's
 // history starts.
 type ebayRead struct {
-	client *ebayClient
-	user   ebayUser
-	start  time.Time
-	now    time.Time
+	client   *ebayClient
+	settings EbaySettings
+	user     ebayUser
+	start    time.Time
+	now      time.Time
 }
 
 func (k *ebayKind) read(ctx context.Context, src Source) (*ebayRead, error) {
@@ -344,7 +357,7 @@ func (k *ebayKind) read(ctx context.Context, src Source) (*ebayRead, error) {
 		return nil, err
 	}
 	start, _ := time.Parse(time.DateOnly, s.HistoryStart)
-	return &ebayRead{client: c, user: user, start: start, now: time.Now().UTC()}, nil
+	return &ebayRead{client: c, settings: s, user: user, start: start, now: time.Now().UTC()}, nil
 }
 
 // floor is the earliest time a group's read asks for: the history start,
@@ -375,7 +388,8 @@ func ebayLater(a, b time.Time) time.Time {
 // Discover proves the credential by reading the seller's identity, then
 // asks each group's read for one page: a group whose scope the refresh token
 // lacks, or Finances for a seller it asks to sign without a signing key, is
-// unavailable. A test shows the rows those pages hold.
+// unavailable. A test shows the rows those pages hold and stores the seller
+// in the settings (EbaySellerChanged).
 func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	r, err := k.read(ctx, src)
 	if err != nil {
@@ -410,6 +424,10 @@ func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	}
 	if !src.ForSync {
 		d.Warnings = ebayWarnings(r)
+		r.settings.SellerID = r.user.UserID
+		if d.Settings, err = json.Marshal(r.settings); err != nil {
+			return Discovery{}, err
+		}
 	}
 	return d, nil
 }

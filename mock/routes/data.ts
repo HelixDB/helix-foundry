@@ -51,6 +51,7 @@ import {
   addSlackFeedMessage,
   amazonSecretPair,
   ebaySecretParts,
+  ebaySeller,
   discover,
   documentStreams,
   hint,
@@ -2314,6 +2315,14 @@ export const dataRoutes: MockRoute[] = [
             return fail(
               "INVALID_ARGUMENT",
               "these settings connect to a different server; enter the credential again",
+            );
+          if (
+            c.kind === "ebay" &&
+            ebaySeller(tested.source.secret) !== ebaySeller(c.source.secret)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "this refresh token reads another eBay seller; create a new connection for that seller",
             );
           const checked = checkLeftOut(
             c.kind,
