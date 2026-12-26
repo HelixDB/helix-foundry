@@ -1692,7 +1692,7 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
-  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years back.
+  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
 };
 /**

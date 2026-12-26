@@ -173,7 +173,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
-			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com"},"currentAppInstallation":` +
+			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","ianaTimezone":"UTC"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
 			if s.reports {
 				data += `,{"handle":"read_reports"}`

@@ -218,6 +218,14 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
+var shopifyFakeZone = func() *time.Location {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return zone
+}()
+
 // answer is a query's data, and its errors when it has any.
 func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	switch {
@@ -245,8 +253,17 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		if s.notApproved["daily_sessions"] {
 			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
 		}
-		now := time.Now().UTC()
-		first, last := now.AddDate(0, 0, -2).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		report, _ := vars["query"].(string)
+		// The store's days, and only the sessions Shopify's own reports count.
+		for _, part := range []string{"WHERE human_or_bot_session = 'human' AND session_browser_activity = 'detected' TIMESERIES day",
+			"WITH TIMEZONE 'America/New_York' "} {
+			if !strings.Contains(report, part) {
+				s.t.Errorf("sessions report lacks %q: %s", part, report)
+			}
+		}
+		_, span, _ := strings.Cut(report, "SINCE ")
+		days := strings.Fields(span)
+		first, last := days[0], days[2]
 		return fmt.Sprintf(`{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},{"name":"sessions","dataType":"INTEGER"}],"rows":[{"day":%q,"sessions":"0"},{"day":%q,"sessions":"6"}]}}}`, first, last), ""
 	case strings.HasPrefix(q, "query Probe") && strings.Contains(q, "customer { id }"):
 		if s.notApproved["orders"] {

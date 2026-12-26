@@ -53,7 +53,8 @@ import (
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
 // they are read in full, every order with them. The scoped ShopifyQL
-// daily_sessions reads complete UTC days from the configured history start.
+// daily_sessions reads the store's complete days from the configured history
+// start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
@@ -294,17 +295,20 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	report := shopifySessionsTable()
 	reason, passing := why[report.Name], false
 	if reason == "" {
-		last := shopifyLastCompleteDay(time.Now())
-		err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
-			if src.ForSync {
-				return nil
-			}
-			raw, err := json.Marshal(row)
-			if err == nil {
-				report.Preview = append(report.Preview, raw)
-			}
-			return err
-		})
+		zone, err := shopifyZone(shop)
+		if err == nil {
+			last := shopifyLastCompleteDay(time.Now(), zone)
+			err = c.sessions(ctx, zone, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
+				if src.ForSync {
+					return nil
+				}
+				raw, err := json.Marshal(row)
+				if err == nil {
+					report.Preview = append(report.Preview, raw)
+				}
+				return err
+			})
+		}
 		var alone *TableLimitError
 		if errors.As(err, &alone) {
 			reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
@@ -489,7 +493,10 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err != nil {
 			return tables, err
 		}
-		err = c.sessions(ctx, first, shopifyLastCompleteDay(now), write)
+		zone, err := shopifyZone(shop)
+		if err == nil {
+			err = c.sessions(ctx, zone, first, shopifyLastCompleteDay(now, zone), write)
+		}
 		var alone *TableLimitError
 		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &alone) {
 			err = w.FailTable(alone)
