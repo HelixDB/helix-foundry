@@ -252,12 +252,15 @@ func (s *mysqlDB) FoundryTeamsOf(ctx context.Context, workspaceID, userID string
 }
 
 // RemoveFoundryAccessMember takes what grants gave a member who left the
-// workspace: their own grants, source and subgraph, and their teams. Their
-// restriction stays, so one let back in is still restricted. The host calls
+// workspace: their own grants, source and subgraph, and their teams, and
+// deletes the Gmail sign-in Founder read as them (SweepFoundryGmail then
+// erases the threads that read it). Their restriction stays, so one let back in is still restricted. The host calls
 // it when it removes a member, in its own transaction or not.
 func (s *mysqlDB) RemoveFoundryAccessMember(ctx context.Context, workspaceID, userID string) error {
 	for _, q := range []string{`DELETE FROM foundry_team_members WHERE workspace_id=? AND user_id=?`,
-		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`} {
+		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`,
+		`DELETE FROM foundry_gmail_states WHERE workspace_id=? AND user_id=?`,
+		`DELETE FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=?`} {
 		if _, err := s.db.ExecContext(ctx, q, workspaceID, userID); err != nil {
 			return err
 		}

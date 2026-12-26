@@ -2047,6 +2047,57 @@ func (u Unimplemented) RecordSourceAudienceProblem(context.Context, string, stri
 	return nil
 }
 
+func (u Unimplemented) GetFoundryGmailAccount(context.Context, string, string) (*model.GmailAccount, error) {
+	u.unimplemented("GetFoundryGmailAccount")
+	return nil, nil
+}
+
+func (u Unimplemented) CountFoundryGmailSub(context.Context, string, string) (int, error) {
+	u.unimplemented("CountFoundryGmailSub")
+	return 0, nil
+}
+
+func (u Unimplemented) MarkFoundryAgentThreadMailRead(context.Context, string, string, string) error {
+	u.unimplemented("MarkFoundryAgentThreadMailRead")
+	return nil
+}
+
+func (u Unimplemented) CreateFoundryGmailState(context.Context, *model.GmailState, time.Duration) error {
+	u.unimplemented("CreateFoundryGmailState")
+	return nil
+}
+
+func (u Unimplemented) SpendFoundryGmailState(context.Context, string, string, string) (*model.GmailState, error) {
+	u.unimplemented("SpendFoundryGmailState")
+	return nil, nil
+}
+
+func (u Unimplemented) ConnectFoundryGmail(context.Context, model.GmailConnection, func(string) (model.GmailLive, error)) (
+	*model.GmailAccount, *model.GmailAccount, error) {
+	u.unimplemented("ConnectFoundryGmail")
+	return nil, nil, nil
+}
+
+func (u Unimplemented) EndFoundryGmailAccount(context.Context, *model.GmailAccount) error {
+	u.unimplemented("EndFoundryGmailAccount")
+	return nil
+}
+
+func (u Unimplemented) DeleteFoundryGmailAccount(context.Context, *model.GmailAccount) error {
+	u.unimplemented("DeleteFoundryGmailAccount")
+	return nil
+}
+
+func (u Unimplemented) SweepFoundryGmail(context.Context, int) (int, error) {
+	u.unimplemented("SweepFoundryGmail")
+	return 0, nil
+}
+
+func (u Unimplemented) PurgeFoundryGmail(context.Context, string) error {
+	u.unimplemented("PurgeFoundryGmail")
+	return nil
+}
+
 func (u Unimplemented) GetFoundrySlackInstall(context.Context, string) (*model.SlackInstall, error) {
 	u.unimplemented("GetFoundrySlackInstall")
 	return nil, nil

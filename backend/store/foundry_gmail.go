@@ -1,0 +1,327 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/audit"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Each person's own Gmail sign-in (migrations/20270205300000_foundry_gmail
+// .sql), and the Founder threads that read mail through one. Nothing here
+// holds mail: a thread's answers may, so a marked thread is erased, never
+// only hidden, once its sign-in is gone or model.GmailThreadKept after it
+// first read (SweepFoundryGmail).
+
+const foundryGmailAccountColumns = `id, workspace_id, user_id, google_sub, address, token_sealed, key_id, connected_at, ended_at`
+
+// CreateFoundryGmailState records a sign-in st.UserID started, live for ttl;
+// ErrConflict when its hash is taken.
+func (s *mysqlDB) CreateFoundryGmailState(ctx context.Context, st *model.GmailState, ttl time.Duration) error {
+	if st.WorkspaceID == "" || st.UserID == "" || !model.ValidSHA256Hex(st.StateHash) || st.Verifier == "" || len(st.Verifier) > 128 || ttl <= 0 {
+		return fmt.Errorf("a Gmail sign-in state names its workspace and person, a SHA-256, a PKCE verifier and a lifetime")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_gmail_states (state_hash, workspace_id, user_id, pkce_verifier, expires_at)
+VALUES (?, ?, ?, ?, NOW(6) + INTERVAL ? MICROSECOND)`, st.StateHash, st.WorkspaceID, st.UserID, st.Verifier, ttl.Microseconds())
+	if isDuplicateKey(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+// SpendFoundryGmailState spends the state, once: ErrNotFound when it is
+// absent, expired, spent, another person's or another workspace's (which
+// leaves it unspent).
+func (s *mysqlDB) SpendFoundryGmailState(ctx context.Context, workspaceID, userID, stateHash string) (*model.GmailState, error) {
+	out := model.GmailState{StateHash: stateHash, WorkspaceID: workspaceID, UserID: userID}
+	err := s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_gmail_states SET used_at=NOW(6)
+WHERE state_hash=? AND workspace_id=? AND user_id=? AND used_at IS NULL AND expires_at > NOW(6)`, stateHash, workspaceID, userID); err != nil {
+			return err
+		}
+		return tx.db.QueryRowContext(ctx, `SELECT pkce_verifier FROM foundry_gmail_states WHERE state_hash=?`, stateHash).Scan(&out.Verifier)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ConnectFoundryGmail keeps a sign-in Google confirmed as c.UserID's own in
+// the workspace, its token sealed by seal for the row's id. The Google
+// account they had keeps its row's id, so the threads that read through it
+// stay. Another one replaces the row under c.NewID, and the old one's
+// threads are hidden (hideFoundryMailThreads) and then erased by the sweep:
+// replaced is that old sign-in, whose token the caller revokes; nil
+// otherwise. The call's audit event is staged with it, naming the row and
+// never the address.
+func (s *mysqlDB) ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(id string) (model.GmailLive, error)) (
+	stored, replaced *model.GmailAccount, err error) {
+	if err := c.Validate(); err != nil {
+		return nil, nil, err
+	}
+	err = s.inTx(ctx, func(tx *mysqlDB) error {
+		stored, replaced = nil, nil
+		id := c.NewID
+		held, err := scanFoundryGmailAccount(tx.db.QueryRowContext(ctx, `SELECT `+foundryGmailAccountColumns+`
+FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=? FOR UPDATE`, c.WorkspaceID, c.UserID))
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return err
+		case held.GoogleSub == c.GoogleSub:
+			id = held.ID
+		default:
+			replaced = held
+			if err := tx.deleteFoundryGmailAccount(ctx, held); err != nil {
+				return err
+			}
+		}
+		live, err := seal(id)
+		if err != nil {
+			return fmt.Errorf("seal the Gmail token: %w", err)
+		}
+		if err := live.Validate(); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_gmail_accounts (id, workspace_id, user_id, google_sub, address, token_sealed, key_id)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE address=VALUES(address), token_sealed=VALUES(token_sealed), key_id=VALUES(key_id), connected_at=NOW(6), ended_at=NULL`,
+			id, c.WorkspaceID, c.UserID, c.GoogleSub, c.Address, live.Sealed, live.KeyID); err != nil {
+			return err
+		}
+		if err := tx.stageAudit(ctx, audit.Ref{ID: id}); err != nil {
+			return err
+		}
+		if stored, err = tx.GetFoundryGmailAccount(ctx, c.WorkspaceID, c.UserID); err != nil {
+			return err
+		}
+		if stored.ID != id {
+			return ErrConflict // another sign-in of theirs, finished meanwhile, holds the row
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return stored, replaced, nil
+}
+
+// GetFoundryGmailAccount returns the person's sign-in in the workspace, live
+// or ended; ErrNotFound without one.
+func (s *mysqlDB) GetFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error) {
+	return scanFoundryGmailAccount(s.db.QueryRowContext(ctx, `SELECT `+foundryGmailAccountColumns+`
+FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=?`, workspaceID, userID))
+}
+
+func scanFoundryGmailAccount(scanner rowScanner) (*model.GmailAccount, error) {
+	var a model.GmailAccount
+	var sealed []byte
+	var keyID sql.NullString
+	var ended sql.NullTime
+	err := scanner.Scan(&a.ID, &a.WorkspaceID, &a.UserID, &a.GoogleSub, &a.Address, &sealed, &keyID, &a.ConnectedAt, &ended)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	live := model.GmailLive{Sealed: sealed, KeyID: keyID.String}
+	switch {
+	case ended.Valid && sealed == nil && !keyID.Valid:
+		a.Status = model.GmailEnded{At: ended.Time}
+	case !ended.Valid && live.Validate() == nil:
+		a.Status = live
+	default:
+		return nil, fmt.Errorf("read Gmail sign-in %s: it is live with a token, or ended without one", a.ID)
+	}
+	return &a, nil
+}
+
+// CountFoundryGmailSub counts the live sign-ins to the Google account
+// googleSub in every workspace, but exceptID: revoking one's token at Google
+// ends them all, so it is revoked only when none is left.
+func (s *mysqlDB) CountFoundryGmailSub(ctx context.Context, googleSub, exceptID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_gmail_accounts WHERE google_sub=? AND id<>? AND ended_at IS NULL`,
+		googleSub, exceptID).Scan(&n)
+	return n, err
+}
+
+// heldFoundryGmailAccount is the row of a, a sign-in read from the store,
+// while it still holds what was read: that very token (which a new sign-in's
+// seal never repeats), or none.
+func heldFoundryGmailAccount(a *model.GmailAccount) (where string, args []any) {
+	if live, ok := a.Status.(model.GmailLive); ok {
+		return `id=? AND key_id=? AND token_sealed=?`, []any{a.ID, live.KeyID, live.Sealed}
+	}
+	return `id=? AND token_sealed IS NULL`, []any{a.ID}
+}
+
+// EndFoundryGmailAccount records that Google refused a's token: it is
+// cleared, and the row waits model.GmailEndedKept for its person to sign in
+// again. ErrNotFound when a is gone or signed in again meanwhile.
+func (s *mysqlDB) EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
+	if _, live := a.Status.(model.GmailLive); !live {
+		return fmt.Errorf("Gmail sign-in %s has ended already", a.ID)
+	}
+	where, args := heldFoundryGmailAccount(a)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_accounts SET token_sealed=NULL, key_id=NULL, ended_at=NOW(6) WHERE `+where, args...)
+}
+
+// DeleteFoundryGmailAccount deletes a, and hides the threads that read mail
+// through it (hideFoundryMailThreads), which the sweep then erases.
+// ErrNotFound, changing nothing, when a is gone or signed in again
+// meanwhile. The call's audit event, if it has one (a person
+// disconnecting), is staged with it, naming the row.
+func (s *mysqlDB) DeleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		where, args := heldFoundryGmailAccount(a)
+		var id string
+		err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_gmail_accounts WHERE `+where+` FOR UPDATE`, args...).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.deleteFoundryGmailAccount(ctx, a); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{ID: a.ID})
+	})
+}
+
+// deleteFoundryGmailAccount deletes the row of a, whose lock the caller
+// holds, once the threads that read through it are out of sight and still:
+// their live and held turns cancelled, each locked before its turns as
+// DeleteFoundryAgentThread locks them.
+func (s *mysqlDB) deleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_agent_threads WHERE gmail_account_id=? ORDER BY id FOR UPDATE`, a.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := scanStrings(rows); err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		`UPDATE foundry_agent_turns u JOIN foundry_agent_threads t ON t.id=u.thread_id SET u.status='cancelled', u.lease_owner=NULL, u.lease_until=NULL,
+  u.usd_micros=u.usd_micros+u.reserved_micros, u.reserved_micros=0, u.finished_at=NOW(6)
+WHERE t.gmail_account_id=? AND u.status IN ('held', 'queued', 'running')`,
+		`UPDATE foundry_agent_threads SET deleted_at=COALESCE(deleted_at, NOW(6)) WHERE gmail_account_id=?`,
+		`DELETE FROM foundry_gmail_accounts WHERE id=?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt, a.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MarkFoundryAgentThreadMailRead records, before Founder first asks Google
+// for mail in the thread, that it reads its person's Gmail through the
+// sign-in accountID; marking it again keeps the first time. ErrNotFound,
+// and nothing may be read, when the thread is gone, read through another
+// sign-in, or the sign-in isn't a live one of the thread's person.
+func (s *mysqlDB) MarkFoundryAgentThreadMailRead(ctx context.Context, workspaceID, id, accountID string) error {
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		var locked string
+		err := tx.db.QueryRowContext(ctx, `SELECT t.id FROM foundry_agent_threads t
+JOIN foundry_gmail_accounts a ON a.id=? AND a.workspace_id=t.workspace_id AND a.user_id=t.user_id AND a.ended_at IS NULL
+WHERE t.id=? AND t.workspace_id=? AND t.principal_kind=? AND t.deleted_at IS NULL AND (t.gmail_account_id IS NULL OR t.gmail_account_id=a.id)
+FOR UPDATE`, accountID, id, workspaceID, access.PrincipalUser.String()).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET gmail_account_id=?, gmail_read_at=COALESCE(gmail_read_at, NOW(6)) WHERE id=?`,
+			accountID, id)
+		return err
+	})
+}
+
+// dueFoundryMailThread is a marked thread t to erase: its sign-in is gone,
+// or it first read mail longer ago than its argument (microseconds). It
+// reads marked threads only (foundry_agent_threads_gmail_idx).
+const dueFoundryMailThread = `t.gmail_account_id IS NOT NULL AND (t.gmail_read_at < NOW(6) - INTERVAL ? MICROSECOND
+  OR NOT EXISTS (SELECT 1 FROM foundry_gmail_accounts a WHERE a.id=t.gmail_account_id))`
+
+// SweepFoundryGmail deletes the sign-ins Google ended model.GmailEndedKept
+// ago and the expired states, then erases up to limit marked threads whose
+// sign-in is gone or that first read mail model.GmailThreadKept ago, hidden
+// ones too (purgeFoundryAgentThreadText, and a Slack direct message's
+// mapping), each in a transaction of its own, and returns how many. One
+// that fails doesn't stop the rest.
+func (s *mysqlDB) SweepFoundryGmail(ctx context.Context, limit int) (int, error) {
+	if limit < 1 {
+		return 0, fmt.Errorf("a Gmail sweep has a limit")
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_gmail_accounts WHERE ended_at < NOW(6) - INTERVAL ? MICROSECOND`,
+		model.GmailEndedKept.Microseconds()); err != nil {
+		return 0, err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_gmail_states WHERE expires_at < NOW(6)`); err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id FROM foundry_agent_threads t WHERE `+dueFoundryMailThread+` LIMIT ?`,
+		model.GmailThreadKept.Microseconds(), limit)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil {
+		return 0, err
+	}
+	purged := 0
+	var failed error
+	for _, id := range ids {
+		err := s.inTx(ctx, func(tx *mysqlDB) error {
+			// Due again under the lock: another worker may have erased it.
+			var locked string
+			err := tx.db.QueryRowContext(ctx, `SELECT t.id FROM foundry_agent_threads t WHERE t.id=? AND `+dueFoundryMailThread+` FOR UPDATE`,
+				id, model.GmailThreadKept.Microseconds()).Scan(&locked)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if err := tx.purgeFoundryAgentThreadText(ctx, id); err != nil {
+				return err
+			}
+			return tx.purgeFoundrySlackThreadsOf(ctx, id)
+		})
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			failed = errors.Join(failed, fmt.Errorf("erase Founder thread %s: %w", id, err))
+		default:
+			purged++
+		}
+	}
+	return purged, failed
+}
+
+// PurgeFoundryGmail deletes a deleted workspace's Gmail sign-ins and states;
+// the sweep then erases the threads that read through them. It runs plain
+// statements, so its host may run it in the transaction that deletes the
+// workspace (InTx); running it again changes nothing. It never calls
+// Google: each person's Google account still lists the app.
+func (s *mysqlDB) PurgeFoundryGmail(ctx context.Context, workspaceID string) error {
+	for _, stmt := range []string{
+		`DELETE FROM foundry_gmail_states WHERE workspace_id=?`,
+		`DELETE FROM foundry_gmail_accounts WHERE workspace_id=?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt, workspaceID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
