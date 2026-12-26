@@ -158,3 +158,48 @@ func TestPayPalSnapshot(t *testing.T) {
 		t.Fatal("dispute update didn't replace the existing row")
 	}
 }
+
+// PayPal lists the disputes updated in its last 180 days: an older one stays
+// as stored, and one updated since that it no longer lists goes, however long
+// ago it was opened.
+func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	day := func(days int) string { return now.AddDate(0, 0, -days).Format(time.RFC3339) }
+	disputes := map[string][2]string{ // opened, updated
+		"AGED":   {day(400), day(200)},
+		"GONE":   {day(400), day(20)},
+		"LISTED": {day(30), day(10)},
+	}
+	var later atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, detail := strings.CutPrefix(r.URL.Path, "/v1/customer/disputes/")
+		switch {
+		case r.URL.Path == "/v1/oauth2/token":
+			fmt.Fprint(w, `{"access_token":"fixture-token"}`)
+		case detail:
+			fmt.Fprintf(w, `{"dispute_id":%q,"create_time":%q,"update_time":%q,"status":"RESOLVED","reason":"OTHER"}`, id, disputes[id][0], disputes[id][1])
+		case r.URL.Path == "/v1/customer/disputes" && later.Load():
+			fmt.Fprint(w, `{"items":[{"dispute_id":"LISTED"}]}`)
+		case r.URL.Path == "/v1/customer/disputes":
+			fmt.Fprint(w, `{"items":[{"dispute_id":"AGED"},{"dispute_id":"GONE"},{"dispute_id":"LISTED"}]}`)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	f := newFixture(t, "http://unused", "paypal", fmt.Sprintf(`{"clientId":"fixture","startDate":%q}`, day(900)), plan{code: "free"})
+	endpoints := connector.DefaultEndpoints()
+	endpoints.PayPal = server.URL
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	f.run(t, "paypal-first")
+	first := f.snapshotRows(t, "disputes")
+	if len(first) != 3 {
+		t.Fatalf("disputes = %v", first)
+	}
+	later.Store(true)
+	f.run(t, "paypal-later")
+	got := f.snapshotRows(t, "disputes")
+	if want := slices.DeleteFunc(first, func(row string) bool { return strings.Contains(row, "GONE") }); !slices.Equal(got, want) {
+		t.Fatalf("disputes = %v, want %v", got, want)
+	}
+}
