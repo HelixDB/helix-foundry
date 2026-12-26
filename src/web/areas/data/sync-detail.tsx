@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ConnectorSync } from "../../../shared/wfe";
 import {
   CopyButton,
@@ -75,16 +76,7 @@ export function SyncDetailDialog({
           { label: "Finished", value: at(s.finishedAt) },
           { label: "Duration", value: syncDuration(s) },
           { label: "Attempts", value: formatNumber(s.attempts || 0) },
-          ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
-            ? [
-                {
-                  label: "Last progress",
-                  value: s.lastProgressAt
-                    ? at(s.lastProgressAt)
-                    : "No rows read yet",
-                },
-              ]
-            : []),
+          ...runningFacts(s, at),
           ...(next ? [{ label: "Next attempt", value: at(next, true) }] : []),
           // The rows its tables held once it ended, not the rows it
           // changed (as the connection's Recent syncs says).
@@ -121,4 +113,25 @@ export function SyncDetailDialog({
       )}
     </Dialog>
   );
+}
+
+/** What a running sync's attempt says of how far it is; none once it ends. */
+function runningFacts(s: ConnectorSync, at: (iso: string) => ReactNode) {
+  if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return [];
+  return [
+    s.tablesTotal && {
+      label: "Tables done",
+      value: `${s.tablesDone || 0} of ${s.tablesTotal}`,
+    },
+    s.currentTable && { label: "Reading", value: s.currentTable },
+    { label: "Rows read", value: formatNumber(s.rowsRead || 0) },
+    s.waitingOnReport && {
+      label: "Waiting",
+      value: "For the vendor's report",
+    },
+    {
+      label: "Last progress",
+      value: s.lastProgressAt ? at(s.lastProgressAt) : "No rows read yet",
+    },
+  ].filter((fact) => !!fact);
 }

@@ -11565,6 +11565,28 @@
           "type": "string",
           "format": "date-time",
           "description": "When its latest attempt last read rows from the source, written at most\nevery 30 seconds while it reads: unset until the attempt reads a row,\nand while it is queued. A running sync with a recent one is reading."
+        },
+        "tablesTotal": {
+          "type": "integer",
+          "format": "int32",
+          "description": "While it runs: the tables a full read reads and how many of them it has\nfinished. Both 0 before the first table and for a read of changes."
+        },
+        "tablesDone": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "currentTable": {
+          "type": "string",
+          "description": "While it runs, the table being read; empty when one pass reads several."
+        },
+        "rowsRead": {
+          "type": "string",
+          "format": "int64",
+          "description": "While it runs, the rows its attempt has read from the source, as of the\nlast write of its progress, which can be later than last_progress_at."
+        },
+        "waitingOnReport": {
+          "type": "boolean",
+          "description": "While it runs, whether it waits for the vendor to build a report."
         }
       },
       "description": "ConnectorSync is one run copying a connector's tables into snapshots."

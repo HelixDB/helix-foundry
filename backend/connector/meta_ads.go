@@ -1294,7 +1294,9 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 		for i, job := range batch {
 			err := failed[i]
 			if err == nil {
+				waited := reportWait(ctx)
 				err = c.await(ctx, job)
+				waited()
 			}
 			if err != nil {
 				jobs, err := c.retry(r, job, err, account)
