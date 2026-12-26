@@ -368,6 +368,10 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if err != nil {
 			return nil, err
 		}
+		if kind.Name() == "ebay" && connector.EbaySellerChanged(current.Config, settings) {
+			return nil, status.Error(codes.InvalidArgument,
+				"this refresh token reads another eBay seller; create a new connection for that seller")
+		}
 		discovery = &d
 		excluded, err := excludedTables(kind, config, d, current.ExcludedTables)
 		if err != nil {

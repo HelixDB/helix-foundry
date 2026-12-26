@@ -52,6 +52,7 @@ import {
   amazonSecretPair,
   discover,
   documentStreams,
+  ebaySeller,
   hint,
   kinds,
   mongoURI,
@@ -2276,6 +2277,14 @@ export const dataRoutes: MockRoute[] = [
                 "a REST definition with a window can change only its request_limit, its allow_empty and the window's days; create a new REST connection for anything else",
               );
           }
+          if (
+            c.kind === "ebay" &&
+            ebaySeller(tested.source.secret) !== ebaySeller(c.source.secret)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "this refresh token reads another eBay seller; create a new connection for that seller",
+            );
           if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)

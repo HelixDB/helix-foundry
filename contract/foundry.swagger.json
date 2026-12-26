@@ -12032,7 +12032,7 @@
           "description": "Write only: JSON with client_secret, refresh_token and, for the EU and UK\nsellers eBay requires signed Finances requests of, signing_key_jwe and\nsigning_key_private. Omit when updating the settings to keep it."
         }
       },
-      "description": "EbayConnectorConfig reads one eBay seller's transactions, payouts and orders."
+      "description": "EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.\nAn update whose refresh token reads another seller is refused."
     },
     "v1EventSourceCapacity": {
       "type": "object",

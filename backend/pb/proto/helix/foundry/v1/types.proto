@@ -5822,6 +5822,7 @@ message RESTConnectorConfig {
 }
 
 // EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.
+// An update whose refresh token reads another seller is refused.
 message EbayConnectorConfig {
   // The app's App ID.
   string client_id = 1;

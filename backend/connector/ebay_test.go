@@ -39,6 +39,10 @@ func ebayFake(t *testing.T, pages func(path, offset string) (int, string)) (Kind
 		if r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("X-EBAY-C-MARKETPLACE-ID") != "EBAY_DE" {
 			t.Error("missing authorization or marketplace")
 		}
+		if r.URL.Path == "/commerce/identity/v1/user/" {
+			fmt.Fprint(w, `{"userId":"ada","username":"ada-shop"}`)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/sell/finances/") {
 			m := input.FindStringSubmatch(r.Header.Get("Signature-Input"))
 			signature, err := base64.StdEncoding.DecodeString(strings.Trim(strings.TrimPrefix(r.Header.Get("Signature"), "sig1="), ":"))
@@ -173,6 +177,10 @@ func TestEbaySigningKey(t *testing.T) {
 		}
 		if r.Header.Get("Signature")+r.Header.Get("Signature-Input")+r.Header.Get("x-ebay-signature-key") != "" {
 			t.Errorf("signed %s without a key", r.URL.Path)
+		}
+		if r.URL.Path == "/commerce/identity/v1/user/" {
+			fmt.Fprint(w, `{"userId":"ada"}`)
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))

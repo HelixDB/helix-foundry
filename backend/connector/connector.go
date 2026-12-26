@@ -646,7 +646,7 @@ type Endpoints struct {
 	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
 	GoogleAds string
 	// Ebay is eBay's REST API root (tokens and Fulfillment); EbayFinances the
-	// Finances API's.
+	// Finances and Identity APIs'.
 	Ebay         string
 	EbayFinances string
 	// AmazonSeller is the Selling Partner API's root, "{region}" where the

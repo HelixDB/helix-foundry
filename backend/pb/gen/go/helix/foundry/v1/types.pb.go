@@ -30551,6 +30551,7 @@ func (x *RESTConnectorConfig) GetCredential() string {
 }
 
 // EbayConnectorConfig reads one eBay seller's transactions, payouts and orders.
+// An update whose refresh token reads another seller is refused.
 type EbayConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

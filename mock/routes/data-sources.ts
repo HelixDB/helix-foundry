@@ -414,12 +414,20 @@ function ebayGrant(secret: string): Record<string, string> {
   }
 }
 
+/** The seller a refresh token reads, which a connection never changes. */
+export const ebaySeller = (secret: string) =>
+  ebayGrant(secret).refresh_token?.includes("other") ? "other" : "ada";
+
 /** ebay.go's Discover; eBay asks a marketplace's seller in the EU or the UK to sign. */
 function discoverEbay(s: { ebay: EbayConnectorConfig }, secret: string) {
   const grant = ebayGrant(secret);
   if (grant.refresh_token!.includes("bad"))
     return refused(
       "eBay rejected the grant; check the app keys and renew consent",
+    );
+  if (grant.refresh_token!.includes("noidentity"))
+    return refused(
+      "eBay refused the seller's identity (HTTP 403); check that the seller's consent grants the scope https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
     );
   if (
     /^EBAY_(AT|BE|DE|ES|FR|GB|IE|IT|NL|PL)/.test(s.ebay.marketplaceId || "") &&

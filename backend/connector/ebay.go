@@ -20,6 +20,7 @@ import (
 const (
 	ebayFinancesScope    = "https://api.ebay.com/oauth/api_scope/sell.finances"
 	ebayFulfillmentScope = "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly"
+	ebayIdentityScope    = "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"
 	ebayTimestamp        = "2006-01-02T15:04:05.000Z"
 	maxEbayPages         = 20_000
 )
@@ -30,6 +31,8 @@ const (
 // month takes about 12 requests. With a signing key, Finances requests carry
 // eBay's digital signature, which it requires for EU and UK sellers only.
 type ebayKind struct {
+	// api is api.ebay.com, finances apiz.ebay.com, which serves the seller's
+	// identity too.
 	api, finances string
 	http          *http.Client
 }
@@ -38,6 +41,17 @@ type EbaySettings struct {
 	ClientID      string `json:"client_id"`
 	MarketplaceID string `json:"marketplace_id"`
 	HistoryStart  string `json:"history_start,omitempty"`
+	// SellerID is eBay's id of the account read, as the last test found it.
+	SellerID string `json:"seller_id,omitempty"`
+}
+
+// EbaySellerChanged reports whether next, as a test found it, reads another
+// seller than current: the rows kept from before the window would mix two
+// sellers' money.
+func EbaySellerChanged(current, next json.RawMessage) bool {
+	was, errWas := ebaySettingsOf(current)
+	now, errNow := ebaySettingsOf(next)
+	return errWas != nil || errNow != nil || was.SellerID != now.SellerID
 }
 
 type ebaySecret struct {
@@ -329,6 +343,7 @@ func (t ebayTable) table() Table {
 
 // Discover reads yesterday's first page of every list, so a missing scope, or
 // a signature eBay requires or refuses, fails the test rather than a later sync.
+// A test also puts the seller it reads in the settings (EbaySellerChanged).
 func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	var d Discovery
 	var c *ebayClient
@@ -337,6 +352,11 @@ func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 		if c, err = k.client(src); err != nil {
 			return d, err
 		}
+		settings := c.settings
+		if settings.SellerID, err = c.seller(ctx); err != nil {
+			return d, err
+		}
+		d.Settings = encodeJSON(settings)
 	}
 	for _, t := range ebayTables {
 		if c != nil {
@@ -404,7 +424,7 @@ func (k *ebayKind) client(src Source) (*ebayClient, error) {
 		return nil, err
 	}
 	return &ebayClient{kind: k, settings: s, secret: secret, oauth: oauth2.Config{
-		ClientID: s.ClientID, ClientSecret: secret.ClientSecret, Scopes: []string{ebayFinancesScope, ebayFulfillmentScope},
+		ClientID: s.ClientID, ClientSecret: secret.ClientSecret, Scopes: []string{ebayFinancesScope, ebayFulfillmentScope, ebayIdentityScope},
 		Endpoint: oauth2.Endpoint{TokenURL: k.api + "/identity/v1/oauth2/token", AuthStyle: oauth2.AuthStyleInHeader},
 	}}, nil
 }
@@ -467,54 +487,80 @@ func (c *ebayClient) signatureRefusal(body []byte) error {
 	}
 }
 
-// page reads one page and the list's total.
-func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, offset int) ([]json.RawMessage, int, error) {
+// get sends one GET, signed for the Finances API when there is a key, and
+// returns the answer's body, empty for a 204. A refusal names what it read and
+// the scope that needs.
+func (c *ebayClient) get(ctx context.Context, target, what, scope string) ([]byte, error) {
 	if err := c.access(ctx); err != nil {
-		return nil, 0, err
-	}
-	host := c.kind.api
-	if t.signed {
-		host = c.kind.finances
-	}
-	query := url.Values{"limit": {t.limit}, "offset": {strconv.Itoa(offset)}, "filter": {t.filter + ":[" +
-		from.UTC().Format(ebayTimestamp) + ".." + to.UTC().Add(-time.Millisecond).Format(ebayTimestamp) + "]"}}
-	if t.sort != "" {
-		query.Set("sort", t.sort)
+		return nil, err
 	}
 	status, body, err := fetch(ctx, c.kind.http, func() (*http.Request, error) {
-		req, err := http.NewRequest(http.MethodGet, host+t.prefix()+t.path+"?"+query.Encode(), nil)
+		req, err := http.NewRequest(http.MethodGet, target, nil)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.token.AccessToken)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("X-EBAY-C-MARKETPLACE-ID", c.settings.MarketplaceID)
-		if t.signed && c.secret.key != nil {
+		if scope == ebayFinancesScope && c.secret.key != nil {
 			c.sign(req, time.Now())
 		}
 		return req, nil
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return nil, 0, refused(nil, "eBay could not be reached for %s", t.name)
+		return nil, refused(nil, "eBay could not be reached for %s", what)
 	}
 	if status >= http.StatusBadRequest {
 		if err := c.signatureRefusal(body); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 	switch status {
-	case http.StatusNoContent:
-		return nil, 0, nil
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, 0, rejectedCredential(c.kind.DisplayName(), nil, "eBay refused %s (HTTP %d); check the granted scopes", t.name, status)
-	case http.StatusTooManyRequests:
-		return nil, 0, refused(&RateLimitError{Until: time.Now().Add(time.Hour)}, "eBay is limiting this app's requests; Helix will retry")
 	case http.StatusOK:
-	default:
-		return nil, 0, refused(nil, "eBay %s failed (HTTP %d)", t.name, status)
+		return body, nil
+	case http.StatusNoContent:
+		return nil, nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, rejectedCredential(c.kind.DisplayName(), nil, "eBay refused %s (HTTP %d); check that the seller's consent grants the scope %s", what, status, scope)
+	case http.StatusTooManyRequests:
+		return nil, refused(&RateLimitError{Until: time.Now().Add(time.Hour)}, "eBay is limiting this app's requests; Helix will retry")
+	}
+	return nil, refused(nil, "eBay %s failed (HTTP %d)", what, status)
+}
+
+// seller is eBay's id for whose account the refresh token reads, which stays
+// theirs when they change their username.
+func (c *ebayClient) seller(ctx context.Context) (string, error) {
+	body, err := c.get(ctx, c.kind.finances+"/commerce/identity/v1/user/", "the seller's identity", ebayIdentityScope)
+	if err != nil {
+		return "", err
+	}
+	var user struct {
+		UserID string `json:"userId"`
+	}
+	if json.Unmarshal(body, &user) != nil || user.UserID == "" {
+		return "", refused(nil, "eBay did not say whose account the refresh token reads")
+	}
+	return user.UserID, nil
+}
+
+// page reads one page and the list's total.
+func (c *ebayClient) page(ctx context.Context, t ebayTable, from, to time.Time, offset int) ([]json.RawMessage, int, error) {
+	host, scope := c.kind.api, ebayFulfillmentScope
+	if t.signed {
+		host, scope = c.kind.finances, ebayFinancesScope
+	}
+	query := url.Values{"limit": {t.limit}, "offset": {strconv.Itoa(offset)}, "filter": {t.filter + ":[" +
+		from.UTC().Format(ebayTimestamp) + ".." + to.UTC().Add(-time.Millisecond).Format(ebayTimestamp) + "]"}}
+	if t.sort != "" {
+		query.Set("sort", t.sort)
+	}
+	body, err := c.get(ctx, host+t.prefix()+t.path+"?"+query.Encode(), t.name, scope)
+	if err != nil || body == nil {
+		return nil, 0, err
 	}
 	var out map[string]json.RawMessage
 	var total int

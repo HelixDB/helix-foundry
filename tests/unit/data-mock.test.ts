@@ -1695,6 +1695,16 @@ describe("testing and creating", () => {
     const synced = ok<{ connector: Connector }>(
       call("GET", `${base()}/connectors/${id}`),
     ).connector;
+    // A new token of the same seller, never another's.
+    const edit = (refresh_token: string) =>
+      call("PATCH", `${base()}/connectors/${id}`, {
+        config: ebay("EBAY_US", { ...keys, refresh_token }),
+      });
+    ok(edit("ada-renewed"));
+    expect(refusal(edit("other")).message).toContain("another eBay seller");
+    expect(
+      test(ebay("EBAY_US", { ...keys, refresh_token: "noidentity" })).message,
+    ).toContain("commerce.identity.readonly");
     // Every column the backend's tables declare, and no other.
     const declared = [
       ...readFileSync("backend/connector/ebay.go", "utf8").matchAll(
