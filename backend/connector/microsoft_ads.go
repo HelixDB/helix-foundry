@@ -25,6 +25,8 @@ const (
 	microsoftAdsPath     = "/Reporting/v13/GenerateReport/"
 	microsoftAdsZipLimit = 64 << 20
 	microsoftAdsCSVLimit = 256 << 20
+	// microsoftAdsTestTime bounds a test, inside the 60s the site waits for one.
+	microsoftAdsTestTime = 40 * time.Second
 )
 
 // Microsoft Ads reads one account in monthly chunks without report segments.
@@ -144,32 +146,30 @@ func microsoftAdsTable() Table {
 	return t
 }
 
+// Discover takes an accepted report request as proof of access. Microsoft
+// may take minutes to build the report, longer than a person's test waits,
+// so a test has no preview.
 func (k *microsoftAdsKind) Discover(ctx context.Context, src Source) (Discovery, error) {
-	table := microsoftAdsTable()
-	if !src.ForSync {
-		c, err := k.client(src)
-		if err != nil {
-			return Discovery{}, err
-		}
-		_, end, err := c.settings.window(time.Now())
-		if err != nil {
-			return Discovery{}, err
-		}
-		err = c.read(ctx, end, end, func(row map[string]any) error {
-			if len(table.Preview) < 5 {
-				b, err := json.Marshal(row)
-				if err != nil {
-					return err
-				}
-				table.Preview = append(table.Preview, b)
-			}
-			return nil
-		})
-		if err != nil {
-			return Discovery{}, err
-		}
+	tables := Discovery{Tables: []Table{microsoftAdsTable()}}
+	if src.ForSync {
+		return tables, nil
 	}
-	return Discovery{Tables: []Table{table}}, nil
+	c, err := k.client(src)
+	if err != nil {
+		return Discovery{}, err
+	}
+	_, end, err := c.settings.window(time.Now())
+	if err != nil {
+		return Discovery{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, microsoftAdsTestTime)
+	defer cancel()
+	if _, err := c.submit(ctx, end, end); errors.Is(err, context.DeadlineExceeded) {
+		return Discovery{}, refused(err, "Microsoft Ads took too long to answer; try again")
+	} else if err != nil {
+		return Discovery{}, err
+	}
+	return tables, nil
 }
 
 func (k *microsoftAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
@@ -314,9 +314,9 @@ func microsoftAdsDate(t time.Time) map[string]int {
 	return map[string]int{"Year": t.Year(), "Month": int(t.Month()), "Day": t.Day()}
 }
 
-func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, write func(map[string]any) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
+// submit asks for the campaign report of start to end and returns its
+// request's ID.
+func (c *microsoftAdsClient) submit(ctx context.Context, start, end time.Time) (string, error) {
 	cols := make([]string, 0, len(microsoftAdsColumns))
 	for _, col := range microsoftAdsColumns {
 		cols = append(cols, col.field)
@@ -333,10 +333,20 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 	}
 	var job struct{ ReportRequestId string }
 	if err := c.call(ctx, "Submit", map[string]any{"ReportRequest": payload}, &job); err != nil {
-		return err
+		return "", err
 	}
 	if job.ReportRequestId == "" || len(job.ReportRequestId) > 40 {
-		return refused(nil, "Microsoft Ads returned no valid report request ID")
+		return "", refused(nil, "Microsoft Ads returned no valid report request ID")
+	}
+	return job.ReportRequestId, nil
+}
+
+func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, write func(map[string]any) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	id, err := c.submit(ctx, start, end)
+	if err != nil {
+		return err
 	}
 	for {
 		var out struct {
@@ -345,7 +355,7 @@ func (c *microsoftAdsClient) read(ctx context.Context, start, end time.Time, wri
 				ReportDownloadUrl string
 			}
 		}
-		if err := c.call(ctx, "Poll", job, &out); err != nil {
+		if err := c.call(ctx, "Poll", map[string]string{"ReportRequestId": id}, &out); err != nil {
 			return err
 		}
 		status := out.ReportRequestStatus

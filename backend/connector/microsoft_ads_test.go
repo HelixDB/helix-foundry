@@ -2,7 +2,9 @@ package connector
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -228,6 +230,36 @@ func microsoftAdsAnswers(t *testing.T, token, submit, poll http.HandlerFunc) (*m
 	return &microsoftAdsKind{base: srv.URL, login: srv.URL, http: srv.Client(), files: srv.Client()}, Source{
 		Settings: json.RawMessage(`{"client_id":"01234567-89ab-cdef-0123-456789abcdef","customer_id":"101","account_id":"202"}`),
 		Secret:   `{"client_secret":"synthetic-secret","refresh_token":"synthetic-refresh","developer_token":"synthetic-dev-token"}`}
+}
+
+// A test proves access by the report request Microsoft accepts: it never
+// waits for the report, which can take minutes, and gives up before the
+// site does.
+func TestMicrosoftAdsDiscover(t *testing.T) {
+	poll := func(http.ResponseWriter, *http.Request) { t.Error("a test waited for its report") }
+	kind, src := microsoftAdsAnswers(t, nil, nil, poll)
+	d, err := kind.Discover(t.Context(), src)
+	if err != nil || len(d.Tables) != 1 || d.Tables[0].Name != "campaign_daily" || d.Tables[0].Preview != nil {
+		t.Fatalf("discover = %+v, %v", d, err)
+	}
+	if microsoftAdsTestTime >= time.Minute {
+		t.Fatalf("a test may take %s, past the site's 60s", microsoftAdsTestTime)
+	}
+
+	kind, src = microsoftAdsAnswers(t, nil, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, poll)
+	var rejected *AuthError
+	if _, err := kind.Discover(t.Context(), src); !errors.As(err, &rejected) {
+		t.Fatalf("an account the user can't read: %v", err)
+	}
+
+	hung := make(chan struct{})
+	kind, src = microsoftAdsAnswers(t, nil, func(http.ResponseWriter, *http.Request) { <-hung }, poll)
+	t.Cleanup(func() { close(hung) })
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := kind.Discover(ctx, src); !strings.Contains(refusedMessage(t, err), "took too long") {
+		t.Fatalf("a hung service: %v", err)
+	}
 }
 
 // Stored days stand only before what a sync could read: the default window's
