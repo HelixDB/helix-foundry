@@ -2076,6 +2076,53 @@ func TestMicrosoftAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+// A connection keeps days Microsoft no longer serves, so an edit takes a new
+// credential for its account and refuses another account's.
+func TestMicrosoftAdsKeepsItsAccount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			fmt.Fprint(w, `{"access_token":"fixture-token","expires_in":3600}`)
+			return
+		}
+		fmt.Fprint(w, `{"ReportRequestId":"fixture-report"}`)
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.MicrosoftAds, endpoints.MicrosoftLogin = server.URL, server.URL
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(customer, account, refreshToken string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: customer, AccountId: account,
+			CredentialsJson: fmt.Sprintf(`{"client_secret":"fixture-client","refresh_token":%q,"developer_token":"fixture-developer"}`, refreshToken),
+		}}}
+	}
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Ads", Config: config("101", "202", "first")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(customer, account string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(customer, account, "second")})
+		return err
+	}
+	stored := string(store.rows[id].SecretCiphertext)
+	for _, other := range [][2]string{{"101", "203"}, {"102", "202"}} {
+		if err := change(other[0], other[1]); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "create a new connection") {
+			t.Fatalf("account %v: %v", other, err)
+		}
+	}
+	if string(store.rows[id].SecretCiphertext) != stored {
+		t.Fatal("a refused edit stored its credential")
+	}
+	if err := change("101", "202"); err != nil {
+		t.Fatalf("a renewed refresh token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) == stored {
+		t.Fatal("the renewed refresh token was not stored")
+	}
+}
+
 // A Google Ads connector stores its manager account, its accounts as
 // 10 digits and its first day of history; the credential never comes back.
 func TestGoogleAdsConnectorConfig(t *testing.T) {
