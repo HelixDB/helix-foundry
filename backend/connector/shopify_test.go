@@ -1108,6 +1108,34 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatalf("the cursor is %s old", age)
 		}
 	})
+	// Sales join the cursor before a full read has stored them, and only
+	// where the settings ask for them.
+	t.Run("sales in the cursor", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		k, src := shopifyTestKind(t, s), shopifySalesSource(s)
+		start, err := k.Start(ctx, src, shopifyTablesOf("orders"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := k.Changes(ctx, src, shopifyTablesOf("orders"), cursorOf("gid://shopify/Shop/1", at, "orders"), &shopifyChanges{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		without, err := k.Changes(ctx, shopifySource(s), shopifyTablesOf("orders"), cursorOf("gid://shopify/Shop/1", at, "orders"), &shopifyChanges{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cursor := range []struct {
+			raw  json.RawMessage
+			want []string
+		}{{start.Cursor, []string{"fulfillment_lines", "orders", "sales"}}, {next, []string{"fulfillment_lines", "orders", "sales"}},
+			{without, []string{"fulfillment_lines", "orders"}}} {
+			var c shopifyCursor
+			if err := json.Unmarshal(cursor.raw, &c); err != nil || !slices.Equal(slices.Sorted(maps.Keys(c.Tables)), cursor.want) {
+				t.Errorf("cursor = %s, %v, want tables %v", cursor.raw, err, cursor.want)
+			}
+		}
+	})
 	// The lines alone are reset, and their time stays so the next change read
 	// takes in what this one missed, unless their own full read is due by then.
 	t.Run("lines that can't be read", func(t *testing.T) {

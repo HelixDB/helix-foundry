@@ -406,7 +406,8 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
 // leaves out was deleted, and goes. The fulfillments' lines and the sessions
-// report come last, and one that fails, fails alone (TableFailer).
+// report come last, and one that fails, fails alone (TableFailer), as sales
+// past what one table may hold do.
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -423,10 +424,18 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	write := func(table string, row map[string]any) error {
-		if w := rows[table]; w != nil && asked[table] {
-			return w.Write(row)
+		w := rows[table]
+		if w == nil || !asked[table] {
+			return nil
 		}
-		return nil
+		err := w.Write(row)
+		if f, ok := w.(TableFailer); ok && err != nil && table == shopifySales {
+			// Failed here, the sales go no further and the pass goes on, so
+			// the store isn't read again for the other tables.
+			asked[table] = false
+			return f.FailTable(&TableLimitError{Message: "table " + table + " can't be synced: " + err.Error(), Err: err})
+		}
+		return err
 	}
 	if !c.granted("read_all_orders") {
 		// Kept: orders older than Shopify's window that the read can't see,
