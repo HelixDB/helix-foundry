@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/dig"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/objectstore"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
@@ -49,6 +49,9 @@ type Deps struct {
 	// sync; nil where none is sold.
 	Plans ports.PlanReader `optional:"true"`
 	AWS   aws.Config       `optional:"true"`
+	// Objects is the data bucket when the host keeps it elsewhere than S3
+	// (an install on Azure); nil, it is the S3 store AWS reaches.
+	Objects *objectstore.Store `optional:"true"`
 	// Accounts gives signed-in connectors their tokens; nil where none sign in.
 	Accounts ports.ProviderAccounts `optional:"true"`
 	// SlackRelay calls Slack for a standalone install's installs of Helix's
@@ -66,7 +69,8 @@ type syncQueue interface {
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
 	GetConnectorSync(ctx context.Context, workspaceID, id string) (*model.ConnectorSync, error)
 	GetActiveConnectorSync(ctx context.Context, workspaceID, connectorID string) (*model.ConnectorSync, error)
-	ListReplacedSnapshots(ctx context.Context, before time.Time, limit int) ([]*model.ReplacedSnapshot, error)
+	ListReplacedSnapshots(ctx context.Context, before time.Time, after model.ReplacedSnapshotCursor, limit int) (
+		[]*model.ReplacedSnapshot, model.ReplacedSnapshotCursor, error)
 	DeleteReplacedSnapshot(ctx context.Context, id string) error
 	ListPinnedSnapshotKeys(ctx context.Context) ([]string, error)
 	ListExpiredChangeBatches(ctx context.Context, before time.Time, limit int) ([]*model.ConnectorChangeBatch, error)
@@ -173,6 +177,9 @@ type Task struct {
 	releaseKinds []string
 	// spacing is how long an event source waits between syncs (foundry.events).
 	spacing model.EventSyncSpacing
+	// snapshotsSwept is where the sweep's pass over the replaced snapshots
+	// stands (sweepSnapshots).
+	snapshotsSwept model.ReplacedSnapshotCursor
 	// sourcesPurged is the last deleted event source the purge is done
 	// with, every one deleted before it done too (purgeEvents).
 	sourcesPurged model.FoundryEventSourcePurge
@@ -201,9 +208,9 @@ func New(d Deps) (*Task, error) {
 		return nil, err
 	}
 	// Event sources' batch objects share the bucket with the snapshots.
-	client := s3.NewFromConfig(d.AWS)
-	snapshots := snapshot.NewS3(client, d.Cfg.Foundry.Sync.DataBucket)
-	documents := document.New(client, d.Cfg.Foundry.Sync.DataBucket)
+	objects := objectstore.Or(d.Objects, d.AWS)
+	snapshots := snapshot.NewS3(objects.API, d.Cfg.Foundry.Sync.DataBucket)
+	documents := document.On(objects, d.Cfg.Foundry.Sync.DataBucket)
 	ev := d.Cfg.Foundry.Events
 	endpoints := connector.DefaultEndpoints()
 	endpoints.GitHubAppInstall = d.Cfg.Foundry.Connectors.GitHubAppInstallURL
@@ -319,12 +326,14 @@ func (t *Task) release(ctx context.Context) {
 	}
 }
 
-// sweepTemp removes the downloads, snapshot files, rendered pieces (the
-// events kind's) and Convex reads a killed container left behind: the
-// scratch volume outlives the container, and nothing else in the pod writes
-// there, and it runs before the worker claims its first sync.
+// sweepTemp removes the downloads (S3's and PostHog's exports), snapshot
+// files, rendered pieces (the events kind's), Convex reads and Triple Whale
+// stages a killed container left behind: the scratch volume outlives the
+// container. It runs before the worker claims its first sync, and by name:
+// the document worker shares the volume and sweeps its own.
 func (t *Task) sweepTemp(ctx context.Context) {
-	for _, pattern := range []string{"foundry-s3-*", "foundry-snapshot-*", "foundry-pieces-*", "foundry-convex-*"} {
+	for _, pattern := range []string{"foundry-s3-*", "foundry-posthog-*", "foundry-snapshot-*", "foundry-pieces-*", "foundry-convex-*",
+		"foundry-triple-whale-*"} {
 		matches, _ := filepath.Glob(filepath.Join(t.tempDir, pattern)) // the patterns are well formed
 		for _, m := range matches {
 			if err := os.RemoveAll(m); err != nil {
@@ -763,42 +772,60 @@ func (t *Task) reread(ctx context.Context) {
 	}
 }
 
-// sweep deletes purged documents (purge), then replaced snapshots that are
-// past the grace and pinned by no live load job (a deleted connector's
-// tables are among them), then change batches past their retention or of a
-// deleted connector.
+// sweep deletes purged documents (purge), then replaced snapshots
+// (sweepSnapshots), then change batches (sweepChangeBatches). Each logs its
+// failure and leaves the next to run.
 func (t *Task) sweep(ctx context.Context) {
 	t.purge(ctx)
-	replaced, err := t.queue.ListReplacedSnapshots(ctx, t.now().Add(-t.cfg.ReplacedSnapshotGrace), sweepBatch)
+	t.sweepSnapshots(ctx)
+	t.sweepChangeBatches(ctx)
+}
+
+// sweepSnapshots deletes the replaced snapshots of the next sweepBatch past
+// the grace that nothing reads (a deleted connector's tables are among them):
+// no live load job, and no current load whose subgraphs a reload may leave as
+// they are (ListReplacedSnapshots). It goes through them all a page a tick,
+// from where the last tick stopped, then starts over, so those it keeps, or
+// fails to delete, never hold back the rest. The cursor lives in memory: a
+// new worker starts from the oldest. Only this tick reads or moves it.
+//
+// The live jobs' snapshots are read first: a job that ends in between has
+// left its snapshots to its load, which the list then keeps.
+func (t *Task) sweepSnapshots(ctx context.Context) {
+	keys, err := t.queue.ListPinnedSnapshotKeys(ctx)
+	if err != nil {
+		log.From(ctx).Error("list pinned snapshots failed", "err", err)
+		return
+	}
+	pinned := map[string]bool{}
+	for _, k := range keys {
+		pinned[k] = true
+	}
+	replaced, next, err := t.queue.ListReplacedSnapshots(ctx, t.now().Add(-t.cfg.ReplacedSnapshotGrace), t.snapshotsSwept, sweepBatch)
 	if err != nil {
 		log.From(ctx).Error("list replaced snapshots failed", "err", err)
 		return
 	}
-	if len(replaced) > 0 {
-		keys, err := t.queue.ListPinnedSnapshotKeys(ctx)
-		if err != nil {
-			log.From(ctx).Error("list pinned snapshots failed", "err", err)
-			return
+	t.snapshotsSwept = next
+	for _, r := range replaced {
+		if pinned[r.S3Key] {
+			continue
 		}
-		pinned := map[string]bool{}
-		for _, k := range keys {
-			pinned[k] = true
+		if err := t.snapshots.Delete(ctx, r.S3Key); err != nil {
+			log.From(ctx).Warn("delete replaced snapshot failed", "key", r.S3Key, "err", err)
+			continue
 		}
-		for _, r := range replaced {
-			if pinned[r.S3Key] {
-				continue
-			}
-			if err := t.snapshots.Delete(ctx, r.S3Key); err != nil {
-				log.From(ctx).Warn("delete replaced snapshot failed", "key", r.S3Key, "err", err)
-				continue
-			}
-			if err := t.queue.DeleteReplacedSnapshot(ctx, r.ID); err != nil {
-				log.From(ctx).Warn("forget replaced snapshot failed", "id", r.ID, "err", err)
-				continue
-			}
-			snapshotsSwept.Inc()
+		if err := t.queue.DeleteReplacedSnapshot(ctx, r.ID); err != nil {
+			log.From(ctx).Warn("forget replaced snapshot failed", "id", r.ID, "err", err)
+			continue
 		}
+		snapshotsSwept.Inc()
 	}
+}
+
+// sweepChangeBatches deletes change batches past their retention or of a
+// deleted connector.
+func (t *Task) sweepChangeBatches(ctx context.Context) {
 	expired, err := t.queue.ListExpiredChangeBatches(ctx, t.now().Add(-t.cfg.ChangeRetention), sweepBatch)
 	if err != nil {
 		log.From(ctx).Error("list expired change batches failed", "err", err)

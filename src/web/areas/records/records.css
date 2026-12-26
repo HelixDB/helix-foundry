@@ -237,3 +237,22 @@
 .rx-types .og-count {
   margin-left: auto;
 }
+/* A version split into subgraphs lists its types under each subgraph's
+   name, with how many of them it lists when the list stops short. */
+.rx-type-group h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 500;
+}
+.rx-type-group small {
+  font-size: inherit;
+  font-weight: 400;
+}
+.rx-types .rx-type-group h3 {
+  margin: 0;
+  padding: 8px 16px 4px;
+}

@@ -231,7 +231,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		first := stopEarly("A")
 		revision := draft(ontologyID, "R")
 		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GP-V-A"), DryRun: true,
-			Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+			Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, 10))
 		assert.NotNil(t, storedState(t, first), "a revision keeps it")
 		require.NoError(t, db.CancelOntologyGeneration(ctx, ontologyID, revision.ID))
@@ -265,7 +265,7 @@ func TestOntologyGenerationProgress(t *testing.T) {
 		other := sampleOntology(t, db, workspaceID, "GP-ONT2").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, draft(ontologyID, "A"), 10))
 		revision := draft(other, "R")
-		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GP-V-X"), Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GP-V-X"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, 10))
 		got, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyRevisionLane)
 		require.NoError(t, err)

@@ -779,6 +779,12 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   page,
 }) => {
   await signIn(page);
+  // Sign-in lands on /ask, which then opens the ontology (a redirect). Once
+  // that page has rendered, the shell moves focus to its heading, so the
+  // handle is focused only after the shell has said the page's title.
+  await expect(
+    page.locator(".hf-sr-only[aria-live=polite][aria-atomic=true]"),
+  ).toHaveText(HELLO);
   const handle = page.getByRole("separator", {
       name: "Resize Threads",
     }),
@@ -1051,4 +1057,32 @@ test("drags and keys Founder's dock column, keeps it, and widens the sidebar onl
   await page.reload();
   await at(edge, 440);
   expect(await width()).toBe(440);
+});
+
+test("a page's heading takes the focus after a navigation, with no ring", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/members");
+  // From the keyboard, which is when a ring would show.
+  const link = page
+    .getByRole("complementary", { name: "Settings" })
+    .getByRole("link", { name: "Appearance" });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  const heading = page.getByRole("heading", { level: 1, name: "Appearance" });
+  await expect(heading).toBeFocused();
+  expect(await heading.evaluate((h) => getComputedStyle(h).outlineStyle)).toBe(
+    "none",
+  );
+  // The skip link focuses it the same way.
+  await page.goto("/settings/members");
+  const members = page.getByRole("heading", { level: 1, name: "Members" });
+  await expect(members).toBeVisible();
+  await page.locator(".hf-skip").focus();
+  await page.keyboard.press("Enter");
+  await expect(members).toBeFocused();
+  expect(await members.evaluate((h) => getComputedStyle(h).outlineStyle)).toBe(
+    "none",
+  );
 });

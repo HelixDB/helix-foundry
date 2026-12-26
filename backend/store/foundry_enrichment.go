@@ -147,7 +147,8 @@ ON DUPLICATE KEY UPDATE requested_at=NOW(6), attempts=0, last_load_id=NULL, done
 // cancelled, preparing and running ones are asked to cancel, and every step
 // is purged, so its files are swept; its pending purges end, as its
 // databases go with it; and its model providers drop their keys, a pending
-// one superseded; its automations pause and their live runs are cancelled;
+// one superseded; its live subgraph plans are cancelled; its automations
+// pause and their live runs are cancelled;
 // its dashboards' public snapshots are deleted; and its automation
 // suggestions are deleted, so none is written for it any more (a write in
 // flight finds its row gone and records nothing but what it spent).
@@ -170,6 +171,12 @@ WHERE ontology_id=? AND status='writing'`, ontologyID); err != nil {
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_enrichment_purges SET done_at=NOW(6) WHERE workspace_id=? AND done_at IS NULL`,
 		workspaceID); err != nil {
+		return err
+	}
+	// Its subgraph plans stop: none is run or proposed again.
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_ontology_plans
+SET state='cancelled', live_key=NULL, hold_reason=NULL, hold_entry=NULL, hold_detail=NULL, expires_at=NULL, revision=revision+1
+WHERE workspace_id=? AND live_key IS NOT NULL`, workspaceID); err != nil {
 		return err
 	}
 	// Its automations stop, and their live runs end with the Assistant turns

@@ -56,12 +56,25 @@ const FoundryResendMove FoundryResendReason = "move"
 // it.
 const FoundryResendLink FoundryResendReason = "link"
 
+// FoundryResendRemap is a document a subgraph reload's remap owes a read
+// again (contract 4.50.0): a route of the selection reads its set in the
+// version the load moved from or to, so what it wrote may differ. A resend
+// job never sends it (FoundryResendExtracted): an extracting job of the load
+// (a reload, an apply, an extract) reads it again in place, under that
+// job's budget, and ends it; until then it counts as a document the load
+// waits for (store.queueFoundryExtract). A failed resend job leaves it owed.
+const FoundryResendRemap FoundryResendReason = "remap"
+
 // FoundryResendKnown are the reasons this binary reads. A row of another
 // reason, as a later binary owes, is never listed, sent, ended, failed or
 // counted owed here: it stays as it is, for the binary that knows it, so
 // rolling back leaves it untouched.
 var FoundryResendKnown = []FoundryResendReason{FoundryResendApproval, FoundryResendDecisions, FoundryResendName, FoundryResendMove,
-	FoundryResendLink}
+	FoundryResendLink, FoundryResendRemap}
+
+// FoundryResendExtracted are the known reasons only an extracting job of the
+// load sends: a resend job is never queued for them, nor ends them.
+var FoundryResendExtracted = []FoundryResendReason{FoundryResendRemap}
 
 // FoundryResendFailEnds are the known reasons a failed resend job ends
 // (failFoundryResends): every one but a move, which waits for the job that

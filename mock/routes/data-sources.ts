@@ -25,7 +25,10 @@ import type {
   ConvexConnectorConfig,
   NotionConnectorConfig,
   KlaviyoConnectorConfig,
+  ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  PayPalConnectorConfig,
+  TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
   DealhubConnectorConfig,
@@ -119,6 +122,11 @@ import { layout, type Listed } from "./data-files";
 //   replacements is unavailable outside North America and India. A
 //   history start over two years back, or a first read longer than a sync
 //   attempt, is warned of as the backend warns.
+//   A Triple Whale shop (triple_whale.go) is any shop ID; one containing
+//   "missing" is a store the key's account hasn't connected (HTTP 500) and
+//   "refused" one Triple Whale won't take (403), and a key containing
+//   "limited" is past its rate limit: each fails the test. "bad" is
+//   rejected as above. Both tables' tests carry their rows.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -321,9 +329,13 @@ export const kinds: MockKind[] = [
     displayName: "Amazon Seller Central",
     requiresPro: false,
   },
+  { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "paypal", displayName: "PayPal", requiresPro: false },
+  { name: "mollie", displayName: "Mollie", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
+  { name: "rest", displayName: "REST API", requiresPro: true },
   { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
@@ -389,6 +401,103 @@ const object = (
   columns,
   rows,
 });
+
+const mollieScopes = new Map([
+  ["settlements", "settlements.read"],
+  ["current_settlements", "settlements.read"],
+  ["settlement_payments", "settlements.read payments.read profiles.read"],
+  ["settlement_captures", "settlements.read payments.read"],
+  ["settlement_refunds", "settlements.read refunds.read"],
+  ["settlement_chargebacks", "settlements.read payments.read"],
+  ["payments", "payments.read profiles.read"],
+  ["captures", "payments.read profiles.read"],
+  ["refunds", "refunds.read profiles.read"],
+  ["chargebacks", "payments.read profiles.read"],
+  ["balances", "balances.read"],
+  ["balance_transactions", "balances.read"],
+  ["invoices", "invoices.read"],
+]);
+const mollieLinks: Record<string, string[]> = {
+  settlements: ["balance_id", "invoice_id"],
+  payments: ["settlement_id"],
+  settlement_payments: ["settlement_id", "payment_id"],
+  settlement_captures: ["settlement_id", "payment_id"],
+  settlement_refunds: ["settlement_id", "payment_id"],
+  settlement_chargebacks: ["settlement_id", "payment_id"],
+  captures: ["payment_id"],
+  refunds: ["payment_id", "settlement_id"],
+  chargebacks: ["payment_id", "settlement_id"],
+  balance_transactions: ["balance_id"],
+};
+const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
+  name,
+  key: ["id"],
+  columns: [
+    "id",
+    "status",
+    "amount_value",
+    "amount_currency",
+    ...new Set([
+      ...(mollieLinks[name] ?? []),
+      ...(name === "current_settlements" ? ["observation"] : []),
+      ...(name === "settlement_captures" ? ["method"] : []),
+    ]),
+  ],
+  rows: 2,
+}));
+const mollieForeignKeys = Object.fromEntries(
+  Object.entries(mollieLinks).map(([table, columns]) => [
+    table,
+    columns.map((column) => ({
+      column,
+      referencedTable: (
+        {
+          balance_id: "balances",
+          invoice_id: "invoices",
+          settlement_id: "settlements",
+          payment_id: "payments",
+        } as Record<string, string>
+      )[column]!,
+      referencedColumn: "id",
+    })),
+  ]),
+);
+
+function prepareMollie(
+  raw: { apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!key) return invalid("enter a Mollie advanced access token");
+  return {
+    kind: "mollie",
+    settings: { mollie: {} },
+    secret: key,
+    workspaceId,
+  };
+}
+
+function discoverMollie(s: { mollie: { apiKey?: string } }, secret: string) {
+  const readable = (name: string) =>
+    !secret.includes("settlements-only") ||
+    name === "settlements" ||
+    name === "current_settlements";
+  return {
+    discovery: apiDiscovery(
+      mollieObjects,
+      mollieForeignKeys,
+      readable,
+      (name) =>
+        "Mollie token needs " +
+        mollieScopes
+          .get(name)!
+          .split(" ")
+          .filter((scope) => scope !== "settlements.read")
+          .join(", "),
+    ),
+    settings: s,
+  };
+}
 
 const stripeObjects = [
   object(
@@ -1595,6 +1704,7 @@ const googleObjects = [
       "web_view_link",
       "shared",
       "starred",
+      "document_exclusion",
     ],
     312,
   ),
@@ -1818,6 +1928,27 @@ const googlePdfs = [
   };
 });
 
+// The Sheets and Office files in Drive, as google.go writes their text.
+const googleOfficeFiles = [
+  {
+    name: "Supplier terms.xlsx",
+    content: "## Terms\n\nSupplier | Payment days\nGlobex | 14",
+  },
+  {
+    name: "Delivery terms.docx",
+    content: "Globex delivers within 14 days.",
+  },
+].map((f, i) => ({
+  ...f,
+  id: `1mockOffice${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-04T09:00:00.000Z") - i * 41 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -1988,8 +2119,20 @@ const googlePdfStream: MockStream = {
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-    "encrypted or damaged PDF, is kept but has no text to read.",
+    "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+    "says too_large in document_exclusion.",
   mediaType: "application/pdf",
+};
+const googleOfficeStream: MockStream = {
+  name: "office",
+  table: "files",
+  title: "Sheets and Office files",
+  description:
+    "Each Google Sheet, Excel (.xlsx) and Word (.docx) file that the connection's user can open and download " +
+    "in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
+    "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
+    "content was not read.",
+  mediaType: "text/markdown",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -3762,6 +3905,64 @@ export function slackAudiences(src: Source): MockAudiences | string {
   };
 }
 
+// Drive's files, as google.go reads them.
+function googleFileStreams(
+  keeps: ReturnType<typeof googleKeeps>,
+  syncedAt: string,
+) {
+  return [
+    {
+      stream: googleOfficeStream,
+      documents: googleOfficeFiles
+        .filter((f) => keeps(f.folder))
+        .map((f) => {
+          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+          return {
+            externalId: f.id,
+            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+            at: f.modifiedAt,
+            title: f.name,
+            url,
+            text: [
+              `# ${f.name}`,
+              "",
+              `Owner: ${f.owner}`,
+              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${f.id}`,
+              "",
+              f.content,
+              "",
+            ].join("\n"),
+          };
+        }),
+    },
+    {
+      stream: googlePdfStream,
+      documents: googlePdfs
+        .filter((p) => !p.withheld && keeps(p.folder))
+        .map((p) => {
+          const edited = p.name.includes("edited"),
+            at = edited ? syncedAt : p.modifiedAt;
+          return {
+            externalId: p.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version
+            // and a hash of its name, owner and link.
+            version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
+            at,
+            title: p.name,
+            url: p.link,
+            // The file as Drive holds it.
+            text: textPdf(
+              edited
+                ? p.pages.map((page) => [...page, `Edited at ${at}.`])
+                : p.pages,
+            ),
+          };
+        }),
+    },
+  ];
+}
+
 /**
  * The streams `src`'s kind has, each with the documents a sync at `syncedAt`
  * reads into it, newest first, or null when its settings turn it off, or
@@ -3945,30 +4146,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      {
-        stream: googlePdfStream,
-        documents: googlePdfs
-          .filter((p) => !p.withheld && keeps(p.folder))
-          .map((p) => {
-            const edited = p.name.includes("edited"),
-              at = edited ? syncedAt : p.modifiedAt;
-            return {
-              externalId: p.id,
-              // As a Doc's: "1|", the file's modified time, Drive's version
-              // and a hash of its name, owner and link.
-              version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
-              at,
-              title: p.name,
-              url: p.link,
-              // The file as Drive holds it.
-              text: textPdf(
-                edited
-                  ? p.pages.map((page) => [...page, `Edited at ${at}.`])
-                  : p.pages,
-              ),
-            };
-          }),
-      },
+      ...googleFileStreams(keeps, syncedAt),
     ];
   }
   if ("dealhub" in s)
@@ -7405,6 +7583,15 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["payments_balances", 2, []],
@@ -7420,8 +7607,10 @@ const shopifyObjects: [
   ],
   ["disputes", 3, [["order_id", "orders"]]],
 ];
-const shopifyTables = (): ApiObject[] =>
-  shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
+const shopifyTables = (): ApiObject[] => [
+  ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
+  object("daily_sessions", "day", ["day", "sessions"], 2),
+];
 const shopifyOrderTables = [
   "orders",
   "order_lines",
@@ -7473,23 +7662,46 @@ function shopifyShop(typed: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(host) ? host : "";
 }
 
+function shopifyStoreSettings(
+  raw: ShopifyConnectorConfig,
+): { shop: string; historyStart: string } | SourceError {
+  const shop = shopifyShop(String(raw.shop || ""));
+  if (!shop)
+    return invalid(
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
+    );
+
+  const today = new Date();
+  const historyStart =
+    String(raw.historyStart || "").trim() || isoDay(yearsBack(today, 2));
+  const date = new Date(`${historyStart}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    isNaN(date.getTime()) ||
+    isoDay(date) !== historyStart ||
+    historyStart < "2022-10-01" ||
+    historyStart > isoDay(today)
+  )
+    return invalid(
+      "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
+    );
+  return { shop, historyStart };
+}
+
 // shopify.go's Prepare: the store's permanent domain from its bare name,
 // its myshopify.com domain, or a URL of it or of its admin; the Client ID
 // trimmed; and a secret with no space, whose prefix only catches a field
 // swapped (an access token as a Client secret, a Client secret alone).
 function prepareShopify(
-  raw: { shop?: string; clientId?: string; apiKey?: string },
+  raw: ShopifyConnectorConfig,
   workspaceId: string,
 ): Source | SourceError {
-  const refuse = invalid(
-      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
-    ),
-    shop = shopifyShop(String(raw.shop || "")),
-    clientId = String(raw.clientId || "").trim(),
+  const store = shopifyStoreSettings(raw);
+  if ("message" in store) return store;
+  const clientId = String(raw.clientId || "").trim(),
     secret = String(raw.apiKey || "").trim(),
     // shopify.go's shopifySpace: a space or control character.
     spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
-  if (!shop) return refuse;
   if (spaced(clientId))
     return invalid(
       "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
@@ -7514,13 +7726,46 @@ function prepareShopify(
     kind: "shopify",
     settings: {
       shopify: {
-        shop,
+        ...store,
         ...(clientId ? { clientId } : {}),
       },
     },
     secret,
     workspaceId,
   };
+}
+
+function shopifyUnavailableTables(secret: string): Map<string, string> {
+  const why = new Map<string, string>(),
+    lack = (reason: string, ...tables: string[]) =>
+      tables.forEach((t) => why.has(t) || why.set(t, reason));
+  if (secret.includes("noscope")) {
+    lack(shopifyLacks("read_returns"), "returns", "return_lines");
+    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
+    lack(
+      shopifyLacks("read_shopify_payments_payouts"),
+      "payouts",
+      "balance_transactions",
+    );
+  }
+  if (secret.includes("noprotected"))
+    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+  if (secret.includes("nopayments"))
+    lack(
+      "the store doesn't use Shopify Payments",
+      "payments_balances",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    );
+  if (!secret.includes("withreports"))
+    lack(shopifyLacks("read_reports"), "daily_sessions");
+  else if (secret.includes("noprotected"))
+    lack(
+      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
+      "daily_sessions",
+    );
+  return why;
 }
 
 // shopify.go's Discover, in its words: a secret containing "bad" is
@@ -7558,31 +7803,10 @@ function discoverShopify(
     );
   if (secret.includes("nothing"))
     return refused(
-      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers or read_products to the app's version, release it, then test again",
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers, read_products or read_reports to the app's version, release it, then test again",
     );
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
-  const why = new Map<string, string>(),
-    lack = (reason: string, ...tables: string[]) =>
-      tables.forEach((t) => why.has(t) || why.set(t, reason));
-  if (secret.includes("noscope")) {
-    lack(shopifyLacks("read_returns"), "returns", "return_lines");
-    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
-    lack(
-      shopifyLacks("read_shopify_payments_payouts"),
-      "payouts",
-      "balance_transactions",
-    );
-  }
-  if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
-  if (secret.includes("nopayments"))
-    lack(
-      "the store doesn't use Shopify Payments",
-      "payments_balances",
-      "payouts",
-      "balance_transactions",
-      "disputes",
-    );
+  const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables(),
     Object.fromEntries(
@@ -8040,6 +8264,21 @@ const klaviyoObjects = [
     9310,
   ),
   object(
+    "flow_message_monthly",
+    ["flow_message_id", "send_channel", "month"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "month",
+      "flow_id",
+      "window_start",
+      "window_end",
+      "conversion_metric_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    480,
+  ),
+  object(
     "metrics",
     "id",
     [
@@ -8091,6 +8330,7 @@ const klaviyoObjects = [
       "metric_id",
       "message_id",
       "month",
+      "metric_month",
       "grouping",
       "count",
       "sum_value",
@@ -8152,6 +8392,7 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   flow_actions: [fk("flow_id", "flows", "id")],
   flow_messages: [fk("flow_action_id", "flow_actions", "id")],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
@@ -8297,7 +8538,11 @@ function discoverKlaviyo(
       : {}),
     ...(!filled.conversionMetricId
       ? Object.fromEntries(
-          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+          [
+            "campaign_message_stats",
+            "flow_message_daily",
+            "flow_message_monthly",
+          ].map((t) => [
             t,
             "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
           ]),
@@ -8357,8 +8602,8 @@ const META_ADS_BREAKDOWN_OPTIONS = [
 // meta_ads.go's probed object tables: those a token containing "nopixels"
 // may not read.
 const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
-// meta_ads.go's metaAdsFromActions, in its order: a product row carries
-// each, then each by attribution window.
+// meta_ads.go's metaAdsFromActions, in its order: a row of a breakdown
+// carries each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
   "purchases",
   "purchase_value",
@@ -8366,6 +8611,9 @@ const META_ADS_PRODUCT_ACTIONS = [
   "initiate_checkout",
   "landing_page_views",
 ];
+const META_ADS_WINDOW_COLUMNS = META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+  ["1d_click", "7d_click", "28d_click", "1d_view"].map((w) => `${m}_${w}`),
+);
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8377,6 +8625,27 @@ const META_ADS_ID_COLUMNS = [
   "campaign_id",
 ];
 const metaAdsObjects = [
+  object(
+    "ad_invoices",
+    "invoice_node_id",
+    [
+      "invoice_node_id",
+      "business_id",
+      "ad_account_ids",
+      "type",
+      "account_id",
+      "invoice_number",
+      "invoice_date",
+      "billing_period",
+      "amount",
+      "currency",
+      "due_date",
+      "amount_due",
+      "amount_due_currency",
+      "payment_status",
+    ],
+    2,
+  ),
   object(
     "ad_accounts",
     "account_id",
@@ -8480,8 +8749,10 @@ const metaAdsObjects = [
       "link_url",
       "url_tags",
       "image_url",
+      "image_hash",
       "thumbnail_url",
       "video_id",
+      "product_set_id",
       "effective_object_story_id",
       "instagram_permalink_url",
       "status",
@@ -8644,6 +8915,7 @@ const metaAdsObjects = [
         "add_to_cart",
         "initiate_checkout",
         "landing_page_views",
+        ...(breakdowns.length ? META_ADS_WINDOW_COLUMNS : []),
         ...(breakdowns.length
           ? []
           : [
@@ -8697,11 +8969,7 @@ const metaAdsObjects = [
       "cpc",
       "ctr",
       ...META_ADS_PRODUCT_ACTIONS,
-      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
-        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
-          (w) => `${m}_${w}`,
-        ),
-      ),
+      ...META_ADS_WINDOW_COLUMNS,
     ],
     61_240,
   ),
@@ -8723,12 +8991,14 @@ const metaAdsObjects = [
         "cpc",
         "ctr",
         ...META_ADS_PRODUCT_ACTIONS,
+        ...META_ADS_WINDOW_COLUMNS,
       ],
       rows,
     ),
   ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ad_invoices: [fk("account_id", "ad_accounts")],
   campaigns: [fk("account_id", "ad_accounts")],
   ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
   ads: [
@@ -8867,6 +9137,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
@@ -8937,6 +9208,7 @@ function discoverMetaAds(
   const listed = metaAdsObjects.filter(
     (o) =>
       (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (s.monthlyInvoices || o.name !== "ad_invoices") &&
       (catalogs.length ||
         !["product_catalogs", "product_items"].includes(o.name)) &&
       META_ADS_BREAKDOWN_OPTIONS.every(
@@ -10000,6 +10272,295 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- Triple Whale
+
+// triple_whale.go's Discover: its tables, keys and columns.
+const tripleWhaleObjects: ApiObject[] = [
+  object(
+    "daily_spend",
+    ["shop_id", "account_id", "channel", "day"],
+    [
+      "shop_id",
+      "account_id",
+      "channel",
+      "day",
+      "currency",
+      "timezone",
+      "amount",
+    ],
+    1_460,
+  ),
+  object(
+    "order_attribution",
+    ["shop_id", "day", "order_id", "model", "touch_key"],
+    [
+      "shop_id",
+      "day",
+      "order_id",
+      "model",
+      "touch_key",
+      "currency",
+      "timezone",
+      "channel",
+      "attributed_revenue",
+      "attributed_orders",
+      "full_order_revenue",
+      "order_currency",
+      "is_new_customer",
+      "campaign_id",
+      "adset_id",
+      "ad_id",
+      "campaign_name",
+      "adset_name",
+      "ad_name",
+      "click_ts",
+    ],
+    9_840,
+  ),
+];
+
+// A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
+function dayIn(timeZone: string, daysAgo = 0) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone }).format(
+      new Date(Date.now() - daysAgo * 86_400_000),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+// triple_whale.go's Prepare.
+function prepareTripleWhale(
+  raw: TripleWhaleConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    secret = trimmed(raw.apiKey),
+    shopId = trimmed(raw.shopId),
+    currency = trimmed(raw.currency),
+    timezone = trimmed(raw.timezone);
+  if (!secret || /\s/.test(secret))
+    return invalid("enter a Triple Whale API key");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(shopId))
+    return invalid(
+      "enter the shop ID as Triple Whale's address shows it after shop-id=, such as example.myshopify.com",
+    );
+  if (!/^[A-Z]{3}$/.test(currency))
+    return invalid(
+      "enter the reporting currency as a three-letter uppercase code, such as USD",
+    );
+  const today = timezone && dayIn(timezone);
+  if (!today)
+    return invalid(
+      "enter the shop's IANA time zone (for example America/New_York)",
+    );
+  const [year, ...rest] = today.split("-"),
+    historyStart =
+      trimmed(raw.historyStart) ||
+      utcDay(new Date([Number(year) - 1, ...rest].join("-") + "T00:00:00Z"));
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    Number.isNaN(Date.parse(historyStart + "T00:00:00Z")) ||
+    utcDay(new Date(historyStart + "T00:00:00Z")) !== historyStart ||
+    historyStart < "2000-01-01" ||
+    historyStart > today
+  )
+    return invalid(
+      "enter a Triple Whale history start between 2000-01-01 and today (YYYY-MM-DD)",
+    );
+  return {
+    kind: "triple_whale",
+    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    secret,
+    workspaceId,
+  };
+}
+
+// triple_whale.go's Discover, which reads yesterday first and counts each
+// table's rows. A shop ID containing "missing" is a store the key's account
+// hasn't connected, "refused" one Triple Whale won't take, and a key
+// containing "limited" one past its rate limit: each fails the test, in the
+// backend's words.
+function discoverTripleWhale(
+  s: TripleWhaleConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const shop = s.shopId || "";
+  if (secret.includes("limited"))
+    return refused(
+      "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts",
+    );
+  if (shop.includes("refused"))
+    return refused(
+      `Triple Whale refused the shop ID ${JSON.stringify(shop)}; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com`,
+    );
+  if (shop.includes("missing"))
+    return refused(
+      `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
+    );
+  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  return {
+    ...d,
+    tables: d.tables!.map((t) => ({
+      ...t,
+      estimatedRows: String(
+        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
+      ),
+    })),
+  };
+}
+
+// ---------------------------------------------------------------- PayPal
+
+const paypalObjects: ApiObject[] = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_event_code"],
+    [
+      "transaction_id",
+      "transaction_event_code",
+      "transaction_initiation_date",
+      "transaction_updated_date",
+      "transaction_status",
+      "amount",
+      "currency_code",
+      "fee",
+      "fee_currency_code",
+      "paypal_reference_id",
+      "paypal_reference_id_type",
+      "invoice_id",
+    ],
+    3,
+  ),
+  object(
+    "balances",
+    ["as_of_time", "currency_code"],
+    [
+      "as_of_time",
+      "currency_code",
+      "last_refresh_time",
+      "is_primary",
+      "total_balance",
+      "available_balance",
+      "withheld_balance",
+    ],
+    2,
+  ),
+  object(
+    "disputes",
+    "dispute_id",
+    [
+      "dispute_id",
+      "create_time",
+      "update_time",
+      "status",
+      "reason",
+      "dispute_state",
+      "lifecycle_stage",
+      "channel",
+      "amount",
+      "currency_code",
+      "asset_symbol",
+      "asset_quantity",
+      "seller_transaction_ids",
+      "outcome_code",
+      "amount_refunded",
+      "refund_currency_code",
+    ],
+    2,
+  ),
+  object(
+    "balance_net_summary",
+    ["from_date", "to_date"],
+    [
+      "from_date",
+      "to_date",
+      "last_refresh_date",
+      "reconciliation_passed",
+      "balance_summary",
+      "net_activity",
+    ],
+    1,
+  ),
+  object(
+    "daily_summary",
+    ["from_date", "to_date"],
+    ["from_date", "to_date", "currencies", "summaries"],
+    1,
+  ),
+];
+
+const paypalDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+const paypalISO = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function paypalStart(value: string): number | null {
+  const earliest = new Date();
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 3);
+  const start = Date.parse(value);
+  return paypalDateTime.test(value) && start > earliest.getTime()
+    ? start
+    : null;
+}
+
+// An empty end means "up to the latest PayPal serves".
+function paypalEnd(value: string, start: number): number | null {
+  const latest = Date.now() - 3 * 3600_000;
+  if (value && !paypalDateTime.test(value)) return null;
+  const end = value ? Date.parse(value) : latest;
+  return end > start && end <= latest ? end : null;
+}
+
+function preparePaypal(
+  raw: PayPalConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    clientId = trimmed(raw.clientId),
+    secret = trimmed(raw.clientSecret),
+    startDate = trimmed(raw.startDate),
+    endDate = trimmed(raw.endDate);
+  if (!clientId || /[:\r\n]/.test(clientId))
+    return invalid("enter a PayPal app client ID");
+  if (!secret) return invalid("enter the PayPal app client secret");
+  const start = paypalStart(startDate);
+  if (start === null)
+    return invalid(
+      "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+    );
+  const end = paypalEnd(endDate, start);
+  if (end === null)
+    return invalid(
+      "the PayPal end date must follow the start and be at least three hours ago",
+    );
+  return {
+    kind: "paypal",
+    settings: {
+      paypal: {
+        clientId,
+        startDate: paypalISO(start),
+        endDate: endDate ? paypalISO(end) : "",
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
+  if (secret.includes("bad"))
+    return refused("check the PayPal app client ID and secret");
+  const discovery = apiDiscovery(
+    paypalObjects,
+    {},
+    (name) => name !== "disputes" || !secret.includes("no-disputes"),
+    () => "enable PayPal seller disputes read permission for the app",
+  );
+  return { discovery, settings: s };
+}
+
 // ---------------------------------------------------------------- sevdesk
 
 // A sevdesk account's bookkeeping (sevdesk.go): its tables in
@@ -10822,6 +11383,251 @@ const apolloScopes: Record<string, string> = {
   tasks: "api/v1/tasks/search",
 };
 
+type RestStream = {
+  name: string;
+  key: string[];
+  empty_keys?: string[];
+  columns?: string[];
+  project?: Record<string, string>;
+  total_rows?: string;
+};
+type RestDefinition = {
+  url: string;
+  auth: string;
+  request_limit?: number;
+  allow_empty?: boolean;
+  root: RestStream;
+  child?: RestStream;
+  window?: {
+    days: number;
+    column: string;
+    timezone?: string;
+    completed_days?: boolean;
+    history_start?: string;
+    format?: string;
+  };
+};
+
+// rest.go's restSettings and restStream, for its unknown fields.
+const restFields = {
+  definition:
+    "url auth token signature root child window request_limit allow_empty".split(
+      " ",
+    ),
+  stream:
+    "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
+      " ",
+    ),
+  window: "days column timezone completed_days history_start format".split(" "),
+};
+const restColumnsOf = (t: RestStream) =>
+  t.project && Object.keys(t.project).length
+    ? Object.keys(t.project).sort()
+    : t.columns || [];
+
+/**
+ * A REST definition as rest.go's parseRESTSettings checks it, in its words:
+ * the checks a person meets while writing one. The mock takes the rest (the
+ * paths, the paging and the window's bounds) as they come.
+ */
+export function restDefinition(definitionJson = ""): RestDefinition | string {
+  let d: RestDefinition;
+  try {
+    d = JSON.parse(definitionJson);
+  } catch (error) {
+    // The line only: the parser quotes what it read. It names no line for a
+    // stray word, which the mock then puts on the last.
+    const line =
+      /line (\d+)/.exec(String(error))?.[1] ??
+      definitionJson.split("\n").length;
+    return `the REST definition is not valid JSON; check line ${line}`;
+  }
+  const isObject = (v: unknown) =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(d)) return "a REST definition must be an object";
+  for (const [at, value, fields] of [
+    ["", d, restFields.definition],
+    ["root", d.root ?? {}, restFields.stream],
+    ["child", d.child ?? {}, restFields.stream],
+    ["window", d.window ?? {}, restFields.window],
+  ] as const) {
+    if (!isObject(value))
+      return `REST definition field ${at} must be an object`;
+    const unknown = Object.keys(value).find((name) => !fields.includes(name));
+    if (unknown)
+      return `REST definition has an unknown field "${unknown}"; check its spelling and where it goes`;
+  }
+  let url: URL | undefined;
+  try {
+    url = new URL(d.url);
+  } catch {
+    // Said below.
+  }
+  if (
+    url?.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    return "REST definition field url must be an HTTPS origin without a path, query or credentials";
+  if (!["bearer", "basic", "oauth2", "hmac_sha256"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256";
+  if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
+    return "REST request_limit must not exceed 10000 pages";
+  const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+  for (const [at, t] of [
+    ["root", d.root ?? {}],
+    ...(d.child ? [["child", d.child] as const] : []),
+  ] as const) {
+    if (!named.test(t.name ?? "") || t.name.length > 255)
+      return `REST definition field ${at}.name must be a table name of letters, digits and underscores, at most 255`;
+    if (
+      !Array.isArray(t.key) ||
+      !t.key.length ||
+      new Set(t.key).size !== t.key.length ||
+      !t.key.every((k) => named.test(k))
+    )
+      return `REST definition field ${at}.key must list one or more different column names`;
+    const columns = restColumnsOf(t),
+      missing = t.key.find((k) => columns.length && !columns.includes(k));
+    if (columns.length > 200)
+      return `REST table ${t.name} names more than 200 columns`;
+    if (missing)
+      return `REST table ${t.name} must have its key column ${missing} in columns or project`;
+  }
+  return restTablesError(d) ?? d;
+}
+
+// rest.go's checks across the tables and the window.
+function restTablesError(d: RestDefinition) {
+  if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
+    return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  const emptyKeys = restEmptyKeysError(d);
+  if (emptyKeys) return emptyKeys;
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
+  if (!restHistoryStartOk(d))
+    return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of empty_keys; a child is keyed by its parent's key too.
+function restEmptyKeysError({ root, child }: RestDefinition) {
+  for (const [at, t, parts] of [
+    ["root", root, 0],
+    ["child", child, root.key.length],
+  ] as const) {
+    const empty = t?.empty_keys ?? [];
+    if (
+      t &&
+      empty.length &&
+      (parts + t.key.length < 2 ||
+        new Set(empty).size !== empty.length ||
+        !empty.every((k) => t.key.includes(k)))
+    )
+      return `REST definition field ${at}.empty_keys must list different key columns of a composite key`;
+  }
+}
+
+// rest.go's checks of window.history_start.
+function restHistoryStartOk({ window, root }: RestDefinition) {
+  const since = window?.history_start;
+  if (!since) return true;
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+    since < (dayIn(window.timezone || "UTC") || "") &&
+    root.key.includes(window.column)
+  );
+}
+
+// How many requests a sync reads a history in; none without history_start.
+function restHistoryParts({ window }: RestDefinition) {
+  if (!window?.history_start) return 0;
+  const today = Date.parse(dayIn(window.timezone || "UTC") || ""),
+    days = (today - Date.parse(window.history_start)) / 86_400_000;
+  return Math.ceil((days + (window.completed_days ? 0 : 1)) / window.days);
+}
+
+// The fixture's tables: one row each, or none for an empty source.
+function restTables(d: RestDefinition, rows = 1) {
+  const columns = (t: RestStream) => {
+      const named = restColumnsOf(t);
+      return named.length ? named : t.key;
+    },
+    parentKey = d.root.key.map((key) => "parent_" + key),
+    tables = [object(d.root.name, d.root.key, columns(d.root), rows)];
+  if (d.child)
+    tables.push(
+      object(
+        d.child.name,
+        [...parentKey, ...d.child.key],
+        [...columns(d.child), ...parentKey],
+        rows,
+      ),
+    );
+  return tables;
+}
+
+// rest.go's Discover, in its words. A credential containing "limited" is
+// rate limited, "empty" reads no rows (refused unless total_rows says so,
+// which the fixture's then does, or allow_empty takes it; a test of a history
+// looks at its newest 24 parts alone, so it takes a longer one with a warning,
+// and its syncs fail) and "changing"
+// reads an API whose rows move between pages, so its test passes and its
+// syncs fail until the next. A request_limit of 1 leaves none for a child.
+function discoverRest(
+  definitionJson: string | undefined,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const d = restDefinition(definitionJson);
+  if (typeof d === "string") return invalid(d);
+  const parts = restHistoryParts(d),
+    unseen = secret.includes("empty") && !forSync && parts > 24,
+    outOfPages = invalid(
+      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+    );
+  if (parts > (d.request_limit || 1000)) return outOfPages;
+  if (secret.includes("limited"))
+    return refused("REST source rate limited the read");
+  if (
+    secret.includes("empty") &&
+    !unseen &&
+    !d.root.total_rows &&
+    !d.allow_empty
+  )
+    return refused(
+      `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer`,
+    );
+  if (d.child && d.request_limit === 1 && !secret.includes("empty"))
+    return outOfPages;
+  if (forSync && secret.includes("changing"))
+    return refused(
+      `REST table ${d.root.name} changed while Helix read it (it repeats a row key); Helix will read it again`,
+    );
+  return {
+    tables: restTables(d).map(({ name, key, columns }, i) => ({
+      name,
+      primaryKey: key,
+      columns: columns.map((name) => ({ name })),
+      foreignKeys: i
+        ? d.root.key.map((key) => ({
+            column: "parent_" + key,
+            referencedTable: d.root.name,
+            referencedColumn: key,
+          }))
+        : [],
+    })),
+    ...(unseen && {
+      warnings: [
+        `REST table ${d.root.name} has no rows in the newest part of its history, all this test could read; a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days`,
+      ],
+    }),
+  };
+}
+
 // apollo.go's Discover, in its words. A key containing "deactivated" is of
 // a workspace Apollo turned off (the test fails), "noplan" a team whose
 // plan Apollo serves no sequences or emails through its API, "noscope" a key that
@@ -10897,6 +11703,8 @@ export function prepare(
   const kind = set[0]!,
     raw = c[field(kind)] || {};
   switch (kind) {
+    case "mollie":
+      return prepareMollie(raw, workspaceId);
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
       const key = String(raw.apiKey || "").trim();
@@ -11638,6 +12446,10 @@ export function prepare(
       return prepareGoogleAds(raw, workspaceId);
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
+    case "triple_whale":
+      return prepareTripleWhale(raw, workspaceId);
+    case "paypal":
+      return preparePaypal(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -11701,6 +12513,29 @@ export function prepare(
       return {
         kind,
         settings: { dealhub: { host, ...(clientId && { clientId }) } },
+        secret,
+        workspaceId,
+      };
+    }
+    case "rest": {
+      const secret = String(raw.credential || ""),
+        definitionJson = String(raw.definitionJson || ""),
+        definition = restDefinition(definitionJson);
+      if (typeof definition === "string") return invalid(definition);
+      if (
+        !secret ||
+        (definition.auth === "basic"
+          ? !/^[^:]+:.*$/.test(secret)
+          : definition.auth === "hmac_sha256"
+            ? !/^[^:]+:.+$/.test(secret)
+            : /\s/.test(secret))
+      )
+        return invalid(
+          "enter a read-only bearer token, a basic username:password credential or a signing key:secret",
+        );
+      return {
+        kind,
+        settings: { rest: { definitionJson } },
         secret,
         workspaceId,
       };
@@ -12038,6 +12873,7 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
@@ -12061,6 +12897,7 @@ export function discover(
       ...refused(
         (
           {
+            mollie: "Mollie rejected this access token",
             stripe: "Stripe rejected this key; check it and test again",
             workos: "WorkOS rejected this key; check it and test again",
             posthog:
@@ -12081,8 +12918,11 @@ export function discover(
               "Klaviyo rejected this private API key; check it and enter it again",
             meta_ads:
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+            triple_whale:
+              "Triple Whale rejected the API key; check that it hasn't expired (keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one",
             sevdesk:
               "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+            rest: "REST source denied access; check the credential and read scope",
             apollo:
               "Apollo rejected the API key; make a new one in Settings › Integrations › API Keys and enter it",
             salesforce:
@@ -12096,6 +12936,7 @@ export function discover(
       ),
       rejected: true,
     };
+  if ("mollie" in s) return discoverMollie(s, src.secret);
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
@@ -12312,8 +13153,16 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("tripleWhale" in s) {
+    const d = discoverTripleWhale(s.tripleWhale, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("sevdesk" in s) {
     const d = discoverSevdesk(src.secret, s.sevdesk.tables);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("rest" in s) {
+    const d = discoverRest(s.rest.definitionJson, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if ("apollo" in s) {
@@ -12437,11 +13286,13 @@ export function hint(src: Source) {
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
+  if (src.kind === "mollie") return "Mollie advanced access token";
   // An Attio token has no prefix: only its last four characters.
   if (
     src.kind === "attio" ||
     src.kind === "hubspot" ||
     src.kind === "meta_ads" ||
+    src.kind === "triple_whale" ||
     src.kind === "sevdesk" ||
     src.kind === "dealhub" ||
     src.kind === "apollo"
@@ -12452,6 +13303,7 @@ export function hint(src: Source) {
     return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
       ? src.secret.slice(0, 4) + "…" + src.secret.slice(-4)
       : keyHint(src.secret, 0);
+  if (src.kind === "rest") return "Configured";
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
   // A service account's email and its key id's last four characters, or
@@ -12472,6 +13324,7 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  if (src.kind === "paypal") return "";
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
@@ -12603,6 +13456,7 @@ export function syncTables(
     : (shops[src.kind] ??
       (
         {
+          mollie: mollieObjects,
           stripe: stripeObjects,
           workos: workosObjects,
           posthog: posthogObjects,
@@ -12644,9 +13498,17 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
+          triple_whale: tripleWhaleObjects,
+          paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
+          ...("rest" in s && {
+            rest: restTables(
+              restDefinition(s.rest.definitionJson) as RestDefinition,
+              src.secret.includes("empty") ? 0 : 1,
+            ),
+          }),
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -83,8 +85,9 @@ import (
 // catalog_management permission and the catalog assigned to the system
 // user.
 var (
-	_ Kind         = (*metaAdsKind)(nil)
-	_ ChangeReader = (*metaAdsKind)(nil)
+	_ Kind            = (*metaAdsKind)(nil)
+	_ ChangeReader    = (*metaAdsKind)(nil)
+	_ FullReadResumer = (*metaAdsKind)(nil)
 )
 
 // metaAdsVersion is the Graph API version every path names.
@@ -144,6 +147,11 @@ var (
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
+	// metaAdsReportWait is the longest one report is polled.
+	metaAdsReportWait = time.Hour
+	// metaAdsInteractiveTimeout bounds a request a person waits on: the
+	// site gives up on the answer after 60 seconds. Tests shorten it.
+	metaAdsInteractiveTimeout = 30 * time.Second
 	// metaAdsThrottleWait is the wait of a throttle that names none.
 	metaAdsThrottleWait = time.Minute
 	// metaAdsNow is the clock a read dates its days by. Tests set it.
@@ -167,6 +175,7 @@ type MetaAdsSettings struct {
 	ProductMonths   int      `json:"product_months,omitempty"`
 	Breakdowns      []string `json:"breakdowns,omitempty"`
 	CatalogIDs      []string `json:"catalog_ids,omitempty"`
+	MonthlyInvoices bool     `json:"monthly_invoices,omitempty"`
 }
 
 // metaAdsBreakdownOptions are the breakdowns a connector may choose, each
@@ -245,11 +254,11 @@ var metaAdsObjects = []metaAdsObject{
 			{"status", "status", "string"}, {"configured_status", "configured_status", "string"}, {"effective_status", "effective_status", "string"},
 			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
 	{name: "ad_creatives",
-		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,thumbnail_url,video_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
+		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,image_hash,thumbnail_url,video_id,product_set_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
 		columns: []metaAdsColumn{{"creative_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"title", "title", "string"}, {"body", "body", "string"}, {"object_type", "object_type", "string"},
 			{"call_to_action_type", "call_to_action_type", "string"}, {"link_url", "link_url", "string"}, {"url_tags", "url_tags", "string"},
-			{"image_url", "image_url", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"},
+			{"image_url", "image_url", "string"}, {"image_hash", "image_hash", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"}, {"product_set_id", "product_set_id", "string"},
 			{"effective_object_story_id", "effective_object_story_id", "string"}, {"instagram_permalink_url", "instagram_permalink_url", "string"},
 			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""}}},
 	// An image's id is its account's and its hash: one hash in two accounts
@@ -319,8 +328,9 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 // breakdowns, which key it after ad_id and date. actions is
 // ad_actions_daily's, a row per action type of each ad's day; products is
 // ad_insights_product_daily's, a connector's choice (product_insights),
-// which also carries the ad set's attribution setting and each
-// metaAdsFromActions metric by attribution window; option names the
+// which also carries the ad set's attribution setting; a report with
+// breakdowns carries each metaAdsFromActions metric by attribution window,
+// as it has no ad_actions_daily rows; option names the
 // breakdowns choice that reads the report, "" for one every connector
 // reads.
 type metaAdsReport struct {
@@ -440,7 +450,7 @@ func (r metaAdsReport) columns() []Column {
 	for _, a := range metaAdsFromActions {
 		columns = append(columns, number(a.column))
 	}
-	if r.products {
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				columns = append(columns, number(a.column+"_"+w))
@@ -522,7 +532,7 @@ func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
 		return nil, invalid("this connector takes only its token, its ad accounts, its history start, its breakdowns, " +
-			"whether it reads catalog product insights and how many months, and its product catalogs")
+			"whether it reads catalog product insights and how many months, its product catalogs, and whether it reads monthly invoices")
 	}
 	ids := make([]string, 0, len(s.AdAccountIDs))
 	for _, id := range s.AdAccountIDs {
@@ -749,6 +759,45 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; "+
 			"ask for standard access in the app's Marketing API settings")
 	}
+	if s.MonthlyInvoices {
+		table := metaAdsInvoiceTable()
+		// Discovery can't tell whether the invoices are wanted, so they get
+		// one try and little time: retries would spend the sync's deadline.
+		probeCtx, cancel := context.WithTimeout(ctx, metaAdsInvoiceProbe)
+		defer cancel()
+		c.once = true
+		err := c.invoices(probeCtx, accounts, start, true, func(row map[string]any) error {
+			if src.ForSync || len(table.Preview) >= metaAdsPreviewRows {
+				return nil
+			}
+			data, err := json.Marshal(row)
+			if err == nil {
+				table.Preview = append(table.Preview, data)
+			}
+			return err
+		})
+		c.once = false
+		if err != nil {
+			var graph *metaAdsError
+			reason := c.refusal(err, "the monthly invoices")
+			denied := errors.Is(err, errMetaAdsNoInvoiceBusiness) || (errors.As(err, &graph) && graph.denied())
+			if !denied && !metaAdsTableAlone(ctx, err) {
+				return Discovery{}, reason
+			}
+			// A sync keeps a table whose probe only failed for now: its read
+			// fails it alone, so even a first sync reports it.
+			if !denied && src.ForSync {
+				d.Tables = append(d.Tables, table)
+			} else {
+				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+			}
+		} else {
+			d.Tables = append(d.Tables, table)
+			if !src.ForSync {
+				d.Warnings = append(d.Warnings, "monthly invoices without account IDs or with any unselected account are omitted; their totals cannot be allocated safely")
+			}
+		}
+	}
 	if src.ForSync || len(accounts) == 0 {
 		return d, nil
 	}
@@ -920,6 +969,21 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 					return table, err
 				}
 			}
+		}
+		return table, nil
+	}
+	if table.Name == metaAdsInvoiceTableName {
+		if !s.MonthlyInvoices {
+			return table, invalid("enable monthly invoices before syncing %q", table.Name)
+		}
+		if err := c.invoices(ctx, accounts, start, false, w.Write); err != nil {
+			refusal := c.refusal(err, "the monthly invoices")
+			if !metaAdsTableAlone(ctx, err) {
+				return table, refusal
+			}
+			var graph *metaAdsError
+			return table, &TableLimitError{Err: refusal, Passing: !errors.As(err, &graph) || !graph.denied(),
+				Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
 		}
 		return table, nil
 	}
@@ -1233,7 +1297,9 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 		for i, job := range batch {
 			err := failed[i]
 			if err == nil {
+				waited := reportWait(ctx)
 				err = c.await(ctx, job)
+				waited()
 			}
 			if err != nil {
 				jobs, err := c.retry(r, job, err, account)
@@ -1354,6 +1420,7 @@ func (c *metaAdsClient) start(ctx context.Context, account string, r metaAdsRepo
 // or expired, with Meta's reason.
 func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 	wait := metaAdsPoll
+	deadline := time.Now().Add(metaAdsReportWait)
 	for {
 		var run struct {
 			Status       string      `json:"async_status"`
@@ -1372,6 +1439,12 @@ func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 			}
 		case "Job Failed", "Job Skipped":
 			return &metaAdsError{Code: run.ErrorCode, Subcode: run.ErrorSubcode, Message: cmp.Or(run.ErrorMessage, run.Status), failedJob: true}
+		}
+		if time.Now().After(deadline) {
+			slog.WarnContext(ctx, "meta ads report did not finish", "report_run_id", job.run, "status", run.Status,
+				"percent", run.Percent.String(), "waited", metaAdsReportWait)
+			return refused(nil, "Meta did not finish a report within %s (%s, %s%%); Helix will retry",
+				metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
 		}
 		select {
 		case <-ctx.Done():
@@ -1406,6 +1479,8 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 	if r.products {
 		row["product_item_id"] = metaAdsProductItem(raw["product_id"])
 		row["attribution_setting"] = metaAdsTextOrNil(raw["attribution_setting"])
+	}
+	if len(r.breakdowns) > 0 {
 		for _, a := range metaAdsFromActions {
 			for _, w := range metaAdsWindows {
 				row[a.column+"_"+w] = metaAdsActionOf(raw[a.list], a.actionType, w)
@@ -1502,6 +1577,8 @@ type metaAdsClient struct {
 	pace  *rate.Limiter
 	// tier is the app's Marketing API access tier, as Meta last said it.
 	tier string
+	// once sends each request once: a probe that must not wait out retries.
+	once bool
 }
 
 func (k *metaAdsKind) client(src Source) *metaAdsClient {
@@ -1573,6 +1650,16 @@ func (c *metaAdsClient) refusal(err error, what string) error {
 		return refused(err, "Meta refused this access token %s: %s", what, e.Message)
 	}
 	return refused(err, "Meta refused reading %s: %s", what, cmp.Or(e.Message, "no reason given"))
+}
+
+const metaAdsInvoiceProbe = 30 * time.Second
+
+// metaAdsTableAlone says an error of one table's own endpoint leaves the
+// other tables readable: not a rejected token, a blocked app or a sync that
+// is over.
+func metaAdsTableAlone(ctx context.Context, err error) bool {
+	var e *metaAdsError
+	return ctx.Err() == nil && (!errors.As(err, &e) || !e.rejected() && e.Code != 368)
 }
 
 // metaAdsTooMuchAtOnce is Meta refusing a synchronous read as too much to
@@ -1713,12 +1800,21 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // asks (X-Business-Use-Case-Usage's estimated_time_to_regain_access), else
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
-// (retryBackoff); a rejected token, a refusal and anything else come back
-// at once.
+// (retryBackoff), as is a GET whose connection dropped or, in a sync, that
+// timed out, all within maxRetries; a rejected token, a refusal and anything
+// else come back at once. A POST so lost isn't sent again: Meta may have
+// started its report, whose run only the lost answer named.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
 		target += "?" + query.Encode()
+	}
+	client := c.k.http
+	_, waiting := ctx.Value(interactiveKey{}).(time.Time)
+	if waiting {
+		short := *client
+		short.Timeout = metaAdsInteractiveTimeout
+		client = &short
 	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -1736,16 +1832,50 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		res, err := c.k.http.Do(req)
+		// one slow page or lost connection must not end a read of hours
+		again := func(err *error, wait string) bool {
+			var timeout net.Error
+			slow := errors.As(*err, &timeout) && timeout.Timeout()
+			if c.once || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+				!(slow && !waiting) && !dropped(*err) {
+				return false
+			}
+			select {
+			case <-ctx.Done():
+				*err = ctx.Err()
+				return false
+			case <-time.After(retryBackoff(attempt, wait)):
+				return true
+			}
+		}
+		res, err := client.Do(req)
 		if err != nil {
+			if again(&err, "") {
+				continue
+			}
 			return nil, refused(err, "could not reach Meta; try again")
+		}
+		regain := c.observe(res.Header)
+		limited := func() error {
+			return refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
+				"Meta is rate limiting this app's reads of the ad account; Helix will retry")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			// the headers may name a limit the lost body would have
+			var wait string
+			if regain > 0 {
+				wait = strconv.Itoa(int(regain.Seconds()))
+				if longWait(ctx, wait) {
+					return nil, limited()
+				}
+			}
+			if again(&err, wait) {
+				continue
+			}
 			return nil, refused(err, "could not read Meta's answer; try again")
 		}
-		regain := c.observe(res.Header)
 		if res.StatusCode < 300 {
 			return out, nil
 		}
@@ -1754,11 +1884,10 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		switch {
 		case e.throttled():
 			wait = strconv.Itoa(int(max(regain, metaAdsThrottleWait).Seconds()))
-			if attempt >= maxRetries || longWait(ctx, wait) {
-				return nil, refused(&RateLimitError{Until: time.Now().Add(max(regain, metaAdsThrottleWait))},
-					"Meta is rate limiting this app's reads of the ad account; Helix will retry")
+			if c.once || attempt >= maxRetries || longWait(ctx, wait) {
+				return nil, limited()
 			}
-		case e.transient() && attempt < maxRetries:
+		case e.transient() && !c.once && attempt < maxRetries:
 		default:
 			return nil, e
 		}

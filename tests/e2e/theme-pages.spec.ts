@@ -12,6 +12,7 @@ import {
   postToWfe,
   signIn,
   signInToNewWorkspace,
+  splitAndLoad,
   test,
   uploadInData,
 } from "./support/mock";
@@ -106,6 +107,24 @@ test("every main page in both themes", async ({ page }, info) => {
   await mock.configure({ loadStepMs: 100, askStepMs: 100, agentStepMs: 100 });
   const failures: string[] = [];
   const shoot = async (name: string) => {
+    // The page scrolls no further than the shell: nothing hidden, clipped
+    // or moved (a screen reader's table, a rolling number's strip) may
+    // stretch it, or the sticky sidebars ride away with the shell.
+    const past = await page.evaluate(() => {
+      const shell = document.querySelector(".hf-shell");
+      if (!shell) return null;
+      const end = shell.getBoundingClientRect().bottom + scrollY;
+      if (document.documentElement.scrollHeight <= Math.ceil(end) + 1)
+        return null;
+      let far: Element | null = null,
+        bottom = end;
+      for (const e of document.querySelectorAll("body *")) {
+        const b = e.getBoundingClientRect().bottom + scrollY;
+        if (b > bottom) [far, bottom] = [e, b];
+      }
+      return `${Math.round(bottom - end)}px by ${far?.tagName.toLowerCase()}.${String(far?.className).replaceAll(" ", ".")}`;
+    });
+    if (past) failures.push(`${name}: scrolls past the shell, ${past}`);
     for (const theme of THEMES) {
       await page.evaluate((t) => {
         localStorage.setItem("foundry.theme", t);
@@ -350,6 +369,17 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");
   await page.keyboard.press("Escape");
+  // Granting by subgraph: billing picked alone, so it says what it misses.
+  await mock.configure({ subgraphFixture: true });
+  await page.goto("/settings/access?tab=people");
+  await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
+  await page
+    .getByRole("region", { name: "Subgraphs of Contracts by area" })
+    .getByRole("checkbox", { name: /^billing\b/ })
+    .check();
+  await expect(page.getByText("Billing uses core")).toBeVisible();
+  await shoot("access-subgraphs");
+  await page.keyboard.press("Escape");
   await visit("slack", "/data/slack");
   // Helix's Slack app added, lacking new permissions, with a Slack
   // connection through it, its callouts, and the form binding one.
@@ -406,6 +436,72 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("billing", "/settings/billing");
   await page.getByRole("button", { name: "Switch to Max" }).click();
   await shoot("billing-switch");
+  await page.keyboard.press("Escape");
+
+  // An ontology split into subgraphs: a version's Subgraphs tab, and its
+  // split editor.
+  await mock.configure({ subgraphFixture: true });
+  const areas = "/ontology/ont_acme_areas/versions/ver_areas_2";
+  await visit("version-subgraphs", `${areas}?tab=subgraphs`);
+  await page.getByRole("button", { name: "Edit split" }).click();
+  await expect(page).toHaveURL(/[?&]split=edit/);
+  await settle(page);
+  await shoot("version-split-editor");
+
+  // A subgraph plan over that split: proposed, then running its one
+  // subgraph's step, which takes long enough to be seen.
+  const plans =
+    "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas/plans";
+  const { plan } = await postToWfe(page, plans, {
+    plan: {
+      goal: "Refunds.",
+      entries: [
+        {
+          name: "refunds",
+          description: "Refunds of invoices.",
+          uses: ["core"],
+          sources: [
+            { table: { connectorId: "conn_acme_stripe", table: "refunds" } },
+          ],
+          mode: "draft",
+        },
+      ],
+    },
+  });
+  const planPage = `/ontology/ont_acme_areas/plans/${plan.id}`;
+  await visit("plan-proposed", planPage);
+  await mock.configure({ planStepMs: 600_000 });
+  await postToWfe(page, `${plans}/${plan.id}:run`, {
+    revision: plan.revision,
+    confirm: {},
+  });
+  await page.goto(planPage);
+  await expect(page.getByText("Drafting subgraphs")).toBeVisible();
+  await settle(page);
+  await shoot("plan-running");
+  // Cancelled, so its step and the dock leave the pages after it alone.
+  const running = (
+    await (await page.request.get(`/papi${plans}/${plan.id}`)).json()
+  ).plan;
+  await postToWfe(page, `${plans}/${plan.id}:run`, {
+    revision: running.revision,
+    cancel: {},
+  });
+
+  // That split loaded in full: the current load's subgraphs on the
+  // overview's Loads, one behind, and the Load dialog's Reload subgraphs
+  // opened from its row.
+  await splitAndLoad();
+  await mock.configure({ tablesBehind: { billing: 1 } });
+  await page.goto("/ontology/ont_acme_areas#loads");
+  await expect(
+    page.getByRole("heading", { name: "Subgraphs of the current load" }),
+  ).toBeVisible();
+  await settle(page);
+  await shoot("loads-subgraphs");
+  await page.getByRole("button", { name: "Reload billing" }).click();
+  await expect(page.getByRole("checkbox", { name: /^billing / })).toBeChecked();
+  await shoot("load-dialog-reload");
   await page.keyboard.press("Escape");
 
   await visit("palette", "/");

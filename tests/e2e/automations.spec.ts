@@ -102,13 +102,29 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   const tell = step("tell", "notify", { message: "Hi" }, 150);
   const morning = await make(page, "Morning check", [manual, tell]);
   const evening = await make(page, "Evening check", [manual, tell]);
+  // The chart counts by the browser's day, so the two recent runs, 2h
+  // apart, go on one: 1h and 3h ago once the page's day is past 03:10,
+  // else that many whole hours before its midnight, in the day before.
+  const sinceMidnight = await page.evaluate(() => {
+    const now = new Date();
+    return (
+      now.getTime() -
+      new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    );
+  });
+  const margin = 10 * 60_000;
+  const shift =
+    sinceMidnight > 3 * HOUR + margin
+      ? 0
+      : Math.ceil((sinceMidnight + margin) / HOUR) * HOUR;
+  const hoursAgo = (n: number) => `${n + shift / HOUR}h ago`;
   await mock.pastRuns(morning, [
-    { status: "succeeded", ago: HOUR, usdMicros: 30_000 },
+    { status: "succeeded", ago: shift + HOUR, usdMicros: 30_000 },
     { status: "failed", ago: 2 * DAY },
   ]);
   await mock.pastRuns(evening, [
     { status: "succeeded", ago: 10 * DAY },
-    { status: "cancelled", ago: 3 * HOUR },
+    { status: "cancelled", ago: shift + 3 * HOUR },
   ]);
   await page.goto("/settings/observability");
   const stat = (label: string) =>
@@ -138,11 +154,11 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   const list = page.getByRole("navigation", { name: "Agents" });
   const item = (name: string) =>
     list.getByRole("link", { name: new RegExp(name) });
-  await expect(item("Morning check")).toContainText("Ran 1h ago");
+  await expect(item("Morning check")).toContainText(`Ran ${hoursAgo(1)}`);
   await expect(item("Morning check").getByRole("img")).toHaveAccessibleName(
     "Live",
   );
-  await expect(item("Evening check")).toContainText("Ran 3h ago");
+  await expect(item("Evening check")).toContainText(`Ran ${hoursAgo(3)}`);
   // Each is one link, current on its pages; its runs are on its Runs tab,
   // not under it.
   await expect(list.getByRole("button")).toHaveCount(0);
@@ -153,7 +169,7 @@ test("Settings › Observability counts the agents' runs of the last days, and t
   await page.goto(`/agents/${evening}?tab=runs`);
   const runs = page.getByRole("list", { name: "Runs" });
   await expect(runs.getByRole("link")).toHaveText([
-    /Cancelled · 3h ago/,
+    new RegExp(`Cancelled · ${hoursAgo(3)}`),
     /Succeeded · /,
   ]);
   // A run opens on its agent's canvas, its agent current in the sidebar.

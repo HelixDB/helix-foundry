@@ -51,9 +51,38 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+/** The guide to a REST connector's definition, in the public repository. */
+const REST_DOCS =
+  "https://github.com/helixdb/helix-foundry/blob/main/docs/rest-connector.md";
+/** Every part but the origin is as a real one: a root, its paging, a child. */
+const REST_EXAMPLE = `{
+  "url": "https://api.example.com",
+  "auth": "bearer",
+  "root": {
+    "name": "tickets",
+    "path": "/v1/tickets",
+    "rows": "data",
+    "key": ["id"],
+    "cursor_path": "next",
+    "cursor_param": "cursor"
+  },
+  "child": {
+    "name": "messages",
+    "path": "/v1/tickets/{id}/messages",
+    "rows": "data",
+    "key": ["id"]
+  }
+}`;
+
 // A guide's commands to run, with a Copy button in their corner: copying
 // them whole is what each step asks for.
-function Code({ children }: { children: string }) {
+function Code({
+  children,
+  what = "the commands",
+}: {
+  children: string;
+  what?: string;
+}) {
   return (
     <div className="dc-code">
       <pre>{children}</pre>
@@ -62,7 +91,7 @@ function Code({ children }: { children: string }) {
         variant="ghost"
         className="dc-code-copy"
         text={children}
-        what="the commands"
+        what={what}
       >
         Copy
       </CopyButton>
@@ -565,6 +594,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>catalog_management</code> too, and enter the catalog’s ID below.
       </li>
       <li>
+        If Meta bills your business by monthly invoice, tick{" "}
+        <strong>Monthly invoices</strong> to sync invoices and credit memos from
+        the configured history start. The token must have access to billing data
+        for the business. Foundry skips documents that also bill unselected ad
+        accounts, because Meta does not split the total by account. Card
+        receipts and PDFs are not included.
+      </li>
+      <li>
         Under <strong>Breakdowns</strong>, tick region, device or hour of day to
         sync each ad’s daily results by it too. Meta builds one report for each,
         so each one ticked makes syncs take longer.
@@ -654,9 +691,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         scopes, leave the redirect URLs empty and click <strong>Release</strong>
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
-        <code>read_inventory</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code> and, for Shopify Payments,{" "}
-        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
+        , <code>read_locations</code>, <code>read_discounts</code> and, for
+        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
@@ -702,14 +739,61 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns and fulfillments; customers; products,
-        variants and inventory; discounts; locations; and Shopify Payments
-        payouts, balance transactions and disputes. The payments_balances table
-        shows the current balance per currency and when it was read. Each sync
-        replaces that snapshot. It doesn’t read sessions reports (ShopifyQL) or
-        fulfillment orders’ lines yet. A table holds up to 2,000,000 rows
-        hosted, and as many as a local install’s{" "}
+        variants and inventory; purchase orders; discounts; locations; and
+        Shopify Payments payouts, balance transactions and disputes. The
+        payments_balances table shows the current balance per currency; each
+        sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
+        complete UTC days starting at Sessions history start (two years back if
+        blank); every sync reads that whole history again. Shopify requires{" "}
+        <code>read_reports</code> and Level 2 protected customer data access
+        even though this report reads only aggregate session counts. Foundry
+        doesn’t read fulfillment orders’ lines yet. A table holds up to
+        2,000,000 rows hosted, and as many as a local install’s{" "}
         <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
         the cap first. Uninstall the app to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
+  triple_whale: () => (
+    <ol>
+      <li>
+        In Triple Whale, open <strong>Data → APIs</strong> and click{" "}
+        <strong>Generate API Key</strong> (
+        <External href="https://triplewhale.readme.io/reference/creating-and-managing-triple-whale-api-keys">
+          Triple Whale’s guide
+        </External>
+        ). Any scope works, so leave out <strong>Customer PII: Read</strong> and
+        every Write scope. Triple Whale shows the key once.
+      </li>
+      <li>
+        A key expires after 90 days unless you choose otherwise there. When it
+        does, syncs pause until you paste a new one in Edit connection.
+      </li>
+      <li>
+        Copy the shop ID from Triple Whale’s address, after{" "}
+        <code>shop-id=</code>. It looks like <code>example.myshopify.com</code>.
+      </li>
+      <li>
+        Enter the currency to report amounts in and the shop’s time zone, such
+        as <code>America/New_York</code>.
+      </li>
+      <li>
+        Foundry reads ad spend by day, and the orders each ad is credited with
+        under First Click, Last Click, Linear All and Triple Attribution, up to
+        yesterday. It reads no customer details.
+      </li>
+      <li>
+        The four models count the same orders, so compare them and never add
+        them together. Within one of the first three, add up{" "}
+        <code>attributed_revenue</code>. Triple Attribution repeats the whole
+        order on every row, as <code>full_order_revenue</code>, so its channels
+        add up to more than the shop’s revenue.
+      </li>
+      <li>
+        A year of history is read unless you choose a first day. Orders take at
+        least four rows each and a table holds at most 2,000,000, so a shop with
+        over about 1,300 orders a day needs a later first day. The test counts
+        the rows.
       </li>
     </ol>
   ),
@@ -743,10 +827,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         variations, flows with their actions and messages, metrics, coupons and
         their codes, and the events of the metrics you choose (Placed Order
         unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day, each metric’s count and value by
-        day and by the channel it is attributed to, each message’s email metrics
-        and attributed orders by month, and the chosen segments’ membership by
-        day.
+        message’s, each flow message’s by day and by month (the latest 36
+        months), each metric’s count and value by day and by the channel it is
+        attributed to, each message’s email metrics and attributed orders by
+        month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.
@@ -814,6 +898,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  mollie: () => (
+    <>
+      <p>
+        Create an{" "}
+        <External href="https://docs.mollie.com/reference/authentication">
+          advanced access token
+        </External>{" "}
+        in Mollie at organization level (not limited to one payment profile).
+        For settlement reconciliation, grant <code>settlements.read</code>,{" "}
+        <code>payments.read</code>, <code>refunds.read</code>,{" "}
+        <code>balances.read</code> and <code>profiles.read</code>, plus{" "}
+        <code>invoices.read</code> for Mollie’s invoices to you. Paste the token
+        below, then test the connection.
+      </p>
+      <p>
+        The test shows the tables the token can read and the scopes needed for
+        the others. Open and next are observations, not additional payouts.
+      </p>
+    </>
+  ),
   sevdesk: () => (
     <ol>
       <li>
@@ -844,6 +948,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         requests that fail to a minimum, since sevdesk may block a token that
         causes errors. Changed contacts, invoices, orders and vouchers are read
         at each sync; deletions show at the daily full read.
+      </li>
+      <li>
+        Archived bank accounts are synced too (status 0), but sevdesk’s list of
+        transactions leaves theirs out, so Foundry doesn’t have them: don’t read
+        bank transactions as complete history if you archived an account.
       </li>
       <li>
         Choose the tables to sync before you test, such as only vouchers and
@@ -1030,8 +1139,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file) and PDF (up to 3 MiB) they can open and download becomes a
-        document.
+        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
+        10 MiB) they can open and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -1460,6 +1569,32 @@ db.createUser({
       )}
     </>
   ),
+  rest: () => (
+    <>
+      <p>
+        The definition says where the API is and where its rows are. This one
+        reads <code>GET https://api.example.com/v1/tickets</code>, whose answer
+        holds the tickets in <code>data</code> and the next page’s cursor in{" "}
+        <code>next</code> (<code>null</code> on the last), and then each
+        ticket’s messages:
+      </p>
+      <Code what="the example">{REST_EXAMPLE}</Code>
+      <p>
+        <External href={REST_DOCS}>The REST API guide</External> has numbered
+        pages, reports, rows without names, date windows and every field.
+      </p>
+      <p>
+        Enter a credential that can only read, never in the definition:{" "}
+        <code>bearer</code> takes a token, <code>basic</code> a{" "}
+        <code>username:password</code>, <code>oauth2</code> a{" "}
+        <code>client_id:client_secret</code> (then <code>:refresh_token</code>{" "}
+        for that grant) and <code>hmac_sha256</code>, which signs each request,
+        a <code>key:secret</code> whose secret is never sent. Foundry uses it
+        with that one public HTTPS origin only and never follows a redirect. It
+        reads everything again at most once an hour.
+      </p>
+    </>
+  ),
   convex: () => (
     <ol>
       <li>
@@ -1593,6 +1728,28 @@ db.createUser({
       </>
     );
   },
+  paypal: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://developer.paypal.com/dashboard/applications/live">
+          PayPal developer dashboard
+        </External>
+        , create or open a live REST app for your merchant account.
+      </li>
+      <li>
+        Enable Transaction Search and seller Disputes read access. Balances,
+        daily summary and balance and net activity summary require their
+        respective reporting permissions. A connection test shows which tables
+        the app can read.
+      </li>
+      <li>
+        Copy the app’s client ID and secret. Choose a history start in the last
+        three years. Foundry reads only; it does not make payments or change
+        disputes.
+      </li>
+    </ol>
+  ),
   amazon_seller: () => (
     <ol>
       <li>
@@ -2575,7 +2732,8 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file) and PDF (up to 3 MiB) you can open becomes a document.
+        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
+        MiB) you can open and download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;
@@ -3208,8 +3366,8 @@ const providerGuides: Record<
         <strong>
           {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
         </strong>{" "}
-        and Source <strong>Custom</strong>, then <strong>Save rules</strong>
-        . Allow <HelixAddresses cidr />
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>.
+        Allow <HelixAddresses cidr />
       </li>
       <li>
         RDS signs its certificates with Amazon’s RDS CA. Download{" "}

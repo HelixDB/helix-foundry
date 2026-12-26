@@ -468,10 +468,20 @@ func TestFoundryAutomationFindEnded(t *testing.T) {
 		id26("GEN1"), f.workspaceID, ontology, generation.Cursor.At, generation.Cursor.At.Add(time.Second))
 	exec(`INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, input, created_at, finished_at) VALUES (?, ?, ?, 'succeeded', '{"revise": {}}', ?, ?)`,
 		id26("GEN2"), f.workspaceID, ontology, generation.Cursor.At, generation.Cursor.At.Add(time.Second))
+	// A proposal of a plan or a split drafts nothing, however it ended.
+	for i, proposed := range []struct{ status, kind string }{{"succeeded", "draft"}, {"failed", "draft"}, {"succeeded", "split"}, {"failed", "split"}} {
+		exec(`INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, input, created_at, finished_at)
+VALUES (?, ?, ?, ?, JSON_OBJECT('propose', JSON_OBJECT('kind', ?)), ?, ?)`, id26(fmt.Sprintf("GENP%d", i)), f.workspaceID, ontology,
+			proposed.status, proposed.kind, generation.Cursor.At, generation.Cursor.At.Add(time.Second))
+	}
+	// A plan's step drafts a version.
+	exec(`INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, input, created_at, finished_at) VALUES (?, ?, ?, 'failed', '{"plan": {}}', ?, ?)`,
+		id26("GEN3"), f.workspaceID, ontology, generation.Cursor.At, generation.Cursor.At.Add(2*time.Second))
 	ended, err = f.db.FindFoundryAutomationEnded(ctx, generation, 0, 10)
 	require.NoError(t, err)
-	require.Len(t, ended, 1, "a revision is no draft")
+	require.Len(t, ended, 2, "a revision or a proposal is no draft")
 	require.Equal(t, id26("GEN1"), ended[0].Cursor.ID)
+	require.Equal(t, id26("GEN3"), ended[1].Cursor.ID)
 
 	docs := rewind(f.active(t, 4, "document_arrived", &set))
 	for i, status := range []string{"uploaded", "pending_upload", "uploaded"} {

@@ -56,6 +56,7 @@ import {
   ONTOLOGY_STEPS,
   STEP_COPY,
   draftWizard,
+  generationKind,
   generationPicks,
   generationTitle,
   loadRefusal,
@@ -74,7 +75,12 @@ import {
   MakeCurrent,
   sourceLabel,
 } from "./parts";
-import { generateOntology, ontologyQueries } from "./queries";
+import { PlanCallout } from "./plan-live";
+import {
+  generateOntology,
+  ontologyQueries,
+  proposeOntologyPlan,
+} from "./queries";
 import { isSampleConnector, isSampleSet } from "./sample";
 import { ontologyName, useOntology } from "./scope";
 import { useSampleOntology } from "./use-sample-ontology";
@@ -201,11 +207,14 @@ export function SetupFlow({
     sets = useQuery(documentSetQueries.list(id)),
     documents = useQuery(documentQueries.workspace(id)),
     generations = useQuery(ontologyQueries.generations(id, o));
-  // The newest generation that drafts (a revision edits a version), and what
-  // it was asked for; until the connectors and sets are read, its API
-  // sources count as connectors and their own sets as sets, which the
+  // The newest generation that drafts (a revision edits a version; a
+  // subgraph plan's proposal drafts nothing, and its steps are the plan's),
+  // and what it was asked for; until the connectors and sets are read, its
+  // API sources count as connectors and their own sets as sets, which the
   // sources step leaves out.
-  const latest = generations.data?.generations?.find((g) => !g.revision),
+  const latest = generations.data?.generations?.find(
+      (g) => generationKind(g) === "draft",
+    ),
     picks = generationPicks(
       latest,
       connectors.data?.connectors || [],
@@ -223,6 +232,11 @@ export function SetupFlow({
     const s = readNewOntology(id);
     return s?.ontologyId === o ? s : null;
   });
+  // The wizard's Plan subgraphs first, kept for this ontology: its setup
+  // proposes the plan, as the wizard would have, where the deployment
+  // drafts subgraphs.
+  const subgraphPlans = useQuery(ontologyQueries.list(id)).data?.subgraphPlans,
+    planning = saved?.planMode === "plan" && !!subgraphPlans;
   const before = saved || asked;
   const [chosen, setChosen] = useState<Set<string> | null>(() =>
       back
@@ -364,7 +378,14 @@ export function SetupFlow({
     setPending(true);
     setError(null);
     try {
-      await generateOntology(id, o, wizard.request);
+      await (planning
+        ? proposeOntologyPlan(
+            id,
+            o,
+            { ...wizard.request, loadWhenDone: true },
+            "wizard",
+          )
+        : generateOntology(id, o, wizard.request));
       if (saved) forgetNewOntology(id);
       setParams({}, { replace: true });
     } catch (e) {
@@ -515,7 +536,8 @@ export function SetupFlow({
             />
             {wizard.steps.map((s, i) => {
               // A draft under way shows in its step: running, or waiting
-              // for answers to the agent's questions.
+              // for answers to the agent's questions; a subgraph plan,
+              // running, or waiting for a person (proposed or holding).
               const underWay =
                   !drafting && s.id === "draft" && setup.step === "draft",
                 copy = STEP_COPY[s.id],
@@ -526,7 +548,9 @@ export function SetupFlow({
                       ? "done"
                       : "upcoming"
                   : underWay
-                    ? setup.state === "waiting"
+                    ? setup.state === "waiting" ||
+                      (setup.state === "planning" &&
+                        setup.plan.state !== "running")
                       ? "current"
                       : "running"
                     : "done";
@@ -542,7 +566,11 @@ export function SetupFlow({
                   onEdit={drafting && manage ? () => go(s.id) : undefined}
                 >
                   {underWay ? (
-                    <LiveGeneration />
+                    setup.state === "planning" ? (
+                      <PlanCallout plan={setup.plan} />
+                    ) : (
+                      <LiveGeneration />
+                    )
                   ) : (
                     state === "current" && (
                       <>
@@ -552,7 +580,11 @@ export function SetupFlow({
                             <Callout
                               icon={TriangleAlert}
                               tone="danger"
-                              title="The draft failed"
+                              title={
+                                setup.generation.propose
+                                  ? "The subgraph proposal failed"
+                                  : "The draft failed"
+                              }
                               text={
                                 setup.generation.error ? (
                                   // The WFE's copy may say where an owner fixes it.
@@ -629,7 +661,11 @@ export function SetupFlow({
                                   }
                                   onClick={() => void generate()}
                                 >
-                                  {failed ? "Try again" : "Generate"}
+                                  {failed
+                                    ? "Try again"
+                                    : planning
+                                      ? "Plan subgraphs"
+                                      : "Generate"}
                                 </Button>
                               )}
                             </div>

@@ -43,7 +43,8 @@ func TestFoundryLoadStatus(t *testing.T) {
 		assert.Equal(t, model.FoundryLoadWriting, load.Status)
 		assert.Nil(t, load.FinishedAt)
 		assert.Equal(t, 1, load.Version)
-		assert.Equal(t, "foundry-v1", load.OntologyVersion())
+		assert.Equal(t, model.LoadLabel("foundry-v1"), load.OntologyVersion())
+		assert.Equal(t, "foundry-v1", load.VersionLabel())
 		assert.Nil(t, f.ontologyNow(t).CurrentLoadID, "a load being written serves no reads")
 
 		f.loaded(t, "w1")

@@ -223,6 +223,11 @@ func TestTitleAndProbeResults(t *testing.T) {
 		if passing.Failed() != nil || passing.Ollama != nil {
 			t.Fatalf("a passing probe = %+v", passing)
 		}
+		// The Go list of details is the contract's.
+		listed := contracttest.Consts(t, "probe_result.json", "ProbeDetail")
+		if fmt.Sprint(listed) != fmt.Sprint(probeDetails) {
+			t.Fatalf("probe details = %v, the contract lists %v", probeDetails, listed)
+		}
 		// Only the checks asked for, in their order, each whole.
 		for name, bad := range map[string]string{
 			"another role": `{"checks":[{"role":"ask","outcome":{"passed":{"seconds":1,"reasoning":true}}}],` + usage + `}`,

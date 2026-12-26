@@ -22,14 +22,14 @@ const MaxAuditExamples = 20
 // reviews, or none with Rows. It writes nothing and calls no model.
 type AuditRequest struct {
 	// RequestID is the idempotency key; a retry simply reads again.
-	RequestID       string      `json:"request_id"`
-	Database        string      `json:"database"`
-	Load            string      `json:"load"`
-	OntologyTOML    string      `json:"ontology_toml"`
-	OntologyVersion string      `json:"ontology_version"`
-	MappingsTOML    string      `json:"mappings_toml"`
-	Helix           HelixTarget `json:"helix"`
-	DocIDs          []string    `json:"doc_ids"`
+	RequestID       string          `json:"request_id"`
+	Database        string          `json:"database"`
+	Load            string          `json:"load"`
+	OntologyTOML    string          `json:"ontology_toml"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
+	MappingsTOML    string          `json:"mappings_toml"`
+	Helix           HelixTarget     `json:"helix"`
+	DocIDs          []string        `json:"doc_ids"`
 	// Rows is the load's ingest report's row errors and its sources'
 	// drift, sent with one call of a run, so each row finding is counted
 	// once; nil for none, and the row kinds go unmeasured.

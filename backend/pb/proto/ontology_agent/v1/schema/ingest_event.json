@@ -88,6 +88,50 @@
       ]
     },
     {
+      "description": "A remap (`reload: {\"remap\": ..}`) moved the load's marker, before anything else was\nwritten, or found it moved already: once a run. The caller may record the move as it\ncomes; the run doesn't wait for it.",
+      "type": "object",
+      "properties": {
+        "already": {
+          "description": "Whether it was there already, moved by a run before.",
+          "type": "boolean"
+        },
+        "event": {
+          "type": "string",
+          "const": "marker_moved"
+        },
+        "from_version": {
+          "description": "The version the marker recorded.",
+          "type": "string"
+        },
+        "reextract_routes": {
+          "description": "The routes whose documents the caller reads again, in name order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "swept_types": {
+          "description": "The types whose violations are swept again, in name order; empty when no relation,\nrule, constraint or link's `required` changed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "to_version": {
+          "description": "The version it records now, the request's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "from_version",
+        "to_version",
+        "already",
+        "reextract_routes",
+        "swept_types"
+      ]
+    },
+    {
       "description": "One page of the sweep of the created entities was checked.",
       "type": "object",
       "properties": {

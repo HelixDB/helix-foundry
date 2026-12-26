@@ -489,9 +489,10 @@ type dealhubClient struct {
 // get sends one paced GET and returns DealHub's answer, its body cut at
 // limit bytes: a rate limit is waited out (all of its Retry-After, else
 // retryBackoff's doubling) up to maxRetries times unless longWait says it
-// asks too long, and then refused with when it lifts; a server error is
-// asked again dealhubServerRetries times. Any other answer comes back as
-// it is, for the caller to read.
+// asks too long, and then refused with when it lifts; a server error or a
+// dropped connection (resend) is asked again, dealhubServerRetries times
+// between them. Any other answer comes back as it is, for the caller to
+// read.
 func (c *dealhubClient) get(ctx context.Context, path string, query url.Values, limit int64) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -509,6 +510,11 @@ func (c *dealhubClient) get(ctx context.Context, path string, query url.Values, 
 		req.Header = http.Header{"Authorization": {c.auth}, "Accept": {"application/json"}, "User-Agent": {"Helix Foundry"}}
 		res, err := c.http.Do(req)
 		if err != nil {
+			if failed++; failed <= dealhubServerRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
 			var ue *url.Error
 			if errors.As(err, &ue) {
 				err = ue.Err
@@ -521,6 +527,11 @@ func (c *dealhubClient) get(ctx context.Context, path string, query url.Values, 
 		body, err := io.ReadAll(io.LimitReader(res.Body, limit))
 		res.Body.Close()
 		if err != nil {
+			if failed++; failed <= dealhubServerRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
 			return 0, nil, refused(err, "could not read DealHub's answer; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")

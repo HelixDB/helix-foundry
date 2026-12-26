@@ -127,12 +127,14 @@ func TestConnectorLifecycle(t *testing.T) {
 		assert.Nil(t, listed[1].ExcludedTables)
 	})
 
-	// A deleted connector disappears from reads and cannot be deleted twice.
+	// A deleted connector disappears from reads and cannot be deleted twice;
+	// its name is still read by id, as a plan names a source it read.
 	t.Run("soft deletes", func(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)
 		workspaceID := id26("CONN-WS-E")
 		kept, gone := newConnector(workspaceID, "E1"), newConnector(workspaceID, "E2")
+		gone.Name = "Old billing"
 		require.NoError(t, db.CreateConnector(ctx, kept))
 		require.NoError(t, db.CreateConnector(ctx, gone))
 
@@ -144,6 +146,17 @@ func TestConnectorLifecycle(t *testing.T) {
 		_, err = db.GetConnector(ctx, workspaceID, gone.ID)
 		assert.ErrorIs(t, err, store.ErrNotFound)
 		assert.ErrorIs(t, db.DeleteConnector(ctx, workspaceID, gone.ID), store.ErrNotFound)
+
+		name, err := db.GetConnectorName(ctx, workspaceID, gone.ID)
+		require.NoError(t, err)
+		assert.Equal(t, gone.Name, name, "a deleted connector keeps its name")
+		name, err = db.GetConnectorName(ctx, workspaceID, kept.ID)
+		require.NoError(t, err)
+		assert.Equal(t, kept.Name, name)
+		_, err = db.GetConnectorName(ctx, id26("CONN-WS-OTHER"), gone.ID)
+		assert.ErrorIs(t, err, store.ErrNotFound, "another workspace's connector has no name here")
+		_, err = db.GetConnectorName(ctx, workspaceID, id26("CONN-NONE"))
+		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 }
 
@@ -180,14 +193,18 @@ VALUES (?, ?, ?, 'succeeded', ?)`, id26("GN-"+tag), f.ontology.WorkspaceID, f.on
 	return id26("FJ-" + tag)
 }
 
-// replacedKeys are the snapshot keys waiting for the sweep, by key.
+// replacedKeys are the snapshot keys one pass of the sweep may delete, by key.
 func replacedKeys(t *testing.T, db store.Store) []string {
 	t.Helper()
-	replaced, err := db.ListReplacedSnapshots(context.Background(), time.Now().Add(time.Minute), 100)
-	require.NoError(t, err)
 	keys := []string{}
-	for _, r := range replaced {
-		keys = append(keys, r.S3Key)
+	before := time.Now().Add(time.Minute)
+	for after, first := (model.ReplacedSnapshotCursor{}), true; first || after.ID != ""; first = false {
+		replaced, next, err := db.ListReplacedSnapshots(context.Background(), before, after, 100)
+		require.NoError(t, err)
+		for _, r := range replaced {
+			keys = append(keys, r.S3Key)
+		}
+		after = next
 	}
 	slices.Sort(keys)
 	return keys
