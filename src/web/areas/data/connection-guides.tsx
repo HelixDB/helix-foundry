@@ -743,8 +743,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         orders; abandoned checkouts; discounts; locations; and Shopify Payments
         payouts, balance transactions and disputes. The payments_balances table
         shows the current balance per currency; each sync replaces it. The
-        ShopifyQL <code>daily_sessions</code> table reads complete UTC days
-        starting at Sessions history start (two years back if blank); every sync
+        ShopifyQL <code>daily_sessions</code> table reads complete days in the
+        store’s time zone, starting at Sessions history start (two years back if
+        blank), and counts human sessions with browser activity; every sync
         reads that whole history again. Shopify requires{" "}
         <code>read_reports</code> and Level 2 protected customer data access
         even though this report reads only aggregate session counts. Foundry

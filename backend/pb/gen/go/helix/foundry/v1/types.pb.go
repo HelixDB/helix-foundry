@@ -7267,8 +7267,8 @@ type ShopifyConnectorConfig struct {
 	// The Dev Dashboard app's Client secret when client_id is set, else the
 	// custom app's Admin API access token (shpat_…); write-only.
 	ApiKey string `protobuf:"bytes,3,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	// First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
-	// before the day the connector is saved. It does not bound other tables.
+	// First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank
+	// defaults to two years before the day the connector is saved. It does not bound other tables.
 	HistoryStart string `protobuf:"bytes,4,opt,name=history_start,json=historyStart,proto3" json:"history_start,omitempty"`
 }
 

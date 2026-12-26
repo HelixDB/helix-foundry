@@ -639,8 +639,8 @@ func TestShopifyAnswers(t *testing.T) {
 		}
 		c.scopes = []string{"read_reports"}
 		s.throttled, s.retryAfterSeconds = 1, 180
-		last := shopifyLastCompleteDay(time.Now())
-		err = c.sessions(ctx, last, last, func(string, map[string]any) error { return nil })
+		last := shopifyLastCompleteDay(time.Now(), shopifyFakeZone)
+		err = c.sessions(ctx, shopifyFakeZone, last, last, func(string, map[string]any) error { return nil })
 		var limit *RateLimitError
 		if !errors.As(err, &limit) || time.Until(limit.Until) < 179*time.Second || len(s.queries) != 1 {
 			t.Fatalf("error = %v, calls = %d, want a RateLimitError three minutes away after one call", err, len(s.queries))
@@ -685,15 +685,15 @@ func TestShopifyAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.scopes = s.scopes
-		last := shopifyLastCompleteDay(time.Now())
+		last := shopifyLastCompleteDay(time.Now(), shopifyFakeZone)
 		var alone *TableLimitError
 		full := errors.New("disk full")
-		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return full }); !errors.Is(err, full) || errors.As(err, &alone) {
+		if err := c.sessions(ctx, shopifyFakeZone, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return full }); !errors.Is(err, full) || errors.As(err, &alone) {
 			t.Fatalf("a failed write = %v", err)
 		}
 		s.unauthorized = 1
 		var auth *AuthError
-		if err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return nil }); !errors.As(err, &auth) || errors.As(err, &alone) {
+		if err := c.sessions(ctx, shopifyFakeZone, last.AddDate(0, 0, -1), last, func(string, map[string]any) error { return nil }); !errors.As(err, &auth) || errors.As(err, &alone) {
 			t.Fatalf("a refused token = %v", err)
 		}
 	})
@@ -1860,5 +1860,16 @@ func TestShopifyPurchaseOrderCost(t *testing.T) {
 	first := shopifyPurchasePage * (6 + 4*shopifyPurchaseLines)
 	if next := 3 + 4*shopifyPurchaseMore; first > 1000 || next > 1000 {
 		t.Fatalf("requested costs %d and %d, over Shopify's 1,000", first, next)
+	}
+}
+
+func TestShopifyLastCompleteDayIsTheStores(t *testing.T) {
+	now := time.Date(2026, 3, 1, 2, 0, 0, 0, time.UTC) // still 28 February in New York
+	if got := shopifyLastCompleteDay(now, shopifyFakeZone).Format(time.DateOnly); got != "2026-02-27" {
+		t.Fatalf("last complete day = %s", got)
+	}
+	var alone *TableLimitError
+	if _, err := shopifyZone(shopifyNode{}); !errors.As(err, &alone) {
+		t.Fatalf("a store without a time zone = %v", err)
 	}
 }
