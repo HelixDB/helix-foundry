@@ -302,7 +302,7 @@ message GoogleWorkspaceConnectorConfig {
   int32 event_days = 3;
   // The Drive folders whose files are read, with every folder under them;
   // unset reads every file the user can open. It scopes the files table and
-  // the Docs, transcripts and PDFs made of it, not Calendar or the
+  // the documents made of it, not Calendar or the
   // Directory.
   GoogleDriveFolders drive_folders = 4;
 }
@@ -805,6 +805,9 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
+  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
+  // before the day the connector is saved. It does not bound other tables.
+  string history_start = 4;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
@@ -5783,6 +5786,8 @@ message RESTConnectorConfig {
   // A non-secret JSON definition (origin, auth mode, root table, optional
   // child and date window). See the REST API connector guide.
   string definition_json = 1;
-  // A read-only bearer token or basic username:password. Write-only.
+  // A read-only bearer token, basic username:password, signing key:secret or
+  // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
+  // Write-only.
   string credential = 2;
 }

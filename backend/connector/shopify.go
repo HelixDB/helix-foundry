@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -48,8 +49,8 @@ import (
 // order, a line an edit took out) goes. The change
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
-// they are read in full, every order with them. ShopifyQL reports (sessions)
-// and fulfillment orders' lines are left for a later version.
+// they are read in full, every order with them. The scoped ShopifyQL
+// daily_sessions reads complete UTC days from the configured history start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
@@ -72,9 +73,9 @@ var shopifyShopRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com
 // Client secret when ClientID is set, else a custom app's Admin API access
 // token.
 type ShopifySettings struct {
-	// Shop is the store's permanent domain, <name>.myshopify.com, in lower case.
-	Shop     string `json:"shop"`
-	ClientID string `json:"client_id,omitempty"`
+	Shop         string `json:"shop"`
+	ClientID     string `json:"client_id,omitempty"`
+	HistoryStart string `json:"history_start,omitempty"`
 }
 
 // name is the store's name, the domain's first label.
@@ -111,13 +112,19 @@ func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID")
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start")
 	}
 	shop, err := shopifyShop(s.Shop)
 	if err != nil {
 		return nil, err
 	}
 	s.Shop, s.ClientID = shop, strings.TrimSpace(s.ClientID)
+	s.HistoryStart = strings.TrimSpace(s.HistoryStart)
+	start, err := s.sessionsStart(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	s.HistoryStart = start.Format(time.DateOnly)
 	secret := strings.TrimSpace(src.Secret)
 	switch {
 	case strings.ContainsFunc(s.ClientID, shopifySpace):
@@ -261,9 +268,40 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
 		d.Tables = append(d.Tables, table)
 	}
+	report := shopifySessionsTable()
+	reason, passing := why[report.Name], false
+	if reason == "" {
+		last := shopifyLastCompleteDay(time.Now())
+		err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
+			if src.ForSync {
+				return nil
+			}
+			raw, err := json.Marshal(row)
+			if err == nil {
+				report.Preview = append(report.Preview, raw)
+			}
+			return err
+		})
+		var alone *TableLimitError
+		if errors.As(err, &alone) {
+			reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
+		} else if err != nil {
+			return Discovery{}, err
+		}
+	}
+	// A sync keeps a report that only failed for now: its read fails it
+	// alone, so even a first sync reports it.
+	if reason == "" || passing && src.ForSync {
+		d.Tables = append(d.Tables, report)
+	} else {
+		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
+	}
 	if len(d.Tables) == 1 {
+		if why[report.Name] == "" {
+			return Discovery{}, refused(nil, "%s", reason)
+		}
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
-			"read_customers or read_products to the app's version, release it, then test again")
+			"read_customers, read_products or read_reports to the app's version, release it, then test again")
 	}
 	if src.ForSync {
 		return d, nil
@@ -396,7 +434,25 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	return tables, c.read(ctx, reads, write, nil)
+	if err := c.read(ctx, reads, write, nil); err != nil {
+		return tables, err
+	}
+	if asked[shopifySessions] {
+		now := time.Now().UTC()
+		first, err := c.s.sessionsStart(now)
+		if err != nil {
+			return tables, err
+		}
+		err = c.sessions(ctx, first, shopifyLastCompleteDay(now), write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	return tables, nil
 }
 
 // shopifyOrdersWindow is how far back an app without read_all_orders sees
