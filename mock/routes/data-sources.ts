@@ -7644,6 +7644,13 @@ const shopifyOrderTables = [
   "return_lines",
 ];
 
+const shopifyProtectedTables = [
+  ...shopifyOrderTables,
+  "abandoned_checkouts",
+  "abandoned_checkout_lines",
+  "customers",
+];
+
 /** shopify.go's shopifyLacks: a table unavailable without scope. */
 const shopifyLacks = (scope: string) =>
   `the app lacks the ${scope} scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store`;
@@ -7799,13 +7806,6 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
 // "nopayments" is a store without Shopify Payments, "hidden" reads
 // customers without their names (a warning), and "nothing" has none of the
 // scopes Helix reads with.
-const shopifyProtectedTables = [
-  ...shopifyOrderTables,
-  "abandoned_checkouts",
-  "abandoned_checkout_lines",
-  "customers",
-];
-
 function discoverShopify(
   s: { shop?: string; clientId?: string },
   secret: string,
