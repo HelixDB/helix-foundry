@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -108,29 +109,112 @@ func automationEnds(f automationFixture) map[string]func(ctx context.Context, ru
 	}
 }
 
-// However a run ends, it ends its own turns and touches no one else's: a turn
-// another write holds never holds the end up.
-func TestFoundryAutomationEndsLeaveOthersTurnsAlone(t *testing.T) {
+// busyAutomations are two workspaces of three agents each, every one with a
+// live run waiting on a turn, and a history of ended runs, as MySQL plans
+// their reads by. It returns the first one's runs, then the other's.
+func busyAutomations(t *testing.T) (mine, others automationFixture, runs, othersRuns []*model.FoundryAutomationRun) {
+	t.Helper()
+	mine = newAutomationFixture(t, "mine")
+	others = automationFixture{db: mine.db, workspaceID: id26("UWS-others"), tag: "others"}
+	createWorkspace(t, others.workspaceID)
+	begin := func(f automationFixture) (out []*model.FoundryAutomationRun) {
+		for n := 1; n <= 3; n++ {
+			f.active(t, n, "manual", nil)
+			run := f.begun(t, n, n)
+			_, err := f.asks(run, "ask")
+			require.NoError(t, err)
+			out = append(out, run)
+		}
+		f.endedRuns(t, f.id(1), 300, time.Now().Add(-48*time.Hour).UTC(), "E")
+		return out
+	}
+	runs, othersRuns = begin(mine), begin(others)
+	_, err := testDB.Exec(`ANALYZE TABLE foundry_automations, foundry_automation_runs, foundry_automation_run_nodes, foundry_agent_turns`)
+	require.NoError(t, err)
+	return mine, others, runs, othersRuns
+}
+
+// However a run ends, it ends its own turns and waits for no one else's
+// work: another workspace's agents, runs, steps and turns may all be held.
+func TestFoundryAutomationEndsLeaveOthersAlone(t *testing.T) {
 	for name := range automationEnds(automationFixture{}) {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			f := newAutomationFixture(t, "own")
+			f, others, runs, othersRuns := busyAutomations(t)
+			writing, err := testDB.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = writing.Rollback() }()
+			for n, run := range othersRuns {
+				for where, id := range map[string]string{"foundry_automations WHERE id": others.id(n + 1), "foundry_automation_runs WHERE id": run.ID,
+					"foundry_automation_run_nodes WHERE run_id": run.ID, "foundry_agent_turns WHERE id": others.turnID(run, "ask")} {
+					_, err = writing.ExecContext(ctx, `SELECT 1 FROM `+where+`=? FOR UPDATE`, id)
+					require.NoError(t, err)
+				}
+			}
+
+			require.NoError(t, automationEnds(f)[name](ctx, runs[0].ID), "it waited for another workspace's work")
+			assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, f.turnID(runs[0], "ask")).Status)
+		})
+	}
+}
+
+// While a workspace's deletion is still open, in its host's transaction,
+// other workspaces run, step through and cancel their agents' runs.
+func TestFoundryWorkspaceDeletionHoldsNoOneElseUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f, others, _, othersRuns := busyAutomations(t)
+	others.active(t, 4, "manual", nil)
+	deleting, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = deleting.Rollback() }()
+	require.NoError(t, store.InTx(deleting, hostWorkspaces{}).CancelWorkspaceFoundryWork(ctx, f.workspaceID))
+
+	_, err = others.db.RunFoundryAutomationNow(ctx, others.run(4, 4, "manual:4"), "start", nil, model.FoundryAutomationLimits{RunsPerDay: 100})
+	require.NoError(t, err, "Run now waited")
+	require.NoError(t, others.db.StartFoundryAutomationNode(ctx, othersRuns[1].ID, "w1", "acts", model.FoundryAutomationNodeExecuting), "a step's start waited")
+	require.NoError(t, automationEnds(others)["cancelled"](ctx, othersRuns[0].ID), "a cancel waited")
+	require.NoError(t, others.db.FinishFoundryAutomationRun(ctx, othersRuns[2].ID, "w1", model.FoundryAutomationRunEnd{Status: model.FoundryAutomationRunFailed,
+		Error: "It failed.", Backoff: time.Minute, PauseAfter: 3, Answer: "The run failed."}), "a run's end waited")
+}
+
+// However a person ends a run, the steps it was running end with it, and an
+// action whose call was in flight says it may have taken effect.
+func TestFoundryAutomationEndsEndTheSteps(t *testing.T) {
+	for name, why := range map[string]string{"cancelled": "The run was cancelled.", "its agent deleted": "The agent was deleted.",
+		"its workspace deleted": "The workspace was deleted."} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			f := newAutomationFixture(t, "steps")
 			f.active(t, 1, "manual", nil)
 			run := f.begun(t, 1, 1)
 			turn, err := f.asks(run, "ask")
 			require.NoError(t, err)
-			other := agentFixture{db: f.db, workspaceID: id26("AWS-others"), tag: "others"}
-			createWorkspace(t, other.workspaceID)
-			require.NoError(t, other.send(1, 0))
-			writing, err := testDB.BeginTx(ctx, nil)
+			require.NoError(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "acts", model.FoundryAutomationNodeExecuting))
+			// Deleting an agent goes on to delete its runs, their threads first:
+			// holding the thread keeps the run to be read as it ended.
+			held, err := testDB.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			defer func() { _ = writing.Rollback() }()
-			_, err = writing.ExecContext(ctx, `UPDATE foundry_agent_turns SET steps=steps+1 WHERE id=?`, other.turnID(1))
+			defer func() { _ = held.Rollback() }()
+			_, err = held.ExecContext(ctx, `SELECT id FROM foundry_agent_threads WHERE id=? FOR UPDATE`, turn.ThreadID)
 			require.NoError(t, err)
+			ended := make(chan error, 1)
+			go func() { ended <- automationEnds(f)[name](ctx, run.ID) }()
+			require.Eventually(t, func() bool { return f.steps(t, run.ID)["ask"].FinishedAt != nil }, 10*time.Second, 10*time.Millisecond)
 
-			require.NoError(t, automationEnds(f)[name](ctx, run.ID), "it waited for another workspace's turn")
-			assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, turn.ID).Status)
+			steps := f.steps(t, run.ID)
+			for id, want := range map[string]string{"ask": why, "acts": model.FoundryAutomationActionUnknown} {
+				assert.Equal(t, model.FoundryAutomationNodeFailed, steps[id].Status, id)
+				assert.NotNil(t, steps[id].FinishedAt, id)
+				if assert.NotNil(t, steps[id].Error, id) {
+					assert.Equal(t, want, *steps[id].Error, id)
+				}
+			}
+			assert.Equal(t, model.FoundryAutomationNodeSucceeded, steps["start"].Status, "a step that ended stays as it did")
+			require.NoError(t, held.Rollback())
+			require.NoError(t, <-ended)
 		})
 	}
 }
@@ -213,10 +297,10 @@ func failsByItself(t *testing.T, f automationFixture) {
 		assert.Zero(t, ended.ReservedMicros)
 		steps := f.steps(t, run.ID)
 		assert.Equal(t, model.FoundryAutomationNodeSucceeded, steps["done"].Status)
-		for _, id := range []string{"waits", "acts"} {
+		for id, why := range map[string]string{"waits": "The run ended before this step did.", "acts": model.FoundryAutomationActionUnknown} {
 			assert.Equal(t, model.FoundryAutomationNodeFailed, steps[id].Status, id)
 			if assert.NotNil(t, steps[id].Error, id) {
-				assert.Equal(t, "The run ended before this step did.", *steps[id].Error)
+				assert.Equal(t, why, *steps[id].Error, id)
 			}
 			assert.NotNil(t, steps[id].FinishedAt, id)
 		}
@@ -230,14 +314,28 @@ func TestFoundryAutomationFailureEndsWhatItWaitedOn(t *testing.T) {
 // Deleting a workspace takes its agents' locks in the order every other write
 // does: an agent before its run, a run before an ontology. Waiting for an
 // agent a run's end holds, it holds neither the run that end goes on to lock,
-// nor an ontology.
+// nor an ontology, nor the agent's place in an index, which that end moves.
 func TestFoundryWorkspaceDeletionLocksAgentsFirst(t *testing.T) {
 	ctx := context.Background()
 	f := newAutomationFixture(t, "order")
-	f.active(t, 1, "manual", nil)
+	for n := 1; n <= 3; n++ {
+		f.active(t, n, "manual", nil)
+	}
+	// Agents enough that MySQL would lock the workspace's by the index of its list.
+	var values []string
+	var args []any
+	for n := range 300 {
+		values = append(values, `(?, ?, ?, 'Other', '', '{}', 'manual', 'needs_approval')`)
+		args = append(args, id26(fmt.Sprintf("OTHER%03d", n)), id26(fmt.Sprintf("OTHERWS%03d", n)), automationOther)
+	}
+	_, err := testDB.Exec(`INSERT INTO foundry_automations (id, workspace_id, owner_user_id, name, description, spec, trigger_kind, status) VALUES `+
+		strings.Join(values, ", "), args...)
+	require.NoError(t, err)
+	_, err = testDB.Exec(`ANALYZE TABLE foundry_automations`)
+	require.NoError(t, err)
 	run := f.begun(t, 1, 1)
 	ontologyID := id26("O-order")
-	_, err := testDB.Exec(`INSERT INTO foundry_ontologies (id, workspace_id, name, project_id, tenant_id, client_token, live_key)
+	_, err = testDB.Exec(`INSERT INTO foundry_ontologies (id, workspace_id, name, project_id, tenant_id, client_token, live_key)
 VALUES (?, ?, 'Orders', 'p', 't', 'made', 1)`, ontologyID, f.workspaceID)
 	require.NoError(t, err)
 	end, err := testDB.BeginTx(ctx, nil)
@@ -255,6 +353,8 @@ VALUES (?, ?, 'Orders', 'p', 't', 'made', 1)`, ontologyID, f.workspaceID)
 	waitsOnLock(t, "foundry_automations", ended.Load)
 	assert.NoError(t, end.QueryRow(`SELECT id FROM foundry_automation_runs WHERE id=? FOR UPDATE NOWAIT`, run.ID).Scan(&id))
 	assert.NoError(t, end.QueryRow(`SELECT id FROM foundry_ontologies WHERE id=? FOR UPDATE NOWAIT`, ontologyID).Scan(&id))
+	_, err = end.Exec(`UPDATE foundry_automations SET failures=failures+1, updated_at=NOW(6) WHERE id=?`, f.id(1))
+	assert.NoError(t, err)
 	require.NoError(t, end.Rollback())
 	require.NoError(t, <-deleted)
 }
@@ -296,11 +396,14 @@ WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 
 	failsByItself(t, fixture("vtfail"))
 	for name, tag := range map[string]string{"cancelled": "vtcancel", "its agent deleted": "vtagent", "its workspace deleted": "vtworkspace"} {
 		f := fixture(tag)
-		f.active(t, 1, "manual", nil)
-		run := f.begun(t, 1, 1)
-		turn, err := f.asks(run, "ask")
-		require.NoError(t, err)
+		var run *model.FoundryAutomationRun
+		for n := 2; n > 0; n-- {
+			f.active(t, n, "manual", nil)
+			run = f.begun(t, n, n)
+			_, err := f.asks(run, "ask")
+			require.NoError(t, err)
+		}
 		require.NoError(t, automationEnds(f)[name](ctx, run.ID), name)
-		assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, turn.ID).Status, name)
+		assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, f.turnID(run, "ask")).Status, name)
 	}
 }

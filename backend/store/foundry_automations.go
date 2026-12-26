@@ -460,8 +460,8 @@ func (s *mysqlDB) ResumeFoundryAutomation(ctx context.Context, workspaceID, id, 
 }
 
 // DeleteFoundryAutomation deletes the automation, as by (its owner, or an
-// owner or admin), ending its live run and the Assistant turn that run waits
-// on in the same write, finishing the workflow runs that run started,
+// owner or admin), ending its live run, with the steps it was running and the
+// Assistant turn it waits on, in the same write, finishing the workflow runs that run started,
 // unassessed; then its runs and their steps, a batch at a time, so no one
 // transaction holds a long history. Runs a crash leaves behind ended, and
 // PruneFoundryAutomationRuns deletes them in time. Its workflows stay, with
@@ -476,20 +476,12 @@ func (s *mysqlDB) DeleteFoundryAutomation(ctx context.Context, workspaceID, id s
 		case a.OwnerUserID != by.UserID && !by.Manager:
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationNotAllowed, Detail: "only its owner, or an owner or admin, deletes an agent"}
 		}
-		live, err := tx.lockFoundryAutomationRuns(ctx, `live_automation=?`, id)
+		live, err := tx.lockLiveFoundryAutomationRuns(ctx, []string{id})
 		if err != nil {
 			return err
 		}
-		if err := tx.cancelFoundryAutomationTurns(ctx, live, "the agent was deleted"); err != nil {
-			return err
-		}
-		// Its workflow runs first, while live_automation still names its live run.
-		if err := tx.finishFoundryAutomationWorkflowRuns(ctx, `SELECT id FROM foundry_automation_runs WHERE live_automation=?`, id,
-			"The agent was deleted before its run finished.", false); err != nil {
-			return err
-		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_automation_runs
-SET status='cancelled', error='The automation was deleted.', lease_owner=NULL, lease_until=NULL, finished_at=NOW(6) WHERE live_automation=?`, id); err != nil {
+		if err := tx.cancelFoundryAutomationRuns(ctx, live, foundryAutomationRunsCancel{Run: "The automation was deleted.",
+			Step: "The agent was deleted.", Turn: "the agent was deleted", Answer: "The agent was deleted before its run finished."}); err != nil {
 			return err
 		}
 		if _, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_automation_untracked WHERE automation_id=?`, id); err != nil {
@@ -534,12 +526,14 @@ func (s *mysqlDB) deleteFoundryAutomationRuns(ctx context.Context, pick string, 
 		if err != nil || len(ids) == 0 {
 			return err
 		}
+		// By primary key whatever the plan would cost: MySQL may rather scan a
+		// small table, locking other workspaces' runs.
 		in := "(" + strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ") + ")"
 		for _, q := range []string{
 			`UPDATE foundry_agent_threads SET deleted_at=COALESCE(deleted_at, NOW(6))
-WHERE id IN (SELECT thread_id FROM foundry_automation_runs WHERE id IN ` + in + `)`,
-			`DELETE FROM foundry_automation_run_nodes WHERE run_id IN ` + in,
-			`DELETE FROM foundry_automation_runs WHERE id IN ` + in,
+WHERE id IN (SELECT thread_id FROM foundry_automation_runs FORCE INDEX (PRIMARY) WHERE id IN ` + in + `)`,
+			`DELETE /*+ INDEX(foundry_automation_run_nodes PRIMARY) */ FROM foundry_automation_run_nodes WHERE run_id IN ` + in,
+			`DELETE /*+ INDEX(foundry_automation_runs PRIMARY) */ FROM foundry_automation_runs WHERE id IN ` + in,
 		} {
 			if _, err := tx.db.ExecContext(ctx, q, ids...); err != nil {
 				return err
@@ -559,48 +553,68 @@ func (s *mysqlDB) PruneFoundryAutomationRuns(ctx context.Context, before time.Ti
 	return s.deleteFoundryAutomationRuns(ctx, `SELECT id FROM foundry_automation_runs WHERE finished_at < ? ORDER BY finished_at LIMIT ?`, before.UTC())
 }
 
-// lockFoundryAutomationRuns locks the runs which (with arg) selects, in id
-// order, until the transaction ends, and returns their ids.
-func (s *mysqlDB) lockFoundryAutomationRuns(ctx context.Context, which string, arg any) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_automation_runs WHERE `+which+` ORDER BY id FOR UPDATE`, arg)
-	if err != nil {
-		return nil, err
+// lockLiveFoundryAutomationRuns locks the live runs of automations, which the
+// caller holds, so none of them starts or ends a run meanwhile, and returns
+// their ids, in order.
+func (s *mysqlDB) lockLiveFoundryAutomationRuns(ctx context.Context, automations []string) ([]string, error) {
+	if len(automations) == 0 {
+		return nil, nil
 	}
-	return scanStrings(rows)
+	return s.lockByID(ctx, "foundry_automation_runs", `live_automation IN (`+idPlaceholders(len(automations))+`)`, toAnySlice(automations)...)
 }
 
-// cancelFoundryAutomationTurns cancels the live Assistant turns of runs,
-// which the caller holds, charging what they reserved. It finds them by the
-// runs' steps, as nothing indexes a turn's run, and locks the steps to read
-// what the write that started one last wrote, not what this transaction saw
-// first.
-func (s *mysqlDB) cancelFoundryAutomationTurns(ctx context.Context, runs []string, why string) error {
+// foundryAutomationRunsCancel is why live runs are cancelled, in the words of
+// each thing a run leaves: itself, the steps it was running, the turns they
+// waited on and its workflow runs' answer.
+type foundryAutomationRunsCancel struct{ Run, Step, Turn, Answer string }
+
+// cancelFoundryAutomationRuns ends runs, live ones the caller holds,
+// cancelled, with the steps they were running and the Assistant turns those
+// waited on, and finishes the workflow runs they started, unassessed.
+func (s *mysqlDB) cancelFoundryAutomationRuns(ctx context.Context, runs []string, why foundryAutomationRunsCancel) error {
 	if len(runs) == 0 {
 		return nil
 	}
+	// The runs before their steps, as a run's start writes them.
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_automation_runs
+SET status='cancelled', error=?, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6) WHERE id IN (`+idPlaceholders(len(runs))+`)`,
+		append([]any{why.Run}, toAnySlice(runs)...)...); err != nil {
+		return err
+	}
+	if err := s.stopFoundryAutomationSteps(ctx, runs, why.Turn, why.Step); err != nil {
+		return err
+	}
+	return s.finishFoundryAutomationWorkflowRuns(ctx, runs, why.Answer, false)
+}
+
+// stopFoundryAutomationSteps ends what runs, which the caller holds and is
+// ending short, were waiting on: their live Assistant turns, cancelled for
+// turnWhy and charged what they reserved, and their steps that hadn't ended,
+// failed for stepWhy, but an action whose call was in flight, which says it
+// may have taken effect. It finds the turns by the runs' steps, as nothing
+// indexes a turn's run, and locks the steps to read what the write that
+// started one last wrote, not what this transaction saw first.
+func (s *mysqlDB) stopFoundryAutomationSteps(ctx context.Context, runs []string, turnWhy, stepWhy string) error {
+	in, ids := idPlaceholders(len(runs)), toAnySlice(runs)
 	rows, err := s.db.QueryContext(ctx, `SELECT turn_id FROM foundry_automation_run_nodes
-WHERE run_id IN (`+idPlaceholders(len(runs))+`) AND turn_id IS NOT NULL ORDER BY turn_id FOR UPDATE`, toAnySlice(runs)...)
+WHERE run_id IN (`+in+`) AND turn_id IS NOT NULL ORDER BY turn_id FOR UPDATE`, ids...)
 	if err != nil {
 		return err
 	}
 	turns, err := scanStrings(rows)
-	if err != nil || len(turns) == 0 {
+	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', error=?, `+endedFoundryAgentTurn+`
-WHERE id IN (`+idPlaceholders(len(turns))+`) AND status IN ('queued', 'running')`, append([]any{why}, toAnySlice(turns)...)...)
-	return err
-}
-
-// stopFoundryAutomationSteps ends what a run the caller is ending short was
-// waiting on: its live turns, cancelled for turnWhy, and its steps that
-// hadn't ended, failed for stepWhy.
-func (s *mysqlDB) stopFoundryAutomationSteps(ctx context.Context, runID, turnWhy, stepWhy string) error {
-	if err := s.cancelFoundryAutomationTurns(ctx, []string{runID}, turnWhy); err != nil {
-		return err
+	if len(turns) > 0 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', error=?, `+endedFoundryAgentTurn+`
+WHERE id IN (`+idPlaceholders(len(turns))+`) AND status IN ('queued', 'running')`, append([]any{turnWhy}, toAnySlice(turns)...)...); err != nil {
+			return err
+		}
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE foundry_automation_run_nodes
-SET status='failed', error=?, finished_at=NOW(6) WHERE run_id=? AND status IN ('running', 'executing')`, stepWhy, runID)
+	// MySQL assigns left to right, each reading the ones before: status last.
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_automation_run_nodes
+SET error=IF(status='executing', ?, ?), finished_at=NOW(6), status='failed' WHERE run_id IN (`+in+`) AND status IN ('running', 'executing')`,
+		append([]any{model.FoundryAutomationActionUnknown, stepWhy}, ids...)...)
 	return err
 }
 
@@ -805,14 +819,8 @@ func (s *mysqlDB) CancelFoundryAutomationRun(ctx context.Context, workspaceID, i
 		default:
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationRunEnded, Detail: "the run already ended: it " + status}
 		}
-		if err := tx.stopFoundryAutomationSteps(ctx, id, "the run was cancelled", "The run was cancelled."); err != nil {
-			return err
-		}
-		if _, err = tx.db.ExecContext(ctx, `UPDATE foundry_automation_runs
-SET status='cancelled', error='Cancelled by a person.', lease_owner=NULL, lease_until=NULL, finished_at=NOW(6) WHERE id=?`, id); err != nil {
-			return err
-		}
-		return tx.finishFoundryAutomationWorkflowRuns(ctx, `?`, id, "A person cancelled the agent's run before it finished.", false)
+		return tx.cancelFoundryAutomationRuns(ctx, []string{id}, foundryAutomationRunsCancel{Run: "Cancelled by a person.",
+			Step: "The run was cancelled.", Turn: "the run was cancelled", Answer: "A person cancelled the agent's run before it finished."})
 	})
 	if err != nil {
 		return nil, err
@@ -1357,11 +1365,11 @@ SET status=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, finished_
 			return err
 		}
 		if end.Status == model.FoundryAutomationRunFailed {
-			if err := tx.stopFoundryAutomationSteps(ctx, id, "the run failed", "The run ended before this step did."); err != nil {
+			if err := tx.stopFoundryAutomationSteps(ctx, []string{id}, "the run failed", "The run ended before this step did."); err != nil {
 				return err
 			}
 		}
-		if err := tx.finishFoundryAutomationWorkflowRuns(ctx, `?`, id, end.Answer, end.Assess); err != nil {
+		if err := tx.finishFoundryAutomationWorkflowRuns(ctx, []string{id}, end.Answer, end.Assess); err != nil {
 			return err
 		}
 		switch {
