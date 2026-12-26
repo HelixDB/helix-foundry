@@ -228,7 +228,7 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 	var result paypalPage
 	q := url.Values{
 		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
-		"balance_affecting_records_only": {"N"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
+		"balance_affecting_records_only": {"Y"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
 	}
 	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, auth)
 	if err != nil {
@@ -269,7 +269,7 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 }
 
 func paypalTransactionTable() Table {
-	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code", "transaction_updated_date"}, Columns: []Column{
+	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code"}, Columns: []Column{
 		{Name: "transaction_id", Type: "string"},
 		{Name: "transaction_event_code", Type: "string"},
 		{Name: "transaction_initiation_date", Type: "timestamp", Nullable: true},
@@ -288,14 +288,14 @@ func paypalTransactionTable() Table {
 func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, auth *paypalAuth, w RowWriter) error {
 	// Inclusive windows overlap at their exact boundary. Only identical rows
 	// from successive windows may be collapsed.
-	var previous map[[3]string]string
+	var previous map[[2]string]string
 	width := 31 * 24 * time.Hour
 	for start.Before(end) {
 		stop := start.Add(width)
 		if end.Before(stop) {
 			stop = end
 		}
-		seen := make(map[[3]string]string)
+		seen := make(map[[2]string]string)
 		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, auth, w, previous, seen); err != nil {
 			// Too many rows shows on the first page, before anything is written:
 			// read half the window instead.
@@ -311,7 +311,7 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, aut
 	return nil
 }
 
-func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, auth *paypalAuth, w RowWriter, previous, seen map[[3]string]string) error {
+func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, auth *paypalAuth, w RowWriter, previous, seen map[[2]string]string) error {
 	total := 0
 	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
 		page, err := k.page(ctx, s, auth, n, paypalPageSize)
@@ -324,14 +324,14 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 		if *page.TotalItems != total {
 			return fmt.Errorf("PayPal transactions page %d changed the reported result size", n)
 		}
-		onPage := make(map[[3]string]bool)
+		onPage := make(map[[2]string]bool)
 		for _, detail := range page.Transactions {
 			tx := detail.Info
 			updated, err := time.Parse(time.RFC3339, tx.Updated)
 			if tx.ID == "" || tx.Event == "" || err != nil || !tx.Amount.valid() || (tx.Fee != nil && !tx.Fee.valid()) {
 				return fmt.Errorf("PayPal transactions page %d has an invalid transaction", n)
 			}
-			key := [3]string{tx.ID, tx.Event, updated.UTC().Format(time.RFC3339Nano)}
+			key := [2]string{tx.ID, tx.Event}
 			row := map[string]any{
 				"transaction_id": tx.ID, "transaction_event_code": tx.Event,
 				"transaction_updated_date": updated.UTC().Format(time.RFC3339Nano),

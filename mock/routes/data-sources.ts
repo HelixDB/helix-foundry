@@ -10414,7 +10414,7 @@ function discoverTripleWhale(
 const paypalObjects: ApiObject[] = [
   object(
     "transactions",
-    ["transaction_id", "transaction_event_code", "transaction_updated_date"],
+    ["transaction_id", "transaction_event_code"],
     [
       "transaction_id",
       "transaction_event_code",

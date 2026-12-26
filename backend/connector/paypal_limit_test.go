@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,31 +41,24 @@ func TestPayPalFailsARowRepeatedAcrossPages(t *testing.T) {
 	}))
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
-	err := k.transactionWindow(t.Context(), PayPalSettings{}, &paypalAuth{}, &discardRows{}, nil, map[[3]string]string{})
+	err := k.transactionWindow(t.Context(), PayPalSettings{}, &paypalAuth{}, &discardRows{}, nil, map[[2]string]string{})
 	if err == nil || !strings.Contains(err.Error(), "repeated a transaction key") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-// One ID and event code can be listed again with another update time: both
-// entries are rows, on one page or across pages.
-func TestPayPalKeepsEveryUpdateOfAnEntry(t *testing.T) {
-	entry := func(updated, fee string) string {
-		return fmt.Sprintf(`{"transaction_info":{"transaction_id":"T","transaction_event_code":"E","transaction_updated_date":%q,"transaction_amount":{"value":"1","currency_code":"EUR"},"fee_amount":{"value":%q,"currency_code":"EUR"}}}`, updated, fee)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"total_items":2,"total_pages":1,"page":1,"transaction_details":[%s,%s]}`,
-			entry("2026-01-01T00:00:00Z", "0"), entry("2026-01-02T00:00:00Z", "-1"))
+// Only balance-affecting entries are asked for: the others repeat one ID and
+// event code with each update.
+func TestPayPalReadsBalanceAffectingEntries(t *testing.T) {
+	asked := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query().Get("balance_affecting_records_only")
+		_, _ = io.WriteString(w, `{"total_items":0,"total_pages":0,"page":1,"transaction_details":[]}`)
 	}))
 	defer server.Close()
 	k := &paypalKind{base: server.URL, http: server.Client()}
-	sink := &rowSink{}
-	if err := k.transactionWindow(t.Context(), PayPalSettings{}, &paypalAuth{}, sink, nil, map[[3]string]string{}); err != nil {
-		t.Fatal(err)
-	}
-	key := paypalTransactionTable().PrimaryKey
-	if len(sink.rows) != 2 || !slices.Contains(key, "transaction_updated_date") {
-		t.Fatalf("rows = %v, key = %v", sink.rows, key)
+	if _, err := k.page(t.Context(), PayPalSettings{}, &paypalAuth{}, 1, 1); err != nil || asked != "Y" {
+		t.Fatalf("asked = %q, err = %v", asked, err)
 	}
 }
 

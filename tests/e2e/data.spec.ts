@@ -939,7 +939,7 @@ test("tests a PayPal app and shows the merchant reporting tables", async ({
   const tables = form.getByRole("group", { name: "PayPal tables to sync" });
   await expect(
     tables.getByRole("checkbox", {
-      name: /^transactions Key transaction_id, transaction_event_code, transaction_updated_date$/,
+      name: /^transactions Key transaction_id, transaction_event_code$/,
     }),
   ).toBeChecked();
   await expect(
