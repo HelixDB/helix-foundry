@@ -175,6 +175,7 @@ describe("connector kinds", () => {
       "dealhub:true",
       "apollo:true",
       "rest:true",
+      "ebay:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -223,6 +224,7 @@ describe("connector kinds", () => {
       "dealhub:true",
       "apollo:true",
       "rest:false",
+      "ebay:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -3467,6 +3469,200 @@ describe("testing and creating", () => {
     expect(deep.discovery.warnings).toEqual([
       "a full read asks Amazon for about 234 reports, which takes about 3.8 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
     ]);
+  });
+
+  it("checks an eBay keyset, says which scopes a token lacks and when Finances needs a signing key, and keeps the secrets only together", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no fixture is a whole credential.
+    const clientId = "Acme-Foundry-PRD-" + "0a1b2c3d",
+      cert = (word = "") => "PRD-" + word + "c3rt0a1b",
+      token = (word = "") => "v^1.1#i^1#" + word + "mockrefresh9f2a";
+    const seller = (extra: Record<string, unknown> = {}) => ({
+      ebay: {
+        clientId,
+        clientSecret: cert(),
+        refreshToken: token(),
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { clientId: "" },
+        "enter the keyset's App ID (Client ID), under Application Keys",
+      ],
+      [
+        { clientId: "Acme-Foundry-SBX-0a1b" },
+        "that is a Sandbox App ID; enter your Production keyset's App ID",
+      ],
+      [
+        { historyStart: "01/06/2025" },
+        "enter the history start as a date, YYYY-MM-DD",
+      ],
+      [
+        { historyStart: "2026-10-19" },
+        "the history start can't be in the future",
+      ],
+      [
+        { historyStart: "2014-12-31" },
+        "the history start can't be before 2015-01-01",
+      ],
+      [
+        { clientSecret: "", refreshToken: "" },
+        "enter the keyset's Cert ID and the refresh token",
+      ],
+      [
+        { refreshToken: "" },
+        "enter the Cert ID and the refresh token together: a change to any secret needs both",
+      ],
+      [
+        { clientSecret: "SBX-0a1b" },
+        "that is a Sandbox Cert ID; enter your Production keyset's Cert ID",
+      ],
+      [
+        { refreshToken: "AgAAAA" + "x".repeat(30) },
+        "that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+      ],
+      [
+        { refreshToken: "v^1.1#short" },
+        "enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+      ],
+      [
+        { signingPrivateKey: "mock-key" },
+        "enter the signing key's private key and its JWE together",
+      ],
+      [
+        { signingPrivateKey: "mock-bad-key", signingJwe: "a.b.c.d.e" },
+        "the signing key isn't a private key eBay's Key Management API made; paste its privateKey as returned",
+      ],
+      [
+        { signingPrivateKey: "mock-key", signingJwe: "a.b.c" },
+        "enter the signing key's JWE as the Key Management API returned it (five parts joined by dots)",
+      ],
+    ] as const)
+      expect(test(seller(extra))).toEqual({ status: 400, message });
+    expect(test(seller({ refreshToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, and the token eBay's User Tokens page shows is only an access token. Get a new one with eBay's authorization code grant and enter it with the Cert ID",
+    });
+    expect(test(seller({ clientSecret: cert("bad") })).message).toBe(
+      "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys",
+    );
+
+    const all = tested(seller());
+    expect(all.config).toEqual({
+      ebay: {
+        clientId,
+        clientSecret: "",
+        refreshToken: "",
+        signingPrivateKey: "",
+        signingJwe: "",
+        historyStart: "2024-10-18",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toHaveLength(17);
+    expect(keys(all)).toMatchObject({
+      orders: "order_id",
+      transactions: "transaction_key",
+      transaction_fees: "transaction_key+line_item_id+fee_index",
+      feedback_rating_summary: "rating_type+user_role+period_days",
+    });
+    expect(links(all, "transactions")).toEqual([
+      "order_id>orders.order_id",
+      "payout_id>payouts.payout_id",
+    ]);
+    expect(links(all, "transaction_fees")).toEqual([
+      "transaction_key>transactions.transaction_key",
+      "line_item_id>order_line_items.line_item_id",
+    ]);
+    // A token without sell.finances, a history start before eBay's two
+    // years: no link to payouts, and the warning.
+    const lacking = tested(
+      seller({ refreshToken: token("nofinance"), historyStart: "2023-06-01" }),
+    );
+    const lacks =
+      ": the refresh token lacks the https://api.ebay.com/oauth/api_scope/sell.finances scope; grant it to the keyset and enter a new refresh token";
+    expect(lacking.discovery.unavailable).toEqual(
+      ["transactions", "transaction_fees", "payouts", "seller_funds"].map(
+        (t) => t + lacks,
+      ),
+    );
+    expect(lacking.discovery.warnings).toEqual([
+      "the history start is before what eBay serves: orders are read from 2024-10-18, returns, cancellations, inquiries and payment disputes from 2025-04-18, and Finances from 2023-06-01",
+    ]);
+    expect(
+      tested(seller({ historyStart: "2016-01-01" })).discovery.warnings[0],
+    ).toContain("and Finances from 2021-10-18");
+    // A seller in the EU reads Finances only with a signing key.
+    const unsigned = tested(seller({ refreshToken: token("euseller") }));
+    expect(unsigned.discovery.unavailable).toEqual(
+      ["transactions", "transaction_fees", "payouts", "seller_funds"].map(
+        (t) =>
+          t +
+          ": eBay requires signed Finances requests for sellers in the EU and the UK; create a signing key with eBay's Key Management API and enter its private key and JWE",
+      ),
+    );
+    const signed = {
+      refreshToken: token("euseller"),
+      signingPrivateKey: "mock-key",
+      signingJwe: "a.b.c.d.e",
+    };
+    expect(tested(seller(signed)).discovery.unavailable).toEqual([]);
+
+    const c = create(seller(signed));
+    expect(c.secretHint).toBe("v^1.1#…9f2a");
+    const patch = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
+    const blank = { clientSecret: "", refreshToken: "" };
+    // Every secret blank keeps them all, the signing key too; one alone is
+    // refused; another App ID takes them again.
+    expect(
+      ok<{ connector: Connector }>(
+        patch(seller({ ...blank, historyStart: "2025-01-01" })),
+      ).connector.config,
+    ).toMatchObject({
+      ebay: { historyStart: "2025-01-01", clientSecret: "" },
+    });
+    expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
+      "enter the Cert ID and the refresh token together: a change to any secret needs both",
+    );
+    expect(
+      refusal(patch(seller({ ...blank, clientId: "Other-App-PRD-0a1b" })))
+        .message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    // Another refresh token is taken for the same seller alone.
+    expect(
+      refusal(patch(seller({ refreshToken: token("otherseller") }))),
+    ).toEqual({
+      status: 400,
+      message:
+        "this refresh token reads another eBay seller; create a new connection for that seller",
+    });
+    ok(
+      patch(
+        seller({
+          ...signed,
+          refreshToken: token("eusellerrenewed"),
+          historyStart: "2025-01-01",
+        }),
+      ),
+    );
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("payouts");
+    const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
+    expect(listed).not.toContain(cert());
+    expect(listed).not.toContain(token("euseller"));
+    expect(listed).not.toContain("mock-key");
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

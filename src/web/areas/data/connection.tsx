@@ -715,6 +715,13 @@ function details(
         value: `Last ${a.reportMonths || 3} months each full read`,
       });
   }
+  if (config && "ebay" in config) {
+    const e = config.ebay;
+    items.push(
+      { label: "App ID", value: e.clientId || "", mono: true },
+      { label: "History from", value: e.historyStart || "" },
+    );
+  }
   if (config && "sapHana" in config) {
     const h = config.sapHana,
       cursors = Object.entries(h.cursorColumns || {});

@@ -374,6 +374,18 @@ Repair is capped: a connection spends at most `backfill.gap_calls_per_day` (60) 
 
 The backfill's other outcomes: `busy` (another replica had the slot) and `deferred` (Slack's 429) are normal; `scopes` is an install without a history scope (adding the app again fixes it); `refused` is a token Slack refuses (the uninstall path ends it); `failed` is a window's last attempt after `backfill.max_attempts`; `error` is the store or keyring. A staged switch that never flips shows as `helix_foundry_slack_sweep_total{step="flip",outcome="waiting"}` (a sync live, or its settings changed) while its backfill is done.
 
+## eBay
+
+Connect with a seller's own Production keyset: its App ID and Cert ID, and a user refresh token with the [scopes](https://developer.ebay.com/develop/guides/sell/authorization) the form's guide lists. eBay's User Tokens page shows only a two-hour access token: the refresh token comes from its authorization code grant, whose address and command the guide gives. It lasts 18 months and ends when the seller changes their username or password; Foundry can't renew it, so the connection pauses until a new one is entered. An edit takes a new token of the same seller only: rows eBay no longer serves are kept, and two sellers' never mix.
+
+- Finances answers sellers domiciled in the EU or the UK only to requests signed with a key of eBay's [Key Management API](https://developer.ebay.com/develop/guides/sell/digital-signatures-for-apis) (Ed25519 or RSA). Without one, their `transactions`, `transaction_fees`, `payouts` and `seller_funds` are unavailable; other sellers need none.
+- `transactions` are keyed by `transaction_key`, eBay's transaction ID and type: a sale and its refund may share an ID. Amounts are the decimal strings eBay sends, each with its currency.
+- eBay serves orders for 2 years, returns, cancellations, inquiries and payment disputes for 18 months and Finances for 5 years. Shipping fulfillments take one call an order, so a full read reads those of the last 90 days' orders and keeps older ones.
+- Pro and Max follow orders by their last change and read Finances' last 60 days again; every other table is read in full. Calls are kept to 4 a second, and scheduled syncs to one an hour.
+- A buyer's name, username, address, email, phone and notes are never stored.
+
+`FOUNDRY_LIVE_EBAY` (its shape is in `connector/ebay_live_test.go`) runs the live tests against a real seller; without it they skip.
+
 ## Mollie
 
 Connect using an organization-level [advanced access token](https://docs.mollie.com/reference/authentication) with read scopes only. For reconciliation, start with `settlements.read`, `payments.read`, `refunds.read`, `balances.read` and `profiles.read`. Discover checks the token's permission list, and lists missing scopes as unavailable tables. The payments API needs a profile for an organization-level token, so Foundry lists every readable profile for those collections. Use the table chooser to leave out reads the account does not need.
