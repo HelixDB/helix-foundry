@@ -141,7 +141,7 @@ async function ask(text: string, threadId?: string, userId = "usr_ada") {
     threadId: sent.body.thread.id as string,
     status: page.status as string,
     raw: raw.join("\n"),
-    events: page.events,
+    page,
     called: events.flatMap((e) => (e.type === "tool_call" ? [e.name] : [])),
     results: events.flatMap((e) => (e.type === "tool_result" ? [e] : [])),
     said: said.join(" "),
@@ -304,8 +304,8 @@ describe("Founder reading it", () => {
       mailLink("ada@example.com", t.id),
     );
     expect(links.every(isGmailThreadLink)).toBe(true);
-    const steps = reduceTurnEvents(EMPTY_STREAM, r.events).blocks.flatMap(
-      (b) => (b.kind === "step" ? [b.step] : []),
+    const steps = reduceTurnEvents(EMPTY_STREAM, r.page).blocks.flatMap((b) =>
+      b.kind === "step" ? [b.step] : [],
     );
     expect(steps.map(gmailSummary)).toEqual([
       { count: 2, unit: "email", links },
