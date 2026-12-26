@@ -228,7 +228,7 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 	var result paypalPage
 	q := url.Values{
 		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
-		"balance_affecting_records_only": {"N"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
+		"balance_affecting_records_only": {"Y"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
 	}
 	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, auth)
 	if err != nil {

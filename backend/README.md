@@ -38,7 +38,7 @@ from the others:
 
 | Table | PayPal read |
 | --- | --- |
-| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting and other entries; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
+| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting entries only; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
 | `balances` | Transaction Search v1 Balances, `reporting/balances/read`. Historical UTC daily observations by currency, with total, available and withheld amounts separate. A sub-day window reads its end observation. |
 | `balance_net_summary`, `daily_summary` | Transaction Search v1, `reporting/dataapiserv/balance-net-activity/read` and `reporting/dataapiserv/daily/read`. Provider summaries for completed UTC dates; separate scopes, not substitutes for balance or transaction rows. |
 | `disputes` | [Customer Disputes v1](https://developer.paypal.com/api/customer-disputes/v1/), `disputes/read-seller`. Pages of dispute IDs and one merchant-view detail per dispute, keyed by dispute ID. |

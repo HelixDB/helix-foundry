@@ -47,6 +47,21 @@ func TestPayPalFailsARowRepeatedAcrossPages(t *testing.T) {
 	}
 }
 
+// Only balance-affecting entries are asked for: the others repeat one ID and
+// event code with each update.
+func TestPayPalReadsBalanceAffectingEntries(t *testing.T) {
+	asked := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query().Get("balance_affecting_records_only")
+		_, _ = io.WriteString(w, `{"total_items":0,"total_pages":0,"page":1,"transaction_details":[]}`)
+	}))
+	defer server.Close()
+	k := &paypalKind{base: server.URL, http: server.Client()}
+	if _, err := k.page(t.Context(), PayPalSettings{}, &paypalAuth{}, 1, 1); err != nil || asked != "Y" {
+		t.Fatalf("asked = %q, err = %v", asked, err)
+	}
+}
+
 // The disputes list ends at 50 pages; a full last one is not the whole list.
 func TestPayPalFailsAFullDisputeList(t *testing.T) {
 	var page int
