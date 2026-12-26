@@ -21,8 +21,9 @@ import (
 // 2026-01-01), or a custom app's Admin API access token made in the
 // Shopify admin before then. It reads the store's orders with their lines,
 // shipping lines, transactions, refunds, refunds to the line (the refund
-// and return agreements' sales), returns and fulfillments; its customers;
-// products, variants and inventory; discounts; locations; and Shopify
+// and return agreements' sales), returns, fulfillments and their lines, and
+// first and last visits; its abandoned checkouts; customers; products,
+// variants and inventory; purchase orders; discounts; locations; and Shopify
 // Payments payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
@@ -31,7 +32,8 @@ import (
 // file per group, which Shopify writes without the paging cap (25,000) or
 // the cost limits single queries have, downloaded through the Guard and
 // checked whole (its size, its last line, its root objects) before any of
-// it is published. The small ones are paged.
+// it is published. The small ones are paged, and the fulfillments' lines,
+// which a bulk read can't hold, are read last, a few fulfillments a request.
 //
 // Orders, their adjustments, customers and products are followed by their
 // updated_at, and payouts and balance transactions by re-reading their
