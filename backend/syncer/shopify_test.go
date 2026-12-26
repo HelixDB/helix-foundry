@@ -188,6 +188,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
+		case strings.HasPrefix(q, "query OrdersCount"):
+			data = `{"ordersCount":{"count":0}}`
 		case strings.HasPrefix(q, "query Running"):
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):
