@@ -294,9 +294,12 @@ var paypalDisputeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end time.Time, w RowWriter) error {
 	// PayPal lists the disputes updated in its last 180 days, so an older one
 	// it leaves out still stands, while one updated since is gone. The day's
-	// margin is for the time between this clock and PayPal's own cut.
-	if err := keepUnwrittenBefore(w, time.Now().UTC().AddDate(0, 0, -179), "update_time"); err != nil {
-		return err
+	// margin is for the time between this clock and PayPal's own cut. A history
+	// start inside those days asks for no older one, so none is kept.
+	if window := time.Now().UTC().AddDate(0, 0, -179); start.Before(window) {
+		if err := keepUnwrittenBefore(w, window, "update_time"); err != nil {
+			return err
+		}
 	}
 	q := paypalDisputeQuery(start, end, "50")
 	pages, seen := map[string]bool{}, map[string]bool{}

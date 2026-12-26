@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -165,7 +166,7 @@ func TestPayPalSnapshot(t *testing.T) {
 
 // PayPal lists the disputes updated in its last 180 days: an older one stays
 // as stored, and one updated since that it no longer lists goes, however long
-// ago it was opened.
+// ago it was opened. A history start moved within those days keeps none.
 func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	day := func(days int) string { return now.AddDate(0, 0, -days).Format(time.RFC3339) }
@@ -205,5 +206,10 @@ func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
 	got := f.snapshotRows(t, "disputes")
 	if want := slices.DeleteFunc(first, func(row string) bool { return strings.Contains(row, "GONE") }); !slices.Equal(got, want) {
 		t.Fatalf("disputes = %v, want %v", got, want)
+	}
+	f.store.connectors["conn-1"].Config = json.RawMessage(fmt.Sprintf(`{"clientId":"fixture","startDate":%q}`, day(60)))
+	f.run(t, "paypal-shorter")
+	if got := f.snapshotRows(t, "disputes"); len(got) != 1 || !strings.Contains(got[0], "LISTED") {
+		t.Fatalf("a history start past the aged dispute kept it: %v", got)
 	}
 }

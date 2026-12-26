@@ -52,7 +52,10 @@ three years moves up with PayPal’s retention, so older rows leave the snapshot
 PayPal lists only disputes updated
 within the last 180 days and offers no parameter to reach further back, so older
 disputes are missing from a first sync. One a sync read stays as last read once
-it ages past those days; one updated within them that PayPal no longer lists goes.
+it ages past those days; one updated within them that PayPal no longer lists goes,
+and a history start within them keeps none. Connect another merchant as its own
+connection: a client ID changed to that merchant’s app would leave the first
+one’s aged disputes in the table.
 An access token that runs out in the middle of a read is replaced once and the
 request sent again.
 PayPal does not promise the same three-year history for disputes or for the
