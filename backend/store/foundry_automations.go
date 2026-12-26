@@ -592,6 +592,18 @@ WHERE id IN (`+idPlaceholders(len(turns))+`) AND status IN ('queued', 'running')
 	return err
 }
 
+// stopFoundryAutomationSteps ends what a run the caller is ending short was
+// waiting on: its live turns, cancelled for turnWhy, and its steps that
+// hadn't ended, failed for stepWhy.
+func (s *mysqlDB) stopFoundryAutomationSteps(ctx context.Context, runID, turnWhy, stepWhy string) error {
+	if err := s.cancelFoundryAutomationTurns(ctx, []string{runID}, turnWhy); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE foundry_automation_run_nodes
+SET status='failed', error=?, finished_at=NOW(6) WHERE run_id=? AND status IN ('running', 'executing')`, stepWhy, runID)
+	return err
+}
+
 // RunFoundryAutomationNow queues run, its owner's run by hand of the
 // automation's approved spec (active or paused), with its trigger's output
 // (triggerNodeID's, the trigger of the spec at run.SpecRevision, which the
@@ -793,11 +805,7 @@ func (s *mysqlDB) CancelFoundryAutomationRun(ctx context.Context, workspaceID, i
 		default:
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationRunEnded, Detail: "the run already ended: it " + status}
 		}
-		if err := tx.cancelFoundryAutomationTurns(ctx, []string{id}, "the run was cancelled"); err != nil {
-			return err
-		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_automation_run_nodes
-SET status='failed', error='The run was cancelled.', finished_at=NOW(6) WHERE run_id=? AND status IN ('running', 'executing')`, id); err != nil {
+		if err := tx.stopFoundryAutomationSteps(ctx, id, "the run was cancelled", "The run was cancelled."); err != nil {
 			return err
 		}
 		if _, err = tx.db.ExecContext(ctx, `UPDATE foundry_automation_runs
@@ -1318,8 +1326,10 @@ SET status='queued', error=?, lease_owner=NULL, lease_until=NULL, next_attempt_a
 // them; a failure holds the automation's next run back by end.Backoff,
 // doubling with each one in a row up to a day, and pauses it once they reach
 // end.PauseAfter, queueing end.Notice for its owner. end.LostAccess pauses it
-// at once, unnoticed: its owner can't act in the workspace. The workflow runs
-// it started finish with end.Answer, assessed with end.Assess.
+// at once, unnoticed: its owner can't act in the workspace. A failed run
+// leaves nothing of its own going: the steps it was running fail with it, and
+// the Assistant turn it waited on is cancelled. The workflow runs it started
+// finish with end.Answer, assessed with end.Assess.
 func (s *mysqlDB) FinishFoundryAutomationRun(ctx context.Context, id, workerID string, end model.FoundryAutomationRunEnd) error {
 	if err := end.Validate(); err != nil {
 		return fmt.Errorf("finish foundry automation run %s: %w", id, err)
@@ -1345,6 +1355,11 @@ func (s *mysqlDB) FinishFoundryAutomationRun(ctx context.Context, id, workerID s
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_automation_runs
 SET status=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, finished_at=NOW(6) WHERE id=?`, string(end.Status), end.Error, id); err != nil {
 			return err
+		}
+		if end.Status == model.FoundryAutomationRunFailed {
+			if err := tx.stopFoundryAutomationSteps(ctx, id, "the run failed", "The run ended before this step did."); err != nil {
+				return err
+			}
 		}
 		if err := tx.finishFoundryAutomationWorkflowRuns(ctx, `?`, id, end.Answer, end.Assess); err != nil {
 			return err

@@ -2,11 +2,14 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -170,6 +173,60 @@ VALUES (?, ?, 'other', 'u', 'api', 'message', 'x', 'queued', 1)`, turnID, f.work
 	assert.Equal(t, model.FoundryAutomationNodeFailed, f.steps(t, run.ID)["ask"].Status)
 }
 
+// failsByItself ends two runs as the worker ends one that can't go on (its
+// owner lost access, its attempts ran out), each waiting on a running turn:
+// it leaves nothing of its own going, as a cancel does.
+func failsByItself(t *testing.T, f automationFixture) {
+	t.Helper()
+	ctx := context.Background()
+	a := agentFixture(f)
+	claimed := func() *model.FoundryAgentTurn {
+		t.Helper()
+		c := a.claim()
+		c.Automations.CapMicros = 10_000_000 // Each cancelled turn is charged what it reserved.
+		turn, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", c)
+		require.NoError(t, err)
+		require.NotNil(t, turn)
+		return turn
+	}
+	for n, end := range []model.FoundryAutomationRunEnd{
+		{Status: model.FoundryAutomationRunFailed, Error: "Its owner can no longer act in this workspace, so it paused.", LostAccess: true},
+		{Status: model.FoundryAutomationRunFailed, Error: "The run couldn't go on after 3 attempts.", Backoff: time.Minute},
+	} {
+		end.PauseAfter, end.Answer = 3, "The run failed."
+		f.active(t, n+1, "manual", nil)
+		run := f.begun(t, n+1, n+1)
+		done, err := f.asks(run, "done")
+		require.NoError(t, err)
+		a.settle(t, claimed())
+		require.NoError(t, f.db.EndFoundryAutomationNode(ctx, run.ID, "w1", "done", model.FoundryAutomationNodeEnd{Status: model.FoundryAutomationNodeSucceeded,
+			Output: []byte(`{}`), USDMicros: 1000}))
+		waits, err := f.asks(run, "waits")
+		require.NoError(t, err)
+		assert.Positive(t, claimed().ReservedMicros, "its worker calls the model")
+		require.NoError(t, f.db.StartFoundryAutomationNode(ctx, run.ID, "w1", "acts", model.FoundryAutomationNodeExecuting))
+
+		require.NoError(t, f.db.FinishFoundryAutomationRun(ctx, run.ID, "w1", end))
+		assert.Equal(t, model.FoundryAgentTurnDone, f.turn(t, done.ID).Status, "a turn that ended stays as it did")
+		ended := f.turn(t, waits.ID)
+		assert.Equal(t, model.FoundryAgentTurnCancelled, ended.Status)
+		assert.Zero(t, ended.ReservedMicros)
+		steps := f.steps(t, run.ID)
+		assert.Equal(t, model.FoundryAutomationNodeSucceeded, steps["done"].Status)
+		for _, id := range []string{"waits", "acts"} {
+			assert.Equal(t, model.FoundryAutomationNodeFailed, steps[id].Status, id)
+			if assert.NotNil(t, steps[id].Error, id) {
+				assert.Equal(t, "The run ended before this step did.", *steps[id].Error)
+			}
+			assert.NotNil(t, steps[id].FinishedAt, id)
+		}
+	}
+}
+
+func TestFoundryAutomationFailureEndsWhatItWaitedOn(t *testing.T) {
+	failsByItself(t, newAutomationFixture(t, "failed"))
+}
+
 // Deleting a workspace takes its agents' locks in the order every other write
 // does: an agent before its run, a run before an ontology. Waiting for an
 // agent a run's end holds, it holds neither the run that end goes on to lock,
@@ -200,4 +257,50 @@ VALUES (?, ?, 'Orders', 'p', 't', 'made', 1)`, ontologyID, f.workspaceID)
 	assert.NoError(t, end.QueryRow(`SELECT id FROM foundry_ontologies WHERE id=? FOR UPDATE NOWAIT`, ontologyID).Scan(&id))
 	require.NoError(t, end.Rollback())
 	require.NoError(t, <-deleted)
+}
+
+// Vitess, as PlanetScale runs, takes every statement that ends a run.
+func TestFoundryAutomationEndsOnVitess(t *testing.T) {
+	host := os.Getenv("HELIX_TEST_VITESS")
+	if host == "" {
+		t.Skip("HELIX_TEST_VITESS is not set (compose.test.yaml's vitess: 127.0.0.1)")
+	}
+	ctx := context.Background()
+	mc := gomysql.NewConfig()
+	mc.User, mc.Net, mc.Addr, mc.DBName, mc.ParseTime, mc.ClientFoundRows = "root", "tcp", host+":33577", "foundry_vt", true, true
+	vdb, err := sql.Open("mysql", mc.FormatDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = vdb.Close() })
+	tables := queryNames(t, `SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'`)
+	drop := func() {
+		for _, table := range tables {
+			_, err := vdb.Exec("DROP TABLE IF EXISTS " + table)
+			require.NoError(t, err)
+		}
+	}
+	drop()
+	t.Cleanup(drop)
+	for _, table := range tables {
+		var name, ddl string
+		require.NoError(t, testDB.QueryRow("SHOW CREATE TABLE "+table).Scan(&name, &ddl))
+		_, err := vdb.Exec(ddl)
+		require.NoError(t, err, table)
+	}
+	fixture := func(tag string) automationFixture {
+		f := automationFixture{db: store.NewMySQL(vdb, hostWorkspaces{}), workspaceID: id26("UWS-" + tag), tag: tag}
+		_, err := vdb.Exec(`INSERT INTO workspaces (id) VALUES (?)`, f.workspaceID)
+		require.NoError(t, err)
+		return f
+	}
+	failsByItself(t, fixture("vtfail"))
+	for name, tag := range map[string]string{"cancelled": "vtcancel", "its agent deleted": "vtagent", "its workspace deleted": "vtworkspace"} {
+		f := fixture(tag)
+		f.active(t, 1, "manual", nil)
+		run := f.begun(t, 1, 1)
+		turn, err := f.asks(run, "ask")
+		require.NoError(t, err)
+		require.NoError(t, automationEnds(f)[name](ctx, run.ID), name)
+		assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, turn.ID).Status, name)
+	}
 }
