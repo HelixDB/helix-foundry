@@ -34,6 +34,7 @@ import type {
 } from "../../../shared/wfe";
 import { AGENT_REFUSALS } from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
+import { GMAIL_LINK_TEXT, isGmailThreadLink } from "../../../shared/gmail-link";
 import { isSlackPermalink } from "../../../shared/slack-permalink";
 import { ApiError } from "../../api";
 import { connectorLabel } from "../../kit/SourceLogo";
@@ -65,7 +66,8 @@ export type { AgentOperation };
 // what an action's card offers, what page the person is on, and which links
 // in the model's text open the app. Everything the WFE sends is parsed
 // without trust: the model's text and a tool's output are shown as plain
-// text, and only in-app paths and Slack message permalinks become links.
+// text, and only in-app paths, Slack message permalinks and the person's own
+// Gmail threads become links.
 
 /** The thread the dock shows, per workspace. */
 export const threadKey = (workspaceId: string) =>
@@ -329,13 +331,16 @@ function urlContext(pathname: string, search: string): AgentPageContext | null {
 // ---------------------------------------------------------------- text
 
 /**
- * A run of the model's text: plain, an in-app link, or a Slack message's
- * permalink (isSlackPermalink), which opens Slack.
+ * A run of the model's text: plain, an in-app link, a Slack message's
+ * permalink (isSlackPermalink), which opens Slack, or a link to one of the
+ * person's Gmail threads (isGmailThreadLink), whose text is always
+ * GMAIL_LINK_TEXT, since the address holds theirs.
  */
 export type TextPart =
   | { kind: "text"; text: string }
   | { kind: "link"; text: string; to: string }
-  | { kind: "slack"; text: string; href: string };
+  | { kind: "slack"; text: string; href: string }
+  | { kind: "gmail"; text: typeof GMAIL_LINK_TEXT; href: string };
 
 // The pages a link may open, as their routes are, each id one segment
 // (SEG); nothing else is ever a link. /ontology/new and /ontology/sample,
@@ -351,7 +356,7 @@ const LINKABLE = new RegExp(
       // Agents were workflows and automations before: older threads, and
       // a backend before the rename, still name them so (inAppPath renames).
       `/(?:agents|workflows|automations)(?:/${SEG}(?:/runs/${SEG})?)?`,
-      `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
+      `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/gmail|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
       "/settings(?:/(?:ai|security|members|access|billing|usage|limits))?",
     ].join("|") +
     ")$",
@@ -392,9 +397,9 @@ export function inAppPath(url: URL): string | undefined {
 /**
  * The model's text with the links that open this app made links: an
  * address on `origin`, or a path, to a page inAppPath allows, with only
- * what it keeps of the query; and a Slack message's permalink, exactly as
- * the backend writes one (Founder cites what it searched in Slack). Any
- * other address stays text, never a link, so text can't send the person
+ * what it keeps of the query; and a Slack message's permalink or a Gmail
+ * thread's link, exactly as the backend writes one (Founder cites what it
+ * searched in Slack, and the mail it read). Any other address stays text, never a link, so text can't send the person
  * elsewhere (or leak what it read through an address).
  *
  * @example
@@ -413,20 +418,42 @@ export function textParts(text: string, origin: string): TextPart[] {
       start = m.index,
       url = URL.parse(raw, origin),
       to = url && url.origin === origin ? inAppPath(url) : undefined,
-      slack = isSlackPermalink(raw);
-    if (!to && !slack) continue;
+      gmail = isGmailThreadLink(raw);
+    if (!to && !gmail && !isSlackPermalink(raw)) continue;
     if (start > from)
       parts.push({ kind: "text", text: text.slice(from, start) });
     parts.push(
       to
         ? { kind: "link", text: raw, to }
-        : { kind: "slack", text: raw, href: raw },
+        : gmail
+          ? { kind: "gmail", text: GMAIL_LINK_TEXT, href: raw }
+          : { kind: "slack", text: raw, href: raw },
     );
     from = start + raw.length;
   }
   if (from < text.length) parts.push({ kind: "text", text: text.slice(from) });
   return parts;
 }
+
+/**
+ * Text the model is still writing with its Gmail links as they will read:
+ * each whole one GMAIL_LINK_TEXT, and one still being written left out until
+ * it is whole, so the person's address never shows on the way.
+ *
+ * @example
+ * gmailNamed("See https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2 now", false); // "See Open in Gmail now"
+ * gmailNamed("See https://mail.google.com/mail/?authu", false); // "See "
+ */
+export const gmailNamed = (text: string, final: boolean): string =>
+  (final ? text : text.replace(/https:\/\/mail\.google\.com\S*$/, "")).replace(
+    CANDIDATE,
+    (raw) => {
+      const link = raw.replace(TRAILING, "");
+      return isGmailThreadLink(link)
+        ? GMAIL_LINK_TEXT + raw.slice(link.length)
+        : raw;
+    },
+  );
 
 // ---------------------------------------------------------------- events
 
@@ -988,6 +1015,10 @@ export const STARTS_WORK: ReadonlySet<string> = new Set([
 export const ASK_PERSON = "helix_foundry_ask_person";
 /** Founder's live search of the person's Slack (backend agent.toolSlackSearch). */
 export const SLACK_SEARCH = "helix_foundry_slack_search";
+/** Founder's live search of the person's own Gmail (backend agent.toolMailSearch). */
+export const GMAIL_SEARCH = "helix_foundry_gmail_search";
+/** Founder reading one of its threads (backend agent.toolMailRead). */
+export const GMAIL_READ = "helix_foundry_gmail_read_thread";
 
 /**
  * A tool's step as the dock says it: while it runs, and once it ran. A tool
@@ -1085,6 +1116,8 @@ export const TOOL_LABELS: Record<
   ],
   [ASK_PERSON]: ["Asking you", "Asked you"],
   [SLACK_SEARCH]: ["Searching Slack", "Searched Slack"],
+  [GMAIL_SEARCH]: ["Searching your Gmail", "Searched your Gmail"],
+  [GMAIL_READ]: ["Reading an email", "Read an email thread"],
 };
 
 /** A tool's words while it runs and once it ran; its name for another. */
@@ -1123,7 +1156,8 @@ const readTopic = (read: unknown): string | undefined => {
 /**
  * What a step's input is about, as the step's line ends: the question
  * asked, the types read, the action prepared, the connection made, the
- * tile tried. Nothing for the others, whose inputs are ids.
+ * tile tried, how much mail was found or read (never what was searched for:
+ * the line is also its title). Nothing for the others, whose inputs are ids.
  */
 function stepDetail(step: AgentStep): string | undefined {
   const i = isRecord(step.input) ? step.input : {};
@@ -1162,9 +1196,68 @@ function stepDetail(step: AgentStep): string | undefined {
           ? said(i.query)
           : undefined;
     }
+    case GMAIL_SEARCH:
+    case GMAIL_READ: {
+      const mail = gmailSummary(step);
+      return (
+        mail &&
+        (mail.count ? plural(mail.count, mail.unit) : `no ${mail.unit}s`)
+      );
+    }
     default:
       return undefined;
   }
+}
+
+/**
+ * What a returned Gmail step kept (backend agent.MailSearchSummary and
+ * MailThreadSummary: a count and links, never a word of the mail), read
+ * without trust: how many emails it found, or messages it read, and only
+ * the links isGmailThreadLink allows, once each. Undefined for any other
+ * step, one that hasn't returned, and an output that isn't one.
+ *
+ * @example
+ * gmailSummary({ id: "t", name: "helix_foundry_gmail_search", input: {}, result: { kind: "returned", output: { found: 2, links: ["https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2", "https://evil.example/x"] }, truncated: false } });
+ * // { count: 2, unit: "email", links: ["https://mail.google.com/mail/?authuser=ada%40example.com#all/18c2"] }
+ */
+export function gmailSummary(
+  step: AgentStep,
+): { count: number; unit: "email" | "message"; links: string[] } | undefined {
+  const search = step.name === GMAIL_SEARCH;
+  if ((!search && step.name !== GMAIL_READ) || step.result?.kind !== "returned")
+    return undefined;
+  const output = step.result.output;
+  if (!isRecord(output)) return undefined;
+  const count = search ? output.found : output.messages;
+  if (!Number.isSafeInteger(count)) return undefined;
+  return {
+    count: Math.max(0, count as number),
+    unit: search ? "email" : "message",
+    links: Array.isArray(output.links)
+      ? [
+          ...new Set(
+            output.links.filter(
+              (l): l is string => typeof l === "string" && isGmailThreadLink(l),
+            ),
+          ),
+        ]
+      : [],
+  };
+}
+
+/**
+ * The day a chat that read its person's Gmail is deleted, in their own zone;
+ * undefined for any other chat.
+ *
+ * @example
+ * gmailChatEnds("2027-01-25T12:00:00Z"); // "25 January"
+ * gmailChatEnds(undefined); // undefined
+ */
+export function gmailChatEnds(deletesAt?: string | null): string | undefined {
+  const at = new Date(deletesAt || NaN);
+  return Number.isNaN(at.getTime())
+    ? undefined
+    : at.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 }
 
 /**
