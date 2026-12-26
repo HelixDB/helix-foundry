@@ -1870,6 +1870,8 @@ describe("calls a limit kept from running", () => {
         "calls",
         "input",
         "length",
+        "mail_calls",
+        "mail_read",
         "searched",
         "searches",
         "time",

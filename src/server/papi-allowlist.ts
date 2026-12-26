@@ -1121,6 +1121,29 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
   },
+  // Each person's own Gmail for Founder (Connectors › Gmail,
+  // /gmail/connected): read, started, finished once Google returns to the
+  // site, and removed, every member for themselves.
+  {
+    area: "data",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/gmail",
+  },
+  {
+    area: "data",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/gmail:start",
+  },
+  {
+    area: "data",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/gmail:finish",
+  },
+  {
+    area: "data",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/foundry/gmail",
+  },
   // A local install's Slack, through Helix's relay: its owner links it to
   // Helix (start, then complete with what Helix handed back), turns
   // approving changes from Slack on or off, unlinks it, and allows Slack

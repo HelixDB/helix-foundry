@@ -95,6 +95,7 @@ const AREAS: Record<AreaKey, true> = {
   slack: true,
   settings: true,
   audit: true,
+  gmail: true,
 };
 const RESOURCES: Record<ResourceKey, true> = {
   workspace: true,
@@ -133,6 +134,7 @@ const RESOURCES: Record<ResourceKey, true> = {
   relay: true,
   relay_link: true,
   ontology_plan: true,
+  gmail_account: true,
 };
 const ACTOR_KINDS: Record<ActorKindKey, true> = {
   user: true,

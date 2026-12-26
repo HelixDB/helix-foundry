@@ -633,6 +633,10 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
     "One message searches Slack at most 5 times, and this was past them.",
   searched:
     "It came after a Slack search, and nothing may keep what Slack returned, so Founder prepares nothing and asks the Analyst nothing in that message.",
+  mail_read:
+    "This chat read your mail, so Founder uses nothing but your mail in it. Start a new chat for anything else.",
+  mail_calls:
+    "One message searches Gmail at most 5 times and reads at most 10 threads, and this was past them.",
 };
 const NOT_RUN = Object.keys(NOT_RUN_TEXT) as AgentNotRunReason[];
 
