@@ -27,7 +27,7 @@ func amazonLedgerFile(rows []amazonLedgerRow) string {
 
 // TestAmazonSellerLedger: the ledger is asked for once a month whatever the
 // marketplaces, so stock Amazon gives for the whole region counts once, in
-// the country it is in, and each day comes from its own month's report.
+// the country it is in, and a day two reports give is written once.
 func TestAmazonSellerLedger(t *testing.T) {
 	amazonNoPace(t)
 	const extra = `,"history_start":"2025-10-30","extra_tables":["fba_inventory_ledger"]`
@@ -69,6 +69,16 @@ func TestAmazonSellerLedger(t *testing.T) {
 				rep.start.Before(time.Date(2025, 10, 30, 0, 0, 0, 0, time.UTC)) || !rep.end.Before(time.Date(2025, 11, 3, 0, 0, 0, 0, time.UTC)) {
 				t.Fatalf("report = %+v", rep)
 			}
+		}
+	})
+	t.Run("a month's last day given by the next month's report", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.ledger, f.ledgerCloses = region, true
+		rows, err := read(t, f)
+		want := []string{"2025-10-01 2025-10-30 DE SKU-1 5", "2025-10-01 2025-10-30 PL SKU-1 3", "2025-10-01 2025-10-31 DE SKU-1 4",
+			"2025-11-01 2025-11-01 DE SKU-1 4"}
+		if err != nil || strings.Join(rows, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("rows = %q, %v", rows, err)
 		}
 	})
 	t.Run("a history that starts today asks for nothing", func(t *testing.T) {

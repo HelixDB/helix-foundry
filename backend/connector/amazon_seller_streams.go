@@ -152,22 +152,24 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 // stream writes a stream's rows from from to now: a dated row with its
 // month, each key once.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
-	dedupe, ids := amazonDedupe(t.key, write), r.ids()
-	return r.client.reports(ctx, r.streamSpecs(t, from, now), func(spec amazonReportSpec, row map[string]any) error {
+	dedupe, ids, specs := amazonDedupe(t.key, write), r.ids(), r.streamSpecs(t, from, now)
+	return r.client.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+		dated := spec.Start
 		if spec.Type == amazonLedger {
 			day, ok := amazonLedgerDay(amazonString(row["date"]))
 			switch {
 			case !ok || day.Before(spec.Start.AddDate(0, 0, -1)) || day.After(spec.End):
 				return refused(nil, "Amazon's report %s has a row without a day of its range; Helix will retry", spec)
-			case day.Before(spec.Start) || day.Equal(spec.End):
-				// Amazon closes a day at a marketplace's midnight, so a range in
-				// UTC may touch the day before or after: another report's.
-				return nil
+			case day.Before(specs[0].Start) || !day.Before(specs[len(specs)-1].End):
+				return nil // before the history start, or today, not over yet
 			}
-			row["date"] = day.Format(time.DateOnly)
+			// Amazon closes a day at a marketplace's midnight, so a range in
+			// UTC may give the day before or after it. The first report to
+			// give a day writes it: the month's own may leave its last one out.
+			dated, row["date"] = day, day.Format(time.DateOnly)
 		}
 		if t.span == amazonMonthly {
-			row["month"] = amazonMonthOf(spec.Start).Format(time.DateOnly)
+			row["month"] = amazonMonthOf(dated).Format(time.DateOnly)
 		}
 		if m, ok := row["marketplace_id"].(string); ok && !slices.Contains(ids, m) {
 			return nil // a marketplace the connector doesn't read

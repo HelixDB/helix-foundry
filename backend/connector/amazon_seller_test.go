@@ -104,6 +104,9 @@ type amazonFake struct {
 	// ledger is the region's inventory ledger, a line a row, which Amazon
 	// answers with whichever of its marketplaces a report asks for.
 	ledger []amazonLedgerRow
+	// ledgerCloses makes a ledger report hold the days that close in its
+	// range, hours after UTC's midnight, not every day the range touches.
+	ledgerCloses bool
 
 	reports  map[string]*amazonFakeReport
 	queries  []string
@@ -606,6 +609,9 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 			// the marketplace's own midnight puts there.
 			b.WriteString(amazonLedgerFile(slices.DeleteFunc(slices.Clone(f.ledger), func(row amazonLedgerRow) bool {
 				day, _ := amazonLedgerDay(row.date)
+				if f.ledgerCloses {
+					return !in(day.AddDate(0, 0, 1))
+				}
 				return !in(day) && !in(day.AddDate(0, 0, 1)) && !in(day.AddDate(0, 0, -1))
 			})))
 		}
