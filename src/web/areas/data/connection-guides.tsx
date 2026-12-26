@@ -897,6 +897,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  mollie: () => (
+    <>
+      <p>
+        Create an{" "}
+        <External href="https://docs.mollie.com/reference/authentication">
+          advanced access token
+        </External>{" "}
+        in Mollie at organization level (not limited to one payment profile).
+        For settlement reconciliation, grant <code>settlements.read</code>,{" "}
+        <code>payments.read</code>, <code>refunds.read</code>,{" "}
+        <code>balances.read</code> and <code>profiles.read</code>, plus{" "}
+        <code>invoices.read</code> for Mollie’s invoices to you. Paste the token
+        below, then test the connection.
+      </p>
+      <p>
+        The test shows the tables the token can read and the scopes needed for
+        the others. Open and next are observations, not additional payouts.
+      </p>
+    </>
+  ),
   sevdesk: () => (
     <ol>
       <li>

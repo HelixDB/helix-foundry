@@ -1014,6 +1014,9 @@ func TestKeyOnlyConnectorConfigs(t *testing.T) {
 		kind, key, hint string
 		config          func(key string) *foundryv1.ConnectorConfig
 	}{
+		{"mollie", "test-token", "Mollie advanced access token", func(key string) *foundryv1.ConnectorConfig {
+			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{ApiKey: key}}}
+		}},
 		{"calcom", "cal_live_0123456789abcdef01234567894f2a", "cal_live…4f2a", func(key string) *foundryv1.ConnectorConfig {
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Calcom{Calcom: &foundryv1.CalcomConnectorConfig{ApiKey: key}}}
 		}},
