@@ -627,7 +627,7 @@ func (t *Task) open(ctx context.Context, run *model.FoundryAutomationRun) (*runS
 		state := automation.NodeState{Status: automation.NodeStatus(n.Status)}
 		if n.Status == model.FoundryAutomationNodeExecuting {
 			if err := t.end(ctx, st, n.NodeID, model.FoundryAutomationNodeEnd{Status: model.FoundryAutomationNodeFailed,
-				Error: "It stopped while its action ran, so it may or may not have taken effect; it isn't run again."}); err != nil {
+				Error: model.FoundryAutomationActionUnknown}); err != nil {
 				return nil, err
 			}
 			continue
