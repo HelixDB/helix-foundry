@@ -158,7 +158,8 @@ type shopifyQueryError struct{ Errors []shopifyGraphQLError }
 type shopifyGraphQLError struct {
 	Message    string `json:"message"`
 	Extensions struct {
-		Code string `json:"code"`
+		Code              string `json:"code"`
+		RetryAfterSeconds int64  `json:"retryAfterSeconds"`
 	} `json:"extensions"`
 }
 
@@ -326,6 +327,12 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 					need := max(cost.Requested-cost.Throttle.Available, 0) / cost.Throttle.Restore
 					wait = max(wait, time.Duration(math.Ceil(need*1000))*time.Millisecond)
 				}
+				for _, item := range qe.Errors {
+					if item.Extensions.Code == "THROTTLED" && item.Extensions.RetryAfterSeconds > 0 {
+						seconds := min(item.Extensions.RetryAfterSeconds, int64(math.MaxInt32))
+						wait = max(wait, time.Duration(seconds)*time.Second)
+					}
+				}
 				seconds := strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10)
 				if attempt >= maxRetries || longWait(ctx, seconds) {
 					return refused(&RateLimitError{Until: time.Now().Add(wait)}, "Shopify's API rate limit for this app is spent; Helix will retry")
@@ -410,6 +417,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 			why[t] = shopifyFirst(why[t], shopifyLacks(scope))
 		}
 	}
+	need("read_reports", shopifySessions)
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")

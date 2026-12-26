@@ -58,11 +58,18 @@ type shopifyStore struct {
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
 	throttled int
+	// reportThrottled answers every ShopifyQL call THROTTLED.
+	reportThrottled bool
+	// reportFails answers every ShopifyQL call with these GraphQL errors, or
+	// HTTP 502 when it is "502".
+	reportFails       string
+	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
 
-	scopes      []string
-	notApproved map[string]bool // "orders" or "customers": Shopify withholds them
+	scopes           []string
+	notApproved      map[string]bool // "orders" or "customers": Shopify withholds them
+	reportParseError bool
 	// old are orders created more than 60 days ago, by id: without
 	// read_all_orders, Shopify leaves them and their children out of every
 	// bulk read of orders.
@@ -182,9 +189,9 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.throttled > 0 {
 		s.throttled--
-		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],`+
+		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","retryAfterSeconds":%d}}],`+
 			`"extensions":{"cost":{"requestedQueryCost":50,"actualQueryCost":null,"throttleStatus":`+
-			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.restore)
+			`{"maximumAvailable":2000,"currentlyAvailable":0,"restoreRate":%g}}}}`, s.retryAfterSeconds, s.restore)
 		return
 	}
 	data, errs := s.answer(q, body.Variables)
@@ -211,6 +218,25 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com",` +
 			`"primaryDomain":{"host":"acme.example"},"currencyCode":"USD","ianaTimezone":"America/New_York",` +
 			`"createdAt":"2020-01-01T00:00:00Z"},"currentAppInstallation":{"accessScopes":[` + strings.Join(scopes, ",") + `]}}`, ""
+	case strings.Contains(q, "shopifyqlQuery"):
+		if !slices.Contains(s.scopes, "read_reports") {
+			s.t.Error("ShopifyQL was called without read_reports")
+		}
+		if s.reportThrottled {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]`
+		}
+		if s.reportFails != "" {
+			return `{"shopifyqlQuery":null}`, s.reportFails
+		}
+		if s.reportParseError {
+			return `{"shopifyqlQuery":{"parseErrors":["unsupported query"],"tableData":null}}`, ""
+		}
+		if s.notApproved["daily_sessions"] {
+			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
+		}
+		now := time.Now().UTC()
+		first, last := now.AddDate(0, 0, -2).Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		return fmt.Sprintf(`{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},{"name":"sessions","dataType":"INTEGER"}],"rows":[{"day":%q,"sessions":"0"},{"day":%q,"sessions":"6"}]}}}`, first, last), ""
 	case strings.HasPrefix(q, "query Probe") && strings.Contains(q, "customer { id }"):
 		if s.notApproved["orders"] {
 			return `{"orders":null}`, `[{"message":"This app is not approved to access the Customer object.","extensions":{"code":"ACCESS_DENIED"}}]`
@@ -527,7 +553,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			`"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.5"}}},{"title":"City","rate":0.01,"priceSet":{"shopMoney":{"amount":"0.25"}}}],`+
 			`"discountAllocations":[{"allocatedAmountSet":{"shopMoney":{"amount":"2.00"}},"discountApplication":{"__typename":"DiscountCodeApplication","code":"WELCOME"}}],`+
 			`"__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[],"__parentId":"gid://shopify/Order/1"}`,
+		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/51","title":"Standard","isRemoved":false,"taxLines":[{"title":"VAT","rate":0.2,"priceSet":{"shopMoney":{"amount":"1.50"}}},{"title":"City","rate":0.05,"priceSet":{"shopMoney":{"amount":"0.25"}}}],"__parentId":"gid://shopify/Order/1"}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","name":"#1002","updatedAt":"2026-12-02T00:00:00Z","transactions":[],"refunds":[],"fulfillments":[]}`,
 	)
 	s.bulk["adjustments"] = shopifyLines(

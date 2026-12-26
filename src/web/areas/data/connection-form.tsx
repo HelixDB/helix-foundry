@@ -210,6 +210,81 @@ const CDC_HINT = {
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
 
+function ShopifyFields({
+  form,
+  update,
+  keyFocus,
+  credentialRequired,
+  secretHint,
+  shopifyMoved,
+}: {
+  form: Extract<Form, { kind: "shopify" }>;
+  update: (key: string, value: string) => void;
+  keyFocus: { "data-autofocus"?: string };
+  credentialRequired: boolean;
+  secretHint?: string;
+  shopifyMoved: boolean;
+}) {
+  return (
+    <>
+      <label className="span2">
+        Store
+        <input
+          required
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="acme.myshopify.com"
+          value={form.shop}
+          onChange={(e) => update("shop", e.target.value)}
+        />
+      </label>
+      <label>
+        Client ID
+        <input
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Blank for an access token"
+          value={form.clientId}
+          onChange={(e) => update("clientId", e.target.value)}
+        />
+      </label>
+      <label>
+        {form.clientId.trim()
+          ? "Client secret"
+          : "Client secret or access token"}
+        <input
+          {...keyFocus}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required={credentialRequired}
+          placeholder={
+            secretHint && !shopifyMoved
+              ? `Leave blank to keep ${secretHint}`
+              : form.clientId.trim()
+                ? "From the app's Settings"
+                : "shpat_…"
+          }
+          value={form.apiKey}
+          onChange={(e) => update("apiKey", e.target.value)}
+        />
+      </label>
+      <label>
+        Sessions history start (optional)
+        <input
+          type="date"
+          value={form.historyStart}
+          onChange={(e) => update("historyStart", e.target.value)}
+        />
+        <small>
+          Defaults to two years back; only daily sessions use this date.
+        </small>
+      </label>
+    </>
+  );
+}
+
 export function ConnectionForm({
   kind,
   connector,
@@ -1072,9 +1147,10 @@ export function ConnectionForm({
                   Only these Drive folders
                   <small>
                     Reads the files in the folders you name and every folder
-                    under them, and only their Docs, transcripts and PDFs. Leave
-                    it off to read every file {noKey ? "you" : "that user"} can
-                    open. Calendar and the Directory are read either way.
+                    under them, and only their Docs, Sheets, Office files,
+                    transcripts and PDFs. Leave it off to read every file{" "}
+                    {noKey ? "you" : "that user"} can open. Calendar and the
+                    Directory are read either way.
                   </small>
                 </span>
               </label>
@@ -2254,7 +2330,7 @@ export function ConnectionForm({
                 placeholder={
                   secretHint && !restMoved
                     ? "Leave blank to keep the stored credential"
-                    : "Bearer token or username:password"
+                    : "Token, username:password or the pair the API issued"
                 }
                 {...keyFocus}
                 value={form.apiKey}
@@ -2310,51 +2386,14 @@ export function ConnectionForm({
           </>
         )}
         {form.kind === "shopify" && (
-          <>
-            <label className="span2">
-              Store
-              <input
-                required
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="acme.myshopify.com"
-                value={form.shop}
-                onChange={(e) => update("shop", e.target.value)}
-              />
-            </label>
-            <label>
-              Client ID
-              <input
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="Blank for an access token"
-                value={form.clientId}
-                onChange={(e) => update("clientId", e.target.value)}
-              />
-            </label>
-            <label>
-              {form.clientId.trim()
-                ? "Client secret"
-                : "Client secret or access token"}
-              <input
-                {...keyFocus}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                required={credentialRequired}
-                placeholder={
-                  secretHint && !shopifyMoved
-                    ? `Leave blank to keep ${secretHint}`
-                    : form.clientId.trim()
-                      ? "From the app's Settings"
-                      : "shpat_…"
-                }
-                value={form.apiKey}
-                onChange={(e) => update("apiKey", e.target.value)}
-              />
-            </label>
-          </>
+          <ShopifyFields
+            form={form}
+            update={update}
+            keyFocus={keyFocus}
+            credentialRequired={credentialRequired}
+            secretHint={secretHint}
+            shopifyMoved={shopifyMoved}
+          />
         )}
         {form.kind === "google_ads" && (
           <>

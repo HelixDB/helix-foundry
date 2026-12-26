@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,6 +48,10 @@ type shopifyFakeStore struct {
 	old    map[int]bool
 	// lineless are orders an edit took their line out of.
 	lineless map[int]bool
+	// reports grants read_reports; broken fails the sessions report.
+	// down answers its history's read with HTTP 400, no answer of the report's.
+	reports, broken, down bool
+	reportQueries         int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -156,11 +161,38 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 				all = ""
 			}
 			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com"},"currentAppInstallation":` +
-				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}]}}`
+				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
+			if s.reports {
+				data += `,{"handle":"read_reports"}`
+			}
+			data += `]}}`
+		case strings.Contains(q, "shopifyqlQuery"):
+			s.reportQueries++
+			query, _ := body.Variables["query"].(string)
+			var rows []string
+			_, span, _ := strings.Cut(query, "SINCE ")
+			fields := strings.Fields(span)
+			first, _ := time.Parse(time.DateOnly, fields[0])
+			last, _ := time.Parse(time.DateOnly, fields[2])
+			if s.down && last.Sub(first) > 48*time.Hour {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			// The report breaks past its discovery probe, in the history's read.
+			for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
+				if s.broken && last.Sub(first) > 48*time.Hour {
+					break
+				}
+				rows = append(rows, fmt.Sprintf(`{"day":%q,"sessions":"1"}`, day.Format(time.DateOnly)))
+			}
+			data = `{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[{"name":"day","dataType":"DAY_TIMESTAMP"},` +
+				`{"name":"sessions","dataType":"INTEGER"}],"rows":[` + strings.Join(rows, ",") + `]}}}`
 		case strings.HasPrefix(q, "query Probe { orders"):
 			data = `{"orders":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { abandonedCheckouts"):
 			data = `{"abandonedCheckouts":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Probe { products"):
+			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Running"):
@@ -681,5 +713,45 @@ func TestPassWriterKeepUnwritten(t *testing.T) {
 		if got, err := child.unseen(fields); err != nil || got != want {
 			t.Errorf("unseen(%s) = %v, %v", row, got, err)
 		}
+	}
+}
+
+// A sessions report that fails keeps its last snapshot alone: the other
+// tables sync.
+func TestShopifySessionsFailAlone(t *testing.T) {
+	long := time.Now().Add(-48 * time.Hour)
+	s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", long}}, reports: true}
+	f := shopifyFixture(t, "free", s)
+	// A short history keeps under the plan's row limit.
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","history_start":"` +
+		time.Now().UTC().AddDate(0, 0, -40).Format(time.DateOnly) + `"}`)
+	f.run(t, "sync-1")
+	days := f.store.tables["daily_sessions"].RowCount
+	if days != 40 {
+		t.Fatalf("daily_sessions = %d rows, want 40", days)
+	}
+	s.mu.Lock()
+	s.broken = true
+	s.orders[2] = shopifyObject{"#1002", long}
+	s.mu.Unlock()
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); err == nil || !strings.Contains(err.Error(), "daily sessions report") {
+		t.Fatalf("sync-2 = %v, want the report's failure", err)
+	}
+	if got := f.store.tables["daily_sessions"].RowCount; got != days {
+		t.Fatalf("daily_sessions = %d rows, want the %d kept", got, days)
+	}
+	if got := f.store.tables["orders"].RowCount; got != 2 {
+		t.Fatalf("orders = %d rows", got)
+	}
+	// So does a report Shopify gives no answer for.
+	s.mu.Lock()
+	s.broken, s.down = false, true
+	s.orders[3] = shopifyObject{"#1003", long}
+	s.mu.Unlock()
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-3")); err == nil || !strings.Contains(err.Error(), "daily_sessions") {
+		t.Fatalf("sync-3 = %v, want the report's failure", err)
+	}
+	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 3 {
+		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
 	}
 }
