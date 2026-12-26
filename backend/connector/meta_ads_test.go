@@ -540,7 +540,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		{"id": "a4", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr3"}},
 		{"id": "a5", "adset_id": "s1", "campaign_id": "c1", "account_id": "1"},
 		{"id": "a6", "adset_id": "s1", "campaign_id": "c1", "account_id": "1", "creative": map[string]any{"id": "cr5"}}}
-	f.creatives["cr1"] = map[string]any{"id": "cr1", "account_id": "1", "name": "Hero", "body": "Shop now", "object_story_spec": map[string]any{"page_id": "9"}}
+	f.creatives["cr1"] = map[string]any{"id": "cr1", "account_id": "1", "name": "Hero", "body": "Shop now", "image_hash": "synthetic-hash", "product_set_id": "1001", "object_story_spec": map[string]any{"page_id": "9"}}
 	f.creatives["cr3"] = map[string]any{"id": "cr3", "account_id": "1", "name": "Launch"}
 	f.creatives["cr5"] = map[string]any{"id": "cr5", "account_id": "1", "name": "Solo"}
 	f.bare = map[string]bool{"cr5": true}
@@ -583,6 +583,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		}
 		if len(sink.rows) != 3 || sink.rows[0]["creative_id"] != "cr1" || sink.rows[0]["body"] != "Shop now" ||
 			sink.rows[0]["title"] != nil || sink.rows[1]["creative_id"] != "cr3" || sink.rows[1]["name"] != "Launch" ||
+			sink.rows[0]["image_hash"] != "synthetic-hash" || sink.rows[0]["product_set_id"] != "1001" || sink.rows[1]["image_hash"] != nil || sink.rows[1]["product_set_id"] != nil ||
 			sink.rows[2]["creative_id"] != "cr5" || sink.rows[2]["name"] != "Solo" {
 			t.Fatalf("rows = %v", sink.rows)
 		}

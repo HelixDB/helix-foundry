@@ -249,11 +249,11 @@ var metaAdsObjects = []metaAdsObject{
 			{"status", "status", "string"}, {"configured_status", "configured_status", "string"}, {"effective_status", "effective_status", "string"},
 			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
 	{name: "ad_creatives",
-		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,thumbnail_url,video_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
+		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,image_hash,thumbnail_url,video_id,product_set_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
 		columns: []metaAdsColumn{{"creative_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"title", "title", "string"}, {"body", "body", "string"}, {"object_type", "object_type", "string"},
 			{"call_to_action_type", "call_to_action_type", "string"}, {"link_url", "link_url", "string"}, {"url_tags", "url_tags", "string"},
-			{"image_url", "image_url", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"},
+			{"image_url", "image_url", "string"}, {"image_hash", "image_hash", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"}, {"product_set_id", "product_set_id", "string"},
 			{"effective_object_story_id", "effective_object_story_id", "string"}, {"instagram_permalink_url", "instagram_permalink_url", "string"},
 			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""}}},
 	// An image's id is its account's and its hash: one hash in two accounts
