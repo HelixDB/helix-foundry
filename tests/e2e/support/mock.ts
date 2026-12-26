@@ -282,12 +282,58 @@ export const mock = {
     healEnabled?: boolean;
     healRun?: "running" | "failed" | "incomplete" | null;
     healDismiss?: "superseded" | "fails";
-    // A finding's Add this link needs a new load rather than moving the load.
-    healMove?: "needs_load";
+    // A finding's Add this link needs a new load rather than moving the
+    // load; move_failed: a fill whose move was sent gave up, so the load
+    // stays where it is at a set-current.
+    healMove?: "needs_load" | "move_failed";
     // A moved load then fills the documents behind the finding.
     healFill?: boolean;
     // The current load's complete audit didn't check its rows.
     healRowsMeasured?: boolean;
+    // Subgraphs (mock/routes/ontology.ts): false, the deployment's flag is
+    // off (no version may be split, and a partition is refused); seeds
+    // "Contracts by area", a split with a moved load; and every revised
+    // result carries the draft's one open Lint finding.
+    subgraphSplit?: boolean;
+    subgraphFixture?: boolean;
+    // Subgraph reloads (mock/routes/loads.ts): seeds the fixture's third
+    // version, current and loaded in full (splitAndLoad); how the next
+    // reloads end; false, moving a load to another version in place is off;
+    // per subgraph, the tables synced since its last write, why it can't
+    // be reloaded, the open reviews its next reload leaves, and the
+    // documents it waits for.
+    reloadFixture?: boolean;
+    reloadOutcome?:
+      | "fail"
+      | "interrupted"
+      | "not_confined"
+      | "outside_selection"
+      | "budget_exhausted"
+      // Reloads end as they would again.
+      | null;
+    remapInPlace?: boolean;
+    tablesBehind?: Record<string, number>;
+    reloadBlocked?: Record<string, string>;
+    reloadUnsettled?: Record<string, number>;
+    documentsWaiting?: Record<string, number>;
+    // The advice on planning suggests planning ("plan", its reason "sales,
+    // support and staffing") or one draft (the default) for every goal.
+    planAdvice?: "plan" | "one_draft";
+    // Subgraph plans (mock/routes/ontology-plans.ts): how long a plan's
+    // generations take (else ontologyStepMs); what the next step it builds
+    // does, once; its sweep's next driver check fails, once; and every
+    // proposed or holding plan expires as it is read.
+    planStepMs?: number;
+    planOutcome?:
+      | "fail"
+      | "capped"
+      | "exports"
+      | "needs_input"
+      | "refused"
+      | "too_large";
+    planDriverGone?: boolean;
+    planExpire?: boolean;
+    reviseLint?: boolean;
     // Workflow runs' assessments: off (finishing queues none), how long one
     // runs, and one the model refuses or the month's budget skips.
     assessEnabled?: boolean;
@@ -653,6 +699,17 @@ export async function createFirstOntology(page: Page): Promise<string> {
 export const CONTRACT = readFileSync(
   new URL("../../../mock/fixtures/contract.md", import.meta.url),
 );
+
+/**
+ * Seeds Acme's "Contracts by area" split into `core` and `billing`, its
+ * third version current and loaded in full, Stripe's invoices table read
+ * by both subgraphs (mock/fixtures/subgraphs.ts seedReloadFixture): the
+ * ontology and version a subgraph reload starts from.
+ */
+export async function splitAndLoad() {
+  await mock.configure({ reloadFixture: true });
+  return { ontologyId: "ont_acme_areas", versionId: "ver_areas_3" };
+}
 
 /**
  * Makes Customer contracts' version 3, the contracts draft, current from

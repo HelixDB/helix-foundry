@@ -90,13 +90,43 @@ func (f rebuildFixture) load(t *testing.T, ontologyID, versionID, tag string) {
 	}
 }
 
+// claim claims the due job, or returns nil once none is due. The claim
+// skips a row another transaction holds locked (FOR UPDATE SKIP LOCKED), and
+// QueueFoundryRebuild locks the ontology's live job while it reads it, so
+// while Rebuilds runs beside the test a claim can find nothing though a job
+// is due: it is claimed again until it finds the job or none is due.
+func (f rebuildFixture) claim(t *testing.T) *model.FoundryGraphJob {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		job, err := f.st.ClaimFoundryGraphJob(context.Background(), "w", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job != nil {
+			return job
+		}
+		var due bool
+		if err := f.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM foundry_load_jobs WHERE status='queued' AND next_attempt_at <= NOW(6))`).
+			Scan(&due); err != nil {
+			t.Fatal(err)
+		}
+		if !due {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a due job stayed locked for 10s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // end claims the due job, which must be jobID, and ends it with status.
 func (f rebuildFixture) end(t *testing.T, jobID string, status model.FoundryGraphJobStatus) {
 	t.Helper()
 	ctx := context.Background()
-	job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
-	if err != nil || job == nil || job.ID != jobID {
-		t.Fatalf("claim %s: %v, %v", jobID, job, err)
+	job := f.claim(t)
+	if job == nil || job.ID != jobID {
+		t.Fatalf("claim %s: %v", jobID, job)
 	}
 	if _, err := f.st.FinishFoundryGraphJob(ctx, job.ID, "w", model.FoundryGraphJobOutcome{Status: status, IngestDone: true,
 		Next: model.FoundryGraphNext{ExtractID: tagID("NX" + jobID[2:]), DeleteID: tagID("ND" + jobID[2:]), ResendID: tagID("NR" + jobID[2:]), RetainLoads: 5}}); err != nil {
@@ -126,10 +156,7 @@ func (f rebuildFixture) drain(t *testing.T, loads map[string]model.FoundryGraphJ
 	t.Helper()
 	ctx := context.Background()
 	for {
-		job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		job := f.claim(t)
 		if job == nil {
 			return
 		}

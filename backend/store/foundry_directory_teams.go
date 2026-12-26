@@ -144,9 +144,8 @@ VALUES (?, ?, ?, ?, ?, ?)`, p.id, workspaceID, p.name, directoryID, p.group.Grou
 				p.name = freeTeamName(teamName(p.group.Name), provider, taken)
 				taken[foldName(p.name)] = p.id
 			}
-			var holds bool
-			if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_access_grants WHERE workspace_id=? AND principal_kind=? AND principal_id=?)`,
-				workspaceID, access.PrincipalTeam.String(), p.id).Scan(&holds); err != nil {
+			holds, err := tx.holdsFoundryGrant(ctx, workspaceID, `principal_kind=? AND principal_id=?`, access.PrincipalTeam.String(), p.id)
+			if err != nil {
 				return err
 			}
 			var in, left []string

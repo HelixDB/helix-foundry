@@ -1,0 +1,372 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Request",
+  "description": "Unary Revise input: a definition with the edits to make to it, or with the partition that cuts it into subgraphs. All calls are dry runs; only Foundry stores a version.",
+  "oneOf": [
+    {
+      "description": "A revision by edits: the items they name change, and what they change is measured on the\ncurrent load.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The columns of each table the definition's mappings read, as a load's catalog lists\nthem (a file's: the top-level fields of its first records), keyed as a mapping names its\ntable: its `source`, then a space and its `table` when it names one. Revise has no\ncatalog: a mapping put that binds a new prop needs its table's columns, and what a load\nwould refuse of the revised mappings against these that it wouldn't of the parent's (a\ncolumn the table lacks, a parse that doesn't fit, a prop already filled) is refused\n([`revise::load_refusals`]).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        },
+        "definition": {
+          "description": "Parent definition; its draft items are authoritative.",
+          "$ref": "#/$defs/Definition"
+        },
+        "edits": {
+          "description": "One to 100 distinct edits, at most 1 MiB of TOML in total.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Edit"
+          }
+        },
+        "eval": {
+          "description": "Current servable load, if the worker has one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Eval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "description": "Whose revision it is: the user's (the default), or a self-healing finding's fix a\nperson approved, whose fingerprint and approver become the changed items' rationale.",
+          "$ref": "#/$defs/Origin",
+          "default": "user"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "definition",
+        "edits"
+      ]
+    },
+    {
+      "description": "A partition: the version cut into subgraphs, or a split version cut again. Which subgraph\neach item is in changes and nothing else, so nothing is measured.",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "description": "Parent definition; its draft items are authoritative.",
+          "$ref": "#/$defs/Definition"
+        },
+        "partition": {
+          "description": "The subgraphs, and the subgraph of each item.",
+          "$ref": "#/$defs/Plan"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "definition",
+        "partition"
+      ]
+    }
+  ],
+  "$defs": {
+    "Definition": {
+      "description": "The complete immutable definition, with serialized JSON strings as Foundry stores them.",
+      "type": "object",
+      "properties": {
+        "draft_json": {
+          "description": "DraftView JSON with its inner questions stored separately below.",
+          "type": "string"
+        },
+        "mappings_toml": {
+          "description": "Rendered mappings, checked against the draft items.",
+          "type": "string"
+        },
+        "ontology_toml": {
+          "description": "Rendered ontology, checked against the draft items.",
+          "type": "string"
+        },
+        "questions_json": {
+          "description": "JSON array of agent questions.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ontology_toml",
+        "mappings_toml",
+        "draft_json",
+        "questions_json"
+      ]
+    },
+    "Edit": {
+      "description": "A user edit. Unknown item strings reach policy and return `EditNotAllowed`.",
+      "oneOf": [
+        {
+          "description": "Add or replace one complete item snippet.",
+          "type": "object",
+          "properties": {
+            "put": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "description": "An extraction route, rule, constraint or the People enrichment item; an existing\ntype, with new identifiers, or new props that the enrichment item, a route or a\nmapping of the revision fills; an existing mapping, with new props bound from its\ntable's columns and nothing else changed; or a new link: the one the enrichment\nitem's work history states, or one a route of the batch reads, its definition alone\n(`from`, `to`, `description`, `props`), as a self-healing finding's \"Add this link\"\nadds it.",
+                  "type": "string"
+                },
+                "toml": {
+                  "description": "Exactly this item's table.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "item_id",
+                "toml"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "put"
+          ]
+        },
+        {
+          "description": "Remove an existing extraction route, rule, constraint or People enrichment item.",
+          "type": "object",
+          "properties": {
+            "remove": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "description": "The extraction route, rule, constraint or People enrichment item to remove.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "item_id"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "remove"
+          ]
+        }
+      ]
+    },
+    "Eval": {
+      "description": "The current load, to measure the revision on, and its read-only proxy. Credentials never\nappear in Debug output.",
+      "type": "object",
+      "properties": {
+        "database": {
+          "description": "The graph read.",
+          "type": "string"
+        },
+        "helix": {
+          "description": "Where the graph is read: the backend's read-only proxy.",
+          "$ref": "#/$defs/HelixTarget"
+        },
+        "load": {
+          "description": "The load read: the id of the job that created it.",
+          "$ref": "#/$defs/LoadId"
+        },
+        "mappings_toml": {
+          "description": "The `mappings.toml` of the load's version: the targets and work history link of its\n`[enrichments]` item, if it has one, are what the load holds values of only from the\nprofiles it applied, so a constraint over them isn't measured on it ([`load::unheld`]).\nOne that doesn't parse refuses the revision, as an `ontology_toml` that doesn't does.",
+          "type": "string"
+        },
+        "ontology_toml": {
+          "description": "The `ontology.toml` of the load's version: the revision is measured on the load only\nif it keeps its types, links and properties ([`comparable`]), and an item only if it\nreads none the version lacks ([`load::unheld`]).",
+          "type": "string"
+        },
+        "ontology_version": {
+          "description": "The version the load records; a load of another version, or one being deleted, is no\ncomparable load.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "database",
+        "load",
+        "ontology_version",
+        "ontology_toml",
+        "mappings_toml",
+        "helix"
+      ]
+    },
+    "HelixTarget": {
+      "description": "Where the graph is written: the backend's proxy for one Helix database.",
+      "type": "object",
+      "properties": {
+        "max_request_bytes": {
+          "description": "The largest request body the proxy takes; a write past it is refused before it is sent.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1
+        },
+        "timeout_secs": {
+          "description": "How long one request may take, in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "token": {
+          "description": "The job's bearer token for the proxy.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The proxy's base URL.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "token",
+        "max_request_bytes",
+        "timeout_secs"
+      ]
+    },
+    "Homes": {
+      "description": "The subgraph each item of a [`Plan`] is in, by the item's name: a map, so no item is in two.\nEvery type of the version is named; a relation, rule or constraint left out keeps its\nsubgraph or is placed (see the module docs).",
+      "type": "object",
+      "properties": {
+        "constraints": {
+          "description": "The subgraph of each constraint the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "relations": {
+          "description": "The subgraph of each relation the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "rules": {
+          "description": "The subgraph of each raw rule the plan places itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "types": {
+          "description": "The subgraph of each type: every type of the version.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "types"
+      ]
+    },
+    "LoadId": {
+      "description": "One load of an approved version into a graph: the id of the backend job that creates it, such as a ULID. One or more printable ASCII characters, no space.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[!-~]+$"
+    },
+    "Origin": {
+      "description": "Whose revision it is: a person's own edits, or a self-healing finding's fix a person approved\n(P5.12). It changes only the rationale of the items the edits change; each keeps the status\n`user_edited` and, rewritten, the basis `process`, so a version a heal wrote has the shape\nof any other and an older engine reads it.",
+      "oneOf": [
+        {
+          "description": "The user's own edits.",
+          "type": "string",
+          "const": "user"
+        },
+        {
+          "description": "A self-healing finding's proposal, approved.",
+          "type": "object",
+          "properties": {
+            "heal": {
+              "type": "object",
+              "properties": {
+                "approved_by": {
+                  "description": "Who approved it.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fingerprint": {
+                  "description": "The finding's fingerprint.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "fingerprint",
+                "approved_by"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "heal"
+          ]
+        }
+      ]
+    },
+    "Plan": {
+      "description": "How a version is cut into subgraphs: the subgraphs, and the subgraph of each item. Names\nare plain strings: one that names nothing is a finding, which says the fix, never a parse\nerror.",
+      "type": "object",
+      "properties": {
+        "homes": {
+          "description": "The subgraph of each item.",
+          "$ref": "#/$defs/Homes"
+        },
+        "subgraphs": {
+          "description": "The subgraphs by name: 1 to 16.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PlanSubgraph"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subgraphs",
+        "homes"
+      ]
+    },
+    "PlanSubgraph": {
+      "description": "One subgraph of a [`Plan`]: all of its `[subgraphs.<name>]` table, written as the plan\nsays it. Nothing is derived: a subgraph uses and exports exactly these.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What it holds, in a sentence or two.",
+          "type": "string"
+        },
+        "exports": {
+          "description": "The types it exports, each its own: a set, as `uses`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "description": "The subgraphs it uses: a set, so order and repeats mean nothing.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description"
+      ]
+    }
+  }
+}

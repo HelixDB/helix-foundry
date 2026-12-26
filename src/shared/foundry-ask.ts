@@ -8,6 +8,7 @@ export function cannotAnswerKind(value: unknown): CannotAnswerKind | undefined {
     case "undeclared_relation":
     case "undeclared_property":
     case "absent":
+    case "not_opened":
       return value;
     default:
       return undefined;

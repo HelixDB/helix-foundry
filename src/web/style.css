@@ -436,6 +436,24 @@ hr {
 .sidebar-bottom {
   margin-top: auto;
 }
+/* The subgraphs a reader of part of an ontology reads (ReadSubgraphs):
+   the Explorer's panel and Ask's bar. */
+.hf-read-subgraphs {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.hf-read-subgraph {
+  white-space: nowrap;
+  color: var(--hf-text-2);
+}
+.hf-read-hue {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
 /* An ontology its reader holds only part of says so, quietly (PartNote). */
 .hf-part-note {
   margin: 0 0 var(--hf-space-2);

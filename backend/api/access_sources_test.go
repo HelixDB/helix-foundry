@@ -31,7 +31,7 @@ func slackService(t *testing.T, visible ...string) (*Service, *accessStore) {
 	chatter := "load-5"
 	store.ontologies["ont-5"] = &foundrymodel.FoundryOntology{ID: "ont-5", WorkspaceID: "ws-1", Name: "Chatter", ProjectID: "proj-1", TenantID: "tenant-5",
 		CurrentLoadID: &chatter, CreatedAt: time.Now()}
-	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-5", OntologyID: "ont-5", VersionID: "ver-5", Version: 5, Status: foundrymodel.FoundryLoadReady})
+	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-5", OntologyID: "ont-5", VersionID: "ver-5", Version: 5, MarkerVersion: 5, Status: foundrymodel.FoundryLoadReady})
 	store.versions = append(store.versions, &foundrymodel.OntologyVersion{ID: "ver-5", WorkspaceID: "ws-1", OntologyID: "ont-5",
 		Format: foundrymodel.OntologyFormatAgentBundle, Definition: json.RawMessage(`{"format":"agent_bundle","ontology_toml":"whole","mappings_toml":"every mapping"}`)})
 	conversations := access.SetRef{SetID: "set-slack", ConnectorID: "conn-slack"}
@@ -100,6 +100,33 @@ func TestGranteeFollowsSlack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Holding part of the load, she can't pick subgraphs, whatever she names
+	// (one of them or not), so a pick never tells her a withheld one's name;
+	// auto and all are hers.
+	s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+	version, err := store.GetOntologyVersion(ctx, "ont-5", "ver-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{{Name: "chatter", Types: 1}, {Name: "deals", Types: 1}}
+	for _, names := range [][]string{{"chatter"}, {"nothing"}} {
+		_, err := client.AskFoundryQuestion(ctx, &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-5", Question: "Who?",
+			ClientToken: "slack-pick-" + names[0], Scope: &foundryv1.FoundryQuestionScope{
+				Mode: &foundryv1.FoundryQuestionScope_Pick_{Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: names}}}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() !=
+			"you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access" {
+			t.Fatalf("a pick of %v with part of the load: %v", names, err)
+		}
+	}
+	all, err := client.AskFoundryQuestion(ctx, &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-5", Question: "Who?",
+		ClientToken: "slack-all", ThreadId: asked.GetQuestion().GetId(),
+		Scope: &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_All_{All: &foundryv1.FoundryQuestionScope_All{}}}})
+	if err != nil || all.GetQuestion().GetScope().GetAll() == nil {
+		t.Fatalf("all with part of the load: %+v, %v", all, err)
+	}
+	store.questions = store.questions[:len(store.questions)-1]
+	version.Subgraphs, s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = nil, false
+
 	stored := store.questions[len(store.questions)-1]
 	if stored.Seen == nil || !slices.Equal(stored.Seen.Sets, []access.SetRef{{SetID: "set-slack", ConnectorID: "conn-slack"}}) ||
 		!slices.Equal(stored.SeenItems, []access.ItemRef{{ConnectorID: "conn-slack", Item: "C1"}}) {
@@ -419,6 +446,15 @@ func TestListFoundrySourceAudiences(t *testing.T) {
 	if got, err = client.ListFoundrySourceAudiences(as(person), &foundryv1.ListFoundrySourceAudiencesRequest{WorkspaceId: "ws-1"}); err != nil ||
 		!got.GetSources()[0].GetStale() {
 		t.Fatalf("a read two days old, a failure since: %+v, %v", got, err)
+	}
+
+	// A team that holds a subgraph grant narrows its members, whatever the
+	// grant gives now (here nothing: its ontology has no such subgraph).
+	store.subgraphGrants = append(store.subgraphGrants, foundrymodel.FoundryAccessSubgraphGrant{ID: "sg-idle", WorkspaceID: "ws-1",
+		Principal: access.Principal{Kind: access.PrincipalTeam, ID: "team-idle"}, Ref: foundrymodel.SubgraphRef{OntologyID: "ont-1", Subgraph: "billing"}})
+	if got, err = client.ListFoundrySourceAudiences(as(person), &foundryv1.ListFoundrySourceAudiencesRequest{WorkspaceId: "ws-1"}); err != nil ||
+		got.GetSources()[0].GetGrantees() != 5 || !slices.Contains(got.GetSources()[0].GetUnmatchedUserIds(), "user-other") {
+		t.Fatalf("a team holding only a subgraph grant: %+v, %v", got, err)
 	}
 
 	for name, who := range map[string]ports.Actor{"a member through her grants": slackMember, "an agent's key": agent} {

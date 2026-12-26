@@ -85,7 +85,7 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 	site := s.deps.Sites.Fetch(ctx, domain)
 	system, user := companyresearch.ResearchPrompt(domain, site)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchOfSite, Domain: domain}
-	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.ResearchSchema), companyresearch.ResearchMaxOutput); err != nil {
+	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.ResearchSchema), companyresearch.ResearchMaxOutput, cfg); err != nil {
 		return nil, err
 	}
 	research, cost, failure := llm.CallTool(ctx, m.binding, researchRequest(system, user, companyresearch.ResearchTool,
@@ -168,7 +168,8 @@ func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoun
 	}
 	system, user := companyresearch.GoalPrompt(stored.Domain, research, answers, req.GetData())
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchGoal, Domain: stored.Domain}
-	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.GoalSchema), companyresearch.GoalMaxOutput); err != nil {
+	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.GoalSchema), companyresearch.GoalMaxOutput,
+		s.deps.Cfg.Foundry.Onboarding.Research); err != nil {
 		return nil, err
 	}
 	goal, cost, failure := llm.CallTool(ctx, m.binding, researchRequest(system, user, companyresearch.GoalTool, companyresearch.GoalToolDescription,
@@ -227,9 +228,11 @@ func (s *Service) researchModelOf(ctx context.Context, workspaceID string) (rese
 
 // startResearch records row's call before it is made, reserving its worst
 // case: every call at a prompt of promptBytes, as review advice estimates
-// one, and maxOutput tokens. It is refused as researchRefusal says.
-func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, m researchModel, promptBytes, maxOutput int) error {
-	cfg := s.deps.Cfg.Foundry.Onboarding.Research
+// one, and maxOutput tokens, under cfg, its kind's limits (research and
+// goals foundry.onboarding.research, plan advice
+// foundry.ontology.plan_advice). It is refused as researchRefusal says.
+func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, m researchModel, promptBytes, maxOutput int,
+	cfg config.CompanyResearchConfig) error {
 	now := time.Now().UTC()
 	worst := researchCalls * m.binding.Pricer.Micros(llm.Usage{In: int64(promptBytes/researchCharsPerToken + 1), Out: int64(maxOutput)})
 	return researchRefusal(row.WorkspaceID, cfg, s.deps.DB.StartFoundryCompanyResearch(ctx, row, foundrymodel.FoundryCompanyResearchLimits{

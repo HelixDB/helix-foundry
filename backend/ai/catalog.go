@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 )
 
@@ -155,6 +156,26 @@ func (c *Catalog) Dearest(kind Kind) (Entry, bool) {
 		}
 	}
 	return out, out.Model != ""
+}
+
+// Rates are what the agent's meter charges m of kind's tokens at: its
+// row's, the row's it is priced as, or the owner's. A model no row names is
+// charged as the dearest of its kind, as the agent does.
+func (c *Catalog) Rates(kind Kind, m Model) ontologyagent.Rates {
+	name := m.Name
+	switch p := m.Price.(type) {
+	case PriceRates:
+		return ontologyagent.Rates{Input: p.Input, Output: p.Output}
+	case PriceFree:
+		return ontologyagent.Rates{}
+	case PriceTableAs:
+		name = p.Model
+	}
+	row, ok := c.Lookup(kind, name)
+	if !ok {
+		row, _ = c.Dearest(kind)
+	}
+	return ontologyagent.Rates{Input: row.Input, Output: row.Output}
 }
 
 // Unpriced are the roles whose model is priced by a catalog row the catalog

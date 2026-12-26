@@ -160,8 +160,11 @@ type ConnectorSync struct {
 	// source (MarkConnectorSyncProgress): nil until it reads one, and while
 	// it is queued.
 	LastProgressAt *time.Time
-	Origin         ConnectorSyncOrigin
-	Mode           ConnectorSyncMode
+	// State is how far its latest attempt got; it says something only while
+	// the sync runs.
+	State  ConnectorSyncState
+	Origin ConnectorSyncOrigin
+	Mode   ConnectorSyncMode
 }
 
 // ConnectorSyncOutcome ends a sync's attempt. A non-nil RetryAt requeues it;
@@ -275,6 +278,14 @@ type ReplacedSnapshot struct {
 	ReplacedAt  time.Time
 }
 
+// ReplacedSnapshotCursor is where the sweep's pass over the replaced
+// snapshots stands: the last one it looked at, whether it was listed or
+// kept. The zero cursor starts a pass from the oldest.
+type ReplacedSnapshotCursor struct {
+	ReplacedAt time.Time
+	ID         string
+}
+
 // FoundryLoadSource is one snapshot a load job reads, pinned on its first
 // attempt. SyncID, SyncedAt and ChangeSeq come from the same ConnectorTable
 // row as S3Key: the sync that last observed the snapshot, when, and the
@@ -303,4 +314,13 @@ type ConnectorAccountRef struct {
 	AccountID   string
 	// UserID is the member the account acts as.
 	UserID string
+}
+
+// ConnectorSyncState is how far a running sync's attempt is.
+type ConnectorSyncState struct {
+	TablesTotal     int    `json:"tables_total,omitempty"`
+	TablesDone      int    `json:"tables_done,omitempty"`
+	CurrentTable    string `json:"current_table,omitempty"`
+	RowsRead        int64  `json:"rows_read,omitempty"`
+	WaitingOnReport bool   `json:"waiting_on_report,omitempty"`
 }

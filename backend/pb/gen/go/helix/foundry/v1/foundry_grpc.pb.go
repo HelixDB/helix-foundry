@@ -88,6 +88,14 @@ const (
 	FoundryService_ListOntologyGenerations_FullMethodName               = "/helix.foundry.v1.FoundryService/ListOntologyGenerations"
 	FoundryService_AnswerOntologyGeneration_FullMethodName              = "/helix.foundry.v1.FoundryService/AnswerOntologyGeneration"
 	FoundryService_CancelOntologyGeneration_FullMethodName              = "/helix.foundry.v1.FoundryService/CancelOntologyGeneration"
+	FoundryService_ProposeOntologyPlan_FullMethodName                   = "/helix.foundry.v1.FoundryService/ProposeOntologyPlan"
+	FoundryService_ProposeOntologySubgraphs_FullMethodName              = "/helix.foundry.v1.FoundryService/ProposeOntologySubgraphs"
+	FoundryService_CreateOntologyPlan_FullMethodName                    = "/helix.foundry.v1.FoundryService/CreateOntologyPlan"
+	FoundryService_GetOntologyPlan_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetOntologyPlan"
+	FoundryService_UpdateOntologyPlan_FullMethodName                    = "/helix.foundry.v1.FoundryService/UpdateOntologyPlan"
+	FoundryService_RunOntologyPlan_FullMethodName                       = "/helix.foundry.v1.FoundryService/RunOntologyPlan"
+	FoundryService_VerifyOntologySubgraph_FullMethodName                = "/helix.foundry.v1.FoundryService/VerifyOntologySubgraph"
+	FoundryService_AdviseOntologyPlan_FullMethodName                    = "/helix.foundry.v1.FoundryService/AdviseOntologyPlan"
 	FoundryService_SettleFoundryReview_FullMethodName                   = "/helix.foundry.v1.FoundryService/SettleFoundryReview"
 	FoundryService_BatchSettleFoundryReviews_FullMethodName             = "/helix.foundry.v1.FoundryService/BatchSettleFoundryReviews"
 	FoundryService_ListFoundryReviews_FullMethodName                    = "/helix.foundry.v1.FoundryService/ListFoundryReviews"
@@ -120,6 +128,7 @@ const (
 	FoundryService_SetCurrentFoundryLoad_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetCurrentFoundryLoad"
 	FoundryService_DeleteFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/DeleteFoundryLoad"
 	FoundryService_CancelFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CancelFoundryLoad"
+	FoundryService_ReloadFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/ReloadFoundryLoad"
 	FoundryService_ReadFoundryGraph_FullMethodName                      = "/helix.foundry.v1.FoundryService/ReadFoundryGraph"
 	FoundryService_AskFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/AskFoundryQuestion"
 	FoundryService_GetFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryQuestion"
@@ -356,6 +365,57 @@ type FoundryServiceClient interface {
 	ListOntologyGenerations(ctx context.Context, in *ListOntologyGenerationsRequest, opts ...grpc.CallOption) (*ListOntologyGenerationsResponse, error)
 	AnswerOntologyGeneration(ctx context.Context, in *AnswerOntologyGenerationRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error)
 	CancelOntologyGeneration(ctx context.Context, in *CancelOntologyGenerationRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error)
+	// Subgraph drafting (behind foundry.ontology.split_subgraphs; off, each
+	// is FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF). A plan is an
+	// ordered list of subgraphs, each drafted by one scoped generation (a
+	// step) over the version the step before made. An ontology has at most
+	// one live plan (proposed, running or holding); while one runs or holds,
+	// generating, revising, creating a version and proposing a plan are
+	// FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_PLAN_LIVE. Reads are the
+	// workspace's members'; every write is an ontology manager's, signed in
+	// as themselves. A grantee is refused all of them.
+	//
+	// ProposeOntologyPlan has the agent propose a plan for an ontology with
+	// no version yet, from Generate's sources and goal: a generation (counted
+	// as one against foundry.ontology.per_hour) whose success makes the plan,
+	// proposed (OntologyGeneration.propose.proposed_plan_id). An ontology
+	// with a version split into subgraphs adds or redrafts one
+	// (CreateOntologyPlan); one with an unsplit version is split first
+	// (FOUNDRY_SUBGRAPH_BASE_UNSPLIT).
+	ProposeOntologyPlan(ctx context.Context, in *ProposeOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error)
+	// ProposeOntologySubgraphs has the agent propose a split of a finished
+	// agent draft into subgraphs, for the split editor: a generation whose
+	// result is the proposal (OntologyGeneration.proposal, on its GET), with
+	// no version.
+	ProposeOntologySubgraphs(ctx context.Context, in *ProposeOntologySubgraphsRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error)
+	// CreateOntologyPlan writes a plan by hand (Add a subgraph, Redraft a
+	// subgraph) over the ontology's newest version, which must be split. It
+	// replaces a proposed plan of the ontology; a running or holding one is
+	// FOUNDRY_SUBGRAPH_PLAN_LIVE. A plan that breaks the plan rules is
+	// INVALID_ARGUMENT, in words that say what to change.
+	CreateOntologyPlan(ctx context.Context, in *CreateOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error)
+	GetOntologyPlan(ctx context.Context, in *GetOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error)
+	// UpdateOntologyPlan replaces a proposed plan's subgraphs, at the
+	// revision the caller read (FAILED_PRECONDITION, reason
+	// FOUNDRY_SUBGRAPH_PLAN_STALE, when it moved on).
+	UpdateOntologyPlan(ctx context.Context, in *UpdateOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error)
+	// RunOntologyPlan confirms a proposed plan, continues a holding one, asks
+	// a running one to pause after its live step, or cancels one, at the
+	// revision the caller read (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved
+	// on). The caller of a confirm or a continue drives the plan: its steps
+	// are theirs.
+	RunOntologyPlan(ctx context.Context, in *RunOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error)
+	// VerifyOntologySubgraph records that the caller verified a version's
+	// subgraph, by the digest of what it holds: the subgraph reads verified
+	// in every version where its digest is the same.
+	VerifyOntologySubgraph(ctx context.Context, in *VerifyOntologySubgraphRequest, opts ...grpc.CallOption) (*OntologyVersionSubgraphResponse, error)
+	// AdviseOntologyPlan says whether a goal over the chosen data spans
+	// clearly different domains, so planning subgraphs first may help: one
+	// cheap call on the workspace's model, under foundry.ontology.plan_advice's
+	// limits, apart from company research's. It never fails a draft: a
+	// model, provider or limit that refuses it answers ONE_DRAFT with no
+	// reason.
+	AdviseOntologyPlan(ctx context.Context, in *AdviseOntologyPlanRequest, opts ...grpc.CallOption) (*AdviseOntologyPlanResponse, error)
 	SettleFoundryReview(ctx context.Context, in *SettleFoundryReviewRequest, opts ...grpc.CallOption) (*FoundryReviewDecisionResponse, error)
 	// Settles up to 100 reviews of the current load in one transaction, each
 	// as SettleFoundryReview settles one: an item refused (it reads differently
@@ -428,6 +488,10 @@ type FoundryServiceClient interface {
 	SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+	// behind foundry.graph.remap_in_place): brings subgraphs of the current
+	// load up to date in place.
+	ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error)
 	AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
 	GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
@@ -1476,6 +1540,86 @@ func (c *foundryServiceClient) CancelOntologyGeneration(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *foundryServiceClient) ProposeOntologyPlan(ctx context.Context, in *ProposeOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyGenerationResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ProposeOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ProposeOntologySubgraphs(ctx context.Context, in *ProposeOntologySubgraphsRequest, opts ...grpc.CallOption) (*OntologyGenerationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyGenerationResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ProposeOntologySubgraphs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CreateOntologyPlan(ctx context.Context, in *CreateOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyPlanResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CreateOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetOntologyPlan(ctx context.Context, in *GetOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyPlanResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) UpdateOntologyPlan(ctx context.Context, in *UpdateOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyPlanResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) RunOntologyPlan(ctx context.Context, in *RunOntologyPlanRequest, opts ...grpc.CallOption) (*OntologyPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyPlanResponse)
+	err := c.cc.Invoke(ctx, FoundryService_RunOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) VerifyOntologySubgraph(ctx context.Context, in *VerifyOntologySubgraphRequest, opts ...grpc.CallOption) (*OntologyVersionSubgraphResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyVersionSubgraphResponse)
+	err := c.cc.Invoke(ctx, FoundryService_VerifyOntologySubgraph_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) AdviseOntologyPlan(ctx context.Context, in *AdviseOntologyPlanRequest, opts ...grpc.CallOption) (*AdviseOntologyPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdviseOntologyPlanResponse)
+	err := c.cc.Invoke(ctx, FoundryService_AdviseOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) SettleFoundryReview(ctx context.Context, in *SettleFoundryReviewRequest, opts ...grpc.CallOption) (*FoundryReviewDecisionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryReviewDecisionResponse)
@@ -1790,6 +1934,16 @@ func (c *foundryServiceClient) CancelFoundryLoad(ctx context.Context, in *Cancel
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryLoadResponse)
 	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ReloadFoundryLoad_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2894,6 +3048,57 @@ type FoundryServiceServer interface {
 	ListOntologyGenerations(context.Context, *ListOntologyGenerationsRequest) (*ListOntologyGenerationsResponse, error)
 	AnswerOntologyGeneration(context.Context, *AnswerOntologyGenerationRequest) (*OntologyGenerationResponse, error)
 	CancelOntologyGeneration(context.Context, *CancelOntologyGenerationRequest) (*OntologyGenerationResponse, error)
+	// Subgraph drafting (behind foundry.ontology.split_subgraphs; off, each
+	// is FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF). A plan is an
+	// ordered list of subgraphs, each drafted by one scoped generation (a
+	// step) over the version the step before made. An ontology has at most
+	// one live plan (proposed, running or holding); while one runs or holds,
+	// generating, revising, creating a version and proposing a plan are
+	// FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_PLAN_LIVE. Reads are the
+	// workspace's members'; every write is an ontology manager's, signed in
+	// as themselves. A grantee is refused all of them.
+	//
+	// ProposeOntologyPlan has the agent propose a plan for an ontology with
+	// no version yet, from Generate's sources and goal: a generation (counted
+	// as one against foundry.ontology.per_hour) whose success makes the plan,
+	// proposed (OntologyGeneration.propose.proposed_plan_id). An ontology
+	// with a version split into subgraphs adds or redrafts one
+	// (CreateOntologyPlan); one with an unsplit version is split first
+	// (FOUNDRY_SUBGRAPH_BASE_UNSPLIT).
+	ProposeOntologyPlan(context.Context, *ProposeOntologyPlanRequest) (*OntologyGenerationResponse, error)
+	// ProposeOntologySubgraphs has the agent propose a split of a finished
+	// agent draft into subgraphs, for the split editor: a generation whose
+	// result is the proposal (OntologyGeneration.proposal, on its GET), with
+	// no version.
+	ProposeOntologySubgraphs(context.Context, *ProposeOntologySubgraphsRequest) (*OntologyGenerationResponse, error)
+	// CreateOntologyPlan writes a plan by hand (Add a subgraph, Redraft a
+	// subgraph) over the ontology's newest version, which must be split. It
+	// replaces a proposed plan of the ontology; a running or holding one is
+	// FOUNDRY_SUBGRAPH_PLAN_LIVE. A plan that breaks the plan rules is
+	// INVALID_ARGUMENT, in words that say what to change.
+	CreateOntologyPlan(context.Context, *CreateOntologyPlanRequest) (*OntologyPlanResponse, error)
+	GetOntologyPlan(context.Context, *GetOntologyPlanRequest) (*OntologyPlanResponse, error)
+	// UpdateOntologyPlan replaces a proposed plan's subgraphs, at the
+	// revision the caller read (FAILED_PRECONDITION, reason
+	// FOUNDRY_SUBGRAPH_PLAN_STALE, when it moved on).
+	UpdateOntologyPlan(context.Context, *UpdateOntologyPlanRequest) (*OntologyPlanResponse, error)
+	// RunOntologyPlan confirms a proposed plan, continues a holding one, asks
+	// a running one to pause after its live step, or cancels one, at the
+	// revision the caller read (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved
+	// on). The caller of a confirm or a continue drives the plan: its steps
+	// are theirs.
+	RunOntologyPlan(context.Context, *RunOntologyPlanRequest) (*OntologyPlanResponse, error)
+	// VerifyOntologySubgraph records that the caller verified a version's
+	// subgraph, by the digest of what it holds: the subgraph reads verified
+	// in every version where its digest is the same.
+	VerifyOntologySubgraph(context.Context, *VerifyOntologySubgraphRequest) (*OntologyVersionSubgraphResponse, error)
+	// AdviseOntologyPlan says whether a goal over the chosen data spans
+	// clearly different domains, so planning subgraphs first may help: one
+	// cheap call on the workspace's model, under foundry.ontology.plan_advice's
+	// limits, apart from company research's. It never fails a draft: a
+	// model, provider or limit that refuses it answers ONE_DRAFT with no
+	// reason.
+	AdviseOntologyPlan(context.Context, *AdviseOntologyPlanRequest) (*AdviseOntologyPlanResponse, error)
 	SettleFoundryReview(context.Context, *SettleFoundryReviewRequest) (*FoundryReviewDecisionResponse, error)
 	// Settles up to 100 reviews of the current load in one transaction, each
 	// as SettleFoundryReview settles one: an item refused (it reads differently
@@ -2966,6 +3171,10 @@ type FoundryServiceServer interface {
 	SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error)
 	CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error)
+	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+	// behind foundry.graph.remap_in_place): brings subgraphs of the current
+	// load up to date in place.
+	ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error)
 	ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error)
 	AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error)
 	GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error)
@@ -3537,6 +3746,30 @@ func (UnimplementedFoundryServiceServer) AnswerOntologyGeneration(context.Contex
 func (UnimplementedFoundryServiceServer) CancelOntologyGeneration(context.Context, *CancelOntologyGenerationRequest) (*OntologyGenerationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelOntologyGeneration not implemented")
 }
+func (UnimplementedFoundryServiceServer) ProposeOntologyPlan(context.Context, *ProposeOntologyPlanRequest) (*OntologyGenerationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ProposeOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) ProposeOntologySubgraphs(context.Context, *ProposeOntologySubgraphsRequest) (*OntologyGenerationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ProposeOntologySubgraphs not implemented")
+}
+func (UnimplementedFoundryServiceServer) CreateOntologyPlan(context.Context, *CreateOntologyPlanRequest) (*OntologyPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetOntologyPlan(context.Context, *GetOntologyPlanRequest) (*OntologyPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) UpdateOntologyPlan(context.Context, *UpdateOntologyPlanRequest) (*OntologyPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) RunOntologyPlan(context.Context, *RunOntologyPlanRequest) (*OntologyPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RunOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) VerifyOntologySubgraph(context.Context, *VerifyOntologySubgraphRequest) (*OntologyVersionSubgraphResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VerifyOntologySubgraph not implemented")
+}
+func (UnimplementedFoundryServiceServer) AdviseOntologyPlan(context.Context, *AdviseOntologyPlanRequest) (*AdviseOntologyPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AdviseOntologyPlan not implemented")
+}
 func (UnimplementedFoundryServiceServer) SettleFoundryReview(context.Context, *SettleFoundryReviewRequest) (*FoundryReviewDecisionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleFoundryReview not implemented")
 }
@@ -3632,6 +3865,9 @@ func (UnimplementedFoundryServiceServer) DeleteFoundryLoad(context.Context, *Del
 }
 func (UnimplementedFoundryServiceServer) CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReloadFoundryLoad not implemented")
 }
 func (UnimplementedFoundryServiceServer) ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadFoundryGraph not implemented")
@@ -5165,6 +5401,150 @@ func _FoundryService_CancelOntologyGeneration_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_ProposeOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProposeOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ProposeOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ProposeOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ProposeOntologyPlan(ctx, req.(*ProposeOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ProposeOntologySubgraphs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProposeOntologySubgraphsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ProposeOntologySubgraphs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ProposeOntologySubgraphs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ProposeOntologySubgraphs(ctx, req.(*ProposeOntologySubgraphsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CreateOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CreateOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CreateOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CreateOntologyPlan(ctx, req.(*CreateOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetOntologyPlan(ctx, req.(*GetOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_UpdateOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateOntologyPlan(ctx, req.(*UpdateOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_RunOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).RunOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_RunOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).RunOntologyPlan(ctx, req.(*RunOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_VerifyOntologySubgraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyOntologySubgraphRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).VerifyOntologySubgraph(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_VerifyOntologySubgraph_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).VerifyOntologySubgraph(ctx, req.(*VerifyOntologySubgraphRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_AdviseOntologyPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdviseOntologyPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).AdviseOntologyPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_AdviseOntologyPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).AdviseOntologyPlan(ctx, req.(*AdviseOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_SettleFoundryReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SettleFoundryReviewRequest)
 	if err := dec(in); err != nil {
@@ -5737,6 +6117,24 @@ func _FoundryService_CancelFoundryLoad_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, req.(*CancelFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ReloadFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReloadFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ReloadFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, req.(*ReloadFoundryLoadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -7749,6 +8147,38 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_CancelOntologyGeneration_Handler,
 		},
 		{
+			MethodName: "ProposeOntologyPlan",
+			Handler:    _FoundryService_ProposeOntologyPlan_Handler,
+		},
+		{
+			MethodName: "ProposeOntologySubgraphs",
+			Handler:    _FoundryService_ProposeOntologySubgraphs_Handler,
+		},
+		{
+			MethodName: "CreateOntologyPlan",
+			Handler:    _FoundryService_CreateOntologyPlan_Handler,
+		},
+		{
+			MethodName: "GetOntologyPlan",
+			Handler:    _FoundryService_GetOntologyPlan_Handler,
+		},
+		{
+			MethodName: "UpdateOntologyPlan",
+			Handler:    _FoundryService_UpdateOntologyPlan_Handler,
+		},
+		{
+			MethodName: "RunOntologyPlan",
+			Handler:    _FoundryService_RunOntologyPlan_Handler,
+		},
+		{
+			MethodName: "VerifyOntologySubgraph",
+			Handler:    _FoundryService_VerifyOntologySubgraph_Handler,
+		},
+		{
+			MethodName: "AdviseOntologyPlan",
+			Handler:    _FoundryService_AdviseOntologyPlan_Handler,
+		},
+		{
 			MethodName: "SettleFoundryReview",
 			Handler:    _FoundryService_SettleFoundryReview_Handler,
 		},
@@ -7875,6 +8305,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelFoundryLoad",
 			Handler:    _FoundryService_CancelFoundryLoad_Handler,
+		},
+		{
+			MethodName: "ReloadFoundryLoad",
+			Handler:    _FoundryService_ReloadFoundryLoad_Handler,
 		},
 		{
 			MethodName: "ReadFoundryGraph",

@@ -10,12 +10,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/ontologygen"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -555,6 +557,22 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "synced again and are gone") {
 			t.Fatalf("failure %+v", f)
 		}
+		// It names the table the pin held, for a caller to say which data is gone.
+		var missing *MissingSnapshotError
+		if !errors.As(err, &missing) || missing.Key != "swept.jsonl.gz" || missing.ConnectorID != "conn-1" || missing.ConnectorName != "Stripe" ||
+			missing.Table != "t0" || !errors.Is(err, snapshot.ErrMissing) {
+			t.Fatalf("missing = %+v, err %v", missing, err)
+		}
+		if got := missing.Error(); !strings.Contains(got, "Stripe / t0") {
+			t.Fatalf("error = %q", got)
+		}
+	})
+	// A snapshot no pin names (the newest, swept under a fresh read) says its key.
+	t.Run("a missing snapshot no pin names says its key", func(t *testing.T) {
+		e := &MissingSnapshotError{Key: "k.jsonl.gz", Err: snapshot.ErrMissing}
+		if got := e.Error(); !strings.Contains(got, "k.jsonl.gz") || !errors.Is(e, snapshot.ErrMissing) {
+			t.Fatalf("error = %q", got)
+		}
 	})
 
 	// Attempts at once, each holding its files while it runs, under a budget
@@ -638,5 +656,29 @@ func waitPins(t *testing.T, c *SnapshotCache, n int) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d pins, want %d", pins, n)
 		}
+	}
+}
+
+// A retry that cannot read one of its pinned tables says which.
+func TestPinnedReadFailureNamesTable(t *testing.T) {
+	cache, snapshots, tables := newCacheFixture(t, 2, 1<<20)
+	ctx := context.Background()
+	_, pins, err := cache.Pinned(ctx, "ws-1", tables, nil, nil, nil, func([]model.FoundryLoadSource) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.WorkDir = t.TempDir() // the retry's worker holds no copy
+	if _, _, err = cache.Pinned(ctx, "ws-1", tables[:1], nil, nil, pins[:1], nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshots.fail.Store(1) // only the second table's download is left
+	_, _, err = cache.Pinned(ctx, "ws-1", tables, nil, nil, pins, nil)
+	var failure *ontologygen.Failure
+	if !errors.As(err, &failure) || failure.Permanent {
+		t.Fatalf("err = %v, want a retryable failure", err)
+	}
+	want := "could not read the synced data of " + strconv.Quote(TableDisplayName("Stripe", "t1")) + "; Helix will retry"
+	if failure.Message != want {
+		t.Fatalf("message = %q, want %q", failure.Message, want)
 	}
 }

@@ -46,6 +46,8 @@ import {
   canLeaveTablesOut,
   cdcMethod,
   convexHost,
+  restTarget,
+  restWindowed,
   exclusionChoices,
   exclusionProblem,
   leftOutTables,
@@ -164,6 +166,8 @@ const keyFields: Record<
   | "granola"
   | "attio"
   | "hubspot"
+  | "triple_whale"
+  | "mollie"
   | "sevdesk"
   | "apollo",
   [label: string, placeholder: string]
@@ -175,6 +179,8 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  triple_whale: ["API key", "From Data › APIs"],
+  mollie: ["Advanced access token", "Paste a read-only token"],
   sevdesk: ["API token", "32 hexadecimal characters"],
   apollo: ["API key", "A scoped key, not a master key"],
 };
@@ -205,6 +211,206 @@ const CDC_HINT = {
     "Syncs follow the binary log and read only the rows that changed. It needs binlog_format ROW, binlog_row_image FULL, a day of retention, and REPLICATION SLAVE and REPLICATION CLIENT for this user; the test checks them.",
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
+
+function PayPalFields({
+  form,
+  update,
+  keyFocus,
+  credentialRequired,
+  editing,
+}: {
+  form: Extract<Form, { kind: "paypal" }>;
+  update: (key: string, v: string) => void;
+  keyFocus: { "data-autofocus"?: string };
+  credentialRequired: boolean;
+  editing: boolean;
+}) {
+  return (
+    <>
+      <label>
+        Client ID
+        <input
+          required
+          autoComplete="off"
+          spellCheck={false}
+          value={form.clientId}
+          onChange={(e) => update("clientId", e.target.value)}
+        />
+      </label>
+      <label>
+        Client secret
+        <input
+          {...keyFocus}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required={credentialRequired}
+          value={form.clientSecret}
+          placeholder={
+            editing ? "Leave blank to keep the stored one" : undefined
+          }
+          onChange={(e) => update("clientSecret", e.target.value)}
+        />
+      </label>
+      <label>
+        History start
+        <input
+          required
+          placeholder="2025-01-01T00:00:00Z"
+          spellCheck={false}
+          value={form.startDate}
+          onChange={(e) => update("startDate", e.target.value)}
+        />
+      </label>
+      <label>
+        History end (optional)
+        <input
+          placeholder="2025-02-01T00:00:00Z"
+          spellCheck={false}
+          value={form.endDate}
+          onChange={(e) => update("endDate", e.target.value)}
+        />
+      </label>
+      <p className="span2 muted small">
+        Use RFC 3339 with a time zone. PayPal retains three years of transaction
+        and balance data. Leave the end blank to read new records as PayPal
+        makes them available (up to three hours later).
+      </p>
+    </>
+  );
+}
+
+function MetaAdsChoices({
+  form,
+  setForm,
+  setDirty,
+}: {
+  form: Extract<Form, { kind: "meta_ads" }>;
+  setForm: (update: (f: Form) => Form) => void;
+  setDirty: (dirty: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.productInsights}
+            onChange={(e) => {
+              const productInsights = e.target.checked;
+              setForm((f) => ({ ...f, productInsights }) as Form);
+              setDirty(true);
+            }}
+          />
+          <span>
+            Catalog product insights
+            <small>
+              Each catalog ad’s daily results by product, for this month and the
+              one before unless you choose more months; older months are kept as
+              read. Meta builds one report a day for these, so syncs take
+              longer.
+            </small>
+          </span>
+        </label>
+      </div>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.monthlyInvoices}
+            onChange={(e) => {
+              const monthlyInvoices = e.target.checked;
+              setForm((f) => ({ ...f, monthlyInvoices }) as Form);
+              setDirty(true);
+            }}
+          />
+          <span>
+            Monthly invoices
+            <small>
+              Read invoice and credit memo records for business-linked ad
+              accounts. Documents covering unselected accounts are omitted.
+            </small>
+          </span>
+        </label>
+      </div>
+    </>
+  );
+}
+
+function ShopifyFields({
+  form,
+  update,
+  keyFocus,
+  credentialRequired,
+  secretHint,
+  shopifyMoved,
+}: {
+  form: Extract<Form, { kind: "shopify" }>;
+  update: (key: string, value: string) => void;
+  keyFocus: { "data-autofocus"?: string };
+  credentialRequired: boolean;
+  secretHint?: string;
+  shopifyMoved: boolean;
+}) {
+  return (
+    <>
+      <label className="span2">
+        Store
+        <input
+          required
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="acme.myshopify.com"
+          value={form.shop}
+          onChange={(e) => update("shop", e.target.value)}
+        />
+      </label>
+      <label>
+        Client ID
+        <input
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Blank for an access token"
+          value={form.clientId}
+          onChange={(e) => update("clientId", e.target.value)}
+        />
+      </label>
+      <label>
+        {form.clientId.trim()
+          ? "Client secret"
+          : "Client secret or access token"}
+        <input
+          {...keyFocus}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required={credentialRequired}
+          placeholder={
+            secretHint && !shopifyMoved
+              ? `Leave blank to keep ${secretHint}`
+              : form.clientId.trim()
+                ? "From the app's Settings"
+                : "shpat_…"
+          }
+          value={form.apiKey}
+          onChange={(e) => update("apiKey", e.target.value)}
+        />
+      </label>
+      <label>
+        Sessions history start (optional)
+        <input
+          type="date"
+          value={form.historyStart}
+          onChange={(e) => update("historyStart", e.target.value)}
+        />
+        <small>
+          Defaults to two years back; only daily sessions use this date.
+        </small>
+      </label>
+    </>
+  );
+}
 
 export function ConnectionForm({
   kind,
@@ -655,6 +861,12 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  const restMoved =
+    form.kind === "rest" &&
+    stored &&
+    "rest" in stored &&
+    JSON.stringify(restTarget(form.definitionJson)) !==
+      JSON.stringify(restTarget(stored.rest.definitionJson || ""));
   // A Shopify secret is one app's on one store: another store or app takes
   // its own.
   const storedShopify =
@@ -694,6 +906,7 @@ export function ConnectionForm({
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
       convexMoved ||
+      restMoved ||
       shopifyMoved ||
       amazonMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
@@ -770,6 +983,8 @@ export function ConnectionForm({
           form.kind === "granola" ||
           form.kind === "attio" ||
           form.kind === "hubspot" ||
+          form.kind === "triple_whale" ||
+          form.kind === "mollie" ||
           form.kind === "sevdesk" ||
           form.kind === "apollo") &&
           !noKey && (
@@ -1060,9 +1275,10 @@ export function ConnectionForm({
                   Only these Drive folders
                   <small>
                     Reads the files in the folders you name and every folder
-                    under them, and only their Docs, transcripts and PDFs. Leave
-                    it off to read every file {noKey ? "you" : "that user"} can
-                    open. Calendar and the Directory are read either way.
+                    under them, and only their Docs, Sheets, Office files,
+                    transcripts and PDFs. Leave it off to read every file{" "}
+                    {noKey ? "you" : "that user"} can open. Calendar and the
+                    Directory are read either way.
                   </small>
                 </span>
               </label>
@@ -1134,6 +1350,59 @@ export function ConnectionForm({
                 value={form.historyDays}
                 onChange={(e) => update("historyDays", e.target.value)}
               />
+            </label>
+          </>
+        )}
+        {form.kind === "triple_whale" && (
+          <>
+            <label>
+              Shop ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.shopId}
+                placeholder="example.myshopify.com"
+                onChange={(e) => update("shopId", e.target.value)}
+              />
+              <small className="muted">
+                In Triple Whale’s address, after shop-id=.
+              </small>
+            </label>
+            <label>
+              Reporting currency
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={3}
+                value={form.currency}
+                placeholder="USD"
+                onChange={(e) => update("currency", e.target.value)}
+              />
+            </label>
+            <label>
+              Shop time zone
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={form.timezone}
+                placeholder="America/New_York"
+                onChange={(e) => update("timezone", e.target.value)}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2000-01-01"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                Leave blank for a year before today.
+              </small>
             </label>
           </>
         )}
@@ -1277,28 +1546,7 @@ export function ConnectionForm({
                 Meta stops serving it.
               </small>
             </label>
-            <div className="span2 selection-row">
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={form.productInsights}
-                  onChange={(e) => {
-                    const productInsights = e.target.checked;
-                    setForm((f) => ({ ...f, productInsights }) as Form);
-                    setDirty(true);
-                  }}
-                />
-                <span>
-                  Catalog product insights
-                  <small>
-                    Each catalog ad’s daily results by product, for this month
-                    and the one before unless you choose more months; older
-                    months are kept as read. Meta builds one report a day for
-                    these, so syncs take longer.
-                  </small>
-                </span>
-              </label>
-            </div>
+            <MetaAdsChoices form={form} setForm={setForm} setDirty={setDirty} />
             {form.productInsights && (
               <label className="span2">
                 Months of product insights (optional)
@@ -1481,6 +1729,15 @@ export function ConnectionForm({
               an administrator made, which sees every quote.
             </p>
           </>
+        )}
+        {form.kind === "paypal" && (
+          <PayPalFields
+            form={form}
+            update={update}
+            keyFocus={keyFocus}
+            credentialRequired={credentialRequired}
+            editing={editing}
+          />
         )}
         {form.kind === "amazon_seller" && (
           <>
@@ -2161,6 +2418,48 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
+        {form.kind === "rest" && (
+          <>
+            <label className="span2">
+              REST definition (JSON)
+              <textarea
+                rows={10}
+                autoComplete="off"
+                spellCheck={false}
+                required
+                placeholder={
+                  '{"url":"https://api.example.com","auth":"bearer","root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"]}}'
+                }
+                value={form.definitionJson}
+                onChange={(e) => update("definitionJson", e.target.value)}
+              />
+              <small className="muted">
+                {stored &&
+                "rest" in stored &&
+                restWindowed(stored.rest.definitionJson || "")
+                  ? "This definition has a window, so only its request_limit, its allow_empty and the window’s days can change. For anything else, make a new connection."
+                  : "The guide has an example to start from. Never put a credential here."}
+              </small>
+            </label>
+            <label className="span2">
+              Read-only credential
+              <input
+                type="password"
+                autoComplete="new-password"
+                required={!!credentialRequired}
+                placeholder={
+                  secretHint && !restMoved
+                    ? "Leave blank to keep the stored credential"
+                    : "Token, username:password or the pair the API issued"
+                }
+                {...keyFocus}
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+
         {form.kind === "convex" && (
           <>
             <label className="span2">
@@ -2207,51 +2506,14 @@ export function ConnectionForm({
           </>
         )}
         {form.kind === "shopify" && (
-          <>
-            <label className="span2">
-              Store
-              <input
-                required
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="acme.myshopify.com"
-                value={form.shop}
-                onChange={(e) => update("shop", e.target.value)}
-              />
-            </label>
-            <label>
-              Client ID
-              <input
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="Blank for an access token"
-                value={form.clientId}
-                onChange={(e) => update("clientId", e.target.value)}
-              />
-            </label>
-            <label>
-              {form.clientId.trim()
-                ? "Client secret"
-                : "Client secret or access token"}
-              <input
-                {...keyFocus}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                required={credentialRequired}
-                placeholder={
-                  secretHint && !shopifyMoved
-                    ? `Leave blank to keep ${secretHint}`
-                    : form.clientId.trim()
-                      ? "From the app's Settings"
-                      : "shpat_…"
-                }
-                value={form.apiKey}
-                onChange={(e) => update("apiKey", e.target.value)}
-              />
-            </label>
-          </>
+          <ShopifyFields
+            form={form}
+            update={update}
+            keyFocus={keyFocus}
+            credentialRequired={credentialRequired}
+            secretHint={secretHint}
+            shopifyMoved={shopifyMoved}
+          />
         )}
         {form.kind === "google_ads" && (
           <>
@@ -3394,7 +3656,9 @@ export function ConnectionForm({
             <div className="table-selection">
               {leftOutChoices.map((name) => {
                 const t = tables.find((t) => t.name === name),
-                  held = connector?.tables?.find((t) => t.name === name);
+                  held = connector?.tables?.find((t) => t.name === name),
+                  // What the source counts, where it does (Triple Whale's).
+                  rows = discovered && t && tableRows(t, discovered.maxRows);
                 return (
                   <div
                     className={
@@ -3417,7 +3681,13 @@ export function ConnectionForm({
                             : held
                               ? `${Number(held.rowCount || 0).toLocaleString()} rows stored`
                               : "Left out"}
+                          {rows && !rows.over && ` · ${rows.text}`}
                         </small>
+                        {rows?.over && !leftOut.has(name) && (
+                          <small className="dc-problem">
+                            {rows.text}. A sync that includes it fails.
+                          </small>
+                        )}
                       </span>
                     </label>
                     {!!t?.preview?.length && <FileTableDetails table={t} />}

@@ -267,6 +267,79 @@ test("a question it can't answer says what it lacks and drafts the version that 
   expect(url.searchParams.get("goal")).toContain("Which invoices are unpaid");
 });
 
+test("an ontology with subgraphs tags where it read, and a question not found there says where it looked", async ({
+  page,
+}) => {
+  // Asked of only usage: billing, which holds invoices, never opened.
+  const notOpened = asked("cannot_answer", {
+    status: "cannot_answer",
+    kind: "not_opened",
+    reason: "No invoice is in what it read.",
+    gap: "Invoices",
+    queries: [],
+    usage: USAGE,
+    scope: {
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "pinned" },
+      ],
+      unopened: ["billing"],
+    },
+  });
+  for (const theme of ["light", "dark"] as const) {
+    const frame = await show(page, notOpened, theme);
+    await expect(frame.getByText("Not found in what it read")).toBeVisible();
+    await expect(
+      frame.getByText(
+        "Not found in usage and core. No invoice is in what it read. Ask it again of every subgraph to search the rest.",
+      ),
+    ).toBeVisible();
+    await expect(
+      frame.getByRole("list", { name: "Subgraphs read" }).getByRole("listitem"),
+    ).toHaveText(["usage", "core"]);
+    await expect(
+      frame.getByRole("button", { name: "Draft a new version with this" }),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: `test-results/mcp-apps/not-opened-${theme}.png`,
+      fullPage: true,
+    });
+  }
+  const sc = ANSWERED.structuredContent as unknown as {
+    result: Record<string, unknown>;
+  };
+  const routed = {
+    ...ANSWERED,
+    structuredContent: {
+      ...ANSWERED.structuredContent,
+      result: {
+        ...sc.result,
+        scope: {
+          mode: "route",
+          opened: [
+            { subgraph: "core", by: "base" },
+            { subgraph: "billing", by: "widen" },
+          ],
+          unopened: ["usage"],
+          ignored: [],
+        },
+      },
+    },
+  };
+  const frame = await show(page, routed);
+  await expect(frame.getByText("Almost every invoice is paid")).toBeVisible();
+  await expect(
+    frame.getByRole("list", { name: "Subgraphs read" }).getByRole("listitem"),
+  ).toHaveText(["billing", "core", "Widened"]);
+  // A version without subgraphs has no Tags.
+  const whole = await show(page, ANSWERED);
+  await expect(whole.getByText("Almost every invoice is paid")).toBeVisible();
+  await expect(whole.getByRole("list", { name: "Subgraphs read" })).toHaveCount(
+    0,
+  );
+});
+
 /** A result as the Foundry MCP returns it to a workspace with compact answer cards (Settings › Threads' Answers). */
 const compact = (r: ReturnType<typeof asked>) => ({
   ...r,

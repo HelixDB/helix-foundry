@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/time/rate"
 )
@@ -219,14 +220,14 @@ func amazonMessage(body []byte) string {
 	return strings.TrimSpace(strings.TrimSpace(e.Errors[0].Message) + " " + strings.TrimSpace(e.Errors[0].Details))
 }
 
-// do sends one call of op: a GET of path with query, or with body a POST
-// of it as JSON, under op's limiter and the account's access token. A
-// rate limit waits a token of the bucket, at least retryBackoff's
-// doubling, and a GET's server error is retried, each up to maxRetries; a wait
-// past longWait is refused with when the limit lifts. An access token
-// Amazon calls expired is exchanged once more; a client secret it calls
-// expired is refused as a rejected credential. Every other answer comes
-// back as it is.
+// do sends one call of op: a GET of path with query, or with body a POST of
+// it as JSON, under op's limiter and the account's access token. A rate
+// limit waits a token of the bucket, at least retryBackoff's doubling, and a
+// GET's server error or dropped connection (resend) is retried, each up to
+// maxRetries; a wait past longWait is refused with when the limit lifts. An
+// access token Amazon calls expired is exchanged once more; a client secret
+// it calls expired is refused as a rejected credential. Every other answer
+// comes back as it is.
 func (c *amazonClient) do(ctx context.Context, op, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -259,11 +260,17 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(amazonStripURL(err), "could not reach Amazon's Selling Partner API; try again")
 		}
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not read Amazon's answer; try again")
 		}
 		if limit, err := strconv.ParseFloat(res.Header.Get("X-Amzn-Ratelimit-Limit"), 64); err == nil && limit > 0 {
@@ -635,6 +642,7 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			return err
 		}
 		if doc == "" {
+			log.From(ctx).Warn("amazon: a report was cancelled, so its range reads as no data", "report", spec.String())
 			continue
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
@@ -673,6 +681,7 @@ func (c *amazonClient) createReport(ctx context.Context, spec amazonReportSpec) 
 // refused, so the sync tries again.
 func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (string, error) {
 	deadline := time.Now().Add(amazonReportWait)
+	defer reportWait(ctx)()
 	for {
 		var r struct {
 			ProcessingStatus string `json:"processingStatus"`
@@ -826,6 +835,20 @@ func (c *amazonClient) reportRows(ctx context.Context, reportType, doc string, e
 	})
 }
 
+// amazonAmount is a settlement report's amount as a number: Amazon writes
+// some currencies with a decimal comma. Text it can't read stays as it is.
+func amazonAmount(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	n, err := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+	if err != nil {
+		return v
+	}
+	return n
+}
+
 // amazonTSV reads one of Amazon's flat files: a header line and a row a
 // line, tab-separated with no quoting, perhaps with a byte order mark and
 // CRLF line ends. Columns are the header's names in snake case
@@ -975,6 +998,11 @@ func (r *amazonRead) settlements(ctx context.Context, since time.Time, read map[
 				settled[id] = true
 			}
 			row["settlement_id"], row["line"], row["report_id"] = id, line, report.ReportID
+			for _, column := range []string{"amount", "total_amount"} {
+				if v, ok := row[column]; ok {
+					row[column] = amazonAmount(v)
+				}
+			}
 			line++
 			return write(row)
 		})

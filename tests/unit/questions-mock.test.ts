@@ -9,16 +9,39 @@ import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import {
   EMPTY_STREAM,
   answerView,
+  notFoundIn,
   parseAskResult,
   queryText,
   reduceEvents,
+  scopeTags,
+  searchRest,
+  stepHeading,
+  threadScope,
 } from "@/web/areas/ontology/ask-model";
+import { layoutOf } from "@/web/areas/ontology/subgraphs";
+import type * as wfe from "@/shared/wfe";
+import acme from "../../backend/sample/acme.json";
+import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
+import {
+  Routing,
+  forms,
+  resolveScope,
+  routeWords,
+  anyPick,
+  sameScope,
+  scopeOut,
+  sentScope,
+  type EngineScope,
+  type SplitLayout,
+} from "../../mock/ask-scope";
+import { ACME_SPLIT, CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
+import { splitDefinition } from "../../mock/routes/ontology-revise";
 import { drawable, visualPlan } from "@/web/areas/ontology/ask-visuals";
 import type { MockReply } from "../../mock/http";
 import { contractErrors } from "../../mock/agent-contract";
 import { routes } from "../../mock/routes";
 import { handleDocumentUpload } from "../../mock/routes/documents";
-import { config, db, resetState } from "../../mock/state";
+import { applyConfig, config, db, resetState } from "../../mock/state";
 
 // The mock WFE's questions behave as the backend's API and ask worker
 // do: a ready load only (the current one by default),
@@ -118,8 +141,8 @@ async function loaded() {
 }
 
 /** Every event and the result of a question, held to the engine's schemas. */
-async function fitsContract(id: string) {
-  const events = (await call("GET", `${Q}/${id}/events`)).body.events;
+async function fitsContract(id: string, base = Q) {
+  const events = (await call("GET", `${base}/${id}/events`)).body.events;
   for (const e of events)
     expect(contractErrors("ask_event", JSON.parse(e.eventJson))).toEqual([]);
   // The schema leaves its objects open, so the keys are held to it too: a
@@ -151,7 +174,7 @@ async function fitsContract(id: string) {
     },
   ]);
   expect(JSON.parse(events.at(-1).eventJson).event).toBe("finished");
-  const q = (await call("GET", `${Q}/${id}`)).body.question;
+  const q = (await call("GET", `${base}/${id}`)).body.question;
   expect(contractErrors("ask_result", JSON.parse(q.resultJson))).toEqual([]);
   return q;
 }
@@ -1160,5 +1183,854 @@ describe("mock questions", () => {
       false,
       false,
     ]);
+  });
+});
+
+// ------------------------------------------------- a version with subgraphs
+
+/** A draft split by a partition, as the subgraphs its files declare. */
+function splitLayout(
+  draft: Record<string, unknown>,
+  partition: wfe.OntologyPartition,
+): SplitLayout {
+  const r = splitDefinition(draft, partition);
+  if (r.status !== "revised") throw new Error("refused");
+  const def = r.definition as { ontology_toml: string; mappings_toml: string };
+  const layout = layoutOf(def.ontology_toml, def.mappings_toml);
+  if (layout.kind !== "split") throw new Error("not split");
+  return layout;
+}
+
+describe("a question's scope, as the ask worker resolves it", () => {
+  const split = ["billing", "core", "usage"];
+  const route = (...start: string[]): EngineScope => ({ route: { start } });
+  const resolve = (
+    sent: Parameters<typeof resolveScope>[3],
+    thread: Parameters<typeof resolveScope>[4] = [],
+    may = anyPick,
+    names = split,
+  ) => resolveScope(names, true, may, sent, thread);
+  // A grantee holding part of the load whose subgraph grants give names;
+  // none holds it by source grants alone.
+  const holds =
+    (...names: string[]) =>
+    (n: string) =>
+      names.includes(n);
+  const none = holds();
+  const pick = (...subgraphs: [string, ...string[]]) =>
+    ({ kind: "pick", subgraphs }) as const;
+  const recorded = {
+    route: {
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "start" },
+        { subgraph: "usage", by: "widen" },
+      ],
+      unopened: [],
+      ignored: [],
+    },
+    only: {
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "pinned" },
+      ],
+      unopened: ["billing"],
+    },
+    all: {
+      mode: "all",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "all" },
+        { subgraph: "usage", by: "all" },
+      ],
+    },
+  };
+
+  it("sends nothing of a version without subgraphs, and all while choosing them is off (rows 1, 2)", () => {
+    expect(
+      resolveScope([], true, anyPick, pick("billing"), []),
+    ).toBeUndefined();
+    expect(resolveScope([], false, anyPick, undefined, [])).toBeUndefined();
+    expect(resolveScope(split, false, anyPick, pick("billing"), [])).toEqual({
+      all: {},
+    });
+    expect(resolveScope(split, false, none, { kind: "auto" }, [])).toEqual({
+      all: {},
+    });
+  });
+
+  it("sends what it was sent (rows 3 to 5): auto resets, a pick stays one, all", () => {
+    // A sent auto starts afresh, whatever the thread opened.
+    expect(resolve({ kind: "auto" }, [{ record: recorded.route }])).toEqual(
+      route(),
+    );
+    expect(resolve(pick("billing", "usage"))).toEqual({
+      only: ["billing", "usage"],
+    });
+    // A name the version dropped, or an asker of part of the load, routes
+    // from the rest.
+    expect(resolve(pick("billing", "hr"))).toEqual(route("billing"));
+    expect(resolve(pick("billing"), [], none)).toEqual(route("billing"));
+    // A grantee of part of the load picks among the subgraphs its grants
+    // give; one whose grant it lost since routes.
+    expect(resolve(pick("billing"), [], holds("billing"))).toEqual({
+      only: ["billing"],
+    });
+    expect(resolve(pick("billing", "usage"), [], holds("billing"))).toEqual(
+      route("billing", "usage"),
+    );
+    expect(resolve(pick("hr"))).toEqual(route());
+    expect(resolve({ kind: "all" }, [{ scope: pick("billing") }])).toEqual({
+      all: {},
+    });
+  });
+
+  it("takes the thread's newest row that says anything (row 6)", () => {
+    // 6a: nothing said.
+    expect(resolve(undefined)).toEqual(route());
+    expect(resolve(undefined, [{}, { record: "nope" }])).toEqual(route());
+    // 6b: a pick, kept while every name holds and the asker may pick.
+    expect(resolve(undefined, [{ scope: pick("usage") }])).toEqual({
+      only: ["usage"],
+    });
+    expect(resolve(undefined, [{ scope: pick("usage", "hr") }])).toEqual(
+      route("usage"),
+    );
+    expect(resolve(undefined, [{ scope: pick("usage") }], none)).toEqual(
+      route("usage"),
+    );
+    expect(
+      resolve(undefined, [{ scope: pick("usage") }], holds("usage")),
+    ).toEqual({ only: ["usage"] });
+    expect(resolve(undefined, [{ scope: pick("hr") }])).toEqual(route());
+    // 6c: all.
+    expect(resolve(undefined, [{ scope: { kind: "all" } }])).toEqual({
+      all: {},
+    });
+    // 6d: auto, or none with a recorded route: from what it opened but the
+    // base, that the version has.
+    expect(
+      resolve(undefined, [{ scope: { kind: "auto" }, record: recorded.route }]),
+    ).toEqual(route("billing", "usage"));
+    expect(resolve(undefined, [{ scope: { kind: "auto" } }])).toEqual(route());
+    expect(resolve(undefined, [{ record: recorded.route }])).toEqual(
+      route("billing", "usage"),
+    );
+    expect(
+      resolve(undefined, [{ record: recorded.route }], anyPick, [
+        "core",
+        "usage",
+      ]),
+    ).toEqual(route("usage"));
+    // A sent auto whose record is another mode still routes from nothing.
+    expect(
+      resolve(undefined, [{ scope: { kind: "auto" }, record: recorded.all }]),
+    ).toEqual(route());
+    // 6e: a recorded pick, as 6b with its pinned names.
+    expect(resolve(undefined, [{ record: recorded.only }])).toEqual({
+      only: ["usage"],
+    });
+    expect(resolve(undefined, [{ record: recorded.only }], none)).toEqual(
+      route("usage"),
+    );
+    expect(
+      resolve(undefined, [{ record: recorded.only }], holds("usage")),
+    ).toEqual({ only: ["usage"] });
+    expect(
+      resolve(undefined, [{ record: recorded.only }], anyPick, [
+        "billing",
+        "core",
+      ]),
+    ).toEqual(route());
+    // 6f: a recorded all.
+    expect(resolve(undefined, [{ record: recorded.all }])).toEqual({ all: {} });
+    // A sent scope outranks its own record; the newest row decides.
+    expect(
+      resolve(undefined, [{ scope: pick("billing"), record: recorded.all }]),
+    ).toEqual({ only: ["billing"] });
+    expect(
+      resolve(undefined, [
+        {},
+        { record: recorded.all },
+        { scope: pick("usage") },
+      ]),
+    ).toEqual({ all: {} });
+    // A record the contract refuses is no record.
+    expect(
+      resolve(undefined, [
+        {
+          record: {
+            ...recorded.only,
+            opened: [{ subgraph: "usage", by: "widen" }],
+          },
+        },
+        { scope: pick("billing") },
+      ]),
+    ).toEqual({ only: ["billing"] });
+  });
+
+  it("reads a sent scope as the API does: sorted, each once, 1 to 16", () => {
+    expect(sentScope(undefined)).toBeUndefined();
+    expect(sentScope(null)).toBeUndefined();
+    expect(sentScope({ auto: {} })).toEqual({ kind: "auto" });
+    expect(sentScope({ all: {} })).toEqual({ kind: "all" });
+    expect(sentScope({ pick: { subgraphs: ["usage", "billing"] } })).toEqual({
+      kind: "pick",
+      subgraphs: ["billing", "usage"],
+    });
+    const NO_MODE = {
+      error:
+        "scope is one of auto, pick and all; leave it out to keep the thread's",
+    };
+    for (const bad of [{}, { auto: {}, all: {} }, { some: {} }])
+      expect(sentScope(bad as wfe.FoundryQuestionScope)).toEqual(NO_MODE);
+    const NAMES = { error: "scope.pick names 1 to 16 subgraphs, each once" };
+    for (const subgraphs of [
+      [],
+      ["a", "a"],
+      Array.from({ length: 17 }, (_, i) => `s${i}`),
+      [1],
+      undefined,
+    ])
+      expect(
+        sentScope({ pick: { subgraphs } } as wfe.FoundryQuestionScope),
+      ).toEqual(NAMES);
+    // Compared by value, as the replay compares them.
+    expect(sameScope(undefined, undefined)).toBe(true);
+    expect(sameScope({ kind: "auto" }, undefined)).toBe(false);
+    expect(sameScope(pick("a", "b"), pick("a", "b"))).toBe(true);
+    expect(sameScope(pick("a"), pick("b"))).toBe(false);
+    expect(scopeOut(pick("a"))).toEqual({ pick: { subgraphs: ["a"] } });
+    expect(scopeOut({ kind: "auto" })).toEqual({ auto: {} });
+    expect(scopeOut({ kind: "all" })).toEqual({ all: {} });
+  });
+});
+
+describe("the engine's routing of a split question", () => {
+  const draft = { ...contracts, rules: { count: 5, evaluated: 5 } };
+  const areas = splitLayout(draft, CONTRACTS_SPLIT),
+    sample = splitLayout(acme, ACME_SPLIT);
+
+  it("reads the base and what it opens, and records why", () => {
+    const r = new Routing(areas, { route: { start: [] } });
+    expect(r.base).toBe("core");
+    expect(r.start()).toBeUndefined();
+    expect(
+      ["Contract", "Customer", "Invoice", "Nope"].map((t) => r.readable(t)),
+    ).toEqual([true, true, false, true]);
+    expect(r.ending("absent")).toBe("not_opened");
+    expect(r.ending("uncovered")).toBe("uncovered");
+    expect(r.open(["billing"]).summary).toMatch(
+      /^Opened billing \(1 type, \d+ links?\)$/,
+    );
+    expect(r.readable("Invoice")).toBe(true);
+    expect(r.open(["billing"]).summary).toBe("Opened nothing");
+    expect(r.ending("absent")).toBe("absent");
+    expect(r.record()).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "route" },
+      ],
+      unopened: [],
+      ignored: [],
+    });
+  });
+
+  it("starts from its hints, then the focus's subgraph, ignoring what names none", () => {
+    const r = new Routing(
+      sample,
+      {
+        route: { start: ["usage", "core", "bilings", "usage"] },
+      },
+      "Invoice",
+    );
+    expect(r.base).toBe("core");
+    const start = r.start()!;
+    expect(start.asked).toEqual(["usage", "billing"]);
+    expect(start.summary).toMatch(
+      /^Opened usage \(1 type, \d+ links?\), billing \(3 types, \d+ links?\)$/,
+    );
+    expect(r.record()).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "start" },
+        { subgraph: "billing", by: "focus" },
+      ],
+      unopened: [],
+      ignored: ["bilings"],
+    });
+    // A focus in the base opens nothing.
+    expect(
+      new Routing(sample, { route: { start: [] } }, "Account").start(),
+    ).toBeUndefined();
+  });
+
+  it("widens where a search of every type found something", () => {
+    const r = new Routing(sample, { route: { start: [] } });
+    r.found(["Invoice", "Account", "Nope"]);
+    expect(r.widening).toEqual(["billing"]);
+    r.open(["billing", "usage"]);
+    expect(r.widening).toEqual([]);
+    expect(r.record()).toMatchObject({
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "widen" },
+        { subgraph: "usage", by: "route" },
+      ],
+      unopened: [],
+    });
+  });
+
+  it("pinned, reads its subgraphs and the base, and opens nothing more", () => {
+    const r = new Routing(sample, { only: ["usage", "core"] });
+    expect(r.routed).toBe(false);
+    expect(r.start()!.asked).toEqual(["usage"]);
+    expect(r.readable("MonthlyUsage")).toBe(true);
+    expect(r.readable("Invoice")).toBe(false);
+    expect(() => r.open(["billing"])).toThrow();
+    expect(r.ending("absent")).toBe("not_opened");
+    expect(r.record()).toEqual({
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "pinned" },
+      ],
+      unopened: ["billing"],
+    });
+    // Pinned to the base alone, it opens nothing before its first step.
+    expect(new Routing(areas, { only: ["core"] }).start()).toBeUndefined();
+  });
+
+  it("of all, preloads every other subgraph and reads everything", () => {
+    const r = new Routing(sample, { all: {} });
+    expect(r.start()!.asked).toEqual(["billing", "usage"]);
+    expect(r.readable("Invoice")).toBe(true);
+    expect(r.unopened()).toEqual([]);
+    expect(r.ending("absent")).toBe("absent");
+    expect(r.record()).toEqual({
+      mode: "all",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "all" },
+        { subgraph: "usage", by: "all" },
+      ],
+    });
+    for (const scope of [
+      { route: { start: [] } },
+      { only: ["billing"] },
+      { all: {} },
+    ] as EngineScope[]) {
+      const x = new Routing(sample, scope);
+      x.start();
+      expect(
+        contractErrors("ask_result#/$defs/ScopeRecord", x.record()),
+      ).toEqual([]);
+    }
+  });
+
+  it("routes by the question's own words before its first step, as the engine's router does", () => {
+    const tomlOf = (d: Record<string, unknown>, p: wfe.OntologyPartition) =>
+      (splitDefinition(d, p).definition as { ontology_toml: string })
+        .ontology_toml;
+    const areasToml = tomlOf(draft, CONTRACTS_SPLIT),
+      sampleToml = tomlOf(acme, ACME_SPLIT);
+    const routed = (question: string, scope: EngineScope = route()) =>
+      new Routing(areas, scope, undefined, question, areasToml);
+    function route(...start: string[]): EngineScope {
+      return { route: { start } };
+    }
+    expect(routeWords("WholesaleOrderLine")).toEqual([
+      "wholesale",
+      "order",
+      "line",
+    ]);
+    expect(
+      ["categories", "boxes", "orders", "status", "diagnoses", "series"].map(
+        (w) => forms(w)[0],
+      ),
+    ).toEqual(["category", "box", "order", "status", "diagnosis", "series"]);
+    // A plural meets its singular whichever side writes it, as route::forms.
+    for (const [plural, singular] of [
+      ["sizes", "size"],
+      ["cookies", "cookie"],
+      ["caches", "cache"],
+      ["purposes", "purpose"],
+      ["houses", "house"],
+      ["buses", "bus"],
+    ])
+      expect(forms(plural)).toContain(singular);
+    expect(routeWords("Which invoices are overdue?")).toEqual([
+      "which",
+      "invoices",
+      "are",
+      "overdue",
+    ]);
+    // An invoice is billing's: its start opens it, by question.
+    const invoices = routed("Which invoices are overdue?");
+    expect(invoices.start()!.asked).toEqual(["billing"]);
+    expect(invoices.readable("Invoice")).toBe(true);
+    const record = invoices.record();
+    expect(record).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "question" },
+      ],
+      unopened: [],
+      ignored: [],
+    });
+    expect(contractErrors("ask_result#/$defs/ScopeRecord", record)).toEqual([]);
+    // Bills are no name of billing's, and customers are the base's: the
+    // model routes those, from the index.
+    expect(routed("Which bills are overdue?").start()).toBeUndefined();
+    expect(routed("Which customers do we have?").start()).toBeUndefined();
+    // A hint opens billing already: the words name nothing past it.
+    const hinted = routed("Which invoices?", route("billing"));
+    hinted.start();
+    expect(hinted.record().opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "start" },
+    ]);
+    // Words of two open both, best first; of a pinned question or one of
+    // all, none.
+    const both = new Routing(
+      sample,
+      route(),
+      undefined,
+      "Monthly usage and invoices of each account",
+      sampleToml,
+    );
+    expect(both.start()!.asked.sort()).toEqual(["billing", "usage"]);
+    expect(both.record().opened.map((o) => o.by)).toEqual([
+      "base",
+      "question",
+      "question",
+    ]);
+    const pinned = new Routing(
+      sample,
+      { only: ["usage"] },
+      undefined,
+      "Which invoices?",
+      sampleToml,
+    );
+    expect(pinned.start()!.asked).toEqual(["usage"]);
+    expect(pinned.readable("Invoice")).toBe(false);
+  });
+
+  it("has no base where no subgraph is reached by all the others", () => {
+    // Two subgraphs that use none: no stored version is cut so, but the
+    // engine's record has no base for it.
+    const apart: SplitLayout = {
+      ...areas,
+      subgraphs: [
+        { ...areas.subgraphs[0], uses: [] },
+        ...areas.subgraphs.slice(1).map((s) => ({ ...s, uses: [] })),
+      ],
+    };
+    expect(apart.subgraphs.map((s) => s.name)).toEqual(["billing", "core"]);
+    const r = new Routing(apart, { all: {} });
+    expect(r.base).toBeUndefined();
+    expect(r.record()).toEqual({
+      mode: "all",
+      opened: [
+        { subgraph: "billing", by: "all" },
+        { subgraph: "core", by: "all" },
+      ],
+    });
+    expect(new Routing(apart, { only: ["core"] }).record()).toEqual({
+      mode: "only",
+      opened: [{ subgraph: "core", by: "pinned" }],
+      unopened: ["billing"],
+    });
+    const lone = splitLayout(draft, {
+      subgraphs: { core: { description: "Everything." } },
+      homes: { types: { Contract: "core", Customer: "core", Invoice: "core" } },
+    });
+    expect(new Routing(lone, { route: { start: [] } }).base).toBe("core");
+  });
+});
+
+describe("questions of Contracts by area, split into core and billing", () => {
+  const A = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas",
+    AQ = `${A}/questions`,
+    INVOICES = "Which invoices are overdue?",
+    // No subgraph's names hold "bill", so the engine's start opens nothing.
+    BILLS = "Which bills are overdue?";
+  let t = 0;
+  const askAreas = (body: Record<string, unknown> = {}) =>
+    call("POST", AQ, {
+      question: "Which customers do we have?",
+      clientToken: `a${++t}`,
+      ...body,
+    });
+  /** Asks, waits it out, and reads it whole. */
+  async function asked(body: Record<string, unknown> = {}) {
+    const r = await askAreas(body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    later(60_000);
+    const q = await fitsContract(r.body.question.id, AQ);
+    const events = (await call("GET", `${AQ}/${q.id}/events`)).body;
+    const result = parseAskResult(q.resultJson)!;
+    const record = JSON.parse(q.resultJson).scope;
+    const steps = reduceEvents(EMPTY_STREAM, events).steps;
+    return {
+      q: q as wfe.FoundryQuestion,
+      result,
+      record,
+      steps: steps.map((s) => [
+        s.callId,
+        stepHeading(s, result.scope),
+        s.result?.kind === "recorded" ? s.result.evidenceId : s.result?.kind,
+      ]),
+    };
+  }
+  beforeEach(() => {
+    Object.assign(config, { subgraphFixture: true, askStepMs: 10 });
+    applyConfig();
+  });
+
+  it("routes an invoice question by its own words: billing opened at the start, nothing left", async () => {
+    const { q, result, record, steps } = await asked({ question: INVOICES });
+    expect(q.scope).toBeUndefined();
+    expect(q.status).toBe("answered");
+    expect(steps).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["open_subgraphs", "Opened billing: the question names it", "e2"],
+      ["toolu_01", "Queried", "e3"],
+      ["toolu_02", "Queried", "e4"],
+      ["toolu_03", "Answered", "ended"],
+    ]);
+    expect(record).toEqual({
+      mode: "route",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "question" },
+      ],
+      unopened: [],
+      ignored: [],
+    });
+    expect(
+      result.status === "answered" &&
+        result.citations.map((c) => c.evidence_id),
+    ).toEqual(["e3", "e4", "e3"]);
+    expect(scopeTags(result.scope).map((x) => x.label)).toEqual([
+      "billing",
+      "core",
+      "Named in the question",
+    ]);
+    // Asked again in the thread, its own words open billing again: what the
+    // first one's words opened was that question's guess, no start.
+    const next = await asked({ question: INVOICES, threadId: q.id });
+    expect(next.steps.slice(0, 3)).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["open_subgraphs", "Opened billing: the question names it", "e2"],
+      ["toolu_01", "Queried", "e3"],
+    ]);
+    expect(next.record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "question" },
+    ]);
+  });
+
+  it("routes a question its words name nothing of: billing opened from the index", async () => {
+    const { record, steps } = await asked({ question: BILLS });
+    expect(steps.slice(0, 3)).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["toolu_s2", "Opened billing", "e2"],
+      ["toolu_01", "Queried", "e3"],
+    ]);
+    expect(record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "route" },
+    ]);
+  });
+
+  it("widens after a search of every type finds invoices in billing", async () => {
+    Object.assign(config, { askScopeWiden: true });
+    const { record, steps, result } = await asked({ question: BILLS });
+    expect(steps.slice(0, 4)).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["toolu_s1", "Searched every type", "e2"],
+      ["toolu_s2", "Widened to billing", "e3"],
+      ["toolu_01", "Queried", "e4"],
+    ]);
+    expect(record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "widen" },
+    ]);
+    expect(scopeTags(result.scope).map((x) => x.label)).toEqual([
+      "billing",
+      "core",
+      "Widened",
+    ]);
+  });
+
+  it("answers a customer question from core, leaving billing unopened", async () => {
+    const { q, result, record, steps } = await asked();
+    expect(steps).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["toolu_01", "Queried", "e2"],
+      ["toolu_02", "Answered", "ended"],
+    ]);
+    expect(result.status).toBe("answered");
+    expect(result.queries[0]!.query.start.type).toBe("Customer");
+    expect(record).toEqual({
+      mode: "route",
+      opened: [{ subgraph: "core", by: "base" }],
+      unopened: ["billing"],
+      ignored: [],
+    });
+    const loads = (await call("GET", `${A}/loads`)).body.loads;
+    const ctx = {
+      surface: "analyst" as const,
+      subgraphScopes: true,
+      canAsk: true,
+      loads,
+    };
+    expect(searchRest({ ...q, resultJson: q.resultJson }, ctx)).toBe(
+      "secondary",
+    );
+  });
+
+  it("pinned to core, an invoice question isn't found in what it read", async () => {
+    const { q, result, record, steps } = await asked({
+      question: INVOICES,
+      scope: { pick: { subgraphs: ["core"] } },
+    });
+    expect(q.scope).toEqual({ pick: { subgraphs: ["core"] } });
+    expect(steps).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["toolu_01", "Couldn’t answer", "ended"],
+    ]);
+    expect(result).toMatchObject({
+      status: "cannot_answer",
+      kind: "not_opened",
+    });
+    expect(record).toEqual({
+      mode: "only",
+      opened: [{ subgraph: "core", by: "base" }],
+      unopened: ["billing"],
+    });
+    expect(notFoundIn(result.scope)).toBe("Not found in core.");
+    const loads = (await call("GET", `${A}/loads`)).body.loads;
+    expect(
+      searchRest(q, {
+        surface: "analyst",
+        subgraphScopes: true,
+        canAsk: true,
+        loads,
+      }),
+    ).toBe("primary");
+    // Follow-ups keep the pick. A pick of the base alone records no pinned
+    // name (the base is listed as base), so each reads its base as the
+    // pick, as the worker does: Q1 pick, Q2 none, Q3 none all stay on core.
+    const kept = await asked({ question: INVOICES, threadId: q.id });
+    expect(kept.record).toEqual(record);
+    const again = await asked({ question: INVOICES, threadId: q.id });
+    expect(again.record).toEqual(record);
+    expect(
+      threadScope(
+        (await call("GET", `${AQ}?threadId=${q.id}`)).body.questions,
+        ["billing", "core"],
+      ),
+    ).toEqual({ kind: "pick", subgraphs: ["core"] });
+    // Searching the rest reads every subgraph, and the thread stays there
+    // until auto is sent.
+    const rest = await asked({
+      question: INVOICES,
+      threadId: q.id,
+      scope: { all: {} },
+    });
+    expect(rest.result.status).toBe("answered");
+    expect(scopeTags(rest.result.scope).map((x) => x.label)).toEqual([
+      "All subgraphs",
+    ]);
+    const all = await asked({ question: INVOICES, threadId: q.id });
+    expect(all.record.mode).toBe("all");
+    const thread = (await call("GET", `${AQ}?threadId=${q.id}`)).body
+      .questions as wfe.FoundryQuestion[];
+    // The site's mirror of the worker reads the thread the same way.
+    expect(threadScope(thread, ["billing", "core"])).toEqual({ kind: "all" });
+    const reset = await asked({
+      question: INVOICES,
+      threadId: q.id,
+      scope: { auto: {} },
+    });
+    expect(reset.record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "question" },
+    ]);
+    expect(
+      threadScope(
+        (await call("GET", `${AQ}?threadId=${q.id}`)).body.questions,
+        ["billing", "core"],
+      ),
+    ).toEqual({ kind: "auto" });
+  });
+
+  it("pinned to billing, opens it at the start and answers", async () => {
+    const { q, result, record, steps } = await asked({
+      question: INVOICES,
+      scope: { pick: { subgraphs: ["billing"] } },
+    });
+    expect(q.scope).toEqual({ pick: { subgraphs: ["billing"] } });
+    expect(steps.slice(0, 3)).toEqual([
+      ["load_profile", "Read what the load holds", "e1"],
+      ["open_subgraphs", "Started in billing", "e2"],
+      ["toolu_01", "Queried", "e3"],
+    ]);
+    expect(result.status).toBe("answered");
+    expect(record).toEqual({
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "pinned" },
+      ],
+      unopened: [],
+    });
+    // A pick sticks across follow-ups sent none.
+    const second = await asked({ threadId: q.id });
+    const third = await asked({ threadId: q.id });
+    expect([second.record.mode, third.record.mode]).toEqual(["only", "only"]);
+    expect(second.q.scope).toBeUndefined();
+  });
+
+  it("asked of all, reads every subgraph", async () => {
+    const { q, record, steps, result } = await asked({ scope: { all: {} } });
+    expect(q.scope).toEqual({ all: {} });
+    expect(steps[1]).toEqual(["open_subgraphs", "Started in billing", "e2"]);
+    expect(record).toEqual({
+      mode: "all",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "billing", by: "all" },
+      ],
+    });
+    expect(result.status).toBe("answered");
+  });
+
+  it("opens the focused entity's subgraph at the start", async () => {
+    const { record, steps } = await asked({
+      focusJson: '{"type":"Invoice","id":"in_1"}',
+    });
+    expect(steps[1]).toEqual(["open_subgraphs", "Started in billing", "e2"]);
+    expect(record.opened).toEqual([
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "focus" },
+    ]);
+  });
+
+  it("says where it read on every outcome", async () => {
+    // With the contract read, a quote answers from core alone: no invoice
+    // query joins it while billing is unopened.
+    Object.assign(config, { loadStepMs: 50 });
+    await uploadContract();
+    later(10_000);
+    const quoted = await asked({ question: "Who signed it?" });
+    expect(quoted.result.status).toBe("answered");
+    expect(quoted.record.unopened).toEqual(["billing"]);
+    expect(quoted.result.queries.map((r) => r.query.start.type)).not.toContain(
+      "Invoice",
+    );
+    for (const [askOutcome, status, kind] of [
+      ["cannot_answer", "cannot_answer", "undeclared_relation"],
+      ["budget_exhausted", "budget_exhausted", undefined],
+      ["failed", "failed", undefined],
+    ] as const) {
+      Object.assign(config, { askOutcome });
+      const { result, record } = await asked();
+      expect([
+        result.status,
+        "kind" in result ? result.kind : undefined,
+      ]).toEqual([status, kind]);
+      expect(record.mode).toBe("route");
+    }
+  });
+
+  it("checks a pick as the WFE does, and the same token only with the same scope", async () => {
+    const refusedWith = async (scope: unknown) =>
+      refusal(await askAreas({ scope }));
+    expect(await refusedWith({})).toEqual([
+      400,
+      "scope is one of auto, pick and all; leave it out to keep the thread's",
+    ]);
+    expect(await refusedWith({ pick: { subgraphs: [] } })).toEqual([
+      400,
+      "scope.pick names 1 to 16 subgraphs, each once",
+    ]);
+    // In the order sent, the first the version lacks; a name no subgraph may
+    // have is one it lacks.
+    for (const [names, first] of [
+      [["usage", "billing", "hr"], "usage"],
+      [["Core"], "Core"],
+    ] as const)
+      expect(await refusedWith({ pick: { subgraphs: names } })).toEqual([
+        400,
+        `scope.pick names \`${first}\`; this version's subgraphs are billing, core`,
+      ]);
+    const q = (
+      await askAreas({
+        clientToken: "picked",
+        scope: { pick: { subgraphs: ["core", "billing"] } },
+      })
+    ).body.question;
+    expect(q.scope).toEqual({ pick: { subgraphs: ["billing", "core"] } });
+    // Its names compared as stored, whatever order they come in.
+    const replay = (scope?: unknown) =>
+      askAreas({ clientToken: "picked", ...(scope ? { scope } : {}) });
+    expect(
+      (await replay({ pick: { subgraphs: ["billing", "core"] } })).body.question
+        .id,
+    ).toBe(q.id);
+    for (const other of [
+      undefined,
+      { all: {} },
+      { pick: { subgraphs: ["core"] } },
+    ])
+      expect(refusal(await replay(other))).toEqual([
+        400,
+        "client_token was already used for another question",
+      ]);
+    // A version without subgraphs has none to pick, and reads everything
+    // whatever else it is sent.
+    await loaded();
+    expect(
+      refusal(await ask({ scope: { pick: { subgraphs: ["core"] } } })),
+    ).toEqual([400, "this ontology's version has no subgraphs to pick from"]);
+    const whole = (await ask({ scope: { all: {} } })).body.question;
+    expect(whole.scope).toEqual({ all: {} });
+    later(60_000);
+    expect(JSON.parse((await fitsContract(whole.id)).resultJson).scope).toBe(
+      undefined,
+    );
+  });
+
+  it("with choosing subgraphs off, reads all and refuses a pick", async () => {
+    expect((await call("GET", A)).body.ontology.subgraphScopes).toBe(true);
+    expect(
+      (
+        await call("GET", "/v1/workspaces/ws_acme/foundry/ontologies")
+      ).body.ontologies.every((o: wfe.FoundryOntology) => o.subgraphScopes),
+    ).toBe(true);
+    Object.assign(config, { subgraphSplit: false });
+    expect((await call("GET", A)).body.ontology.subgraphScopes).toBeUndefined();
+    expect(
+      refusal(
+        await askAreas({
+          question: INVOICES,
+          scope: { pick: { subgraphs: ["core"] } },
+        }),
+      ),
+    ).toEqual([400, "choosing subgraphs isn't on for this workspace"]);
+    const { record, result } = await asked({
+      question: INVOICES,
+      scope: { auto: {} },
+    });
+    expect(record.mode).toBe("all");
+    expect(result.status).toBe("answered");
   });
 });

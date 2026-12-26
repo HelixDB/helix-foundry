@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // testResult is a TurnResult the agent could send: status is its JSON, and an
@@ -80,6 +81,14 @@ func TestContract(t *testing.T) {
 		}{
 			"a start with goals":    {Start{Workflow: "We bill customers monthly.", Goals: []string{"Which customers churn?"}}, nil},
 			"a start without goals": {Start{Workflow: "We bill customers monthly.", Goals: []string{}}, nil},
+			// A plan step's: one subgraph, its lists empty but its sources.
+			"a scoped start": {Start{Workflow: "We bill customers monthly.", Goals: []string{}, Scope: &Scope{Subgraph: "billing",
+				Description: "Invoices.", Sources: []string{"src_fedcba9876543210"}}}, nil},
+			"a scoped start over a base": {Start{Workflow: "We bill customers monthly.", Goals: []string{}, Base: &Base{Version: "draft", SHA256: strings.Repeat("ab", 32),
+				OntologyTOML: "version = \"draft\"\n", ReviewJSON: "{}", Impact: []json.RawMessage{}}, Scope: &Scope{Subgraph: "billing",
+				Description: "Invoices.", Uses: []string{"core"}, Sources: []string{"src_fedcba9876543210"}, Interface: []string{"src_0123456789abcdef"},
+				Bridges:    []model.OntologyScopeBridge{{From: "src_fedcba9876543210", To: "src_0123456789abcdef", Columns: [][2]string{{"customer", "id"}}}},
+				Dependents: []model.OntologyScopeDependent{{Name: "support", Description: "Tickets."}}}}, nil},
 			"answers": {Feedback{DraftRev: 3, Answers: []agentquestion.Answer{{QuestionID: "q1", Text: "Yes"}, {QuestionID: "q2", Options: []string{"Monthly", "Yearly"}, Text: "and weekly"},
 				{QuestionID: "q3", Left: true}}}, state},
 			"no answers": {Feedback{DraftRev: 3}, state},
@@ -114,7 +123,8 @@ func TestContract(t *testing.T) {
 		results, events := contracttest.Schema(t, "turn_result.json"), contracttest.Schema(t, "event.json")
 		for _, status := range []string{`"done"`, `"needs_input"`, `"approved"`, `"budget_exhausted"`, `"stale_draft"`,
 			`{"source_unavailable":{"source":"src_1"}}`, `{"model_failed":{"reason":"unavailable"}}`, `{"model_failed":{"reason":"refused"}}`, `{"model_failed":{"reason":"auth"}}`,
-			`{"invalid_input":{"errors":[{"item":"type.X","kind":"not_found","message":"no such item","hint":"check the id"}]}}`} {
+			`{"invalid_input":{"errors":[{"item":"type.X","kind":"not_found","message":"no such item","hint":"check the id"}]}}`,
+			`{"failed":{"error":"internal: a scoped turn changed items outside sales"}}`} {
 			if err := contracttest.Validate(t, results, []byte(testResult(status, 2))); err != nil {
 				t.Errorf("result %s: %v", status, err)
 			}
@@ -138,6 +148,8 @@ func TestContract(t *testing.T) {
 			`{"model_failed":{"reason":"refused"}}`:     {Kind: StatusModelFailed, Failure: ModelRefused},
 			`{"model_failed":{"reason":"quota"}}`:       {Kind: StatusModelFailed, Failure: ModelQuota},
 			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput, Invalid: `{"errors":[]}`},
+			`{"failed":{"error":"internal: a scoped turn changed items outside sales"}}`: {Kind: StatusFailed,
+				Error: "internal: a scoped turn changed items outside sales"},
 		} {
 			got, err := DecodeTurnResult([]byte(testResult(status, 7)))
 			if err != nil {

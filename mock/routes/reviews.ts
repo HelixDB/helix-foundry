@@ -32,6 +32,7 @@ import {
   isInt64,
   labelClaim,
   labels,
+  recordDocuments,
   saveLabel,
 } from "../review-decisions";
 import { config, onReset } from "../state";
@@ -251,6 +252,28 @@ function save(
     saved,
   ]);
   return { decision: saved };
+}
+
+/**
+ * The documents a prop conflict's review quotes (the engine's PropQuote
+ * records' `doc_id`), which a value chosen from it came from, as the
+ * backend's decisionOf reads them: an unreadable `values` names none, and so
+ * does a quote without a document.
+ */
+function quotedDocuments(values: unknown): string[] {
+  let quotes: unknown;
+  try {
+    quotes = JSON.parse(text(values));
+  } catch {
+    return [];
+  }
+  return Array.isArray(quotes)
+    ? quotes.flatMap((q) =>
+        isRecord(q) && typeof q.doc_id === "string" && q.doc_id
+          ? [q.doc_id]
+          : [],
+      )
+    : [];
 }
 
 /** Why one item of a settle was refused, as the backend names it. */
@@ -663,8 +686,22 @@ function settleOne(
       "FAILED_PRECONDITION",
       "the current load's version no longer has this review's type or property; reload the review and try again",
     );
+  // The property's decision this one replaces, or stands as (SettleFoundryValue).
+  const prior =
+    decision.kind === "prop"
+      ? (decisions.get(s.o.id) || []).find(
+          (d) =>
+            d.kind === "prop" &&
+            d.type === decision.type &&
+            d.entityKey === decision.entityKey &&
+            d.prop === decision.prop,
+        )?.id
+      : undefined;
   const { decision: stored } = save(s.o.id, decision, user, draw);
-  if (stored.kind === "prop") owePendingValue(s.o.id, stored);
+  if (stored.kind === "prop") {
+    recordDocuments(stored.id, quotedDocuments(r.values));
+    owePendingValue(s.o.id, stored, prior);
+  }
   // A name the load links to no one is settled in place; one it links
   // already waits for the next load, as the engine would say bound.
   if (

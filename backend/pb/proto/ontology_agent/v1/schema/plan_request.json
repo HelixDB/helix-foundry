@@ -1,0 +1,600 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PlanRequest",
+  "description": "One plan's request: the generation it is for (`request_id`), the model, the most it may\nspend, and what to plan: `draft` or `split`, never both.",
+  "type": "object",
+  "properties": {
+    "draft": {
+      "description": "The sources of a first draft. Exactly one of `draft` and `split`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Inventory"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limits": {
+      "description": "The most it may spend.",
+      "$ref": "#/$defs/PlanLimits"
+    },
+    "models": {
+      "description": "The model that proposes it: the workspace's draft model. The endpoint's API key travels\nin the call's metadata, never here.",
+      "$ref": "#/$defs/PlanModels"
+    },
+    "request_id": {
+      "description": "The generation it is for; the same on every attempt.",
+      "type": "string"
+    },
+    "split": {
+      "description": "A version to cut. Exactly one of `draft` and `split`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SplitInput"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "request_id",
+    "models",
+    "limits"
+  ],
+  "$defs": {
+    "AwsRegion": {
+      "description": "An AWS region, such as `us-east-1` or `ap-southeast-2`: its endpoint's host is built from\nit, never typed.",
+      "type": "string"
+    },
+    "AzureEndpoint": {
+      "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai` or `/openai/v1`. It is kept as `{origin}/openai/v1`,\nthe form Foundry sends whatever URL of the resource its user pasted.",
+      "type": "string"
+    },
+    "CompatApi": {
+      "description": "The OpenAI API an OpenAI-compatible server speaks.",
+      "oneOf": [
+        {
+          "description": "`{base_url}/chat/completions`.",
+          "type": "string",
+          "const": "chat_completions"
+        },
+        {
+          "description": "`{base_url}/responses`.",
+          "type": "string",
+          "const": "responses"
+        }
+      ]
+    },
+    "Endpoint": {
+      "description": "The endpoint every model of a request is called on.",
+      "type": "object",
+      "properties": {
+        "call_timeout_secs": {
+          "description": "One JSON or text call's attempt, from connecting to its last byte, in seconds. Turns\nare bounded by the request's wall time and an idle watchdog instead; an Ask turn, but\non Ollama, is also cut when no real output (keep-alives aside) arrives for a third of\nthe wall time, and tried once more.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "max_calls_in_flight": {
+          "description": "Calls in flight on this endpoint at once, across every request, model and kind of call;\nnone for no endpoint-wide bound. A local server takes one or a few.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "default": null,
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "provider": {
+          "description": "Who serves the models, and where.",
+          "$ref": "#/$defs/Provider"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "call_timeout_secs"
+      ]
+    },
+    "ForeignKey": {
+      "description": "A foreign key of a table: its `columns` (each pair the table's column, then the referenced\none) reference the table `to`.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The columns, each pair this table's and the referenced one's.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "to": {
+          "description": "The table it references.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "columns"
+      ]
+    },
+    "Inventory": {
+      "description": "A first draft's sources, as a draft plan reads them: the goal, the most sources one\nsubgraph drafts in a step (`unit_cap`), and the sources.\n\nRead from JSON, it holds a `goal` (trimmed; may be empty), a `unit_cap` from 1 to\n[`MAX_UNIT_CAP`], and 1 to [`MAX_SOURCES`] `sources`, each with its own id and a name that\nisn't blank. A foreign key to an id the inventory lacks, or to a source that isn't a table,\njoins nothing: Foundry sends the keys a table declares, whether or not the draft reads the\ntable they reference.",
+      "type": "object",
+      "properties": {
+        "goal": {
+          "description": "What the ontology is for, in the person's words; empty when they gave none.",
+          "type": "string",
+          "default": ""
+        },
+        "sources": {
+          "description": "The sources: 1 to 1000, each id once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Source"
+          }
+        },
+        "unit_cap": {
+          "description": "The most sources one subgraph drafts in a step: 1 to 200.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_cap",
+        "sources"
+      ]
+    },
+    "ModelName": {
+      "description": "A model's name as its provider takes it: 1 to 200 characters, none of them whitespace or a\ncontrol character.",
+      "type": "string"
+    },
+    "ModelSpec": {
+      "description": "What a request runs a role on.",
+      "type": "object",
+      "properties": {
+        "context_tokens": {
+          "description": "The context window: Ollama's `num_ctx`, elsewhere a bound the prompt is checked\nagainst.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 1
+        },
+        "max_output_tokens": {
+          "description": "The most output one response may write, under the task's own ceiling.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 1
+        },
+        "name": {
+          "description": "The model, as the provider names it (an Azure deployment's name, a Bedrock model or\ninference profile id).",
+          "$ref": "#/$defs/ModelName"
+        },
+        "price": {
+          "description": "What its tokens cost.",
+          "$ref": "#/$defs/Price"
+        },
+        "reasoning": {
+          "description": "Send the provider's reasoning knob (Anthropic's effort, OpenAI's reasoning effort).",
+          "type": "boolean",
+          "default": true
+        },
+        "revision": {
+          "description": "The Ollama model's digest the request was tested on.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OllamaDigest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "price"
+      ]
+    },
+    "ModelUrl": {
+      "description": "The base URL of a server the request names: http or https, with a host, and with no user,\npassword, query or fragment; a path is kept, without a trailing `/`. Whether plain http or\na private address may be called is the server's to say ([`TurnModels::check`]).",
+      "type": "string"
+    },
+    "OllamaDigest": {
+      "description": "An Ollama model's digest: `sha256:` and 64 lowercase hex digits.",
+      "type": "string"
+    },
+    "PlanLimits": {
+      "description": "What a plan may spend.",
+      "type": "object",
+      "properties": {
+        "max_usd": {
+          "description": "The most US dollars the call may cost, a positive number: a call priced over it before\nit is made is not made.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_usd"
+      ]
+    },
+    "PlanModels": {
+      "description": "The model a plan is proposed by: the workspace's draft model, since a plan decides how a\ndraft is cut, in one structured call.",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "Where the plan is proposed.",
+          "$ref": "#/$defs/Endpoint"
+        },
+        "plan": {
+          "description": "Proposes it, with one structured answer.",
+          "$ref": "#/$defs/ModelSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "plan"
+      ]
+    },
+    "Price": {
+      "description": "What a model's tokens cost.",
+      "oneOf": [
+        {
+          "description": "The model's row in Helix's price table.",
+          "type": "string",
+          "const": "table"
+        },
+        {
+          "description": "Another model's row of the same provider kind: the model an Azure deployment runs, or\nthe model behind a Bedrock inference profile.",
+          "type": "object",
+          "properties": {
+            "table_as": {
+              "$ref": "#/$defs/ModelName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "table_as"
+          ]
+        },
+        {
+          "description": "These rates.",
+          "type": "object",
+          "properties": {
+            "rates": {
+              "$ref": "#/$defs/Rates"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rates"
+          ]
+        },
+        {
+          "description": "Nothing: a local or self-hosted model.",
+          "type": "string",
+          "const": "free"
+        }
+      ]
+    },
+    "Provider": {
+      "description": "Who serves a request's models, and where. Anthropic, OpenAI, Azure OpenAI and Bedrock need\nan API key; an Ollama server takes none; an OpenAI-compatible server may.",
+      "oneOf": [
+        {
+          "description": "Anthropic's API, `https://api.anthropic.com`.",
+          "type": "string",
+          "const": "anthropic"
+        },
+        {
+          "description": "OpenAI's API, `https://api.openai.com/v1`.",
+          "type": "string",
+          "const": "openai"
+        },
+        {
+          "description": "An Azure OpenAI resource; each model is a deployment's name.",
+          "type": "object",
+          "properties": {
+            "azure_openai": {
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "description": "The resource's endpoint.",
+                  "$ref": "#/$defs/AzureEndpoint"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "endpoint"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "azure_openai"
+          ]
+        },
+        {
+          "description": "Amazon Bedrock's runtime in a region, with a Bedrock API key.",
+          "type": "object",
+          "properties": {
+            "bedrock": {
+              "type": "object",
+              "properties": {
+                "fips": {
+                  "description": "The region's FIPS endpoint.",
+                  "type": "boolean",
+                  "default": false
+                },
+                "region": {
+                  "description": "The AWS region.",
+                  "$ref": "#/$defs/AwsRegion"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "region"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "bedrock"
+          ]
+        },
+        {
+          "description": "An Ollama server.",
+          "type": "object",
+          "properties": {
+            "ollama": {
+              "type": "object",
+              "properties": {
+                "base_url": {
+                  "description": "Where it listens, such as `http://127.0.0.1:11434`.",
+                  "$ref": "#/$defs/ModelUrl"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "base_url"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ollama"
+          ]
+        },
+        {
+          "description": "A server speaking an OpenAI API.",
+          "type": "object",
+          "properties": {
+            "openai_compatible": {
+              "type": "object",
+              "properties": {
+                "api": {
+                  "description": "Which API it speaks.",
+                  "$ref": "#/$defs/CompatApi"
+                },
+                "base_url": {
+                  "description": "Its base URL, the version path included, such as `https://llm.example.com/v1`.",
+                  "$ref": "#/$defs/ModelUrl"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "base_url",
+                "api"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "openai_compatible"
+          ]
+        }
+      ]
+    },
+    "Rates": {
+      "description": "Per-token rates, in nano-dollars ($1 per million tokens is 1,000).",
+      "type": "object",
+      "properties": {
+        "cache_read": {
+          "description": "Input read from the provider's prompt cache; the input rate when none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "cache_write": {
+          "description": "Input written to the provider's prompt cache; the input rate when none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "input": {
+          "description": "Uncached input.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output": {
+          "description": "Output, reasoning included.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "output"
+      ]
+    },
+    "Source": {
+      "description": "One source of an [`Inventory`]: a table, a file or a document set. Each is one unit of a\nstep's work.",
+      "oneOf": [
+        {
+          "description": "A table of a connection, or an API source's table.",
+          "type": "object",
+          "properties": {
+            "columns": {
+              "description": "Its columns' names, in order.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "foreign_keys": {
+              "description": "The foreign keys it declares.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/ForeignKey"
+              }
+            },
+            "id": {
+              "description": "Its id.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            },
+            "name": {
+              "description": "Its name, such as `public.orders`.",
+              "type": "string"
+            },
+            "rows": {
+              "description": "How many rows it holds, when known.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "name"
+          ]
+        },
+        {
+          "description": "A table file: a document whose rows are read as a table.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Its id: the document's.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
+            "name": {
+              "description": "Its name, such as `General / renewals.csv`.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "name"
+          ]
+        },
+        {
+          "description": "A document set, or an API source's pieces set.",
+          "type": "object",
+          "properties": {
+            "documents": {
+              "description": "How many documents it holds, when known.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "id": {
+              "description": "Its id.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "set"
+            },
+            "name": {
+              "description": "Its name.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "name"
+          ]
+        }
+      ]
+    },
+    "SplitInput": {
+      "description": "A version to cut into subgraphs: its two files.",
+      "type": "object",
+      "properties": {
+        "mappings_toml": {
+          "description": "The version's `mappings.toml`.",
+          "type": "string"
+        },
+        "ontology_toml": {
+          "description": "The version's `ontology.toml`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ontology_toml",
+        "mappings_toml"
+      ]
+    }
+  }
+}
