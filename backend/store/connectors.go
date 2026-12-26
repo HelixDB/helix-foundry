@@ -441,7 +441,7 @@ VALUES (?, ?, ?, 'queued', 1, ?, 'changes')`, id.New(), c.id, c.workspaceID, str
 			}
 		}
 		next, args := "NULL", []any{c.id}
-		if n == 0 && c.pushed {
+		if n == 0 {
 			next, args = "NOW(6) + INTERVAL ? MICROSECOND", []any{eventsAfter.Microseconds(), c.id}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE connectors SET next_sync_at=`+next+` WHERE id=?`, args...); err != nil {

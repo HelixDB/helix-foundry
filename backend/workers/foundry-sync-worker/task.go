@@ -403,6 +403,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 		}
 		if c != nil {
 			result.SyncEverySeconds, result.SyncDailyAt = c.SyncEverySeconds, c.SyncDailyAt
+			result.StartedAt = sync.StartedAt
 			result.AccountGeneration = syncer.AccountGeneration(c)
 			if c.ChangeCursor == nil && slices.Contains(t.releaseKinds, c.Kind) {
 				releaseCtx, cancel := context.WithTimeout(ctx, releaseTimeout)
@@ -672,7 +673,7 @@ func (t *Task) next(result syncer.Result) *time.Time {
 		if result.Plan != nil {
 			gap = max(gap, result.Plan.Sync.Shortest)
 		}
-		if at, err := model.NextDailyRun(result.SyncDailyAt, t.now(), gap); err == nil {
+		if at, err := model.NextDailyRun(result.SyncDailyAt, t.now(), result.StartedAt, gap); err == nil {
 			return &at
 		}
 	}

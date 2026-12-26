@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"time"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -198,7 +199,8 @@ func (s *Service) CancelConnectorSync(ctx context.Context, req *foundryv1.Cancel
 // that syncs only when asked. A plan that can't be read counts as Free,
 // whose interval is the longest. It isn't stretched as the worker's is: a
 // cancel is one person's, at one time, so nothing lines up with it.
-func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector, plan *foundryplan.Plan) *time.Time {
+// kindFloor is the shortest interval c's kind asks for, 0 for none.
+func (s *Service) kindFloor(c *foundrymodel.Connector) time.Duration {
 	var floor time.Duration
 	if catalog := s.deps.ConnectorCatalog; catalog != nil {
 		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
@@ -207,8 +209,29 @@ func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connect
 			}
 		}
 	}
+	return floor
+}
+
+// lastSyncStart is when c's newest started sync did, nil for none.
+func (s *Service) lastSyncStart(ctx context.Context, c *foundrymodel.Connector) (*time.Time, error) {
+	// A queued sync hasn't started; only one per connector is queued.
+	syncs, err := s.deps.DB.ListConnectorSyncs(ctx, c.WorkspaceID, c.ID, 3)
+	for _, sync := range syncs {
+		if sync.StartedAt != nil {
+			return sync.StartedAt, err
+		}
+	}
+	return nil, err
+}
+
+func (s *Service) nextScheduledSync(ctx context.Context, c *foundrymodel.Connector, plan *foundryplan.Plan) *time.Time {
+	floor := s.kindFloor(c)
 	if c.SyncDailyAt != "" {
-		if next, err := foundrymodel.NextDailyRun(c.SyncDailyAt, time.Now(), max(floor, plan.Sync.Shortest)); err == nil {
+		last, err := s.lastSyncStart(ctx, c)
+		if err != nil {
+			log.From(ctx).Error("list connector syncs failed", "connector", c.ID, "err", err)
+		}
+		if next, err := foundrymodel.NextDailyRun(c.SyncDailyAt, time.Now(), last, max(floor, plan.Sync.Shortest)); err == nil {
 			return &next
 		}
 	}

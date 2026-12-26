@@ -811,13 +811,15 @@ func TestFoundrySyncSchedule(t *testing.T) {
 		for _, tc := range []struct {
 			daily string
 			floor time.Duration
-			want  time.Time
+			// started is when the sync started, the gap's start.
+			started time.Time
+			want    time.Time
 		}{
-			{"12:01 UTC", time.Hour, time.Date(2026, time.October, 18, 12, 1, 0, 0, time.UTC)},
-			{"02:30 UTC", 24 * time.Hour, time.Date(2026, time.October, 18, 2, 30, 0, 0, time.UTC)},
+			{"12:01 UTC", time.Hour, now, time.Date(2026, time.October, 18, 12, 1, 0, 0, time.UTC)},
+			{"02:30 UTC", 24 * time.Hour, time.Date(2026, time.October, 17, 2, 31, 0, 0, time.UTC), time.Date(2026, time.October, 18, 2, 30, 0, 0, time.UTC)},
 		} {
 			got := syncOnce(t, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
-				return syncer.Result{Plan: planNamed(t, "pro"), SyncEverySeconds: seconds(86400), SyncDailyAt: tc.daily, MinEvery: tc.floor}, nil
+				return syncer.Result{Plan: planNamed(t, "pro"), SyncEverySeconds: seconds(86400), SyncDailyAt: tc.daily, MinEvery: tc.floor, StartedAt: &tc.started}, nil
 			})
 			if !got.Schedule.NextSyncAt.Equal(tc.want) || got.Schedule.DailyAt != tc.daily {
 				t.Fatalf("%s: schedule = %+v", tc.daily, got.Schedule)

@@ -150,7 +150,7 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 		if pushed || app != nil {
 			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync interval to set")
 		}
-		if schedule, err = s.requestedSchedule(ctx, req.GetWorkspaceId(), req.SyncEverySeconds, req.SyncDailyAt); err != nil {
+		if schedule, err = s.requestedSchedule(ctx, req.GetWorkspaceId(), nil, req.SyncEverySeconds, req.SyncDailyAt); err != nil {
 			return nil, err
 		}
 	}
@@ -402,7 +402,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		if current.Pushed && req.SyncDailyAt != nil {
 			return nil, status.Error(codes.InvalidArgument, "this connection syncs as its source sends data: it has no sync time to set")
 		}
-		schedule, err := s.requestedSchedule(ctx, req.GetWorkspaceId(), req.SyncEverySeconds, req.SyncDailyAt)
+		schedule, err := s.requestedSchedule(ctx, req.GetWorkspaceId(), current, req.SyncEverySeconds, req.SyncDailyAt)
 		if err != nil {
 			return nil, err
 		}
@@ -1465,22 +1465,35 @@ func (s *Service) scheduleUpdate(ctx context.Context, workspaceID string, every 
 }
 
 // requestedSchedule is scheduleUpdate's schedule for every, or one daily at
-// daily (model.NextDailySync); a request sets one of them.
-func (s *Service) requestedSchedule(ctx context.Context, workspaceID string, every *int64, daily *string) (*foundrymodel.ConnectorScheduleUpdate, error) {
+// daily (model.NextDailyRun), for current, nil on create; a request sets one
+// of them.
+func (s *Service) requestedSchedule(ctx context.Context, workspaceID string, current *foundrymodel.Connector, every *int64, daily *string) (*foundrymodel.ConnectorScheduleUpdate, error) {
 	switch {
 	case daily == nil:
 		return s.scheduleUpdate(ctx, workspaceID, *every)
 	case every != nil:
 		return nil, status.Error(codes.InvalidArgument, "set sync_every_seconds or sync_daily_at, not both")
 	}
-	next, err := foundrymodel.NextDailySync(*daily, time.Now())
-	if err != nil {
+	// Checked before the plan is read.
+	if _, err := foundrymodel.NextDailySync(*daily, time.Now()); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "sync_daily_at: %v", err)
 	}
 	seconds := int((24 * time.Hour) / time.Second)
 	schedule, err := s.scheduleUpdate(ctx, workspaceID, int64(seconds))
 	if err != nil {
 		return nil, err
+	}
+	var last *time.Time
+	var floor time.Duration
+	if current != nil {
+		if last, err = s.lastSyncStart(ctx, current); err != nil {
+			return nil, status.Errorf(codes.Internal, "list connector %s syncs: %v", current.ID, err)
+		}
+		floor = s.kindFloor(current)
+	}
+	next, err := foundrymodel.NextDailyRun(*daily, time.Now(), last, max(floor, s.planOrFree(ctx, workspaceID).Sync.Shortest))
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "sync_daily_at: %v", err)
 	}
 	schedule.SyncDailyAt, schedule.NextSyncAt = *daily, &next
 	return schedule, nil

@@ -37,3 +37,19 @@ func TestChangedDailyTimeOutlastsARunningSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, chosen, after.NextSyncAt.UTC())
 }
+
+// A time changed during a run and already due stays scheduled while the run
+// holds the connector's slot.
+func TestDueTimeOutlastsARunningSync(t *testing.T) {
+	ctx := context.Background()
+	workspaceID := id26("DAILY-DUE-WS")
+	db := newTestStore(t)
+	due := time.Now().Add(-time.Minute)
+	c := scheduledConnector(t, db, workspaceID, "due", &due)
+	require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("DUE-SYNC"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
+	_, err := db.QueueDueConnectorSyncs(ctx, 100, time.Minute)
+	require.NoError(t, err)
+	after, err := db.GetConnector(ctx, workspaceID, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.NextSyncAt)
+}

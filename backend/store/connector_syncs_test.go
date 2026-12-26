@@ -825,7 +825,7 @@ func TestPushedConnectorSchedules(t *testing.T) {
 		assert.WithinDuration(t, start.Add(5*time.Minute), *stored.NextSyncAt, 10*time.Second)
 		other, err := db.GetConnector(ctx, workspaceID, database.ID)
 		require.NoError(t, err)
-		assert.Nil(t, other.NextSyncAt, "a kind with an interval is scheduled as its sync ends")
+		assert.NotNil(t, other.NextSyncAt, "a time the live sync may not write back stays")
 
 		require.NoError(t, db.FinishConnectorSync(ctx, live.ID, "w1", pushed(model.PushedKeep{}, "")))
 		after, err := db.GetConnector(ctx, workspaceID, source.ID)

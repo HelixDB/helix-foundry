@@ -58,11 +58,12 @@ func TestConnectorSchedules(t *testing.T) {
 		active, err := db.GetActiveConnectorSync(ctx, workspaceID, due.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.ConnectorSyncSchedule, active.Origin)
-		for _, c := range []*model.Connector{due, busy} {
-			stored, err := db.GetConnector(ctx, workspaceID, c.ID)
-			require.NoError(t, err)
-			assert.Nil(t, stored.NextSyncAt, "a queued connector waits for its sync to end to be scheduled again")
-		}
+		stored, err := db.GetConnector(ctx, workspaceID, due.ID)
+		require.NoError(t, err)
+		assert.Nil(t, stored.NextSyncAt, "a queued connector waits for its sync to end to be scheduled again")
+		stored, err = db.GetConnector(ctx, workspaceID, busy.ID)
+		require.NoError(t, err)
+		assert.NotNil(t, stored.NextSyncAt, "a time the live sync may not write back stays")
 		later, err := db.GetConnector(ctx, workspaceID, id26("SC-later"))
 		require.NoError(t, err)
 		assert.NotNil(t, later.NextSyncAt)
