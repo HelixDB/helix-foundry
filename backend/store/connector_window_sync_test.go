@@ -68,3 +68,24 @@ func TestWindowSyncKeepsTheSchedule(t *testing.T) {
 		})
 	}
 }
+
+// Cancelling a windowed sync makes the run the scheduler skipped meanwhile due
+// at once, not an interval from now.
+func TestCancelledWindowSyncKeepsTheDueRun(t *testing.T) {
+	ctx := context.Background()
+	workspaceID := id26("WINDOW-CANCEL-WS")
+	db := newTestStore(t)
+	due := time.Now().Add(-time.Minute)
+	c := scheduledConnector(t, db, workspaceID, "window", &due)
+	require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("WINDOW-SYNC"), ConnectorID: c.ID,
+		WorkspaceID: workspaceID, WindowStart: "2026-01-01", WindowEnd: "2026-01-02"}))
+	_, err := db.QueueDueConnectorSyncs(ctx, 10, time.Minute)
+	require.NoError(t, err)
+	next := time.Now().Add(24 * time.Hour)
+	_, err = db.CancelConnectorSync(ctx, workspaceID, id26("WINDOW-SYNC"), &next, time.Hour)
+	require.NoError(t, err)
+	after, err := db.GetConnector(ctx, workspaceID, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.NextSyncAt)
+	require.WithinDuration(t, time.Now(), *after.NextSyncAt, time.Minute)
+}

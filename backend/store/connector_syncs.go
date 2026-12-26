@@ -509,9 +509,15 @@ WHERE connector_id=? AND active_key=2`, sync.ConnectorID)
 				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
 			}
 			if promoted == 0 && next != nil {
+				at := next.UTC()
+				// A windowed sync is beside the schedule: the run it kept
+				// the scheduler from queueing is due now.
+				if sync.WindowStart != "" {
+					at = time.Now().UTC()
+				}
 				if _, err := tx.db.ExecContext(ctx, `UPDATE connectors SET next_sync_at=?
 WHERE id=? AND next_sync_at IS NULL AND schedule_paused IS NULL AND account_broken IS NULL AND deleted_at IS NULL`,
-					next.UTC(), sync.ConnectorID); err != nil {
+					at, sync.ConnectorID); err != nil {
 					return fmt.Errorf("schedule connector after cancelled sync %s: %w", id, err)
 				}
 			}

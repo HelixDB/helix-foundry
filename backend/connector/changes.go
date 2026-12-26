@@ -278,7 +278,9 @@ type WindowReader interface {
 	Windows(table string) bool
 	// Window replaces the days from to to (both inclusive) of tables, each
 	// one Windows says, with what the source returns, deleting no other row.
-	Window(ctx context.Context, src Source, tables []Table, from, to time.Time, w ChangeWriter) error
+	// cursor is the stored change cursor: nil, or one of other settings,
+	// means the stored rows may be another account's, which Window refuses.
+	Window(ctx context.Context, src Source, tables []Table, from, to time.Time, cursor json.RawMessage, w ChangeWriter) error
 }
 
 // ChangeOverlap is how far a time cursor reaches back before the read that

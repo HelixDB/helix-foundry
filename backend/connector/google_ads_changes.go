@@ -74,8 +74,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Equal(prev.Customers, s.CustomerIDs) || prev.Login != s.LoginCustomerID || prev.HistoryStart != s.HistoryStart ||
-		cmp.Or(prev.RecentDays, googleAdsRecentDays) != s.recentDays() {
+	if !prev.of(s) {
 		return nil, fmt.Errorf("google ads change cursor of other accounts or settings: %w", ErrCursorExpired)
 	}
 	today := googleAdsDay(googleAdsNow())
@@ -113,6 +112,12 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 	return googleAdsCursorAt(tables, today, s)
 }
 
+// of says the cursor was stored by a read with these settings.
+func (c googleAdsCursor) of(s GoogleAdsSettings) bool {
+	return slices.Equal(c.Customers, s.CustomerIDs) && c.Login == s.LoginCustomerID && c.HistoryStart == s.HistoryStart &&
+		cmp.Or(c.RecentDays, googleAdsRecentDays) == s.recentDays()
+}
+
 // replace deletes t's rows of the days from to to, then upserts every row
 // Google returns of them for each account.
 func (c *googleAdsClient) replace(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, from, to time.Time, w ChangeWriter) error {
@@ -145,10 +150,18 @@ func (k *googleAdsKind) Windows(table string) bool {
 
 // Window reads the days from to to of each table again, no earlier than the
 // table's first day or Google's floor and no later than tomorrow.
-func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, from, to time.Time, w ChangeWriter) error {
+func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, from, to time.Time, cursor json.RawMessage, w ChangeWriter) error {
 	c, s, start, err := k.client(src)
 	if err != nil {
 		return err
+	}
+	var prev googleAdsCursor
+	// A missing or unreadable cursor matches no settings.
+	_ = json.Unmarshal(cursor, &prev)
+	for _, table := range tables {
+		if !prev.of(s) || prev.Read[table.Name] == "" {
+			return invalid("sync the connection in full first: its stored days may be of other settings")
+		}
 	}
 	today := googleAdsDay(googleAdsNow())
 	read := false

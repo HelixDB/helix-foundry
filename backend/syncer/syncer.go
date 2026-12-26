@@ -448,6 +448,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if sync.WindowStart != "" {
+		r.cursor = c.ChangeCursor
 		return r.readWindow(ctx, tables, plan, res)
 	}
 	reader, follows := kind.(connector.ChangeReader)
@@ -791,6 +792,8 @@ func (s *Syncer) plan(ctx context.Context, workspaceID string, kind connector.Ki
 
 // run is one attempt's state: what it read, and the tables it wrote.
 type run struct {
+	// cursor is the stored change cursor a windowed sync checks.
+	cursor   json.RawMessage
 	s        *Syncer
 	sync     *model.ConnectorSync
 	kind     connector.Kind
@@ -1009,6 +1012,15 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 	for _, t := range tables {
 		if followed[t.Name] {
 			follow = append(follow, t)
+		}
+	}
+	// A window read checks the cursor, so a plan that follows no table
+	// stores one too.
+	if wr, ok := reader.(connector.WindowReader); ok && len(follow) == 0 {
+		for _, t := range tables {
+			if wr.Windows(t.Name) {
+				follow = append(follow, t)
+			}
 		}
 	}
 	if len(follow) > 0 {
@@ -1399,7 +1411,7 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
 		columns: map[string][]connector.Column{}}
 	defer w.close()
-	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
+	if err := reader.Window(ctx, r.src, read, from, to, r.cursor, w); err != nil {
 		return r.result(res), classify(err)
 	}
 	if w.err != nil {
