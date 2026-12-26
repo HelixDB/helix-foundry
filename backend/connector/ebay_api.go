@@ -351,13 +351,23 @@ func (r *ebayRead) probe(ctx context.Context, preview bool) (*ebayProbes, error)
 		read  func() error
 	}{
 		{ebayOrders, func() error {
-			orders, _, err := r.orderList(ctx, "creationdate", since, r.now, limit, 0)
-			if err != nil {
-				return err
+			rows, _, err := r.orderList(ctx, "creationdate", since, r.now, limit, 0)
+			for _, row := range rows {
+				if err == nil {
+					err = ebayWriteOrder(row, sample)
+				}
 			}
-			return r.writeOrders(ctx, orders, false, time.Time{}, sample)
+			return err
 		}},
-		{ebayDisputes, func() error { _, err := r.disputePage(ctx, since, r.now, limit, 0, sample); return err }},
+		{ebayDisputes, func() error {
+			rows, _, err := r.disputeList(ctx, since, r.now, limit, 0)
+			for _, row := range rows {
+				if err == nil {
+					err = ebayWriteDispute(row, sample)
+				}
+			}
+			return err
+		}},
 		{ebayTransactions, func() error {
 			rows, _, err := r.transactionList(ctx, since, r.now, limit, 0)
 			for _, row := range rows {
@@ -432,49 +442,98 @@ func ebayBefore(t time.Time) time.Time { return t.Add(-time.Millisecond) }
 // ebayWrite takes one table's row.
 type ebayWrite func(table string, row map[string]any) error
 
-// ebayListCap is the most rows one window's offset paging reads: past it a
-// window is split, so a page never moves under the read for long.
-var ebayListCap = 1000
+// ebayListCap and ebayFinancesCap are the most rows of an order or dispute
+// window, and of a Finances one (whose pages are larger), read by paging:
+// eBay slows past an offset of 5,000, and a long read is likelier to change.
+var ebayListCap, ebayFinancesCap = 1000, 5000
+
+// ebayPaged is a list eBay pages by offset over a range of dates.
+type ebayPaged struct {
+	// limit is the most rows a page holds. A window of more than split rows
+	// is split in two while it is longer than an hour, else paged through.
+	limit, split int
+	// page reads one page: its rows, and how many the range holds.
+	page func(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error)
+	id   func(row map[string]any) string
+}
+
+// ebayRereads is how many times a window whose rows move is read.
+const ebayRereads = 4
+
+// window reads the rows of [from, to), each once. eBay pages by offset, so
+// a row that leaves the range between two pages (an order changed again)
+// hides another from the next one: a window whose total changes, or that
+// gives a row on two pages, is read again whole before any row is written.
+func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, each func(map[string]any) error) error {
+	for read := 1; ; read++ {
+		rows, total, err := l.page(ctx, from, to, l.limit, 0)
+		if err != nil {
+			return err
+		}
+		if total > l.split && to.Sub(from) > time.Hour {
+			mid := from.Add(to.Sub(from) / 2)
+			if err := r.window(ctx, l, from, mid, each); err != nil {
+				return err
+			}
+			return r.window(ctx, l, mid, to, each)
+		}
+		seen := map[string]bool{}
+		for _, row := range rows {
+			seen[l.id(row)] = true
+		}
+		changed, twice := false, false
+		for offset := l.limit; offset < total && !changed; offset += l.limit {
+			page, now, err := l.page(ctx, from, to, l.limit, offset)
+			if err != nil {
+				return err
+			}
+			changed = now != total || len(page) == 0
+			for _, row := range page {
+				if id := l.id(row); seen[id] {
+					twice = true
+				} else {
+					seen[id] = true
+					rows = append(rows, row)
+				}
+			}
+		}
+		switch {
+		case (changed || twice) && read < ebayRereads:
+			continue
+		case changed:
+			return refused(nil, "the account kept changing while Helix read a list from eBay; Helix will retry")
+		}
+		for _, row := range rows {
+			if err := each(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// ebayID is a row's identity in its list, the field named.
+func ebayID(field string) func(map[string]any) string {
+	return func(row map[string]any) string { return ebayString(row, field) }
+}
 
 // orders reads the orders filtered by field (creationdate or
-// lastmodifieddate) in [from, to), in windows of 90 days, each split while
-// it holds more than ebayListCap orders. With fulfillments, it reads the
-// shipping fulfillments of each order created after recent.
+// lastmodifieddate) in [from, to), in windows of 90 days. With
+// fulfillments, it reads the shipping fulfillments of each order created
+// after recent.
 func (r *ebayRead) orders(ctx context.Context, field string, from, to time.Time, fulfillments bool, recent time.Time, write ebayWrite) error {
+	list := ebayPaged{limit: 200, split: ebayListCap, id: ebayID("orderId"),
+		page: func(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
+			return r.orderList(ctx, field, from, to, limit, offset)
+		}}
 	for _, w := range ebayWindows(from, to, 90) {
-		if err := r.orderWindow(ctx, field, w[0], w[1], fulfillments, recent, write); err != nil {
+		if err := r.window(ctx, list, w[0], w[1], func(o map[string]any) error {
+			return r.writeOrder(ctx, o, fulfillments, recent, write)
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// ebayOrderPage is the most orders getOrders answers at once.
-const ebayOrderPage = 200
-
-func (r *ebayRead) orderWindow(ctx context.Context, field string, from, to time.Time, fulfillments bool, recent time.Time, write ebayWrite) error {
-	page, total, err := r.orderList(ctx, field, from, to, ebayOrderPage, 0)
-	if err != nil {
-		return err
-	}
-	if total > ebayListCap && to.Sub(from) > time.Hour {
-		mid := from.Add(to.Sub(from) / 2)
-		if err := r.orderWindow(ctx, field, from, mid, fulfillments, recent, write); err != nil {
-			return err
-		}
-		return r.orderWindow(ctx, field, mid, to, fulfillments, recent, write)
-	}
-	for offset := 0; ; {
-		if err := r.writeOrders(ctx, page, fulfillments, recent, write); err != nil {
-			return err
-		}
-		if offset += ebayOrderPage; offset >= total || len(page) == 0 {
-			return nil
-		}
-		if page, total, err = r.orderList(ctx, field, from, to, ebayOrderPage, offset); err != nil {
-			return err
-		}
-	}
 }
 
 // orderList is one page of orders and how many the filter holds.
@@ -488,22 +547,17 @@ func (r *ebayRead) orderList(ctx context.Context, field string, from, to time.Ti
 	return page.Orders, page.Total, err
 }
 
-// writeOrders writes orders' rows and, with fulfillments, the shipping
-// fulfillments of those created after recent that have any.
-func (r *ebayRead) writeOrders(ctx context.Context, orders []map[string]any, fulfillments bool, recent time.Time, write ebayWrite) error {
-	for _, o := range orders {
-		if err := ebayWriteOrder(o, write); err != nil {
-			return err
-		}
-		created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
-		if !fulfillments || len(ebayList(o, "fulfillmentHrefs")) == 0 || created.Before(recent) {
-			continue
-		}
-		if err := r.fulfillments(ctx, o, write); err != nil {
-			return err
-		}
+// writeOrder writes an order's rows and, with fulfillments, its shipping
+// fulfillments when it was created after recent and has any.
+func (r *ebayRead) writeOrder(ctx context.Context, o map[string]any, fulfillments bool, recent time.Time, write ebayWrite) error {
+	if err := ebayWriteOrder(o, write); err != nil {
+		return err
 	}
-	return nil
+	created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
+	if !fulfillments || len(ebayList(o, "fulfillmentHrefs")) == 0 || created.Before(recent) {
+		return nil
+	}
+	return r.fulfillments(ctx, o, write)
 }
 
 // fulfillments reads one order's shipping fulfillments.
@@ -526,48 +580,36 @@ func (r *ebayRead) fulfillments(ctx context.Context, order map[string]any, write
 // disputes reads the payment disputes opened in [from, to), in eBay's
 // windows of at most 90 days.
 func (r *ebayRead) disputes(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	list := ebayPaged{limit: 200, split: ebayListCap, id: ebayID("paymentDisputeId"), page: r.disputeList}
 	for _, w := range ebayWindows(from, to, 89) {
-		for offset := 0; ; offset += 200 {
-			n, err := r.disputePage(ctx, w[0], w[1], 200, offset, write)
-			if err != nil {
-				return err
-			}
-			if offset+200 >= n {
-				break
-			}
+		if err := r.window(ctx, list, w[0], w[1], func(d map[string]any) error { return ebayWriteDispute(d, write) }); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (r *ebayRead) disputePage(ctx context.Context, from, to time.Time, limit, offset int, write ebayWrite) (int, error) {
+func ebayWriteDispute(d map[string]any, write ebayWrite) error {
+	return write("payment_disputes", ebayDisputeRow(d))
+}
+
+func (r *ebayRead) disputeList(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {
 	var page struct {
 		Total    int              `json:"total"`
 		Disputes []map[string]any `json:"paymentDisputeSummaries"`
 	}
 	query := url.Values{"open_date_from": {ebayTime(from)}, "open_date_to": {ebayTime(ebayBefore(to))},
 		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-	if err := r.client.get(ctx, false, "/sell/fulfillment/v1/payment_dispute_summary", query, false, &page); err != nil {
-		return 0, err
-	}
-	for _, d := range page.Disputes {
-		if err := write("payment_disputes", ebayDisputeRow(d)); err != nil {
-			return 0, err
-		}
-	}
-	return page.Total, nil
+	err := r.client.get(ctx, false, "/sell/fulfillment/v1/payment_dispute_summary", query, false, &page)
+	return page.Disputes, page.Total, err
 }
 
-// ebayFinancesCap is the deepest offset Finances pages to: a window holding
-// more is split.
-var ebayFinancesCap = 5000
-
 // transactions reads Finances' transactions dated in [from, to), in windows
-// of a year (eBay takes 36 months), each split while it holds more than
-// ebayFinancesCap.
+// of a year (eBay takes 36 months).
 func (r *ebayRead) transactions(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	list := ebayPaged{limit: 1000, split: ebayFinancesCap, id: ebayTransactionKey, page: r.transactionList}
 	for _, w := range ebayWindows(from, to, 365) {
-		if err := r.financeWindow(ctx, w[0], w[1], 1000, r.transactionList, ebayWriteTransaction, write); err != nil {
+		if err := r.window(ctx, list, w[0], w[1], func(t map[string]any) error { return ebayWriteTransaction(t, write) }); err != nil {
 			return err
 		}
 	}
@@ -575,46 +617,13 @@ func (r *ebayRead) transactions(ctx context.Context, from, to time.Time, write e
 }
 
 func (r *ebayRead) payouts(ctx context.Context, from, to time.Time, write ebayWrite) error {
+	list := ebayPaged{limit: 200, split: ebayFinancesCap, id: ebayID("payoutId"), page: r.payoutList}
 	for _, w := range ebayWindows(from, to, 365) {
-		if err := r.financeWindow(ctx, w[0], w[1], 200, r.payoutList, ebayWritePayout, write); err != nil {
+		if err := r.window(ctx, list, w[0], w[1], func(p map[string]any) error { return ebayWritePayout(p, write) }); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// ebayPager reads one page of a Finances list: its rows, and how many the
-// filter holds.
-type ebayPager func(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error)
-
-// financeWindow reads a Finances list over [from, to), split while it
-// holds more than ebayFinancesCap, writing each row with each.
-func (r *ebayRead) financeWindow(ctx context.Context, from, to time.Time, limit int, list ebayPager, each func(map[string]any, ebayWrite) error,
-	write ebayWrite) error {
-	page, total, err := list(ctx, from, to, limit, 0)
-	if err != nil {
-		return err
-	}
-	if total > ebayFinancesCap && to.Sub(from) > time.Hour {
-		mid := from.Add(to.Sub(from) / 2)
-		if err := r.financeWindow(ctx, from, mid, limit, list, each, write); err != nil {
-			return err
-		}
-		return r.financeWindow(ctx, mid, to, limit, list, each, write)
-	}
-	for offset := 0; ; {
-		for _, row := range page {
-			if err := each(row, write); err != nil {
-				return err
-			}
-		}
-		if offset += limit; offset >= total || offset >= ebayFinancesCap || len(page) == 0 {
-			return nil
-		}
-		if page, total, err = list(ctx, from, to, limit, offset); err != nil {
-			return err
-		}
-	}
 }
 
 func (r *ebayRead) transactionList(ctx context.Context, from, to time.Time, limit, offset int) ([]map[string]any, int, error) {

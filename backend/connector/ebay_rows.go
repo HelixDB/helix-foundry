@@ -163,13 +163,18 @@ func ebayDisputeRow(d map[string]any) map[string]any {
 	}
 }
 
+// ebayTransactionKey is a transaction's key: eBay's ID is unique only within
+// its type (a sale and its refund may share one), so it joins both.
+func ebayTransactionKey(t map[string]any) string {
+	return ebayString(t, "transactionId") + ":" + ebayString(t, "transactionType")
+}
+
 // ebayWriteTransaction writes a Finances transaction and its fees and
-// donations, per line item. eBay's transaction ID is unique only within its
-// type (a sale and its refund may share one), so the key joins both.
+// donations, per line item.
 func ebayWriteTransaction(t map[string]any, write ebayWrite) error {
 	reference := ebayFirst(t, "references")
 	row := map[string]any{
-		"transaction_key":           ebayString(t, "transactionId") + ":" + ebayString(t, "transactionType"),
+		"transaction_key":           ebayTransactionKey(t),
 		"transaction_id":            ebayValue(t, "transactionId"),
 		"transaction_type":          ebayValue(t, "transactionType"),
 		"transaction_status":        ebayValue(t, "transactionStatus"),

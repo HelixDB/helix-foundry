@@ -74,6 +74,8 @@ type ebayFake struct {
 	graphErr string
 	calls    []string
 	tokens   int
+	// paged runs after each page of a list, before the next is asked for.
+	paged func()
 }
 
 func newEbayFake(t *testing.T) *ebayFake {
@@ -113,6 +115,9 @@ func (f *ebayFake) page(w http.ResponseWriter, list string, rows []map[string]an
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"total": len(rows), list: page,
 		"pagination": map[string]any{"total": len(rows)}})
+	if f.paged != nil {
+		f.paged()
+	}
 }
 
 func cmpOr(a, b string) string {
@@ -768,6 +773,66 @@ func TestEbaySync(t *testing.T) {
 		}
 		if _, err := k.Sync(context.Background(), src, Table{Name: "listings"}, &rowSink{}); err == nil {
 			t.Fatal("an unknown table synced")
+		}
+	})
+}
+
+// TestEbayPages reads lists longer than a page, whole and each row once,
+// while the account changes under the read.
+func TestEbayPages(t *testing.T) {
+	f := newEbayFake(t)
+	k := ebayTestKind(t, f.serve())
+	src := ebaySource(t, k, time.Now().UTC().AddDate(0, 0, -20).Format(time.DateOnly), "")
+	read := func(table string) (*rowSink, error) {
+		sink := &rowSink{}
+		_, err := k.Sync(context.Background(), src, Table{Name: table}, sink)
+		return sink, err
+	}
+	orders := func() {
+		f.orders = nil
+		for i := range 401 {
+			f.orders = append(f.orders, ebayOrder(fmt.Sprintf("O%03d", i), 3, 3, false))
+		}
+	}
+
+	t.Run("an order that leaves the list hides none", func(t *testing.T) {
+		orders()
+		left := false
+		f.paged = func() {
+			if !left { // the first page's first order goes, and every later one moves up
+				left, f.orders = true, f.orders[1:]
+			}
+		}
+		t.Cleanup(func() { f.paged = nil })
+		sink, err := read("orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Compact(ebayColumn(sink.rows, "order_id")); len(got) != 400 || len(sink.rows) != 400 || got[0] != "O001" {
+			t.Fatalf("read %d orders in %d rows from %s", len(got), len(sink.rows), got[0])
+		}
+	})
+
+	t.Run("a list that never stands still writes nothing", func(t *testing.T) {
+		orders()
+		f.paged = func() { f.orders = f.orders[1:] }
+		t.Cleanup(func() { f.paged = nil })
+		sink, err := read("orders")
+		if got := refusedMessage(t, err); !strings.Contains(got, "Helix will retry") || len(sink.rows) != 0 {
+			t.Fatalf("Sync = %q with %d rows", got, len(sink.rows))
+		}
+	})
+
+	t.Run("an hour of more rows than a window's most is read whole", func(t *testing.T) {
+		saved := ebayFinancesCap
+		ebayFinancesCap = 1000
+		t.Cleanup(func() { ebayFinancesCap = saved })
+		for i := range 2100 {
+			f.transactions = append(f.transactions, ebayTransaction(fmt.Sprintf("T%04d", i), "SALE", 3))
+		}
+		sink, err := read("transactions")
+		if err != nil || len(sink.rows) != 2100 {
+			t.Fatalf("read %d transactions: %v", len(sink.rows), err)
 		}
 	})
 }
