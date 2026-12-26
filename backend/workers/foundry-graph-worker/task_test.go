@@ -5240,6 +5240,50 @@ func TestInDoubt(t *testing.T) {
 	}
 }
 
+// A write Helix aborted as a retryable conflict gives its attempt back and is
+// retried after a jittered pause, on every graph call.
+func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
+	const conflict = `helix: Got Error from server: {"error":"transaction_conflict","msg":"transaction conflict","retryable":true}`
+	result, err := json.Marshal(map[string]any{"status": "store_failed", "error": conflict})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		job   func() *model.FoundryGraphJob
+		setup func(*harness)
+	}{
+		"ingest": {loadJob, func(h *harness) {
+			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+				return ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+		"delete load": {deleteJob, func(h *harness) {
+			h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+				if err := writeThroughProxy(req); err != nil {
+					return status.Error(codes.Internal, err.Error())
+				}
+				return deleteEvents(stream, []string{`{"event":"delete_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.setup(h)
+			job := tc.job()
+			job.Attempts = h.task.cfg.MaxAttempts
+			outcome := h.run(t, job)
+			now := h.task.now()
+			if outcome.Status != "" || !outcome.Uncounted || outcome.RetryAt == nil ||
+				outcome.RetryAt.Before(now.Add(busyRetry)) || !outcome.RetryAt.Before(now.Add(2*busyRetry)) {
+				t.Fatalf("outcome = %+v", outcome)
+			}
+		})
+	}
+	if conflictFailure(`{"error":"transaction_conflict","retryable":false}`) != nil {
+		t.Fatal("a conflict Helix doesn't mark retryable counts")
+	}
+}
+
 // A delete's progress is what every attempt so far removed: each "deleted"
 // event adds its count to what the job held when claimed, and the attempt
 // records it as it goes and when it ends, so a retry goes on counting.

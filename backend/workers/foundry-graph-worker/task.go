@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -575,6 +576,11 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		// goes on, as for a worker stopping.
 		busyRetries.Inc()
 		retryAt := t.now().Add(busyRetry)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
+		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case f.Conflict:
+		// Jittered, so two jobs that collided don't come due together again.
+		retryAt := t.now().Add(busyRetry + rand.N(busyRetry))
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case f.Uncounted:

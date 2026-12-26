@@ -141,6 +141,9 @@ type failure struct {
 	Uncounted bool
 	Busy      bool
 	Internal  bool
+	// Conflict is a write Helix aborted against another writer's and marked
+	// retryable: the attempt is given back, retried after a jittered pause.
+	Conflict bool
 	// Yielded is a delete that gave its slot to a job waiting for one
 	// (yield): queued again at once, the attempt given back.
 	Yielded bool
@@ -1141,6 +1144,9 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		r.snapshots.Forget(tables, result.Source)
 		return retry("the ontology agent could not read a synced table; Helix will retry", fmt.Errorf("source %s unavailable", result.Source))
 	case ontologyagent.IngestOutcomeUnknown:
+		if err := conflictFailure(result.Error); err != nil {
+			return err
+		}
 		return inDoubt(result, r.cfg.Host.Local)
 	case ontologyagent.IngestCancelled:
 		return retry("the load was stopped; Helix will retry", nil)
@@ -1166,6 +1172,9 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		return permanent(notConfined(selected, version.Version, result.Unconfined), nil)
 	default:
+		if err := conflictFailure(result.Error); err != nil {
+			return err
+		}
 		if err := sweepFailure(result, r.cfg.Host.Local); err != nil {
 			return err
 		}
@@ -1188,6 +1197,16 @@ func hostFailure(storeError string) error {
 	}
 	return retry("Foundry's host ran out of connections to the database (no local port or file free); Helix will retry",
 		errors.New(storeError))
+}
+
+// conflictFailure is the retry of a write Helix aborted as a retryable
+// transaction conflict, nil for any other store error.
+func conflictFailure(storeError string) error {
+	if !strings.Contains(storeError, `"error":"transaction_conflict"`) || !strings.Contains(storeError, `"retryable":true`) {
+		return nil
+	}
+	return &failure{Conflict: true, Message: "another write to the database conflicted with this one; Helix will retry",
+		Err: errors.New(storeError)}
 }
 
 // sweepFailed opens the agent's error for the constraint sweep that follows
@@ -2543,12 +2562,18 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 	case ontologyagent.ExtractCancelled:
 		return false, retry("the load was stopped; Helix will retry", nil)
 	case ontologyagent.ExtractOutcomeUnknown:
+		if err := conflictFailure(result.Error); err != nil {
+			return false, err
+		}
 		if err := hostFailure(result.Error); err != nil {
 			return false, err
 		}
 		return false, retry("a document's write may not have landed; Helix will retry once the database settles",
 			fmt.Errorf("document %s: %s", result.DocID, result.Error))
 	default:
+		if err := conflictFailure(result.Error); err != nil {
+			return false, err
+		}
 		if err := hostFailure(result.Error); err != nil {
 			return false, err
 		}
@@ -2646,11 +2671,17 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 		}
 		return retry("the delete was stopped; Helix will retry", nil)
 	case ontologyagent.DeleteLoadOutcomeUnknown:
+		if err := conflictFailure(result.Error); err != nil {
+			return err
+		}
 		if err := hostFailure(result.Error); err != nil {
 			return err
 		}
 		return retry("a delete may not have landed; Helix will retry", fmt.Errorf("label %s: %s", result.Label, result.Error))
 	default:
+		if err := conflictFailure(result.Error); err != nil {
+			return err
+		}
 		if err := hostFailure(result.Error); err != nil {
 			return err
 		}
