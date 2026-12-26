@@ -25,6 +25,7 @@ import type {
   ConvexConnectorConfig,
   NotionConnectorConfig,
   KlaviyoConnectorConfig,
+  ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
@@ -1603,6 +1604,7 @@ const googleObjects = [
       "web_view_link",
       "shared",
       "starred",
+      "document_exclusion",
     ],
     312,
   ),
@@ -1826,6 +1828,27 @@ const googlePdfs = [
   };
 });
 
+// The Sheets and Office files in Drive, as google.go writes their text.
+const googleOfficeFiles = [
+  {
+    name: "Supplier terms.xlsx",
+    content: "## Terms\n\nSupplier | Payment days\nGlobex | 14",
+  },
+  {
+    name: "Delivery terms.docx",
+    content: "Globex delivers within 14 days.",
+  },
+].map((f, i) => ({
+  ...f,
+  id: `1mockOffice${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-04T09:00:00.000Z") - i * 41 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -1996,8 +2019,20 @@ const googlePdfStream: MockStream = {
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
     "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
-    "encrypted or damaged PDF, is kept but has no text to read.",
+    "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
+    "says too_large in document_exclusion.",
   mediaType: "application/pdf",
+};
+const googleOfficeStream: MockStream = {
+  name: "office",
+  table: "files",
+  title: "Sheets and Office files",
+  description:
+    "Each Google Sheet, Excel (.xlsx) and Word (.docx) file that the connection's user can open and download " +
+    "in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
+    "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
+    "content was not read.",
+  mediaType: "text/markdown",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -3770,6 +3805,64 @@ export function slackAudiences(src: Source): MockAudiences | string {
   };
 }
 
+// Drive's files, as google.go reads them.
+function googleFileStreams(
+  keeps: ReturnType<typeof googleKeeps>,
+  syncedAt: string,
+) {
+  return [
+    {
+      stream: googleOfficeStream,
+      documents: googleOfficeFiles
+        .filter((f) => keeps(f.folder))
+        .map((f) => {
+          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+          return {
+            externalId: f.id,
+            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+            at: f.modifiedAt,
+            title: f.name,
+            url,
+            text: [
+              `# ${f.name}`,
+              "",
+              `Owner: ${f.owner}`,
+              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${f.id}`,
+              "",
+              f.content,
+              "",
+            ].join("\n"),
+          };
+        }),
+    },
+    {
+      stream: googlePdfStream,
+      documents: googlePdfs
+        .filter((p) => !p.withheld && keeps(p.folder))
+        .map((p) => {
+          const edited = p.name.includes("edited"),
+            at = edited ? syncedAt : p.modifiedAt;
+          return {
+            externalId: p.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version
+            // and a hash of its name, owner and link.
+            version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
+            at,
+            title: p.name,
+            url: p.link,
+            // The file as Drive holds it.
+            text: textPdf(
+              edited
+                ? p.pages.map((page) => [...page, `Edited at ${at}.`])
+                : p.pages,
+            ),
+          };
+        }),
+    },
+  ];
+}
+
 /**
  * The streams `src`'s kind has, each with the documents a sync at `syncedAt`
  * reads into it, newest first, or null when its settings turn it off, or
@@ -3953,30 +4046,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      {
-        stream: googlePdfStream,
-        documents: googlePdfs
-          .filter((p) => !p.withheld && keeps(p.folder))
-          .map((p) => {
-            const edited = p.name.includes("edited"),
-              at = edited ? syncedAt : p.modifiedAt;
-            return {
-              externalId: p.id,
-              // As a Doc's: "1|", the file's modified time, Drive's version
-              // and a hash of its name, owner and link.
-              version: `1|${at}|${p.driveVersion}|${sha(`${p.name}\0${p.owner}\0${p.link}`, 16)}`,
-              at,
-              title: p.name,
-              url: p.link,
-              // The file as Drive holds it.
-              text: textPdf(
-                edited
-                  ? p.pages.map((page) => [...page, `Edited at ${at}.`])
-                  : p.pages,
-              ),
-            };
-          }),
-      },
+      ...googleFileStreams(keeps, syncedAt),
     ];
   }
   if ("dealhub" in s)
@@ -7413,6 +7483,15 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["payouts", 180, []],
@@ -7427,8 +7506,10 @@ const shopifyObjects: [
   ],
   ["disputes", 3, [["order_id", "orders"]]],
 ];
-const shopifyTables = (): ApiObject[] =>
-  shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
+const shopifyTables = (): ApiObject[] => [
+  ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
+  object("daily_sessions", "day", ["day", "sessions"], 2),
+];
 const shopifyOrderTables = [
   "orders",
   "order_lines",
@@ -7480,23 +7561,46 @@ function shopifyShop(typed: string): string {
   return /^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(host) ? host : "";
 }
 
+function shopifyStoreSettings(
+  raw: ShopifyConnectorConfig,
+): { shop: string; historyStart: string } | SourceError {
+  const shop = shopifyShop(String(raw.shop || ""));
+  if (!shop)
+    return invalid(
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
+    );
+
+  const today = new Date();
+  const historyStart =
+    String(raw.historyStart || "").trim() || isoDay(yearsBack(today, 2));
+  const date = new Date(`${historyStart}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    isNaN(date.getTime()) ||
+    isoDay(date) !== historyStart ||
+    historyStart < "2022-10-01" ||
+    historyStart > isoDay(today)
+  )
+    return invalid(
+      "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
+    );
+  return { shop, historyStart };
+}
+
 // shopify.go's Prepare: the store's permanent domain from its bare name,
 // its myshopify.com domain, or a URL of it or of its admin; the Client ID
 // trimmed; and a secret with no space, whose prefix only catches a field
 // swapped (an access token as a Client secret, a Client secret alone).
 function prepareShopify(
-  raw: { shop?: string; clientId?: string; apiKey?: string },
+  raw: ShopifyConnectorConfig,
   workspaceId: string,
 ): Source | SourceError {
-  const refuse = invalid(
-      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
-    ),
-    shop = shopifyShop(String(raw.shop || "")),
-    clientId = String(raw.clientId || "").trim(),
+  const store = shopifyStoreSettings(raw);
+  if ("message" in store) return store;
+  const clientId = String(raw.clientId || "").trim(),
     secret = String(raw.apiKey || "").trim(),
     // shopify.go's shopifySpace: a space or control character.
     spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
-  if (!shop) return refuse;
   if (spaced(clientId))
     return invalid(
       "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
@@ -7521,13 +7625,45 @@ function prepareShopify(
     kind: "shopify",
     settings: {
       shopify: {
-        shop,
+        ...store,
         ...(clientId ? { clientId } : {}),
       },
     },
     secret,
     workspaceId,
   };
+}
+
+function shopifyUnavailableTables(secret: string): Map<string, string> {
+  const why = new Map<string, string>(),
+    lack = (reason: string, ...tables: string[]) =>
+      tables.forEach((t) => why.has(t) || why.set(t, reason));
+  if (secret.includes("noscope")) {
+    lack(shopifyLacks("read_returns"), "returns", "return_lines");
+    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
+    lack(
+      shopifyLacks("read_shopify_payments_payouts"),
+      "payouts",
+      "balance_transactions",
+    );
+  }
+  if (secret.includes("noprotected"))
+    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+  if (secret.includes("nopayments"))
+    lack(
+      "the store doesn't use Shopify Payments",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    );
+  if (!secret.includes("withreports"))
+    lack(shopifyLacks("read_reports"), "daily_sessions");
+  else if (secret.includes("noprotected"))
+    lack(
+      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
+      "daily_sessions",
+    );
+  return why;
 }
 
 // shopify.go's Discover, in its words: a secret containing "bad" is
@@ -7565,30 +7701,10 @@ function discoverShopify(
     );
   if (secret.includes("nothing"))
     return refused(
-      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers or read_products to the app's version, release it, then test again",
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers, read_products or read_reports to the app's version, release it, then test again",
     );
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
-  const why = new Map<string, string>(),
-    lack = (reason: string, ...tables: string[]) =>
-      tables.forEach((t) => why.has(t) || why.set(t, reason));
-  if (secret.includes("noscope")) {
-    lack(shopifyLacks("read_returns"), "returns", "return_lines");
-    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
-    lack(
-      shopifyLacks("read_shopify_payments_payouts"),
-      "payouts",
-      "balance_transactions",
-    );
-  }
-  if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
-  if (secret.includes("nopayments"))
-    lack(
-      "the store doesn't use Shopify Payments",
-      "payouts",
-      "balance_transactions",
-      "disputes",
-    );
+  const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables(),
     Object.fromEntries(
@@ -8384,8 +8500,8 @@ const META_ADS_BREAKDOWN_OPTIONS = [
 // meta_ads.go's probed object tables: those a token containing "nopixels"
 // may not read.
 const META_ADS_PIXEL_TABLES = ["ads_pixels", "ads_pixel_stats"];
-// meta_ads.go's metaAdsFromActions, in its order: a product row carries
-// each, then each by attribution window.
+// meta_ads.go's metaAdsFromActions, in its order: a row of a breakdown
+// carries each, then each by attribution window.
 const META_ADS_PRODUCT_ACTIONS = [
   "purchases",
   "purchase_value",
@@ -8393,6 +8509,9 @@ const META_ADS_PRODUCT_ACTIONS = [
   "initiate_checkout",
   "landing_page_views",
 ];
+const META_ADS_WINDOW_COLUMNS = META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
+  ["1d_click", "7d_click", "28d_click", "1d_view"].map((w) => `${m}_${w}`),
+);
 // Who and which day every insights row is, as meta_ads.go's
 // metaAdsIDColumns: account_month is the account and the day's month.
 const META_ADS_ID_COLUMNS = [
@@ -8404,6 +8523,27 @@ const META_ADS_ID_COLUMNS = [
   "campaign_id",
 ];
 const metaAdsObjects = [
+  object(
+    "ad_invoices",
+    "invoice_node_id",
+    [
+      "invoice_node_id",
+      "business_id",
+      "ad_account_ids",
+      "type",
+      "account_id",
+      "invoice_number",
+      "invoice_date",
+      "billing_period",
+      "amount",
+      "currency",
+      "due_date",
+      "amount_due",
+      "amount_due_currency",
+      "payment_status",
+    ],
+    2,
+  ),
   object(
     "ad_accounts",
     "account_id",
@@ -8507,8 +8647,10 @@ const metaAdsObjects = [
       "link_url",
       "url_tags",
       "image_url",
+      "image_hash",
       "thumbnail_url",
       "video_id",
+      "product_set_id",
       "effective_object_story_id",
       "instagram_permalink_url",
       "status",
@@ -8671,6 +8813,7 @@ const metaAdsObjects = [
         "add_to_cart",
         "initiate_checkout",
         "landing_page_views",
+        ...(breakdowns.length ? META_ADS_WINDOW_COLUMNS : []),
         ...(breakdowns.length
           ? []
           : [
@@ -8724,11 +8867,7 @@ const metaAdsObjects = [
       "cpc",
       "ctr",
       ...META_ADS_PRODUCT_ACTIONS,
-      ...META_ADS_PRODUCT_ACTIONS.flatMap((m) =>
-        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
-          (w) => `${m}_${w}`,
-        ),
-      ),
+      ...META_ADS_WINDOW_COLUMNS,
     ],
     61_240,
   ),
@@ -8750,12 +8889,14 @@ const metaAdsObjects = [
         "cpc",
         "ctr",
         ...META_ADS_PRODUCT_ACTIONS,
+        ...META_ADS_WINDOW_COLUMNS,
       ],
       rows,
     ),
   ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ad_invoices: [fk("account_id", "ad_accounts")],
   campaigns: [fk("account_id", "ad_accounts")],
   ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
   ads: [
@@ -8894,6 +9035,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
@@ -8964,6 +9106,7 @@ function discoverMetaAds(
   const listed = metaAdsObjects.filter(
     (o) =>
       (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (s.monthlyInvoices || o.name !== "ad_invoices") &&
       (catalogs.length ||
         !["product_catalogs", "product_items"].includes(o.name)) &&
       META_ADS_BREAKDOWN_OPTIONS.every(
@@ -11002,17 +11145,27 @@ type RestDefinition = {
   allow_empty?: boolean;
   root: RestStream;
   child?: RestStream;
-  window?: { days: number; column: string };
+  window?: {
+    days: number;
+    column: string;
+    timezone?: string;
+    completed_days?: boolean;
+    history_start?: string;
+    format?: string;
+  };
 };
 
 // rest.go's restSettings and restStream, for its unknown fields.
 const restFields = {
-  definition: "url auth root child window request_limit allow_empty".split(" "),
+  definition:
+    "url auth token signature root child window request_limit allow_empty".split(
+      " ",
+    ),
   stream:
     "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days".split(" "),
+  window: "days column timezone completed_days history_start format".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11066,8 +11219,8 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     url.hash
   )
     return "REST definition field url must be an HTTPS origin without a path, query or credentials";
-  if (!["bearer", "basic"].includes(d.auth))
-    return "REST definition field auth must be bearer or basic";
+  if (!["bearer", "basic", "oauth2", "hmac_sha256"].includes(d.auth))
+    return "REST definition field auth must be bearer, basic, oauth2 or hmac_sha256";
   if ((d.request_limit ?? 0) < 0 || (d.request_limit ?? 0) > 10_000)
     return "REST request_limit must not exceed 10000 pages";
   const named = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -11091,9 +11244,37 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
     if (missing)
       return `REST table ${t.name} must have its key column ${missing} in columns or project`;
   }
+  return restTablesError(d) ?? d;
+}
+
+// rest.go's checks across the tables and the window.
+function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
-  return d;
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
+  if (!restHistoryStartOk(d))
+    return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of window.history_start.
+function restHistoryStartOk({ window, root }: RestDefinition) {
+  const since = window?.history_start;
+  if (!since) return true;
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
+    since < (dayIn(window.timezone || "UTC") || "") &&
+    root.key.includes(window.column)
+  );
+}
+
+// How many requests a sync reads a history in; none without history_start.
+function restHistoryParts({ window }: RestDefinition) {
+  if (!window?.history_start) return 0;
+  const today = Date.parse(dayIn(window.timezone || "UTC") || ""),
+    days = (today - Date.parse(window.history_start)) / 86_400_000;
+  return Math.ceil((days + (window.completed_days ? 0 : 1)) / window.days);
 }
 
 // The fixture's tables: one row each, or none for an empty source.
@@ -11118,7 +11299,9 @@ function restTables(d: RestDefinition, rows = 1) {
 
 // rest.go's Discover, in its words. A credential containing "limited" is
 // rate limited, "empty" reads no rows (refused unless total_rows says so,
-// which the fixture's then does, or allow_empty takes it) and "changing"
+// which the fixture's then does, or allow_empty takes it; a test of a history
+// looks at its newest 24 parts alone, so it takes a longer one with a warning,
+// and its syncs fail) and "changing"
 // reads an API whose rows move between pages, so its test passes and its
 // syncs fail until the next. A request_limit of 1 leaves none for a child.
 function discoverRest(
@@ -11128,16 +11311,25 @@ function discoverRest(
 ): ConnectorDiscovery | SourceError {
   const d = restDefinition(definitionJson);
   if (typeof d === "string") return invalid(d);
+  const parts = restHistoryParts(d),
+    unseen = secret.includes("empty") && !forSync && parts > 24,
+    outOfPages = invalid(
+      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
+    );
+  if (parts > (d.request_limit || 1000)) return outOfPages;
   if (secret.includes("limited"))
     return refused("REST source rate limited the read");
-  if (secret.includes("empty") && !d.root.total_rows && !d.allow_empty)
+  if (
+    secret.includes("empty") &&
+    !unseen &&
+    !d.root.total_rows &&
+    !d.allow_empty
+  )
     return refused(
       `REST table ${d.root.name} came back with no rows; Helix keeps the last read and will read it again. Check the credential's read scope, or set allow_empty in the definition if no rows is a real answer`,
     );
   if (d.child && d.request_limit === 1 && !secret.includes("empty"))
-    return invalid(
-      "REST page budget exhausted before the read finished; raise request_limit (at most 10000) or read less",
-    );
+    return outOfPages;
   if (forSync && secret.includes("changing"))
     return refused(
       `REST table ${d.root.name} changed while Helix read it (it repeats a row key); Helix will read it again`,
@@ -11155,6 +11347,11 @@ function discoverRest(
           }))
         : [],
     })),
+    ...(unseen && {
+      warnings: [
+        `REST table ${d.root.name} has no rows in the newest part of its history, all this test could read; a sync reads from history_start on and checks its rows, and any child table, only then. To test more of it, raise the window's days`,
+      ],
+    }),
   };
 }
 
@@ -12052,10 +12249,12 @@ export function prepare(
         !secret ||
         (definition.auth === "basic"
           ? !/^[^:]+:.*$/.test(secret)
-          : /\s/.test(secret))
+          : definition.auth === "hmac_sha256"
+            ? !/^[^:]+:.+$/.test(secret)
+            : /\s/.test(secret))
       )
         return invalid(
-          "enter a read-only bearer token or a basic username:password credential",
+          "enter a read-only bearer token, a basic username:password credential or a signing key:secret",
         );
       return {
         kind,

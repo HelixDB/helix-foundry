@@ -47,6 +47,7 @@ type klaviyoFake struct {
 	url      string
 	listings map[string][]klaviyoResource
 	included map[string][]klaviyoResource
+	singles  map[string]klaviyoResource
 	denied   []string
 	statuses map[string][]int
 	headers  map[string]http.Header
@@ -89,7 +90,7 @@ func newKlaviyoFake(t *testing.T) *klaviyoFake {
 	t.Helper()
 	klaviyoNoPace(t)
 	f := &klaviyoFake{t: t, listings: map[string][]klaviyoResource{}, included: map[string][]klaviyoResource{},
-		statuses: map[string][]int{}, headers: map[string]http.Header{}, reports: map[string]func(map[string]any) any{},
+		singles: map[string]klaviyoResource{}, statuses: map[string][]int{}, headers: map[string]http.Header{}, reports: map[string]func(map[string]any) any{},
 		posts: map[string][]map[string]any{}}
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
@@ -159,6 +160,10 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.gets = append(f.gets, r.URL.Path+"?"+r.URL.RawQuery)
 	q := r.URL.Query()
+	if res, ok := f.singles[r.URL.Path]; ok {
+		_, _ = w.Write(encodeJSON(map[string]any{"data": res}))
+		return
+	}
 	listing, ok := f.listings[r.URL.Path]
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
@@ -591,6 +596,58 @@ func TestKlaviyoDiscover(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// klaviyoUnlisted serves a flow report naming FM1, which the flow lists,
+// FM2, which only a read by ID gives, and GONE, which Klaviyo deleted.
+func klaviyoUnlisted(f *klaviyoFake, day string) {
+	f.singles["/api/flow-messages/FM2"] = klaviyoRes("flow-message", "FM2", map[string]any{"channel": "email",
+		"definition": map[string]any{"name": "Removed step"}}, map[string]any{"flow-action": "FA9"})
+	f.reports["/api/flow-series-reports"] = func(map[string]any) any {
+		var results []any
+		for _, id := range []string{"FM1", "FM2", "GONE"} {
+			results = append(results, map[string]any{"groupings": map[string]any{"flow_id": "F1", "flow_message_id": id,
+				"send_channel": "email"}, "statistics": map[string]any{"opens": []any{1.0}}})
+		}
+		return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{day + "T00:00:00+00:00"},
+			"results": results}}}
+	}
+}
+
+func TestKlaviyoUnlistedFlowMessages(t *testing.T) {
+	f := newKlaviyoFake(t)
+	f.seed()
+	klaviyoPin(t, time.Date(2025, 1, 20, 12, 0, 0, 0, time.UTC))
+	klaviyoUnlisted(f, "2025-01-10")
+	sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+	var tables []Table
+	for _, name := range []string{"flows", "flow_actions", "flow_messages", "flow_message_daily"} {
+		sinks[name] = &rowSink{}
+		rows[name] = sinks[name]
+		tables = append(tables, Table{Name: name})
+	}
+	source := klaviyoSource(`{"history_start":"2025-01-01","conversion_metric_id":"MSHOP"}`)
+	if _, err := f.kind().SyncPass(context.Background(), source, tables, rows, noDocuments{}); err != nil {
+		t.Fatal(err)
+	}
+	got := klaviyoIDsOf(sinks["flow_messages"].rows, "flow_id", "flow_action_id", "id", "name")
+	if !slices.Equal(got, []string{"F1/FA1/FM1/Welcome 1", "F1/FA9/FM2/Removed step"}) {
+		t.Fatalf("flow messages = %v", got)
+	}
+	var singles []string
+	for _, get := range f.gets {
+		if strings.HasPrefix(get, "/api/flow-messages/") {
+			singles = append(singles, get)
+		}
+	}
+	if !slices.Equal(singles, []string{"/api/flow-messages/FM2?include=flow-action", "/api/flow-messages/GONE?include=flow-action"}) {
+		t.Fatalf("read by ID %v, want FM2 and GONE once each", singles)
+	}
+
+	f.statuses["/api/flow-messages/FM2"] = []int{http.StatusForbidden}
+	if _, err := f.kind().SyncPass(context.Background(), source, tables, rows, noDocuments{}); err == nil {
+		t.Fatal("a refused read of a message published the tables")
+	}
 }
 
 // klaviyoSync syncs table with settings and returns its rows.
@@ -1442,7 +1499,7 @@ func TestKlaviyoErrors(t *testing.T) {
 func TestKlaviyoRoutes(t *testing.T) {
 	for _, path := range []string{"/api/accounts", "/api/profiles", "/api/lists", "/api/lists/L1/profiles", "/api/segments",
 		"/api/segments/S1/profiles", "/api/segment-series-reports", "/api/campaigns", "/api/campaign-messages",
-		"/api/campaign-values-reports", "/api/flows", "/api/flow-actions/FA1/flow-messages", "/api/flow-series-reports",
+		"/api/campaign-values-reports", "/api/flows", "/api/flow-actions/FA1/flow-messages", "/api/flow-messages/FM1", "/api/flow-series-reports",
 		"/api/metrics", "/api/metric-aggregates", "/api/events", "/api/coupons", "/api/coupons/SPRING/coupon-codes", "/api/coupon-codes"} {
 		if scopes, family := klaviyoRoute(path); len(scopes) == 0 || family >= klaviyoFamilies || klaviyoPaces[family] <= 0 {
 			t.Errorf("%s: scopes %v, family %d", path, scopes, family)

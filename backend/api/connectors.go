@@ -935,7 +935,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -945,7 +945,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
 		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights(),
-			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds()}
+			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds(), MonthlyInvoices: m.GetMonthlyInvoices()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
@@ -1265,7 +1265,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings
@@ -1283,7 +1283,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
-			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs,
+			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs, MonthlyInvoices: m.MonthlyInvoices,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings

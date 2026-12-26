@@ -1314,8 +1314,7 @@ export type GoogleWorkspaceConnectorConfig = {
   subject?: string;
   // Days of past calendar events to keep, 1 to 365; 0 means 90.
   eventDays?: number;
-  // The Drive folders whose files (and the Docs, transcripts and PDFs among
-  // them) are read, with every folder under them; unset reads every file
+  // The Drive folders whose files (and the documents made of them) are read, with every folder under them; unset reads every file
   // the user can open. Set, it names 1 to 50: empty is refused.
   driveFolders?: GoogleDriveFolders;
 };
@@ -1690,6 +1689,8 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
+  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years back.
+  historyStart?: string;
 };
 /**
  * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key
@@ -1734,6 +1735,7 @@ export type MetaAdsConnectorConfig = {
   // Also read catalog product insights (ad_insights_product_daily): each
   // ad's day by product_id, for this month and the one before.
   productInsights?: boolean;
+  monthlyInvoices?: boolean;
   // Months of catalog product insights to read, 2 to 37; 0 or absent is 2.
   // Each day is one report every daily full read builds again.
   productMonths?: number;
