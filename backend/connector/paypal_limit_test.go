@@ -108,6 +108,22 @@ func TestPayPalFailsDisputesAlone(t *testing.T) {
 	}
 }
 
+// A rejected token or a spent rate limit is not the disputes table's alone.
+func TestPayPalDisputesFailTheSync(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{})
+		var limit *TableLimitError
+		if err == nil || errors.As(err, &limit) {
+			t.Fatalf("HTTP %d: err = %v", status, err)
+		}
+	}
+}
+
 // A window over the row limit is halved until each part fits.
 func TestPayPalHalvesAFullWindow(t *testing.T) {
 	var reads int
