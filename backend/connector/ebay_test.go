@@ -1049,6 +1049,18 @@ func TestEbayPages(t *testing.T) {
 		}
 	})
 
+	t.Run("a page of feedback eBay finds none on ends no read short", func(t *testing.T) {
+		feedback()
+		f.paged = func() {
+			f.refuses = map[string][2]int{"/commerce/feedback/v1/feedback": {http.StatusBadRequest, 501039}}
+		}
+		t.Cleanup(func() { f.paged, f.refuses = nil, nil })
+		_, err := read("feedback")
+		if got := refusedMessage(t, err); !strings.Contains(got, "200 of the 250 rows it counts in a list") {
+			t.Fatalf("Sync = %q", got)
+		}
+	})
+
 	t.Run("an hour of more rows than a window's most is read whole", func(t *testing.T) {
 		saved := ebayFinancesCap
 		ebayFinancesCap = 1000

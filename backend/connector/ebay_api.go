@@ -774,8 +774,8 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 		}
 		query := url.Values{"user_id": {r.user.Username}, "feedback_type": {"FEEDBACK_RECEIVED"}, "sort": {"TIME"},
 			"limit": {strconv.Itoa(size)}, "offset": {strconv.Itoa(offset)}}
-		if err := r.client.get(ctx, false, "/commerce/feedback/v1/feedback", query, false, &page); err != nil {
-			return ebayNoFeedback(err)
+		if err := ebayNoFeedback(r.client.get(ctx, false, "/commerce/feedback/v1/feedback", query, false, &page)); err != nil {
+			return err
 		}
 		for _, f := range page.Entries {
 			id := ebayString(f, "feedbackId")
