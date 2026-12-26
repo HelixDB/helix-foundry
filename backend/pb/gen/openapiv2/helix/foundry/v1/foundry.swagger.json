@@ -21756,7 +21756,7 @@
         },
         "historyStart": {
           "type": "string",
-          "description": "First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years\nbefore the day the connector is saved. It does not bound other tables."
+          "description": "First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
         },
         "sales": {
           "type": "boolean",
