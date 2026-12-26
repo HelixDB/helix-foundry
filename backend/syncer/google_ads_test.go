@@ -237,10 +237,6 @@ func TestGoogleAdsSyncs(t *testing.T) {
 	})
 }
 
-// TestGoogleAdsShoppingRows syncs Shopping product days with a row Google
-// attributes to no product, which is kept under its own key, then with a
-// row Helix can't read, which fails that table alone: it keeps what it
-// held, every other table syncs, and the sync isn't retried.
 // A windowed sync reads only its days: they are replaced, every other row
 // stays, as does the change cursor.
 func TestGoogleAdsWindowSync(t *testing.T) {
@@ -316,6 +312,66 @@ func TestGoogleAdsWindowAfterAccountChange(t *testing.T) {
 	}
 }
 
+// Reports stored before their settings were recorded are read in full by the
+// next change sync, once.
+func TestGoogleAdsScopeIsReadOnce(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	for _, table := range f.store.tables {
+		table.SourceScope = ""
+	}
+	for i, id := range []string{"sync-2", "sync-3", "sync-4"} {
+		if res := f.run(t, id); res.Mode != model.ConnectorSyncChanges || account.full != 2 {
+			t.Fatalf("sync %d after: mode = %s, full reads = %d", i+1, res.Mode, account.full)
+		}
+	}
+}
+
+// A report of other settings whose full read fails isn't read in full again
+// until its reconcile is due, and takes no changes meanwhile: each sync says
+// so and goes on with the other tables.
+func TestGoogleAdsScopeReadFails(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}, keywords: true}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	stored := f.snapshotRows(t, "keyword_daily")
+	f.store.tables["keyword_daily"].SourceScope = "another account"
+	rows := f.syncer.MaxRows
+	f.syncer.MaxRows = 60 // fewer than the report's 91 days
+	full := 0
+	run := func(id string) error {
+		account.mu.Lock()
+		account.keywordFirst = ""
+		account.mu.Unlock()
+		_, err := f.syncer.Run(context.Background(), newSync(id))
+		if account.keywordFirst == googleAdsDay(90) {
+			full++
+		}
+		return err
+	}
+	for _, id := range []string{"sync-2", "sync-3", "sync-4"} {
+		fl := failure(t, run(id))
+		if fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table keyword_daily ") || full != 1 {
+			t.Fatalf("%s: failure = %+v, full reads = %d", id, fl, full)
+		}
+		if got := f.store.tables["keyword_daily"]; got.SyncID != "sync-1" || !slices.Equal(f.snapshotRows(t, "keyword_daily"), stored) {
+			t.Fatalf("%s: table = %+v", id, got)
+		}
+		if f.store.tables["campaigns"].SyncID != id {
+			t.Fatalf("%s left campaigns out", id)
+		}
+		f.syncer.MaxRows = rows // the changes that follow would fit
+	}
+	f.syncer.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	if err := run("sync-5"); err != nil || full != 2 || f.store.tables["keyword_daily"].SyncID != "sync-5" {
+		t.Fatalf("err = %v, full reads = %d, table = %+v", err, full, f.store.tables["keyword_daily"])
+	}
+	if err := run("sync-6"); err != nil || full != 2 {
+		t.Fatalf("err = %v, full reads = %d", err, full)
+	}
+}
+
 // A window works on a plan that follows no table.
 func TestGoogleAdsWindowOnAPlanWithoutCursors(t *testing.T) {
 	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
@@ -362,6 +418,10 @@ func TestGoogleAdsWindowOfTomorrowsClicks(t *testing.T) {
 	}
 }
 
+// TestGoogleAdsShoppingRows syncs Shopping product days with a row Google
+// attributes to no product, which is kept under its own key, then with a
+// row Helix can't read, which fails that table alone: it keeps what it
+// held, every other table syncs, and the sync isn't retried.
 func TestGoogleAdsShoppingRows(t *testing.T) {
 	day := googleAdsDay(3)
 	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{day: 4}, shopping: []string{

@@ -481,8 +481,10 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
 			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
-				// Changes never merge into rows of another scope.
-				previous[t.Name] != nil && previous[t.Name].SourceScope != r.scopes[t.Name])
+				// Changes never merge into rows of another scope, unless the
+				// full read that would replace them failed: its next is due as
+				// any failed table's is (failTable).
+				r.otherScope(t.Name) && !overLimit(previous[t.Name]))
 		}
 	}
 	r.followed = followed
@@ -869,7 +871,8 @@ const (
 	tableUnreadable tableCause = iota
 	// tableOverInFull is a full read that stopped at a limit.
 	tableOverInFull
-	// tableOverInMerge is a merge of changes that went over a limit.
+	// tableOverInMerge is a merge of changes that went over a limit, or one
+	// the stored rows can't take (otherScope).
 	tableOverInMerge
 )
 
@@ -976,6 +979,20 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil
+}
+
+// otherScope reports a stored table whose rows were last read in full under
+// other settings than today's (connector.WindowReader.Scope).
+func (r *run) otherScope(table string) bool {
+	p := r.previous[table]
+	return p != nil && p.SourceScope != r.scopes[table]
+}
+
+// failOtherScope fails alone a table whose stored rows can't take the days
+// just read (otherScope).
+func (r *run) failOtherScope(ctx context.Context, table string) error {
+	return r.failTable(ctx, &tableFailure{table: table, cause: tableOverInMerge, message: fmt.Sprintf(
+		"table %s wasn't updated: its stored days may be of other settings, which only a sync in full replaces", table)})
 }
 
 // overLimit reports a stored table whose last full read stopped at a limit
@@ -1438,6 +1455,8 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		case !followed[table.Name] && r.waits(table.Name):
 		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
+		case r.otherScope(table.Name):
+			err = r.failOtherScope(ctx, table.Name)
 		case set == nil || set.Empty():
 			r.keep(r.previous[table.Name])
 			err = r.docs.finish(ctx, table.Name, nil, nil)
