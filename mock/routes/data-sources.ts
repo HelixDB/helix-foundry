@@ -10298,6 +10298,8 @@ const paypalObjects: ApiObject[] = [
     "transactions",
     ["transaction_id", "transaction_event_code"],
     [
+      "transaction_id",
+      "transaction_event_code",
       "transaction_initiation_date",
       "transaction_updated_date",
       "transaction_status",
@@ -10315,6 +10317,8 @@ const paypalObjects: ApiObject[] = [
     "balances",
     ["as_of_time", "currency_code"],
     [
+      "as_of_time",
+      "currency_code",
       "last_refresh_time",
       "is_primary",
       "total_balance",
@@ -10327,6 +10331,7 @@ const paypalObjects: ApiObject[] = [
     "disputes",
     "dispute_id",
     [
+      "dispute_id",
       "create_time",
       "update_time",
       "status",
@@ -10349,6 +10354,8 @@ const paypalObjects: ApiObject[] = [
     "balance_net_summary",
     ["from_date", "to_date"],
     [
+      "from_date",
+      "to_date",
       "last_refresh_date",
       "reconciliation_passed",
       "balance_summary",
@@ -10359,7 +10366,7 @@ const paypalObjects: ApiObject[] = [
   object(
     "daily_summary",
     ["from_date", "to_date"],
-    ["currencies", "summaries"],
+    ["from_date", "to_date", "currencies", "summaries"],
     1,
   ),
 ];
@@ -10424,9 +10431,7 @@ function preparePaypal(
 
 function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
   if (secret.includes("bad"))
-    return refused(
-      "PayPal rejected the app credentials; check the client ID and secret",
-    );
+    return refused("check the PayPal app client ID and secret");
   const discovery = apiDiscovery(
     paypalObjects,
     {},
