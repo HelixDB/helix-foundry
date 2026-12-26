@@ -497,6 +497,8 @@ const ebayRereads = 4
 // a row that leaves the range between two pages (an order changed again)
 // hides another from the next one: a window whose total changes, or that
 // gives a row on two pages, is read again whole before any row is written.
+// The next page starts after the rows received, not the rows asked for:
+// eBay may cap a page below its limit (Finances documents both 1,000 and 200).
 func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, each func(map[string]any) error) error {
 	for read := 1; ; read++ {
 		rows, total, err := l.page(ctx, from, to, l.limit, 0)
@@ -515,12 +517,13 @@ func (r *ebayRead) window(ctx context.Context, l ebayPaged, from, to time.Time, 
 			seen[l.id(row)] = true
 		}
 		changed, twice := false, false
-		for offset := l.limit; offset < total && !changed; offset += l.limit {
+		for offset := len(rows); offset < total && !changed; {
 			page, now, err := l.page(ctx, from, to, l.limit, offset)
 			if err != nil {
 				return err
 			}
 			changed = now != total || len(page) == 0
+			offset += len(page)
 			for _, row := range page {
 				if id := l.id(row); seen[id] {
 					twice = true
@@ -707,7 +710,7 @@ func (r *ebayRead) funds(ctx context.Context, write ebayWrite) error {
 // reads it all, else one page of limit.
 func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) error {
 	size := cmp.Or(limit, 200)
-	for offset := 0; ; offset += size {
+	for offset := 0; ; {
 		var page struct {
 			Entries    []map[string]any `json:"feedbackEntries"`
 			Pagination struct {
@@ -724,7 +727,8 @@ func (r *ebayRead) feedback(ctx context.Context, limit int, write ebayWrite) err
 				return err
 			}
 		}
-		if limit > 0 || len(page.Entries) == 0 || offset+size >= page.Pagination.Total {
+		offset += len(page.Entries)
+		if limit > 0 || len(page.Entries) == 0 || offset >= page.Pagination.Total {
 			return nil
 		}
 	}

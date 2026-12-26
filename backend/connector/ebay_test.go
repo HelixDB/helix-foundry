@@ -80,6 +80,8 @@ type ebayFake struct {
 	tokens     int
 	// paged runs after each page of a list, before the next is asked for.
 	paged func()
+	// most caps a page's rows below the limit asked for, 0 for none.
+	most int
 }
 
 func newEbayFake(t *testing.T) *ebayFake {
@@ -120,6 +122,9 @@ func ebayWithin(row map[string]any, field string, from, to string) bool {
 func (f *ebayFake) page(w http.ResponseWriter, list string, rows []map[string]any, q url.Values) {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(cmpOr(q.Get("limit"), "50"))
+	if f.most > 0 {
+		limit = min(limit, f.most)
+	}
 	end := min(offset+limit, len(rows))
 	page := []map[string]any{}
 	if offset < len(rows) {
@@ -956,6 +961,21 @@ func TestEbayPages(t *testing.T) {
 		sink, err := read("orders")
 		if got := refusedMessage(t, err); !strings.Contains(got, "Helix will retry") || len(sink.rows) != 0 {
 			t.Fatalf("Sync = %q with %d rows", got, len(sink.rows))
+		}
+	})
+
+	t.Run("pages eBay caps below their limit hide none", func(t *testing.T) {
+		orders()
+		f.feedback = nil
+		for i := range 250 {
+			f.feedback = append(f.feedback, map[string]any{"feedbackId": fmt.Sprintf("FB%03d", i), "feedbackEnteredDate": ebayDays(1)})
+		}
+		f.most = 90
+		t.Cleanup(func() { f.most = 0 })
+		for table, want := range map[string]int{"orders": 401, "feedback": 250} {
+			if sink, err := read(table); err != nil || len(sink.rows) != want {
+				t.Errorf("read %d of %s, want %d: %v", len(sink.rows), table, want, err)
+			}
 		}
 	})
 
