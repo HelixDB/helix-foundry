@@ -514,7 +514,7 @@ func shopifyLines(lines ...string) string { return strings.Join(lines, "\n") + "
 func shopifyFullStore(t *testing.T) *shopifyStore {
 	s := newShopifyStore(t)
 	s.bulk["orders"] = shopifyLines(
-		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,`+
+		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,"taxesIncluded":true,`+
 			`"customer":{"id":"gid://shopify/Customer/7"},"totalPriceSet":{"shopMoney":{"amount":"30.00"},"presentmentMoney":{"amount":"27.50"}},`+
 			`"tags":["vip"],"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE","status":"SUCCESS",`+
 			`"paymentId":"pay-11","authorizationCode":"AUTH-11","amountSet":{"shopMoney":{"amount":"30.00","currencyCode":"USD"}},"fees":[]}],`+
