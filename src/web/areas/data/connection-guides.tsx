@@ -1827,11 +1827,11 @@ db.createUser({
         a few minutes, to every full read.
       </li>
       <li>
-        The FBA inventory ledger asks for a separate report per marketplace each
-        month. It shows opening stock, movements and closing stock for each
-        completed UTC day by country, FNSKU, merchant SKU and disposition. If
-        Amazon leaves out a day, the read fails. Check the history start and
-        report months if the range predates your inventory.
+        The FBA inventory ledger shows each day’s opening stock, movements and
+        closing stock by FNSKU, merchant SKU, disposition and the country the
+        stock is in, which may be one you don’t sell in. If Amazon leaves out a
+        day, the read fails. Check the history start and report months if the
+        range predates your inventory.
       </li>
     </ol>
   ),

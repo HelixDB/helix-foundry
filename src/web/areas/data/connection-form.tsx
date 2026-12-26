@@ -1857,8 +1857,7 @@ export function ConnectionForm({
               <p className="muted small">
                 Each report you tick adds Amazon reports to every full read, at
                 Amazon’s pace of about one a minute: one a month for a monthly
-                one (per marketplace for the inventory ledger), one for the
-                others. Fee breakdowns read no report.
+                one, one for the others. Fee breakdowns read no report.
               </p>
               <div className="table-selection">
                 {AMAZON_OPTIONAL_TABLES.map(([table, label, about]) => (

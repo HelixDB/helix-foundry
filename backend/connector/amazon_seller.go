@@ -263,7 +263,7 @@ var amazonTables = []amazonTable{
 	// read in full again once a day.
 	{name: "fba_fee_estimates", key: []string{"sku", "amazon_store"}, nullable: []string{"amazon_store"}, source: amazonFromStream,
 		roles: []string{amazonRoleFulfillment}, report: amazonFeePreview, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
-	{name: "fba_inventory_ledger", key: []string{"marketplace_id", "date", "location", "fnsku", "msku", "disposition", "store"}, nullable: []string{"store"},
+	{name: "fba_inventory_ledger", key: []string{"date", "location", "fnsku", "msku", "disposition", "store"}, nullable: []string{"store"},
 		source: amazonFromStream, windowed: true, roles: []string{amazonRoleFulfillment}, report: amazonLedger, span: amazonMonthly,
 		follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
 	{name: "storage_fees", key: []string{"month", "fnsku", "fulfillment_center"}, source: amazonFromStream, windowed: true,
@@ -300,7 +300,6 @@ var amazonForeignKeys = map[string][]ForeignKey{
 	"transactions":             {foreignKey("financial_event_group_id", "financial_event_groups", "financial_event_group_id")},
 	"transaction_breakdowns":   {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"seller_performance":       {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
-	"fba_inventory_ledger":     {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"fba_inventory":            {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"listings":                 {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
 	"catalog_items":            {foreignKey("marketplace_id", "marketplaces", "marketplace_id")},
@@ -593,8 +592,6 @@ func amazonFirstReadWarning(r *amazonRead, now time.Time, readable map[string]bo
 	for _, t := range amazonTables {
 		switch {
 		case !readable[t.name] || !r.settings.offers(t):
-		case t.report == amazonLedger:
-			reports += len(r.streamSpecs(t, r.streamFloor(now), now))
 		case t.span == amazonMonthly:
 			reports += len(amazonMonths(r.streamFloor(now), now))
 		case t.span == amazonSnapshot:

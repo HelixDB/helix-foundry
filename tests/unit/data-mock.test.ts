@@ -3339,8 +3339,7 @@ describe("testing and creating", () => {
     });
     expect(keys(chosen)).toMatchObject({
       transaction_breakdowns: "transaction_id+line+breakdown",
-      fba_inventory_ledger:
-        "marketplace_id+date+location+fnsku+msku+disposition+store",
+      fba_inventory_ledger: "date+location+fnsku+msku+disposition+store",
       storage_fees: "month+fnsku+fulfillment_center",
     });
     expect(chosen.discovery.unavailable).toEqual([

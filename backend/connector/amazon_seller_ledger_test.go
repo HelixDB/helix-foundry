@@ -2,97 +2,97 @@ package connector
 
 import (
 	"context"
-	"strconv"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
 
+// amazonLedgerRow is one line of the fake's inventory ledger: a day's
+// closing stock of a SKU in a country.
+type amazonLedgerRow struct {
+	date, location, sku string
+	stock               int
+}
+
+func amazonLedgerFile(rows []amazonLedgerRow) string {
+	var b strings.Builder
+	b.WriteString("Date\tFNSKU\tASIN\tMSKU\tTitle\tDisposition\tStarting Warehouse Balance\tEnding Warehouse Balance\tLocation\tStore\n")
+	for _, r := range rows {
+		fmt.Fprintf(&b, "%s\tX-%s\tB0001\t%s\tWidget\tSELLABLE\t0\t%d\t%s\t\n", r.date, r.sku, r.sku, r.stock, r.location)
+	}
+	return b.String()
+}
+
+// TestAmazonSellerLedger: the ledger is asked for once a month whatever the
+// marketplaces, so stock Amazon gives for the whole region counts once, in
+// the country it is in, and each day comes from its own month's report.
 func TestAmazonSellerLedger(t *testing.T) {
 	amazonNoPace(t)
-	ctx := context.Background()
-	const header = "Date\tFNSKU\tASIN\tMSKU\tTitle\tDisposition\tStarting Warehouse Balance\tReceipts\tCustomer Shipments\tEnding Warehouse Balance\tLocation\tStore\n"
-	const first = "11/29/2025\tF1\tB1\tS1\tWidget\tSELLABLE\t14\t3\t-2\t15\tDE\tDE\n"
-	const second = "2025-11-30\tF1\tB1\tS1\tWidget\tSELLABLE\t15\t0\t-3\t12\tDE\tDE\n"
-	const damaged = "30/11/2025\tF1\tB1\tS1\tWidget\tDAMAGED\t1\t0\t0\t1\tDE\tDE\n"
-	const extra = `,"history_start":"2025-11-29","extra_tables":["fba_inventory_ledger"]`
-	table, ok := amazonTableOf("fba_inventory_ledger")
-	if !ok {
-		t.Fatal("ledger not offered")
-	}
-	start := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
-	now := time.Date(2025, 12, 1, 18, 0, 0, 0, time.UTC)
-	read := func(t *testing.T, f *amazonFake) *amazonRead {
+	const extra = `,"history_start":"2025-10-30","extra_tables":["fba_inventory_ledger"]`
+	table, _ := amazonTableOf("fba_inventory_ledger")
+	now := time.Date(2025, 11, 3, 18, 0, 0, 0, time.UTC)
+	read := func(t *testing.T, f *amazonFake) ([]string, error) {
 		t.Helper()
 		k := f.kind()
-		r, err := k.read(ctx, amazonTestSource(k, t, extra))
+		r, err := k.read(context.Background(), amazonTestSource(k, t, extra))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return r
+		var rows []string
+		err = r.stream(context.Background(), table, r.streamFloor(now), now, func(row map[string]any) error {
+			rows = append(rows, fmt.Sprint(row["month"], " ", row["date"], " ", row["location"], " ", row["msku"], " ", row["ending_warehouse_balance"]))
+			return nil
+		})
+		return rows, err
 	}
-	t.Run("a report per marketplace and month, skipping today", func(t *testing.T) {
+	region := []amazonLedgerRow{
+		{"10/29/2025", "DE", "SKU-1", 9}, // the day before the range, in the marketplace's timezone
+		{"10/30/2025", "DE", "SKU-1", 5}, {"10/30/2025", "PL", "SKU-1", 3}, {"10/31/2025", "DE", "SKU-1", 4},
+		{"11/01/2025", "DE", "SKU-1", 4}, {"2025-11-02", "DE", "SKU-1", 2}, {"11/03/2025", "DE", "SKU-1", 1}, // today
+	}
+	t.Run("a region's stock counts once, today's left out", func(t *testing.T) {
 		f := newAmazonFake(t)
-		r := read(t, f)
-		specs := r.streamSpecs(table, start, now.AddDate(0, 0, 1))
-		if len(specs) != 4 || !specs[0].Start.Equal(start) || !specs[2].Start.Equal(amazonMonthOf(now)) || specs[3].End.Day() != 2 {
-			t.Fatalf("reports = %+v", specs)
+		f.ledger = region
+		rows, err := read(t, f)
+		want := []string{"2025-10-01 2025-10-30 DE SKU-1 5", "2025-10-01 2025-10-30 PL SKU-1 3", "2025-10-01 2025-10-31 DE SKU-1 4",
+			"2025-11-01 2025-11-01 DE SKU-1 4", "2025-11-01 2025-11-02 DE SKU-1 2"}
+		if err != nil || strings.Join(rows, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("rows = %q, %v", rows, err)
 		}
-		f.streams = map[string]string{amazonLedger: header + first + second + damaged + first}
-		keys := map[string]bool{}
-		for range 2 {
-			count := 0
-			err := r.recent(ctx, table, start, now, func(row map[string]any) error {
-				count++
-				var parts []any
-				for _, column := range table.key {
-					parts = append(parts, row[column])
-				}
-				keys[string(encodeJSON(parts))] = true
-				if row["month"] != "2025-11-01" || row["date"] != "2025-11-29" && row["date"] != "2025-11-30" || row["title"] != "Widget" || row["asin"] != "B1" {
-					t.Fatalf("row = %v", row)
-				}
-				quantity := func(col string) int {
-					n, err := strconv.Atoi(amazonString(row[col]))
-					if err != nil {
-						t.Fatalf("%s: %v", col, err)
-					}
-					return n
-				}
-				if quantity("starting_warehouse_balance")+quantity("receipts")+quantity("customer_shipments") != quantity("ending_warehouse_balance") {
-					t.Fatalf("unbalanced: %v", row)
-				}
-				return nil
-			})
-			if err != nil || count != 6 || len(keys) != 6 {
-				t.Fatalf("wrote %d rows, keys %v, error %v", count, keys, err)
-			}
-		}
-		if len(f.reports) != 4 {
-			t.Fatalf("%d reports", len(f.reports))
+		if len(f.reports) != 2 {
+			t.Fatalf("%d reports; want one a month", len(f.reports))
 		}
 		for _, rep := range f.reports {
-			if len(rep.marketplaces) != 1 || !rep.start.Equal(start) || !rep.end.Equal(amazonMonthOf(now).Add(-time.Second)) ||
-				rep.options["aggregateByLocation"] != "COUNTRY" || rep.options["aggregatedByTimePeriod"] != "DAILY" {
+			if len(rep.marketplaces) < 2 || rep.options["aggregateByLocation"] != "COUNTRY" || rep.options["aggregatedByTimePeriod"] != "DAILY" ||
+				rep.start.Before(time.Date(2025, 10, 30, 0, 0, 0, 0, time.UTC)) || !rep.end.Before(time.Date(2025, 11, 3, 0, 0, 0, 0, time.UTC)) {
 				t.Fatalf("report = %+v", rep)
 			}
 		}
 	})
-	for _, tc := range []struct{ name, body, status, want string }{
-		{"cancelled", "", "CANCELLED", "incomplete"},
-		{"failed", "", "FATAL", "could not build"},
-		{"empty", header, "", "incomplete"},
-		{"missing a day", header + first, "", "no rows for 2025-11-30"},
-		{"wrong month", header + strings.Replace(first, "11/29/2025", "12/29/2025", 1), "", "invalid day"},
-		{"missing disposition", header + strings.Replace(first, "SELLABLE", "", 1), "", "without disposition"},
+	t.Run("a history that starts today asks for nothing", func(t *testing.T) {
+		f := newAmazonFake(t)
+		k := f.kind()
+		r, err := k.read(context.Background(), amazonTestSource(k, t, `,"history_start":"2025-11-03"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if specs := r.streamSpecs(table, r.streamFloor(now), now); len(specs) != 0 {
+			t.Fatalf("reports = %v", specs)
+		}
+	})
+	for _, tc := range []struct{ name, date, status, want string }{
+		{"a day of another month", "12/29/2025", "", "without a day of its range"},
+		{"a day-first date", "30/10/2025", "", "without a day of its range"},
+		{"no date", "", "", "without a day of its range"},
+		{"a report Amazon could not build", "10/30/2025", "FATAL", "could not build"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name+" fails the read", func(t *testing.T) {
 			f := newAmazonFake(t)
-			f.streams = map[string]string{amazonLedger: tc.body}
 			f.status[amazonLedger] = tc.status
-			err := read(t, f).stream(ctx, table, start, now, func(map[string]any) error { return nil })
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want %q", err, tc.want)
+			f.streams = map[string]string{amazonLedger: amazonLedgerFile([]amazonLedgerRow{{tc.date, "DE", "SKU-1", 1}})}
+			if rows, err := read(t, f); err == nil || !strings.Contains(err.Error(), tc.want) || len(rows) != 0 {
+				t.Fatalf("rows = %q, %v; want %q", rows, err, tc.want)
 			}
 		})
 	}

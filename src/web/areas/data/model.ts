@@ -3813,7 +3813,7 @@ export const AMAZON_OPTIONAL_TABLES = [
   [
     "fba_inventory_ledger",
     "FBA inventory ledger",
-    "Daily balances and movements by country and disposition, one report per marketplace each month",
+    "Each day's stock and movements by country, SKU and disposition",
     "dated",
   ],
   [

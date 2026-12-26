@@ -101,6 +101,9 @@ type amazonFake struct {
 	foreignDocs  bool              // report documents are on another host
 	extraTab     bool              // the FBA returns report has a row with an extra value
 	streams      map[string]string // a report stream's document, by report type, whatever its range
+	// ledger is the region's inventory ledger, a line a row, which Amazon
+	// answers with whichever of its marketplaces a report asks for.
+	ledger []amazonLedgerRow
 
 	reports  map[string]*amazonFakeReport
 	queries  []string
@@ -598,6 +601,13 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 	default:
 		if text, ok := f.streams[rep.typ]; ok {
 			b.WriteString(text)
+		} else if rep.typ == amazonLedger {
+			// A range in UTC also holds the day before and after it, which
+			// the marketplace's own midnight puts there.
+			b.WriteString(amazonLedgerFile(slices.DeleteFunc(slices.Clone(f.ledger), func(row amazonLedgerRow) bool {
+				day, _ := amazonLedgerDay(row.date)
+				return !in(day) && !in(day.AddDate(0, 0, 1)) && !in(day.AddDate(0, 0, -1))
+			})))
 		}
 	case amazonListings:
 		b.WriteString("item-name\tseller-sku\tprice\tasin1\n")
@@ -866,10 +876,10 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	// Every optional table chosen: 8 dated streams of 3 months and 3
-	// snapshots, plus 3 reports for each of 6 marketplaces for the ledger.
+	// Every optional table chosen: 9 dated streams of 3 months and 3
+	// snapshots more; the breakdowns ask for no report.
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
-	if !strings.Contains(w, "about 239 reports") {
+	if !strings.Contains(w, "about 224 reports") {
 		t.Fatalf("warning with every stream = %q", w)
 	}
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)
