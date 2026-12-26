@@ -64,6 +64,7 @@ type amazonOrder struct {
 type amazonFakeReport struct {
 	typ          string
 	start, end   time.Time
+	options      map[string]string
 	marketplaces []string
 	polls        int
 }
@@ -100,6 +101,12 @@ type amazonFake struct {
 	foreignDocs  bool              // report documents are on another host
 	extraTab     bool              // the FBA returns report has a row with an extra value
 	streams      map[string]string // a report stream's document, by report type, whatever its range
+	// ledger is the region's inventory ledger, a line a row, which Amazon
+	// answers with whichever of its marketplaces a report asks for.
+	ledger []amazonLedgerRow
+	// ledgerCloses makes a ledger report hold the days that close in its
+	// range, hours after UTC's midnight, not every day the range touches.
+	ledgerCloses bool
 
 	reports  map[string]*amazonFakeReport
 	queries  []string
@@ -237,12 +244,13 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	reportType := r.URL.Query().Get("reportTypes")
 	var create struct {
-		ReportType     string   `json:"reportType"`
-		MarketplaceIDs []string `json:"marketplaceIds"`
-		Start          string   `json:"dataStartTime"`
-		End            string   `json:"dataEndTime"`
-		Query          string   `json:"query"`
-		Token          string   `json:"paginationToken"`
+		Options        map[string]string `json:"reportOptions"`
+		ReportType     string            `json:"reportType"`
+		MarketplaceIDs []string          `json:"marketplaceIds"`
+		Start          string            `json:"dataStartTime"`
+		End            string            `json:"dataEndTime"`
+		Query          string            `json:"query"`
+		Token          string            `json:"paginationToken"`
 	}
 	if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&create)
@@ -266,7 +274,7 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		start, _ := time.Parse(time.RFC3339, create.Start)
 		end, _ := time.Parse(time.RFC3339, create.End)
 		id := "r" + strconv.Itoa(len(f.reports)+1)
-		f.reports[id] = &amazonFakeReport{typ: create.ReportType, start: start, end: end, marketplaces: create.MarketplaceIDs}
+		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
 		f.json(w, http.StatusAccepted, map[string]any{"reportId": id})
 	case op == "getReport":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/reports/")
@@ -596,6 +604,16 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 	default:
 		if text, ok := f.streams[rep.typ]; ok {
 			b.WriteString(text)
+		} else if rep.typ == amazonLedger {
+			// A range in UTC also holds the day before and after it, which
+			// the marketplace's own midnight puts there.
+			b.WriteString(amazonLedgerFile(slices.DeleteFunc(slices.Clone(f.ledger), func(row amazonLedgerRow) bool {
+				day, _ := amazonLedgerDay(row.date)
+				if f.ledgerCloses {
+					return !in(day.AddDate(0, 0, 1))
+				}
+				return !in(day) && !in(day.AddDate(0, 0, 1)) && !in(day.AddDate(0, 0, -1))
+			})))
 		}
 	case amazonListings:
 		b.WriteString("item-name\tseller-sku\tprice\tasin1\n")
@@ -864,10 +882,10 @@ func TestAmazonSellerFirstReadWarning(t *testing.T) {
 	if !strings.Contains(w, "about 194 reports") || !strings.Contains(w, "3.1 hours") {
 		t.Fatalf("warning = %q", w)
 	}
-	// Every optional table chosen: 8 dated streams of 3 months and 3
+	// Every optional table chosen: 9 dated streams of 3 months and 3
 	// snapshots more; the breakdowns ask for no report.
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: amazonOptional()}), now, all)
-	if !strings.Contains(w, "about 221 reports") {
+	if !strings.Contains(w, "about 224 reports") {
 		t.Fatalf("warning with every stream = %q", w)
 	}
 	w = amazonFirstReadWarning(read(old, 6, AmazonSellerSettings{ExtraTables: []string{"storage_fees"}, ReportMonths: 18}), now, all)

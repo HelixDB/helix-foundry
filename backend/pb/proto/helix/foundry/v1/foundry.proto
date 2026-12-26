@@ -1989,6 +1989,14 @@ message SyncConnectorRequest {
   // (GetConnectorSync). An API source or a Clay source refuses it
   // (FAILED_PRECONDITION): it syncs when pieces arrive.
   bool follow_up = 4;
+  // Read only the daily reports' days window_start to window_end (both
+  // inclusive, YYYY-MM-DD, set together): those days are replaced by what
+  // the source returns and every other row and table stays, as do the
+  // change cursor and the settings. For a source that has read them in full
+  // once; Google Ads takes it (FAILED_PRECONDITION elsewhere). Not with
+  // full or follow_up.
+  string window_start = 5;
+  string window_end = 6;
 }
 message ConnectorSyncResponse {
   ConnectorSync sync = 1;

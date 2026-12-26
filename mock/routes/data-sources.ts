@@ -198,7 +198,7 @@ import { layout, type Listed } from "./data-files";
 //   lacks read_returns, read_inventory and read_shopify_payments_payouts,
 //   "noprotected" isn't approved for protected customer data (the order
 //   tables and customers can't be read), "nopayments" is a store without
-//   Shopify Payments (payouts, balance transactions and disputes can't be
+//   Shopify Payments (balances, payouts, balance transactions and disputes can't be
 //   read), "hidden" reads customers without their names (the test warns),
 //   and "nothing" has none of the scopes Helix reads with (the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
@@ -324,6 +324,7 @@ export const kinds: MockKind[] = [
   { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
   { name: "google_ads", displayName: "Google Ads", requiresPro: false },
+  { name: "microsoft_ads", displayName: "Microsoft Ads", requiresPro: false },
   {
     name: "amazon_seller",
     displayName: "Amazon Seller Central",
@@ -401,6 +402,26 @@ const object = (
   columns,
   rows,
 });
+
+const microsoftAdsObjects = [
+  object(
+    "campaign_daily",
+    ["account_id", "campaign_id", "date"],
+    [
+      "account_id",
+      "campaign_id",
+      "campaign_name",
+      "date",
+      "currency_code",
+      "spend",
+      "impressions",
+      "clicks",
+      "conversions",
+      "all_conversions_qualified",
+    ],
+    90,
+  ),
+];
 
 const mollieScopes = new Map([
   ["settlements", "settlements.read"],
@@ -7524,6 +7545,7 @@ const shopifyObjects: [
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
+  ["order_journeys", 1240, [["order_id", "orders"]]],
   [
     "order_lines",
     2875,
@@ -7542,6 +7564,15 @@ const shopifyObjects: [
     [
       ["order_id", "orders"],
       ["location_id", "locations"],
+    ],
+  ],
+  [
+    "fulfillment_lines",
+    2650,
+    [
+      ["order_id", "orders"],
+      ["fulfillment_id", "fulfillments"],
+      ["line_item_id", "order_lines"],
     ],
   ],
   [
@@ -7575,6 +7606,16 @@ const shopifyObjects: [
       ["line_item_id", "order_lines"],
     ],
   ],
+  ["abandoned_checkouts", 210, []],
+  [
+    "abandoned_checkout_lines",
+    388,
+    [
+      ["checkout_id", "abandoned_checkouts"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
+    ],
+  ],
   ["customers", 918, []],
   ["products", 46, []],
   [
@@ -7605,6 +7646,7 @@ const shopifyObjects: [
   ],
   ["locations", 2, []],
   ["discounts", 12, []],
+  ["payments_balances", 2, []],
   ["payouts", 180, []],
   [
     "balance_transactions",
@@ -7623,15 +7665,24 @@ const shopifyTables = (): ApiObject[] => [
 ];
 const shopifyOrderTables = [
   "orders",
+  "order_journeys",
   "order_lines",
   "shipping_lines",
   "order_transactions",
   "refunds",
   "fulfillments",
+  "fulfillment_lines",
   "refund_lines",
   "sales",
   "returns",
   "return_lines",
+];
+
+const shopifyProtectedTables = [
+  ...shopifyOrderTables,
+  "abandoned_checkouts",
+  "abandoned_checkout_lines",
+  "customers",
 ];
 
 /** shopify.go's shopifyLacks: a table unavailable without scope. */
@@ -7760,10 +7811,11 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
     );
   }
   if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+    lack(SHOPIFY_PROTECTED, ...shopifyProtectedTables);
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -9946,6 +9998,12 @@ const amazonTables: {
   ...(
     [
       ["fba_fee_estimates", ["sku", "amazon_store"], "snapshot", 96],
+      [
+        "fba_inventory_ledger",
+        ["date", "location", "fnsku", "msku", "disposition", "store"],
+        "dated",
+        4500,
+      ],
       ["storage_fees", ["month", "fnsku", "fulfillment_center"], "dated", 240],
       [
         "long_term_storage_fees",
@@ -12454,6 +12512,66 @@ export function prepare(
       return prepareMetaAds(raw, workspaceId);
     case "google_ads":
       return prepareGoogleAds(raw, workspaceId);
+    case "microsoft_ads": {
+      const clientId = String(raw.clientId || "")
+        .trim()
+        .toLowerCase();
+      const customerId = String(raw.customerId || "").trim();
+      const accountId = String(raw.accountId || "").trim();
+      const historyStart = String(raw.historyStart || "").trim();
+      if (
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(clientId) ||
+        ![customerId, accountId].every(
+          (id) =>
+            /^[1-9][0-9]*$/.test(id) &&
+            BigInt(id) <= BigInt("9223372036854775807"),
+        )
+      ) {
+        return invalid(
+          "enter the Entra application ID and numeric Microsoft Advertising customer and account IDs",
+        );
+      }
+      const start = new Date(historyStart + "T00:00:00Z"),
+        settled = isoDay(new Date(Date.now() - 2 * 86_400_000));
+      if (
+        historyStart &&
+        (isNaN(start.getTime()) ||
+          isoDay(start) !== historyStart ||
+          historyStart > settled)
+      )
+        return invalid(
+          "history start must be YYYY-MM-DD and at least two days ago",
+        );
+      const secret = String(raw.credentialsJson || "").trim();
+      try {
+        const grant = JSON.parse(secret);
+        if (
+          !["client_secret", "refresh_token", "developer_token"].every(
+            (key) =>
+              typeof grant?.[key] === "string" &&
+              /^[!-~]+$/.test(grant[key].trim()),
+          )
+        )
+          throw new Error();
+      } catch {
+        return invalid(
+          "enter the Microsoft Ads client secret, refresh token and developer token",
+        );
+      }
+      return {
+        kind,
+        settings: {
+          microsoftAds: {
+            clientId,
+            customerId,
+            accountId,
+            ...(historyStart ? { historyStart } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
@@ -12883,6 +13001,29 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("microsoftAds" in s) {
+    // A refresh token containing "expired" is past its 90 days, and a client
+    // secret containing "bad" is refused, as microsoft_ads.go says each.
+    const grant = JSON.parse(src.secret);
+    if (grant.client_secret.includes("bad"))
+      return {
+        ...refused(
+          "Microsoft doesn't accept this application ID and client secret, or the secret expired; check them and enter them again",
+        ),
+        rejected: true,
+      };
+    if (grant.refresh_token.includes("expired"))
+      return {
+        ...refused(
+          "Microsoft no longer accepts the refresh token: one lasts about 90 days, less if it is revoked; get a new refresh token and enter it with the client secret and developer token",
+        ),
+        rejected: true,
+      };
+    return {
+      discovery: apiDiscovery(microsoftAdsObjects, {}, () => true),
+      settings: s,
+    };
+  }
   if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
@@ -13335,6 +13476,7 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   }
   if (src.kind === "paypal") return "";
+  if (src.kind === "microsoft_ads") return "Microsoft Ads OAuth";
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
@@ -13525,6 +13667,7 @@ export function syncTables(
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
           shopify: shopifyTables(),
           meta_ads: metaAdsObjects,
+          microsoft_ads: microsoftAdsObjects,
           google_ads: googleAdsTables.map((t) =>
             object(t.name, t.key, t.columns, t.rows),
           ),
