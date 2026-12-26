@@ -1065,6 +1065,39 @@ test("connects Mollie with settlement-only read access", async ({ page }) => {
   for (const body of bodies) expect(body).not.toContain(token);
 });
 
+test("connects an eBay seller, whom eBay asks to sign in the EU", async ({
+  page,
+}) => {
+  const secret = "synthetic-cert-0042";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=ebay");
+  const form = addData(page);
+  await form.getByLabel("App ID (client ID)").fill("synthetic-app");
+  await form.getByLabel("Marketplace ID").fill("EBAY_DE");
+  await form.getByLabel("Cert ID (client secret)").fill(secret);
+  await form.getByLabel("Refresh token").fill("synthetic-refresh");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByText("eBay requires a signing key for this seller"),
+  ).toBeVisible();
+  await form.getByLabel(/^Signing key JWE/).fill("synthetic-jwe");
+  await form.getByLabel(/^Signing private key/).fill("synthetic-key");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByRole("checkbox", { name: /^transactions/ }),
+  ).toBeChecked();
+  await form.getByRole("checkbox", { name: /^orders/ }).uncheck();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(2);
+  await expect(tables).toContainText("payouts");
+  for (const body of bodies) expect(body).not.toContain(secret);
+});
+
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
   page,
 }) => {
