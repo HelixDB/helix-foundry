@@ -340,6 +340,7 @@ function MetaAdsChoices({
 function ShopifyFields({
   form,
   update,
+  change,
   keyFocus,
   credentialRequired,
   secretHint,
@@ -347,6 +348,7 @@ function ShopifyFields({
 }: {
   form: Extract<Form, { kind: "shopify" }>;
   update: (key: string, value: string) => void;
+  change: (patch: Partial<Form>) => void;
   keyFocus: { "data-autofocus"?: string };
   credentialRequired: boolean;
   secretHint?: string;
@@ -408,6 +410,27 @@ function ShopifyFields({
           Defaults to two years back; only daily sessions use this date.
         </small>
       </label>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.sales}
+            onChange={(e) =>
+              change({ sales: e.target.checked } as Partial<Form>)
+            }
+          />
+          <span>
+            Sales
+            <small>
+              A sales table with a row for every item, shipping and other amount
+              an order, edit, refund or return added or took away, dated when it
+              happened. It has more rows than any other table: past the most a
+              table may hold (2,000,000 hosted), it doesn’t sync, the
+              connection’s syncs say so, and the other tables still sync.
+            </small>
+          </span>
+        </label>
+      </div>
     </>
   );
 }
@@ -2508,6 +2531,7 @@ export function ConnectionForm({
           <ShopifyFields
             form={form}
             update={update}
+            change={change}
             keyFocus={keyFocus}
             credentialRequired={credentialRequired}
             secretHint={secretHint}

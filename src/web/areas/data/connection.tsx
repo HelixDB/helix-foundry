@@ -307,6 +307,9 @@ function details(
         value: config.shopify.clientId || "A custom app’s access token",
         mono: !!config.shopify.clientId,
       },
+      ...(config.shopify.sales
+        ? [{ label: "Optional tables", value: "Sales" }]
+        : []),
     );
   if (config && "salesforce" in config)
     items.push(

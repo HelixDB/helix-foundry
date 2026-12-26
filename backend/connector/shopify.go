@@ -21,12 +21,13 @@ import (
 // 2026-01-01), or a custom app's Admin API access token made in the
 // Shopify admin before then. It reads the store's orders with their lines,
 // shipping lines, transactions, refunds, refunds to the line (the refund
-// and return agreements' sales), returns, fulfillments and their lines, and
-// first and last visits; its abandoned checkouts; customers; products,
-// variants and inventory; purchase orders; discounts; locations; and Shopify
-// Payments balances, payouts, balance transactions and disputes, as far as
-// the app's access scopes and protected customer data access allow. It keeps
-// no documents.
+// and return agreements' sales), every agreement's sales when asked to
+// (ShopifySettings.Sales), returns, fulfillments and their lines, and first
+// and last visits; its abandoned checkouts; customers; products, variants
+// and inventory; purchase orders; discounts; locations; and Shopify Payments
+// balances, payouts, balance transactions and disputes, as far as the app's
+// access scopes and protected customer data access allow. It keeps no
+// documents.
 //
 // The large tables come from bulk operations (shopify_bulk.go): one JSONL
 // file per group, which Shopify writes without the paging cap (25,000) or
@@ -76,11 +77,12 @@ var shopifyShopRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com
 // ShopifySettings are a Shopify connector's stored settings: its store
 // and, for a Dev Dashboard app, its Client ID. The secret is that app's
 // Client secret when ClientID is set, else a custom app's Admin API access
-// token.
+// token. Sales adds the sales table, which grows faster than any other.
 type ShopifySettings struct {
 	Shop         string `json:"shop"`
 	ClientID     string `json:"client_id,omitempty"`
 	HistoryStart string `json:"history_start,omitempty"`
+	Sales        bool   `json:"sales,omitempty"`
 }
 
 // name is the store's name, the domain's first label.
@@ -117,7 +119,7 @@ func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start")
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start and whether to read sales")
 	}
 	shop, err := shopifyShop(s.Shop)
 	if err != nil {
@@ -283,6 +285,9 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	var d Discovery
 	for _, t := range shopifyTables {
+		if t.name == shopifySales && !c.s.Sales {
+			continue
+		}
 		if why[t.name] != "" {
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why[t.name]})
 			continue
@@ -401,7 +406,8 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
 // leaves out was deleted, and goes. The fulfillments' lines and the sessions
-// report come last, and one that fails, fails alone (TableFailer).
+// report come last, and one that fails, fails alone (TableFailer), as sales
+// past what one table may hold do.
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -418,10 +424,18 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	write := func(table string, row map[string]any) error {
-		if w := rows[table]; w != nil && asked[table] {
-			return w.Write(row)
+		w := rows[table]
+		if w == nil || !asked[table] {
+			return nil
 		}
-		return nil
+		err := w.Write(row)
+		if f, ok := w.(TableFailer); ok && err != nil && table == shopifySales {
+			// Failed here, the sales go no further and the pass goes on, so
+			// the store isn't read again for the other tables.
+			asked[table] = false
+			return f.FailTable(&TableLimitError{Message: "table " + table + " can't be synced: " + err.Error(), Err: err})
+		}
+		return err
 	}
 	if !c.granted("read_all_orders") {
 		// Kept: orders older than Shopify's window that the read can't see,

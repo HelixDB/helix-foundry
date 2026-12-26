@@ -21724,6 +21724,10 @@
         "historyStart": {
           "type": "string",
           "description": "First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years\nbefore the day the connector is saved. It does not bound other tables."
+        },
+        "sales": {
+          "type": "boolean",
+          "description": "Also sync sales: one row per sale of every order's agreements, its\norder's, edits', refunds' and returns'. The largest table: a store with\nmore sales than one table may hold fails that table alone."
         }
       },
       "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns,\nfulfillments and their lines, and first and last visits; abandoned\ncheckouts; customers; products, variants and inventory; purchase orders;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."

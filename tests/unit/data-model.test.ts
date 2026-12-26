@@ -2601,6 +2601,7 @@ describe("credential forms", () => {
       clientId: "",
       apiKey: "",
       historyStart: "",
+      sales: false,
     });
     const form = {
       ...emptyForm("shopify"),
@@ -2615,8 +2616,16 @@ describe("credential forms", () => {
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
+    // Sales are kept once chosen, both ways.
+    expect(toConfig({ ...form, sales: true } as ConnectionForm)).toMatchObject({
+      shopify: { sales: true },
+    });
+    expect(
+      formFromConfig("shopify", { shopify: { sales: true } }),
+    ).toMatchObject({ sales: true });
     const stored = {
       shopify: {
         shop: "acme.myshopify.com",

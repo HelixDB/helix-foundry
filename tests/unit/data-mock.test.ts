@@ -2431,6 +2431,7 @@ describe("testing and creating", () => {
         clientId: "abc123",
         apiKey: "",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
     expect(all.discovery.unavailable).toEqual([
@@ -2479,6 +2480,15 @@ describe("testing and creating", () => {
       "payout_id>payouts.id",
       "order_transaction_id>order_transactions.id",
     ]);
+    // The sales table is there only once it is chosen, after refund_lines.
+    const chosen = tested({
+      shopify: { ...app().shopify, sales: true },
+    });
+    expect(chosen.config.shopify.sales).toBe(true);
+    const names = Object.keys(keys(chosen));
+    expect(names.filter((n) => n !== "sales")).toEqual(Object.keys(keys(all)));
+    expect(names[names.indexOf("refund_lines") + 1]).toBe("sales");
+    expect(links(chosen, "sales")).toEqual(links(chosen, "refund_lines"));
     // A custom app's token needs no Client ID.
     expect(
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
@@ -2489,6 +2499,7 @@ describe("testing and creating", () => {
         clientId: "",
         apiKey: "",
         historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        sales: false,
       },
     });
 
@@ -2572,6 +2583,7 @@ describe("testing and creating", () => {
         clientId: "abc123",
         apiKey: "",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
     syncOf(c.id, GLOBEX);
@@ -2583,6 +2595,23 @@ describe("testing and creating", () => {
       rowCount: "1240",
       primaryKey: ["id"],
     });
+    // Without sales, no sync writes them; an edit that asks for them does.
+    const synced = () =>
+      ok<{ connector: Connector }>(
+        call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+      ).connector.tables!.map((t) => t.name);
+    expect(synced()).not.toContain("sales");
+    for (const sales of [true, false]) {
+      ok(
+        call("PATCH", `${base(GLOBEX)}/connectors/${c.id}`, {
+          config: {
+            shopify: { ...(c.config as { shopify: object }).shopify, sales },
+          },
+        }),
+      );
+      vi.advanceTimersByTime(3000);
+      expect(synced().includes("sales")).toBe(sales);
+    }
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
     ).not.toContain(secret());

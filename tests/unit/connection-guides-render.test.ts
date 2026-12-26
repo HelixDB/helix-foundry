@@ -321,6 +321,8 @@ describe("SaaS guides", () => {
     expect(out).toContain("foundry.sync.max_rows_per_table");
     expect(out).not.toContain("10,000,000");
     expect(out).toContain("ShopifyQL");
+    // The sales table is a choice of the form under it.
+    expect(out).toContain("with Sales ticked below");
   });
 
   it("Klaviyo asks for a Read-Only private key and says what limits the history and reports", async () => {

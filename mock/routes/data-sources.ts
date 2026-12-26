@@ -201,6 +201,7 @@ import { layout, type Listed } from "./data-files";
 //   Shopify Payments (balances, payouts, balance transactions and disputes can't be
 //   read), "hidden" reads customers without their names (the test warns),
 //   and "nothing" has none of the scopes Helix reads with (the test fails).
+//   Its sales table is read only with `sales` on.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -7586,6 +7587,17 @@ const shopifyObjects: [
       ["shipping_line_id", "shipping_lines"],
     ],
   ],
+  [
+    "sales",
+    3310,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+      ["shipping_line_id", "shipping_lines"],
+    ],
+  ],
   ["returns", 23, [["order_id", "orders"]]],
   [
     "return_lines",
@@ -7662,6 +7674,7 @@ const shopifyOrderTables = [
   "fulfillments",
   "fulfillment_lines",
   "refund_lines",
+  "sales",
   "returns",
   "return_lines",
 ];
@@ -7778,6 +7791,7 @@ function prepareShopify(
       shopify: {
         ...store,
         ...(clientId ? { clientId } : {}),
+        ...(raw.sales === true ? { sales: true } : {}),
       },
     },
     secret,
@@ -7828,9 +7842,9 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
 // protected customer data (orders and customers can't be read),
 // "nopayments" is a store without Shopify Payments, "hidden" reads
 // customers without their names (a warning), and "nothing" has none of the
-// scopes Helix reads with.
+// scopes Helix reads with. The sales table is there only when it is chosen.
 function discoverShopify(
-  s: { shop?: string; clientId?: string },
+  s: ShopifyConnectorConfig,
   secret: string,
 ): ConnectorDiscovery | SourceError {
   const shop = s.shop || "";
@@ -7858,7 +7872,7 @@ function discoverShopify(
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
-    shopifyTables(),
+    shopifyTables().filter((t) => t.name !== "sales" || s.sales),
     Object.fromEntries(
       shopifyObjects.map(([name, , links]) => [
         name,

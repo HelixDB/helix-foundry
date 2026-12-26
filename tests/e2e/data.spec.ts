@@ -2723,6 +2723,10 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(form.getByRole("alert")).toContainText("Enable bulk queries");
   // Without read_all_orders the order tables are read, with a warning.
   await key.fill(secret("e2eShopifynoallnopayments"));
+  // The sales table is off until it is chosen.
+  const sales = form.getByRole("checkbox", { name: /^Sales/ });
+  await expect(sales).not.toBeChecked();
+  await sales.check();
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
     "payments_balances: the store doesn't use Shopify Payments",
@@ -2746,6 +2750,8 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   expect(
     bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
   ).toBe(true);
+  await expect(page.getByText("Optional tables")).toBeVisible();
+  expect(bodies.some((body) => body.includes('"sales":true'))).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 
