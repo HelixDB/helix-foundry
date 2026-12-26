@@ -89,16 +89,22 @@ func TestPayPalFailsAFullDisputeList(t *testing.T) {
 	}
 }
 
-// A dispute list PayPal refuses costs only the disputes table.
+// A dispute list or detail PayPal refuses costs only the disputes table.
 func TestPayPalFailsDisputesAlone(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-	}))
-	defer server.Close()
-	k := &paypalKind{base: server.URL, http: server.Client()}
-	var limit *TableLimitError
-	if err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
-		t.Fatalf("err = %v", err)
+	for _, refused := range []string{paypalDisputePath, paypalDisputePath + "/D1"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == refused {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"items":[{"dispute_id":"D1"}],"links":[]}`)
+		}))
+		defer server.Close()
+		k := &paypalKind{base: server.URL, http: server.Client()}
+		var limit *TableLimitError
+		if err := k.disputes(t.Context(), &paypalAuth{}, time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
+			t.Fatalf("%s: err = %v", refused, err)
+		}
 	}
 }
 
