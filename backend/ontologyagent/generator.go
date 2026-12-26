@@ -1167,6 +1167,19 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 				}
 			}
 		}
+		// A download that failed names its table too: the retry's message is
+		// all a user sees of why the load is not moving.
+		var unread *unreadError
+		var failure *ontologygen.Failure
+		if errors.As(err, &unread) && errors.As(err, &failure) && !failure.Permanent {
+			for _, pin := range read {
+				if pin.S3Key == unread.key {
+					failure.Message = "could not read the synced data of " +
+						strconv.Quote(TableDisplayName(names[pin.ConnectorID], pin.Table)) + "; Helix will retry"
+					break
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	return out, read, nil

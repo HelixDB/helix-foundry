@@ -524,7 +524,8 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
 		<-ctx.Done()
 	}
-	if !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut) {
+	timedOut := !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut)
+	if timedOut {
 		// The attempt's own deadline ended whatever call was running, which
 		// would otherwise read as that call's failure (an agent "unavailable").
 		limit := t.cfg.Timeout.String()
@@ -603,6 +604,11 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		retryAt := t.now().Add(unreachableRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case timedOut && a.wroteChunk:
+		// A load larger than one attempt's time finishes over several: a
+		// retry skips the stored chunks, so only attempts that wrote none count.
+		retryAt := t.now().Add(t.cfg.RetryBackoff)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 	case job.Attempts < maxAttempts:
 		retryAt := t.now().Add(t.cfg.RetryBackoff << (job.Attempts - 1))
 		outcome.RetryAt, outcome.Error = &retryAt, f.Message
