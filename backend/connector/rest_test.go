@@ -47,6 +47,9 @@ func TestRESTRejectsUnsafeDefinitions(t *testing.T) {
 		{`,"window":{"column":"id","days":1,"timezone":"Local"}`, "IANA timezone"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"skip_missing":true}`, "only to child"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"columns":["id"],"project":{"id":"values.0"}}`, "cannot be used together"},
+		{`,"root":{"name":"root","path":"/rows","key":["id"],"empty_keys":["id"]}`, "root.empty_keys"},
+		{`,"root":{"name":"root","path":"/rows","key":["day","page"],"empty_keys":["visits"]}`, "root.empty_keys"},
+		{`,"root":{"name":"root","path":"/rows","key":["day","page"],"empty_keys":["page","page"]}`, "root.empty_keys"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"pagination":{"cursor_params":{"c":"next"}}}`, "complete REST pagination"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"c":"fixed"},"pagination":{"cursor_params":{"c":"next"},"has_more":"more"}}`, "non-fixed query"},
 		{`,"root":{"name":"root","path":"/rows","key":["id"],"query":{"p":"fixed"},"pagination":{"page_param":"p","page_path":"page","total_pages":"pages"}}`, "fixed query"},
@@ -699,6 +702,32 @@ func TestRESTRefusesNumbersThatAreNoKey(t *testing.T) {
 		kind, src := restPageSource(t, `[{"id":`+key+`}]`, `"root":{"name":"rows","path":"/rows","key":["id"]}`)
 		if _, err := kind.Discover(t.Context(), src); err == nil || !strings.Contains(err.Error(), "without a usable key: id") {
 			t.Errorf("key %s: %v", key, err)
+		}
+	}
+}
+
+// empty_keys lets a named part of a composite key be the empty string, a
+// bucket of its own, and nothing else that is no key.
+func TestRESTEmptyKeyPart(t *testing.T) {
+	const root = `"root":{"name":"rows","path":"/rows","key":["day","page"],"empty_keys":["page"]}`
+	kind, src := restPageSource(t, `[{"day":"2026-01-01","page":""},{"day":"2026-01-01","page":"/"}]`, root)
+	var rows []string
+	if _, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"day", "page"}, Learned: true}, rowsInto(&rows)); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`{"day":"2026-01-01","page":""}`, `{"day":"2026-01-01","page":"/"}`}; !reflect.DeepEqual(rows, want) {
+		t.Fatalf("stored %q, want %q", rows, want)
+	}
+
+	for body, want := range map[string]string{
+		`[{"day":"2026-01-01","page":null}]`:                              "without a usable key: page",
+		`[{"day":"2026-01-01"}]`:                                          "without a usable key: page",
+		`[{"day":"","page":""}]`:                                          "without a usable key: day",
+		`[{"day":"2026-01-01","page":""},{"day":"2026-01-01","page":""}]`: "it repeats a row key",
+	} {
+		kind, src := restPageSource(t, body, root)
+		if _, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"day", "page"}, Learned: true}, rowsInto(new([]string))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", body, err, want)
 		}
 	}
 }

@@ -594,6 +594,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>catalog_management</code> too, and enter the catalog’s ID below.
       </li>
       <li>
+        If Meta bills your business by monthly invoice, tick{" "}
+        <strong>Monthly invoices</strong> to sync invoices and credit memos from
+        the configured history start. The token must have access to billing data
+        for the business. Foundry skips documents that also bill unselected ad
+        accounts, because Meta does not split the total by account. Card
+        receipts and PDFs are not included.
+      </li>
+      <li>
         Under <strong>Breakdowns</strong>, tick region, device or hour of day to
         sync each ad’s daily results by it too. Meta builds one report for each,
         so each one ticked makes syncs take longer.
@@ -683,9 +691,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         scopes, leave the redirect URLs empty and click <strong>Release</strong>
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
-        <code>read_inventory</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code> and, for Shopify Payments,{" "}
-        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
+        , <code>read_locations</code>, <code>read_discounts</code> and, for
+        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
@@ -731,17 +739,18 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
-        attribution; customers; products, variants and inventory; abandoned
-        checkouts; discounts; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The ShopifyQL <code>daily_sessions</code>{" "}
-        table reads complete UTC days starting at Sessions history start (two
-        years back if blank); every sync reads that whole history again. Shopify
-        requires <code>read_reports</code> and Level 2 protected customer data
-        access even though this report reads only aggregate session counts.
-        Foundry doesn’t read fulfillment orders’ lines yet. A table holds up to
-        2,000,000 rows hosted, and as many as a local install’s{" "}
-        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
-        the cap first. Uninstall the app to revoke Foundry’s access.
+        attribution; customers; products, variants and inventory; purchase
+        orders; abandoned checkouts; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete UTC days starting at
+        Sessions history start (two years back if blank); every sync reads that
+        whole history again. Shopify requires <code>read_reports</code> and
+        Level 2 protected customer data access even though this report reads
+        only aggregate session counts. Foundry doesn’t read fulfillment orders’
+        lines yet. A table holds up to 2,000,000 rows hosted, and as many as a
+        local install’s <code>foundry.sync.max_rows_per_table</code> allows:
+        order lines reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),
@@ -818,10 +827,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         variations, flows with their actions and messages, metrics, coupons and
         their codes, and the events of the metrics you choose (Placed Order
         unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day, each metric’s count and value by
-        day and by the channel it is attributed to, each message’s email metrics
-        and attributed orders by month (from two years back), and the chosen
-        segments’ membership by day.
+        message’s, each flow message’s by day and by month (the latest 36
+        months), each metric’s count and value by day and by the channel it is
+        attributed to, each message’s email metrics and attributed orders by
+        month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.
@@ -888,6 +897,26 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Apollo to revoke Foundry’s access.
       </li>
     </ol>
+  ),
+  mollie: () => (
+    <>
+      <p>
+        Create an{" "}
+        <External href="https://docs.mollie.com/reference/authentication">
+          advanced access token
+        </External>{" "}
+        in Mollie at organization level (not limited to one payment profile).
+        For settlement reconciliation, grant <code>settlements.read</code>,{" "}
+        <code>payments.read</code>, <code>refunds.read</code>,{" "}
+        <code>balances.read</code> and <code>profiles.read</code>, plus{" "}
+        <code>invoices.read</code> for Mollie’s invoices to you. Paste the token
+        below, then test the connection.
+      </p>
+      <p>
+        The test shows the tables the token can read and the scopes needed for
+        the others. Open and next are observations, not additional payouts.
+      </p>
+    </>
   ),
   sevdesk: () => (
     <ol>
@@ -1699,6 +1728,28 @@ db.createUser({
       </>
     );
   },
+  paypal: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://developer.paypal.com/dashboard/applications/live">
+          PayPal developer dashboard
+        </External>
+        , create or open a live REST app for your merchant account.
+      </li>
+      <li>
+        Enable Transaction Search and seller Disputes read access. Balances,
+        daily summary and balance and net activity summary require their
+        respective reporting permissions. A connection test shows which tables
+        the app can read.
+      </li>
+      <li>
+        Copy the app’s client ID and secret. Choose a history start in the last
+        three years. Foundry reads only; it does not make payments or change
+        disputes.
+      </li>
+    </ol>
+  ),
   amazon_seller: () => (
     <ol>
       <li>

@@ -133,6 +133,10 @@ func (f *googleAdsFake) answer(r *http.Request) (int, string) {
 			f.t.Errorf("search body: %v", err)
 		}
 		f.asked = append(f.asked, customer+" "+r.Header.Get("login-customer-id")+": "+body.Query)
+		// Google selects a recommendation's impact whole, none of its fields.
+		if strings.Contains(body.Query, "recommendation.impact.") {
+			return http.StatusBadRequest, `[{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Request contains an invalid argument."}}]`
+		}
 		if f.hook != nil {
 			if status, out, ok := f.hook(customer, body.Query); ok {
 				return status, out
@@ -825,6 +829,17 @@ func TestGoogleAdsSync(t *testing.T) {
 		// A day Google names no region for is "" apart from the region's.
 		if !slices.Equal(regions, []string{"2826/20339 2", "2826/ 1"}) {
 			t.Fatalf("regions = %v", regions)
+		}
+	})
+
+	t.Run("recommendations select their impact once, whole", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		if _, err := sync(t, f, "recommendations"); err != nil {
+			t.Fatal(err)
+		}
+		if q := f.took()[0]; !strings.HasSuffix(q, ": SELECT recommendation.resource_name, recommendation.type, recommendation.campaign, "+
+			"recommendation.ad_group, recommendation.dismissed, recommendation.impact FROM recommendation") {
+			t.Fatalf("query = %s", q)
 		}
 	})
 

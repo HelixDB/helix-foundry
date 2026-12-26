@@ -67,17 +67,21 @@ type memoryStore struct {
 	// progress are the progress writes, as sync@worker; failProgress fails
 	// every one.
 	progress     []string
+	states       []model.ConnectorSyncState
 	failProgress error
 }
 
-func (m *memoryStore) MarkConnectorSyncProgress(_ context.Context, id, workerID string) error {
+func (m *memoryStore) MarkConnectorSyncProgress(_ context.Context, id, workerID string, state model.ConnectorSyncState, read bool) error {
 	switch {
 	case m.failProgress != nil:
 		return m.failProgress
 	case workerID != m.leaseOwner:
 		return foundrystore.ErrNotFound
 	}
-	m.progress = append(m.progress, id+"@"+workerID)
+	m.states = append(m.states, state)
+	if read {
+		m.progress = append(m.progress, id+"@"+workerID)
+	}
 	return nil
 }
 

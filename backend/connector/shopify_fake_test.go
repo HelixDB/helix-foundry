@@ -26,7 +26,8 @@ var (
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
 	"read_inventory", "read_locations", "read_discounts", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
-	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts"}
+	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
+	"read_inventory_purchase_orders"}
 
 // shopifyFakeOp is a bulk read the fake store started: its read's name
 // (shopifyOp.name), text, grouping and the answers it gives in turn.
@@ -81,7 +82,13 @@ type shopifyStore struct {
 	noPayments      bool
 	deniedPayments  bool
 	deniedCheckouts bool
-	customer        string // the probe's customer node, JSON; "" for none
+	// purchaseOrders are the pages of purchase orders, purchaseLines the
+	// second page of an order's lines.
+	purchaseOrders     []string
+	purchaseLines      string
+	deniedPurchases    bool
+	forbiddenPurchases bool
+	customer           string // the probe's customer node, JSON; "" for none
 
 	// bulk are each read's file, full and changed (a read with a filter);
 	// ends how each of its next reads ends (COMPLETED once they run out),
@@ -154,7 +161,7 @@ func (s *shopifyStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case strings.HasPrefix(r.URL.Path, "/bulk/"):
 		s.download(w, r)
-	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json":
+	case r.URL.Path == "/admin/api/"+shopifyVersion+"/graphql.json", r.URL.Path == "/admin/api/"+shopifyPurchaseVersion+"/graphql.json":
 		s.graphql(w, r)
 	default:
 		s.t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -173,7 +180,10 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 	}
 	q := body.Query
 	s.queries = append(s.queries, q)
-	w.Header().Set("X-Shopify-API-Version", shopifyVersion)
+	if strings.Contains(q, "PurchaseOrder") != strings.Contains(r.URL.Path, shopifyPurchaseVersion) {
+		s.t.Errorf("%s asked of %s", q, r.URL.Path)
+	}
+	w.Header().Set("X-Shopify-API-Version", strings.Split(r.URL.Path, "/")[3])
 	if r.Header.Get("X-Shopify-Access-Token") != s.token || s.unauthorized > 0 {
 		s.unauthorized = max(s.unauthorized-1, 0)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -252,6 +262,32 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
 	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
 		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `null`, `[{"message":"Field 'inventoryPurchaseOrders' doesn't exist on type 'QueryRoot'","extensions":{"code":"undefinedField"}}]`
+	case strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
+		return `{"inventoryPurchaseOrders":{"nodes":[]}}`, ""
+	case strings.HasPrefix(q, "query PurchaseOrders("):
+		if strings.Count(q, "nodes { id ") != 2 {
+			s.t.Errorf("purchase orders and lines asked without their ids: %s", q)
+		}
+		page := 0
+		if after, ok := vars["after"].(string); ok {
+			page, _ = strconv.Atoi(after)
+		}
+		if page >= len(s.purchaseOrders) {
+			return `{"inventoryPurchaseOrders":{"nodes":[],"pageInfo":{"hasNextPage":false}}}`, ""
+		}
+		return s.purchaseOrders[page], ""
+	case strings.HasPrefix(q, "query PurchaseOrderLines("):
+		if !strings.Contains(q, "nodes { id ") {
+			s.t.Errorf("order lines asked without their ids: %s", q)
+		}
+		if vars["id"] != "gid://shopify/InventoryPurchaseOrder/801" || vars["after"] != "l" {
+			s.t.Errorf("order lines asked with %v", vars)
+		}
+		return s.purchaseLines, ""
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -542,7 +578,7 @@ func shopifyLines(lines ...string) string { return strings.Join(lines, "\n") + "
 func shopifyFullStore(t *testing.T) *shopifyStore {
 	s := newShopifyStore(t)
 	s.bulk["orders"] = shopifyLines(
-		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,`+
+		`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001","updatedAt":"2026-12-01T00:00:00Z","test":false,"taxesIncluded":true,`+
 			`"customer":{"id":"gid://shopify/Customer/7"},"totalPriceSet":{"shopMoney":{"amount":"30.00"},"presentmentMoney":{"amount":"27.50"}},`+
 			`"tags":["vip"],"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE","status":"SUCCESS",`+
 			`"paymentId":"pay-11","authorizationCode":"AUTH-11","amountSet":{"shopMoney":{"amount":"30.00","currencyCode":"USD"}},"fees":[]}],`+
@@ -608,6 +644,18 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+strings.Replace(visit(`{"source":"google"}`), "10-30", "10-31", 1)+`}}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
+	line := func(id, quantity int) string {
+		return fmt.Sprintf(`{"id":"gid://shopify/InventoryPurchaseOrderLineItem/%d","totalQuantity":%d,`+
+			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"}}`, id, quantity)
+	}
+	order := func(id int, lines string, moreLines bool, next string) string {
+		return fmt.Sprintf(`{"inventoryPurchaseOrders":{"nodes":[{"id":"gid://shopify/InventoryPurchaseOrder/%d","status":"ORDERED",`+
+			`"estimatedArrival":"2026-12-01","destination":{"location":{"id":"gid://shopify/Location/5"}},"origin":null,`+
+			`"lineItems":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"l"}}}],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}`,
+			id, lines, moreLines, next != "", next)
+	}
+	s.purchaseOrders = []string{order(801, line(1, 4), true, "1"), order(802, line(3, 6), false, "")}
+	s.purchaseLines = `{"node":{"lineItems":{"nodes":[` + line(2, 5) + `],"pageInfo":{"hasNextPage":false}}}}`
 	s.paged["orders"] = []string{`{"orders":{"edges":[{"node":{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001",` +
 		`"transactions":[{"id":"gid://shopify/OrderTransaction/11","kind":"SALE"}],"refunds":[],"fulfillments":[],` +
 		`"lineItems":{"edges":[{"node":{"__typename":"LineItem","id":"gid://shopify/LineItem/21","sku":"MUG"}}]},` +

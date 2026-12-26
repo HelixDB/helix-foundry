@@ -130,3 +130,59 @@ func TestMetaAdsTimeoutLimits(t *testing.T) {
 		}
 	})
 }
+
+// TestMetaAdsDroppedConnections: a GET lost with its connection goes down
+// the one retry path every other passing failure takes.
+func TestMetaAdsDroppedConnections(t *testing.T) {
+	drop := func(http.ResponseWriter) { panic(http.ErrAbortHandler) }
+	half := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, `{"data":`)
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}
+	// client's requests fail in the ways of fail, in turn.
+	client := func(t *testing.T, fail ...func(http.ResponseWriter)) (*metaAdsClient, *limitServer) {
+		metaClock(t)
+		s := newLimitServer(t, func(call int, w http.ResponseWriter) { fail[(call-1)%len(fail)](w) })
+		// A connection per request: net/http itself resends one lost on a reused connection.
+		k := &metaAdsKind{base: s.url, http: &http.Client{Timeout: 200 * time.Millisecond, Transport: &http.Transport{DisableKeepAlives: true}}}
+		return k.client(Source{}), s
+	}
+	t.Run("every kind of failure spends the same retries", func(t *testing.T) {
+		waits := recordWaits(t)
+		done := make(chan struct{})
+		c, s := client(t, drop, func(http.ResponseWriter) { <-done }, half, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) })
+		t.Cleanup(func() { close(done) })
+		if _, _, err := c.page(context.Background(), "/1/insights", nil, ""); err == nil || s.count() != maxRetries+1 || len(*waits) != maxRetries {
+			t.Fatalf("err %v after %d calls and %d waits; want an error after %d", err, s.count(), len(*waits), maxRetries+1)
+		}
+	})
+	t.Run("a dropped body keeps the headers' rate limit", func(t *testing.T) {
+		waits := recordWaits(t)
+		c, s := client(t, func(w http.ResponseWriter) {
+			w.Header().Set("X-Business-Use-Case-Usage", `{"1":[{"estimated_time_to_regain_access":1}]}`)
+			half(w)
+		}, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{}`) })
+		if _, _, err := c.page(context.Background(), "/1/insights", nil, ""); err != nil || s.count() != 2 || len(*waits) != 1 || (*waits)[0] != "60" {
+			t.Fatalf("err %v after %d calls, waits %q", err, s.count(), *waits)
+		}
+	})
+	t.Run("a probe sends its request once", func(t *testing.T) {
+		for _, fail := range []func(http.ResponseWriter){drop, half} {
+			recordWaits(t)
+			c, s := client(t, fail)
+			c.once = true
+			if _, _, err := c.page(context.Background(), "/1/insights", nil, ""); err == nil || s.count() != 1 {
+				t.Fatalf("err %v after %d calls; want the drop after one", err, s.count())
+			}
+		}
+	})
+	t.Run("a waiting person's is sent again, as after an outage", func(t *testing.T) {
+		recordWaits(t)
+		c, s := client(t, drop, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{}`) })
+		if _, _, err := c.page(Interactive(context.Background()), "/1/insights", nil, ""); err != nil || s.count() != 2 {
+			t.Fatalf("err %v after %d calls; want an answer on the second", err, s.count())
+		}
+	})
+}
