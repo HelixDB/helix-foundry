@@ -298,6 +298,43 @@ With `foundry.slack.user_search` (hosted only, off on every stamp for now), each
 
 Founder offers `helix_foundry_slack_search` (`agent/slacksearch.go`, over `slackuser.Search`) only to a person's own turn, never the bot's, an automation's or a helper's, on the site or in a Slack direct message or the agent view (the bot sends the turn's `slack_user_id` and `slack_private`), in a thread no channel turn answered (`FoundryAgentThread.SlackChannel`), and only while the asker has a token, which for a Slack turn must be the Slack user who asked. The thread is marked `slack_searched` before the search runs, and the store refuses a channel turn in it after (`FOUNDRY_AGENT_THREAD_SLACK_SEARCHED`). A turn searches at most 5 times, and once it has searched it prepares nothing and asks the Analyst nothing (the workspace reads its questions). The model reads what Slack found, cut to the tool result's cap, for the current attempt only: the transcript and the turn's events keep the count, the channel names (direct and group messages' left out) and the permalinks, never the text. Slack refusing the token (`invalid_auth` and its kin) deletes it and asks the person to connect again.
 
+### A person's own Gmail
+
+With `foundry.gmail` (hosted only, off for every workspace it doesn't list), each person signs in to their own Google account, and Founder reads their Gmail live, as them, in their own threads. Nothing is loaded: no email's text, subject or sender is stored as a tool result, and no owner or admin can read, list or ask about anyone else's mailbox or sign-in.
+
+| `foundry.gmail` | Default | |
+|---|---|---|
+| `workspaces` | none | API, agent worker: the workspace ids whose people may connect their Gmail. An empty list is nobody, and nothing means everybody |
+| `client_id`, `client_secret` | "" | API, agent worker: Foundry's own Google OAuth client (a Web application). The secret is `HELIX_FOUNDRY__GMAIL__CLIENT_SECRET`, for the API and `foundry-agent-worker` pods only |
+| `site_url` | "" | API, agent worker: the site's origin; the client's redirect URI is `<site_url>/gmail/connected` |
+
+While a workspace is listed, the API and the agent worker need the other three, `foundry.agent.enabled`, the connectors' keyring and the host's `ports.People`, and refuse to start without them. A standalone or team install refuses the setting.
+
+**The sign-in** (`api/gmail.go`, `/v1/workspaces/{id}/foundry/gmail`: Get, `:start`, `:finish`, Delete; package `gmail` is Google's side). Every method acts on its caller, who must be a person signed in to the site and a member of the workspace, asked now; no request names anyone else. It asks for `openid email https://www.googleapis.com/auth/gmail.readonly` with PKCE and a state bound to the person and the workspace for ten minutes, once. The account is the one in the id token Google signed; without a valid one nothing is stored, looked up or revoked. The refresh token is sealed with the connectors' keyring under `gmail-user:<row id>` (`foundry_gmail_accounts`); access tokens are never stored. Signing in again to the same Google account keeps the row and its threads; to another one replaces both. Google revokes a whole grant, so a token is revoked (on a disconnect, a replaced account, a finish that keeps nothing) only when no other sign-in, in any workspace, is to that Google account. Refusals: `FOUNDRY_GMAIL_DISABLED`, `FOUNDRY_AGENT_DISABLED`, `FOUNDRY_GMAIL_OWN_AI_PROVIDER`, `FOUNDRY_GMAIL_CONNECT_EXPIRED`, `FOUNDRY_GMAIL_CANCELLED`, `FOUNDRY_GMAIL_BLOCKED_BY_ADMIN`, `FOUNDRY_GMAIL_REFUSED`, `FOUNDRY_GMAIL_SCOPES`. The audit log says that a person connected or disconnected Gmail, by the row's id; the address is in no log and no event.
+
+**Reading** (`agent/mail.go` over `gmailuser.Mail`, which calls Google's Gmail MCP server). `helix_foundry_gmail_search` and `helix_foundry_gmail_read_thread` are Founder's own: no MCP session, key, HTTP call or connected app has them. They are offered only to a person's own message or answers turn on the site or in a Slack direct message, never to the shared bot, an agent's step or a helper, and never in a workspace that runs Founder on its own AI provider, since whoever runs that could read what it is sent. Each read asks again that the sign-in is the one the turn was offered and that the person is still a member (a former member's sign-in is deleted there). A turn searches at most 5 times and reads at most 10 threads. Google refusing the token ends the sign-in (`FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN`), which is deleted with its threads 7 days later unless the person signs in again.
+
+**After a read the thread is closed.** The thread is marked (`gmail_account_id`, `gmail_read_at`) before Google is first asked. From then on it offers those two tools alone: no prepare, no Analyst question, no other read, no answer relayed to a draft, no channel turn (`FOUNDRY_AGENT_THREAD_MAIL_READ`), so words in an email can't send anything anywhere. A thread whose mark can't be read runs nothing. The model sees the mail for the current attempt only; the transcript and the events keep the count and the threads' links (`gmail.ThreadLink`, the only Gmail address the site and Slack show as a link). Founder's answer is kept, so the thread is erased 30 days after its first read (`FoundryAgentThread.deletes_at`), or within a minute of its sign-in going: `SweepFoundryGmail`, run by the agent worker every minute whether or not Founder or Gmail is on.
+
+A host calls `RemoveFoundryAccessMember` when it removes a member and `PurgeFoundryGmail` when it deletes a workspace, as it calls their siblings.
+
+Known limits: an answer sent in a Slack direct message stays in Slack, under the company's own retention, after Foundry erases the thread. Google decides what its server withholds, which the model is told only by count. Google's Standard Tier allows a project 5,000 units a day (a search is 10, a thread read 1): about 500 searches a day for everyone together.
+
+#### Runbook: ending one person's sign-in
+
+They disconnect it themselves in Connectors › Gmail, or remove Helix Foundry at https://myaccount.google.com/connections, which ends it at the next read. If neither is possible, `DELETE FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=?`: no read starts after it, and the worker erases the threads that read through it within a minute. Google still lists the app until they, or their Google administrator, remove it.
+
+#### Runbook: turning it off, and rolling back past it
+
+To turn it off, empty `foundry.gmail.workspaces`: nothing is read from then on, and people can still see and remove their sign-in.
+
+A binary from before migration `20270205300000` doesn't know the mark and would offer a marked thread every tool. Before rolling back past it:
+
+1. Empty `foundry.gmail.workspaces` and deploy.
+2. `DELETE FROM foundry_gmail_accounts;`
+3. Wait until `SELECT COUNT(*) FROM foundry_agent_threads WHERE gmail_account_id IS NOT NULL` is 0: the agent worker erases 100 a minute.
+4. Roll back. The tables and columns stay; an older binary never reads them.
+
 ### Setting up the Slack apps
 
 `slack/manifest/dev.yaml` and `prod.yaml` define the two apps: "Founder (dev)", which is unlisted and for Helix's own sandboxes, and "Founder". `slack/manifest_test.go` keeps their scopes and events equal to `slack.Required` under each stamp's flags: prod's with follow-ups on and the data connection off (the history scopes and message events, no channel events), dev's with both on. Helix's Slack org owns both apps.

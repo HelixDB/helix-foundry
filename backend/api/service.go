@@ -141,6 +141,10 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Foundry.Gmail.On() && (connectorKeys == nil || d.People == nil) {
+		return nil, errors.New("api: foundry.gmail lists workspaces but the host gives no people (Deps.People) or no connector keyring: " +
+			"no one's Gmail could be connected")
+	}
 	aiDeployment, err := ai.NewDeployment(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
