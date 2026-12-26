@@ -217,6 +217,10 @@ const (
 	FoundryService_StartFoundrySlackUserSearch_FullMethodName           = "/helix.foundry.v1.FoundryService/StartFoundrySlackUserSearch"
 	FoundryService_FinishFoundrySlackUserSearch_FullMethodName          = "/helix.foundry.v1.FoundryService/FinishFoundrySlackUserSearch"
 	FoundryService_DeleteFoundrySlackUserSearch_FullMethodName          = "/helix.foundry.v1.FoundryService/DeleteFoundrySlackUserSearch"
+	FoundryService_GetFoundryGmail_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryGmail"
+	FoundryService_StartFoundryGmail_FullMethodName                     = "/helix.foundry.v1.FoundryService/StartFoundryGmail"
+	FoundryService_FinishFoundryGmail_FullMethodName                    = "/helix.foundry.v1.FoundryService/FinishFoundryGmail"
+	FoundryService_DeleteFoundryGmail_FullMethodName                    = "/helix.foundry.v1.FoundryService/DeleteFoundryGmail"
 	FoundryService_GetFoundryRelay_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryRelay"
 	FoundryService_StartFoundryRelayLink_FullMethodName                 = "/helix.foundry.v1.FoundryService/StartFoundryRelayLink"
 	FoundryService_CompleteFoundryRelayLink_FullMethodName              = "/helix.foundry.v1.FoundryService/CompleteFoundryRelayLink"
@@ -812,6 +816,39 @@ type FoundryServiceClient interface {
 	// deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
 	// without one.
 	DeleteFoundrySlackUserSearch(ctx context.Context, in *DeleteFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error)
+	// A person's own Gmail for Founder (foundry.gmail, hosted only, in the
+	// workspaces it lists): each member signs in to Google themselves, read
+	// only, and Founder then reads their mail live as them, in their own
+	// threads, keeping none of it. Every member calls these for themselves, and
+	// no one's sign-in is answered to anyone else, owners and admins included.
+	// Get and Delete answer wherever foundry.gmail is off too, so a sign-in kept
+	// from before can be seen and removed.
+	//
+	// The caller's sign-in, and whether the workspace offers one.
+	GetFoundryGmail(ctx context.Context, in *GetFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error)
+	// Starts the caller's sign-in: Google's page asking to read their Gmail,
+	// whose state is bound to the caller and the workspace for ten minutes,
+	// once, and which returns to the site's /gmail/connected.
+	// FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list
+	// the workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is
+	// off), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own
+	// AI provider, which mail is never sent to).
+	StartFoundryGmail(ctx context.Context, in *StartFoundryGmailRequest, opts ...grpc.CallOption) (*StartFoundryGmailResponse, error)
+	// Finishes the caller's sign-in with what Google returned to the site: the
+	// state must be the caller's, of this workspace, unexpired and unspent
+	// (FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends
+	// the state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN
+	// when their Google administrator refuses the app. Signing in again to the
+	// same Google account keeps the threads that read its mail; to another one
+	// deletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED
+	// (Google refused the code, or gave nothing that can be kept),
+	// FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
+	FinishFoundryGmail(ctx context.Context, in *FinishFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error)
+	// Removes the caller's sign-in and every thread that read mail through it:
+	// Helix asks Google to revoke it (unless the caller's sign-in to the same
+	// Google account in another workspace needs it), then deletes it whatever
+	// Google says. NOT_FOUND without one.
+	DeleteFoundryGmail(ctx context.Context, in *DeleteFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
 	// Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -2830,6 +2867,46 @@ func (c *foundryServiceClient) DeleteFoundrySlackUserSearch(ctx context.Context,
 	return out, nil
 }
 
+func (c *foundryServiceClient) GetFoundryGmail(ctx context.Context, in *GetFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGmailResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryGmail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) StartFoundryGmail(ctx context.Context, in *StartFoundryGmailRequest, opts ...grpc.CallOption) (*StartFoundryGmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartFoundryGmailResponse)
+	err := c.cc.Invoke(ctx, FoundryService_StartFoundryGmail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) FinishFoundryGmail(ctx context.Context, in *FinishFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGmailResponse)
+	err := c.cc.Invoke(ctx, FoundryService_FinishFoundryGmail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DeleteFoundryGmail(ctx context.Context, in *DeleteFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGmailResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundryGmail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) GetFoundryRelay(ctx context.Context, in *GetFoundryRelayRequest, opts ...grpc.CallOption) (*FoundryRelayResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryRelayResponse)
@@ -3495,6 +3572,39 @@ type FoundryServiceServer interface {
 	// deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
 	// without one.
 	DeleteFoundrySlackUserSearch(context.Context, *DeleteFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error)
+	// A person's own Gmail for Founder (foundry.gmail, hosted only, in the
+	// workspaces it lists): each member signs in to Google themselves, read
+	// only, and Founder then reads their mail live as them, in their own
+	// threads, keeping none of it. Every member calls these for themselves, and
+	// no one's sign-in is answered to anyone else, owners and admins included.
+	// Get and Delete answer wherever foundry.gmail is off too, so a sign-in kept
+	// from before can be seen and removed.
+	//
+	// The caller's sign-in, and whether the workspace offers one.
+	GetFoundryGmail(context.Context, *GetFoundryGmailRequest) (*FoundryGmailResponse, error)
+	// Starts the caller's sign-in: Google's page asking to read their Gmail,
+	// whose state is bound to the caller and the workspace for ten minutes,
+	// once, and which returns to the site's /gmail/connected.
+	// FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list
+	// the workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is
+	// off), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own
+	// AI provider, which mail is never sent to).
+	StartFoundryGmail(context.Context, *StartFoundryGmailRequest) (*StartFoundryGmailResponse, error)
+	// Finishes the caller's sign-in with what Google returned to the site: the
+	// state must be the caller's, of this workspace, unexpired and unspent
+	// (FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends
+	// the state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN
+	// when their Google administrator refuses the app. Signing in again to the
+	// same Google account keeps the threads that read its mail; to another one
+	// deletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED
+	// (Google refused the code, or gave nothing that can be kept),
+	// FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
+	FinishFoundryGmail(context.Context, *FinishFoundryGmailRequest) (*FoundryGmailResponse, error)
+	// Removes the caller's sign-in and every thread that read mail through it:
+	// Helix asks Google to revoke it (unless the caller's sign-in to the same
+	// Google account in another workspace needs it), then deletes it whatever
+	// Google says. NOT_FOUND without one.
+	DeleteFoundryGmail(context.Context, *DeleteFoundryGmailRequest) (*FoundryGmailResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
 	// Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -4132,6 +4242,18 @@ func (UnimplementedFoundryServiceServer) FinishFoundrySlackUserSearch(context.Co
 }
 func (UnimplementedFoundryServiceServer) DeleteFoundrySlackUserSearch(context.Context, *DeleteFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundrySlackUserSearch not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryGmail(context.Context, *GetFoundryGmailRequest) (*FoundryGmailResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryGmail not implemented")
+}
+func (UnimplementedFoundryServiceServer) StartFoundryGmail(context.Context, *StartFoundryGmailRequest) (*StartFoundryGmailResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StartFoundryGmail not implemented")
+}
+func (UnimplementedFoundryServiceServer) FinishFoundryGmail(context.Context, *FinishFoundryGmailRequest) (*FoundryGmailResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FinishFoundryGmail not implemented")
+}
+func (UnimplementedFoundryServiceServer) DeleteFoundryGmail(context.Context, *DeleteFoundryGmailRequest) (*FoundryGmailResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryGmail not implemented")
 }
 func (UnimplementedFoundryServiceServer) GetFoundryRelay(context.Context, *GetFoundryRelayRequest) (*FoundryRelayResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryRelay not implemented")
@@ -7723,6 +7845,78 @@ func _FoundryService_DeleteFoundrySlackUserSearch_Handler(srv interface{}, ctx c
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_GetFoundryGmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryGmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryGmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryGmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryGmail(ctx, req.(*GetFoundryGmailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_StartFoundryGmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartFoundryGmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).StartFoundryGmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_StartFoundryGmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).StartFoundryGmail(ctx, req.(*StartFoundryGmailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_FinishFoundryGmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FinishFoundryGmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).FinishFoundryGmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_FinishFoundryGmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).FinishFoundryGmail(ctx, req.(*FinishFoundryGmailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DeleteFoundryGmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteFoundryGmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DeleteFoundryGmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DeleteFoundryGmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DeleteFoundryGmail(ctx, req.(*DeleteFoundryGmailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_GetFoundryRelay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetFoundryRelayRequest)
 	if err := dec(in); err != nil {
@@ -8661,6 +8855,22 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteFoundrySlackUserSearch",
 			Handler:    _FoundryService_DeleteFoundrySlackUserSearch_Handler,
+		},
+		{
+			MethodName: "GetFoundryGmail",
+			Handler:    _FoundryService_GetFoundryGmail_Handler,
+		},
+		{
+			MethodName: "StartFoundryGmail",
+			Handler:    _FoundryService_StartFoundryGmail_Handler,
+		},
+		{
+			MethodName: "FinishFoundryGmail",
+			Handler:    _FoundryService_FinishFoundryGmail_Handler,
+		},
+		{
+			MethodName: "DeleteFoundryGmail",
+			Handler:    _FoundryService_DeleteFoundryGmail_Handler,
 		},
 		{
 			MethodName: "GetFoundryRelay",

@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 238 || len(entries()) != 126 {
+	if len(served) != 242 || len(entries()) != 129 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }
@@ -307,6 +307,8 @@ var auditSecuritySet = []string{
 	foundryv1.FoundryService_RevokeFoundryRelayLink_FullMethodName,
 	foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
 	foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName,
+	foundryv1.FoundryService_FinishFoundryGmail_FullMethodName,
+	foundryv1.FoundryService_DeleteFoundryGmail_FullMethodName,
 	directoryv1.DirectoryService_CreateServiceCredential_FullMethodName,
 	directoryv1.DirectoryService_RevokeServiceCredential_FullMethodName,
 	directoryv1.DirectoryService_InviteWorkspaceMember_FullMethodName,
@@ -330,7 +332,7 @@ func TestTxEntriesAreSecuritySet(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("inTx entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(want) != 38 {
+	if len(want) != 40 {
 		t.Fatalf("%d in the security set", len(want))
 	}
 }

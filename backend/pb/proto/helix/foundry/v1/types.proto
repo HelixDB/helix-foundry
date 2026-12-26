@@ -4814,6 +4814,10 @@ message FoundryAgentThread {
   FoundryThreadSettle settle_mark = 10;
   // When settle_mark was set; unset without one.
   google.protobuf.Timestamp settle_marked_at = 11;
+  // When Foundry deletes it: set only on a thread that read its person's
+  // Gmail, 30 days after it first did. Such a thread reads nothing but their
+  // mail from then on.
+  google.protobuf.Timestamp deletes_at = 12;
 }
 
 // FoundryThreadSettle is a settle mark a person sets on their thread.
@@ -5729,6 +5733,42 @@ enum FoundrySlackConversationType {
   FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM = 3;
   // Their direct messages (search:read.im).
   FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE = 4;
+}
+
+// FoundryGmail is a person's own Gmail sign-in, which Founder reads their mail
+// with as them, live, in their own threads, keeping none of it.
+message FoundryGmail {
+  FoundryGmailAvailability availability = 1;
+  FoundryGmailState state = 2;
+  // The address Founder reads; empty when not connected. Answered to the
+  // person themselves alone.
+  string address = 3;
+  // When they last signed in; unset when not connected.
+  google.protobuf.Timestamp connected_at = 4;
+}
+
+// FoundryGmailAvailability is whether a member may sign in now, and Founder
+// read as them.
+enum FoundryGmailAvailability {
+  FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_AVAILABILITY_OFFERED = 1;
+  // foundry.gmail doesn't list the workspace, Founder is off, or this is a
+  // standalone install.
+  FOUNDRY_GMAIL_AVAILABILITY_OFF = 2;
+  // The workspace runs Founder on its own AI provider, which mail is never
+  // sent to: whoever runs it could read what it is sent.
+  FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER = 3;
+}
+
+// FoundryGmailState is where a person's sign-in stands.
+enum FoundryGmailState {
+  FOUNDRY_GMAIL_STATE_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_STATE_NOT_CONNECTED = 1;
+  FOUNDRY_GMAIL_STATE_CONNECTED = 2;
+  // Google ended the sign-in (revoked, or their password changed). Not signed
+  // in to again within 7 days, it is deleted with the threads that read mail
+  // through it.
+  FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN = 3;
 }
 
 // FoundrySlackAccessRequest is a Slack user who asked to use a standalone

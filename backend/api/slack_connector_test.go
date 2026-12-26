@@ -969,7 +969,14 @@ func TestAgentThreadSurface(t *testing.T) {
 		got := agentThreadToProto(&model.FoundryAgentThread{ID: "th-1", Title: "Hi", Surface: surface})
 		assert.Equal(t, want, got.GetSurface(), surface.String())
 		assert.Equal(t, "th-1", got.GetId())
+		assert.Nil(t, got.GetDeletesAt(), "only a thread that read mail is deleted by the clock")
 	}
+}
+
+func TestAgentThreadDeletesAt(t *testing.T) {
+	read := time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+	got := agentThreadToProto(&model.FoundryAgentThread{ID: "th-1", MailRead: &model.FoundryThreadMailRead{AccountID: "gmail-1", At: read}})
+	assert.Equal(t, read.Add(30*24*time.Hour), got.GetDeletesAt().AsTime())
 }
 
 func TestSlackInstallEventsLimited(t *testing.T) {

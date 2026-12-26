@@ -1330,6 +1330,54 @@ service FoundryService {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
   }
 
+  // A person's own Gmail for Founder (foundry.gmail, hosted only, in the
+  // workspaces it lists): each member signs in to Google themselves, read
+  // only, and Founder then reads their mail live as them, in their own
+  // threads, keeping none of it. Every member calls these for themselves, and
+  // no one's sign-in is answered to anyone else, owners and admins included.
+  // Get and Delete answer wherever foundry.gmail is off too, so a sign-in kept
+  // from before can be seen and removed.
+  //
+  // The caller's sign-in, and whether the workspace offers one.
+  rpc GetFoundryGmail(GetFoundryGmailRequest) returns (FoundryGmailResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/gmail"};
+  }
+  // Starts the caller's sign-in: Google's page asking to read their Gmail,
+  // whose state is bound to the caller and the workspace for ten minutes,
+  // once, and which returns to the site's /gmail/connected.
+  // FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list
+  // the workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is
+  // off), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own
+  // AI provider, which mail is never sent to).
+  rpc StartFoundryGmail(StartFoundryGmailRequest) returns (StartFoundryGmailResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/gmail:start"
+      body: "*"
+    };
+  }
+  // Finishes the caller's sign-in with what Google returned to the site: the
+  // state must be the caller's, of this workspace, unexpired and unspent
+  // (FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends
+  // the state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN
+  // when their Google administrator refuses the app. Signing in again to the
+  // same Google account keeps the threads that read its mail; to another one
+  // deletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED
+  // (Google refused the code, or gave nothing that can be kept),
+  // FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
+  rpc FinishFoundryGmail(FinishFoundryGmailRequest) returns (FoundryGmailResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/gmail:finish"
+      body: "*"
+    };
+  }
+  // Removes the caller's sign-in and every thread that read mail through it:
+  // Helix asks Google to revoke it (unless the caller's sign-in to the same
+  // Google account in another workspace needs it), then deletes it whatever
+  // Google says. NOT_FOUND without one.
+  rpc DeleteFoundryGmail(DeleteFoundryGmailRequest) returns (FoundryGmailResponse) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/gmail"};
+  }
+
   // Helix's Slack relay (foundry.slack.relay), from a standalone install:
   // its owner links it to a Helix workspace, through which Slack reaches it.
   // Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -1672,6 +1720,9 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN = 126;
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED = 127;
   FOUNDRY_AUDIT_ACTION_LOAD_RELOADED = 128;
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED = 129;
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED = 130;
+  FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED = 131;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -1693,6 +1744,7 @@ enum FoundryAuditArea {
   FOUNDRY_AUDIT_AREA_SLACK = 13;
   FOUNDRY_AUDIT_AREA_SETTINGS = 14;
   FOUNDRY_AUDIT_AREA_AUDIT = 15;
+  FOUNDRY_AUDIT_AREA_GMAIL = 16;
 }
 
 // FoundryAuditResourceType is the kind of thing an event changed. A
@@ -1735,6 +1787,7 @@ enum FoundryAuditResourceType {
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY = 34;
   FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK = 35;
   FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN = 36;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT = 37;
 }
 
 // FoundryAuditWorker is the Foundry worker a system event's change was made
@@ -4314,6 +4367,34 @@ message FinishFoundrySlackUserSearchRequest {
   string state = 4;
 }
 message DeleteFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+}
+message GetFoundryGmailRequest {
+  string workspace_id = 1;
+}
+message FoundryGmailResponse {
+  FoundryGmail gmail = 1;
+}
+message StartFoundryGmailRequest {
+  string workspace_id = 1;
+}
+message StartFoundryGmailResponse {
+  // Google's page that asks the caller to sign in; it returns to the site's
+  // /gmail/connected with a code and the state.
+  string authorize_url = 1;
+}
+message FinishFoundryGmailRequest {
+  string workspace_id = 1;
+  // What Google's return to the site's /gmail/connected carried with the
+  // state: a code once the person allowed it, or Google's error code
+  // (access_denied when they cancelled), which spends the state.
+  oneof answer {
+    string code = 2;
+    string error = 3;
+  }
+  string state = 4;
+}
+message DeleteFoundryGmailRequest {
   string workspace_id = 1;
 }
 message SetFoundrySlackAccessRequest {

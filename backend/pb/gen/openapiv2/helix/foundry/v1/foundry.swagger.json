@@ -1612,7 +1612,8 @@
               "FOUNDRY_AUDIT_AREA_ACCESS",
               "FOUNDRY_AUDIT_AREA_SLACK",
               "FOUNDRY_AUDIT_AREA_SETTINGS",
-              "FOUNDRY_AUDIT_AREA_AUDIT"
+              "FOUNDRY_AUDIT_AREA_AUDIT",
+              "FOUNDRY_AUDIT_AREA_GMAIL"
             ],
             "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED"
           },
@@ -1750,7 +1751,10 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -1796,7 +1800,8 @@
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
-              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT"
             ],
             "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
           },
@@ -1946,7 +1951,8 @@
               "FOUNDRY_AUDIT_AREA_ACCESS",
               "FOUNDRY_AUDIT_AREA_SLACK",
               "FOUNDRY_AUDIT_AREA_SETTINGS",
-              "FOUNDRY_AUDIT_AREA_AUDIT"
+              "FOUNDRY_AUDIT_AREA_AUDIT",
+              "FOUNDRY_AUDIT_AREA_GMAIL"
             ],
             "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED"
           },
@@ -2084,7 +2090,10 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
+              "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2130,7 +2139,8 @@
               "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
               "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
-              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT"
             ],
             "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
           },
@@ -4628,6 +4638,145 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceUpdateFoundryEnrichmentBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/gmail": {
+      "get": {
+        "summary": "A person's own Gmail for Founder (foundry.gmail, hosted only, in the\nworkspaces it lists): each member signs in to Google themselves, read\nonly, and Founder then reads their mail live as them, in their own\nthreads, keeping none of it. Every member calls these for themselves, and\nno one's sign-in is answered to anyone else, owners and admins included.\nGet and Delete answer wherever foundry.gmail is off too, so a sign-in kept\nfrom before can be seen and removed.",
+        "description": "The caller's sign-in, and whether the workspace offers one.",
+        "operationId": "FoundryService_GetFoundryGmail",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "delete": {
+        "summary": "Removes the caller's sign-in and every thread that read mail through it:\nHelix asks Google to revoke it (unless the caller's sign-in to the same\nGoogle account in another workspace needs it), then deletes it whatever\nGoogle says. NOT_FOUND without one.",
+        "operationId": "FoundryService_DeleteFoundryGmail",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/gmail:finish": {
+      "post": {
+        "summary": "Finishes the caller's sign-in with what Google returned to the site: the\nstate must be the caller's, of this workspace, unexpired and unspent\n(FOUNDRY_GMAIL_CONNECT_EXPIRED). Google's error in place of a code spends\nthe state and is FOUNDRY_GMAIL_CANCELLED, or FOUNDRY_GMAIL_BLOCKED_BY_ADMIN\nwhen their Google administrator refuses the app. Signing in again to the\nsame Google account keeps the threads that read its mail; to another one\ndeletes them. FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_REFUSED\n(Google refused the code, or gave nothing that can be kept),\nFOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).",
+        "operationId": "FoundryService_FinishFoundryGmail",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGmailResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceFinishFoundryGmailBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/gmail:start": {
+      "post": {
+        "summary": "Starts the caller's sign-in: Google's page asking to read their Gmail,\nwhose state is bound to the caller and the workspace for ten minutes,\nonce, and which returns to the site's /gmail/connected.\nFAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED (foundry.gmail doesn't list\nthe workspace, or a standalone install), FOUNDRY_AGENT_DISABLED (Founder is\noff), FOUNDRY_GMAIL_OWN_AI_PROVIDER (the workspace runs Founder on its own\nAI provider, which mail is never sent to).",
+        "operationId": "FoundryService_StartFoundryGmail",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1StartFoundryGmailResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceStartFoundryGmailBody"
             }
           }
         ],
@@ -9691,6 +9840,20 @@
         }
       }
     },
+    "FoundryServiceFinishFoundryGmailBody": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      }
+    },
     "FoundryServiceFinishFoundrySlackUserSearchBody": {
       "type": "object",
       "properties": {
@@ -10224,6 +10387,9 @@
       }
     },
     "FoundryServiceStartFoundryDeepReadBody": {
+      "type": "object"
+    },
+    "FoundryServiceStartFoundryGmailBody": {
       "type": "object"
     },
     "FoundryServiceStartFoundryRelayLinkBody": {
@@ -13011,6 +13177,11 @@
           "type": "string",
           "format": "date-time",
           "description": "When settle_mark was set; unset without one."
+        },
+        "deletesAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When Foundry deletes it: set only on a thread that read its person's\nGmail, 30 days after it first did. Such a thread reads nothing but their\nmail from then on."
         }
       },
       "description": "FoundryAgentThread is a conversation with the Assistant, private to its user."
@@ -13376,7 +13547,10 @@
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+        "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED",
+        "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED",
+        "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -13435,7 +13609,8 @@
         "FOUNDRY_AUDIT_AREA_ACCESS",
         "FOUNDRY_AUDIT_AREA_SLACK",
         "FOUNDRY_AUDIT_AREA_SETTINGS",
-        "FOUNDRY_AUDIT_AREA_AUDIT"
+        "FOUNDRY_AUDIT_AREA_AUDIT",
+        "FOUNDRY_AUDIT_AREA_GMAIL"
       ],
       "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED",
       "description": "FoundryAuditArea is the part of Foundry an action belongs to; each action\nhas exactly one."
@@ -13552,7 +13727,8 @@
         "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
         "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
         "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK",
-        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT"
       ],
       "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
       "description": "FoundryAuditResourceType is the kind of thing an event changed. A\nworkspace-wide setting's resource is the workspace."
@@ -15126,6 +15302,57 @@
           "type": "string"
         }
       }
+    },
+    "v1FoundryGmail": {
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/definitions/v1FoundryGmailAvailability"
+        },
+        "state": {
+          "$ref": "#/definitions/v1FoundryGmailState"
+        },
+        "address": {
+          "type": "string",
+          "description": "The address Founder reads; empty when not connected. Answered to the\nperson themselves alone."
+        },
+        "connectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they last signed in; unset when not connected."
+        }
+      },
+      "description": "FoundryGmail is a person's own Gmail sign-in, which Founder reads their mail\nwith as them, live, in their own threads, keeping none of it."
+    },
+    "v1FoundryGmailAvailability": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED",
+        "FOUNDRY_GMAIL_AVAILABILITY_OFFERED",
+        "FOUNDRY_GMAIL_AVAILABILITY_OFF",
+        "FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER"
+      ],
+      "default": "FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED",
+      "description": "FoundryGmailAvailability is whether a member may sign in now, and Founder\nread as them.\n\n - FOUNDRY_GMAIL_AVAILABILITY_OFF: foundry.gmail doesn't list the workspace, Founder is off, or this is a\nstandalone install.\n - FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER: The workspace runs Founder on its own AI provider, which mail is never\nsent to: whoever runs it could read what it is sent."
+    },
+    "v1FoundryGmailResponse": {
+      "type": "object",
+      "properties": {
+        "gmail": {
+          "$ref": "#/definitions/v1FoundryGmail"
+        }
+      }
+    },
+    "v1FoundryGmailState": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GMAIL_STATE_UNSPECIFIED",
+        "FOUNDRY_GMAIL_STATE_NOT_CONNECTED",
+        "FOUNDRY_GMAIL_STATE_CONNECTED",
+        "FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN"
+      ],
+      "default": "FOUNDRY_GMAIL_STATE_UNSPECIFIED",
+      "description": "FoundryGmailState is where a person's sign-in stands.\n\n - FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN: Google ended the sign-in (revoked, or their password changed). Not signed\nin to again within 7 days, it is deleted with the threads that read mail\nthrough it."
     },
     "v1FoundryGraphJob": {
       "type": "object",
@@ -21877,6 +22104,15 @@
         }
       },
       "description": "SnowflakeConnectorConfig reads one Snowflake database's tables through\nthe SQL API, as a user signing in with an RSA key pair, on the warehouse\nnamed: every read spends its credits."
+    },
+    "v1StartFoundryGmailResponse": {
+      "type": "object",
+      "properties": {
+        "authorizeUrl": {
+          "type": "string",
+          "description": "Google's page that asks the caller to sign in; it returns to the site's\n/gmail/connected with a code and the state."
+        }
+      }
     },
     "v1StartFoundryRelayLinkResponse": {
       "type": "object",
