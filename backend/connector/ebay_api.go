@@ -902,8 +902,8 @@ func ebaySuccessType(field string) string {
 }
 
 // graphql sends one query and decodes its field's answer into out. eBay
-// answers GraphQL errors with HTTP 200: an authorization error is a scope
-// the token lacks.
+// answers GraphQL errors with HTTP 200, a spent limit among them: an
+// authorization error is a scope the token lacks.
 func (c *ebayClient) graphql(ctx context.Context, query string, variables map[string]any, field string, out *map[string]any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
@@ -934,8 +934,10 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 			Errors []struct {
 				Message    string `json:"message"`
 				Extensions struct {
-					Code     string `json:"code"`
-					Category string `json:"category"`
+					// ErrorCode is a word (FORBIDDEN), Code a number (1100): eBay
+					// documents both.
+					ErrorCode string `json:"errorCode"`
+					Code      any    `json:"code"`
 				} `json:"extensions"`
 			} `json:"errors"`
 		}
@@ -957,15 +959,19 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 		}
 		if len(answer.Errors) > 0 {
 			e := answer.Errors[0]
-			what := strings.ToUpper(e.Extensions.Code + " " + e.Extensions.Category)
-			if strings.Contains(what, "AUTH") || strings.Contains(what, "FORBIDDEN") || strings.Contains(what, "SCOPE") || strings.Contains(what, "PERMISSION") {
+			code := strings.ToUpper(cmp.Or(e.Extensions.ErrorCode, fmt.Sprint(e.Extensions.Code)))
+			switch {
+			case code == "RATE_LIMITED" || code == "PERSONAL_DATA_TRANSFER_THRESHOLD_REACHED" || code == "2001":
+				return ebayLimited(header, time.Hour, "calls")
+			case code == "1100" || strings.Contains(code, "AUTH") || strings.Contains(code, "FORBIDDEN") ||
+				strings.Contains(code, "SCOPE") || strings.Contains(code, "PERMISSION"):
 				return &ebayScopeError{message: e.Message}
 			}
 			message := e.Message
 			if len(message) > 300 {
 				message = message[:300] + "…"
 			}
-			return refused(nil, "eBay's GraphQL API refused the %s search: %s", field, cmp.Or(message, e.Extensions.Code))
+			return refused(nil, "eBay's GraphQL API refused the %s search: %s", field, cmp.Or(message, code))
 		}
 		got, ok := answer.Data[field]
 		if !ok {

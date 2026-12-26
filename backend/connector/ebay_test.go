@@ -69,7 +69,7 @@ type ebayFake struct {
 	// expired answers the next requests' access tokens 401.
 	expired int
 	// status answers a path, or a GraphQL field, with that HTTP status; graphErr
-	// answers every GraphQL query with that error code.
+	// answers every GraphQL query with an error of those extensions.
 	status   map[string]int
 	graphErr string
 	// refuses answers a path with an HTTP status and one of eBay's error IDs.
@@ -299,7 +299,7 @@ func (f *ebayFake) graphql(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.graphErr != "" {
-		fmt.Fprintf(w, `{"errors":[{"message":"the search failed","extensions":{"code":%q}}],"data":null}`, f.graphErr)
+		fmt.Fprintf(w, `{"errors":[{"message":"the search failed","extensions":%s}],"data":null}`, f.graphErr)
 		return
 	}
 	for _, s := range []struct{ field, list, typename, date, rangeField string }{
@@ -311,7 +311,7 @@ func (f *ebayFake) graphql(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if f.forbidden[s.field] {
-			fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions to fulfill the request.","extensions":{"code":"UNAUTHORIZED","category":"REQUEST"}}],"data":null}`)
+			fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions to fulfill the request.","extensions":{"errorCode":"FORBIDDEN"}}],"data":null}`)
 			return
 		}
 		input, _ := body.Variables["input"].(map[string]any)
@@ -1010,7 +1010,9 @@ func TestEbayRefusals(t *testing.T) {
 		{"GraphQL limited", "/graphql", http.StatusTooManyRequests, "", "limiting this keyset's calls"},
 		{"GraphQL down", "/graphql", http.StatusServiceUnavailable, "", "HTTP 503"},
 		{"GraphQL refused", "/graphql", http.StatusBadRequest, "", "HTTP 400"},
-		{"a GraphQL error", "", 0, "INTERNAL_SERVER_ERROR", "the search failed"},
+		{"a GraphQL error", "", 0, `{"errorCode":"INTERNAL_SERVER_ERROR"}`, "the search failed"},
+		{"a GraphQL error's limit", "", 0, `{"errorCode":"RATE_LIMITED"}`, "limiting this keyset's calls"},
+		{"a GraphQL error's numbered limit", "", 0, `{"code":2001,"category":"REQUEST"}`, "limiting this keyset's calls"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f.mu.Lock()
@@ -1052,13 +1054,13 @@ func TestEbayRefusals(t *testing.T) {
 		}
 	})
 	t.Run("a GraphQL authorization error is a scope", func(t *testing.T) {
-		f.mu.Lock()
-		f.graphErr = "FORBIDDEN"
-		f.mu.Unlock()
-		t.Cleanup(func() { f.mu.Lock(); f.graphErr = ""; f.mu.Unlock() })
-		d, err := k.Discover(context.Background(), src)
-		if err != nil || len(d.Unavailable) != 6 {
-			t.Fatalf("Discover = %v, unavailable %v", err, d.Unavailable)
+		t.Cleanup(func() { f.edit(func() { f.graphErr = "" }) })
+		for _, extensions := range []string{`{"errorCode":"FORBIDDEN"}`, `{"code":1100,"category":"REQUEST"}`} {
+			f.edit(func() { f.graphErr = extensions })
+			d, err := k.Discover(context.Background(), src)
+			if err != nil || len(d.Unavailable) != 6 {
+				t.Fatalf("%s: Discover = %v, unavailable %v", extensions, err, d.Unavailable)
+			}
 		}
 	})
 	t.Run("an unreachable eBay", func(t *testing.T) {

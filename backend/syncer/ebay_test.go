@@ -192,7 +192,7 @@ func (s *ebayShop) serve(t *testing.T) string {
 			_, search, _ := strings.Cut(body.Query, "{ ")
 			search, _, _ = strings.Cut(search, "(")
 			if s.denied[search] {
-				fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions","extensions":{"code":"UNAUTHORIZED"}}],"data":null}`)
+				fmt.Fprint(w, `{"errors":[{"message":"Insufficient permissions","extensions":{"errorCode":"FORBIDDEN"}}],"data":null}`)
 				return
 			}
 			filter := body.Variables.Input.InitialPage.Filter
