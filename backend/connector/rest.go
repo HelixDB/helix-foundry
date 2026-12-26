@@ -144,6 +144,32 @@ type restWindow struct {
 	HistoryStart string `json:"history_start,omitempty"`
 	history      time.Time
 	location     *time.Location
+	// Format "rfc3339" writes the bounds as date-times instead of dates.
+	Format string `json:"format,omitempty"`
+}
+
+// keepBefore is the time the stored rows kept by a window are older than.
+func (w *restWindow) keepBefore(from time.Time) time.Time {
+	if w.Format != "" {
+		return w.instant(from)
+	}
+	return from
+}
+
+// instant is midnight of a calendar date in the window's timezone.
+func (w *restWindow) instant(day time.Time) time.Time {
+	y, m, d := day.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, w.location)
+}
+
+// ParseRowTime reads a date-time of a row, with the offset as RFC 3339 writes
+// it or without its colon (+0000), as PayPal does.
+func ParseRowTime(text string) (time.Time, error) {
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		at, err = time.Parse("2006-01-02T15:04:05Z0700", text)
+	}
+	return at, err
 }
 
 type restKind struct{ http *http.Client }
@@ -211,6 +237,9 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 		if w.Days < 1 || w.Days > 366 || !restName.MatchString(w.Column) ||
 			len(columns) > 0 && !slices.Contains(columns, w.Column) {
 			return s, invalid("set a REST window of 1–366 days and its output date column")
+		}
+		if w.Format != "" && w.Format != "rfc3339" {
+			return s, invalid("set a REST window format to rfc3339, or leave it out for dates")
 		}
 		w.location = time.UTC
 		if w.Timezone != "" {
@@ -656,7 +685,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	// A read with a history_start holds all there is, so it keeps no older row.
 	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
-			if err := keepUnwrittenBefore(root, r.from, s.Window.Column); err != nil {
+			if err := keepUnwrittenBefore(root, s.Window.keepBefore(r.from), s.Window.Column); err != nil {
 				return nil, err
 			}
 		}
@@ -917,13 +946,17 @@ func (r *restRead) checkDate(row restRow) error {
 	}
 	date := restScalar(row[window.Column])
 	at, err := time.Parse(time.DateOnly, date)
-	if err != nil && window.Timezone == "" {
+	from, to := r.from, r.to
+	if err != nil && window.Format != "" {
+		at, err = ParseRowTime(date)
+		from, to = window.instant(from), window.instant(to)
+	} else if err != nil && window.Timezone == "" {
 		at, err = time.Parse(time.RFC3339, date)
 	}
 	if err != nil {
 		return invalid("REST table %s has a row without a date in its window column %s", r.settings.Root.Name, window.Column)
 	}
-	if at.Before(r.from) || !at.Before(r.to) {
+	if at.Before(from) || !at.Before(to) {
 		return restAgain(r.settings.Root.Name, "has a row dated outside the window it was asked for")
 	}
 	return nil
@@ -1071,6 +1104,10 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	}
 	r.budget--
 	bounds := restBounds{from: r.from.Format(time.DateOnly), to: r.to.Format(time.DateOnly), through: r.to.AddDate(0, 0, -1).Format(time.DateOnly)}
+	if w := r.settings.Window; w != nil && w.Format != "" {
+		from, to := w.instant(r.from), w.instant(r.to)
+		bounds = restBounds{from: from.Format(time.RFC3339), to: to.Format(time.RFC3339), through: to.Add(-time.Second).Format(time.RFC3339)}
+	}
 	q := url.Values{}
 	for name, value := range s.Query {
 		if r.settings.Window != nil {

@@ -207,7 +207,16 @@ day. The lower bound is `{from}`; set the upper bound as exclusive `{to}`
 or inclusive `{through}`. Bounds must occupy whole query values or JSON
 strings. The configured output date must be in the requested window. With
 an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
-UTC mode also accepts RFC 3339 timestamps. Foundry keeps older rows outside
+UTC mode also accepts RFC 3339 timestamps.
+
+For an API that takes date-times only, set `format` to `"rfc3339"`: `{from}`
+and `{to}` become midnight in the window's timezone
+(`2026-01-01T00:00:00+01:00`), and `{through}` the second before `{to}`. The
+output date may then also be an RFC 3339 timestamp in any timezone setting,
+with or without the colon in its offset. Across a change to winter time a part
+is an hour longer than `days` days, so keep `days` below a provider's limit.
+
+Foundry keeps older rows outside
 the window. A window with a child requires a single-column parent key.
 
 For a history, set `history_start` (`"2023-01-01"`) in the window. Every sync

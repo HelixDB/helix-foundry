@@ -7483,6 +7483,15 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["payouts", 180, []],
@@ -8495,6 +8504,27 @@ const META_ADS_ID_COLUMNS = [
 ];
 const metaAdsObjects = [
   object(
+    "ad_invoices",
+    "invoice_node_id",
+    [
+      "invoice_node_id",
+      "business_id",
+      "ad_account_ids",
+      "type",
+      "account_id",
+      "invoice_number",
+      "invoice_date",
+      "billing_period",
+      "amount",
+      "currency",
+      "due_date",
+      "amount_due",
+      "amount_due_currency",
+      "payment_status",
+    ],
+    2,
+  ),
+  object(
     "ad_accounts",
     "account_id",
     [
@@ -8597,8 +8627,10 @@ const metaAdsObjects = [
       "link_url",
       "url_tags",
       "image_url",
+      "image_hash",
       "thumbnail_url",
       "video_id",
+      "product_set_id",
       "effective_object_story_id",
       "instagram_permalink_url",
       "status",
@@ -8844,6 +8876,7 @@ const metaAdsObjects = [
   ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ad_invoices: [fk("account_id", "ad_accounts")],
   campaigns: [fk("account_id", "ad_accounts")],
   ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
   ads: [
@@ -8982,6 +9015,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
@@ -9052,6 +9086,7 @@ function discoverMetaAds(
   const listed = metaAdsObjects.filter(
     (o) =>
       (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (s.monthlyInvoices || o.name !== "ad_invoices") &&
       (catalogs.length ||
         !["product_catalogs", "product_items"].includes(o.name)) &&
       META_ADS_BREAKDOWN_OPTIONS.every(
@@ -11097,6 +11132,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    format?: string;
   };
 };
 
@@ -11110,7 +11146,7 @@ const restFields = {
     "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start".split(" "),
+  window: "days column timezone completed_days history_start format".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11198,6 +11234,8 @@ function restTablesError(d: RestDefinition) {
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
   const emptyKeys = restEmptyKeysError(d);
   if (emptyKeys) return emptyKeys;
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
 }
