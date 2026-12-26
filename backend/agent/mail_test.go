@@ -50,8 +50,10 @@ type fakeMail struct {
 	found    gmail.Found
 	thread   gmail.Thread
 	err      error
-	// before runs as each read reaches Google.
+	// before runs as each read reaches Google, and hangs is a Google that
+	// answers none.
 	before  func()
+	hangs   bool
 	queries []gmail.Query
 	read    []string
 	askers  []string
@@ -70,23 +72,26 @@ func (f *fakeMail) Connected(_ context.Context, _, userID string) (MailAccount, 
 	return a, nil
 }
 
-func (f *fakeMail) Search(_ context.Context, workspaceID, userID, accountID string, q gmail.Query) (gmail.Found, error) {
+func (f *fakeMail) Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query) (gmail.Found, error) {
 	f.queries = append(f.queries, q)
-	f.asked(workspaceID, userID, accountID)
-	return f.found, f.err
+	return f.found, f.asked(ctx, workspaceID, userID, accountID)
 }
 
-func (f *fakeMail) Thread(_ context.Context, workspaceID, userID, accountID, threadID string) (gmail.Thread, error) {
+func (f *fakeMail) Thread(ctx context.Context, workspaceID, userID, accountID, threadID string) (gmail.Thread, error) {
 	f.read = append(f.read, threadID)
-	f.asked(workspaceID, userID, accountID)
-	return f.thread, f.err
+	return f.thread, f.asked(ctx, workspaceID, userID, accountID)
 }
 
-func (f *fakeMail) asked(who ...string) {
+func (f *fakeMail) asked(ctx context.Context, who ...string) error {
 	f.askers = append(f.askers, strings.Join(who, "/"))
 	if f.before != nil {
 		f.before()
 	}
+	if f.hangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return f.err
 }
 
 // reads is how many times Google was asked for mail.
@@ -312,6 +317,18 @@ func TestMailFailuresSayNothingGoogleDid(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, mailUnread, toolResultOf(t, h, 1).Content)
 		assert.NotContains(t, kept(h), "10.0.0.1")
+	})
+	t.Run("a Google that never answers", func(t *testing.T) {
+		every := toolTimeout
+		toolTimeout = 600 * time.Millisecond
+		t.Cleanup(func() { toolTimeout = every })
+		for _, tool := range [][2]string{{toolMailSearch, searchMail}, {toolMailRead, readMail}} {
+			h := newHarness(t, call("toolu_1", tool[0], tool[1]), say("I couldn't read it."))
+			withMail(h).hangs = true
+			_, err := h.runner.Run(context.Background(), message("Any mail from Grace?"))
+			require.NoError(t, err)
+			assert.Equal(t, mailUnread, toolResultOf(t, h, 1).Content, "said before the call is cut: %s", tool[0])
+		}
 	})
 	t.Run("the model's provider, which may quote the prompt", func(t *testing.T) {
 		h := newHarness(t, call("toolu_1", toolMailRead, readMail))

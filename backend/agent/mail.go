@@ -211,6 +211,8 @@ func (m *mailReader) register(server *mcp.Server) {
 			if err != nil {
 				return mailRefused(err.Error()), MailSearchSummary{}, nil
 			}
+			ctx, cancel := mailBounded(ctx)
+			defer cancel()
 			if why := m.mark(ctx); why != "" {
 				return mailRefused(why), MailSearchSummary{}, nil
 			}
@@ -240,6 +242,8 @@ func (m *mailReader) register(server *mcp.Server) {
 			case in.Skip < 0 || in.Skip > maxMailSkip:
 				return mailRefused(fmt.Sprintf("skip is 0 to %d", maxMailSkip)), MailThreadSummary{}, nil
 			}
+			ctx, cancel := mailBounded(ctx)
+			defer cancel()
 			if why := m.mark(ctx); why != "" {
 				return mailRefused(why), MailThreadSummary{}, nil
 			}
@@ -258,6 +262,14 @@ func (m *mailReader) register(server *mcp.Server) {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, summary, nil
 		})
+}
+
+// mailBounded bounds all a call asks (the mark, a fresh token, Gmail's
+// session, which is made again once, and the read, each bounded on its own),
+// so a slow Google is told as mailUnread before callTool cuts the call, whose
+// words are only that it failed.
+func mailBounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, toolTimeout*5/6)
 }
 
 func mailRefused(why string) *mcp.CallToolResult {
