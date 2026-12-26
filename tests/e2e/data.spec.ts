@@ -1083,11 +1083,13 @@ test("connects an eBay seller, whom eBay asks to sign in the EU", async ({
     form.getByText("eBay requires a signing key for this seller"),
   ).toBeVisible();
   await form.getByLabel(/^Signing key JWE/).fill("synthetic-jwe");
-  await form.getByLabel(/^Signing private key/).fill(
-    generateKeyPairSync("ed25519")
-      .privateKey.export({ format: "der", type: "pkcs8" })
-      .toString("base64"),
-  );
+  await form
+    .getByLabel(/^Signing private key/)
+    .fill(
+      generateKeyPairSync("ed25519")
+        .privateKey.export({ format: "der", type: "pkcs8" })
+        .toString("base64"),
+    );
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(
     form.getByRole("checkbox", { name: /^transactions/ }),
