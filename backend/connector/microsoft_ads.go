@@ -414,7 +414,7 @@ var microsoftAdsCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
 func (c *microsoftAdsClient) csv(ctx context.Context, file io.Reader, start, end time.Time, write func(map[string]any) error) error {
 	buffer := bufio.NewReader(file)
 	if bom, _ := buffer.Peek(3); string(bom) == "\uFEFF" {
-		buffer.Discard(3)
+		_, _ = buffer.Discard(3) // cannot fail after Peek(3)
 	}
 	reader := csv.NewReader(buffer)
 	reader.ReuseRecord = true
