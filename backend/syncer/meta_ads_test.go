@@ -273,6 +273,14 @@ func TestMetaAdsFullReadResumes(t *testing.T) {
 	b.mu.Lock()
 	b.fail = ""
 	b.mu.Unlock()
+	// date the first attempt's cursor back, to tell it from the retry's
+	c := f.store.connectors["conn-1"]
+	since := `"since":"` + metaAdsDay(0) + `"`
+	first := `"since":"` + metaAdsDay(-3) + `"`
+	if !strings.Contains(string(c.ChangeCursor), since) {
+		t.Fatalf("cursor = %s", c.ChangeCursor)
+	}
+	c.ChangeCursor = json.RawMessage(strings.Replace(string(c.ChangeCursor), since, first, 1))
 	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || len(f.store.tables) != len(metaAdsTableNames) {
 		t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
 	}
@@ -280,6 +288,9 @@ func TestMetaAdsFullReadResumes(t *testing.T) {
 	// of the two reports without a breakdown only ad_actions_daily is left
 	if !strings.Contains(took, "country|") || strings.Count(" "+took, " |") != 1 || strings.Contains(took, "age,gender|") {
 		t.Fatalf("reports = %v", took)
+	}
+	if got := string(c.ChangeCursor); !strings.Contains(got, first) || connector.FullReadResumeOf(c.ChangeCursor) != nil {
+		t.Fatalf("cursor = %s", got)
 	}
 	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("mode = %s", res.Mode)
