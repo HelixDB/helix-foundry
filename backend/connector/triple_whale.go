@@ -358,7 +358,12 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 				return c.campaignErr
 			}
 			delete(staged, table)
-			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table " + table + " had",
+			why := c.campaignErr.Error()
+			var refusal *RefusedError
+			if errors.As(c.campaignErr, &refusal) {
+				why = refusal.Message
+			}
+			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table " + table + " had: " + why,
 				Err: c.campaignErr, Passing: true}); err != nil {
 				return err
 			}
@@ -469,10 +474,12 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// A rejected key and a spent rate limit are the whole sync's.
+		// A rejected key, a spent rate limit and an outage are the whole sync's:
+		// a table that fails alone waits for the next day's.
 		var auth *AuthError
 		var limit *RateLimitError
-		if errors.As(err, &auth) || errors.As(err, &limit) {
+		var outage *tripleWhaleOutage
+		if errors.As(err, &auth) || errors.As(err, &limit) || errors.As(err, &outage) {
 			return err
 		}
 		c.campaignErr = err
@@ -736,6 +743,11 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 
 // query runs sql over the days first to last (inclusive) for the report
 // what names. Its refusals never carry what Triple Whale answered.
+// tripleWhaleOutage is Triple Whale out of reach or failing (HTTP 5xx).
+type tripleWhaleOutage struct{ error }
+
+func (e *tripleWhaleOutage) Unwrap() error { return e.error }
+
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
 	body, err := json.Marshal(map[string]any{"shopId": c.s.ShopID, "currency": c.s.Currency, "query": sql,
 		"period": map[string]string{"startDate": first, "endDate": last}})
@@ -759,7 +771,7 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case err != nil:
-		return nil, refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)
+		return nil, &tripleWhaleOutage{refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)}
 	case status == http.StatusUnauthorized:
 		return nil, rejectedCredential("Triple Whale", nil, "Triple Whale rejected the API key; check that it hasn't expired "+
 			"(keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one")
@@ -769,8 +781,8 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		limit := cmp.Or(rateLimitOf(header), error(&RateLimitError{Until: time.Now().Add(time.Minute)}))
 		return nil, refused(limit, "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
 	case status >= http.StatusInternalServerError:
-		return nil, refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
-			what, status, c.s.ShopID)
+		return nil, &tripleWhaleOutage{refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
+			what, status, c.s.ShopID)}
 	case status != http.StatusOK:
 		why := fmt.Sprintf("HTTP %d", status)
 		var reply struct {

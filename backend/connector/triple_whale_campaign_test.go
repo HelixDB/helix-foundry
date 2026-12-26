@@ -180,8 +180,9 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 // limit fails the whole sync.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	// 0: the report stalls until the sync's time runs short.
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, 0} {
-		whole := status == http.StatusUnauthorized || status == http.StatusTooManyRequests
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusNotImplemented, 0} {
+		// 501 stands for an outage: it is the one server error not sent again.
+		whole := status == http.StatusUnauthorized || status == http.StatusTooManyRequests || status == http.StatusNotImplemented
 		f := &fakeWhale{rows: map[string][]string{
 			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
 			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
@@ -210,7 +211,8 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 		if whole {
 			var auth *AuthError
 			var limit *RateLimitError
-			if !errors.As(err, &auth) && !errors.As(err, &limit) || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
+			var outage *tripleWhaleOutage
+			if !errors.As(err, &auth) && !errors.As(err, &limit) && !errors.As(err, &outage) || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
 				t.Errorf("HTTP %d: error %v, %d spend rows", status, err, len(spend))
 			}
 			continue
