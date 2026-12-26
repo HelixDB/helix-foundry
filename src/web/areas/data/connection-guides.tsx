@@ -759,7 +759,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
         complete days in the store’s time zone, starting at Sessions history
         start (two years back if blank), and counts human sessions with browser
-        activity; every sync reads that whole history again. Shopify requires{" "}
+        activity (Shopify tells bots apart only from 7 October 2025, so earlier
+        days may include them); every sync reads that whole history again.
+        Shopify requires{" "}
         <code>read_reports</code> and Level 2 protected customer data access
         even though this report reads only aggregate session counts. Foundry
         doesn’t read fulfillment orders’ lines yet. A table holds up to
@@ -1813,8 +1815,10 @@ db.createUser({
       </li>
       <li>
         Copy the app’s client ID and secret. Choose a history start in the last
-        three years. Foundry reads only; it does not make payments or change
-        disputes.
+        three years. Transactions holds the entries that affect your balance.
+        Disputes holds those opened in the last 180 days, and any read before
+        stay as they last were. Foundry reads only; it does not make payments or
+        change disputes.
       </li>
     </ol>
   ),

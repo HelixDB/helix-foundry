@@ -42,7 +42,7 @@ func (k *paypalKind) get(ctx context.Context, auth *paypalAuth, path, permission
 		}
 		return nil
 	default:
-		return fmt.Errorf("PayPal %s returned HTTP %d", permission, status)
+		return paypalStatus(permission, status)
 	}
 }
 
@@ -301,12 +301,21 @@ func (k *paypalKind) disputePage(ctx context.Context, auth *paypalAuth, q url.Va
 
 var paypalDisputeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// paypalFailure keeps a failed read to its own table, except a spent rate
-// limit, which is the whole sync's.
+// paypalFailure keeps a read PayPal refuses, or answers with what can't be
+// read, to its own table, saying why. A spent rate limit, an outage and an
+// ended attempt are the whole sync's.
 func paypalFailure(ctx context.Context, table string, err error) error {
-	var limit *RateLimitError
-	if errors.As(err, &limit) {
+	var (
+		limit   *RateLimitError
+		outage  *paypalOutage
+		alone   *TableLimitError
+		refusal *RefusedError
+	)
+	switch {
+	case ctx.Err() != nil || errors.As(err, &limit) || errors.As(err, &outage) || errors.As(err, &alone):
 		return err
+	case !errors.As(err, &refusal):
+		err = refused(err, "%s", err)
 	}
 	return tableAlone(ctx, table, err)
 }

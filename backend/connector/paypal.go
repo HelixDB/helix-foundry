@@ -155,6 +155,22 @@ func paypalLimited(header http.Header) error {
 
 // fetch sends a read, once more under a fresh token when PayPal answers 401:
 // the 401 it returns is one to a fresh token.
+// paypalOutage is PayPal out of reach or failing (HTTP 5xx). It is the whole
+// sync's, which tries again in minutes: a table that fails alone waits for
+// the next day's.
+type paypalOutage struct{ error }
+
+func (e *paypalOutage) Unwrap() error { return e.error }
+
+// paypalStatus is an answer no read expects: an outage from 500 on.
+func paypalStatus(what string, status int) error {
+	err := fmt.Errorf("PayPal %s returned HTTP %d", what, status)
+	if status >= http.StatusInternalServerError {
+		return &paypalOutage{err}
+	}
+	return err
+}
+
 func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, auth *paypalAuth) (int, http.Header, []byte, error) {
 	for renewed := false; ; renewed = true {
 		status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
@@ -164,11 +180,14 @@ func (k *paypalKind) fetch(ctx context.Context, path string, q url.Values, auth 
 			}
 			return req, err
 		})
-		if err != nil || status != http.StatusUnauthorized || renewed {
-			return status, header, body, err
+		if err != nil {
+			return 0, nil, nil, &paypalOutage{err}
+		}
+		if status != http.StatusUnauthorized || renewed {
+			return status, header, body, nil
 		}
 		if auth.token, err = k.token(ctx, auth.settings, auth.secret); err != nil {
-			return 0, nil, nil, err
+			return 0, nil, nil, &paypalOutage{err}
 		}
 	}
 }
@@ -249,7 +268,7 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 		if json.Unmarshal(body, &failure) == nil && failure.Name == "RESULTSET_TOO_LARGE" {
 			return result, tableLimit(nil, "PayPal transactions exceed 10000 rows; choose a shorter window")
 		}
-		return result, fmt.Errorf("PayPal transactions page %d returned HTTP %d", page, status)
+		return result, paypalStatus(fmt.Sprintf("transactions page %d", page), status)
 	}
 	if json.Unmarshal(body, &result) != nil || result.TotalPages == nil || result.TotalItems == nil || *result.TotalItems < 0 {
 		return result, fmt.Errorf("PayPal transactions page %d has invalid pagination metadata", page)
@@ -296,7 +315,15 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, aut
 			stop = end
 		}
 		seen := make(map[[2]string]string)
-		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, auth, w, previous, seen); err != nil {
+		var stopped error // The writer's own, such as Foundry's row limit: never PayPal's.
+		write := func(row map[string]any) error {
+			stopped = w.Write(row)
+			return stopped
+		}
+		if err := k.transactionWindow(ctx, PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: stop.Format(time.RFC3339)}, auth, write, previous, seen); err != nil {
+			if stopped != nil {
+				return stopped
+			}
 			// Too many rows shows on the first page, before anything is written:
 			// read half the window instead.
 			var limit *TableLimitError
@@ -311,7 +338,7 @@ func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, aut
 	return nil
 }
 
-func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, auth *paypalAuth, w RowWriter, previous, seen map[[2]string]string) error {
+func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, auth *paypalAuth, write func(map[string]any) error, previous, seen map[[2]string]string) error {
 	total := 0
 	for n := 1; n <= paypalRowLimit/paypalPageSize; n++ {
 		page, err := k.page(ctx, s, auth, n, paypalPageSize)
@@ -366,7 +393,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 				}
 				continue
 			}
-			if err := w.Write(row); err != nil {
+			if err := write(row); err != nil {
 				return err
 			}
 		}
