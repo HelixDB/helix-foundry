@@ -29,7 +29,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		for _, sql := range []string{"SUM(ads_table.spend)", "SUM(ads_table.impressions)", "SUM(ads_table.clicks)", "COUNT(*) AS source_rows", "COUNT(ads_table.spend)", "COUNT(ads_table.impressions)", "COUNT(ads_table.clicks)"} {
+		for _, sql := range []string{"SUM(spend)", "SUM(impressions)", "SUM(clicks)", "COUNT(*) AS source_rows", "COUNT(spend)", "COUNT(impressions)", "COUNT(clicks)"} {
 			if !strings.Contains(req.Query, sql) {
 				t.Errorf("campaign query lacks %s", sql)
 			}
@@ -71,7 +71,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			case "clicks":
 				clicks = 1
 			}
-			fmt.Fprintf(w, `{"success":true,"data":[{"source_rows":%d,"spend":%s,"impressions":%d,"clicks":%d,"spend_rows":%d,"impression_rows":%d,"click_rows":%d}]}`, count, spend, impressions, clicks, count, count, count)
+			fmt.Fprintf(w, `{"success":true,"data":[{"source_rows":%d,"spend_total":%s,"impression_total":%d,"click_total":%d,"spend_rows":%d,"impression_rows":%d,"click_rows":%d}]}`, count, spend, impressions, clicks, count, count, count)
 			return
 		}
 		switch scenario {
@@ -97,8 +97,8 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			case "fractional count":
 				clicks = "0.5"
 			}
-			fmt.Fprintf(w, `[{"day":"2026-01-02","channel":"facebook-ads","account_id":"act_42","campaign_id":1,"spend":%s,"impressions":20,"clicks":0,"source_rows":2,"spend_rows":2,"impression_rows":2,"click_rows":2},
-				{"day":"2026-01-02","channel":%q,"account_id":"act_42","campaign_id":%s,"spend":0,"impressions":0,"clicks":%s,"source_rows":1,"spend_rows":1,"impression_rows":1,"click_rows":%s}]`, spend, channel, secondID, clicks, clickRows)
+			fmt.Fprintf(w, `[{"day":"2026-01-02","channel":"facebook-ads","account_id":"act_42","campaign_id":1,"spend_total":%s,"impression_total":20,"click_total":0,"source_rows":2,"spend_rows":2,"impression_rows":2,"click_rows":2},
+				{"day":"2026-01-02","channel":%q,"account_id":"act_42","campaign_id":%s,"spend_total":0,"impression_total":0,"click_total":%s,"source_rows":1,"spend_rows":1,"impression_rows":1,"click_rows":%s}]`, spend, channel, secondID, clicks, clickRows)
 		}
 	}))
 	defer server.Close()
@@ -219,7 +219,7 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	}
 }
 
-const oneRow = `"source_rows":1,"spend":1,"impressions":1,"clicks":0,"spend_rows":1,"impression_rows":1,"click_rows":1`
+const oneRow = `"source_rows":1,"spend_total":1,"impression_total":1,"click_total":0,"spend_rows":1,"impression_rows":1,"click_rows":1`
 
 func wantRejected(t *testing.T, rows whaleRows, days ...string) {
 	t.Helper()

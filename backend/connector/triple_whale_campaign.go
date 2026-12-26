@@ -12,8 +12,9 @@ import (
 const tripleWhaleCampaignFrom = " FROM ads_table WHERE " + tripleWhaleDateFilter
 
 // Omit breakdown dimensions: selecting them expands the vendor's base ad grain.
-// Qualify source columns so ClickHouse does not substitute the aggregate aliases into COUNT.
-const tripleWhaleCampaignMetrics = "COALESCE(SUM(ads_table.spend), 0) AS spend, COALESCE(SUM(ads_table.impressions), 0) AS impressions, COALESCE(SUM(ads_table.clicks), 0) AS clicks, COUNT(*) AS source_rows, COUNT(ads_table.spend) AS spend_rows, COUNT(ads_table.impressions) AS impression_rows, COUNT(ads_table.clicks) AS click_rows"
+// The sums carry their own names, so ClickHouse can't read one in place of a
+// column in COUNT. Columns stay unqualified: the vendor refuses ads_table.spend.
+const tripleWhaleCampaignMetrics = "COALESCE(SUM(spend), 0) AS spend_total, COALESCE(SUM(impressions), 0) AS impression_total, COALESCE(SUM(clicks), 0) AS click_total, COUNT(*) AS source_rows, COUNT(spend) AS spend_rows, COUNT(impressions) AS impression_rows, COUNT(clicks) AS click_rows"
 
 const tripleWhaleCampaignScale = 9
 
@@ -51,7 +52,7 @@ type tripleWhaleCampaignTotals struct {
 
 func campaignTotals(row map[string]any) (tripleWhaleCampaignTotals, error) {
 	var totals tripleWhaleCampaignTotals
-	for i, name := range []string{"source_rows", "impressions", "clicks"} {
+	for i, name := range []string{"source_rows", "impression_total", "click_total"} {
 		value, _ := row[name].(json.Number)
 		n, err := value.Int64()
 		if err != nil || n < 0 {
@@ -65,7 +66,7 @@ func campaignTotals(row map[string]any) (tripleWhaleCampaignTotals, error) {
 			return totals, fmt.Errorf("invalid campaign metric coverage")
 		}
 	}
-	spend, ok := row["spend"].(json.Number)
+	spend, ok := row["spend_total"].(json.Number)
 	if !ok || !tripleWhaleCampaignMoney.MatchString(spend.String()) {
 		return totals, fmt.Errorf("invalid campaign spend")
 	}
