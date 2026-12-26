@@ -655,6 +655,8 @@ type Endpoints struct {
 	Sevdesk string
 	// TripleWhale is Triple Whale's API root.
 	TripleWhale string
+	// PayPal is the merchant reporting and token API root.
+	PayPal string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
@@ -694,6 +696,7 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		TripleWhale:    "https://api.triplewhale.com",
+		PayPal:         "https://api-m.paypal.com",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
@@ -770,6 +773,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
+		&paypalKind{base: endpoints.PayPal, http: saas},
 		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go

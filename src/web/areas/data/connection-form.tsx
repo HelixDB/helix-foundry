@@ -212,6 +212,74 @@ const CDC_HINT = {
   wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
 } as const;
 
+function PayPalFields({
+  form,
+  update,
+  keyFocus,
+  credentialRequired,
+  editing,
+}: {
+  form: Extract<Form, { kind: "paypal" }>;
+  update: (key: string, v: string) => void;
+  keyFocus: { "data-autofocus"?: string };
+  credentialRequired: boolean;
+  editing: boolean;
+}) {
+  return (
+    <>
+      <label>
+        Client ID
+        <input
+          required
+          autoComplete="off"
+          spellCheck={false}
+          value={form.clientId}
+          onChange={(e) => update("clientId", e.target.value)}
+        />
+      </label>
+      <label>
+        Client secret
+        <input
+          {...keyFocus}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required={credentialRequired}
+          value={form.clientSecret}
+          placeholder={
+            editing ? "Leave blank to keep the stored one" : undefined
+          }
+          onChange={(e) => update("clientSecret", e.target.value)}
+        />
+      </label>
+      <label>
+        History start
+        <input
+          required
+          placeholder="2025-01-01T00:00:00Z"
+          spellCheck={false}
+          value={form.startDate}
+          onChange={(e) => update("startDate", e.target.value)}
+        />
+      </label>
+      <label>
+        History end (optional)
+        <input
+          placeholder="2025-02-01T00:00:00Z"
+          spellCheck={false}
+          value={form.endDate}
+          onChange={(e) => update("endDate", e.target.value)}
+        />
+      </label>
+      <p className="span2 muted small">
+        Use RFC 3339 with a time zone. PayPal retains three years of transaction
+        and balance data. Leave the end blank to read new records as PayPal
+        makes them available (up to three hours later).
+      </p>
+    </>
+  );
+}
+
 function MetaAdsChoices({
   form,
   setForm,
@@ -1661,6 +1729,15 @@ export function ConnectionForm({
               an administrator made, which sees every quote.
             </p>
           </>
+        )}
+        {form.kind === "paypal" && (
+          <PayPalFields
+            form={form}
+            update={update}
+            keyFocus={keyFocus}
+            credentialRequired={credentialRequired}
+            editing={editing}
+          />
         )}
         {form.kind === "amazon_seller" && (
           <>

@@ -496,7 +496,18 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if len(r.failed) > 0 && len(r.failed) == inScope {
-		return r.result(res), r.tablesFailure(true)
+		failure := r.tablesFailure(true)
+		// Spaced tables that may pass wait their interval: the try is stored
+		// before the worker would read them again.
+		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
+		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
+			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
+				connector.KeepFullReadTries(c.ChangeCursor, r.tries), sync.ID, leaseOwner(sync)); err != nil {
+				return r.result(res), published(err, "store the change cursor")
+			}
+			failure.TablesFailed = true
+		}
+		return r.result(res), failure
 	}
 	if r.spacer != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)
@@ -1003,12 +1014,15 @@ func (r *run) keep(p *model.ConnectorTable) {
 // readFull reads every table in full. When the kind can follow some of
 // them, the cursor is taken first, so every change made during the read is
 // read again next time; it is stored once every table is in. A spaced table
-// whose last read failed waits all the same (waits).
+// whose last read failed waits all the same, and so does any spaced table
+// when none is followed, since every scheduled sync is then a full read
+// (waits).
 func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, tables []connector.Table, followed map[string]bool) (json.RawMessage, error) {
 	var cursor json.RawMessage
+	none := !slices.ContainsFunc(tables, func(t connector.Table) bool { return followed[t.Name] })
 	tables = slices.DeleteFunc(slices.Clone(tables), func(t connector.Table) bool {
 		_, tried := r.tried[t.Name]
-		return tried && r.waits(t.Name)
+		return (tried || none) && r.waits(t.Name)
 	})
 	src := r.src
 	var follow []connector.Table

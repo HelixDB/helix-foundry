@@ -760,6 +760,7 @@ test("connects Klaviyo with a private key, a history start and segments, and say
     "segment_members: choose the segments whose members to read in the connection's settings",
     "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
     "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
   ]);
@@ -916,6 +917,39 @@ test("connects Meta Ads with catalog product insights, and Meta's refusal of the
     "Read for this month and the one before; earlier months kept",
   );
   for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("tests a PayPal app and shows the merchant reporting tables", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=paypal");
+  const form = addData(page);
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("synthetic-paypal-client");
+  await form
+    .getByLabel("Client secret", { exact: true })
+    .fill("synthetic-paypal-secret");
+  const start = new Date(Date.now() - 3 * 86400_000)
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z");
+  await form.getByLabel("History start", { exact: true }).fill(start);
+  await form.getByRole("button", { name: "Test connection" }).click();
+  const tables = form.getByRole("group", { name: "PayPal tables to sync" });
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^transactions Key transaction_id, transaction_event_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", {
+      name: /^balances Key as_of_time, currency_code$/,
+    }),
+  ).toBeChecked();
+  await expect(
+    tables.getByRole("checkbox", { name: /^disputes Key dispute_id$/ }),
+  ).toBeChecked();
 });
 
 test("connects sevdesk with an API token and says what a token can't read", async ({

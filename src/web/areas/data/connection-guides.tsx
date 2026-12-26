@@ -826,10 +826,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         variations, flows with their actions and messages, metrics, coupons and
         their codes, and the events of the metrics you choose (Placed Order
         unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day, each metric’s count and value by
-        day and by the channel it is attributed to, each message’s email metrics
-        and attributed orders by month (from two years back), and the chosen
-        segments’ membership by day.
+        message’s, each flow message’s by day and by month (the latest 36
+        months), each metric’s count and value by day and by the channel it is
+        attributed to, each message’s email metrics and attributed orders by
+        month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
         History starts two years back unless you pick a date, from 2012 on.
@@ -1727,6 +1727,28 @@ db.createUser({
       </>
     );
   },
+  paypal: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://developer.paypal.com/dashboard/applications/live">
+          PayPal developer dashboard
+        </External>
+        , create or open a live REST app for your merchant account.
+      </li>
+      <li>
+        Enable Transaction Search and seller Disputes read access. Balances,
+        daily summary and balance and net activity summary require their
+        respective reporting permissions. A connection test shows which tables
+        the app can read.
+      </li>
+      <li>
+        Copy the app’s client ID and secret. Choose a history start in the last
+        three years. Foundry reads only; it does not make payments or change
+        disputes.
+      </li>
+    </ol>
+  ),
   amazon_seller: () => (
     <ol>
       <li>

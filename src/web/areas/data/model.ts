@@ -1,5 +1,6 @@
 import type {
   AmazonSellerConnectorConfig,
+  PayPalConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -102,6 +103,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "triple_whale",
+  "paypal",
   "mollie",
   "sevdesk",
   "dealhub",
@@ -1772,6 +1774,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "paypal",
+    "PayPal",
+    "Merchant transactions, balances, seller disputes and reconciliation reports",
+    "applications",
+  ],
+  [
     "mollie",
     "Mollie",
     "Payments, settlements and balance transactions",
@@ -2709,6 +2717,13 @@ export type ConnectionForm =
       recentDays: string;
     }
   | {
+      kind: "paypal";
+      clientId: string;
+      clientSecret: string;
+      startDate: string;
+      endDate: string;
+    }
+  | {
       kind: "amazon_seller";
       region: AmazonRegion;
       // Marketplace ids of the region; none reads every one the seller
@@ -2757,6 +2772,36 @@ export type ConnectionForm =
       // reads every workspace the app is in.
       workspaces: string;
     };
+
+type PayPalForm = Extract<ConnectionForm, { kind: "paypal" }>;
+
+const emptyPaypalForm = (): PayPalForm => ({
+  kind: "paypal",
+  clientId: "",
+  clientSecret: "",
+  startDate: "",
+  endDate: "",
+});
+
+function paypalForm(form: ConnectionForm, config: object): ConnectionForm {
+  if (!("paypal" in config)) return form;
+  const p = config.paypal as PayPalConnectorConfig;
+  return {
+    ...form,
+    clientId: p.clientId || "",
+    startDate: p.startDate || "",
+    endDate: p.endDate || "",
+  } as PayPalForm;
+}
+
+const paypalConfig = (form: PayPalForm) => ({
+  paypal: {
+    clientId: form.clientId.trim(),
+    clientSecret: form.clientSecret.trim(),
+    startDate: form.startDate.trim(),
+    endDate: form.endDate.trim(),
+  },
+});
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
   switch (kind) {
@@ -2993,6 +3038,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "paypal":
+      return emptyPaypalForm();
     case "amazon_seller":
       return {
         kind,
@@ -3404,6 +3451,8 @@ export function formFromConfig(
         endpoint: keys?.endpoint || "",
       };
     }
+    case "paypal":
+      return paypalForm(form, config);
     case "amazon_seller": {
       const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
         .amazonSeller;
@@ -4418,6 +4467,8 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "paypal":
+      return paypalConfig(form);
     case "amazon_seller":
       return {
         amazonSeller: {
@@ -4571,6 +4622,8 @@ export function credentialName(form: ConnectionForm): string {
       return form.auth === "oauth"
         ? "the client secret and refresh token"
         : "the JSON key";
+    case "paypal":
+      return "the client secret";
     case "amazon_seller":
       return "the client secret and the refresh token";
     default:
@@ -4625,6 +4678,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "paypal":
+      return !!form.clientSecret.trim();
     case "amazon_seller":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
@@ -4810,6 +4865,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "paypal":
+      return "PayPal";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "microsoft365":
@@ -4887,6 +4944,7 @@ export function sourceSummary(c: Connector): string {
       .filter(Boolean)
       .join(" · ");
   }
+  if ("paypal" in config) return "PayPal";
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {

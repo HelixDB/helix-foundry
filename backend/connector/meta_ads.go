@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net"
@@ -146,6 +147,8 @@ var (
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
+	// metaAdsReportWait is the longest one report is polled.
+	metaAdsReportWait = time.Hour
 	// metaAdsInteractiveTimeout bounds a request a person waits on: the
 	// site gives up on the answer after 60 seconds. Tests shorten it.
 	metaAdsInteractiveTimeout = 30 * time.Second
@@ -1417,6 +1420,7 @@ func (c *metaAdsClient) start(ctx context.Context, account string, r metaAdsRepo
 // or expired, with Meta's reason.
 func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 	wait := metaAdsPoll
+	deadline := time.Now().Add(metaAdsReportWait)
 	for {
 		var run struct {
 			Status       string      `json:"async_status"`
@@ -1435,6 +1439,12 @@ func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 			}
 		case "Job Failed", "Job Skipped":
 			return &metaAdsError{Code: run.ErrorCode, Subcode: run.ErrorSubcode, Message: cmp.Or(run.ErrorMessage, run.Status), failedJob: true}
+		}
+		if time.Now().After(deadline) {
+			slog.WarnContext(ctx, "meta ads report did not finish", "report_run_id", job.run, "status", run.Status,
+				"percent", run.Percent.String(), "waited", metaAdsReportWait)
+			return refused(nil, "Meta did not finish a report within %s (%s, %s%%); Helix will retry",
+				metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
 		}
 		select {
 		case <-ctx.Done():
