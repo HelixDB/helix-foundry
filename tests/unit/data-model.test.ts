@@ -79,6 +79,7 @@ import {
   setFolders,
   s3TrustPolicy,
   setHolding,
+  setLimitNotice,
   setSpend,
   mongodbHost,
   mongodbSignIn,
@@ -163,6 +164,7 @@ describe("kinds and roles", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
       "triple_whale",
       "paypal",
@@ -950,6 +952,30 @@ describe("API sources' documents", () => {
     expect(piecesSet(sets, "nobody")).toBeUndefined();
     expect(piecesSet([], "src")).toBeUndefined();
     expect(piecesSet(undefined, "src")).toBeUndefined();
+  });
+
+  it("reports omissions only when the last full read counted them", () => {
+    const set = {
+      id: "pdfs",
+      documents: 1000,
+      connector: { maxDocuments: 1000 },
+    };
+    expect(setLimitNotice(set)).toBe("Keeps the newest 1,000");
+    expect(setLimitNotice({ ...set, documents: 999 })).toBe("");
+    expect(
+      setLimitNotice({
+        ...set,
+        connector: { ...set.connector, overCap: "200" },
+      }),
+    ).toBe("Last full sync left out 200 documents (current limit 1,000)");
+    expect(
+      setLimitNotice({
+        ...set,
+        documents: 999,
+        connector: { ...set.connector, overCap: "1" },
+      }),
+    ).toBe("Last full sync left out 1 document (current limit 1,000)");
+    expect(setLimitNotice({ id: "uploads", documents: 1200 })).toBe("");
   });
 
   it("says how many documents a set holds of how many", () => {
@@ -2481,6 +2507,7 @@ describe("credential forms", () => {
     expect(AMAZON_OPTIONAL_TABLES.map(([t]) => t)).toEqual([
       "transaction_breakdowns",
       "fba_fee_estimates",
+      "fba_inventory_ledger",
       "storage_fees",
       "long_term_storage_fees",
       "storage_overage_fees",
@@ -2492,6 +2519,7 @@ describe("credential forms", () => {
       "seller_feedback",
       "seller_performance",
     ]);
+    expect(amazonDated("fba_inventory_ledger")).toBe(true);
     expect(amazonDated("storage_fees")).toBe(true);
     expect(amazonDated("seller_performance")).toBe(false);
     expect(amazonDated("transaction_breakdowns")).toBe(false);

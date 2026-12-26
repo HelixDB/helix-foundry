@@ -361,6 +361,11 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			now, errNow := targeted.Target(prepared)
 			moved = errWas != nil || errNow != nil || was != now
 		}
+		// Microsoft Ads retains rows beyond Reporting's history window. They
+		// must never carry over from a different advertiser account.
+		if moved && kind.Name() == "microsoft_ads" {
+			return nil, status.Error(codes.InvalidArgument, "create a new connection to change the Microsoft Ads account")
+		}
 		if kept && moved {
 			return nil, status.Error(codes.InvalidArgument, "these settings connect to a different server; enter the credential again")
 		}
@@ -432,10 +437,25 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	if err != nil {
 		return nil, err
 	}
-	// AlreadyExists is a sync queued since the check above; it loads the connector when it starts.
+	// AlreadyExists is a sync queued since the check above. It may read only a
+	// window, so the full read is asked for as a follow-up, which that sync or
+	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		if _, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull); err != nil &&
-			status.Code(err) != codes.AlreadyExists {
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		if status.Code(err) == codes.AlreadyExists {
+			err = nil
+			if !foundrymodel.TakesPieces(stored.Kind) {
+				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+				if userID := actor(ctx).UserID; userID != "" {
+					sync.RequestedByUserID = &userID
+				}
+				if _, followErr := s.deps.DB.EnqueueConnectorFollowUp(ctx, sync); followErr != nil {
+					err = status.Errorf(codes.Internal, "queue connector sync: %v", followErr)
+				}
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -953,6 +973,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
 		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart(),
 			RecentDays: int(g.GetRecentDays())}
+	case *foundryv1.ConnectorConfig_MicrosoftAds:
+		m := k.MicrosoftAds
+		name, secret = "microsoft_ads", strings.TrimSpace(m.GetCredentialsJson())
+		settings = connector.MicrosoftAdsSettings{ClientID: m.GetClientId(), CustomerID: m.GetCustomerId(),
+			AccountID: m.GetAccountId(), HistoryStart: m.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_AmazonSeller:
 		a := k.AmazonSeller
 		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
@@ -1300,6 +1325,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
 			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart, RecentDays: int32(g.RecentDays),
+		}}}, nil
+	case "microsoft_ads":
+		var m connector.MicrosoftAdsSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: m.ClientID, CustomerId: m.CustomerID, AccountId: m.AccountID, HistoryStart: m.HistoryStart,
 		}}}, nil
 	case "amazon_seller":
 		var a connector.AmazonSellerSettings

@@ -1147,6 +1147,7 @@ export type ConnectorKindName =
   | "triple_whale"
   | "meta_ads"
   | "google_ads"
+  | "microsoft_ads"
   | "amazon_seller"
   | "paypal"
   | "mollie"
@@ -1748,6 +1749,15 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
+type MicrosoftAdsConnectorConfig = {
+  clientId?: string;
+  customerId?: string;
+  accountId?: string;
+  historyStart?: string;
+  /** Write only. */
+  credentialsJson?: string;
+};
+
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
  * Ads API with the customer's own Google credential (no developer token):
@@ -1994,6 +2004,7 @@ export type ConnectorConfig = (
   | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
+  | { microsoftAds: MicrosoftAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { paypal: PayPalConnectorConfig }
   | { mollie: { apiKey?: string } }
@@ -4279,6 +4290,8 @@ export type DocumentSetConnector = {
   // A sync of changes may add past it until the next one, except in an API
   // source's set, which never holds more.
   maxDocuments?: number;
+  // int64: documents offered past the limit on the stream's last full read.
+  overCap?: string;
   // The connector's name when the set was read.
   connectorName?: string;
   // The connector's kind (granola, events); it never changes.

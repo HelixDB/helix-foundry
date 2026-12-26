@@ -2,6 +2,7 @@ package connector
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,21 +18,32 @@ type rowSink struct {
 	window    string
 }
 
+// KeepUnwritten refuses a read that already wrote a row, as the syncer's
+// writer does.
 func (s *rowSink) KeepUnwritten() error {
+	if len(s.rows) > 0 && !s.unwritten {
+		return errors.New("a read keeps the stored rows it leaves out before it writes a row")
+	}
 	s.unwritten = true
 	return nil
 }
 
 func (s *rowSink) KeepUnwrittenBefore(at time.Time, columns ...string) error {
-	s.unwritten, s.window = true, fmt.Sprint("before ", at.UTC().Format(time.DateOnly), " ", strings.Join(columns, ","))
+	if len(columns) == 0 || at.IsZero() {
+		return errors.New("a window to keep the stored rows before needs a time and a column")
+	}
+	if err := s.KeepUnwritten(); err != nil {
+		return err
+	}
+	s.window = fmt.Sprint("before ", at.UTC().Format(time.DateOnly), " ", strings.Join(columns, ","))
 	return nil
 }
 
 func (s *rowSink) KeepUnwrittenOf(parent RowWriter, column string) error {
-	if parent == nil {
-		return s.KeepUnwritten()
+	if err := s.KeepUnwritten(); err != nil || parent == nil {
+		return err
 	}
-	s.unwritten, s.window = true, "of "+column
+	s.window = "of " + column
 	return nil
 }
 

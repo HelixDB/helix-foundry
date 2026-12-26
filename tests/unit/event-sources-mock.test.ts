@@ -1784,6 +1784,7 @@ describe("an API source's Pieces set", () => {
         monthSystemUsdMicros: "0",
         maxMonthSystemUsdMicros: "5000000",
         paused: false,
+        overCap: "0",
       },
     });
     const docs = byPiece(await documentsOf(set!.id));
@@ -2036,6 +2037,7 @@ describe("an API source's Pieces set", () => {
       connectorKind: "granola",
       monthSystemUsdMicros: "0",
       paused: false,
+      overCap: "0",
     });
     // Its syncs are never paused: the note edited before each sync is a new
     // document after it.

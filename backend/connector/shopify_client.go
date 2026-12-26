@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -436,13 +437,14 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
+	need("read_orders", shopifyCheckoutTables...)
 	need("read_products", "products", "product_variants")
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
 	need("read_discounts", "discounts")
 	if !c.granted("read_shopify_payments") {
-		need("read_shopify_payments_accounts", "payouts", "balance_transactions", "disputes")
+		need("read_shopify_payments_accounts", "payments_balances", "payouts", "balance_transactions", "disputes")
 	}
 	need("read_shopify_payments_payouts", "payouts", "balance_transactions")
 	need("read_shopify_payments_disputes", "disputes")
@@ -457,6 +459,16 @@ func (c *shopifyClient) protected(ctx context.Context, query string) (string, er
 		return shopifyProtected, nil
 	}
 	return "", err
+}
+
+// checkouts is why the abandoned checkouts can't be read, or "": Shopify
+// asks a permission of the app's user for them besides read_orders.
+func (c *shopifyClient) checkouts(ctx context.Context) (string, error) {
+	reason, err := c.protected(ctx, "abandonedCheckouts(first: 1) { edges { node { id } } }")
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return shopifyNoCheckouts, nil
+	}
+	return reason, err
 }
 
 // purchaseOrderAccess is why the purchase orders can't be read, or "".
@@ -511,6 +523,52 @@ func (c *shopifyClient) payments(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+var shopifyDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// balances reads the account's whole list in one query. A missing list
+// must never clear the last snapshot. Check every currency before writing.
+func (c *shopifyClient) balances(ctx context.Context, write func(string, map[string]any) error) error {
+	if !c.granted("read_shopify_payments") && !c.granted("read_shopify_payments_accounts") {
+		return refused(nil, "%s", shopifyLacks("read_shopify_payments_accounts"))
+	}
+	var data struct {
+		Account *struct {
+			Balance []struct {
+				Amount   string `json:"amount"`
+				Currency string `json:"currencyCode"`
+			} `json:"balance"`
+		} `json:"shopifyPaymentsAccount"`
+	}
+	err := c.graphql(ctx, "query PaymentsBalances { shopifyPaymentsAccount { balance { amount currencyCode } } }", nil, &data)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return refused(err, "%s", shopifyLacks("read_shopify_payments_accounts"))
+	}
+	if err != nil {
+		return err
+	}
+	if data.Account == nil {
+		return refused(nil, "the store doesn't use Shopify Payments")
+	}
+	if data.Account.Balance == nil {
+		return refused(nil, "Shopify returned no balance list; Helix will retry")
+	}
+	seen := map[string]bool{}
+	for _, item := range data.Account.Balance {
+		if item.Currency == "" || seen[item.Currency] || !shopifyDecimal.MatchString(item.Amount) {
+			return refused(nil, "Shopify returned an invalid balance or repeated a currency; Helix will retry")
+		}
+		seen[item.Currency] = true
+	}
+	table := shopifyTableNamed("payments_balances")
+	for _, item := range data.Account.Balance {
+		row := table.row(shopifyNode{"amount": item.Amount, "currencyCode": item.Currency})
+		if err := write(table.name, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // previews gives each table up to shopifyPreviewRows rows, from a paged
 // read of a few of each group's nodes: a test never starts a bulk read.
 func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopifyNode) error {
@@ -532,12 +590,21 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 	if err := add("shop", shopifyTableNamed("shop").row(shop)); err != nil {
 		return err
 	}
+	if _, ok := index["payments_balances"]; ok {
+		if err := c.balances(ctx, add); err != nil {
+			return err
+		}
+	}
 	for _, op := range shopifyOps {
 		if !slices.ContainsFunc(op.tables(), func(t string) bool { _, ok := index[t]; return ok }) {
 			continue
 		}
 		r := newShopifyRouter(op, add)
+		_, r.lines = index[shopifyFulfillmentLines]
 		if err := c.paged(ctx, op, "", true, r.route); err != nil {
+			return err
+		}
+		if err := c.fulfillmentLines(ctx, r.fulfillments, add); err != nil {
 			return err
 		}
 	}

@@ -109,6 +109,7 @@ import {
   noTlsLabel,
   pausedReason,
   readsThroughApp,
+  setLimitNotice,
   sourceSummary,
   syncBadge,
   syncProgress,
@@ -658,6 +659,17 @@ function details(
       {
         label: "Predictive analytics",
         value: k.predictiveAnalytics ? "Read" : "Not read",
+      },
+    );
+  }
+  if (config && "microsoftAds" in config) {
+    const m = config.microsoftAds;
+    items.push(
+      { label: "Manager customer ID", value: m.customerId || "", mono: true },
+      { label: "Advertiser account ID", value: m.accountId || "", mono: true },
+      {
+        label: "History from",
+        value: m.historyStart || "Last 90 settled days",
       },
     );
   }
@@ -1417,7 +1429,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             {own.map((s) => {
               const label = s.name || s.id,
                 held = s.documents || 0,
-                max = s.connector?.maxDocuments || 0,
                 readers = s.readBy || [];
               return (
                 <li key={s.id} aria-label={label}>
@@ -1427,10 +1438,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     <span>
                       {[
                         plural(held, "document"),
-                        // At its cap, older ones at the source aren't here.
-                        max && held >= max
-                          ? `Keeps the newest ${formatNumber(max)}`
-                          : "",
+                        setLimitNotice(s),
                         readersText(label, readers, ontologyName),
                       ]
                         .filter(Boolean)

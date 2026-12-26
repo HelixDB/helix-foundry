@@ -64,6 +64,32 @@ async function notes(page: Page) {
   return { id: notes.id, documents };
 }
 
+test("reports the last full sync's omissions on the connection and its set", async ({
+  page,
+}) => {
+  await signIn(page);
+  await connectGranola(page);
+  await page.route(`**${WS}/document-sets`, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const s of json.sets) {
+      if (s.connector && s.name === "Notes") {
+        s.documents = 1000;
+        s.connector.maxDocuments = 1000;
+        s.connector.overCap = "200";
+      }
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  const notice = "Last full sync left out 200 documents (current limit 1,000)";
+  await expect(set(page, "Notes")).toContainText(notice);
+  await page.goto("/data/documents");
+  await expect(page.getByRole("list", { name: "Document sets" })).toContainText(
+    notice,
+  );
+});
+
 test("lists a connection's sets on its page and opens one of its notes", async ({
   page,
 }) => {
