@@ -72,8 +72,10 @@ type ebayFake struct {
 	// answers every GraphQL query with that error code.
 	status   map[string]int
 	graphErr string
-	calls    []string
-	tokens   int
+	// retryAfter is the Retry-After such an answer carries, "" for none.
+	retryAfter string
+	calls      []string
+	tokens     int
 	// paged runs after each page of a list, before the next is asked for.
 	paged func()
 }
@@ -136,6 +138,9 @@ func (f *ebayFake) serve() string {
 			_ = r.ParseForm()
 			id, secret, _ := r.BasicAuth()
 			switch {
+			case f.status[r.URL.Path] != 0:
+				w.Header().Set("Retry-After", f.retryAfter)
+				w.WriteHeader(f.status[r.URL.Path])
 			case id != ebayTestAppID || secret != ebayTestCertID:
 				w.WriteHeader(http.StatusUnauthorized)
 				fmt.Fprint(w, `{"error":"invalid_client","error_description":"client authentication failed"}`)
@@ -158,6 +163,7 @@ func (f *ebayFake) serve() string {
 			f.t.Errorf("%s sent no access token", r.URL.Path)
 		}
 		if code := f.status[r.URL.Path]; code != 0 {
+			w.Header().Set("Retry-After", f.retryAfter)
 			w.WriteHeader(code)
 			fmt.Fprint(w, `{"errors":[{"errorId":2001,"message":"Too many requests"}]}`)
 			return
@@ -857,7 +863,8 @@ func TestEbaySignatureBase(t *testing.T) {
 func TestEbayRefusals(t *testing.T) {
 	f := newEbayFake(t)
 	ebayEverything(f)
-	k := ebayTestKind(t, f.serve())
+	url := f.serve()
+	k := ebayTestKind(t, url)
 	src := ebaySource(t, k, "", "")
 	src.ForSync = true
 	for _, c := range []struct {
@@ -867,10 +874,10 @@ func TestEbayRefusals(t *testing.T) {
 		graph  string
 		want   string
 	}{
-		{"a spent daily limit", "/sell/fulfillment/v1/order", http.StatusTooManyRequests, "", "daily call limit"},
+		{"limited calls", "/sell/fulfillment/v1/order", http.StatusTooManyRequests, "", "limiting this keyset's calls"},
 		{"an outage", "/sell/finances/v1/payout", http.StatusBadGateway, "", "HTTP 502"},
 		{"a refusal", "/commerce/feedback/v1/feedback", http.StatusBadRequest, "", "Too many requests"},
-		{"GraphQL limited", "/graphql", http.StatusTooManyRequests, "", "daily call limit"},
+		{"GraphQL limited", "/graphql", http.StatusTooManyRequests, "", "limiting this keyset's calls"},
 		{"GraphQL down", "/graphql", http.StatusServiceUnavailable, "", "HTTP 503"},
 		{"GraphQL refused", "/graphql", http.StatusBadRequest, "", "HTTP 400"},
 		{"a GraphQL error", "", 0, "INTERNAL_SERVER_ERROR", "the search failed"},
@@ -889,6 +896,31 @@ func TestEbayRefusals(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a rate limit says when it lifts, or a wait", func(t *testing.T) {
+		for _, c := range []struct {
+			path, retryAfter string
+			want             time.Duration
+		}{
+			{"/sell/finances/v1/transaction", "7200", 2 * time.Hour}, {"/sell/finances/v1/transaction", "", time.Hour},
+			{"/graphql", "", time.Hour}, {"/identity/v1/oauth2/token", "", time.Minute}, {"/identity/v1/oauth2/token", "600", 10 * time.Minute},
+		} {
+			f.mu.Lock()
+			f.status, f.retryAfter = map[string]int{c.path: http.StatusTooManyRequests}, c.retryAfter
+			f.mu.Unlock()
+			k := ebayTestKind(t, url) // no access token yet
+			_, err := k.Discover(context.Background(), src)
+			f.mu.Lock()
+			f.status, f.retryAfter = map[string]int{}, ""
+			f.mu.Unlock()
+			var limited *RateLimitError
+			if refusedMessage(t, err); !errors.As(err, &limited) {
+				t.Fatalf("%s: %v is no rate limit", c.path, err)
+			}
+			if wait := time.Until(limited.Until); wait > c.want || wait < c.want-time.Minute/2 {
+				t.Errorf("%s with Retry-After %q waits %s, want %s", c.path, c.retryAfter, wait, c.want)
+			}
+		}
+	})
 	t.Run("a GraphQL authorization error is a scope", func(t *testing.T) {
 		f.mu.Lock()
 		f.graphErr = "FORBIDDEN"

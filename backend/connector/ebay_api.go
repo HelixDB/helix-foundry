@@ -101,7 +101,7 @@ func (c *ebayClient) accessToken(ctx context.Context) (string, error) {
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.secret.RefreshToken}}.Encode()
 	basic := base64.StdEncoding.EncodeToString([]byte(c.clientID + ":" + c.secret.ClientSecret))
-	status, body, err := fetch(ctx, c.k.http, func() (*http.Request, error) {
+	status, header, body, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodPost, c.k.api+"/identity/v1/oauth2/token", strings.NewReader(form))
 		if err == nil {
 			req.Header = http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Authorization": {"Basic " + basic}}
@@ -133,11 +133,22 @@ func (c *ebayClient) accessToken(ctx context.Context) (string, error) {
 	case answer.Error == "invalid_scope":
 		return "", rejectedCredential("eBay", nil, "eBay refused the refresh token's scopes; get a new refresh token with the scopes the guide lists")
 	case status == http.StatusTooManyRequests:
-		return "", refused(&RateLimitError{Until: time.Now().Add(time.Minute)}, "eBay is limiting this keyset's sign-ins; Helix will retry")
+		return "", ebayLimited(header, time.Minute, "sign-ins")
 	case status >= 500:
 		return "", refused(nil, "eBay's sign-in failed (HTTP %d); Helix will retry", status)
 	}
 	return "", refused(nil, "eBay's sign-in refused the keyset (%s)", cmp.Or(answer.Error, "HTTP "+strconv.Itoa(status)))
+}
+
+// ebayLimited is eBay's HTTP 429 on this keyset's calls or sign-ins: it
+// lifts when the answer says, else Helix tries again after wait (a day's
+// spent calls come back at midnight Pacific time, which eBay doesn't say).
+func ebayLimited(header http.Header, wait time.Duration, what string) error {
+	lifts := rateLimitOf(header)
+	if lifts == nil {
+		lifts = &RateLimitError{Until: time.Now().Add(wait)}
+	}
+	return refused(lifts, "eBay is limiting this keyset's %s; Helix will retry", what)
 }
 
 // forget drops the account's access token after eBay rejected it.
@@ -216,7 +227,7 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 		if err != nil {
 			return err
 		}
-		if err := c.acct.limit.Wait(ctx); err != nil {
+		if err := awaitTurn(ctx, c.acct.limit); err != nil {
 			return err
 		}
 		status, header, body, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
@@ -255,7 +266,7 @@ func (c *ebayClient) get(ctx context.Context, apiz bool, path string, query url.
 		case status == http.StatusForbidden:
 			return &ebayScopeError{message: cmp.Or(message, "access denied")}
 		case status == http.StatusTooManyRequests:
-			return refused(rateLimitOf(header), "eBay's daily call limit for this keyset is spent; Helix will retry")
+			return ebayLimited(header, time.Hour, "calls")
 		case status >= 500:
 			return refused(nil, "eBay failed (HTTP %d) on %s; Helix will retry", status, path)
 		}
@@ -866,7 +877,7 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 		if err != nil {
 			return err
 		}
-		if err := c.acct.limit.Wait(ctx); err != nil {
+		if err := awaitTurn(ctx, c.acct.limit); err != nil {
 			return err
 		}
 		status, header, body, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
@@ -901,7 +912,7 @@ func (c *ebayClient) graphql(ctx context.Context, query string, variables map[st
 		case status == http.StatusForbidden:
 			return &ebayScopeError{message: "access denied"}
 		case status == http.StatusTooManyRequests:
-			return refused(rateLimitOf(header), "eBay's daily call limit for this keyset is spent; Helix will retry")
+			return ebayLimited(header, time.Hour, "calls")
 		case status >= 500:
 			return refused(nil, "eBay's GraphQL API failed (HTTP %d); Helix will retry", status)
 		case status != http.StatusOK:
