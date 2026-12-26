@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -13,7 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 // get sends one authenticated GET and returns the status and up to 1 MiB of body.
@@ -56,7 +60,8 @@ func postJSON(ctx context.Context, client *http.Client, url string, header http.
 // maxPageBytes bounds one list page; a PostHog page of 10,000 events is the largest.
 const maxPageBytes = 64 << 20
 
-// maxRetries is how many times fetch retries a rate limit or server error.
+// maxRetries is how many times fetch retries a rate limit, server error or
+// dropped connection.
 const maxRetries = 6
 
 // maxRetryWait is the longest one retry sleeps. A rate limit that asks for
@@ -195,10 +200,10 @@ func rateLimitOf(header http.Header) error {
 	return &RateLimitError{Until: now.Add(wait)}
 }
 
-// replayable says req is safe to send again after a server error, as
-// net/http's Transport judges a request it may resend: a GET, HEAD,
-// OPTIONS or TRACE (and a PUT or DELETE, idempotent too), or one with an
-// Idempotency-Key header, such as readOnly sets.
+// replayable says req is safe to send again after a server error or a
+// dropped connection, as net/http's Transport judges a request it may
+// resend: a GET, HEAD, OPTIONS or TRACE (and a PUT or DELETE, idempotent
+// too), or one with an Idempotency-Key header, such as readOnly sets.
 func replayable(req *http.Request) bool {
 	switch req.Method {
 	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
@@ -210,15 +215,28 @@ func replayable(req *http.Request) bool {
 }
 
 // readOnly marks req, a POST that only reads (a query, a search, a token
-// exchange), as safe for fetch to send again after a server error: an
+// exchange), as safe for fetch to send again (replayable): an
 // Idempotency-Key with no value, which net/http reads the same way and never
 // sends. Call it once req's header is set.
 func readOnly(req *http.Request) {
 	req.Header["Idempotency-Key"] = nil
 }
 
-// fetch sends the request build makes, retrying rate limits and server
-// errors (fetchLimited). It returns the final status and body.
+// dropped says err is a connection lost once made, over HTTP/1 or HTTP/2,
+// where a peer may also reset the one stream or say it is going away. A host
+// that doesn't resolve or refuses, a certificate that doesn't check, a
+// private address and a timeout are not.
+func dropped(err error) bool {
+	var reset http2.StreamError
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.As(err, &reset) ||
+		// net/http exports no type for this one.
+		strings.Contains(err.Error(), "http2: server sent GOAWAY and closed the connection")
+}
+
+// fetch sends the request build makes, retrying rate limits, server errors
+// and dropped connections (fetchLimited). It returns the final status and body.
 func fetch(ctx context.Context, client *http.Client, build func() (*http.Request, error)) (int, []byte, error) {
 	status, _, body, err := fetchWithHeader(ctx, client, build)
 	return status, body, err
@@ -254,9 +272,9 @@ func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*ht
 // Retry-After, else until the spent limits reset (rateLimitResets), else
 // least, else retryBackoff's doubling; a wait past maxRetryWait, or past an
 // Interactive call's bound, isn't slept, and the answer comes back as it is.
-// A server error is retried only for a request that may be sent again
-// (replayable), since a POST that writes or starts work could do it twice;
-// 501 and 505 never change.
+// A server error or a dropped connection (dropped) is retried only for a
+// request that may be sent again (replayable), since a POST that writes or
+// starts work could do it twice; 501 and 505 never change.
 func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
 	build func() (*http.Request, error)) (int, http.Header, []byte, error) {
 	for attempt := 0; ; attempt++ {
@@ -265,13 +283,21 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 			return 0, nil, nil, err
 		}
 		res, err := client.Do(req.WithContext(ctx))
-		if err != nil {
-			return 0, nil, nil, err
+		var body []byte
+		if err == nil {
+			body, err = io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+			res.Body.Close()
 		}
-		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
-		res.Body.Close()
 		if err != nil {
-			return 0, nil, nil, err
+			if ctx.Err() != nil || !dropped(err) || !replayable(req) || attempt >= maxRetries {
+				return 0, nil, nil, err
+			}
+			select {
+			case <-ctx.Done():
+				return 0, nil, nil, ctx.Err()
+			case <-time.After(retryBackoff(attempt, "")):
+			}
+			continue
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
 		limited := status == http.StatusTooManyRequests ||

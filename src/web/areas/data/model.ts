@@ -1,5 +1,6 @@
 import type {
   AmazonSellerConnectorConfig,
+  PayPalConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -102,6 +103,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "google_ads",
   "amazon_seller",
   "triple_whale",
+  "paypal",
   "sevdesk",
   "dealhub",
   "apollo",
@@ -843,12 +845,29 @@ export function syncDuration(
  * syncProgress({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED" }); // ""
  */
 export function syncProgress(
-  s: Pick<ConnectorSync, "status" | "lastProgressAt">,
+  s: Pick<
+    ConnectorSync,
+    | "status"
+    | "lastProgressAt"
+    | "tablesTotal"
+    | "tablesDone"
+    | "currentTable"
+    | "rowsRead"
+    | "waitingOnReport"
+  >,
   now = Date.now(),
 ) {
   if (s.status !== "CONNECTOR_SYNC_STATUS_RUNNING") return "";
   const ago = s.lastProgressAt ? formatRelative(s.lastProgressAt, now) : "";
-  return ago ? `Last progress ${ago}` : "No rows read yet";
+  return [
+    s.tablesTotal ? `${s.tablesDone || 0} of ${s.tablesTotal} tables done` : "",
+    s.currentTable ? `reading ${s.currentTable}` : "",
+    Number(s.rowsRead) ? `${formatNumber(s.rowsRead!)} rows read` : "",
+    s.waitingOnReport ? "waiting for a report" : "",
+    ago ? `Last progress ${ago}` : "No rows read yet",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**
@@ -1754,6 +1773,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "paypal",
+    "PayPal",
+    "Merchant transactions, balances, seller disputes and reconciliation reports",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2436,6 +2461,7 @@ export type ConnectionForm =
       // Read catalog product insights too, and how many months of them
       // (blank is 2).
       productInsights: boolean;
+      monthlyInvoices: boolean;
       productMonths: string;
       // More breakdowns, of META_ADS_BREAKDOWNS.
       breakdowns: string[];
@@ -2683,6 +2709,13 @@ export type ConnectionForm =
       recentDays: string;
     }
   | {
+      kind: "paypal";
+      clientId: string;
+      clientSecret: string;
+      startDate: string;
+      endDate: string;
+    }
+  | {
       kind: "amazon_seller";
       region: AmazonRegion;
       // Marketplace ids of the region; none reads every one the seller
@@ -2731,6 +2764,36 @@ export type ConnectionForm =
       // reads every workspace the app is in.
       workspaces: string;
     };
+
+type PayPalForm = Extract<ConnectionForm, { kind: "paypal" }>;
+
+const emptyPaypalForm = (): PayPalForm => ({
+  kind: "paypal",
+  clientId: "",
+  clientSecret: "",
+  startDate: "",
+  endDate: "",
+});
+
+function paypalForm(form: ConnectionForm, config: object): ConnectionForm {
+  if (!("paypal" in config)) return form;
+  const p = config.paypal as PayPalConnectorConfig;
+  return {
+    ...form,
+    clientId: p.clientId || "",
+    startDate: p.startDate || "",
+    endDate: p.endDate || "",
+  } as PayPalForm;
+}
+
+const paypalConfig = (form: PayPalForm) => ({
+  paypal: {
+    clientId: form.clientId.trim(),
+    clientSecret: form.clientSecret.trim(),
+    startDate: form.startDate.trim(),
+    endDate: form.endDate.trim(),
+  },
+});
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
   switch (kind) {
@@ -2793,6 +2856,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         adAccountIds: "",
         historyStart: "",
         productInsights: false,
+        monthlyInvoices: false,
         productMonths: "",
         breakdowns: [],
         catalogIds: "",
@@ -2965,6 +3029,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "paypal":
+      return emptyPaypalForm();
     case "amazon_seller":
       return {
         kind,
@@ -3158,6 +3224,7 @@ export function formFromConfig(
         adAccountIds: (m.adAccountIds || []).join("\n"),
         historyStart: m.historyStart || "",
         productInsights: !!m.productInsights,
+        monthlyInvoices: !!m.monthlyInvoices,
         productMonths: m.productMonths ? String(m.productMonths) : "",
         breakdowns: m.breakdowns || [],
         catalogIds: (m.catalogIds || []).join("\n"),
@@ -3375,6 +3442,8 @@ export function formFromConfig(
         endpoint: keys?.endpoint || "",
       };
     }
+    case "paypal":
+      return paypalForm(form, config);
     case "amazon_seller": {
       const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
         .amazonSeller;
@@ -4100,6 +4169,7 @@ export function toConfig(
           adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
           ...(historyStart ? { historyStart } : {}),
           ...(form.productInsights ? { productInsights: true } : {}),
+          monthlyInvoices: form.monthlyInvoices,
           ...(form.productInsights && Number(form.productMonths) > 2
             ? { productMonths: Number(form.productMonths) }
             : {}),
@@ -4386,6 +4456,8 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "paypal":
+      return paypalConfig(form);
     case "amazon_seller":
       return {
         amazonSeller: {
@@ -4539,6 +4611,8 @@ export function credentialName(form: ConnectionForm): string {
       return form.auth === "oauth"
         ? "the client secret and refresh token"
         : "the JSON key";
+    case "paypal":
+      return "the client secret";
     case "amazon_seller":
       return "the client secret and the refresh token";
     default:
@@ -4593,6 +4667,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "paypal":
+      return !!form.clientSecret.trim();
     case "amazon_seller":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
@@ -4776,6 +4852,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "paypal":
+      return "PayPal";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "microsoft365":
@@ -4853,6 +4931,7 @@ export function sourceSummary(c: Connector): string {
       .filter(Boolean)
       .join(" · ");
   }
+  if ("paypal" in config) return "PayPal";
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
   if ("databricks" in config) {

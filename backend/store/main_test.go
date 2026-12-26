@@ -150,29 +150,46 @@ func newTestStore(t *testing.T) store.Store {
 	return store.NewMySQL(testDB, hostWorkspaces{})
 }
 
-// truncateAll empties every table of the test schema but goose's.
+// truncateAll empties every table of the test schema but goose's. It truncates
+// only the tables that hold rows, which one query finds: a TRUNCATE drops and
+// creates its table even when empty, and a test fills a few of them. The schema
+// has no AUTO_INCREMENT for a TRUNCATE to reset, and no foreign keys to refuse
+// it.
 func truncateAll(t *testing.T) {
 	t.Helper()
-	rows, err := testDB.Query(`SELECT table_name FROM information_schema.tables
+	tables := queryNames(t, `SELECT table_name FROM information_schema.tables
 WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'`)
+	filled := make([]string, len(tables))
+	for i, table := range tables {
+		filled[i] = fmt.Sprintf("SELECT '%[1]s' FROM DUAL WHERE EXISTS (SELECT 1 FROM %[1]s)", table)
+	}
+	for _, table := range queryNames(t, strings.Join(filled, " UNION ALL ")) {
+		if _, err := testDB.Exec("TRUNCATE TABLE " + table); err != nil {
+			t.Fatalf("truncate %s: %v", table, err)
+		}
+	}
+}
+
+// queryNames reads a query's one column of table names.
+func queryNames(t *testing.T, query string) []string {
+	t.Helper()
+	rows, err := testDB.Query(query)
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
-	var tables []string
+	defer func() { _ = rows.Close() }()
+	var names []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			t.Fatal(err)
 		}
-		tables = append(tables, name)
+		names = append(names, name)
 	}
-	_ = rows.Close()
-	// The schema has no foreign keys, so a plain TRUNCATE works.
-	for _, table := range tables {
-		if _, err := testDB.Exec("TRUNCATE TABLE " + table); err != nil {
-			t.Fatalf("truncate %s: %v", table, err)
-		}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list tables: %v", err)
 	}
+	return names
 }
 
 // createWorkspace adds a live workspace of the host's, as one would exist for

@@ -61,7 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, triple_whale, sevdesk, dealhub,
+  // meta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,
   // apollo, rest, clay or events.
   string kind = 1;
   string display_name = 2;
@@ -873,6 +873,8 @@ message MetaAdsConnectorConfig {
   // product_items, whose retailer_id is the shop's own id of an item. The
   // token needs catalog_management and the system user the catalog.
   repeated string catalog_ids = 7;
+  // Read business invoices and credit memos for the selected ad accounts.
+  bool monthly_invoices = 8;
 }
 
 // GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
@@ -1056,9 +1058,10 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
-    // 45 and 46 are taken by kinds that have yet to land.
+    // 46 is taken by a kind that has yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
+    PayPalConnectorConfig paypal = 45;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -1320,6 +1323,17 @@ message ConnectorSync {
   // every 30 seconds while it reads: unset until the attempt reads a row,
   // and while it is queued. A running sync with a recent one is reading.
   google.protobuf.Timestamp last_progress_at = 14;
+  // While it runs: the tables a full read reads and how many of them it has
+  // finished. Both 0 before the first table and for a read of changes.
+  int32 tables_total = 15;
+  int32 tables_done = 16;
+  // While it runs, the table being read; empty when one pass reads several.
+  string current_table = 17;
+  // While it runs, the rows its attempt has read from the source, as of the
+  // last write of its progress, which can be later than last_progress_at.
+  int64 rows_read = 18;
+  // While it runs, whether it waits for the vendor to build a report.
+  bool waiting_on_report = 19;
 }
 
 // ConnectorTableChange is one sync's change to one table.
@@ -2670,6 +2684,9 @@ message FoundryGraphJob {
   string load_id = 12;
   // A reload's subgraphs, in name order; empty for every other kind.
   repeated string subgraphs = 13;
+  // When progress last counted a chunk or document: a running job's that
+  // stays far back may have stalled. Unset until it has counted one.
+  google.protobuf.Timestamp last_progress_at = 14;
 }
 
 // FoundryLoad is one write of an approved version into an ontology's
@@ -5773,6 +5790,17 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// PayPalConnectorConfig reads a merchant app's reporting data and seller disputes.
+message PayPalConnectorConfig {
+  string client_id = 1;
+  // Only on input, kept with the connection credentials.
+  string client_secret = 2;
+  // RFC 3339 history start within the last three years.
+  string start_date = 3;
+  // Optional RFC 3339 end, at least three hours ago. Blank follows new data.
+  string end_date = 4;
 }
 
 // RESTConnectorConfig reads JSON from one public HTTPS origin.
