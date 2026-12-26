@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,12 +78,22 @@ func ebayFake(t *testing.T, pages func(path, offset string) (int, string)) (Kind
 		Source{Secret: string(secret), Settings: json.RawMessage(`{"client_id":"app","marketplace_id":"EBAY_DE"}`)}
 }
 
+// ebayPayouts is the page at offset of a list of total payouts.
+func ebayPayouts(total int, offset string) string {
+	from, _ := strconv.Atoi(offset)
+	var rows []string
+	for i := from; i < min(from+200, total); i++ {
+		rows = append(rows, fmt.Sprintf(`{"payoutId":"p%d","amount":{"value":"1.50","currency":"EUR"}}`, i))
+	}
+	return fmt.Sprintf(`{"total":%d,"payouts":[%s]}`, total, strings.Join(rows, ","))
+}
+
 func TestEbaySignsAndPages(t *testing.T) {
 	k, src := ebayFake(t, func(path, offset string) (int, string) {
 		if path != "/sell/finances/v1/payout" {
 			return http.StatusNoContent, ""
 		}
-		return http.StatusOK, `{"total":2,"payouts":[{"payoutId":"p` + offset + `","amount":{"value":"1.50","currency":"EUR"}}]}`
+		return http.StatusOK, ebayPayouts(201, offset)
 	})
 	if _, err := k.Prepare(src); err != nil {
 		t.Fatal(err)
@@ -94,7 +105,7 @@ func TestEbaySignsAndPages(t *testing.T) {
 	if _, err := k.Sync(t.Context(), src, Table{Name: "payouts"}, &sink); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.rows) < 2 || sink.rows[0]["payout_id"] != "p0" || sink.rows[1]["payout_id"] != "p1" || sink.rows[0]["amount_value"] != "1.50" {
+	if len(sink.rows) != 201 || sink.rows[0]["payout_id"] != "p0" || sink.rows[200]["payout_id"] != "p200" || sink.rows[0]["amount_value"] != "1.50" {
 		t.Fatalf("rows = %v", sink.rows)
 	}
 }
@@ -248,9 +259,10 @@ func TestEbayReadsAPEMKey(t *testing.T) {
 // empty later page is not the end: the window is read again.
 func TestEbayRereadsAShiftedList(t *testing.T) {
 	for name, second := range map[string]string{
-		"repeated": `{"total":2,"payouts":[{"payoutId":"p0"}]}`,
+		"repeated": `{"total":201,"payouts":[{"payoutId":"p0"}]}`,
 		"emptied":  "",
-		"swapped":  `{"total":2,"payouts":[{"payoutId":"late"}]}`,
+		"short":    `{"total":201,"payouts":[{"payoutId":"p0"}]}`,
+		"swapped":  `{"total":201,"payouts":[{"payoutId":"late"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
@@ -262,14 +274,14 @@ func TestEbayRereadsAShiftedList(t *testing.T) {
 					}
 					return http.StatusOK, second
 				}
-				return http.StatusOK, `{"total":2,"payouts":[{"payoutId":"p` + offset + `"}]}`
+				return http.StatusOK, ebayPayouts(201, offset)
 			})
 			src.Settings = json.RawMessage(`{"client_id":"app","marketplace_id":"EBAY_DE","history_start":"` + time.Now().UTC().Format(time.DateOnly) + `"}`)
 			var sink rowSink
 			if _, err := k.Sync(t.Context(), src, Table{Name: "payouts"}, &sink); err != nil {
 				t.Fatal(err)
 			}
-			if len(sink.rows) != 2 || sink.rows[0]["payout_id"] != "p0" || sink.rows[1]["payout_id"] != "p1" {
+			if len(sink.rows) != 201 || sink.rows[0]["payout_id"] != "p0" || sink.rows[200]["payout_id"] != "p200" {
 				t.Fatalf("rows = %v", sink.rows)
 			}
 		})

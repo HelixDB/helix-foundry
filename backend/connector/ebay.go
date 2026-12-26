@@ -631,6 +631,10 @@ func (c *ebayClient) read(ctx context.Context, t ebayTable, from, to time.Time) 
 }
 
 func (c *ebayClient) pages(ctx context.Context, t ebayTable, from, to time.Time) ([]map[string]any, int, error) {
+	limit, err := strconv.Atoi(t.limit)
+	if err != nil {
+		return nil, 0, err
+	}
 	var out []map[string]any
 	seen := map[string]bool{}
 	first := 0
@@ -660,7 +664,8 @@ func (c *ebayClient) pages(ctx context.Context, t ebayTable, from, to time.Time)
 		if len(out) >= total {
 			return out, i + 1, nil
 		}
-		if len(rows) == 0 {
+		// eBay takes only multiples of the limit as an offset.
+		if len(rows) != limit {
 			return nil, 0, errEbayMoved
 		}
 	}
