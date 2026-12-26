@@ -756,7 +756,8 @@ func amazonDedupe(key []string, write func(map[string]any) error) func(amazonRep
 
 // orderRow writes an order report's row with its marketplace, from its
 // sales channel (Amazon.de is the marketplace whose domain is
-// www.amazon.de); a row of a marketplace not chosen is left out, and a
+// www.amazon.de; Amazon.co.jp is the name of the one whose domain is
+// www.amazon.jp); a row of a marketplace not chosen is left out, and a
 // channel that is no marketplace (Non-Amazon) keeps none. Each row gets its
 // line: 1 for an order's first line of a SKU, 2 for its second, counted
 // within one report (windows don't overlap, so an order sits in one).
@@ -764,6 +765,7 @@ func (r *amazonRead) orderRow(write func(map[string]any) error) func(amazonRepor
 	byDomain := map[string]string{}
 	for _, m := range r.marketplaces {
 		byDomain[amazonDomain(m.Domain)] = m.ID
+		byDomain[amazonDomain(m.Name)] = m.ID
 	}
 	all := amazonMarketplaces[amazonRegion(r.settings.Region)]
 	var report amazonReportSpec

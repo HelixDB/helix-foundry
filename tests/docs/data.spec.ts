@@ -282,6 +282,13 @@ test("data: each connector's form", async ({ page }) => {
         "Shop time zone": "America/New_York",
       },
     ],
+    [
+      "PayPal",
+      {
+        "Client ID": "DocsExampleId",
+        "History start": "2025-01-01T00:00:00Z",
+      },
+    ],
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
     ["Apollo", { "API key": "DocsExample" }],

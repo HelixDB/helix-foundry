@@ -288,3 +288,56 @@ type WindowReader interface {
 // set it: "updated after" filters and clocks are not exact, and a row read
 // twice changes nothing.
 var ChangeOverlap = 2 * time.Minute
+
+// FullReadResumer is a ChangeReader whose full read a retry of the same sync
+// takes up where the earlier attempt stopped: a table that attempt read in
+// full is kept, and the read stores the earlier attempt's cursor, so the next
+// change read covers what changed since.
+type FullReadResumer interface {
+	// KeepsFullRead reports a table an attempt that started at cursor saved
+	// read in full as still good for one that starts at cursor fresh.
+	KeepsFullRead(saved, fresh json.RawMessage, table string) bool
+}
+
+// FullReadResume is the full read of a sync that hasn't finished: the sync,
+// when it started and the cursor it took then.
+type FullReadResume struct {
+	SyncID string          `json:"sync_id"`
+	At     time.Time       `json:"at"`
+	Cursor json.RawMessage `json:"cursor"`
+}
+
+// fullReadResume is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadResume = "full_read_resume"
+
+// FullReadResumeOf is the unfinished full read cursor keeps, if any.
+func FullReadResumeOf(cursor json.RawMessage) *FullReadResume {
+	var c struct {
+		Resume *FullReadResume `json:"full_read_resume"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
+		return nil
+	}
+	return c.Resume
+}
+
+// KeepFullReadResume is cursor, a JSON object or none, keeping resume in
+// place of what it keeps. One left with nothing else is no cursor.
+func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
+		return cursor
+	}
+	_, kept := fields[fullReadResume]
+	delete(fields, fullReadResume)
+	switch {
+	case resume != nil:
+		fields[fullReadResume] = encodeJSON(resume)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
+}

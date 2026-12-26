@@ -581,6 +581,7 @@ func rejectedCredential(provider string, cause error, format string, args ...any
 // Endpoints are the SaaS API roots; tests point them at local servers.
 type Endpoints struct {
 	Stripe string
+	Mollie string
 	WorkOS string
 	// PostHogUS and PostHogEU are the cloud regions; a custom host comes from settings.
 	PostHogUS string
@@ -654,6 +655,8 @@ type Endpoints struct {
 	Sevdesk string
 	// TripleWhale is Triple Whale's API root.
 	TripleWhale string
+	// PayPal is the merchant reporting and token API root.
+	PayPal string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
@@ -664,6 +667,7 @@ type Endpoints struct {
 func DefaultEndpoints() Endpoints {
 	return Endpoints{
 		Stripe:      "https://api.stripe.com",
+		Mollie:      "https://api.mollie.com/v2",
 		WorkOS:      "https://api.workos.com",
 		PostHogUS:   "https://us.posthog.com",
 		PostHogEU:   "https://eu.posthog.com",
@@ -692,6 +696,7 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		TripleWhale:    "https://api.triplewhale.com",
+		PayPal:         "https://api-m.paypal.com",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
@@ -768,6 +773,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
+		&paypalKind{base: endpoints.PayPal, http: saas},
+		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go
 		// through guard; DealHub may generate a quote's PDF as it is asked.

@@ -415,7 +415,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{"account", "profiles", "lists", "list_members", "segments", "campaigns", "campaign_audiences", "campaign_messages",
-			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "metrics",
+			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "flow_message_monthly",
+			"metrics",
 			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes"}
 		if got := tableNames(d); !slices.Equal(got, want) {
 			t.Fatalf("tables = %v", got)
@@ -484,6 +485,7 @@ func TestKlaviyoDiscover(t *testing.T) {
 			"segment_members":        "the key lacks Read access to Profiles (profiles:read)",
 			"campaign_message_stats": "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
 			"flow_message_daily":     "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
+			"flow_message_monthly":   "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
 			"metrics":                "the key lacks Read access to Metrics (metrics:read)",
 			"events":                 "the key lacks Read access to Metrics (metrics:read), which picks the events to read",
 			"metric_daily":           "the key lacks Read access to Metrics (metrics:read)",
@@ -553,6 +555,9 @@ func TestKlaviyoDiscover(t *testing.T) {
 		if got["events"] != "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings" ||
 			got["metric_channel_daily"] != got["events"] ||
 			got["flow_message_daily"] != "this account has no Placed Order metric; choose a conversion metric in the connection's settings" {
+			t.Fatalf("unavailable = %v", got)
+		}
+		if got["flow_message_monthly"] != got["flow_message_daily"] {
 			t.Fatalf("unavailable = %v", got)
 		}
 	})
@@ -1305,6 +1310,7 @@ func TestKlaviyoSync(t *testing.T) {
 			{"/api/flow-series-reports", "flow_message_daily", settings, "flow_message_id", []string{"flow_message_id", "date"}},
 			{"/api/segment-series-reports", "segment_daily", `{"history_start":"2025-01-01","segment_ids":["S1"]}`, "segment_id", []string{"segment_id", "date"}},
 			{"/api/campaign-values-reports", "campaign_message_stats", settings, "campaign_message_id", []string{"campaign_message_id"}},
+			{"/api/flow-values-reports", "flow_message_monthly", settings, "flow_message_id", []string{"flow_message_id"}},
 		} {
 			t.Run(c.table, func(t *testing.T) {
 				f := newKlaviyoFake(t)

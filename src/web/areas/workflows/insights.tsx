@@ -536,29 +536,31 @@ export function TrendPanel({
             </BarChart>
           </ResponsiveContainer>
         </div>
-        <table className="hf-sr-only">
-          <caption>{title}</caption>
-          <thead>
-            <tr>
-              <th scope="col">Day (UTC)</th>
-              {keys.map((k) => (
-                <th key={k} scope="col">
-                  {name(k)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {days.map((d) => (
-              <tr key={String(d.date)}>
-                <th scope="row">{day(String(d.date))}</th>
+        <div className="hf-sr-only">
+          <table>
+            <caption>{title}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Day (UTC)</th>
                 {keys.map((k) => (
-                  <td key={k}>{formatNumber(Number(d[k]))}</td>
+                  <th key={k} scope="col">
+                    {name(k)}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={String(d.date)}>
+                  <th scope="row">{day(String(d.date))}</th>
+                  {keys.map((k) => (
+                    <td key={k}>{formatNumber(Number(d[k]))}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Panel>
     );
   }
@@ -674,25 +676,29 @@ export function TrendPanel({
           </AreaChart>
         </ResponsiveContainer>
       </div>
-      <table className="hf-sr-only">
-        <caption>{title}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Day (UTC)</th>
-            <th scope="col">{m.label}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {series.map((d) => (
-            <tr key={d.date}>
-              <th scope="row">{day(d.date)}</th>
-              <td>
-                {d.value === undefined ? "No assessed runs" : m.format(d.value)}
-              </td>
+      <div className="hf-sr-only">
+        <table>
+          <caption>{title}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day (UTC)</th>
+              <th scope="col">{m.label}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {series.map((d) => (
+              <tr key={d.date}>
+                <th scope="row">{day(d.date)}</th>
+                <td>
+                  {d.value === undefined
+                    ? "No assessed runs"
+                    : m.format(d.value)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Panel>
   );
 }

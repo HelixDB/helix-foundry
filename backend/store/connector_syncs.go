@@ -14,7 +14,7 @@ import (
 )
 
 const connectorSyncColumns = `id, connector_id, workspace_id, status, lease_owner, lease_until, attempts,
-       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, origin, mode,
+       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, running_state, origin, mode,
        window_start, window_end`
 
 // EnqueueConnectorSync queues a sync. ErrConflict means the connector already
@@ -292,10 +292,10 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 		return nil, "", ErrNotFound
 	}, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
 		// A new attempt has read nothing yet, whatever the one before it did.
-		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL WHERE id=?`, sync.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL, running_state=NULL WHERE id=?`, sync.ID); err != nil {
 			return fmt.Errorf("claim connector sync %s: %w", sync.ID, err)
 		}
-		sync.LastProgressAt = nil
+		sync.LastProgressAt, sync.State = nil, model.ConnectorSyncState{}
 		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
@@ -312,13 +312,17 @@ func (s *mysqlDB) RenewConnectorSyncLease(ctx context.Context, id, workerID stri
 WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease), id, workerID)
 }
 
-// MarkConnectorSyncProgress records that workerID's running attempt read
-// rows from the source just now. The syncer calls it at most every
-// syncer.progressEvery, so a fast read writes it once. ErrNotFound means
-// workerID no longer holds the sync.
-func (s *mysqlDB) MarkConnectorSyncProgress(ctx context.Context, id, workerID string) error {
-	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs SET last_progress_at=NOW(6)
-WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
+// MarkConnectorSyncProgress records how far workerID's running attempt is,
+// and with read that it read rows from the source just now. The syncer calls
+// it at table changes and report waits, and with read at most every
+// syncer.progressEvery. ErrNotFound means workerID no longer holds the sync.
+func (s *mysqlDB) MarkConnectorSyncProgress(ctx context.Context, id, workerID string, state model.ConnectorSyncState, read bool) error {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return execOrNotFound(ctx, s.db, `UPDATE connector_syncs SET running_state=?, last_progress_at=IF(?, NOW(6), last_progress_at)
+WHERE id=? AND status='running' AND lease_owner=?`, string(raw), read, id, workerID)
 }
 
 // RequeueConnectorSync gives back workerID's attempt of a sync it stopped
@@ -1082,11 +1086,12 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	var leaseOwner, errText, requestedBy sql.NullString
 	var leaseUntil, startedAt, finishedAt, lastProgress sql.NullTime
 	var rowsSynced sql.NullInt64
+	var state []byte
 	var origin, mode string
 	var windowStart, windowEnd sql.NullString
 	if err := scanner.Scan(&sync.ID, &sync.ConnectorID, &sync.WorkspaceID, &status, &leaseOwner, &leaseUntil,
 		&sync.Attempts, &sync.NextAttemptAt, &errText, &rowsSynced, &requestedBy, &sync.CreatedAt, &startedAt, &finishedAt,
-		&lastProgress, &origin, &mode, &windowStart, &windowEnd,
+		&lastProgress, &state, &origin, &mode, &windowStart, &windowEnd,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -1095,6 +1100,11 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	}
 	sync.Status = model.ConnectorSyncStatus(status)
 	sync.WindowStart, sync.WindowEnd = windowStart.String, windowEnd.String
+	if state != nil {
+		if err := json.Unmarshal(state, &sync.State); err != nil {
+			return nil, fmt.Errorf("connector sync %s running state: %w", sync.ID, err)
+		}
+	}
 	sync.Origin, sync.Mode = model.ConnectorSyncOrigin(origin), model.ConnectorSyncMode(mode)
 	if leaseOwner.Valid {
 		sync.LeaseOwner = &leaseOwner.String
