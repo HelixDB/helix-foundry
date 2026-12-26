@@ -39,7 +39,9 @@ type gmailStore struct {
 	foundrystore.Store
 	ownAI                                               *model.FoundryAIConfig
 	aiErr, createErr, spendErr, readErr, countErr, keep error
-	deleteErr                                           error
+	removeErr                                           error
+	// onCount runs before an account's other sign-ins are counted.
+	onCount func()
 }
 
 func (s *gmailStore) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
@@ -73,11 +75,14 @@ func (s *gmailStore) GetFoundryGmailAccount(ctx context.Context, ws, user string
 	return s.Store.GetFoundryGmailAccount(ctx, ws, user)
 }
 
-func (s *gmailStore) CountFoundryGmailSub(ctx context.Context, sub, except string) (int, error) {
+func (s *gmailStore) CountFoundryGmailSub(ctx context.Context, sub string) (int, error) {
+	if s.onCount != nil {
+		s.onCount()
+	}
 	if s.countErr != nil {
 		return 0, s.countErr
 	}
-	return s.Store.CountFoundryGmailSub(ctx, sub, except)
+	return s.Store.CountFoundryGmailSub(ctx, sub)
 }
 
 func (s *gmailStore) ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(string) (model.GmailLive, error)) (
@@ -88,11 +93,11 @@ func (s *gmailStore) ConnectFoundryGmail(ctx context.Context, c model.GmailConne
 	return s.Store.ConnectFoundryGmail(ctx, c, seal)
 }
 
-func (s *gmailStore) DeleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
-	if s.deleteErr != nil {
-		return s.deleteErr
+func (s *gmailStore) RemoveFoundryGmailAccount(ctx context.Context, ws, user string) (*model.GmailAccount, error) {
+	if s.removeErr != nil {
+		return nil, s.removeErr
 	}
-	return s.Store.DeleteFoundryGmailAccount(ctx, a)
+	return s.Store.RemoveFoundryGmailAccount(ctx, ws, user)
 }
 
 // gmailMembers are the members of the fixture's workspaces, by workspace and
@@ -489,6 +494,15 @@ func TestFinishFoundryGmail(t *testing.T) {
 					}
 				}
 			}, code: codes.PermissionDenied, revoked: "refresh-"},
+			// Their removal found no sign-in to delete: it was being kept.
+			"removed from the workspace as it was kept": {mutate: func(f *gmailFixture) {
+				asked := 0
+				f.people.onAsk = func() {
+					if asked++; asked == 3 { // and once it is stored
+						delete(f.people.roles, f.ws+"/user-2")
+					}
+				}
+			}, code: codes.PermissionDenied, revoked: "refresh-"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				f := newGmailFixture(t)
@@ -507,6 +521,36 @@ func TestFinishFoundryGmail(t *testing.T) {
 				assert.True(t, strings.HasPrefix(f.google.Revoked()[0], c.revoked), f.google.Revoked()[0])
 			})
 		}
+	})
+
+	t.Run("a removed member's sign-in that can't be deleted is said", func(t *testing.T) {
+		f := newGmailFixture(t)
+		state, code := f.approved(f.ws, "user-2", f.ada)
+		asked := 0
+		f.people.onAsk = func() {
+			if asked++; asked == 3 {
+				delete(f.people.roles, f.ws+"/user-2")
+			}
+		}
+		f.db.removeErr = errors.New("down")
+		_, err := f.finish(f.ws, "user-2", state, code)
+		f.refused(err, codes.Internal, "")
+		assert.Empty(t, f.google.Revoked(), "it is still kept: a read finds them gone")
+	})
+
+	t.Run("a kept sign-in stays while no one can say who is a member", func(t *testing.T) {
+		f := newGmailFixture(t)
+		state, code := f.approved(f.ws, "user-2", f.ada)
+		asked := 0
+		f.people.onAsk = func() {
+			if asked++; asked == 3 {
+				f.people.err = errors.New("down")
+			}
+		}
+		got, err := f.finish(f.ws, "user-2", state, code)
+		require.NoError(t, err)
+		assert.Equal(t, foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_CONNECTED, got.GetState())
+		assert.Empty(t, f.google.Revoked())
 	})
 
 	t.Run("a sign-in again that fails leaves the one kept working", func(t *testing.T) {
@@ -542,6 +586,7 @@ func TestFinishFoundryGmail(t *testing.T) {
 			"its own provider meantime": {func(f *gmailFixture) { f.db.ownAI = &model.FoundryAIConfig{} }, codes.FailedPrecondition, "FOUNDRY_GMAIL_OWN_AI_PROVIDER"},
 			"the state unread":          {func(f *gmailFixture) { f.db.spendErr = errors.New("down") }, codes.Internal, ""},
 			"Google down":               {func(f *gmailFixture) { f.google.TokenStatus, f.google.TokenBody = http.StatusServiceUnavailable, `{}` }, codes.Unavailable, ""},
+			"Google's keys down":        {func(f *gmailFixture) { f.google.CertsStatus = http.StatusServiceUnavailable }, codes.Unavailable, ""},
 			"a code Google refuses": {func(f *gmailFixture) {
 				f.google.TokenStatus, f.google.TokenBody = http.StatusBadRequest, `{"error":"invalid_grant"}`
 			}, codes.FailedPrecondition, "FOUNDRY_GMAIL_REFUSED"},
@@ -625,19 +670,39 @@ func TestDeleteFoundryGmail(t *testing.T) {
 			f.none(f.ws, "user-2")
 		})
 	}
-	t.Run("a sign-in since stays, and a store down is said", func(t *testing.T) {
+	// A turn reading as Google revokes is refused its token, and ends the
+	// sign-in it read before.
+	t.Run("forgets though a turn finds the grant ended meanwhile", func(t *testing.T) {
 		f := newGmailFixture(t)
 		f.connect(f.ws, "user-2", f.ada)
-		f.db.deleteErr = foundrystore.ErrNotFound
+		read := f.account(f.ws, "user-2")
+		var ended error
+		f.google.OnRevoke = func() { ended = f.db.EndFoundryGmailAccount(context.Background(), read) }
+		got, err := f.disconnect(f.ws, "user-2")
+		require.NoError(t, err)
+		assert.ErrorIs(t, ended, foundrystore.ErrNotFound)
+		assert.Equal(t, foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_NOT_CONNECTED, got.GetState())
+		f.none(f.ws, "user-2")
+	})
+	t.Run("a sign-in made since stays, and its grant with it", func(t *testing.T) {
+		f := newGmailFixture(t)
+		f.connect(f.ws, "user-2", f.ada)
+		f.db.onCount = func() {
+			f.db.onCount = nil
+			f.connect(f.ws, "user-2", f.ada)
+		}
 		got, err := f.disconnect(f.ws, "user-2")
 		require.NoError(t, err)
 		assert.Equal(t, foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_CONNECTED, got.GetState())
-		f.db.deleteErr = errors.New("down")
-		_, err = f.disconnect(f.ws, "user-2")
+		assert.Empty(t, f.google.Revoked(), "Google would end both")
+	})
+	t.Run("a store down is said, and nothing is revoked", func(t *testing.T) {
+		f := newGmailFixture(t)
+		f.connect(f.ws, "user-2", f.ada)
+		f.db.removeErr = errors.New("down")
+		_, err := f.disconnect(f.ws, "user-2")
 		assert.Equal(t, codes.Internal, status.Code(err))
-		f.db.readErr = errors.New("down")
-		_, err = f.disconnect(f.ws, "user-2")
-		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Empty(t, f.google.Revoked())
 	})
 }
 

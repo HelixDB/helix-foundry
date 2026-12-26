@@ -345,7 +345,7 @@ type ReadStore interface {
 
 	// Each person's own Gmail sign-in, which Founder reads their mail with (foundry_gmail.go)
 	GetFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
-	CountFoundryGmailSub(ctx context.Context, googleSub, exceptID string) (int, error)
+	CountFoundryGmailSub(ctx context.Context, googleSub string) (int, error)
 
 	// Helix Foundry for Slack: installs, links, threads and replies (foundry_slack.go)
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
@@ -776,7 +776,7 @@ type Store interface {
 	SpendFoundryGmailState(ctx context.Context, workspaceID, userID, stateHash string) (*model.GmailState, error)
 	ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(id string) (model.GmailLive, error)) (stored, replaced *model.GmailAccount, err error)
 	EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
-	DeleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
+	RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 	SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 	// PurgeFoundryGmail deletes a deleted workspace's Gmail sign-ins; its
 	// host calls it when it deletes the workspace.

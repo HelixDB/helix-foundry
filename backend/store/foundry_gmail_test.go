@@ -128,9 +128,6 @@ func TestFoundryGmailAccounts(t *testing.T) {
 
 	// What was read before the second sign-in changes nothing now.
 	assert.ErrorIs(t, f.db.EndFoundryGmailAccount(ctx, first), store.ErrNotFound)
-	assert.ErrorIs(t, f.db.DeleteFoundryGmailAccount(ctx, first), store.ErrNotFound)
-	_, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, thread)
-	require.NoError(t, err, "a delete that lost its race hides nothing")
 
 	require.NoError(t, f.db.EndFoundryGmailAccount(ctx, again))
 	ended, err := f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
@@ -144,7 +141,6 @@ func TestFoundryGmailAccounts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, back.ID)
 	assert.IsType(t, model.GmailLive{}, back.Status)
-	assert.ErrorIs(t, f.db.DeleteFoundryGmailAccount(ctx, ended), store.ErrNotFound, "it came back meanwhile")
 
 	other, replaced, err := f.db.ConnectFoundryGmail(ctx, f.connection(4, "ada-home"), sealGmail("four"))
 	require.NoError(t, err)
@@ -174,26 +170,61 @@ func TestFoundryGmailAccounts(t *testing.T) {
 	assert.ErrorContains(t, err, "live with a token, or ended without one")
 }
 
-// A grant at Google is one for every workspace: the count says whether
-// another live sign-in still uses it.
+// A person's sign-in is removed as it stands, live or ended, and answered as
+// it was: the caller revokes what it held. No one else's goes.
+func TestRemoveFoundryGmailAccount(t *testing.T) {
+	ctx := context.Background()
+	for name, end := range map[string]bool{"live": false, "ended": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, "gmremove"+name)
+			held := f.connected(t, 1, "ada")
+			thread := f.readMail(t, 1, held)
+			if end {
+				require.NoError(t, f.db.EndFoundryGmailAccount(ctx, held))
+				ended, err := f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+				require.NoError(t, err)
+				held = ended
+			}
+			for who, person := range map[string][2]string{"another person": {f.workspaceID, "user-eve"}, "another workspace": {id26("AWS-other"), agentUser}} {
+				_, err := f.db.RemoveFoundryGmailAccount(ctx, person[0], person[1])
+				assert.ErrorIs(t, err, store.ErrNotFound, who)
+			}
+			removed, err := f.db.RemoveFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+			require.NoError(t, err)
+			assert.Equal(t, held, removed)
+			_, err = f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+			assert.ErrorIs(t, err, store.ErrNotFound)
+			_, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, thread)
+			assert.ErrorIs(t, err, store.ErrNotFound, "its threads are hidden with it")
+			_, err = f.db.RemoveFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+			assert.ErrorIs(t, err, store.ErrNotFound, "once")
+		})
+	}
+}
+
+// A grant at Google is one for every workspace: the count says whether any
+// live sign-in still uses it.
 func TestCountFoundryGmailSub(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "gmcount")
-	mine := f.connected(t, 1, "ada")
 	count := func() int {
-		n, err := f.db.CountFoundryGmailSub(ctx, "ada", mine.ID)
+		n, err := f.db.CountFoundryGmailSub(ctx, "ada")
 		require.NoError(t, err)
 		return n
 	}
 	assert.Zero(t, count())
+	f.connected(t, 1, "ada")
+	assert.Equal(t, 1, count())
 	elsewhere := f.connection(2, "ada")
 	elsewhere.WorkspaceID = id26("AWS-gmcount-2")
 	other, _, err := f.db.ConnectFoundryGmail(ctx, elsewhere, sealGmail("two"))
 	require.NoError(t, err)
-	assert.Equal(t, 1, count())
+	assert.Equal(t, 2, count())
 	require.NoError(t, f.db.EndFoundryGmailAccount(ctx, other))
-	assert.Zero(t, count(), "an ended one holds no token")
-	require.NoError(t, f.db.DeleteFoundryGmailAccount(ctx, mine))
+	assert.Equal(t, 1, count(), "an ended one holds no token")
+	_, err = f.db.RemoveFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+	require.NoError(t, err)
+	assert.Zero(t, count())
 	_, err = f.db.GetFoundryGmailAccount(ctx, elsewhere.WorkspaceID, agentUser)
 	require.NoError(t, err, "another workspace's stays")
 }
@@ -297,7 +328,8 @@ func TestSweepFoundryGmail(t *testing.T) {
 	require.NoError(t, f.send(4, 1))
 	live := f.claimed(t)
 	require.NoError(t, f.send(5, 1), "held behind it")
-	require.NoError(t, f.db.DeleteFoundryGmailAccount(ctx, a))
+	_, err = f.db.RemoveFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+	require.NoError(t, err)
 	assert.Equal(t, model.FoundryAgentTurnCancelled, f.status(t, 4))
 	assert.Equal(t, model.FoundryAgentTurnCancelled, f.status(t, 5))
 	assert.ErrorIs(t, f.db.AppendFoundryAgentEvents(ctx, live.ID, "w1", []json.RawMessage{json.RawMessage(`{}`)}), store.ErrNotFound, "its worker lost it")
@@ -365,6 +397,25 @@ func TestDeleteFoundryAgentMailThread(t *testing.T) {
 	}
 	assert.True(t, purged(t, marked))
 	assert.False(t, purged(t, plain))
+}
+
+// A member who leaves has the threads that read their mail out of sight, and
+// a turn reading it stopped, as they are removed: no sweep comes between.
+func TestAMemberWhoLeavesStopsReadingAtOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "gmleave")
+	thread := f.readMail(t, 1, f.connected(t, 1, "ada"))
+	other := f.readMail(t, 2, nil)
+	require.NoError(t, f.send(3, 1))
+	live := f.claimed(t)
+	require.Equal(t, f.turnID(3), live.ID)
+	require.NoError(t, f.db.RemoveFoundryAccessMember(ctx, f.workspaceID, agentUser))
+	assert.Equal(t, model.FoundryAgentTurnCancelled, f.status(t, 3))
+	assert.ErrorIs(t, f.db.AppendFoundryAgentEvents(ctx, live.ID, "w1", []json.RawMessage{json.RawMessage(`{}`)}), store.ErrNotFound, "its worker lost it")
+	_, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, thread)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, other)
+	require.NoError(t, err, "one that read no mail stays")
 }
 
 // A member who leaves, and a deleted workspace, take their sign-ins and

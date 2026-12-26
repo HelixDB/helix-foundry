@@ -24,7 +24,7 @@ import (
 type Store interface {
 	GetFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 	EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
-	DeleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
+	RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 }
 
 // Google is Google's side of a read; *gmail.Client.
@@ -122,9 +122,8 @@ func refused(err error) error {
 }
 
 // accessToken is a fresh access token of userID's sign-in, which must still
-// be accountID. Someone no longer a member has their sign-in deleted (that
-// one: a sign-in since stays), and a refresh token Google refuses for good
-// ends it. Any doubt refuses: with no one to ask who is a member, or no
+// be accountID. Someone no longer a member has the sign-in they hold deleted,
+// and a refresh token Google refuses for good ends it. Any doubt refuses: with no one to ask who is a member, or no
 // keyring, or for a workspace foundry.gmail doesn't list, it fails rather than
 // opening the token.
 func (m Mail) accessToken(ctx context.Context, workspaceID, userID, accountID string) (string, error) {
@@ -153,7 +152,7 @@ func (m Mail) accessToken(ctx context.Context, workspaceID, userID, accountID st
 		return "", fmt.Errorf("read the workspace's members: %w", err)
 	}
 	if member.Role == ports.RoleNone {
-		if err := m.DB.DeleteFoundryGmailAccount(ctx, a); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if _, err := m.DB.RemoveFoundryGmailAccount(ctx, workspaceID, userID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return "", fmt.Errorf("delete a former member's Gmail sign-in: %w", err)
 		}
 		return "", agent.MailRefusal{Message: formerly}

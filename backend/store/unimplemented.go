@@ -2052,7 +2052,7 @@ func (u Unimplemented) GetFoundryGmailAccount(context.Context, string, string) (
 	return nil, nil
 }
 
-func (u Unimplemented) CountFoundryGmailSub(context.Context, string, string) (int, error) {
+func (u Unimplemented) CountFoundryGmailSub(context.Context, string) (int, error) {
 	u.unimplemented("CountFoundryGmailSub")
 	return 0, nil
 }
@@ -2083,9 +2083,9 @@ func (u Unimplemented) EndFoundryGmailAccount(context.Context, *model.GmailAccou
 	return nil
 }
 
-func (u Unimplemented) DeleteFoundryGmailAccount(context.Context, *model.GmailAccount) error {
-	u.unimplemented("DeleteFoundryGmailAccount")
-	return nil
+func (u Unimplemented) RemoveFoundryGmailAccount(context.Context, string, string) (*model.GmailAccount, error) {
+	u.unimplemented("RemoveFoundryGmailAccount")
+	return nil, nil
 }
 
 func (u Unimplemented) SweepFoundryGmail(context.Context, int) (int, error) {

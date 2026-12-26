@@ -64,16 +64,17 @@ func (s *accounts) EndFoundryGmailAccount(_ context.Context, a *model.GmailAccou
 	return nil
 }
 
-func (s *accounts) DeleteFoundryGmailAccount(_ context.Context, a *model.GmailAccount) error {
+func (s *accounts) RemoveFoundryGmailAccount(_ context.Context, _, userID string) (*model.GmailAccount, error) {
+	a, ok := s.held[userID]
 	switch {
 	case s.writeFail != nil:
-		return s.writeFail
-	case !s.holds(a):
-		return store.ErrNotFound
+		return nil, s.writeFail
+	case !ok:
+		return nil, store.ErrNotFound
 	}
-	delete(s.held, a.UserID)
+	delete(s.held, userID)
 	s.deleted = append(s.deleted, a.ID)
-	return nil
+	return a, nil
 }
 
 // people is the workspace's members; asked runs as each is asked.
@@ -197,7 +198,7 @@ func TestWhoMayStillBeReadAs(t *testing.T) {
 		f.mail.People = people{asked: func() { f.db.held["user-ada"] = f.signIn(t, "gmail-2") }}
 		_, err := f.search("gmail-1")
 		assert.Contains(t, refusal(t, err), "no longer a member")
-		assert.Empty(t, f.db.deleted, "the newer sign-in stays")
+		assert.Equal(t, []string{"gmail-2"}, f.db.deleted, "no member may hold any")
 	})
 	t.Run("another sign-in than the turn's", func(t *testing.T) {
 		f := newFixture(t)
@@ -264,6 +265,16 @@ func TestAGrantGoogleEnded(t *testing.T) {
 		f.db.writeFail = errors.New("down")
 		_, err := f.search("gmail-1")
 		f.untold(t, err)
+	})
+	// The model would otherwise be told to check a query Google never saw.
+	t.Run("a refusal of Foundry's own blames no request", func(t *testing.T) {
+		for _, body := range []string{`{"error":"invalid_request"}`, `{"error":"unauthorized_client"}`} {
+			f := newFixture(t)
+			f.google.TokenStatus, f.google.TokenBody = 400, body
+			_, err := f.search("gmail-1")
+			assert.Contains(t, refusal(t, err), "couldn't be read just now")
+			assert.Empty(t, f.db.ended)
+		}
 	})
 	t.Run("Google away ends nothing", func(t *testing.T) {
 		f := newFixture(t)

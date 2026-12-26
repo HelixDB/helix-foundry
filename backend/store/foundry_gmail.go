@@ -56,7 +56,7 @@ WHERE state_hash=? AND workspace_id=? AND user_id=? AND used_at IS NULL AND expi
 // the workspace, its token sealed by seal for the row's id. The Google
 // account they had keeps its row's id, so the threads that read through it
 // stay. Another one replaces the row under c.NewID, and the old one's
-// threads are hidden (hideFoundryMailThreads) and then erased by the sweep:
+// threads are hidden (deleteFoundryGmailAccount), then erased by the sweep:
 // replaced is that old sign-in, whose token the caller revokes; nil
 // otherwise. The call's audit event is staged with it, naming the row and
 // never the address.
@@ -68,8 +68,7 @@ func (s *mysqlDB) ConnectFoundryGmail(ctx context.Context, c model.GmailConnecti
 	err = s.inTx(ctx, func(tx *mysqlDB) error {
 		stored, replaced = nil, nil
 		id := c.NewID
-		held, err := scanFoundryGmailAccount(tx.db.QueryRowContext(ctx, `SELECT `+foundryGmailAccountColumns+`
-FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=? FOR UPDATE`, c.WorkspaceID, c.UserID))
+		held, err := tx.lockFoundryGmailAccount(ctx, c.WorkspaceID, c.UserID)
 		switch {
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
@@ -144,57 +143,62 @@ func scanFoundryGmailAccount(scanner rowScanner) (*model.GmailAccount, error) {
 }
 
 // CountFoundryGmailSub counts the live sign-ins to the Google account
-// googleSub in every workspace, but exceptID: revoking one's token at Google
-// ends them all, so it is revoked only when none is left.
-func (s *mysqlDB) CountFoundryGmailSub(ctx context.Context, googleSub, exceptID string) (int, error) {
+// googleSub in every workspace: revoking a token at Google ends them all, so
+// a sign-in that is gone has its token revoked only when none is left.
+func (s *mysqlDB) CountFoundryGmailSub(ctx context.Context, googleSub string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_gmail_accounts WHERE google_sub=? AND id<>? AND ended_at IS NULL`,
-		googleSub, exceptID).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_gmail_accounts WHERE google_sub=? AND ended_at IS NULL`, googleSub).Scan(&n)
 	return n, err
-}
-
-// heldFoundryGmailAccount is the row of a, a sign-in read from the store,
-// while it still holds what was read: that very token (which a new sign-in's
-// seal never repeats), or none.
-func heldFoundryGmailAccount(a *model.GmailAccount) (where string, args []any) {
-	if live, ok := a.Status.(model.GmailLive); ok {
-		return `id=? AND key_id=? AND token_sealed=?`, []any{a.ID, live.KeyID, live.Sealed}
-	}
-	return `id=? AND token_sealed IS NULL`, []any{a.ID}
 }
 
 // EndFoundryGmailAccount records that Google refused a's token: it is
 // cleared, and the row waits model.GmailEndedKept for its person to sign in
-// again. ErrNotFound when a is gone or signed in again meanwhile.
+// again. ErrNotFound when a is gone, or holds another token than was read (a
+// new sign-in's seal never repeats one).
 func (s *mysqlDB) EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
-	if _, live := a.Status.(model.GmailLive); !live {
+	live, ok := a.Status.(model.GmailLive)
+	if !ok {
 		return fmt.Errorf("Gmail sign-in %s has ended already", a.ID)
 	}
-	where, args := heldFoundryGmailAccount(a)
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_accounts SET token_sealed=NULL, key_id=NULL, ended_at=NOW(6) WHERE `+where, args...)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_accounts SET token_sealed=NULL, key_id=NULL, ended_at=NOW(6)
+WHERE id=? AND key_id=? AND token_sealed=?`, a.ID, live.KeyID, live.Sealed)
 }
 
-// DeleteFoundryGmailAccount deletes a, and hides the threads that read mail
-// through it (hideFoundryMailThreads), which the sweep then erases.
-// ErrNotFound, changing nothing, when a is gone or signed in again
-// meanwhile. The call's audit event, if it has one (a person
-// disconnecting), is staged with it, naming the row.
-func (s *mysqlDB) DeleteFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error {
-	return s.inTx(ctx, func(tx *mysqlDB) error {
-		where, args := heldFoundryGmailAccount(a)
-		var id string
-		err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_gmail_accounts WHERE `+where+` FOR UPDATE`, args...).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
+// RemoveFoundryGmailAccount deletes the sign-in the person has in the
+// workspace as it commits, live or ended, whichever was read before, and
+// hides the threads that read mail through it (deleteFoundryGmailAccount),
+// which the sweep then erases. It returns what it deleted, whose token the
+// caller revokes; ErrNotFound without one. The call's audit event, if it has
+// one (a person disconnecting), is staged with it, naming the row.
+func (s *mysqlDB) RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (removed *model.GmailAccount, err error) {
+	err = s.inTx(ctx, func(tx *mysqlDB) error {
+		if removed, err = tx.removeFoundryGmailAccount(ctx, workspaceID, userID); err != nil {
 			return err
 		}
-		if err := tx.deleteFoundryGmailAccount(ctx, a); err != nil {
-			return err
-		}
-		return tx.stageAudit(ctx, audit.Ref{ID: a.ID})
+		return tx.stageAudit(ctx, audit.Ref{ID: removed.ID})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// removeFoundryGmailAccount is RemoveFoundryGmailAccount in the caller's
+// transaction, staging nothing.
+func (s *mysqlDB) removeFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error) {
+	a, err := s.lockFoundryGmailAccount(ctx, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return a, s.deleteFoundryGmailAccount(ctx, a)
+}
+
+// lockFoundryGmailAccount reads the person's sign-in in the workspace and
+// locks it, or, without one (ErrNotFound), the place one would take, until
+// the caller's transaction ends.
+func (s *mysqlDB) lockFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error) {
+	return scanFoundryGmailAccount(s.db.QueryRowContext(ctx, `SELECT `+foundryGmailAccountColumns+`
+FROM foundry_gmail_accounts WHERE workspace_id=? AND user_id=? FOR UPDATE`, workspaceID, userID))
 }
 
 // deleteFoundryGmailAccount deletes the row of a, whose lock the caller

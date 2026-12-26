@@ -648,11 +648,8 @@ func securityFixtures() []securityFixture {
 			},
 			req: func(f *securityState) proto.Message { return &foundryv1.DeleteFoundryGmailRequest{WorkspaceId: f.ws} },
 			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
-				a, err := st.GetFoundryGmailAccount(ctx, f.ws, user)
-				if err != nil {
-					return err
-				}
-				return st.DeleteFoundryGmailAccount(ctx, a)
+				_, err := st.RemoveFoundryGmailAccount(ctx, f.ws, user)
+				return err
 			},
 			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_gmail_accounts WHERE workspace_id=?`, byWorkspace),
 			want: func(f *securityState) audit.Resource {

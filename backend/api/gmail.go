@@ -189,7 +189,7 @@ func gmailDeclined(workspaceID, code string) error {
 // is trusted, looked up or revoked without one. The refresh token is kept
 // sealed under the row's id. Signing in to another Google account replaces the
 // sign-in they had and its threads; the old grant is revoked, as is one not
-// kept (revokeGmail).
+// kept (revokeGmail). Someone removed from the workspace meanwhile keeps none.
 func (s *Service) FinishFoundryGmail(ctx context.Context, req *foundryv1.FinishFoundryGmailRequest) (*foundryv1.FoundryGmailResponse, error) {
 	ws := req.GetWorkspaceId()
 	userID, err := gmailPerson(ctx, ws)
@@ -234,7 +234,7 @@ func (s *Service) FinishFoundryGmail(ctx context.Context, req *foundryv1.FinishF
 	kept := false
 	defer func() {
 		if !kept {
-			s.revokeGmail(ctx, grant.Subject, "", grant.Token())
+			s.revokeGmail(ctx, grant.Subject, grant.Token())
 		}
 	}()
 	switch {
@@ -260,38 +260,48 @@ func (s *Service) FinishFoundryGmail(ctx context.Context, req *foundryv1.FinishF
 	if replaced != nil {
 		s.revokeGmailAccount(ctx, replaced)
 	}
+	// Their removal deletes the sign-in it finds, and may have found none
+	// between that answer and the write: asked again, whether or not the
+	// caller still waits. A failure to ask leaves it: every read asks too.
+	after := context.WithoutCancel(ctx)
+	if err := s.requireGmailMember(after, ws, userID); status.Code(err) == codes.PermissionDenied {
+		switch removed, gone := s.deps.DB.RemoveFoundryGmailAccount(after, ws, userID); {
+		case gone == nil:
+			s.revokeGmailAccount(after, removed)
+		case !errors.Is(gone, foundrystore.ErrNotFound):
+			return nil, status.Errorf(codes.Internal, "remove a former member's Gmail sign-in: %v", gone)
+		}
+		return nil, err
+	}
 	log.From(ctx).Info("foundry gmail connected", "workspace_id", ws, "replaced_another", replaced != nil)
 	return s.gmailResponse(ctx, ws, userID)
 }
 
 // DeleteFoundryGmail removes the caller's sign-in and the threads that read
-// mail through it: it asks Google to revoke it (revokeGmail), then deletes it
-// whatever Google says. Anyone signed in may remove their own, wherever
-// foundry.gmail is. A sign-in that replaced it meanwhile stays.
+// mail through it, then asks Google to revoke it (revokeGmail): in that
+// order, so nothing that happens to the sign-in while Google answers (a turn
+// Google refuses, a new sign-in) keeps either, and a sign-in made since keeps
+// its grant. Anyone signed in may remove their own, wherever foundry.gmail is.
 func (s *Service) DeleteFoundryGmail(ctx context.Context, req *foundryv1.DeleteFoundryGmailRequest) (*foundryv1.FoundryGmailResponse, error) {
 	ws := req.GetWorkspaceId()
 	userID, err := gmailPerson(ctx, ws)
 	if err != nil {
 		return nil, err
 	}
-	a, err := s.deps.DB.GetFoundryGmailAccount(ctx, ws, userID)
+	removed, err := s.deps.DB.RemoveFoundryGmailAccount(ctx, ws, userID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "you haven't connected your Gmail")
 	case err != nil:
-		return nil, status.Errorf(codes.Internal, "read your Gmail sign-in: %v", err)
-	}
-	s.revokeGmailAccount(ctx, a)
-	if err := s.deps.DB.DeleteFoundryGmailAccount(ctx, a); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
 		return nil, status.Errorf(codes.Internal, "remove your Gmail sign-in: %v", err)
 	}
+	s.revokeGmailAccount(ctx, removed)
 	log.From(ctx).Info("foundry gmail disconnected", "workspace_id", ws)
 	return s.gmailResponse(ctx, ws, userID)
 }
 
-// revokeGmailAccount asks Google to revoke a sign-in being removed. One Google
-// ended has no token left. What it can't open is logged, and the caller
-// removes the sign-in anyway.
+// revokeGmailAccount asks Google to revoke a sign-in that was removed. One
+// Google ended has no token left. What it can't open is logged.
 func (s *Service) revokeGmailAccount(ctx context.Context, a *model.GmailAccount) {
 	live, ok := a.Status.(model.GmailLive)
 	if !ok {
@@ -306,16 +316,17 @@ func (s *Service) revokeGmailAccount(ctx context.Context, a *model.GmailAccount)
 		log.From(ctx).Warn("open a Gmail token for revoking", "workspace_id", a.WorkspaceID, "err", err)
 		return
 	}
-	s.revokeGmail(ctx, a.GoogleSub, a.ID, string(token))
+	s.revokeGmail(ctx, a.GoogleSub, string(token))
 }
 
-// revokeGmail asks Google to revoke a token of the Google account subject,
-// best effort. Google then ends every token Foundry holds for that account,
-// so it is asked only when no other sign-in (exceptID aside) needs one; any
-// doubt leaves the token live at Google, the lesser harm.
-func (s *Service) revokeGmail(ctx context.Context, subject, exceptID, token string) {
+// revokeGmail asks Google to revoke a token of the Google account subject that
+// Foundry doesn't keep, best effort. Google then ends every token Foundry
+// holds for that account, so it is asked only when no sign-in kept, in any
+// workspace, needs one; any doubt leaves the token live at Google, the lesser
+// harm.
+func (s *Service) revokeGmail(ctx context.Context, subject, token string) {
 	ctx = context.WithoutCancel(ctx)
-	switch others, err := s.deps.DB.CountFoundryGmailSub(ctx, subject, exceptID); {
+	switch others, err := s.deps.DB.CountFoundryGmailSub(ctx, subject); {
 	case err != nil:
 		log.From(ctx).Warn("whether another sign-in needs a Gmail grant couldn't be read; it isn't revoked", "err", err)
 		return
