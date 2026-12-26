@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -254,6 +255,41 @@ func TestAResumedAttemptReadsOnlyTheSummary(t *testing.T) {
 	result := sent[len(sent)-1].Content[0].(llm.ToolResult)
 	assert.True(t, strings.HasPrefix(result.Content, slackResultsNotKept))
 	assert.NotContains(t, result.Content, "renewal slips")
+}
+
+// What a reply thought after a search followed the messages it read, which the
+// transcript doesn't keep: a resumed attempt sends its words without it, and
+// what was thought before the search, and since the attempt began, as it was.
+func TestAResumedAttemptLeavesOutWhatWasThoughtOfASearch(t *testing.T) {
+	list := func(id string) []llm.Chunk {
+		return call(id, "helix_foundry_list_ontologies", `{"workspace_id":"ws1"}`)
+	}
+	h := newHarness(t, list("toolu_1"), call("toolu_2", toolSlackSearch, `{"query":"Globex"}`), list("toolu_3"))
+	withSlack(h)
+	turn := message("What's the latest on Globex in Slack?")
+	h.runner.Cfg.MaxSteps = 3
+	_, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	thought := func(r llm.Request) []bool {
+		var out []bool
+		for _, m := range r.Messages {
+			if m.Role == llm.Assistant {
+				out = append(out, slices.ContainsFunc(m.Content, func(b llm.Block) bool { _, ok := b.(llm.Reasoning); return ok }))
+			}
+		}
+		return out
+	}
+	assert.Equal(t, []bool{true, true}, thought(h.model.requests[2]), "while it runs the messages are there")
+
+	again := newHarness(t, list("toolu_4"), say("March."))
+	withSlack(again)
+	again.db.messages = h.db.messages
+	again.runner.Cfg.MaxSteps = 10
+	turn.Steps = 3
+	_, err = again.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true, true, false}, thought(again.model.requests[0]))
+	assert.Equal(t, []bool{true, true, false, true}, thought(again.model.requests[1]))
 }
 
 // A turn searches Slack at most maxSlackSearchesPerTurn times, across its

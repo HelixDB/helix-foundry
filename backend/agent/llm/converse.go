@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
+
+	"github.com/helixdb/helix-foundry/backend/ai"
 )
 
 // converseModel is a model on Amazon Bedrock through the Converse API,
@@ -26,16 +28,24 @@ import (
 // process's AWS_BEARER_TOKEN_BEDROCK whenever that is set, which would run a
 // workspace's calls on another account's key; the AWS SDK's bedrockruntime
 // client reads the same variable, and AWS_ENDPOINT_URL besides.
+//
+// No effort is picked on Bedrock (Offers), so Claude is told not to think, or
+// to think at low effort, by its model (claudeThinkingOf); whatever thinking
+// comes back goes back, unchanged, with the calls it made.
 type converseModel struct {
-	base    string
-	key     string
-	model   string
+	base  string
+	key   string
+	model string
+	// writer names the model: only its own thinking goes back, but for what
+	// it refused.
+	writer  string
+	refused refusedThinking
 	timeout time.Duration
 	client  *http.Client
 }
 
 func newConverse(base, key, model string, timeout time.Duration, client *http.Client) *converseModel {
-	return &converseModel{base: base, key: key, model: model, timeout: timeout, client: client}
+	return &converseModel{base: base, key: key, model: model, writer: writerOf(ai.KindBedrock, base, model), timeout: timeout, client: client}
 }
 
 // converseURL is Bedrock's runtime in region: its FIPS endpoint when fips is
@@ -69,6 +79,10 @@ func family(model string) string {
 }
 
 func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
+	return m.refused.accepted(m.writer, r, func(r Request) iter.Seq2[Chunk, error] { return m.stream(ctx, r) })
+}
+
+func (m *converseModel) stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
 	return func(yield func(Chunk, error) bool) {
 		body, err := m.body(r)
 		if err != nil {
@@ -93,14 +107,14 @@ func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
-		var text strings.Builder
-		// The calls by content block, as their input's deltas build them.
-		type call struct {
-			id, name string
-			input    strings.Builder
+		// The answer's blocks in the order they came, and each content block's
+		// as its deltas build it.
+		var blocks []converseAnswer
+		open := map[int]converseAnswer{}
+		begin := func(at int, b converseAnswer) {
+			blocks = append(blocks, b)
+			open[at] = b
 		}
-		var calls []*call
-		open := map[int]*call{}
 		var usage *Usage
 		stop := ""
 		decoder := eventstream.NewDecoder()
@@ -131,6 +145,7 @@ func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 					ToolUse *struct {
 						Input string `json:"input"`
 					} `json:"toolUse"`
+					Reasoning *converseReasoning `json:"reasoningContent"`
 				} `json:"delta"`
 				StopReason string `json:"stopReason"`
 				Usage      *struct {
@@ -147,18 +162,31 @@ func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 			switch header(msg, ":event-type") {
 			case "contentBlockStart":
 				if t := e.Start.ToolUse; t != nil {
-					c := &call{id: t.ToolUseID, name: t.Name}
-					calls = append(calls, c)
-					open[e.ContentBlockIndex] = c
+					begin(e.ContentBlockIndex, &converseCall{id: t.ToolUseID, name: t.Name})
 				}
 			case "contentBlockDelta":
 				switch {
 				case e.Delta.ToolUse != nil:
-					if c := open[e.ContentBlockIndex]; c != nil {
+					if c, ok := open[e.ContentBlockIndex].(*converseCall); ok {
 						c.input.WriteString(e.Delta.ToolUse.Input)
 					}
+				case e.Delta.Reasoning != nil:
+					// Each of Claude's thinking blocks is its text, then its
+					// signature, or redacted data: one that follows another
+					// under the same index is still a block of its own.
+					t, ok := open[e.ContentBlockIndex].(*converseThinking)
+					if !ok || !t.add(*e.Delta.Reasoning) {
+						t = &converseThinking{}
+						t.add(*e.Delta.Reasoning)
+						begin(e.ContentBlockIndex, t)
+					}
 				case e.Delta.Text != "":
-					text.WriteString(e.Delta.Text)
+					t, ok := open[e.ContentBlockIndex].(*converseText)
+					if !ok {
+						t = &converseText{}
+						begin(e.ContentBlockIndex, t)
+					}
+					t.WriteString(e.Delta.Text)
 					if !yield(TextDelta{Text: e.Delta.Text}, nil) {
 						return
 					}
@@ -178,15 +206,26 @@ func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 			yield(nil, &Error{Kind: ErrUnavailable, Err: errBroken})
 			return
 		}
-		if text.Len() > 0 && !yield(Text{Text: text.String()}, nil) {
-			return
-		}
-		for _, c := range calls {
-			input := json.RawMessage(c.input.String())
-			if strings.TrimSpace(c.input.String()) == "" {
-				input = json.RawMessage(`{}`)
+		called := false
+		for _, b := range blocks {
+			var chunk Chunk
+			switch b := b.(type) {
+			case *converseText:
+				chunk = Text{Text: b.String()}
+			case *converseCall:
+				called = true
+				input := json.RawMessage(b.input.String())
+				if strings.TrimSpace(b.input.String()) == "" {
+					input = json.RawMessage(`{}`)
+				}
+				chunk = ToolUse{ID: callID(b.id), Name: b.name, Input: input}
+			case *converseThinking:
+				if b.signature == "" && len(b.redacted) == 0 {
+					continue // unsigned, not Claude's: it can't go back
+				}
+				chunk = Reasoning{Writer: m.writer, Signature: b.signature, Text: b.text.String(), Redacted: base64.StdEncoding.EncodeToString(b.redacted)}
 			}
-			if !yield(ToolUse{ID: callID(c.id), Name: c.name, Input: input}, nil) {
+			if !yield(chunk, nil) {
 				return
 			}
 		}
@@ -195,12 +234,13 @@ func (m *converseModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, 
 		}
 		reason := StopEnd
 		switch {
-		case len(calls) > 0 || stop == "tool_use":
+		case stop == "content_filtered" || stop == "guardrail_intervened":
+			// Whatever it holds: a call it was writing isn't one to run.
+			reason = StopRefusal
+		case called || stop == "tool_use":
 			reason = StopToolUse
 		case stop == "max_tokens":
 			reason = StopMaxTokens
-		case stop == "content_filtered" || stop == "guardrail_intervened":
-			reason = StopRefusal
 		case stop == "model_context_window_exceeded":
 			reason = StopContext
 		}
@@ -240,6 +280,50 @@ func converseException(kind string, payload []byte) *Error {
 	}
 }
 
+// converseAnswer is one block of a Converse answer as its deltas build it: a
+// *converseText, *converseCall or *converseThinking.
+type converseAnswer interface{ converseAnswer() }
+
+type converseText struct{ strings.Builder }
+
+type converseCall struct {
+	id, name string
+	input    strings.Builder
+}
+
+// converseThinking is one of Claude's thinking blocks: its text, ended by its
+// signature, or redacted data, bytes only the model reads.
+type converseThinking struct {
+	text      strings.Builder
+	signature string
+	redacted  []byte
+}
+
+func (*converseText) converseAnswer()     {}
+func (*converseCall) converseAnswer()     {}
+func (*converseThinking) converseAnswer() {}
+
+// converseReasoning is what one delta says of the model's thinking: part of
+// its text, its signature, or part of its redacted data.
+type converseReasoning struct {
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
+	Redacted  []byte `json:"redactedContent"`
+}
+
+// add adds p to the block, or reports that p begins the next one: the block
+// was signed, or only one of the two is redacted.
+func (t *converseThinking) add(p converseReasoning) bool {
+	switch {
+	case t.signature != "" && p.Signature == "", len(p.Redacted) > 0 && t.text.Len() > 0, len(p.Redacted) == 0 && len(t.redacted) > 0:
+		return false
+	}
+	t.text.WriteString(p.Text)
+	t.signature += p.Signature
+	t.redacted = append(t.redacted, p.Redacted...)
+	return true
+}
+
 // converseBlock is one content block of a Converse message.
 type converseBlock map[string]any
 
@@ -248,16 +332,22 @@ type converseBlock map[string]any
 // transcript's end, so each step reads what the one before it wrote; no
 // other model is known to take them. A tool's failed result carries
 // status only to Claude and Amazon Nova, which take it; any other's says so
-// in its text. Empty text blocks, which Converse refuses, are left out.
+// in its text. Claude is also told how to think (claudeThinking), in the
+// fields Bedrock passes on to it as they are. Empty text blocks, which
+// Converse refuses, are left out, and one side's messages in a row joined.
 func (m *converseModel) body(r Request) ([]byte, error) {
-	caches := family(m.model) == "anthropic"
-	status := caches || family(m.model) == "amazon"
+	claude := family(m.model) == "anthropic"
+	thinking := claudeThinkingOf(m.model)
+	status := claude || family(m.model) == "amazon"
 	point := converseBlock{"cachePoint": map[string]string{"type": "default"}}
 	system := []converseBlock{{"text": r.System}}
-	if caches {
+	if claude {
 		system = append(system, point)
 	}
 	body := map[string]any{"system": system, "inferenceConfig": map[string]int{"maxTokens": r.MaxOutput}}
+	if thinking != claudeUnsaid {
+		body["additionalModelRequestFields"] = thinking.fields()
+	}
 	if len(r.Tools) > 0 {
 		var tools []converseBlock
 		for _, t := range r.Tools {
@@ -267,7 +357,7 @@ func (m *converseModel) body(r Request) ([]byte, error) {
 			}
 			tools = append(tools, converseBlock{"toolSpec": map[string]any{"name": t.Name, "description": t.Description, "inputSchema": map[string]any{"json": schema}}})
 		}
-		if caches {
+		if claude {
 			tools = append(tools, point)
 		}
 		body["toolConfig"] = map[string]any{"tools": tools}
@@ -305,6 +395,15 @@ func (m *converseModel) body(r Request) ([]byte, error) {
 				}
 				content = append(content, converseBlock{"toolResult": result})
 			case Reasoning:
+				switch {
+				case b.Writer != m.writer || thinking == claudeDisabled:
+					// Another model's, or a call that takes none.
+				case b.Redacted != "":
+					content = append(content, converseBlock{"reasoningContent": map[string]string{"redactedContent": b.Redacted}})
+				default:
+					content = append(content, converseBlock{"reasoningContent": map[string]any{
+						"reasoningText": map[string]string{"text": b.Text, "signature": b.Signature}}})
+				}
 			default:
 				return nil, errors.New("llm: unknown block")
 			}
@@ -316,9 +415,14 @@ func (m *converseModel) body(r Request) ([]byte, error) {
 		if msg.Role == Assistant {
 			role = "assistant"
 		}
+		if n := len(messages); n > 0 && messages[n-1]["role"] == role {
+			// Two messages of one side in a row, which Converse refuses, are one.
+			messages[n-1]["content"] = append(messages[n-1]["content"].([]converseBlock), content...)
+			continue
+		}
 		messages = append(messages, map[string]any{"role": role, "content": content})
 	}
-	if caches && len(messages) > 0 {
+	if claude && len(messages) > 0 {
 		last := messages[len(messages)-1]
 		last["content"] = append(last["content"].([]converseBlock), point)
 	}

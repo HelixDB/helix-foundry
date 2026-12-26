@@ -5542,7 +5542,8 @@ export type FoundryAgentTurn = {
 /**
  * v1FoundryAgentEffort: how hard a turn's model reasons, as its person
  * picked it. UNSPECIFIED (also when missing) is the model's default:
- * Foundry's worker runs Claude without thinking and the OpenAI wires at
+ * Foundry's worker runs Claude without thinking or, by the model, at low
+ * (Sonnet 5.5, Opus 5 and those that always think), and the OpenAI wires at
  * low; a helper, its CLI's default.
  */
 export type FoundryAgentEffort =

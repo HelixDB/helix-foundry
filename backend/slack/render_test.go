@@ -159,6 +159,16 @@ func TestReplyRenders(t *testing.T) {
 	})
 }
 
+// A turn whose model declined says so once, not as its last words and again as
+// how it ended.
+func TestADeclinedReplySaysSoOnce(t *testing.T) {
+	s := site(t)
+	raw, err := json.Marshal(s.Reply(replyOf(agent.Said{Text: "Looking."}, agent.Said{Text: agent.Declined}, agent.Finished{Status: "done", Reason: agent.StopRefused})))
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(raw), `"text":"`+agent.Declined+`"`), string(raw))
+	require.Contains(t, string(raw), "Looking.")
+}
+
 func TestReplyOverflow(t *testing.T) {
 	s := site(t)
 	r := slack.Reply{TurnID: turn}

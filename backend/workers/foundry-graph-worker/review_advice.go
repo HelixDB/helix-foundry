@@ -432,7 +432,8 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 		return false
 	}
 	prompt := int64((len(system)+len(user)+len(reviewadvice.ToolSchema))/adviceCharsPerToken + 1)
-	worst := adviceCalls * b.Pricer.Micros(llm.Usage{In: prompt, Out: reviewadvice.MaxOutputTokens})
+	room := b.Room(reviewadvice.MaxOutputTokens)
+	worst := adviceCalls * b.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)})
 	if spent+worst > a.cfg.MonthlyMicros() {
 		next := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		a.finish(ctx, c, model.FoundryReviewAdviceBudget, next.Sub(now))
@@ -444,7 +445,7 @@ func (a *advisor) ask(ctx context.Context, c model.FoundryReviewAdviceClaim, b a
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	advice, cost, failure := llm.CallTool(callCtx, b.Binding, llm.Request{
-		System: system, MaxOutput: reviewadvice.MaxOutputTokens,
+		System: system, MaxOutput: room,
 		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
 		Tools:    []llm.Tool{{Name: reviewadvice.ToolName, Description: reviewadvice.ToolDescription, InputSchema: reviewadvice.ToolSchema}},
 	}, reviewadvice.ToolName, adviceCalls, a.retryWait, func(raw json.RawMessage) ([]reviewadvice.Advice, error) {

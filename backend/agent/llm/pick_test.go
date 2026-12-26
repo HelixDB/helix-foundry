@@ -161,9 +161,9 @@ func TestOffered(t *testing.T) {
 }
 
 // A pick reaches the wire: Claude thinks adaptively at the effort picked,
-// and not at all without one; the OpenAI wires reason at the effort picked,
-// else sent low in no pick's room; the output room grows with the effort
-// picked, within the row's limit.
+// and as claudeThinkingOf says without one (TestNoEffortOnTheWire); the
+// OpenAI wires reason at the effort picked, else sent low in no pick's room;
+// the output room grows with the effort picked, within the row's limit.
 func TestNewSendsThePick(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
@@ -172,15 +172,15 @@ func TestNewSendsThePick(t *testing.T) {
 
 	plain, err := New(claude, catalog, Pick{})
 	require.NoError(t, err)
-	assert.Equal(t, 8192, plain.MaxOutput)
+	assert.Equal(t, 16384, plain.MaxOutput, "Sonnet 5.5 thinks unasked: Low's room")
 	params, err := plain.Model.(*anthropicModel).params(Request{MaxOutput: plain.MaxOutput, Messages: []Message{{Role: Assistant, Content: []Block{
 		Reasoning{Writer: plain.Model.(*anthropicModel).writer, Signature: "s", Text: "thought"}, Text{Text: "hi"}}}}})
 	require.NoError(t, err)
-	assert.Nil(t, params.Thinking.OfAdaptive, "no pick: Claude doesn't think")
-	assert.Empty(t, params.OutputConfig.Effort)
+	assert.Equal(t, map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": "low"}}, params.ExtraFields(),
+		"at low effort: left out, it would think at its default, high")
 	require.Len(t, params.Messages, 1)
 	require.NotNil(t, params.Messages[0].OfAssistant)
-	assert.Len(t, params.Messages[0].OfAssistant.Content, 1, "thinking isn't sent back to a call that doesn't think")
+	assert.Len(t, params.Messages[0].OfAssistant.Content, 2, "its thinking goes back unchanged")
 
 	high, err := New(claude, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortHigh})
 	require.NoError(t, err)
@@ -264,13 +264,15 @@ func TestNewSendsThePick(t *testing.T) {
 	assert.Equal(t, shared.ReasoningEffortLow, b.Model.(*chatModel).effort, "a custom server reasons low, as before picks")
 	assert.Equal(t, 8192, b.MaxOutput, "in no pick's room: a 16k server still runs every unpicked turn")
 
-	// Claude keeps no pick as thinking off, in the default room.
-	assert.Equal(t, EffortDefault.MaxOutput(), plain.MaxOutput)
+	// Claude that can go without thinking keeps the default room.
+	b, err = New(claude, catalog, Pick{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, EffortDefault.MaxOutput(), b.MaxOutput)
 }
 
 // A pick of an extra's model runs on the extra's provider, priced by its
-// row, at its wire's default without a pick: OpenAI sent low in no pick's room, Claude without
-// thinking. The default's ask model still runs on the default.
+// row, at its wire's default without a pick: OpenAI sent low in no pick's room, Claude not
+// thinking, or as little as its model can. The default's ask model still runs on the default.
 func TestNewOnAnExtra(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
@@ -293,15 +295,17 @@ func TestNewOnAnExtra(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-5-5", b.Model.(*anthropicModel).model, "no pick runs the default's ask model")
 
-	// Claude beside an OpenAI default: no pick is thinking off.
+	// Claude beside an OpenAI default: Opus 5.5 always thinks, so no pick is
+	// its least, in Low's room.
 	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})},
 		Extras: []ai.Extra{{Provider: ai.Anthropic{}, Key: ontologyagent.NewModelKey("sk-ant")}}}
 	b, err = New(openai, catalog, Pick{Model: "claude-opus-5-5"})
 	require.NoError(t, err)
 	am := b.Model.(*anthropicModel)
 	assert.Equal(t, "claude-opus-5-5", am.model)
-	assert.Empty(t, am.effort, "Claude thinks only at an effort picked")
-	assert.Equal(t, EffortDefault.MaxOutput(), b.MaxOutput)
+	assert.Empty(t, am.effort, "no effort was picked")
+	assert.Equal(t, claudeLeast, claudeThinkingOf(am.model))
+	assert.Equal(t, EffortLow.MaxOutput(), b.MaxOutput)
 	b, err = New(openai, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortMedium})
 	require.NoError(t, err)
 	assert.Equal(t, anthropic.OutputConfigEffortMedium, b.Model.(*anthropicModel).effort)

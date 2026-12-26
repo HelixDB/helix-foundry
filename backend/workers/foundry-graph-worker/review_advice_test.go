@@ -451,6 +451,38 @@ func TestAdvisorStaysWithinTheBudget(t *testing.T) {
 	assert.Empty(t, at.mem.rows)
 }
 
+// Helix's own Claude verifies on Sonnet 5.5, which thinks though no effort is
+// asked for: its calls have room for that beside their answer, and the month
+// must hold that room.
+func TestAdvisorLeavesRoomForThinking(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	settings := helixClaude
+	settings.Settings.Models.Verify.Price = ai.PriceTable{}
+	bound, err := llm.NewFor(settings, catalog, ai.RoleVerify)
+	require.NoError(t, err)
+	const room = reviewadvice.MaxOutputTokens + 2048
+	advise := func(left int64) *adviceTest {
+		at := newAdvisor(t, tied("n1", 2))
+		at.a.models = func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) {
+			b := bound
+			b.Model = at.model
+			return b, nil
+		}
+		at.mem.spent = at.a.cfg.MonthlyMicros() - left
+		at.a.tick(context.Background())
+		return at
+	}
+	at := advise(1_000_000)
+	require.Len(t, at.model.requests, 1)
+	r := at.model.requests[0]
+	assert.Equal(t, room, r.MaxOutput)
+	prompt := int64((len(r.System)+len(r.Messages[0].Content[0].(llm.Text).Text)+len(reviewadvice.ToolSchema))/adviceCharsPerToken + 1)
+	worst := adviceCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: room})
+	assert.Len(t, advise(worst).model.requests, 1, "a month that holds its calls at their most")
+	assert.Empty(t, advise(worst-1).model.requests, "and one that doesn't")
+}
+
 func TestAdvisorGate(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup  func(*advisor)

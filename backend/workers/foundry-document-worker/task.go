@@ -144,7 +144,7 @@ func New(d Deps) (*Task, error) {
 var settingRefusals = []error{ai.ErrNotConfigured, ai.ErrKeyUnreadable, ai.ErrSettingsUnreadable, ai.ErrNotServed, ai.ErrProRequired}
 
 // DeepPages is the workspace's page reader: its extraction model
-// (ai.RoleExtract) on its provider, with reasoning off, when that
+// (ai.RoleExtract) on its provider, at no effort (llm.NewFor), when that
 // provider's wire takes images (llm.TakesImages); read.ErrNoDeepModel says
 // why not.
 func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, workspaceID string, maxOutput int) (read.PageReader, error) {
@@ -164,7 +164,7 @@ func DeepPages(ctx context.Context, resolver *ai.Resolver, catalog *ai.Catalog, 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", read.ErrNoDeepModel, err)
 	}
-	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: maxOutput}, nil
+	return read.ModelPages{Model: binding.Model, Pricer: binding.Pricer, MaxOutput: binding.Room(maxOutput)}, nil
 }
 
 func (t *Task) Name() string { return Name }

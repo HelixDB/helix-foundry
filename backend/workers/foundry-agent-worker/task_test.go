@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -64,9 +66,16 @@ func (q *queue) SettleFoundryAgentTurn(_ context.Context, id, _ string, o model.
 	return nil
 }
 
-type fakeRunner struct{ err error }
+// fakeRunner ends each attempt with err, or refused where it names a refusal.
+type fakeRunner struct {
+	err     error
+	refused *llm.Refusal
+}
 
 func (r fakeRunner) Run(context.Context, *model.FoundryAgentTurn) (*agent.Attempt, error) {
+	if r.refused != nil {
+		return &agent.Attempt{Steps: 2, Stop: agent.StopRefused, Refusal: *r.refused}, r.err
+	}
 	return &agent.Attempt{Steps: 2, Spend: model.FoundryGraphJobSpend{USDMicros: 700}, Stop: agent.StopAnswered}, r.err
 }
 
@@ -142,6 +151,19 @@ func TestProcessSettlesHowTheAttemptEnded(t *testing.T) {
 		task.process(ctx, turn(1))
 		assert.NotContains(t, q.settled, "t1")
 	})
+}
+
+// A turn whose model declined is counted by the category its provider gave,
+// and ends done.
+func TestProcessCountsRefusals(t *testing.T) {
+	for refusal, category := range map[llm.Refusal]string{llm.RefusalCyber: "cyber", "": "none"} {
+		task, q := newTask(nil)
+		task.runner = fakeRunner{refused: &refusal}
+		before := testutil.ToFloat64(refusals.WithLabelValues(category))
+		task.process(context.Background(), turn(1))
+		assert.InDelta(t, before+1, testutil.ToFloat64(refusals.WithLabelValues(category)), 0, category)
+		assert.Equal(t, model.FoundryAgentTurnDone, q.settled["t1"].Status)
+	}
 }
 
 // A message's turn that ends done is titled, beside the turns; one that
