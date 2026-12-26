@@ -1852,7 +1852,7 @@ db.createUser({
       <li>
         The refresh token lasts 18 months, and changing the seller’s eBay
         username or password ends it. Then get a new one the same way, and edit
-        this connection to enter it with the Cert ID. Foundry never reads a
+        this connection to enter it with the Cert ID. Foundry never stores a
         buyer’s name, address, email or username.
       </li>
     </ol>
