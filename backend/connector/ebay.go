@@ -415,7 +415,8 @@ func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWrite
 				}
 				rows, err := c.read(ctx, list, from, to)
 				if err != nil {
-					return table, err
+					// Alone, so a list eBay won't give never stops the others.
+					return table, tableAlone(ctx, t.name, err)
 				}
 				for _, row := range rows {
 					if key := t.rowKey(row); !written[key] {

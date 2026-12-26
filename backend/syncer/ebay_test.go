@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +32,15 @@ func TestEbayKeepsRowsPastItsWindow(t *testing.T) {
 		"/sell/finances/v1/payout":      {"payouts", "payoutId", "payoutDate", "", 5},
 		"/sell/fulfillment/v1/order":    {"orders", "orderId", "creationDate", "", 2},
 	}
-	var later atomic.Bool
+	var later, broken atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/identity/v1/oauth2/token" {
 			fmt.Fprint(w, `{"access_token":"synthetic","token_type":"Bearer","expires_in":7200}`)
+			return
+		}
+		if r.URL.Path == "/sell/finances/v1/payout" && broken.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		list, known := lists[r.URL.Path]
@@ -64,7 +69,8 @@ func TestEbayKeepsRowsPastItsWindow(t *testing.T) {
 		}
 		var offset int
 		_, _ = fmt.Sscan(r.URL.Query().Get("offset"), &offset)
-		fmt.Fprintf(w, `{"total":%d,%q:[%s]}`, len(rows), list.name, rows[offset])
+		// A page holds every row left: a short one reads as a list that moved.
+		fmt.Fprintf(w, `{"total":%d,%q:[%s]}`, len(rows), list.name, strings.Join(rows[offset:], ","))
 	}))
 	defer server.Close()
 	settings := func(start string) string {
@@ -105,4 +111,17 @@ func TestEbayKeepsRowsPastItsWindow(t *testing.T) {
 	c.Config = json.RawMessage(settings(now.AddDate(0, 0, -60).Format(time.DateOnly)))
 	f.run(t, "ebay-shorter")
 	check(listed)
+	// A list eBay fails costs only its own table, which keeps its rows.
+	broken.Store(true)
+	later.Store(false)
+	_, err = f.syncer.Run(t.Context(), newSync("ebay-broken"))
+	var failure *Failure
+	if !errors.As(err, &failure) || !failure.TablesFailed || !strings.Contains(failure.Message, "table payouts can't be synced") {
+		t.Fatalf("sync: %v", err)
+	}
+	for name, want := range map[string]int{"transactions": 2, "orders": 2, "payouts": 1} {
+		if rows := f.snapshotRows(t, name); len(rows) != want {
+			t.Errorf("%s holds %v, want %d rows", name, rows, want)
+		}
+	}
 }
