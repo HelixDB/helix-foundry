@@ -168,7 +168,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 			}
 			switch scenario {
 			case "renew_poll":
-				if err != nil || tokens != 2 || polls != 3 || files != 1 || table.Name != "campaign_daily" || sink.window != "before "+day+" date" || len(sink.rows) != 1 {
+				if err != nil || tokens != 2 || polls != 3 || files != 1 || table.Name != "campaign_daily" || sink.unwritten || len(sink.rows) != 1 {
 					t.Fatalf("sync: %v, %d/%d/%d calls, %+v", err, tokens, polls, files, sink)
 				}
 				row := sink.rows[0]
@@ -178,7 +178,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 				}
 			case "month_boundary":
 				if err != nil || len(sink.rows) != 2 || sink.rows[0]["date"] != start.Format(time.DateOnly) ||
-					sink.rows[1]["date"] != day || sink.window != "before "+start.Format(time.DateOnly)+" date" {
+					sink.rows[1]["date"] != day || sink.unwritten {
 					t.Fatalf("month boundary: %v %+v", err, sink)
 				}
 			case "late_failure":
@@ -190,7 +190,7 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 					t.Fatalf("the largest configured campaign day: %d rows, %v", len(sink.rows), err)
 				}
 			case "empty":
-				if err != nil || len(sink.rows) != 0 || files != 0 || !sink.unwritten {
+				if err != nil || len(sink.rows) != 0 || files != 0 || sink.unwritten {
 					t.Fatalf("empty report: %v %+v", err, sink)
 				}
 			case "private_download":
@@ -201,6 +201,79 @@ func TestMicrosoftAdsCampaignDaily(t *testing.T) {
 				if err == nil || sink.unwritten {
 					t.Fatalf("unsafe result accepted: %v (rows=%d, kept=%t)", err, len(sink.rows), sink.unwritten)
 				}
+			}
+		})
+	}
+}
+
+// microsoftAdsAnswers is a kind against a server that signs in and answers
+// each report call as the handlers given do, and a source with the default window.
+func microsoftAdsAnswers(t *testing.T, token, submit, poll http.HandlerFunc) (*microsoftAdsKind, Source) {
+	t.Helper()
+	if token == nil {
+		token = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"synthetic","expires_in":3600}`)
+		}
+	}
+	if submit == nil {
+		submit = func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"ReportRequestId":"job-1"}`) }
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/common/oauth2/v2.0/token", token)
+	mux.HandleFunc(microsoftAdsPath+"Submit", submit)
+	mux.HandleFunc(microsoftAdsPath+"Poll", poll)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &microsoftAdsKind{base: srv.URL, login: srv.URL, http: srv.Client(), files: srv.Client()}, Source{
+		Settings: json.RawMessage(`{"client_id":"01234567-89ab-cdef-0123-456789abcdef","customer_id":"101","account_id":"202"}`),
+		Secret:   `{"client_secret":"synthetic-secret","refresh_token":"synthetic-refresh","developer_token":"synthetic-dev-token"}`}
+}
+
+// Stored days stand only before what a sync could read: the default window's
+// first day, or the first Microsoft's 36 months still hold.
+func TestMicrosoftAdsKeepsEarlierDays(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for name, c := range map[string]struct {
+		start string
+		kept  time.Time
+	}{
+		"the default window":            {"", today.AddDate(0, 0, -91)},
+		"a first day Microsoft serves":  {today.AddDate(0, 0, -30).Format(time.DateOnly), time.Time{}},
+		"a first day before its months": {"2015-01-01", today.AddDate(-3, 0, 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var first string
+			kind, src := microsoftAdsAnswers(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					ReportRequest struct {
+						Time struct {
+							CustomDateRangeStart struct{ Year, Month, Day int }
+						}
+					}
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if at := body.ReportRequest.Time.CustomDateRangeStart; first == "" {
+					first = fmt.Sprintf("%04d-%02d-%02d", at.Year, at.Month, at.Day)
+				}
+				fmt.Fprint(w, `{"ReportRequestId":"job-1"}`)
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"ReportRequestStatus":{"Status":"Success"}}`)
+			})
+			src.Settings = json.RawMessage(fmt.Sprintf(`{"client_id":"01234567-89ab-cdef-0123-456789abcdef","customer_id":"101","account_id":"202","history_start":%q}`, c.start))
+			var sink rowSink
+			if _, err := kind.Sync(t.Context(), src, microsoftAdsTable(), &sink); err != nil {
+				t.Fatal(err)
+			}
+			want, read := "", c.start
+			if !c.kept.IsZero() {
+				read = c.kept.Format(time.DateOnly)
+				want = "before " + read + " date"
+			}
+			if sink.window != want || sink.unwritten != (want != "") || first != read {
+				t.Fatalf("kept %q (%t) and read from %s, want %q and %s", sink.window, sink.unwritten, first, want, read)
 			}
 		})
 	}
