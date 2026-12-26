@@ -169,3 +169,35 @@ VALUES (?, ?, 'other', 'u', 'api', 'message', 'x', 'queued', 1)`, turnID, f.work
 	assert.Equal(t, model.FoundryAgentTurnCancelled, f.turn(t, turnID).Status)
 	assert.Equal(t, model.FoundryAutomationNodeFailed, f.steps(t, run.ID)["ask"].Status)
 }
+
+// Deleting a workspace takes its agents' locks in the order every other write
+// does: an agent before its run, a run before an ontology. Waiting for an
+// agent a run's end holds, it holds neither the run that end goes on to lock,
+// nor an ontology.
+func TestFoundryWorkspaceDeletionLocksAgentsFirst(t *testing.T) {
+	ctx := context.Background()
+	f := newAutomationFixture(t, "order")
+	f.active(t, 1, "manual", nil)
+	run := f.begun(t, 1, 1)
+	ontologyID := id26("O-order")
+	_, err := testDB.Exec(`INSERT INTO foundry_ontologies (id, workspace_id, name, project_id, tenant_id, client_token, live_key)
+VALUES (?, ?, 'Orders', 'p', 't', 'made', 1)`, ontologyID, f.workspaceID)
+	require.NoError(t, err)
+	end, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = end.Rollback() }()
+	var id string
+	require.NoError(t, end.QueryRow(`SELECT id FROM foundry_automations WHERE id=? FOR UPDATE`, f.id(1)).Scan(&id))
+	var ended atomic.Bool
+	deleted := make(chan error, 1)
+	go func() {
+		err := automationEnds(f)["its workspace deleted"](ctx, run.ID)
+		ended.Store(true)
+		deleted <- err
+	}()
+	waitsOnLock(t, "foundry_automations", ended.Load)
+	assert.NoError(t, end.QueryRow(`SELECT id FROM foundry_automation_runs WHERE id=? FOR UPDATE NOWAIT`, run.ID).Scan(&id))
+	assert.NoError(t, end.QueryRow(`SELECT id FROM foundry_ontologies WHERE id=? FOR UPDATE NOWAIT`, ontologyID).Scan(&id))
+	require.NoError(t, end.Rollback())
+	require.NoError(t, <-deleted)
+}

@@ -153,6 +153,19 @@ ON DUPLICATE KEY UPDATE requested_at=NOW(6), attempts=0, last_load_id=NULL, done
 // suggestions are deleted, so none is written for it any more (a write in
 // flight finds its row gone and records nothing but what it spent).
 func (s *mysqlDB) CancelWorkspaceFoundryWork(ctx context.Context, workspaceID string) error {
+	// Its automations, then their live runs, then its ontologies: the order
+	// every other write locks them in, so the two never wait on each other.
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_automations WHERE workspace_id=? ORDER BY id FOR UPDATE`, workspaceID)
+	if err != nil {
+		return err
+	}
+	if _, err := scanStrings(rows); err != nil {
+		return err
+	}
+	live, err := s.lockFoundryAutomationRuns(ctx, `workspace_id=? AND status IN ('queued', 'running')`, workspaceID)
+	if err != nil {
+		return err
+	}
 	ontologies, err := s.lockWorkspaceFoundryOntologies(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -181,10 +194,6 @@ WHERE workspace_id=? AND live_key IS NOT NULL`, workspaceID); err != nil {
 	}
 	// Its automations stop, and their live runs end with the Assistant turns
 	// they wait on.
-	live, err := s.lockFoundryAutomationRuns(ctx, `workspace_id=? AND status IN ('queued', 'running')`, workspaceID)
-	if err != nil {
-		return err
-	}
 	if err := s.cancelFoundryAutomationTurns(ctx, live, "the workspace was deleted"); err != nil {
 		return err
 	}
