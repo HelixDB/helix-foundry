@@ -1155,6 +1155,7 @@ export type ConnectorKindName =
   | "dealhub"
   | "apollo"
   | "rest"
+  | "ebay"
   | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -1694,6 +1695,8 @@ export type ShopifyConnectorConfig = {
   apiKey?: string;
   // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
+  // Also sync sales: one row per sale of every order's agreements.
+  sales?: boolean;
 };
 /**
  * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key
@@ -1821,6 +1824,33 @@ export type PayPalConnectorConfig = {
   clientSecret?: string;
   startDate?: string;
   endDate?: string;
+};
+/**
+ * v1EbayConnectorConfig: an eBay seller account read through the seller's
+ * own production keyset: orders with their line items and shipping
+ * fulfillments, payment disputes, Finances transactions with their fees,
+ * payouts, the seller's funds, returns, cancellations and item-not-received
+ * inquiries with their line items, and the feedback the seller received. No
+ * buyer's name, address, email or username is stored.
+ */
+export type EbayConnectorConfig = {
+  // The keyset's App ID (Client ID), a production one (no -SBX-).
+  clientId?: string;
+  // Write-only: the keyset's Cert ID (Client Secret). Sent with
+  // refreshToken, or neither to keep the stored pair.
+  clientSecret?: string;
+  // Write-only: the user refresh token the seller's consent gave the
+  // keyset (v^1.1#…). It lasts 18 months.
+  refreshToken?: string;
+  // Write-only: a Key Management API signing key's private key, for
+  // Finances of sellers in the EU or the UK. Sent with signingJwe, or
+  // neither.
+  signingPrivateKey?: string;
+  // Write-only: the signing key's JWE.
+  signingJwe?: string;
+  // YYYY-MM-DD, the first day read; comes back filled (two years before
+  // the connection was made when left empty).
+  historyStart?: string;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -2012,6 +2042,7 @@ export type ConnectorConfig = (
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }
   | { clay: ClayConnectorConfig }
+  | { ebay: EbayConnectorConfig }
 ) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
@@ -5555,7 +5586,8 @@ export type FoundryAgentTurn = {
 /**
  * v1FoundryAgentEffort: how hard a turn's model reasons, as its person
  * picked it. UNSPECIFIED (also when missing) is the model's default:
- * Foundry's worker runs Claude without thinking and the OpenAI wires at
+ * Foundry's worker runs Claude without thinking or, by the model, at low
+ * (Sonnet 5.5, Opus 5 and those that always think), and the OpenAI wires at
  * low; a helper, its CLI's default.
  */
 export type FoundryAgentEffort =

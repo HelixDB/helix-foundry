@@ -229,8 +229,9 @@ type AutomationsConfig struct {
 	// before each step: at least MinAutomationLease, so it outlasts the
 	// longest action a step runs.
 	Lease time.Duration `koanf:"lease"`
-	// MaxAttempts caps the attempts that failed of one run; RetryBackoff is
-	// the wait before the next, doubling.
+	// MaxAttempts caps the attempts of one run that fail in a row, with none
+	// between them that got as far as waiting on a step; RetryBackoff is the
+	// wait before the next, doubling.
 	MaxAttempts  int           `koanf:"max_attempts"`
 	RetryBackoff time.Duration `koanf:"retry_backoff"`
 	// Settle is how long after work ended an event trigger counts it: every
@@ -2281,7 +2282,7 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources (API
 	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{

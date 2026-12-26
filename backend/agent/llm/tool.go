@@ -13,7 +13,8 @@ import (
 const (
 	// FailureTimeout: ctx ended before an answer read, or before a retry.
 	FailureTimeout = "the model took too long"
-	// FailureUnusable: the last answer called no tool, or parse refused it.
+	// FailureUnusable: the last answer called no tool, parse refused it, or the
+	// model declined (StopRefusal), whatever it had written by then.
 	FailureUnusable = "the model's answer wasn't usable"
 	// FailureCall: the call failed without the provider saying why.
 	FailureCall = "the model call failed"
@@ -25,12 +26,12 @@ const (
 // or the provider's refusal ("the model provider refused: auth", or "the
 // model provider couldn't answer: rate_limited" after the last retry).
 //
-// A call is made again after an answer parse refuses (or that calls no
-// tool), and, after a wait that starts at wait and doubles, after a refusal
-// a retry may pass (rate limited, unavailable); any other refusal, a failed
-// call, or ctx's end stops at once. Only tool's first call in an answer is
-// read. The cost is every call's, so the caller charges it whatever comes of
-// the calls.
+// A call is made again after an answer parse refuses, that calls no tool or
+// that ends declined, and, after a wait that starts at wait and doubles,
+// after a refusal a retry may pass (rate limited, unavailable); any other
+// refusal, a failed call, or ctx's end stops at once. Only tool's first call
+// in an answer is read. The cost is every call's, so the caller charges it
+// whatever comes of the calls.
 //
 //	out, cost, failure := llm.CallTool(ctx, b, req, "suggest", 3, 2*time.Second, suggest.Parse)
 func CallTool[T any](ctx context.Context, b Binding, req Request, tool string, calls int, wait time.Duration,
@@ -82,6 +83,9 @@ func CallTool[T any](ctx context.Context, b Binding, req Request, tool string, c
 			return out, cost, FailureCall
 		}
 		read, err := parse(input)
+		if err == nil && stop == StopRefusal {
+			err = errors.New("the model declined, or its provider's filter cut the answer")
+		}
 		if err != nil {
 			failure = FailureUnusable
 			log.From(ctx).Info("model call: an answer that didn't read", "tool", tool, "stop", stop, "err", err)

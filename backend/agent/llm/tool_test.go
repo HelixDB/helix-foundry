@@ -163,3 +163,21 @@ func TestCallToolDoesntRetryOutOfTime(t *testing.T) {
 	assert.Equal(t, FailureTimeout, failure)
 	assert.Zero(t, cost)
 }
+
+// An answer its model declined part way isn't one, however whole its call
+// reads: it is asked again, and charged.
+func TestCallToolTakesNothingDeclined(t *testing.T) {
+	declined := called(`{"ok": true}`)
+	declined.chunks = append(declined.chunks[:2:2], Stop{Reason: StopRefusal, Refusal: RefusalReasoningExtraction})
+	m := &toolModel{answers: []toolAnswer{declined, called(`{"ok": true}`)}}
+	out, cost, failure := callTool(m, 2, time.Millisecond)
+	assert.Equal(t, "read", out)
+	assert.Empty(t, failure)
+	assert.EqualValues(t, 4000, cost)
+
+	m = &toolModel{answers: []toolAnswer{declined}}
+	out, cost, failure = callTool(m, 2, time.Millisecond)
+	assert.Empty(t, out)
+	assert.Equal(t, FailureUnusable, failure)
+	assert.EqualValues(t, 4000, cost)
+}

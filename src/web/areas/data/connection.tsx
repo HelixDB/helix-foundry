@@ -307,6 +307,9 @@ function details(
         value: config.shopify.clientId || "A custom app’s access token",
         mono: !!config.shopify.clientId,
       },
+      ...(config.shopify.sales
+        ? [{ label: "Optional tables", value: "Sales" }]
+        : []),
     );
   if (config && "salesforce" in config)
     items.push(
@@ -711,6 +714,13 @@ function details(
         label: "Monthly reports",
         value: `Last ${a.reportMonths || 3} months each full read`,
       });
+  }
+  if (config && "ebay" in config) {
+    const e = config.ebay;
+    items.push(
+      { label: "App ID", value: e.clientId || "", mono: true },
+      { label: "History from", value: e.historyStart || "" },
+    );
   }
   if (config && "sapHana" in config) {
     const h = config.sapHana,

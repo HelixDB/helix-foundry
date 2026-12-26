@@ -59,6 +59,8 @@ type shopifyStore struct {
 	statuses []int
 	// throttled answers the next n GraphQL calls THROTTLED.
 	throttled int
+	// ordersCount answers ordersCount for a search query, below 0 with an error.
+	ordersCount func(query string) int
 	// reportThrottled answers every ShopifyQL call THROTTLED.
 	reportThrottled bool
 	// reportFails answers every ShopifyQL call with these GraphQL errors, or
@@ -237,6 +239,12 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com",` +
 			`"primaryDomain":{"host":"acme.example"},"currencyCode":"USD","ianaTimezone":"America/New_York",` +
 			`"createdAt":"2020-01-01T00:00:00Z"},"currentAppInstallation":{"accessScopes":[` + strings.Join(scopes, ",") + `]}}`, ""
+	case strings.HasPrefix(q, "query OrdersCount"):
+		n := s.ordersCount(fmt.Sprint(vars["query"]))
+		if n < 0 {
+			return "null", `[{"message":"Failed to complete in time.","extensions":{"code":"TIMEOUT"}}]`
+		}
+		return fmt.Sprintf(`{"ordersCount":{"count":%d,"precision":"EXACT"}}`, n), ""
 	case strings.Contains(q, "shopifyqlQuery"):
 		if !slices.Contains(s.scopes, "read_reports") {
 			s.t.Error("ShopifyQL was called without read_reports")
@@ -620,7 +628,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	s.bulk["adjustments"] = shopifyLines(
 		`{"__typename":"Order","id":"gid://shopify/Order/1"}`,
 		`{"__typename":"OrderAgreement","id":"gid://shopify/SalesAgreement/61","reason":"ORDER","happenedAt":"2026-11-01T00:00:00Z","__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ProductSale","id":"gid://shopify/Sale/71","quantity":2,"lineItem":{"id":"gid://shopify/LineItem/21"},"__parentId":"gid://shopify/SalesAgreement/61"}`,
+		`{"__typename":"ProductSale","id":"gid://shopify/Sale/71","actionType":"ORDER","lineType":"PRODUCT","quantity":2,"totalAmount":{"shopMoney":{"amount":"30.00"}},"lineItem":{"id":"gid://shopify/LineItem/21"},"__parentId":"gid://shopify/SalesAgreement/61"}`,
 		`{"__typename":"RefundAgreement","id":"gid://shopify/SalesAgreement/62","reason":"REFUND","happenedAt":"2026-11-03T00:00:00Z",`+
 			`"refund":{"id":"gid://shopify/Refund/31"},"__parentId":"gid://shopify/Order/1"}`,
 		`{"__typename":"ProductSale","id":"gid://shopify/Sale/72","actionType":"RETURN","lineType":"PRODUCT","quantity":-1,`+
@@ -722,4 +730,11 @@ func shopifySource(s *shopifyStore) Source {
 		return Source{Settings: json.RawMessage(`{"shop":"acme.myshopify.com","client_id":"` + s.clientID + `"}`), Secret: shopifyTestSecret}
 	}
 	return Source{Settings: json.RawMessage(`{"shop":"acme.myshopify.com"}`), Secret: shopifyTestToken}
+}
+
+// shopifySalesSource is shopifySource with the sales table asked for.
+func shopifySalesSource(s *shopifyStore) Source {
+	src := shopifySource(s)
+	src.Settings = append(src.Settings[:len(src.Settings)-1:len(src.Settings)-1], `,"sales":true}`...)
+	return src
 }
