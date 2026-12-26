@@ -308,6 +308,7 @@ var shopifyTables = []shopifyTable{
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("name", "name"), shopifyStr("created_at", "createdAt"),
 			shopifyStr("processed_at", "processedAt"), shopifyStr("updated_at", "updatedAt"), shopifyStr("cancelled_at", "cancelledAt"),
 			shopifyStr("cancel_reason", "cancelReason"), shopifyStr("closed_at", "closedAt"), shopifyBool("test", "test"),
+			shopifyBool("taxes_included", "taxesIncluded"),
 			shopifyStr("source_name", "sourceName"), shopifyStr("app_name", "app.name"), shopifyStr("customer_id", "customer.id"),
 			shopifyStr("email", "email"), shopifyStr("currency_code", "currencyCode"),
 			shopifyStr("presentment_currency_code", "presentmentCurrencyCode"), shopifyMoney("subtotal", "subtotalPriceSet"),
