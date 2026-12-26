@@ -52,6 +52,12 @@ type shopifyFakeStore struct {
 	// down answers its history's read with HTTP 400, no answer of the report's.
 	reports, broken, down bool
 	reportQueries         int
+	// shipped gives each order a fulfillment of its line; lines answers
+	// their query, nil with each one's line. lineReads counts the
+	// fulfillments whose lines were asked for.
+	shipped   bool
+	lines     func(w http.ResponseWriter, r *http.Request)
+	lineReads int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -104,14 +110,23 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 	switch {
 	case strings.HasPrefix(query, "{ orders") && strings.Contains(query, "agreements"):
 		each(orders, func(n int, _ shopifyObject) { line(`{"__typename":"Order","id":"gid://shopify/Order/%d"}`, n) })
+	case strings.HasPrefix(query, "{ orders") && strings.Contains(query, "customerJourneySummary"):
+		each(orders, func(n int, _ shopifyObject) {
+			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","customerJourneySummary":{"ready":false}}`, n)
+		})
 	case strings.HasPrefix(query, "{ orders"):
 		each(orders, func(n int, o shopifyObject) {
-			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","name":%q,"createdAt":%q,"updatedAt":%q,"transactions":[],"refunds":[],"fulfillments":[]}`,
-				n, o.name, at(o), at(o))
+			fulfillments := ""
+			if s.shipped {
+				fulfillments = fmt.Sprintf(`{"id":"gid://shopify/Fulfillment/%d"}`, n)
+			}
+			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","name":%q,"createdAt":%q,"updatedAt":%q,"transactions":[],"refunds":[],"fulfillments":[%s]}`,
+				n, o.name, at(o), at(o), fulfillments)
 			if !s.lineless[n] {
 				line(`{"__typename":"LineItem","id":"gid://shopify/LineItem/%d","quantity":1,"__parentId":"gid://shopify/Order/%d"}`, n, n)
 			}
 		})
+	case strings.HasPrefix(query, "{ abandonedCheckouts"):
 	case strings.HasPrefix(query, "{ customers"):
 		each(s.customers, func(n int, o shopifyObject) {
 			line(`{"__typename":"Customer","id":"gid://shopify/Customer/%d","firstName":%q,"updatedAt":%q}`, n, o.name, at(o))
@@ -184,6 +199,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 				`{"name":"sessions","dataType":"INTEGER"}],"rows":[` + strings.Join(rows, ",") + `]}}}`
 		case strings.HasPrefix(q, "query Probe { orders"):
 			data = `{"orders":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Probe { abandonedCheckouts"):
+			data = `{"abandonedCheckouts":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { products"):
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
@@ -213,6 +230,22 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			}
 			data = fmt.Sprintf(`{"bulkOperation":{"id":%q,"status":"COMPLETED","objectCount":"%d","rootObjectCount":"%d","fileSize":"%d","url":%s}}`,
 				id, strings.Count(file, "\n"), roots, len(file), address)
+		case strings.HasPrefix(q, "query FulfillmentLines("):
+			ids, _ := body.Variables["ids"].([]any)
+			s.lineReads += len(ids)
+			if answer := s.lines; answer != nil {
+				s.mu.Unlock()
+				answer(w, r)
+				s.mu.Lock()
+				return
+			}
+			var nodes []string
+			for _, id := range ids {
+				n := strings.TrimPrefix(id.(string), "gid://shopify/Fulfillment/")
+				nodes = append(nodes, fmt.Sprintf(`{"fulfillmentLineItems":{"nodes":[{"id":"gid://shopify/FulfillmentLineItem/%s","quantity":1,`+
+					`"lineItem":{"id":"gid://shopify/LineItem/%s"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`, n, n))
+			}
+			data = `{"nodes":[` + strings.Join(nodes, ",") + `]}`
 		case strings.HasPrefix(q, "query Events"):
 			filter, _ := body.Variables["query"].(string)
 			s.filters = append(s.filters, "events "+filter)
@@ -286,7 +319,7 @@ func TestShopifySyncs(t *testing.T) {
 				}
 			}
 		})
-		if want := []string{"customers", "fulfillments", "order_lines", "order_transactions", "orders", "product_variants", "products",
+		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_journeys", "order_lines", "order_transactions", "orders", "product_variants", "products",
 			"refund_lines", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}
@@ -747,4 +780,183 @@ func TestShopifySessionsFailAlone(t *testing.T) {
 	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 3 {
 		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
 	}
+}
+
+// TestShopifyFulfillmentLinesAlone runs stores whose fulfillments' lines
+// can't be read, or not in the time a sync has, through the syncer: every
+// other table publishes, the lines are tried again at their interval rather
+// than at every sync, and they are followed once a full read stored them.
+func TestShopifyFulfillmentLinesAlone(t *testing.T) {
+	const orders = 25
+	long := time.Now().Add(-48 * time.Hour)
+	store := func() *shopifyFakeStore {
+		s := &shopifyFakeStore{orders: map[int]shopifyObject{}, customers: map[int]shopifyObject{7: {"Ada", long}},
+			products: map[int]shopifyObject{100: {"Mug", long}}, shipped: true}
+		for n := 1; n <= orders; n++ {
+			s.orders[n] = shopifyObject{fmt.Sprint("#", n), long}
+		}
+		return s
+	}
+	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }
+	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	const refusal = "table fulfillment_lines can't be synced: Shopify answered HTTP 400; Helix will retry; the other tables synced"
+	// count is the rows a table holds, -1 for a table not stored.
+	count := func(t *testing.T, f fixture, table string) int {
+		if f.store.tables[table] == nil {
+			return -1
+		}
+		return len(f.snapshotRows(t, table))
+	}
+	// alone runs a sync the lines fail alone: every order is published by it.
+	alone := func(t *testing.T, f fixture, id, message string, want int) Result {
+		t.Helper()
+		res, err := f.syncer.Run(context.Background(), newSync(id))
+		if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != message {
+			t.Fatalf("%s: %+v", id, fl)
+		}
+		if got := count(t, f, "orders"); got != want {
+			t.Fatalf("%s: %d orders, want %d", id, got, want)
+		}
+		return res
+	}
+	// answer changes what the store answers the lines with, and says how many were asked for since.
+	answer := func(s *shopifyFakeStore, lines func(http.ResponseWriter, *http.Request)) int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		reads := s.lineReads
+		s.lines, s.lineReads = lines, 0
+		return reads
+	}
+	edit := func(s *shopifyFakeStore, n int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.orders[n] = shopifyObject{fmt.Sprint("#", n), time.Now()}
+	}
+
+	t.Run("a first sync, then their interval, then what changed", func(t *testing.T) {
+		s := store()
+		s.lines = refuse
+		f := shopifyFixture(t, "pro", s)
+		at := time.Now()
+		f.syncer.Now = func() time.Time { return at }
+		if res := alone(t, f, "sync-1", refusal, orders); res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		want := orders
+		for i, step := range []struct {
+			after  time.Duration
+			failed bool
+		}{{5 * time.Minute, false}, {time.Hour, true}, {5 * time.Minute, false}, {22 * time.Hour, false}, {2 * time.Hour, true}} {
+			at = at.Add(step.after)
+			want++
+			edit(s, want)
+			answer(s, refuse)
+			id := fmt.Sprint("sync-1", i)
+			if step.failed {
+				alone(t, f, id, refusal, want)
+			} else if res := f.run(t, id); res.Mode != model.ConnectorSyncChanges || count(t, f, "orders") != want {
+				t.Fatalf("%s: mode %s, %d orders, want %d", id, res.Mode, count(t, f, "orders"), want)
+			}
+			if reads := answer(s, refuse); (reads > 0) != step.failed || count(t, f, "fulfillment_lines") != -1 {
+				t.Fatalf("%s: %d line reads, %d stored", id, reads, count(t, f, "fulfillment_lines"))
+			}
+		}
+		at = at.Add(25 * time.Hour)
+		answer(s, nil)
+		f.run(t, "sync-20")
+		if got := count(t, f, "fulfillment_lines"); got != want {
+			t.Fatalf("%d lines, want %d", got, want)
+		}
+		// Stored, they are followed: what changed alone is read.
+		at = at.Add(5 * time.Minute)
+		want++
+		edit(s, want)
+		answer(s, nil)
+		if res := f.run(t, "sync-21"); res.Mode != model.ConnectorSyncChanges || count(t, f, "fulfillment_lines") != want {
+			t.Fatalf("mode %s, %d lines, want %d", res.Mode, count(t, f, "fulfillment_lines"), want)
+		}
+		// The orders this test edited changed within the cursor's overlap.
+		if reads := answer(s, nil); reads == 0 || reads >= orders {
+			t.Fatalf("%d fulfillments' lines were read again", reads)
+		}
+	})
+
+	t.Run("the first sync of a connection from before them", func(t *testing.T) {
+		s := store()
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		added := []string{"fulfillment_lines", "order_journeys", "abandoned_checkouts", "abandoned_checkout_lines"}
+		var cursor map[string]any
+		if err := json.Unmarshal(f.store.connectors["conn-1"].ChangeCursor, &cursor); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range added {
+			delete(f.store.tables, table)
+			delete(cursor["tables"].(map[string]any), table)
+		}
+		f.store.connectors["conn-1"].ChangeCursor, _ = json.Marshal(cursor)
+		edit(s, orders+1)
+		answer(s, refuse)
+		alone(t, f, "sync-2", refusal, orders+1)
+		for _, table := range added[1:] {
+			if count(t, f, table) == -1 {
+				t.Errorf("%s was not stored", table)
+			}
+		}
+		answer(s, refuse)
+		edit(s, orders+2)
+		if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncChanges || count(t, f, "orders") != orders+2 || answer(s, nil) != 0 {
+			t.Fatalf("the next sync: mode %s, %d orders", res.Mode, count(t, f, "orders"))
+		}
+	})
+
+	t.Run("a first read past the time a sync has", func(t *testing.T) {
+		s := store()
+		s.lines = hang
+		f := shopifyFixture(t, "pro", s)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		_, err := f.syncer.Run(ctx, newSync("sync-1"))
+		if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || !strings.Contains(fl.Message, "reading the lines of 25 fulfillments takes longer than a sync has left") {
+			t.Fatalf("%+v", fl)
+		}
+		if count(t, f, "orders") != orders || count(t, f, "fulfillments") != orders || count(t, f, "products") != 1 || count(t, f, "fulfillment_lines") != -1 {
+			t.Fatalf("tables %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+	})
+
+	t.Run("on Free, every sync", func(t *testing.T) {
+		s := store()
+		s.lines = refuse
+		f := shopifyFixture(t, "free", s)
+		for _, id := range []string{"sync-1", "sync-2"} {
+			alone(t, f, id, refusal, orders)
+		}
+	})
+
+	t.Run("stored ones keep what they hold while a change read fails", func(t *testing.T) {
+		s := store()
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		edit(s, orders+1)
+		answer(s, refuse)
+		if res := alone(t, f, "sync-2", refusal, orders+1); res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		if got := count(t, f, "fulfillment_lines"); got != orders {
+			t.Fatalf("%d lines, want the %d stored", got, orders)
+		}
+		// They aren't read in full again for each change read that fails.
+		edit(s, orders+2)
+		answer(s, refuse)
+		f.run(t, "sync-3")
+		if reads, got := answer(s, nil), count(t, f, "fulfillment_lines"); reads == 0 || reads >= orders || got != orders || count(t, f, "orders") != orders+2 {
+			t.Fatalf("%d line reads, %d stored, %d orders", reads, got, count(t, f, "orders"))
+		}
+		// The first that works takes in what the others missed.
+		f.run(t, "sync-4")
+		if reads, got := answer(s, nil), count(t, f, "fulfillment_lines"); reads >= orders || got != orders+2 {
+			t.Fatalf("%d line reads, %d stored, want %d", reads, got, orders+2)
+		}
+	})
 }

@@ -786,8 +786,9 @@ message ConvexConnectorConfig {
 
 // ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
 // API (2026-10), its large tables with bulk operations: its orders with
-// their lines, shipping lines, transactions, refunds (to the line), returns
-// and fulfillments; customers; products, variants and inventory;
+// their lines, shipping lines, transactions, refunds (to the line), returns,
+// fulfillments and their lines, and first and last visits; abandoned
+// checkouts; customers; products, variants and inventory; purchase orders;
 // discounts; locations; and Shopify Payments payouts, balance transactions
 // and disputes, as far as the app's access scopes and protected customer
 // data access allow. Plans that follow changes read orders, customers and

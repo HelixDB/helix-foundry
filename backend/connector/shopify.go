@@ -21,8 +21,9 @@ import (
 // 2026-01-01), or a custom app's Admin API access token made in the
 // Shopify admin before then. It reads the store's orders with their lines,
 // shipping lines, transactions, refunds, refunds to the line (the refund
-// and return agreements' sales), returns and fulfillments; its customers;
-// products, variants and inventory; discounts; locations; and Shopify
+// and return agreements' sales), returns, fulfillments and their lines, and
+// first and last visits; its abandoned checkouts; customers; products,
+// variants and inventory; purchase orders; discounts; locations; and Shopify
 // Payments payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
@@ -31,7 +32,8 @@ import (
 // file per group, which Shopify writes without the paging cap (25,000) or
 // the cost limits single queries have, downloaded through the Guard and
 // checked whole (its size, its last line, its root objects) before any of
-// it is published. The small ones are paged.
+// it is published. The small ones are paged, and the fulfillments' lines,
+// which a bulk read can't hold, are read last, a few fulfillments a request.
 //
 // Orders, their adjustments, customers and products are followed by their
 // updated_at, and payouts and balance transactions by re-reading their
@@ -55,6 +57,8 @@ var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
+
+	_ FullReadSpacer = (*shopifyKind)(nil)
 )
 
 // shopifyVersion is the dated version of the Admin API every request
@@ -241,6 +245,15 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
+	if why["abandoned_checkouts"] == "" {
+		reason, err := c.checkouts(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyCheckoutTables {
+			why[t] = reason
+		}
+	}
 	if why["purchase_orders"] == "" {
 		reason, err := c.purchaseOrderAccess(ctx)
 		if err != nil {
@@ -386,7 +399,8 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // files are written one at a time as they finish. Without read_all_orders,
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
-// leaves out was deleted, and goes.
+// leaves out was deleted, and goes. The fulfillments' lines and the sessions
+// report come last, and one that fails, fails alone (TableFailer).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -443,8 +457,19 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	if err := c.read(ctx, reads, write, nil); err != nil {
+	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], write, nil)
+	if err != nil {
 		return tables, err
+	}
+	if asked[shopifyFulfillmentLines] {
+		err := c.lines(ctx, fulfillments, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyFulfillmentLines].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
 	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()

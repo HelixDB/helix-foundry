@@ -7524,6 +7524,7 @@ const shopifyObjects: [
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
+  ["order_journeys", 1240, [["order_id", "orders"]]],
   [
     "order_lines",
     2875,
@@ -7545,6 +7546,15 @@ const shopifyObjects: [
     ],
   ],
   [
+    "fulfillment_lines",
+    2650,
+    [
+      ["order_id", "orders"],
+      ["fulfillment_id", "fulfillments"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  [
     "refund_lines",
     71,
     [
@@ -7562,6 +7572,16 @@ const shopifyObjects: [
     [
       ["return_id", "returns"],
       ["line_item_id", "order_lines"],
+    ],
+  ],
+  ["abandoned_checkouts", 210, []],
+  [
+    "abandoned_checkout_lines",
+    388,
+    [
+      ["checkout_id", "abandoned_checkouts"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
     ],
   ],
   ["customers", 918, []],
@@ -7612,14 +7632,23 @@ const shopifyTables = (): ApiObject[] => [
 ];
 const shopifyOrderTables = [
   "orders",
+  "order_journeys",
   "order_lines",
   "shipping_lines",
   "order_transactions",
   "refunds",
   "fulfillments",
+  "fulfillment_lines",
   "refund_lines",
   "returns",
   "return_lines",
+];
+
+const shopifyProtectedTables = [
+  ...shopifyOrderTables,
+  "abandoned_checkouts",
+  "abandoned_checkout_lines",
+  "customers",
 ];
 
 /** shopify.go's shopifyLacks: a table unavailable without scope. */
@@ -7748,7 +7777,7 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
     );
   }
   if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+    lack(SHOPIFY_PROTECTED, ...shopifyProtectedTables);
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",

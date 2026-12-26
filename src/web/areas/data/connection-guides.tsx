@@ -738,18 +738,19 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
-        transactions, refunds, returns and fulfillments; customers; products,
-        variants and inventory; purchase orders; discounts; locations; and
-        Shopify Payments payouts, balance transactions and disputes. The
-        ShopifyQL <code>daily_sessions</code> table reads complete UTC days
-        starting at Sessions history start (two years back if blank); every sync
-        reads that whole history again. Shopify requires{" "}
-        <code>read_reports</code> and Level 2 protected customer data access
-        even though this report reads only aggregate session counts. Foundry
-        doesn’t read fulfillment orders’ lines yet. A table holds up to
-        2,000,000 rows hosted, and as many as a local install’s{" "}
-        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
-        the cap first. Uninstall the app to revoke Foundry’s access.
+        transactions, refunds, returns, fulfillments and their lines, and visit
+        attribution; customers; products, variants and inventory; purchase
+        orders; abandoned checkouts; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete UTC days starting at
+        Sessions history start (two years back if blank); every sync reads that
+        whole history again. Shopify requires <code>read_reports</code> and
+        Level 2 protected customer data access even though this report reads
+        only aggregate session counts. Foundry doesn’t read fulfillment orders’
+        lines yet. A table holds up to 2,000,000 rows hosted, and as many as a
+        local install’s <code>foundry.sync.max_rows_per_table</code> allows:
+        order lines reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),

@@ -214,11 +214,15 @@ type IntervalFloor interface {
 	MinInterval(src Source) time.Duration
 }
 
-// FullReadSpacer is a ChangeReader with tables no change read follows that
-// cost too much to read in full on every sync, and change little between
-// two: a sync that reads changes keeps such a table as it is while its last
-// full read is younger than FullReadEvery (0: it is read every time). A
-// full read that failed counts too (FullReadTry).
+// FullReadSpacer is a ChangeReader with tables that cost too much to read in
+// full on every sync. One no change read follows, which changes little
+// between two, a sync that reads changes keeps as it is while its last full
+// read is younger than FullReadEvery (0: it is read every time). A full read
+// that failed counts too (FullReadTry). One change reads can follow (Capture)
+// is followed only once a full read has stored it, and until then is read as
+// the others are, so one whose first read never finishes fails alone.
+// Followed, one whose last full read failed isn't read in full again for a
+// Reset, only once its reconcile is due.
 type FullReadSpacer interface {
 	ChangeReader
 	FullReadEvery(table string) time.Duration
