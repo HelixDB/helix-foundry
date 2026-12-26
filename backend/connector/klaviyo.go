@@ -1919,7 +1919,10 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 		if month > now.Format("2006-01") {
 			return nil
 		}
-		from, to := klaviyoDay(klaviyoLater(m, start)), klaviyoDay(klaviyoEarlier(m.AddDate(0, 1, 0), end))
+		// Klaviyo reads a window's end up to the end of its hour, so one
+		// ending at the next month's midnight would hold that month's first hour.
+		from := klaviyoDay(klaviyoLater(m, start))
+		to := klaviyoEarlier(m.AddDate(0, 1, 0), end).Add(-time.Second).Format("2006-01-02T15:04:05")
 		attributes := map[string]any{"statistics": klaviyoStatistics,
 			"timeframe":            map[string]string{"start": from, "end": to},
 			"conversion_metric_id": r.s.ConversionMetricID}

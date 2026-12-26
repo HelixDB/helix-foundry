@@ -170,7 +170,7 @@ func TestKlaviyoFlowMonthly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := klaviyoIDsOf(rows, "month", "window_start", "window_end"); !slices.Equal(got, []string{
-			"2026-05/2026-05-20T00:00:00/2026-06-01T00:00:00", "2026-06/2026-06-01T00:00:00/2026-06-17T00:00:00"}) {
+			"2026-05/2026-05-20T00:00:00/2026-05-31T23:59:59", "2026-06/2026-06-01T00:00:00/2026-06-16T23:59:59"}) {
 			t.Fatalf("rows = %v", got)
 		}
 		if rows[1]["opens_unique"] != 1.0 || rows[1]["flow_id"] != "F1" || rows[1]["conversion_metric_id"] != "MSHOP" {
@@ -178,6 +178,10 @@ func TestKlaviyoFlowMonthly(t *testing.T) {
 		}
 		if f.posts["/api/flow-series-reports"] != nil || len(f.posts["/api/flow-values-reports"]) != 2 {
 			t.Fatalf("posts = %v", f.posts)
+		}
+		// A window ends in its own month's last hour, never the next month's first.
+		if got := fmt.Sprint(f.posts["/api/flow-values-reports"][0]["timeframe"]); got != "map[end:2026-05-31T23:59:59 start:2026-05-20T00:00:00]" {
+			t.Fatalf("timeframe = %s", got)
 		}
 	})
 	t.Run("a long history reads its latest 36 months", func(t *testing.T) {
