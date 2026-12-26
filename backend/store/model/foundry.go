@@ -458,6 +458,10 @@ type FoundryDocumentSetOwner struct {
 	// Stream is the kind of document the set holds, the kind's own name
 	// for it ("notes"); it never changes.
 	Stream string
+	// OverCap counts documents offered past the limit on the last full
+	// read of this stream, 0 once it is turned off. Change reads cannot tell
+	// how many still lie beyond it.
+	OverCap int64
 }
 
 // DisplayName is what the user calls the set: its name, or "<connection> /

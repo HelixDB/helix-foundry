@@ -584,6 +584,19 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 // grows), so a merge that keeps failing part way runs no more often than
 // one that succeeds.
 func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
+	outcome := t.syncOutcome(ctx, sync, result, err)
+	// A windowed sync is beside the schedule: it neither moves nor pauses
+	// it. A connector with no schedule of its own gets none.
+	if sync.WindowStart != "" && outcome.RetryAt == nil {
+		outcome.Schedule = nil
+		if t.next(result) != nil {
+			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.ScheduleRestore{}}
+		}
+	}
+	return outcome
+}
+
+func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
 	rows := result.Rows
 	if err == nil {
 		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}

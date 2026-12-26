@@ -35,6 +35,8 @@ type googleAdsAccount struct {
 	keywordFirst string
 	// shopping are the Shopping product rows of every query of them.
 	shopping []string
+	// spans are the date ranges of the queries asked.
+	spans []string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -69,6 +71,9 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		var rows []string
 		days := googleAdsBetween.FindStringSubmatch(body.Query)
+		if days != nil {
+			a.spans = append(a.spans, days[1]+".."+days[2])
+		}
 		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
 		case strings.HasPrefix(from, "customer"):
 			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
@@ -230,6 +235,213 @@ func TestGoogleAdsSyncs(t *testing.T) {
 			t.Fatalf("mode = %s, keyword days = %d", res.Mode, len(f.snapshotRows(t, "keyword_daily")))
 		}
 	})
+}
+
+// A windowed sync reads only its days: they are replaced, every other row
+// stays, as does the change cursor.
+func TestGoogleAdsWindowSync(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(4): 1, googleAdsDay(3): 2, googleAdsDay(2): 3, googleAdsDay(1): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	cursor := string(f.store.connectors["conn-1"].ChangeCursor)
+	clicks := func() []int {
+		var got []int
+		for _, row := range f.snapshotRows(t, "campaign_daily") {
+			var r struct {
+				Clicks int `json:"clicks"`
+			}
+			if err := json.Unmarshal([]byte(row), &r); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, r.Clicks)
+		}
+		slices.Sort(got)
+		return got
+	}
+	for i, edit := range []int{30, 31} {
+		account.mu.Lock()
+		account.clicks = map[string]int{googleAdsDay(4): 90, googleAdsDay(3): 20, googleAdsDay(2): edit, googleAdsDay(1): 91}
+		account.spans = nil
+		account.mu.Unlock()
+		sync := newSync(fmt.Sprintf("window-%d", i))
+		sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := clicks(), []int{1, 4, 20, edit}; !slices.Equal(got, want) {
+			t.Fatalf("clicks = %v, want %v", got, want)
+		}
+		account.mu.Lock()
+		for _, span := range account.spans {
+			if from, to, _ := strings.Cut(span, ".."); from < sync.WindowStart || to > sync.WindowEnd {
+				t.Errorf("asked for %s", span)
+			}
+		}
+		account.mu.Unlock()
+		if now := string(f.store.connectors["conn-1"].ChangeCursor); now != cursor {
+			t.Fatalf("cursor = %s, was %s", now, cursor)
+		}
+	}
+}
+
+// A window never merges into rows of another account: after an account change
+// one report fails to read and keeps the old account's rows. It fails alone,
+// named, while the others take the window's days.
+func TestGoogleAdsWindowAfterAccountChange(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	// As a failed read of campaign_daily leaves it after the account changed.
+	f.store.tables["campaign_daily"].SourceScope = "another account"
+	before := f.snapshotRows(t, "campaign_daily")
+	account.mu.Lock()
+	account.clicks = map[string]int{googleAdsDay(3): 7}
+	account.mu.Unlock()
+	window := func(id string) *Failure {
+		sync := newSync(id)
+		sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+		_, err := f.syncer.Run(context.Background(), sync)
+		return failure(t, err)
+	}
+	if fl := window("window-1"); fl.Permanent || !fl.TablesFailed || fl.Message != "table campaign_daily wasn't updated: its stored days "+
+		"may be of other settings, which only a sync in full replaces; the other tables synced" {
+		t.Fatalf("failure = %+v", fl)
+	}
+	if !slices.Equal(f.snapshotRows(t, "campaign_daily"), before) {
+		t.Fatalf("the window wrote %v", f.snapshotRows(t, "campaign_daily"))
+	}
+	if rows := f.snapshotRows(t, "campaign_device_daily"); len(rows) != 1 || !strings.Contains(rows[0], `"clicks":7`) {
+		t.Fatalf("campaign days by device = %v", rows)
+	}
+	// With no report left to read, the window is refused for good.
+	scopes := map[string]string{}
+	for name, table := range f.store.tables {
+		if scopes[name] = table.SourceScope; table.SourceScope != "" {
+			table.SourceScope = "another account"
+		}
+	}
+	account.mu.Lock()
+	account.spans = nil
+	account.mu.Unlock()
+	if fl := window("window-2"); !fl.Permanent || !strings.Contains(fl.Message, "full first") || len(account.spans) != 0 {
+		t.Fatalf("failure = %+v, read %v", fl, account.spans)
+	}
+	for name, table := range f.store.tables {
+		if name != "campaign_daily" {
+			table.SourceScope = scopes[name]
+		}
+	}
+	// A change sync reads that table in full, never merging into it.
+	f.run(t, "sync-2")
+	if got := f.store.tables["campaign_daily"]; got.SourceScope == "another account" || got.SyncID != "sync-2" {
+		t.Fatalf("table = %+v", got)
+	}
+}
+
+// Reports stored before their settings were recorded are read in full by the
+// next change sync, once.
+func TestGoogleAdsScopeIsReadOnce(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	for _, table := range f.store.tables {
+		table.SourceScope = ""
+	}
+	for i, id := range []string{"sync-2", "sync-3", "sync-4"} {
+		if res := f.run(t, id); res.Mode != model.ConnectorSyncChanges || account.full != 2 {
+			t.Fatalf("sync %d after: mode = %s, full reads = %d", i+1, res.Mode, account.full)
+		}
+	}
+}
+
+// A report of other settings whose full read fails isn't read in full again
+// until its reconcile is due, and takes no changes meanwhile: each sync says
+// so and goes on with the other tables.
+func TestGoogleAdsScopeReadFails(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}, keywords: true}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	stored := f.snapshotRows(t, "keyword_daily")
+	f.store.tables["keyword_daily"].SourceScope = "another account"
+	rows := f.syncer.MaxRows
+	f.syncer.MaxRows = 60 // fewer than the report's 91 days
+	full := 0
+	run := func(id string) error {
+		account.mu.Lock()
+		account.keywordFirst = ""
+		account.mu.Unlock()
+		_, err := f.syncer.Run(context.Background(), newSync(id))
+		if account.keywordFirst == googleAdsDay(90) {
+			full++
+		}
+		return err
+	}
+	for _, id := range []string{"sync-2", "sync-3", "sync-4"} {
+		fl := failure(t, run(id))
+		if fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table keyword_daily ") || full != 1 {
+			t.Fatalf("%s: failure = %+v, full reads = %d", id, fl, full)
+		}
+		if got := f.store.tables["keyword_daily"]; got.SyncID != "sync-1" || !slices.Equal(f.snapshotRows(t, "keyword_daily"), stored) {
+			t.Fatalf("%s: table = %+v", id, got)
+		}
+		if f.store.tables["campaigns"].SyncID != id {
+			t.Fatalf("%s left campaigns out", id)
+		}
+		f.syncer.MaxRows = rows // the changes that follow would fit
+	}
+	f.syncer.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	if err := run("sync-5"); err != nil || full != 2 || f.store.tables["keyword_daily"].SyncID != "sync-5" {
+		t.Fatalf("err = %v, full reads = %d, table = %+v", err, full, f.store.tables["keyword_daily"])
+	}
+	if err := run("sync-6"); err != nil || full != 2 {
+		t.Fatalf("err = %v, full reads = %d", err, full)
+	}
+}
+
+// A window works on a plan that follows no table.
+func TestGoogleAdsWindowOnAPlanWithoutCursors(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "free", account)
+	f.run(t, "sync-1")
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+	if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+}
+
+// A window wholly before the history start reads nothing, and says so.
+func TestGoogleAdsWindowBeforeHistory(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(800), googleAdsDay(799)
+	_, err := f.syncer.Run(context.Background(), sync)
+	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "window") {
+		t.Fatalf("failure = %+v", fl)
+	}
+}
+
+// Clicks are read a day at a time and have none after today.
+func TestGoogleAdsWindowOfTomorrowsClicks(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	for name := range f.store.tables {
+		if name != "clicks" {
+			delete(f.store.tables, name)
+		}
+	}
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(-1), googleAdsDay(-1)
+	_, err := f.syncer.Run(context.Background(), sync)
+	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "window") {
+		t.Fatalf("failure = %+v", fl)
+	}
 }
 
 // TestGoogleAdsShoppingRows syncs Shopping product days with a row Google

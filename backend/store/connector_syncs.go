@@ -14,7 +14,8 @@ import (
 )
 
 const connectorSyncColumns = `id, connector_id, workspace_id, status, lease_owner, lease_until, attempts,
-       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, running_state, origin, mode`
+       next_attempt_at, error, rows_synced, requested_by_user_id, created_at, started_at, finished_at, last_progress_at, running_state, origin, mode,
+       window_start, window_end`
 
 // EnqueueConnectorSync queues a sync. ErrConflict means the connector already
 // has a live one; GetActiveConnectorSync returns it.
@@ -27,8 +28,9 @@ func (s *mysqlDB) EnqueueConnectorSync(ctx context.Context, sync *model.Connecto
 		mode = model.ConnectorSyncChanges
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO connector_syncs (id, connector_id, workspace_id, status, active_key, requested_by_user_id, origin, mode)
-VALUES (?, ?, ?, 'queued', 1, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.WorkspaceID, sync.RequestedByUserID, string(origin), string(mode))
+INSERT INTO connector_syncs (id, connector_id, workspace_id, status, active_key, requested_by_user_id, origin, mode, window_start, window_end)
+VALUES (?, ?, ?, 'queued', 1, ?, ?, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.WorkspaceID, sync.RequestedByUserID, string(origin), string(mode),
+		nullString(sync.WindowStart), nullString(sync.WindowEnd))
 	if isDuplicateKey(err) {
 		return ErrConflict
 	}
@@ -111,7 +113,8 @@ FROM connector_syncs WHERE connector_id=? AND active_key=? AND workspace_id=?`+l
 		switch {
 		case live == nil && followUp != nil:
 			return fmt.Errorf("connector %s has follow-up sync %s and no live sync", sync.ConnectorID, followUp.ID)
-		case live != nil && live.StartedAt == nil:
+		// A windowed sync reads only some days, so it answers no request here.
+		case live != nil && live.StartedAt == nil && live.WindowStart == "":
 			answered = live
 		case followUp != nil:
 			answered = followUp
@@ -363,6 +366,12 @@ WHERE id=? AND status='running' AND lease_owner=?`, outcome.RetryAt.UTC(), outco
 	var scheduleArgs, resignedArgs []any
 	switch next := outcome.Schedule; {
 	case next == nil:
+	case next.Pushed == (model.ScheduleRestore{}):
+		schedule = `UPDATE connectors c JOIN connector_syncs s ON s.connector_id = c.id
+SET c.next_sync_at = COALESCE(c.next_sync_at, NOW(6))
+WHERE s.id=? AND c.deleted_at IS NULL AND c.account_broken IS NULL AND c.schedule_paused IS NULL
+AND NOT (c.sync_every_seconds <=> 0)`
+		scheduleArgs = []any{id}
 	case next.Pushed == nil:
 		// An owner who changed the interval during the sync already scheduled
 		// the next one by it; the outcome, worked out from the old one, gives way.
@@ -504,9 +513,15 @@ WHERE connector_id=? AND active_key=2`, sync.ConnectorID)
 				return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
 			}
 			if promoted == 0 && next != nil {
+				at := next.UTC()
+				// A windowed sync is beside the schedule: the run it kept
+				// the scheduler from queueing is due now.
+				if sync.WindowStart != "" {
+					at = time.Now().UTC()
+				}
 				if _, err := tx.db.ExecContext(ctx, `UPDATE connectors SET next_sync_at=?
 WHERE id=? AND next_sync_at IS NULL AND schedule_paused IS NULL AND account_broken IS NULL AND deleted_at IS NULL`,
-					next.UTC(), sync.ConnectorID); err != nil {
+					at, sync.ConnectorID); err != nil {
 					return fmt.Errorf("schedule connector after cancelled sync %s: %w", id, err)
 				}
 			}
@@ -656,14 +671,14 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO connector_tables
   (id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-   content_digest, change_seq, reconciled_at)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?)
+   content_digest, change_seq, reconciled_at, source_scope)
+VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at)`,
+  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at), source_scope=VALUES(source_scope)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
-			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt))
+			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
 		if err != nil {
 			return fmt.Errorf("upsert connector table %s: %w", t.TableName, err)
 		}
@@ -1041,7 +1056,7 @@ WHERE id=? AND status='running' AND lease_owner=? FOR UPDATE`, syncID, workerID)
 func (s *mysqlDB) ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-  content_digest, change_seq, reconciled_at
+  content_digest, change_seq, reconciled_at, source_scope
 FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_name`, connectorID, workspaceID)
 	if err != nil {
 		return nil, err
@@ -1053,7 +1068,7 @@ FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_nam
 		var columns, primaryKey, foreignKeys string
 		var reconciled sql.NullTime
 		if err := rows.Scan(&t.ID, &t.ConnectorID, &t.WorkspaceID, &t.TableName, &columns, &primaryKey, &foreignKeys,
-			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled); err != nil {
+			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope); err != nil {
 			return nil, err
 		}
 		t.Columns, t.PrimaryKey, t.ForeignKeys = []byte(columns), []byte(primaryKey), []byte(foreignKeys)
@@ -1073,9 +1088,10 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 	var rowsSynced sql.NullInt64
 	var state []byte
 	var origin, mode string
+	var windowStart, windowEnd sql.NullString
 	if err := scanner.Scan(&sync.ID, &sync.ConnectorID, &sync.WorkspaceID, &status, &leaseOwner, &leaseUntil,
 		&sync.Attempts, &sync.NextAttemptAt, &errText, &rowsSynced, &requestedBy, &sync.CreatedAt, &startedAt, &finishedAt,
-		&lastProgress, &state, &origin, &mode,
+		&lastProgress, &state, &origin, &mode, &windowStart, &windowEnd,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -1083,6 +1099,7 @@ func scanConnectorSync(scanner rowScanner) (*model.ConnectorSync, error) {
 		return nil, err
 	}
 	sync.Status = model.ConnectorSyncStatus(status)
+	sync.WindowStart, sync.WindowEnd = windowStart.String, windowEnd.String
 	if state != nil {
 		if err := json.Unmarshal(state, &sync.State); err != nil {
 			return nil, fmt.Errorf("connector sync %s running state: %w", sync.ID, err)

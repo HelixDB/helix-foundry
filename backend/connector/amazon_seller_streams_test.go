@@ -61,7 +61,7 @@ func TestAmazonSellerOptionalPrepare(t *testing.T) {
 		}
 	}
 	for extra, want := range map[string]string{
-		`,"extra_tables":["orders"]`: `"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, ` +
+		`,"extra_tables":["orders"]`: `"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, ` +
 			"long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, " +
 			"seller_feedback or seller_performance",
 		`,"extra_tables":["storage_fees"],"report_months":19`: "the report streams read 1 to 18 months back",

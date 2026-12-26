@@ -382,6 +382,17 @@ describe("SaaS guides", () => {
     expect(text(oauth)).toContain("the Google account you authorized");
   });
 
+  it("Microsoft Ads says a new refresh token is due every 90 days", async () => {
+    const t = await load();
+    const guide = text(t.guide(t.form("microsoft_ads")));
+    for (const words of [
+      "enter a new refresh token about every 90 days",
+      "Foundry can’t renew it",
+      "Edit connection with the client secret and developer token",
+    ])
+      expect(guide).toContain(words);
+  });
+
   it("Triple Whale says where to make a key and find the shop ID, that keys expire, and what each model's revenue is", async () => {
     const t = await load();
     const markup = t.guide(t.form("triple_whale"));

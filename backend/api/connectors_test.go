@@ -103,7 +103,7 @@ func (s *connectorStore) EnqueueConnectorFollowUp(_ context.Context, sync *found
 		return x.ConnectorID != sync.ConnectorID || (x.Status != foundrymodel.ConnectorSyncQueued && x.Status != foundrymodel.ConnectorSyncRunning)
 	})
 	switch {
-	case len(live) > 0 && live[0].StartedAt == nil:
+	case len(live) > 0 && live[0].StartedAt == nil && live[0].WindowStart == "":
 		live = live[:1]
 	case len(live) > 1:
 		live = live[1:2]
@@ -2053,6 +2053,76 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestMicrosoftAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	want := &foundryv1.MicrosoftAdsConnectorConfig{
+		ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: "101", AccountId: "202", HistoryStart: "2025-01-01",
+	}
+	input := proto.CloneOf(want)
+	input.CredentialsJson = `{"client_secret":"fixture-client","refresh_token":"fixture-refresh","developer_token":"fixture-developer"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{
+		MicrosoftAds: input,
+	}})
+	if err != nil || kind.Name() != "microsoft_ads" || secretless || src.Secret != input.CredentialsJson {
+		t.Fatalf("Microsoft Ads credential did not reach the connector: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := configToProto(kind.Name(), settings)
+	if err != nil || !proto.Equal(out.GetMicrosoftAds(), want) {
+		t.Fatal("returned configuration did not match the non-secret settings")
+	}
+}
+
+// A connection keeps days Microsoft no longer serves, so an edit takes a new
+// credential for its account and refuses another account's.
+func TestMicrosoftAdsKeepsItsAccount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			fmt.Fprint(w, `{"access_token":"fixture-token","expires_in":3600}`)
+			return
+		}
+		fmt.Fprint(w, `{"ReportRequestId":"fixture-report"}`)
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.MicrosoftAds, endpoints.MicrosoftLogin = server.URL, server.URL
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(customer, account, refreshToken string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: customer, AccountId: account,
+			CredentialsJson: fmt.Sprintf(`{"client_secret":"fixture-client","refresh_token":%q,"developer_token":"fixture-developer"}`, refreshToken),
+		}}}
+	}
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Ads", Config: config("101", "202", "first")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(customer, account string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(customer, account, "second")})
+		return err
+	}
+	stored := string(store.rows[id].SecretCiphertext)
+	for _, other := range [][2]string{{"101", "203"}, {"102", "202"}} {
+		if err := change(other[0], other[1]); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "create a new connection") {
+			t.Fatalf("account %v: %v", other, err)
+		}
+	}
+	if string(store.rows[id].SecretCiphertext) != stored {
+		t.Fatal("a refused edit stored its credential")
+	}
+	if err := change("101", "202"); err != nil {
+		t.Fatalf("a renewed refresh token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) == stored {
+		t.Fatal("the renewed refresh token was not stored")
+	}
+}
+
 // A Google Ads connector stores its manager account, its accounts as
 // 10 digits and its first day of history; the credential never comes back.
 func TestGoogleAdsConnectorConfig(t *testing.T) {
@@ -2679,6 +2749,39 @@ type followUpFails struct {
 
 func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
 	return nil, s.err
+}
+
+// windowQueuedFirst queues a windowed sync just before a connector update
+// lands, after the update's check for a live sync.
+type windowQueuedFirst struct{ *connectorStore }
+
+func (s windowQueuedFirst) UpdateConnector(ctx context.Context, workspaceID, id string, u foundrymodel.ConnectorUpdate) error {
+	if err := s.EnqueueConnectorSync(ctx, &foundrymodel.ConnectorSync{ID: "window", ConnectorID: id, WorkspaceID: workspaceID,
+		WindowStart: "2026-01-01", WindowEnd: "2026-01-02"}); err != nil {
+		return err
+	}
+	return s.connectorStore.UpdateConnector(ctx, workspaceID, id, u)
+}
+
+// Changed settings still get their full read when a windowed sync slips in.
+func TestSettingsSyncBehindAWindow(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	_, stripeURL := newStripeStub(t)
+	s, store, _ := connectorService(t, stripeURL, freePlan)
+	cfg := stripeConfig("sk_test_x")
+	resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.syncs = nil
+	s.deps.DB = windowQueuedFirst{store}
+	cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: []string{"customers"}}
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: resp.GetConnector().GetId(), Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.syncs) != 2 || store.syncs[1].Mode != foundrymodel.ConnectorSyncFull || store.syncs[1].Origin != foundrymodel.ConnectorSyncSettings {
+		t.Fatalf("syncs = %+v", store.syncs)
+	}
 }
 
 // freeSyncEvery is the Free plan's sync interval under s's catalog.
