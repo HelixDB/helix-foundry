@@ -437,7 +437,7 @@ const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
     "amount_currency",
     ...new Set([
       ...(mollieLinks[name] ?? []),
-      ...(name === "current_settlements" ? ["observation", "observed_at"] : []),
+      ...(name === "current_settlements" ? ["observation"] : []),
       ...(name === "settlement_captures" ? ["method"] : []),
     ]),
   ],

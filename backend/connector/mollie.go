@@ -64,7 +64,7 @@ const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at
 // The columns beside id; a name containing "amount" stands for its value and currency.
 var mollieColumnNames = map[string]string{
 	"settlements":            mollieSettlementColumns,
-	"current_settlements":    mollieSettlementColumns + " observation observed_at",
+	"current_settlements":    mollieSettlementColumns + " observation",
 	"payments":               molliePaymentColumns,
 	"settlement_payments":    molliePaymentColumns + " payment_id",
 	"captures":               mollieMoveColumns,
@@ -81,7 +81,7 @@ var mollieColumnNames = map[string]string{
 func mollieColumns(t mollieTable) []Column {
 	columns := []Column{{Name: "id", Type: "string"}}
 	for _, name := range strings.Fields(mollieColumnNames[t.name]) {
-		required := name == t.parentKey || name == "profile_id" && t.profileScoped || name == "observation" || name == "observed_at"
+		required := name == t.parentKey || name == "profile_id" && t.profileScoped || name == "observation"
 		add := func(name, typ string) {
 			columns = append(columns, Column{Name: name, Type: typ, Nullable: !required})
 		}
@@ -389,7 +389,6 @@ func (k *mollieKind) current(ctx context.Context, src Source, write func(map[str
 		if err := mollieSettlementRow(o, row); err != nil {
 			return err
 		}
-		row["observed_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		row["observation"] = slot
 		if prior := rows[id]; prior != nil {
 			row["observation"] = prior["observation"].(string) + "," + slot

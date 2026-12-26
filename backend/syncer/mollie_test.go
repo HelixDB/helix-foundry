@@ -107,7 +107,9 @@ func TestMollieFailedPageKeepsLastSnapshot(t *testing.T) {
 	if len(before) != 2 {
 		t.Fatalf("first snapshot: %v", before)
 	}
-	f.run(t, "mollie-replay")
+	if res := f.run(t, "mollie-replay"); len(res.Changed) != 0 {
+		t.Fatalf("unchanged data changed %v", res.Changed)
+	}
 	if got := f.snapshotRows(t, "settlements"); !reflect.DeepEqual(got, before) {
 		t.Fatalf("replayed snapshot: %v", got)
 	}

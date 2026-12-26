@@ -202,10 +202,6 @@ func TestMollieSettlementRead(t *testing.T) {
 	if len(current) != 1 || current[0]["id"] != "stl_last" || current[0]["observation"] != "open,next" {
 		t.Fatalf("overlap: %#v", current)
 	}
-	observed, _ := current[0]["observed_at"].(string)
-	if _, err := time.Parse(time.RFC3339, observed); err != nil {
-		t.Fatalf("invalid observation time: %q", observed)
-	}
 	paid = true
 	if current := read("current_settlements"); len(current) != 1 || current[0]["observation"] != "open" {
 		t.Fatalf("transition: %#v", current)
