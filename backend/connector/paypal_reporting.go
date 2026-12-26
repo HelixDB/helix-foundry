@@ -42,7 +42,7 @@ func (k *paypalKind) get(ctx context.Context, auth *paypalAuth, path, permission
 		}
 		return nil
 	default:
-		return fmt.Errorf("PayPal %s returned HTTP %d", permission, status)
+		return paypalStatus(permission, status)
 	}
 }
 
@@ -276,7 +276,17 @@ type paypalDisputePage struct {
 	Links []struct{ Rel, Href, Method string } `json:"links"`
 }
 
+// PayPal refuses a dispute filter older than 180 days. The day's margin is for
+// the time between this clock and PayPal's own cut.
+func paypalDisputeSince() time.Time { return time.Now().UTC().AddDate(0, 0, -179) }
+
 func paypalDisputeQuery(start, end time.Time, size string) url.Values {
+	if since := paypalDisputeSince(); start.Before(since) {
+		start = since
+		if !end.After(start) {
+			end = time.Now().UTC() // The probe of an aged window still asks.
+		}
+	}
 	return url.Values{"create_time_after": {start.Format(time.RFC3339)}, "create_time_before": {end.Format(time.RFC3339)}, "page": {"1"}, "page_size": {size}}
 }
 
@@ -291,14 +301,34 @@ func (k *paypalKind) disputePage(ctx context.Context, auth *paypalAuth, q url.Va
 
 var paypalDisputeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
+// paypalFailure keeps a read PayPal refuses, or answers with what can't be
+// read, to its own table, saying why. A spent rate limit, an outage and an
+// ended attempt are the whole sync's.
+func paypalFailure(ctx context.Context, table string, err error) error {
+	var (
+		limit   *RateLimitError
+		outage  *paypalOutage
+		alone   *TableLimitError
+		refusal *RefusedError
+	)
+	switch {
+	case ctx.Err() != nil || errors.As(err, &limit) || errors.As(err, &outage) || errors.As(err, &alone):
+		return err
+	case !errors.As(err, &refusal):
+		err = refused(err, "%s", err)
+	}
+	return tableAlone(ctx, table, err)
+}
+
 func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end time.Time, w RowWriter) error {
-	// PayPal lists the disputes updated in its last 180 days, so an older one
-	// it leaves out still stands, while one updated since is gone. The day's
-	// margin is for the time between this clock and PayPal's own cut. A history
-	// start inside those days asks for no older one, so none is kept.
-	if window := time.Now().UTC().AddDate(0, 0, -179); start.Before(window) {
-		if err := keepUnwrittenBefore(w, window, "update_time"); err != nil {
+	// A dispute created before the cut is not asked for, so its stored row
+	// stands. A history start inside those days asks for no older one.
+	if since := paypalDisputeSince(); start.Before(since) {
+		if err := keepUnwrittenBefore(w, since, "create_time"); err != nil {
 			return err
+		}
+		if !end.After(since) {
+			return nil
 		}
 	}
 	q := paypalDisputeQuery(start, end, "50")
@@ -306,7 +336,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 	for page := 1; ; page++ {
 		out, err := k.disputePage(ctx, auth, q)
 		if err != nil {
-			return err
+			return paypalFailure(ctx, paypalDisputes, err)
 		}
 		for _, item := range out.Items {
 			if !paypalDisputeID.MatchString(item.ID) || seen[item.ID] {
@@ -315,7 +345,7 @@ func (k *paypalKind) disputes(ctx context.Context, auth *paypalAuth, start, end 
 			seen[item.ID] = true
 			row, err := k.dispute(ctx, auth, item.ID)
 			if err != nil {
-				return err
+				return paypalFailure(ctx, paypalDisputes, err)
 			}
 			if err = w.Write(row); err != nil {
 				return err

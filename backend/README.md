@@ -38,7 +38,7 @@ from the others:
 
 | Table | PayPal read |
 | --- | --- |
-| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting and other entries; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
+| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting entries only; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
 | `balances` | Transaction Search v1 Balances, `reporting/balances/read`. Historical UTC daily observations by currency, with total, available and withheld amounts separate. A sub-day window reads its end observation. |
 | `balance_net_summary`, `daily_summary` | Transaction Search v1, `reporting/dataapiserv/balance-net-activity/read` and `reporting/dataapiserv/daily/read`. Provider summaries for completed UTC dates; separate scopes, not substitutes for balance or transaction rows. |
 | `disputes` | [Customer Disputes v1](https://developer.paypal.com/api/customer-disputes/v1/), `disputes/read-seller`. Pages of dispute IDs and one merchant-view detail per dispute, keyed by dispute ID. |
@@ -50,9 +50,10 @@ the reporting delay. Foundry reads transactions in windows of no more than 31 da
 fits. A connection syncs at most once a day, and a start date that ages past
 three years moves up with PayPal’s retention, so older rows leave the snapshot.
 PayPal lists only disputes updated
-within the last 180 days and offers no parameter to reach further back, so older
-disputes are missing from a first sync. One a sync read stays as last read once
-it ages past those days; one updated within them that PayPal no longer lists goes,
+within the last 180 days and Foundry asks by creation date, so older
+disputes are missing from a first sync. A sync asks for none created before those
+days: one it read earlier stays as last read, so its status, amount and outcome
+no longer update. One created within them that PayPal no longer lists goes,
 and a history start within them keeps none. Connect another merchant as its own
 connection: a client ID changed to that merchant’s app would leave the first
 one’s aged disputes in the table.
