@@ -146,11 +146,19 @@ func cmpOr(a, b string) string {
 	return b
 }
 
+// ebayApizPath is what apiz.ebay.com serves, by the servers eBay's OpenAPI
+// documents name.
+var ebayApizPath = regexp.MustCompile(`^/(sell/finances|commerce/identity|sell/fulfillment/v1/payment_dispute)`)
+
 func (f *ebayFake) serve() string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, r.URL.Path+"?"+r.URL.RawQuery)
+		if apiz := ebayApizPath.MatchString(r.URL.Path); apiz != strings.HasPrefix(r.Host, "localhost") {
+			w.WriteHeader(http.StatusNotFound) // each host serves its own APIs only
+			return
+		}
 		if r.URL.Path == "/identity/v1/oauth2/token" {
 			_ = r.ParseForm()
 			id, secret, _ := r.BasicAuth()
@@ -356,15 +364,17 @@ func (f *ebayFake) graphql(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{"errors":[{"message":"unknown query","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}`)
 }
 
-// ebayTestKind is the eBay kind reading url for all three hosts, unpaced
-// and without retry waits.
+// ebayTestKind is the eBay kind reading url for all three hosts (apiz by
+// the name localhost, so the fake tells them apart), unpaced and without
+// retry waits.
 func ebayTestKind(t *testing.T, url string) *ebayKind {
 	t.Helper()
 	noBackoff(t)
 	saved := ebayRate
 	ebayRate = rate.Inf
 	t.Cleanup(func() { ebayRate = saved })
-	k := kindOf(t, NewCatalog(Endpoints{Ebay: url, EbayZ: url, EbayGraphQL: url + "/graphql"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "ebay")
+	apiz := strings.Replace(url, "127.0.0.1", "localhost", 1)
+	k := kindOf(t, NewCatalog(Endpoints{Ebay: url, EbayZ: apiz, EbayGraphQL: url + "/graphql"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "ebay")
 	return k.(*ebayKind)
 }
 

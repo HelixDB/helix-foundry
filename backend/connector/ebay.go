@@ -182,7 +182,8 @@ const ebayUnsigned = "eBay requires signed Finances requests for sellers in the 
 
 type ebayKind struct {
 	// api is api.ebay.com's root (Fulfillment, Feedback, OAuth), apiz
-	// apiz.ebay.com's (Identity, Finances) and graphql the GraphQL endpoint.
+	// apiz.ebay.com's (Identity, Finances, Fulfillment's payment disputes)
+	// and graphql the GraphQL endpoint.
 	api, apiz, graphql string
 	http               *http.Client
 

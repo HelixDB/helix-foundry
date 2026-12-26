@@ -665,8 +665,9 @@ type Endpoints struct {
 	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
 	Apollo string
 	// Ebay is api.ebay.com's root (Fulfillment, Feedback, OAuth), EbayZ
-	// apiz.ebay.com's (Identity, Finances), and EbayGraphQL eBay's GraphQL
-	// endpoint; tests may point all three at one server.
+	// apiz.ebay.com's (Identity, Finances, Fulfillment's payment disputes),
+	// and EbayGraphQL eBay's GraphQL endpoint; tests may point all three at
+	// one server.
 	Ebay        string
 	EbayZ       string
 	EbayGraphQL string

@@ -211,7 +211,8 @@ func ebayMessage(body []byte) (int, string) {
 	return e.Errors[0].ErrorID, m
 }
 
-// ebayHost is an API's root: Finances and Identity answer on apiz.
+// base is an API's root: Finances, Identity and Fulfillment's payment
+// disputes answer on apiz.
 func (c *ebayClient) base(apiz bool) string {
 	if apiz {
 		return c.k.apiz
@@ -636,7 +637,7 @@ func (r *ebayRead) disputeList(ctx context.Context, from, to time.Time, limit, o
 	}
 	query := url.Values{"open_date_from": {ebayTime(from)}, "open_date_to": {ebayTime(ebayBefore(to))},
 		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-	err := r.client.get(ctx, false, "/sell/fulfillment/v1/payment_dispute_summary", query, false, &page)
+	err := r.client.get(ctx, true, "/sell/fulfillment/v1/payment_dispute_summary", query, false, &page)
 	return page.Disputes, page.Total, err
 }
 
