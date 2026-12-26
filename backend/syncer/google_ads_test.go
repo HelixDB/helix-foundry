@@ -288,36 +288,35 @@ func TestGoogleAdsWindowSync(t *testing.T) {
 	}
 }
 
-// A window never merges into rows of other accounts: after an account change
-// cleared the cursor, or with one of other accounts, it reads nothing.
+// A window never merges into rows of another account: after an account change
+// one report fails to read and keeps the old account's rows.
 func TestGoogleAdsWindowAfterAccountChange(t *testing.T) {
-	for _, stale := range []bool{false, true} {
-		account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
-		f := googleAdsFixture(t, "pro", account)
-		f.run(t, "sync-1")
-		c := f.store.connectors["conn-1"]
-		if stale {
-			c.ChangeCursor = []byte(strings.Replace(string(c.ChangeCursor), `"customers":["`, `"customers":["9`, 1))
-		} else {
-			c.ChangeCursor = nil
-		}
-		before := f.snapshotRows(t, "campaign_daily")
-		account.mu.Lock()
-		account.spans = nil
-		account.mu.Unlock()
-		sync := newSync("window")
-		sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
-		_, err := f.syncer.Run(context.Background(), sync)
-		if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "full first") {
-			t.Fatalf("failure = %+v", fl)
-		}
-		if len(account.spans) != 0 || !slices.Equal(f.snapshotRows(t, "campaign_daily"), before) {
-			t.Fatalf("stale = %v: the window read %v", stale, account.spans)
-		}
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+	f := googleAdsFixture(t, "pro", account)
+	f.run(t, "sync-1")
+	// As a failed read of campaign_daily leaves it after the account changed.
+	f.store.tables["campaign_daily"].SourceScope = "another account"
+	before := f.snapshotRows(t, "campaign_daily")
+	account.mu.Lock()
+	account.spans = nil
+	account.mu.Unlock()
+	sync := newSync("window")
+	sync.WindowStart, sync.WindowEnd = googleAdsDay(3), googleAdsDay(2)
+	_, err := f.syncer.Run(context.Background(), sync)
+	if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "full first") {
+		t.Fatalf("failure = %+v", fl)
+	}
+	if len(account.spans) != 0 || !slices.Equal(f.snapshotRows(t, "campaign_daily"), before) {
+		t.Fatalf("the window read %v", account.spans)
+	}
+	// A change sync reads that table in full, never merging into it.
+	f.run(t, "sync-2")
+	if got := f.store.tables["campaign_daily"]; got.SourceScope == "another account" || got.SyncID != "sync-2" {
+		t.Fatalf("table = %+v", got)
 	}
 }
 
-// A plan that follows no table still stores the cursor a window checks.
+// A window works on a plan that follows no table.
 func TestGoogleAdsWindowOnAPlanWithoutCursors(t *testing.T) {
 	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
 	f := googleAdsFixture(t, "free", account)

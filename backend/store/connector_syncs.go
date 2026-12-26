@@ -667,14 +667,14 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO connector_tables
   (id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-   content_digest, change_seq, reconciled_at)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?)
+   content_digest, change_seq, reconciled_at, source_scope)
+VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at)`,
+  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at), source_scope=VALUES(source_scope)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
-			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt))
+			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
 		if err != nil {
 			return fmt.Errorf("upsert connector table %s: %w", t.TableName, err)
 		}
@@ -1052,7 +1052,7 @@ WHERE id=? AND status='running' AND lease_owner=? FOR UPDATE`, syncID, workerID)
 func (s *mysqlDB) ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-  content_digest, change_seq, reconciled_at
+  content_digest, change_seq, reconciled_at, source_scope
 FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_name`, connectorID, workspaceID)
 	if err != nil {
 		return nil, err
@@ -1064,7 +1064,7 @@ FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_nam
 		var columns, primaryKey, foreignKeys string
 		var reconciled sql.NullTime
 		if err := rows.Scan(&t.ID, &t.ConnectorID, &t.WorkspaceID, &t.TableName, &columns, &primaryKey, &foreignKeys,
-			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled); err != nil {
+			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope); err != nil {
 			return nil, err
 		}
 		t.Columns, t.PrimaryKey, t.ForeignKeys = []byte(columns), []byte(primaryKey), []byte(foreignKeys)

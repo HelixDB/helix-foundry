@@ -243,6 +243,9 @@ type ConnectorTable struct {
 	ContentDigest []byte
 	// ChangeSeq is the table's newest change batch, 0 before the first.
 	ChangeSeq int64
+	// SourceScope is the connector.WindowReader.Scope its rows were last read
+	// in full under; empty for other tables.
+	SourceScope string
 	// ReconciledAt is the table's last full read.
 	ReconciledAt *time.Time
 }

@@ -376,6 +376,18 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	if wr, ok := kind.(connector.WindowReader); ok {
+		scope, err := wr.Scope(*src)
+		if err != nil {
+			return res, classify(err)
+		}
+		r.scopes = map[string]string{}
+		for _, t := range tables {
+			if wr.Windows(t.Name) {
+				r.scopes[t.Name] = scope
+			}
+		}
+	}
 	if spacer, ok := kind.(connector.FullReadSpacer); ok && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
@@ -448,7 +460,6 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if sync.WindowStart != "" {
-		r.cursor = c.ChangeCursor
 		return r.readWindow(ctx, tables, plan, res)
 	}
 	reader, follows := kind.(connector.ChangeReader)
@@ -466,7 +477,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			// every sync, unless the kind Resets it whenever it changed.
 			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
-			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
+			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
+				// Changes never merge into rows of another scope.
+				previous[t.Name] != nil && previous[t.Name].SourceScope != r.scopes[t.Name])
 		}
 	}
 	r.followed = followed
@@ -792,8 +805,8 @@ func (s *Syncer) plan(ctx context.Context, workspaceID string, kind connector.Ki
 
 // run is one attempt's state: what it read, and the tables it wrote.
 type run struct {
-	// cursor is the stored change cursor a windowed sync checks.
-	cursor   json.RawMessage
+	// scopes is each windowed table's connector.WindowReader.Scope today.
+	scopes   map[string]string
 	s        *Syncer
 	sync     *model.ConnectorSync
 	kind     connector.Kind
@@ -1012,15 +1025,6 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 	for _, t := range tables {
 		if followed[t.Name] {
 			follow = append(follow, t)
-		}
-	}
-	// A window read checks the cursor, so a plan that follows no table
-	// stores one too.
-	if wr, ok := reader.(connector.WindowReader); ok && len(follow) == 0 {
-		for _, t := range tables {
-			if wr.Windows(t.Name) {
-				follow = append(follow, t)
-			}
 		}
 	}
 	if len(follow) > 0 {
@@ -1403,6 +1407,9 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 			_ = json.Unmarshal(p.Columns, &t.Columns) // written by jsonArray, always an array
 			t.PrimaryKey = prevKey(p)
 		}
+		if p.SourceScope != r.scopes[t.Name] {
+			return res, &Failure{Message: "sync the connection in full first: its stored days may be of other settings", Permanent: true}
+		}
 		read = append(read, t)
 	}
 	if len(read) == 0 {
@@ -1411,7 +1418,7 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
 		columns: map[string][]connector.Column{}}
 	defer w.close()
-	if err := reader.Window(ctx, r.src, read, from, to, r.cursor, w); err != nil {
+	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
 		return r.result(res), classify(err)
 	}
 	if w.err != nil {
@@ -1542,10 +1549,12 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: jsonArray(columns), PrimaryKey: jsonArray(written.PrimaryKey), ForeignKeys: jsonArray(written.ForeignKeys),
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: reconciled, ContentDigest: digest, ReconciledAt: &reconciled,
+		SourceScope: r.scopes[table.Name],
 	}
 	prev := r.previous[table.Name]
 	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
-		if sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
+		// A new scope is recorded below with the snapshot kept.
+		if prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
 			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
@@ -1774,7 +1783,7 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: columns, PrimaryKey: prev.PrimaryKey, ForeignKeys: prev.ForeignKeys,
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: s.now(), ContentDigest: snapshot.Digest(pairs, len(key) > 0),
-		ReconciledAt: reconciledAt,
+		ReconciledAt: reconciledAt, SourceScope: prev.SourceScope,
 	}
 	batch := r.batch(table.Name, model.ConnectorChangesBatch)
 	batch.Inserts, batch.Updates, batch.Deletes = counts.Inserts, counts.Updates, counts.Deletes
