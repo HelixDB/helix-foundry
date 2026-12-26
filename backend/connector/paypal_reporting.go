@@ -323,6 +323,10 @@ func (k *paypalKind) disputes(ctx context.Context, token string, start, end time
 			next = link.Href
 		}
 		if next == "" {
+			// PayPal serves at most 50 pages of 50.
+			if page >= 50 && len(out.Items) == 50 {
+				return tableLimit(nil, "PayPal seller disputes exceed 2500; choose a shorter window")
+			}
 			return nil
 		}
 		u, err := url.Parse(next)

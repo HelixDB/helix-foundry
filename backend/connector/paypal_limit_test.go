@@ -2,9 +2,11 @@ package connector
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,6 +26,51 @@ func TestPayPalKeepsRetryAfter(t *testing.T) {
 		if !errors.As(err, &limit) || time.Until(limit.Until) < 59*time.Minute {
 			t.Fatalf("err = %v", err)
 		}
+	}
+}
+
+// A row repeated from an earlier page may hide a shifted-out one.
+func TestPayPalFailsARowRepeatedAcrossPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		row := `{"transaction_info":{"transaction_id":"T","transaction_event_code":"E","transaction_updated_date":"2026-01-01T00:00:00Z","transaction_amount":{"value":"1","currency_code":"EUR"}}}`
+		rows := strings.Repeat(row+",", paypalPageSize-1) + row
+		if r.URL.Query().Get("page") == "2" {
+			rows = row
+		}
+		_, _ = fmt.Fprintf(w, `{"total_items":%d,"total_pages":2,"page":%s,"transaction_details":[%s]}`, paypalPageSize+1, r.URL.Query().Get("page"), rows)
+	}))
+	defer server.Close()
+	k := &paypalKind{base: server.URL, http: server.Client()}
+	err := k.transactionWindow(t.Context(), PayPalSettings{}, "synthetic", &discardRows{}, nil, map[[2]string]string{})
+	if err == nil || !strings.Contains(err.Error(), "repeated a transaction key") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The disputes list ends at 50 pages; a full last one is not the whole list.
+func TestPayPalFailsAFullDisputeList(t *testing.T) {
+	var page int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, paypalDisputePath+"/"); ok {
+			_, _ = fmt.Fprintf(w, `{"dispute_id":%q,"create_time":"2026-01-01T00:00:00Z","update_time":"2026-01-01T00:00:00Z","status":"OPEN","reason":"OTHER"}`, id)
+			return
+		}
+		page++
+		items := make([]string, 50)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"dispute_id":"D%d-%d"}`, page, i)
+		}
+		next := ""
+		if page < 50 {
+			next = fmt.Sprintf(`{"rel":"next","href":"%s?page=%d"}`, paypalDisputePath, page+1)
+		}
+		_, _ = fmt.Fprintf(w, `{"items":[%s],"links":[%s]}`, strings.Join(items, ","), next)
+	}))
+	defer server.Close()
+	k := &paypalKind{base: server.URL, http: server.Client()}
+	var limit *TableLimitError
+	if err := k.disputes(t.Context(), "synthetic", time.Now().AddDate(0, -1, 0), time.Now(), &discardRows{}); !errors.As(err, &limit) {
+		t.Fatalf("page %d, err = %v", page, err)
 	}
 }
 

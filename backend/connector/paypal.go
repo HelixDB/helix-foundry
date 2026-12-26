@@ -91,7 +91,7 @@ func (*paypalKind) Prepare(src Source) (json.RawMessage, error) {
 		return nil, err
 	}
 	// Age is checked on save only, so a connection outlives its start date.
-	if start, _ := time.Parse(time.RFC3339, s.StartDate); !start.After(time.Now().AddDate(-3, 0, 0)) {
+	if start, _ := time.Parse(time.RFC3339, s.StartDate); !start.After(time.Now().AddDate(-3, 0, 0).Add(time.Hour)) {
 		return nil, invalid("enter a PayPal start date within the last three years")
 	}
 	return json.Marshal(s)
@@ -293,6 +293,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, to
 		if *page.TotalItems != total {
 			return fmt.Errorf("PayPal transactions page %d changed the reported result size", n)
 		}
+		onPage := make(map[[2]string]bool)
 		for _, detail := range page.Transactions {
 			tx := detail.Info
 			updated, err := time.Parse(time.RFC3339, tx.Updated)
@@ -318,12 +319,13 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, to
 			}
 			// PayPal can list one entry twice; only an identical one is collapsed.
 			if first, ok := seen[key]; ok {
-				if first != string(encoded) {
+				// From an earlier page it may be a shifted row hiding a missing one.
+				if first != string(encoded) || !onPage[key] {
 					return fmt.Errorf("PayPal transactions page %d repeated a transaction key", n)
 				}
 				continue
 			}
-			seen[key] = string(encoded)
+			seen[key], onPage[key] = string(encoded), true
 			if prior, ok := previous[key]; ok {
 				if prior != string(encoded) {
 					return fmt.Errorf("PayPal transaction changed between reporting windows")
