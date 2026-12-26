@@ -100,6 +100,7 @@ type TurnEvent struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*TurnEvent_EventJson
 	//	*TurnEvent_ResultJson
 	Kind isTurnEvent_Kind `protobuf_oneof:"kind"`
@@ -366,6 +367,7 @@ type IngestEvent struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*IngestEvent_EventJson
 	//	*IngestEvent_ResultJson
 	Kind isIngestEvent_Kind `protobuf_oneof:"kind"`
@@ -494,6 +496,7 @@ type ExtractEvent struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*ExtractEvent_EventJson
 	//	*ExtractEvent_ResultJson
 	Kind isExtractEvent_Kind `protobuf_oneof:"kind"`
@@ -622,6 +625,7 @@ type DeleteLoadEvent struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*DeleteLoadEvent_EventJson
 	//	*DeleteLoadEvent_ResultJson
 	Kind isDeleteLoadEvent_Kind `protobuf_oneof:"kind"`
@@ -1211,6 +1215,7 @@ type AskEvent struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Kind:
+	//
 	//	*AskEvent_EventJson
 	//	*AskEvent_ResultJson
 	Kind isAskEvent_Kind `protobuf_oneof:"kind"`
