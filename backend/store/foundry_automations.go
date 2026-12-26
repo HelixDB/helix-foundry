@@ -476,7 +476,11 @@ func (s *mysqlDB) DeleteFoundryAutomation(ctx context.Context, workspaceID, id s
 		case a.OwnerUserID != by.UserID && !by.Manager:
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationNotAllowed, Detail: "only its owner, or an owner or admin, deletes an agent"}
 		}
-		if err := tx.cancelFoundryAutomationTurns(ctx, `SELECT id FROM foundry_automation_runs WHERE live_automation=?`, id, "the agent was deleted"); err != nil {
+		live, err := tx.lockFoundryAutomationRuns(ctx, `live_automation=?`, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.cancelFoundryAutomationTurns(ctx, live, "the agent was deleted"); err != nil {
 			return err
 		}
 		// Its workflow runs first, while live_automation still names its live run.
@@ -555,12 +559,36 @@ func (s *mysqlDB) PruneFoundryAutomationRuns(ctx context.Context, before time.Ti
 	return s.deleteFoundryAutomationRuns(ctx, `SELECT id FROM foundry_automation_runs WHERE finished_at < ? ORDER BY finished_at LIMIT ?`, before.UTC())
 }
 
-// cancelFoundryAutomationTurns cancels the live Assistant turns of the runs
-// runs selects (with arg), charging what they reserved.
-func (s *mysqlDB) cancelFoundryAutomationTurns(ctx context.Context, runs string, arg any, why string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_turns
-SET status='cancelled', error=?, lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0, finished_at=NOW(6)
-WHERE automation_run_id IN (`+runs+`) AND status IN ('queued', 'running')`, why, arg)
+// lockFoundryAutomationRuns locks the runs which (with arg) selects, in id
+// order, until the transaction ends, and returns their ids.
+func (s *mysqlDB) lockFoundryAutomationRuns(ctx context.Context, which string, arg any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_automation_runs WHERE `+which+` ORDER BY id FOR UPDATE`, arg)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
+}
+
+// cancelFoundryAutomationTurns cancels the live Assistant turns of runs,
+// which the caller holds, charging what they reserved. It finds them by the
+// runs' steps, as nothing indexes a turn's run, and locks the steps to read
+// what the write that started one last wrote, not what this transaction saw
+// first.
+func (s *mysqlDB) cancelFoundryAutomationTurns(ctx context.Context, runs []string, why string) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT turn_id FROM foundry_automation_run_nodes
+WHERE run_id IN (`+idPlaceholders(len(runs))+`) AND turn_id IS NOT NULL ORDER BY turn_id FOR UPDATE`, toAnySlice(runs)...)
+	if err != nil {
+		return err
+	}
+	turns, err := scanStrings(rows)
+	if err != nil || len(turns) == 0 {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='cancelled', error=?, `+endedFoundryAgentTurn+`
+WHERE id IN (`+idPlaceholders(len(turns))+`) AND status IN ('queued', 'running')`, append([]any{why}, toAnySlice(turns)...)...)
 	return err
 }
 
@@ -765,7 +793,7 @@ func (s *mysqlDB) CancelFoundryAutomationRun(ctx context.Context, workspaceID, i
 		default:
 			return model.FoundryAutomationRefusal{Reason: model.FoundryAutomationRunEnded, Detail: "the run already ended: it " + status}
 		}
-		if err := tx.cancelFoundryAutomationTurns(ctx, `?`, id, "the run was cancelled"); err != nil {
+		if err := tx.cancelFoundryAutomationTurns(ctx, []string{id}, "the run was cancelled"); err != nil {
 			return err
 		}
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_automation_run_nodes

@@ -181,8 +181,11 @@ WHERE workspace_id=? AND live_key IS NOT NULL`, workspaceID); err != nil {
 	}
 	// Its automations stop, and their live runs end with the Assistant turns
 	// they wait on.
-	if err := s.cancelFoundryAutomationTurns(ctx, `SELECT id FROM foundry_automation_runs WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		workspaceID, "the workspace was deleted"); err != nil {
+	live, err := s.lockFoundryAutomationRuns(ctx, `workspace_id=? AND status IN ('queued', 'running')`, workspaceID)
+	if err != nil {
+		return err
+	}
+	if err := s.cancelFoundryAutomationTurns(ctx, live, "the workspace was deleted"); err != nil {
 		return err
 	}
 	// The workflow runs they started finish with them, unassessed.
