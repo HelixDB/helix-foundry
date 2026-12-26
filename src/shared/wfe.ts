@@ -1149,6 +1149,8 @@ export type ConnectorKindName =
   | "google_ads"
   | "ebay"
   | "amazon_seller"
+  | "paypal"
+  | "mollie"
   | "sevdesk"
   | "dealhub"
   | "apollo"
@@ -1736,6 +1738,7 @@ export type MetaAdsConnectorConfig = {
   // Also read catalog product insights (ad_insights_product_daily): each
   // ad's day by product_id, for this month and the one before.
   productInsights?: boolean;
+  monthlyInvoices?: boolean;
   // Months of catalog product insights to read, 2 to 37; 0 or absent is 2.
   // Each day is one report every daily full read builds again.
   productMonths?: number;
@@ -1810,6 +1813,13 @@ export type AmazonSellerConnectorConfig = {
   extraTables?: string[];
   // Months a dated report stream's full read asks for, 1 to 18 (unset is 3).
   reportMonths?: number;
+};
+// PayPal merchant reporting; clientSecret is write-only.
+export type PayPalConnectorConfig = {
+  clientId?: string;
+  clientSecret?: string;
+  startDate?: string;
+  endDate?: string;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -1995,6 +2005,8 @@ export type ConnectorConfig = (
   | { googleAds: GoogleAdsConnectorConfig }
   | { ebay: EbayConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
+  | { paypal: PayPalConnectorConfig }
+  | { mollie: { apiKey?: string } }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }
@@ -2096,6 +2108,11 @@ export type ConnectorSync = {
   // most every 30 seconds while it reads: unset until the attempt reads a
   // row, and while it is queued.
   lastProgressAt?: string | null;
+  tablesTotal?: number;
+  tablesDone?: number;
+  currentTable?: string;
+  rowsRead?: string;
+  waitingOnReport?: boolean;
 };
 
 /** v1ConnectorAccountState */
