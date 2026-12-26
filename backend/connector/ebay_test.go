@@ -124,6 +124,13 @@ func (f *ebayFake) page(w http.ResponseWriter, list string, rows []map[string]an
 	}
 }
 
+func cmpAny(a, b any) any {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
 func cmpOr(a, b string) string {
 	if a != "" {
 		return a
@@ -294,15 +301,27 @@ func (f *ebayFake) graphql(w http.ResponseWriter, r *http.Request) {
 		input, _ := body.Variables["input"].(map[string]any)
 		var items []map[string]any
 		start := 0
+		refuse := func(code, message string) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{s.field: map[string]any{"errorCode": code, "errorMessage": message}}})
+		}
 		if initial, ok := input["initialPage"].(map[string]any); ok {
 			window, _ := ebayAt(initial, "filter", s.rangeField).(map[string]any)
+			if from, _ := time.Parse(time.RFC3339, ebayString(window, "startDateTime")); from.Before(time.Now().AddDate(0, -18, 0)) {
+				refuse("INVALID_DATE_RANGE", "The date range is not valid.")
+				return
+			}
 			for _, item := range f.graph[s.field] {
 				if ebayWithin(item, s.date, ebayString(window, "startDateTime"), ebayString(window, "endDateTime")) {
 					items = append(items, item)
 				}
 			}
 		} else {
-			cursor := ebayString(input, "pagination", "pageCursor") + ebayString(input, "pageInfo", "pageCursor")
+			page := cmpAny(input["pagination"], input["pageInfo"])
+			if size, _ := ebayAt(page, "maxPageSize").(float64); size < 1 || size > 25 {
+				refuse("INVALID_PAGE_SIZE", "The specified page size exceeds the allowed limit.")
+				return
+			}
+			cursor := ebayString(page, "pageCursor")
 			var window [2]string
 			_ = json.Unmarshal([]byte(cursor), &window)
 			for _, item := range f.graph[s.field] {
@@ -518,7 +537,7 @@ func TestEbayDiscover(t *testing.T) {
 	f := newEbayFake(t)
 	ebayEverything(f)
 	k := ebayTestKind(t, f.serve())
-	src := ebaySource(t, k, "2020-01-01", "")
+	src := ebaySource(t, k, "2016-01-01", "")
 	d, err := k.Discover(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
@@ -540,8 +559,11 @@ func TestEbayDiscover(t *testing.T) {
 	if previews["orders"] != 1 || previews["order_line_items"] != 1 || previews["returns"] != 1 || previews["feedback"] != 1 || previews["seller_funds"] != 1 {
 		t.Fatalf("previews = %v", previews)
 	}
-	if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "never read") {
-		t.Fatalf("warnings = %v", d.Warnings)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	if want := fmt.Sprintf("the history start is before what eBay serves: orders are read from %s, returns, cancellations, inquiries and payment disputes from %s, "+
+		"and Finances from %s", today.AddDate(-2, 0, 0).Format(time.DateOnly), today.AddDate(0, -18, 0).Format(time.DateOnly),
+		today.AddDate(-5, 0, 0).Format(time.DateOnly)); !slices.Equal(d.Warnings, []string{want}) {
+		t.Fatalf("warnings = %q, want %q", d.Warnings, want)
 	}
 	// The default history start, two years before today, is what eBay
 	// serves: no warning.
@@ -773,15 +795,18 @@ func TestEbaySync(t *testing.T) {
 	f.refuses = nil
 	// Stored rows from before eBay's windows are kept.
 	orders := time.Now().UTC().AddDate(-2, 0, 1).Format(time.DateOnly)
+	cases := time.Now().UTC().AddDate(0, -18, 1).Format(time.DateOnly)
 	fulfillments := time.Now().UTC().AddDate(0, 0, -90).Format(time.DateOnly)
 	for table, want := range map[string]string{
 		"orders":                "before " + orders + " created_at",
 		"order_line_items":      "of order_id",
 		"shipping_fulfillments": "before " + fulfillments + " order_created_at",
-		"payment_disputes":      "before " + time.Now().UTC().AddDate(0, -18, 1).Format(time.DateOnly) + " open_date",
+		"payment_disputes":      "before " + cases + " open_date",
 		"transactions":          "before " + time.Now().UTC().AddDate(-5, 0, 1).Format(time.DateOnly) + " transaction_date",
+		"returns":               "before " + cases + " requested_at",
 		"return_line_items":     "of return_id",
-		"inquiries":             "before " + orders + " created_at",
+		"cancellations":         "before " + cases + " requested_at",
+		"inquiries":             "before " + cases + " created_at",
 	} {
 		if got := sinks[table].window; got != want {
 			t.Errorf("%s keeps %q, want %q", table, got, want)
@@ -796,6 +821,12 @@ func TestEbaySync(t *testing.T) {
 		sinks := ebayPass(t, k, src)
 		if got := ebayColumn(sinks["orders"].rows, "order_id"); !slices.Equal(got, []string{"O1"}) {
 			t.Fatalf("orders = %v", got)
+		}
+		// It is all the person asked for: nothing from before it is kept.
+		for table, sink := range sinks {
+			if sink.unwritten {
+				t.Errorf("%s keeps rows from before a later history start", table)
+			}
 		}
 	})
 

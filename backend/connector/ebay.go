@@ -18,11 +18,12 @@ import (
 )
 
 // eBay's own windows: getOrders serves orders up to two years old, the
-// payment dispute summaries 18 months, and Finances five years. Each floor
-// is a day inside eBay's, so a read never asks for a day eBay refuses.
+// payment dispute summaries and the post-order searches (returns,
+// cancellations and inquiries) 18 months, and Finances five years. Each
+// floor is a day inside eBay's, so a read never asks for a day eBay refuses.
 const (
 	ebayOrdersYears      = 2
-	ebayDisputeMonths    = 18
+	ebayCasesMonths      = 18
 	ebayFinancesYears    = 5
 	ebayFulfillmentsDays = 90
 )
@@ -362,22 +363,23 @@ func (k *ebayKind) read(ctx context.Context, src Source) (*ebayRead, error) {
 	return &ebayRead{client: c, settings: s, user: user, start: start, now: time.Now().UTC()}, nil
 }
 
+// served is the earliest time eBay serves a group from, zero for one it
+// serves whole.
+func (r *ebayRead) served(g ebayGroup) time.Time {
+	switch g {
+	case ebayOrders:
+		return r.now.AddDate(-ebayOrdersYears, 0, 1)
+	case ebayDisputes, ebayReturns, ebayCancellations, ebayInquiries:
+		return r.now.AddDate(0, -ebayCasesMonths, 1)
+	case ebayTransactions, ebayPayouts:
+		return r.now.AddDate(-ebayFinancesYears, 0, 1)
+	}
+	return time.Time{}
+}
+
 // floor is the earliest time a group's read asks for: the history start,
 // or eBay's own window, whichever is later.
-func (r *ebayRead) floor(g ebayGroup) time.Time {
-	var limit time.Time
-	switch g {
-	case ebayOrders, ebayReturns, ebayCancellations, ebayInquiries:
-		limit = r.now.AddDate(-ebayOrdersYears, 0, 1)
-	case ebayDisputes:
-		limit = r.now.AddDate(0, -ebayDisputeMonths, 1)
-	case ebayTransactions, ebayPayouts:
-		limit = r.now.AddDate(-ebayFinancesYears, 0, 1)
-	default:
-		return time.Time{}
-	}
-	return ebayLater(limit, r.start)
-}
+func (r *ebayRead) floor(g ebayGroup) time.Time { return ebayLater(r.served(g), r.start) }
 
 // ebayLater is the later of two times.
 func ebayLater(a, b time.Time) time.Time {
@@ -438,12 +440,14 @@ func (k *ebayKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 func ebayWarnings(r *ebayRead) []string {
 	// By the day, as Prepare stores the history start: the default, two
 	// years before the day it was made, is no earlier than eBay serves.
-	orders := r.now.Truncate(24*time.Hour).AddDate(-ebayOrdersYears, 0, 0)
+	today := r.now.Truncate(24 * time.Hour)
+	orders := today.AddDate(-ebayOrdersYears, 0, 0)
 	if !r.start.Before(orders) {
 		return nil
 	}
-	return []string{fmt.Sprintf("eBay serves orders, returns, cancellations and inquiries from the last 2 years and payment disputes from the last 18 months: "+
-		"those before %s are never read, though Finances is read from %s", orders.Format(time.DateOnly), r.start.Format(time.DateOnly))}
+	return []string{fmt.Sprintf("the history start is before what eBay serves: orders are read from %s, returns, cancellations, inquiries and payment disputes from %s, "+
+		"and Finances from %s", orders.Format(time.DateOnly), today.AddDate(0, -ebayCasesMonths, 0).Format(time.DateOnly),
+		ebayLater(today.AddDate(-ebayFinancesYears, 0, 0), r.start).Format(time.DateOnly))}
 }
 
 func (k *ebayKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
@@ -456,10 +460,12 @@ func (k *ebayKind) SyncDocuments(ctx context.Context, src Source, table Table, r
 }
 
 // SyncPass reads each group its tables need once. A group's read starts at
-// its floor: stored rows from before it, which eBay no longer serves, are
-// kept, with their children; every other row the read leaves out was
-// deleted, and goes. Shipping fulfillments, one call per order, are read
-// for the orders of the last 90 days; older orders keep the ones stored.
+// its floor: stored rows from before it that eBay no longer serves are kept,
+// with their children; every other row the read leaves out was deleted, and
+// goes. A first day of history eBay still serves is all the person asked
+// for, so nothing before it is kept. Shipping fulfillments, one call per
+// order, are read for the orders of the last 90 days; older orders keep the
+// ones stored.
 func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	r, err := k.read(ctx, src)
 	if err != nil {
@@ -492,36 +498,39 @@ func (k *ebayKind) SyncPass(ctx context.Context, src Source, tables []Table, row
 	// Each table says which stored rows it keeps before it writes one; a
 	// parent's before its children's.
 	fulfillments := r.now.AddDate(0, 0, -ebayFulfillmentsDays)
-	keeps := []struct {
-		table string
-		keep  func(RowWriter) error
+	for _, keep := range []struct {
+		table  string
+		before time.Time
+		// column is the row's date, or the column naming its parent.
+		column, parent string
 	}{
-		{"orders", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayOrders), "created_at") }},
-		{"order_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("orders"), "order_id") }},
-		{"shipping_fulfillments", func(o RowWriter) error { return keepUnwrittenBefore(o, fulfillments, "order_created_at") }},
-		{"shipping_fulfillment_line_items", func(o RowWriter) error { return keepUnwrittenBefore(o, fulfillments, "order_created_at") }},
-		{"payment_disputes", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayDisputes), "open_date") }},
-		{"transactions", func(o RowWriter) error {
-			return keepUnwrittenBefore(o, r.floor(ebayTransactions), "transaction_date")
-		}},
-		{"transaction_fees", func(o RowWriter) error {
-			return keepUnwrittenBefore(o, r.floor(ebayTransactions), "transaction_date")
-		}},
-		{"payouts", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayPayouts), "payout_date") }},
-		{"returns", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayReturns), "requested_at") }},
-		{"return_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("returns"), "return_id") }},
-		{"cancellations", func(o RowWriter) error {
-			return keepUnwrittenBefore(o, r.floor(ebayCancellations), "requested_at")
-		}},
-		{"cancellation_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("cancellations"), "cancellation_id") }},
-		{"inquiries", func(o RowWriter) error { return keepUnwrittenBefore(o, r.floor(ebayInquiries), "created_at") }},
-		{"inquiry_line_items", func(o RowWriter) error { return keepUnwrittenOf(o, w("inquiries"), "inquiry_id") }},
-	}
-	for _, keep := range keeps {
-		if out := w(keep.table); out != nil {
-			if err := keep.keep(out); err != nil {
-				return tables, err
-			}
+		{"orders", r.served(ebayOrders), "created_at", ""},
+		{"order_line_items", r.served(ebayOrders), "order_id", "orders"},
+		{"shipping_fulfillments", fulfillments, "order_created_at", ""},
+		{"shipping_fulfillment_line_items", fulfillments, "order_created_at", ""},
+		{"payment_disputes", r.served(ebayDisputes), "open_date", ""},
+		{"transactions", r.served(ebayTransactions), "transaction_date", ""},
+		{"transaction_fees", r.served(ebayTransactions), "transaction_date", ""},
+		{"payouts", r.served(ebayPayouts), "payout_date", ""},
+		{"returns", r.served(ebayReturns), "requested_at", ""},
+		{"return_line_items", r.served(ebayReturns), "return_id", "returns"},
+		{"cancellations", r.served(ebayCancellations), "requested_at", ""},
+		{"cancellation_line_items", r.served(ebayCancellations), "cancellation_id", "cancellations"},
+		{"inquiries", r.served(ebayInquiries), "created_at", ""},
+		{"inquiry_line_items", r.served(ebayInquiries), "inquiry_id", "inquiries"},
+	} {
+		out := w(keep.table)
+		if out == nil || r.start.After(keep.before) {
+			continue
+		}
+		var err error
+		if keep.parent != "" {
+			err = keepUnwrittenOf(out, w(keep.parent), keep.column)
+		} else {
+			err = keepUnwrittenBefore(out, keep.before, keep.column)
+		}
+		if err != nil {
+			return tables, err
 		}
 	}
 	for _, g := range []ebayGroup{ebayOrders, ebayDisputes, ebayTransactions, ebayPayouts, ebayFunds, ebayReturns,

@@ -7865,8 +7865,8 @@ func (x *SevdeskConnectorConfig) GetTables() []string {
 
 // EbayConnectorConfig reads an eBay seller account through the seller's own
 // production keyset: orders with their line items and shipping fulfillments,
-// payment disputes, Finances transactions with their fees, payouts and
-// transfers, the seller's funds, returns, cancellations and item-not-received
+// payment disputes, Finances transactions with their fees, payouts, the
+// seller's funds, returns, cancellations and item-not-received
 // inquiries with their line items, and the feedback the seller received with
 // its rating summaries. No buyer's name, address, email or username is
 // stored.
@@ -7890,8 +7890,9 @@ type EbayConnectorConfig struct {
 	// The signing key's JWE (the x-ebay-signature-key header); write-only.
 	SigningJwe string `protobuf:"bytes,5,opt,name=signing_jwe,json=signingJwe,proto3" json:"signing_jwe,omitempty"`
 	// First day of history, YYYY-MM-DD; empty is two years before the
-	// connector was made. eBay serves orders 2 years back, payment disputes 18
-	// months and Finances 5 years, whatever this says.
+	// connector was made. eBay serves orders 2 years back, returns,
+	// cancellations, inquiries and payment disputes 18 months and Finances 5
+	// years, whatever this says.
 	HistoryStart string `protobuf:"bytes,6,opt,name=history_start,json=historyStart,proto3" json:"history_start,omitempty"`
 }
 

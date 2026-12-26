@@ -3564,8 +3564,11 @@ describe("testing and creating", () => {
       ),
     );
     expect(lacking.discovery.warnings).toEqual([
-      "eBay serves orders, returns, cancellations and inquiries from the last 2 years and payment disputes from the last 18 months: those before 2024-10-18 are never read, though Finances is read from 2023-06-01",
+      "the history start is before what eBay serves: orders are read from 2024-10-18, returns, cancellations, inquiries and payment disputes from 2025-04-18, and Finances from 2023-06-01",
     ]);
+    expect(
+      tested(seller({ historyStart: "2016-01-01" })).discovery.warnings[0],
+    ).toContain("and Finances from 2021-10-18");
     // A seller in the EU reads Finances only with a signing key.
     const unsigned = tested(seller({ refreshToken: token("euseller") }));
     expect(unsigned.discovery.unavailable).toEqual(

@@ -139,6 +139,17 @@ func TestEbayChanges(t *testing.T) {
 		}
 	})
 
+	t.Run("an order from before the history start stays out", func(t *testing.T) {
+		w := &ebayChanges{}
+		src := ebaySource(t, k, time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly), "") // O1 was made 3 days ago, and changed since
+		if _, err := k.Changes(ctx, src, ebayTablesNamed("orders"), ebayCursorJSON(t, "u-77", time.Now().AddDate(0, 0, -2), "orders"), w); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.ops) != 0 {
+			t.Fatalf("ops = %q", w.ops)
+		}
+	})
+
 	t.Run("a table without a cursor is reset", func(t *testing.T) {
 		w := &ebayChanges{}
 		if _, err := k.Changes(ctx, src, ebayTablesNamed("orders", "payouts"), ebayCursorJSON(t, "u-77", time.Now(), "orders"), w); err != nil {

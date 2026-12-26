@@ -10786,12 +10786,17 @@ function discoverEbay(
   };
   const d = apiDiscovery(ebayTables, ebayForeignKeys, (n) => !why(n), why);
   if (forSync) return d;
-  const orders = yearsBack(utcMidnight(new Date()), 2);
-  return new Date((s.historyStart || "") + "T00:00:00Z") < orders
+  const today = utcMidnight(new Date()),
+    start = s.historyStart || "",
+    orders = isoDay(yearsBack(today, 2)),
+    finances = isoDay(yearsBack(today, 5));
+  const cases = new Date(today);
+  cases.setUTCMonth(cases.getUTCMonth() - 18);
+  return start < orders
     ? {
         ...d,
         warnings: [
-          `eBay serves orders, returns, cancellations and inquiries from the last 2 years and payment disputes from the last 18 months: those before ${isoDay(orders)} are never read, though Finances is read from ${s.historyStart}`,
+          `the history start is before what eBay serves: orders are read from ${orders}, returns, cancellations, inquiries and payment disputes from ${isoDay(cases)}, and Finances from ${start < finances ? finances : start}`,
         ],
       }
     : d;

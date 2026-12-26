@@ -1951,8 +1951,8 @@ export function ConnectionForm({
               />
             </label>
             <p className="span2 muted small">
-              Left blank, Foundry reads the last two years. eBay serves orders,
-              returns, cancellations and inquiries for two years, payment
+              Left blank, Foundry reads the last two years. eBay serves orders
+              for two years, returns, cancellations, inquiries and payment
               disputes for 18 months and Finances for five years, whatever this
               says.
             </p>

@@ -12046,10 +12046,10 @@
         },
         "historyStart": {
           "type": "string",
-          "description": "First day of history, YYYY-MM-DD; empty is two years before the\nconnector was made. eBay serves orders 2 years back, payment disputes 18\nmonths and Finances 5 years, whatever this says."
+          "description": "First day of history, YYYY-MM-DD; empty is two years before the\nconnector was made. eBay serves orders 2 years back, returns,\ncancellations, inquiries and payment disputes 18 months and Finances 5\nyears, whatever this says."
         }
       },
-      "description": "EbayConnectorConfig reads an eBay seller account through the seller's own\nproduction keyset: orders with their line items and shipping fulfillments,\npayment disputes, Finances transactions with their fees, payouts and\ntransfers, the seller's funds, returns, cancellations and item-not-received\ninquiries with their line items, and the feedback the seller received with\nits rating summaries. No buyer's name, address, email or username is\nstored."
+      "description": "EbayConnectorConfig reads an eBay seller account through the seller's own\nproduction keyset: orders with their line items and shipping fulfillments,\npayment disputes, Finances transactions with their fees, payouts, the\nseller's funds, returns, cancellations and item-not-received\ninquiries with their line items, and the feedback the seller received with\nits rating summaries. No buyer's name, address, email or username is\nstored."
     },
     "v1EventSourceCapacity": {
       "type": "object",

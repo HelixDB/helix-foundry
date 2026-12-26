@@ -568,12 +568,16 @@ func (r *ebayRead) orderList(ctx context.Context, field string, from, to time.Ti
 }
 
 // writeOrder writes an order's rows and, with fulfillments, its shipping
-// fulfillments when it was created after recent and has any.
+// fulfillments when it was created after recent and has any. An order from
+// before the history start, which only its last change lists, isn't written.
 func (r *ebayRead) writeOrder(ctx context.Context, o map[string]any, fulfillments bool, recent time.Time, write ebayWrite) error {
+	created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
+	if created.Before(r.start) {
+		return nil
+	}
 	if err := ebayWriteOrder(o, write); err != nil {
 		return err
 	}
-	created, _ := time.Parse(time.RFC3339, ebayString(o, "creationDate"))
 	if !fulfillments || len(ebayList(o, "fulfillmentHrefs")) == 0 || created.Before(recent) {
 		return nil
 	}
@@ -797,8 +801,9 @@ var ebayGraphOf = map[ebayGroup]ebayGraph{
 	},
 }
 
-// ebayGraphPage is how many items a GraphQL page asks for.
-const ebayGraphPage = 50
+// ebayGraphPage is how many items a GraphQL page asks for: eBay refuses more
+// than a most it doesn't document, and asks for 25 in its own examples.
+const ebayGraphPage = 25
 
 // postOrder reads one search's items created in [from, to), in windows of
 // 30 days (each search's default), each window once per status filter,

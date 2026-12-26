@@ -422,6 +422,57 @@ func TestEbayFollowsARefundWithItsSalesID(t *testing.T) {
 	}
 }
 
+// TestEbayKeepsWhatEbayNoLongerServes: a row past eBay's window stays as it
+// was stored, one eBay deleted inside it goes, and a later history start
+// drops what is before it.
+func TestEbayKeepsWhatEbayNoLongerServes(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	shop := ebayWholeShop()
+	shop.denyPostOrder()
+	served := func(row map[string]any) map[string]any {
+		row["servedAt"] = ebayStamp(now.AddDate(0, 0, -9))
+		return row
+	}
+	dispute := func(id string, at time.Time) map[string]any {
+		return map[string]any{"paymentDisputeId": id, "openDate": ebayStamp(at)}
+	}
+	payout := func(id string, at time.Time) map[string]any {
+		return map[string]any{"payoutId": id, "payoutDate": ebayStamp(at)}
+	}
+	old, recent := now.AddDate(-6, 0, 0), now.AddDate(0, 0, -9)
+	shop.orders["OLD"], shop.orders["GONE"] = served(ebayShopOrder("OLD", old, old, "OLD-1")), ebayShopOrder("GONE", recent, recent, "GONE-1")
+	shop.disputes["OLD"], shop.disputes["GONE"] = served(dispute("OLD", old)), dispute("GONE", recent)
+	shop.transactions["OLD"], shop.transactions["GONE"] = served(ebayShopTransaction("OLD", "SALE", old, "FEE")), ebayShopTransaction("GONE", "SALE", recent, "FEE")
+	shop.payouts["OLD"], shop.payouts["GONE"] = served(payout("OLD", old)), payout("GONE", recent)
+	f := ebayFixture(t, "free", shop, now.AddDate(-7, 0, 0), "")
+	columns := map[string]string{"orders": "order_id", "order_line_items": "order_id", "payment_disputes": "payment_dispute_id",
+		"transactions": "transaction_id", "transaction_fees": "transaction_id", "payouts": "payout_id"}
+	holds := func(sync string, want string, are bool) {
+		t.Helper()
+		for table, column := range columns {
+			if slices.Contains(ebayRows(t, f, table, column), want) != are {
+				t.Errorf("%s: %s in %s = %v", sync, want, table, !are)
+			}
+		}
+	}
+	f.run(t, "sync-1")
+	holds("sync-1", "OLD", true)
+	holds("sync-1", "GONE", true)
+	shop.mu.Lock()
+	for _, rows := range []map[string]map[string]any{shop.orders, shop.disputes, shop.transactions, shop.payouts} {
+		delete(rows, "OLD")
+		delete(rows, "GONE")
+	}
+	shop.mu.Unlock()
+	f.run(t, "sync-2")
+	holds("sync-2", "OLD", true)
+	holds("sync-2", "GONE", false)
+	f.store.connectors["conn-1"].Config = json.RawMessage(ebaySettings(now.AddDate(-1, 0, 0)))
+	f.run(t, "sync-3")
+	holds("sync-3", "OLD", false)
+}
+
 // TestEbayLiveSyncs syncs a real seller twice on Pro, a full read and a
 // change read, when FOUNDRY_LIVE_EBAY is set (connector/ebay_live_test.go
 // says its shape).
