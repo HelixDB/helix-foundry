@@ -40,7 +40,9 @@ type Failure struct {
 	// TablesFailed is a sync that published every table but those Message
 	// names, which failed alone (failTable) and kept their snapshots. A
 	// retry would fail them again, so the sync ends now and the schedule
-	// goes on; it is never Permanent, which needs every table to fail.
+	// goes on; it is never Permanent, which needs every table to fail. So is
+	// one that published every table, some short of what the source counts
+	// (shortTable).
 	TablesFailed bool
 	Err          error
 }
@@ -572,7 +574,13 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		s.storeAudiences(ctx, c, audienced, *src)
 	}
 	if len(r.failed) > 0 {
-		return res, r.tablesFailure(false)
+		f := r.tablesFailure(false)
+		f.Message = strings.Join(append(r.short, f.Message), "; ")
+		return res, f
+	}
+	if len(r.short) > 0 {
+		message := strings.Join(r.short, "; ")
+		return res, &Failure{Message: message, TablesFailed: true, Err: errors.New(message)}
 	}
 	return res, nil
 }
@@ -762,14 +770,15 @@ const logReconcileFactor = 7
 
 // reconcileDue reports a followed table that a change read reads in full,
 // after the change read and with the tables it Resets: one never read in
-// full (ReconciledAt nil), or whose last full read was reconcileAfter ago,
-// every apart (logReconcileFactor times that for log capture). The full
-// read is what catches deletes and edits a change read can't see. Each
-// table is due on its own, so a reconcile that outlasts an attempt
-// finishes across attempts and syncs: a table one published is no longer
-// due. A pushed kind's rows change nowhere a change read misses, so its
-// tables never are: one never read in full makes the sync read in full
-// (readMode), since only Start gives its full read the Source it needs.
+// full or owed a reconcile (ReconciledAt nil: failTable, shortTable), or
+// whose last full read was reconcileAfter ago, every apart
+// (logReconcileFactor times that for log capture). The full read is what
+// catches deletes and edits a change read can't see. Each table is due on
+// its own, so a reconcile that outlasts an attempt finishes across attempts
+// and syncs: a table one published is no longer due. A pushed kind's rows
+// change nowhere a change read misses, so its tables never are: one never
+// read in full makes the sync read in full (readMode), since only Start
+// gives its full read the Source it needs.
 func (s *Syncer) reconcileDue(connectorID string, p *model.ConnectorTable, capture connector.Capture, every time.Duration, pushed bool) bool {
 	if pushed {
 		return false
@@ -842,6 +851,9 @@ type run struct {
 	earlier []string
 	// failed are the tables that failed this attempt alone (failTable).
 	failed []*tableFailure
+	// short says of published tables that the source counts more rows than
+	// this sync read (connector.Shortfaller).
+	short []string
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
 	// prior is the connector's cursor before a full read, under generation,
@@ -1261,10 +1273,35 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
+			if why := writers[table.Name].short; why != "" {
+				if err := r.shortTable(ctx, table.Name, why); err != nil {
+					return err
+				}
+			}
 			done++
 			tablesDone()
 		}
 		return nil
+	}
+	return nil
+}
+
+// shortTable records that the source counts more rows of a table than the
+// full read just published (connector.Shortfaller). The cursor the sync
+// stores is past the rows it missed, which no change read would then bring,
+// so the table owes a reconcile: the next sync reads it in full. A read that
+// was itself owed so (reconciled_at nil before it) owes none, and the next
+// waits a reconcile interval: a source whose count never agrees has each
+// table read in full at most twice an interval, not at every sync.
+func (r *run) shortTable(ctx context.Context, table, why string) error {
+	if !slices.Contains(r.short, why) {
+		r.short = append(r.short, why)
+	}
+	if p := r.previous[table]; p != nil && p.ReconciledAt == nil {
+		return nil
+	}
+	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+		return published(err, "owe table "+table+" a reconcile")
 	}
 	return nil
 }
@@ -1278,6 +1315,7 @@ type passWriter struct {
 	table string
 	err   error
 	kept  []snapshot.Where
+	short string
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -1301,6 +1339,9 @@ type passWriter struct {
 	// progress notes each row the source gave (run.progress).
 	progress *progress
 }
+
+// Short keeps what the source counts beyond this read (connector.Shortfaller).
+func (w *passWriter) Short(why string) { w.short = why }
 
 // FailTable stops this table alone, as a limit does (connector.TableFailer):
 // limitFailure reads err once the pass ends. A writer that already met a

@@ -208,6 +208,15 @@ type TableFailer interface {
 	FailTable(why *TableLimitError) error
 }
 
+// Shortfaller is the RowWriter of a table read in full, which a PassKind
+// tells that the source counts more than the read gave. The table is
+// published all the same, the sync then fails saying why (once, however many
+// tables are told the same), and the next one reads the table in full again,
+// unless this one already did for that.
+type Shortfaller interface {
+	Short(why string)
+}
+
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
 // kind tells that the source shows only some of its rows this time while
 // the rest still stand (a Shopify app without read_all_orders sees the last

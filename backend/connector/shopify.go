@@ -407,7 +407,8 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // which the read can't see and which still stand; every other row the read
 // leaves out was deleted, and goes. The fulfillments' lines and the sessions
 // report come last, and one that fails, fails alone (TableFailer), as sales
-// past what one table may hold do.
+// past what one table may hold do. With read_all_orders, the orders read are
+// then held against Shopify's count of them (shortOrders).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -477,6 +478,30 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
+	// The orders read, by month of processed_at (shortOrders), for the
+	// tables of that read: an order it leaves out takes its lines and the
+	// rest with it, and each table's full read may come due without orders.
+	// Without read_all_orders the kept rows are not read again, so there is
+	// nothing to count against.
+	months := map[string]int{}
+	var checked []Shortfaller
+	if op, _ := shopifyOpOf("orders"); c.granted("read_all_orders") {
+		for _, t := range op.tables() {
+			if w, ok := rows[t].(Shortfaller); ok {
+				checked = append(checked, w)
+			}
+		}
+	}
+	if len(checked) > 0 {
+		plain := write
+		write = func(table string, row map[string]any) error {
+			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
+				months[at[:7]]++
+			}
+			return plain(table, row)
+		}
+	}
+	began := time.Now()
 	var reads []shopifyRead
 	for _, op := range shopifyOps {
 		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
@@ -510,6 +535,14 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 		if err != nil {
 			return tables, err
+		}
+	}
+	// Last, so a slow count takes no table's time.
+	if len(checked) > 0 {
+		if why := c.shortOrders(ctx, began, months); why != "" {
+			for _, w := range checked {
+				w.Short(why)
+			}
 		}
 	}
 	return tables, nil
