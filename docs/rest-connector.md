@@ -230,6 +230,20 @@ parent, so it needs as many requests as parents times parts; a row it gives in
 two parts fails the read. With one bound it is asked once, from
 `history_start` or through the last day.
 
+Where one sync can't read the whole history, set `backfill_from` instead of
+`history_start`. Use a stable date such as creation date, not a modification
+date. Each sync reads the recent window and at most one earlier slice of up
+to `days` days, even if it is empty. All configured tables must be selected.
+Size `days` so both windows and their child requests fit in `request_limit`.
+If a single day cannot fit, this definition cannot backfill it. If an outage
+leaves a gap before the recent window, temporarily raise `days` to cover it.
+
+The cursor advances only after both tables publish. A failed read leaves both
+unchanged. If publication fails after one table, that table can show newer
+rows than the other until the same historical slice is replayed. After the
+floor is reached, only the recent window is read. Updates and deletions to
+older rows are not seen. The child's request can't hold window bounds.
+
 Testing a history looks for its newest rows part by part, back from today, in
 at most 24 requests and about 30 seconds. If it has read back to
 `history_start` without a row, the connection is refused unless `allow_empty`

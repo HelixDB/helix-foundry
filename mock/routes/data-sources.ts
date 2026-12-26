@@ -12023,6 +12023,8 @@ type RestStream = {
   columns?: string[];
   project?: Record<string, string>;
   total_rows?: string;
+  query?: Record<string, string>;
+  body?: unknown;
 };
 type RestDefinition = {
   url: string;
@@ -12037,6 +12039,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    backfill_from?: string;
     format?: string;
   };
 };
@@ -12051,7 +12054,10 @@ const restFields = {
     "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start format".split(" "),
+  window:
+    "days column timezone completed_days history_start backfill_from format".split(
+      " ",
+    ),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -12143,6 +12149,17 @@ function restTablesError(d: RestDefinition) {
     return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+  const since = d.window?.backfill_from;
+  if (
+    since &&
+    (d.window?.history_start ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(since) ||
+      !new Date(since + "T00:00Z").toJSON()?.startsWith(since) ||
+      since >= (dayIn(d.window?.timezone || "UTC") || "") ||
+      /\{(?:from|to|through)\}/.test(JSON.stringify(d.child?.query ?? {})) ||
+      /\{(?:from|to|through)\}/.test(JSON.stringify(d.child?.body ?? {})))
+  )
+    return "set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child";
 }
 
 // rest.go's checks of empty_keys; a child is keyed by its parent's key too.
