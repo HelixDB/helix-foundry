@@ -8473,7 +8473,7 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
-    fk("attributed_campaign_message_id", "campaign_messages", "id"),
+    fk("attributed_campaign_id", "campaign_messages", "id"),
     fk("attributed_flow_message_id", "flow_messages", "id"),
   ],
   metric_daily: [fk("metric_id", "metrics", "id")],
