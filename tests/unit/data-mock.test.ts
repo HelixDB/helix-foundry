@@ -1466,7 +1466,7 @@ describe("testing and creating", () => {
     expect(links(all, "events")).toEqual([
       "metric_id>metrics.id",
       "profile_id>profiles.id",
-      "attributed_campaign_message_id>campaign_messages.id",
+      "attributed_campaign_id>campaign_messages.id",
       "attributed_flow_message_id>flow_messages.id",
     ]);
     expect(
