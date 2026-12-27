@@ -258,7 +258,7 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 			}
 		}
 	})
-	t.Run("reads each pixel's stats once, by hour over the last 7 days", func(t *testing.T) {
+	t.Run("reads each pixel's stats once, skipping the oldest partial hour", func(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)
 		metaAccountObjects(f)
@@ -280,8 +280,8 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 				stats = append(stats, q)
 			}
 		}
-		// 2026-12-14 12:00 UTC, and seven days before it.
-		if len(stats) != 1 || stats[0].Get("aggregation") != "event" || stats[0].Get("start_time") != "1796644800" || stats[0].Get("end_time") != "1797249600" {
+		// 2026-12-14 12:00 UTC, and seven days minus one hour before it.
+		if len(stats) != 1 || stats[0].Get("aggregation") != "event" || stats[0].Get("start_time") != "1796648400" || stats[0].Get("end_time") != "1797249600" {
 			t.Fatalf("stats reads = %v", stats)
 		}
 	})
@@ -295,9 +295,9 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		if _, err := k.Sync(ctx, src, table, &first); err != nil {
 			t.Fatal(err)
 		}
-		// Move the seven-day window to 11:00 UTC: the 10:00 rows are no
-		// longer served, but the 11:00 row must be read again.
-		metaAdsNow = func() time.Time { return metaTestNow.AddDate(0, 0, 7).Add(-time.Hour) }
+		// Seven days later at 10:30 UTC, the provider can omit the 10:00
+		// hour. Keep it and ask for the 11:00 hour again.
+		metaAdsNow = func() time.Time { return metaTestNow.AddDate(0, 0, 7).Add(-90 * time.Minute) }
 		f.stats["px7"] = []map[string]any{
 			{"start_time": "2026-12-14T11:00:00+0000", "aggregation": "event", "data": []any{
 				map[string]any{"value": "PageView", "count": json.Number("91")}}},

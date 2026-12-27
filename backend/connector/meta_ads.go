@@ -287,8 +287,8 @@ var metaAdsObjects = []metaAdsObject{
 		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"pixel_id", "id", "string"}, {"name", "name", "string"},
 			{"creation_time", "creation_time", "string"}, {"last_fired_time", "last_fired_time", "string"},
 			{"is_unavailable", "is_unavailable", ""}}},
-	// A pixel's events by hour over the last metaAdsPixelStatsDays, read
-	// from each pixel's stats edge once, however many accounts list it.
+	// A pixel's events by hour. Refresh the served window once per pixel,
+	// however many accounts list it, and retain older hours.
 	{name: "ads_pixel_stats", probed: true, key: []string{"pixel_id", "aggregation", "start_time", "value"},
 		columns: []metaAdsColumn{{"pixel_id", "", "string"}, {"aggregation", "", "string"}, {"start_time", "", "string"},
 			{"value", "", "string"}, {"count", "", "number"}}},
@@ -1001,7 +1001,9 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, invalid("Meta Ads has no table %q", table.Name)
 	case o.name == "ads_pixel_stats":
 		to := metaAdsNow().UTC().Truncate(time.Hour)
-		from := to.AddDate(0, 0, -metaAdsPixelStatsDays)
+		// Meta's lookback starts at the request time, not the hour. Leave
+		// the oldest hour untouched rather than replacing it with a partial count.
+		from := to.AddDate(0, 0, -metaAdsPixelStatsDays).Add(time.Hour)
 		if err := keepUnwrittenBefore(w, from, "start_time"); err != nil {
 			return table, err
 		}
