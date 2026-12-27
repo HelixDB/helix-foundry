@@ -144,7 +144,7 @@ var shopifyOps = []shopifyOp{
 	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
 		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
 			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
-	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true", typename: "Location", table: "locations"}},
+	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true, includeLegacy: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
 	// A card's balance moves as it is spent: read in full.
 	{name: "gift_cards", page: 100, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},

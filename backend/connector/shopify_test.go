@@ -175,7 +175,7 @@ func TestShopifyTablesAndQueries(t *testing.T) {
 		if q := op("payouts").query("", 50, func(scope string) bool { return scope != "read_shopify_payments_bank_accounts" }); strings.Contains(q, "bankAccount") {
 			t.Errorf("the payouts read asks for a bank account the app may not read: %s", q)
 		}
-		if q := op("locations").query("", 100, all); !strings.Contains(q, "locations(first: 100, after: $after, includeInactive: true)") {
+		if q := op("locations").query("", 100, all); !strings.Contains(q, "locations(first: 100, after: $after, includeInactive: true, includeLegacy: true)") {
 			t.Errorf("the locations read = %s", q)
 		}
 		if q := op("orders").query("", 5, all); !strings.Contains(q, "lineItems(first: 2)") || !strings.Contains(q, "transactions(first: 2) { id") {
