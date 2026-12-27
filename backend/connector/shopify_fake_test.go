@@ -25,7 +25,7 @@ var (
 
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
-	"read_inventory", "read_locations", "read_discounts", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
+	"read_inventory", "read_locations", "read_discounts", "read_gift_cards", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
 	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
 	"read_inventory_purchase_orders"}
 
@@ -44,8 +44,11 @@ type shopifyStore struct {
 	mu  sync.Mutex
 	url string
 	// fulfillmentLines are each fulfillment's pages of line items.
-	fulfillmentLines map[string][]string
-	lineReads        int
+	fulfillmentLines  map[string][]string
+	refundLines       map[string][]string
+	deniedRefundLines bool
+	goneRefunds       map[string]bool // deleted since their orders were read
+	lineReads         int
 
 	// clientID set: it takes client credentials and gives token; else it
 	// takes token as a custom app's.
@@ -85,6 +88,7 @@ type shopifyStore struct {
 	noPayments      bool
 	deniedPayments  bool
 	deniedCheckouts bool
+	deniedGiftCards bool
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -288,6 +292,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
 	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
 		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.deniedGiftCards && strings.HasPrefix(q, "query Probe { giftCards("):
+		return `null`, `[{"message":"Access denied for giftCards field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
@@ -314,6 +320,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			s.t.Errorf("order lines asked with %v", vars)
 		}
 		return s.purchaseLines, ""
+	case s.deniedRefundLines && strings.HasPrefix(q, "query Probe") && strings.Contains(q, "refundLineItems"):
+		return `null`, `[{"message":"Access denied for refundLineItems","extensions":{"code":"ACCESS_DENIED"}}]`
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -410,6 +418,30 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return shopifyFakeEmpty(name), ""
 		}
 		return pages[page], ""
+	case strings.HasPrefix(q, "query RefundLines("):
+		if s.deniedRefundLines {
+			return `null`, `[{"message":"Access denied for refundLineItems","extensions":{"code":"ACCESS_DENIED"}}]`
+		}
+		var nodes []string
+		for _, id := range vars["ids"].([]any) {
+			if s.goneRefunds[id.(string)] {
+				nodes = append(nodes, "null")
+				continue
+			}
+			page := `{"nodes":[],"pageInfo":{"hasNextPage":false}}`
+			if pages := s.refundLines[id.(string)]; len(pages) > 0 {
+				page = pages[0]
+			}
+			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"refundLineItems":%s}`, id, page))
+		}
+		return `{"nodes":[` + strings.Join(nodes, ",") + `]}`, ""
+	case strings.HasPrefix(q, "query RefundLinePage("):
+		id := vars["id"].(string)
+		page, _ := strconv.Atoi(vars["after"].(string))
+		if pages := s.refundLines[id]; page < len(pages) && pages[page] != "" {
+			return fmt.Sprintf(`{"node":{"id":%q,"refundLineItems":%s}}`, id, pages[page]), ""
+		}
+		return `{"node":null}`, ""
 	case strings.HasPrefix(q, "query FulfillmentLines("):
 		s.lineReads++
 		var nodes []string
@@ -588,6 +620,8 @@ func shopifyFakeName(q string) string {
 		return "abandoned_checkouts"
 	case "balanceTransactions":
 		return "balance_transactions"
+	case "giftCards":
+		return "gift_cards"
 	case "discountNodes":
 		return "discounts"
 	}
@@ -696,12 +730,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	s.paged["locations"] = []string{
 		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/5","name":"Warehouse","isActive":true}}],` +
 			`"pageInfo":{"hasNextPage":true,"endCursor":"1"}}}`,
-		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/6","name":"Shop","isActive":false}}],` +
+		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/6","name":"Shop","isActive":false,"isFulfillmentService":true}}],` +
 			`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`,
 	}
 	s.paged["discounts"] = []string{`{"discountNodes":{"edges":[{"node":{"__typename":"DiscountNode","id":"gid://shopify/DiscountCodeNode/501",` +
 		`"discount":{"__typename":"DiscountCodeBasic","title":"Welcome","status":"ACTIVE","codesCount":{"count":1},"asyncUsageCount":4}}}],` +
 		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
+	s.bulk["gift_cards"] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901",` +
+		`"initialValue":{"amount":"50.00"},"balance":{"amount":"20.00","currencyCode":"USD"},"enabled":true,"order":{"id":"gid://shopify/Order/2"}}`)
 	s.paged["payouts"] = []string{`{"shopifyPaymentsAccount":{"payouts":{"edges":[{"node":{"__typename":"ShopifyPaymentsPayout",` +
 		`"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID","net":{"amount":"28.83","currencyCode":"USD"},` +
 		`"bankAccount":{"accountNumberLastDigits":"6789"},"summary":{"chargesGross":{"amount":"30.00"}}}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}`}

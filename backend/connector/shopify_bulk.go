@@ -112,7 +112,7 @@ const shopifyAgreementFields = "happenedAt reason ... on RefundAgreement { refun
 var shopifyOps = []shopifyOp{
 	{name: "orders", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "orders",
-			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{shopifyFulfillmentLines},
+			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{shopifyFulfillmentLines, shopifyRefundRestockItems},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
 	// Shopify works an order's visits out after taking it, not always
@@ -144,8 +144,11 @@ var shopifyOps = []shopifyOp{
 	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
 		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
 			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
-	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true", typename: "Location", table: "locations"}},
+	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true, includeLegacy: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
+	// A card's balance moves as it is spent: read in full, and in bulk, as a
+	// paged list ends at 25,000 cards.
+	{name: "gift_cards", bulk: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
 	// Shopify's cost of 1,000.
 	{name: "payouts", page: 50, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("issued_at", shopifyRecent),

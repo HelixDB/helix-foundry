@@ -55,7 +55,7 @@ func (k *shopifyKind) Capture(_ Source, table string) Capture {
 // them in one sync, or with more sales than one table may hold, tries again
 // a day later, not at every sync.
 func (k *shopifyKind) FullReadEvery(table string) time.Duration {
-	if table == shopifyFulfillmentLines || table == shopifySales {
+	if table == shopifyFulfillmentLines || table == shopifyRefundRestockItems || table == shopifySales {
 		return 24 * time.Hour
 	}
 	return 0
@@ -88,7 +88,7 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 // spaced are the tables FullReadEvery spaces that these settings read, each
 // at a time in a cursor.
 func (s ShopifySettings) spaced(at time.Time) map[string]time.Time {
-	tables := map[string]time.Time{shopifyFulfillmentLines: at}
+	tables := map[string]time.Time{shopifyFulfillmentLines: at, shopifyRefundRestockItems: at}
 	if s.Sales {
 		tables[shopifySales] = at
 	}
@@ -178,7 +178,11 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 			reads = append(reads, shopifyRead{op: op, since: at})
 		}
 	}
+	var refunds []shopifyRefundRef
 	write := func(table string, row map[string]any) error {
+		if table == "refunds" && followed[shopifyRefundRestockItems] && !reset[shopifyRefundRestockItems] {
+			refunds = append(refunds, shopifyRefundRefOf(row))
+		}
 		if !followed[table] || reset[table] {
 			return nil
 		}
@@ -218,6 +222,18 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	} else if err != nil {
 		return nil, err
+	}
+	if !reset[shopifyRefundRestockItems] && followed[shopifyRefundRestockItems] {
+		err := c.refundItems(ctx, refunds, write)
+		var alone *TableLimitError
+		if errors.As(err, &alone) {
+			w.Reset(shopifyRefundRestockItems, alone.Message)
+			if at := prev.Tables[shopifyRefundRestockItems]; now.Sub(at) < k.FullReadEvery(shopifyRefundRestockItems) {
+				out.Tables[shopifyRefundRestockItems] = at
+			}
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(out)
 }

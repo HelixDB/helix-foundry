@@ -367,7 +367,7 @@ var klaviyoTables = func() []klaviyoTable {
 			"attributed_campaign_id", "attributed_campaign_message_id", "attributed_flow_id", "attributed_flow_message_id",
 			"properties:"), needs(klaviyoEvents, klaviyoMetrics),
 			[]ForeignKey{foreignKey("metric_id", "metrics", "id"), foreignKey("profile_id", "profiles", "id"),
-				foreignKey("attributed_campaign_message_id", "campaign_messages", "id"),
+				foreignKey("attributed_campaign_id", "campaign_messages", "id"),
 				foreignKey("attributed_flow_message_id", "flow_messages", "id")}},
 		{"metric_daily", []string{"metric_id", "date"}, klaviyoColumns([]string{"metric_id", "date"},
 			klaviyoNumbers(klaviyoMeasurements)...), needs(klaviyoMetrics), []ForeignKey{foreignKey("metric_id", "metrics", "id")}},

@@ -443,6 +443,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
 	need("read_discounts", "discounts")
+	need("read_gift_cards", "gift_cards")
 	if !c.granted("read_shopify_payments") {
 		need("read_shopify_payments_accounts", "payments_balances", "payouts", "balance_transactions", "disputes")
 	}
@@ -479,6 +480,16 @@ func (c *shopifyClient) purchaseOrderAccess(ctx context.Context) (string, error)
 		return shopifyNoPurchaseOrders, nil
 	}
 	return "", err
+}
+
+// giftCardAccess is why the gift cards can't be read, or "": they are
+// protected customer data, and Shopify asks a permission of the app's user.
+func (c *shopifyClient) giftCardAccess(ctx context.Context) (string, error) {
+	reason, err := c.protected(ctx, "giftCards(first: 1) { edges { node { id } } }")
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return shopifyNoGiftCards, nil
+	}
+	return reason, err
 }
 
 // firstCustomer reads one customer, a test's look at what Shopify gives of

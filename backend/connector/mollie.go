@@ -460,8 +460,14 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 	if !t.profileScoped {
 		return k.list(ctx, src, t, path, write)
 	}
-	return k.list(ctx, src, mollieProfiles, mollieProfiles.path, func(profile mollieObject) error {
-		id := profile.text("id")
+	var profiles []string
+	if err := k.list(ctx, src, mollieProfiles, mollieProfiles.path, func(profile mollieObject) error {
+		profiles = append(profiles, profile.text("id"))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range profiles {
 		q, err := url.ParseQuery(t.query)
 		if err != nil {
 			return err
@@ -469,14 +475,22 @@ func (k *mollieKind) readList(ctx context.Context, src Source, t mollieTable, pa
 		q.Set("profileId", id)
 		read := t
 		read.query = q.Encode()
-		return k.list(ctx, src, read, path, func(o mollieObject) error {
+		if err := k.list(ctx, src, read, path, func(o mollieObject) error {
 			if reported := o.text("profileId"); reported != "" && reported != id {
+				// A settlement's payments come back for every profile, whatever
+				// profileId asks for: each row is kept in its own profile's pass.
+				if t.parent == "settlements" && slices.Contains(profiles, reported) {
+					return nil
+				}
 				return refused(nil, "Mollie returned a %s row linked to a different profile", t.name)
 			}
 			o["profileId"] = encodeJSON(id)
 			return write(o)
-		})
-	})
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path string, write func(mollieObject) error) error {
