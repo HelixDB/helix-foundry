@@ -47,6 +47,9 @@ func TestSevdeskFiles(t *testing.T) {
 		case "/Document/16/download":
 			_, _ = w.Write([]byte("no json"))
 			return
+		case "/Document/17/download":
+			w.WriteHeader(http.StatusBadGateway)
+			return
 		case "/Invoice/4/getPdf":
 			id = "14"
 		case "/Document/15/download":
@@ -82,11 +85,12 @@ func TestSevdeskFiles(t *testing.T) {
 
 	limited := sevdeskFilesOf("vouchers")
 	limited.add(map[string]any{"id": "8", "document_id": "15", "voucher_date": "2026-01-08"})
-	if err := c.offer(context.Background(), limited, docs, false); !errors.Is(err, errSevdeskLimited) {
+	if _, err := c.offer(context.Background(), limited, docs); !errors.Is(err, errSevdeskLimited) {
 		t.Fatalf("rate limit: %v", err)
 	}
 
-	// An unreadable answer fails a change read at once, a full read the fifth time.
+	// An unreadable answer is missed but never fails the read; no answer five
+	// times in a row does.
 	broken := func(n int) *sevdeskFiles {
 		f := sevdeskFilesOf("vouchers")
 		for i := range n {
@@ -97,8 +101,15 @@ func TestSevdeskFiles(t *testing.T) {
 	if missed, err := c.offer(context.Background(), broken(1), docs); err != nil || !missed {
 		t.Fatalf("one unreadable answer: %v, %v", missed, err)
 	}
-	if _, err := c.offer(context.Background(), broken(sevdeskFileFailures), docs); err == nil {
-		t.Fatal("five failures in a row passed")
+	if _, err := c.offer(context.Background(), broken(sevdeskFileFailures), docs); err != nil {
+		t.Fatal(err)
+	}
+	down := sevdeskFilesOf("vouchers")
+	for i := range sevdeskFileFailures {
+		down.add(map[string]any{"id": "d" + strconv.Itoa(i), "document_id": "17", "voucher_date": "2026-01-09"})
+	}
+	if _, err := c.offer(context.Background(), down, docs); err == nil {
+		t.Fatal("five unanswered downloads passed")
 	}
 
 	// A voucher that lost its file loses the document.

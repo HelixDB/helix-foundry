@@ -24,7 +24,7 @@ var (
 		Description: "The PDF of each invoice that is no draft, under the invoice's id, as sevdesk renders it."}
 )
 
-// sevdeskFileFailures in a row fail the read.
+// sevdeskFileFailures unanswered downloads in a row fail the read.
 const sevdeskFileFailures = 5
 
 // Streams are the files, when the settings ask for them.
@@ -115,7 +115,8 @@ func (f *sevdeskFiles) gone(id string) {
 // offer fetches and Puts, newest first, each file the stream wants. A file
 // sevdesk no longer has, that its row no longer names or that is no PDF within
 // the cap is dropped; any other failure keeps the held version. A rejected
-// token, a rate limit, the read ending or failures in a row fail the read.
+// token, a rate limit, the read ending or unanswered downloads in a row fail
+// the read.
 // missed says a file went unanswered; one sevdesk refuses (403) doesn't count.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) (missed bool, err error) {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
@@ -146,18 +147,8 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			}
 			continue
 		}
-		if err == nil && status == http.StatusForbidden {
-			continue
-		}
-		var answer struct {
-			Objects struct {
-				Content []byte `json:"content"`
-			} `json:"objects"`
-		}
-		if err != nil || status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
-			if err == nil {
-				err = refused(fmt.Errorf("HTTP %d for %s", status, file.path), "sevdesk failed to answer a file download; Helix will retry")
-			}
+		if err != nil {
+			// No answer (no connection, HTTP 5xx), so in a row it is an outage.
 			if failing++; failing >= sevdeskFileFailures {
 				return missed, err
 			}
@@ -165,6 +156,18 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			continue
 		}
 		failing = 0
+		if status == http.StatusForbidden {
+			continue
+		}
+		var answer struct {
+			Objects struct {
+				Content []byte `json:"content"`
+			} `json:"objects"`
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
+			missed = true
+			continue
+		}
 		pdf := answer.Objects.Content
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 			if err := docs.Drop(f.stream, file.id); err != nil {
