@@ -1163,7 +1163,7 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			body = bounds.body(body)
 		}
 	}
-	var gate func(context.Context) (func(time.Duration), error)
+	var gate func(context.Context) (func(time.Duration), bool, error)
 	if r.childGate != nil {
 		gate = r.childGate.acquire
 	}

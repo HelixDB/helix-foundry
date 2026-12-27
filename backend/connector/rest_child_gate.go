@@ -15,17 +15,18 @@ type restChildGate struct {
 	until    time.Time
 }
 
-func (g *restChildGate) acquire(ctx context.Context) (func(time.Duration), error) {
+func (g *restChildGate) acquire(ctx context.Context) (func(time.Duration), bool, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		g.mu.Lock()
 		wait := time.Until(g.until)
-		if g.until.IsZero() || g.inFlight == 0 && wait <= 0 {
+		serial := !g.until.IsZero()
+		if !serial || g.inFlight == 0 && wait <= 0 {
 			g.inFlight++
 			g.mu.Unlock()
-			return g.release, nil
+			return g.release, serial, nil
 		}
 		changed := g.changed
 		g.mu.Unlock()

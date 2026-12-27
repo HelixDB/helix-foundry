@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,4 +82,36 @@ func TestRESTChildrenBackOffTogether(t *testing.T) {
 	// Only attempts already admitted before the first 429 may be throttled.
 	require.Positive(t, limited.Load())
 	require.LessOrEqual(t, limited.Load(), int32(3))
+}
+
+func TestRESTChildKeepsItsTurnOnQuotaRetry(t *testing.T) {
+	const window = 20 * time.Millisecond
+	backoff := retryBackoff
+	retryBackoff = func(_ int, _ string) time.Duration { return window }
+	t.Cleanup(func() { retryBackoff = backoff })
+
+	var mu sync.Mutex
+	var next time.Time
+	throttled := map[string]int{}
+	root, child, err := syncRESTChildren(t, 60, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if now.Before(next) {
+			throttled[r.URL.Path]++
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		next = now.Add(window)
+		_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}]}`))
+	})
+	require.NoError(t, err)
+	require.Equal(t, 60, root)
+	require.Equal(t, 120, child)
+	require.NotEmpty(t, throttled)
+	for path, count := range throttled {
+		// One refusal is possible before serial admission, one after.
+		require.LessOrEqual(t, count, 2, "%s lost its retry window", path)
+	}
 }
