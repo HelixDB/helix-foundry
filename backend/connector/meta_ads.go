@@ -129,6 +129,8 @@ const (
 	// metaAdsPixelStatsDays are the days of a pixel's event stats a read
 	// keeps: ads_pixel_stats holds those days, read again at every sync.
 	metaAdsPixelStatsDays = 7
+	// metaAdsShortPage is about as short as a page Meta finds too heavy is cut.
+	metaAdsShortPage = 25
 )
 
 var (
@@ -1753,6 +1755,14 @@ func (c *metaAdsClient) call(ctx context.Context, method, path string, query url
 func (c *metaAdsClient) list(ctx context.Context, path string, query url.Values, each func(map[string]any) error) error {
 	for after := ""; ; {
 		rows, next, err := c.page(ctx, path, query, after)
+		if metaAdsTooMuchAtOnce(err) {
+			// A page too heavy for Meta is asked for again, half as long.
+			if limit, _ := strconv.Atoi(query.Get("limit")); limit > metaAdsShortPage {
+				query = maps.Clone(query)
+				query.Set("limit", strconv.Itoa(limit/2))
+				continue
+			}
+		}
 		if err != nil {
 			return err
 		}
