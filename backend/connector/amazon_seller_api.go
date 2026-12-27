@@ -624,9 +624,10 @@ func (s amazonReportSpec) String() string {
 	return s.Type + " from " + s.Start.Format(time.DateOnly) + " to " + s.End.Format(time.DateOnly)
 }
 
-// reports requests specs and writes each one's rows in order, with Amazon
-// building up to amazonReportsAhead of them at once. A report Amazon
-// cancels had no data in its range.
+// reports requests specs and writes each one's rows in order. A cancelled
+// report is ambiguous: Amazon may have found no data or cancelled it before
+// processing. Retry just that spec once; a second cancellation is only
+// presumed empty. A replacement snapshot cannot safely make that assumption.
 func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
 	ids, made := make([]string, len(specs)), 0
 	for i, spec := range specs {
@@ -637,12 +638,39 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			}
 			ids[made] = id
 		}
-		doc, err := c.awaitReport(ctx, spec, ids[i])
-		if err != nil {
-			return err
+		id := ids[i]
+		var doc string
+		var err error
+		for attempt := 1; attempt <= 2; attempt++ {
+			var status string
+			doc, status, err = c.awaitReport(ctx, spec, id)
+			if err != nil && (status == "" || attempt == 2) {
+				return err
+			}
+			if doc != "" {
+				break
+			}
+			message := "amazon: report ended without a document"
+			if status == "CANCELLED" && attempt == 2 {
+				message = "amazon: ended without a report, presumably empty"
+			}
+			log.From(ctx).Warn(message, "status", status, "report_type", spec.Type, "report_id", id,
+				"marketplace_ids", spec.Marketplaces, "start", spec.Start, "end_exclusive", spec.End, "attempt", attempt)
+			if attempt == 1 {
+				if err := amazonSleep(ctx, amazonPoll); err != nil {
+					return err
+				}
+				id, err = c.createReport(ctx, spec)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if doc == "" {
-			log.From(ctx).Warn("amazon: a report was cancelled, so its range reads as no data", "report", spec.String())
+			switch spec.Type {
+			case amazonListings, amazonFeePreview, amazonStranded, amazonSellerPerformance:
+				return refused(nil, "Amazon cancelled the replacement report %s (%s) for %v twice; the stored snapshot was kept", spec, id, spec.Marketplaces)
+			}
 			continue
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
@@ -676,10 +704,9 @@ func (c *amazonClient) createReport(ctx context.Context, spec amazonReportSpec) 
 }
 
 // awaitReport polls a report until Amazon has built it and returns its
-// document's id: empty for a report Amazon cancelled (no data in its
-// range). One that failed, or took longer than amazonReportWait, is
-// refused, so the sync tries again.
-func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (string, error) {
+// document's ID, or empty when Amazon returns CANCELLED. Reports that
+// failed or took longer than amazonReportWait are refused.
+func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (string, string, error) {
 	deadline := time.Now().Add(amazonReportWait)
 	defer reportWait(ctx)()
 	for {
@@ -688,31 +715,31 @@ func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, i
 			ReportDocumentID string `json:"reportDocumentId"`
 		}
 		if err := c.call(ctx, "getReport", http.MethodGet, "/reports/2021-06-30/reports/"+url.PathEscape(id), nil, nil, nil, &r); err != nil {
-			return "", err
+			return "", "", err
 		}
 		switch r.ProcessingStatus {
 		case "DONE":
 			if r.ReportDocumentID == "" {
-				return "", fmt.Errorf("amazon report %s is done without a document", id)
+				return "", "", fmt.Errorf("amazon report %s is done without a document", id)
 			}
-			return r.ReportDocumentID, nil
+			return r.ReportDocumentID, r.ProcessingStatus, nil
 		case "CANCELLED":
-			return "", nil
+			return "", r.ProcessingStatus, nil
 		case "FATAL":
 			why := ""
 			if r.ReportDocumentID != "" {
 				why = c.errorDocument(ctx, "getReportDocument", "/reports/2021-06-30/documents/"+url.PathEscape(r.ReportDocumentID))
 			}
-			return "", refused(nil, "Amazon could not build the report %s%s; Helix will retry", spec, amazonBecause(why))
+			return "", r.ProcessingStatus, refused(nil, "Amazon could not build the report %s%s (report %s, marketplaces %v); Helix will retry", spec, amazonBecause(why), id, spec.Marketplaces)
 		case "IN_QUEUE", "IN_PROGRESS":
 		default:
-			return "", fmt.Errorf("amazon report %s has status %q", id, r.ProcessingStatus)
+			return "", "", fmt.Errorf("amazon report %s has status %q", id, r.ProcessingStatus)
 		}
 		if time.Now().After(deadline) {
-			return "", refused(nil, "Amazon took over %s to build the report %s; Helix will retry", amazonReportWait, spec)
+			return "", "TIMEOUT", refused(nil, "Amazon took over %s to build the report %s (report %s, marketplaces %v); Helix will retry", amazonReportWait, spec, id, spec.Marketplaces)
 		}
 		if err := amazonSleep(ctx, amazonPoll); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 }

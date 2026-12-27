@@ -67,6 +67,7 @@ type amazonFakeReport struct {
 	options      map[string]string
 	marketplaces []string
 	polls        int
+	cancelled    bool
 }
 
 // amazonFake is a seller's Selling Partner API and Login with Amazon: its
@@ -82,6 +83,7 @@ type amazonFake struct {
 	limited      map[string]int    // an operation's next answers are 429
 	failing      map[string]int    // an operation's next answers are 503
 	status       map[string]string // a report type's final status (default DONE)
+	cancelFirst  string            // cancel the next created report of this type
 	charset      string            // the report documents' charset (default UTF-8)
 	truncate     bool              // gzip report documents cut short
 	expired      string            // every SP-API answer is 403 with these details
@@ -275,6 +277,10 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		end, _ := time.Parse(time.RFC3339, create.End)
 		id := "r" + strconv.Itoa(len(f.reports)+1)
 		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
+		if f.cancelFirst == create.ReportType {
+			f.reports[id].cancelled = true
+			f.cancelFirst = ""
+		}
 		f.json(w, http.StatusAccepted, map[string]any{"reportId": id})
 	case op == "getReport":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/reports/")
@@ -283,6 +289,9 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		status := "IN_PROGRESS"
 		if rep.polls > 1 {
 			status = cmpString(f.status[rep.typ], "DONE")
+			if rep.cancelled {
+				status = "CANCELLED"
+			}
 		}
 		body := map[string]any{"reportId": id, "processingStatus": status}
 		if status == "DONE" || status == "FATAL" {
@@ -984,17 +993,57 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatalf("keys = %v; every line keeps a key of its own", keys)
 		}
 	})
-	t.Run("a report Amazon cancels had no data; one that failed refuses", func(t *testing.T) {
+	t.Run("a cancelled report is retried without requesting the successful windows again", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.cancelFirst = amazonOrdersByDate
+		f.orders = []amazonOrder{{"303-1", "SKU-A", "Amazon.de", "Bonn", time.Now().UTC().AddDate(0, 0, -2), time.Time{}}}
+		rows, err := amazonSync(t, f, "", "order_items")
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows = %v, %v", rows, err)
+		}
+		var retries int
+		for _, a := range f.reports {
+			if !a.cancelled {
+				continue
+			}
+			for _, b := range f.reports {
+				if !b.cancelled && b.typ == a.typ && b.start.Equal(a.start) && b.end.Equal(a.end) &&
+					slices.Equal(b.marketplaces, a.marketplaces) {
+					retries++
+				}
+			}
+		}
+		if retries != 1 {
+			t.Fatalf("retried windows = %d; want 1", retries)
+		}
+	})
+	t.Run("a report Amazon cancels twice is only presumed empty", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
 		var logs bytes.Buffer
 		k, sink := f.kind(), &rowSink{}
 		ctx := log.Into(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
-		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 0 {
+		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || !sink.unwritten || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
-		if want := "report was cancelled, so its range reads as no data\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
-			t.Fatalf("logs = %s", logs.String())
+		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "presumably empty"} {
+			if !strings.Contains(logs.String(), want) {
+				t.Fatalf("missing %q in %s", want, logs.String())
+			}
+		}
+		for _, report := range f.reports {
+			if report.typ != amazonOrdersByDate {
+				continue
+			}
+			copies := 0
+			for _, other := range f.reports {
+				if other.typ == report.typ && report.start.Equal(other.start) && report.end.Equal(other.end) && slices.Equal(report.marketplaces, other.marketplaces) {
+					copies++
+				}
+			}
+			if copies != 2 {
+				t.Fatalf("window %v requested %d times", report, copies)
+			}
 		}
 		f.status[amazonOrdersByDate] = "FATAL"
 		_, err := amazonSync(t, f, "", "order_items")
