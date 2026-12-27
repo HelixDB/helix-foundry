@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/events"
-	"github.com/helixdb/helix-foundry/backend/gateway"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/events"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Unimplemented is a Store whose every method panics. Tests embed it and
@@ -530,6 +530,11 @@ func (u Unimplemented) ListFoundryDocumentPurges(context.Context, time.Time, int
 	u.unimplemented("ListFoundryDocumentPurges")
 	return nil, nil
 }
+func (u Unimplemented) SetConnectorDocumentsOverCap(context.Context, string, string, int64, string, string) error {
+	u.unimplemented("SetConnectorDocumentsOverCap")
+	return nil
+}
+
 func (u Unimplemented) EnsureConnectorDocumentSet(context.Context, *model.FoundryDocumentSet, string, string) (string, error) {
 	u.unimplemented("EnsureConnectorDocumentSet")
 	return "", nil

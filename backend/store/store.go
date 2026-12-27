@@ -15,16 +15,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/events"
-	"github.com/helixdb/helix-foundry/backend/gateway"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/events"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // ErrNotFound means the row is absent, or a guarded write's guard did not hold.
@@ -485,6 +485,7 @@ type Store interface {
 	ClearConnectorCursor(ctx context.Context, connectorID string, cursor json.RawMessage) error
 	DeleteReplacedSnapshot(ctx context.Context, id string) error
 	DeleteConnectorChangeBatch(ctx context.Context, id string) error
+	SetConnectorDocumentsOverCap(ctx context.Context, workspaceID, setID string, count int64, syncID, workerID string) error
 	EnsureConnectorDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, syncID, workerID string) (string, error)
 	ReserveConnectorDocuments(ctx context.Context, workspaceID string, ids []string, syncID, workerID string) error
 	PublishConnectorDocuments(ctx context.Context, p model.ConnectorDocumentsPublish, syncID, workerID string) ([]model.FoundryDocumentRead, error)

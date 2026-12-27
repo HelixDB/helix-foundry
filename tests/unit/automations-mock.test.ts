@@ -8,8 +8,8 @@ import { routes } from "../../mock/routes";
 import { pastRuns } from "../../mock/routes/automations";
 import { config, db, resetState } from "../../mock/state";
 
-// The mock's automations behave as the backend's (backend/api/automations.go,
-// store/foundry_automations.go, workers/foundry-automation-worker): a new
+// The mock's automations behave as the backend's (backend/server/api/automations.go,
+// store/foundry_automations.go, server/workers/foundry-automation-worker): a new
 // one, and one whose steps changed, waits for its owner's approval; only
 // its owner approves, runs and resumes it; a run walks its steps a step at a
 // time; a schedule fires once when its time came; an event trigger fires

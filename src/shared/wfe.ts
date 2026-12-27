@@ -1147,12 +1147,15 @@ export type ConnectorKindName =
   | "triple_whale"
   | "meta_ads"
   | "google_ads"
+  | "microsoft_ads"
   | "amazon_seller"
   | "paypal"
+  | "mollie"
   | "sevdesk"
   | "dealhub"
   | "apollo"
   | "rest"
+  | "ebay"
   | "clay";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -1365,6 +1368,8 @@ export type TripleWhaleConnectorConfig = {
   // First day kept, YYYY-MM-DD, from 2000-01-01; empty is a year before the
   // connector was made.
   historyStart?: string;
+  // Also read spend, impressions and clicks by campaign and day.
+  campaigns?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
@@ -1690,8 +1695,10 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
-  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years back.
+  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
+  // Also sync sales: one row per sale of every order's agreements.
+  sales?: boolean;
 };
 /**
  * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key
@@ -1747,6 +1754,15 @@ export type MetaAdsConnectorConfig = {
   // product_items; needs catalog_management.
   catalogIds?: string[];
 };
+type MicrosoftAdsConnectorConfig = {
+  clientId?: string;
+  customerId?: string;
+  accountId?: string;
+  historyStart?: string;
+  /** Write only. */
+  credentialsJson?: string;
+};
+
 /**
  * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
  * Ads API with the customer's own Google credential (no developer token):
@@ -1810,6 +1826,33 @@ export type PayPalConnectorConfig = {
   clientSecret?: string;
   startDate?: string;
   endDate?: string;
+};
+/**
+ * v1EbayConnectorConfig: an eBay seller account read through the seller's
+ * own production keyset: orders with their line items and shipping
+ * fulfillments, payment disputes, Finances transactions with their fees,
+ * payouts, the seller's funds, returns, cancellations and item-not-received
+ * inquiries with their line items, and the feedback the seller received. No
+ * buyer's name, address, email or username is stored.
+ */
+export type EbayConnectorConfig = {
+  // The keyset's App ID (Client ID), a production one (no -SBX-).
+  clientId?: string;
+  // Write-only: the keyset's Cert ID (Client Secret). Sent with
+  // refreshToken, or neither to keep the stored pair.
+  clientSecret?: string;
+  // Write-only: the user refresh token the seller's consent gave the
+  // keyset (v^1.1#…). It lasts 18 months.
+  refreshToken?: string;
+  // Write-only: a Key Management API signing key's private key, for
+  // Finances of sellers in the EU or the UK. Sent with signingJwe, or
+  // neither.
+  signingPrivateKey?: string;
+  // Write-only: the signing key's JWE.
+  signingJwe?: string;
+  // YYYY-MM-DD, the first day read; comes back filled (two years before
+  // the connection was made when left empty).
+  historyStart?: string;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -1993,12 +2036,15 @@ export type ConnectorConfig = (
   | { tripleWhale: TripleWhaleConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
+  | { microsoftAds: MicrosoftAdsConnectorConfig }
   | { amazonSeller: AmazonSellerConnectorConfig }
   | { paypal: PayPalConnectorConfig }
+  | { mollie: { apiKey?: string } }
   | { sevdesk: SevdeskConnectorConfig }
   | { dealhub: DealhubConnectorConfig }
   | { apollo: ApolloConnectorConfig }
   | { clay: ClayConnectorConfig }
+  | { ebay: EbayConnectorConfig }
 ) & { excludedTables?: ConnectorExcludedTables };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
@@ -3235,7 +3281,7 @@ export type AgentDraftView = {
 };
 
 /**
- * agent_bundle (the backend's ontologyagent Definition):
+ * agent_bundle (the backend's engine Definition):
  * the ontology agent's draft as its start turn rendered it.
  */
 export type AgentBundleDefinition = {
@@ -4277,6 +4323,8 @@ export type DocumentSetConnector = {
   // A sync of changes may add past it until the next one, except in an API
   // source's set, which never holds more.
   maxDocuments?: number;
+  // int64: documents offered past the limit on the stream's last full read.
+  overCap?: string;
   // The connector's name when the set was read.
   connectorName?: string;
   // The connector's kind (granola, events); it never changes.
@@ -5540,7 +5588,8 @@ export type FoundryAgentTurn = {
 /**
  * v1FoundryAgentEffort: how hard a turn's model reasons, as its person
  * picked it. UNSPECIFIED (also when missing) is the model's default:
- * Foundry's worker runs Claude without thinking and the OpenAI wires at
+ * Foundry's worker runs Claude without thinking or, by the model, at low
+ * (Sonnet 5.5, Opus 5 and those that always think), and the OpenAI wires at
  * low; a helper, its CLI's default.
  */
 export type FoundryAgentEffort =
@@ -5642,7 +5691,7 @@ export type AgentConnectorRef = AgentRef & { kind?: string; sample?: true };
 export type AgentVersionRef = { id: string; number?: number };
 /**
  * A kind of what a version defines (the backend's
- * ontologyagent.DefinitionKind), in the order lists keep them.
+ * engine.DefinitionKind), in the order lists keep them.
  */
 export type DefinitionKind =
   | "type"
@@ -6259,7 +6308,7 @@ export type AgentEvent =
 
 // ---------------------------------------------------------------- Dashboards
 // Routes under /v1/workspaces/{workspaceId}/foundry/dashboards...
-// (backend/api/dashboards.go, backend/dashboard): tiles of typed queries over
+// (backend/server/api/dashboards.go, backend/dashboard): tiles of typed queries over
 // ontologies' loads, shown as tables and charts. A dashboard holds queries,
 // never data: the viewer reads each tile through the tile's load's :read
 // (POST .../ontologies/{ontologyId}/loads/{loadId}:read, a tile's
@@ -6515,7 +6564,7 @@ export type DashboardSnapshot = {
 
 // ---------------------------------------------------------------- Automations
 // Routes under /v1/workspaces/{workspaceId}/foundry/automations...
-// (backend/api/automations.go, backend/automation): a person's graph of
+// (backend/server/api/automations.go, backend/automation): a person's graph of
 // steps Foundry runs as them, its owner, when its trigger fires. Every member
 // lists and reads every automation and creates their own; only its owner
 // edits, approves, resumes and runs one; its owner or an owner or admin
@@ -7372,7 +7421,7 @@ export type ListReviewLabelsResponse = {
 
 // ---------------------------------------------------------------- Ontology: review cards
 // The review walk's cards, kept by the graph worker's index of each live
-// load (backend/reviewcards): one card a decision, its reviews read from the
+// load (backend/ontology/reviewcards): one card a decision, its reviews read from the
 // load by key. A card is open while no decision decides it and no spot
 // check drew it.
 

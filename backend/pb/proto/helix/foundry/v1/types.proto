@@ -58,11 +58,11 @@ message FoundryCatalogPlan {
 
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
-  // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
+  // stripe, mollie, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller, paypal, triple_whale, sevdesk, dealhub,
-  // apollo, rest, clay or events.
+  // meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,
+  // dealhub, apollo, rest, ebay, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -786,8 +786,9 @@ message ConvexConnectorConfig {
 
 // ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
 // API (2026-10), its large tables with bulk operations: its orders with
-// their lines, shipping lines, transactions, refunds (to the line), returns
-// and fulfillments; customers; products, variants and inventory;
+// their lines, shipping lines, transactions, refunds (to the line), returns,
+// fulfillments and their lines, and first and last visits; abandoned
+// checkouts; customers; products, variants and inventory; purchase orders;
 // discounts; locations; and Shopify Payments payouts, balance transactions
 // and disputes, as far as the app's access scopes and protected customer
 // data access allow. Plans that follow changes read orders, customers and
@@ -805,9 +806,13 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
-  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
-  // before the day the connector is saved. It does not bound other tables.
+  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank
+  // defaults to two years before the day the connector is saved. It does not bound other tables.
   string history_start = 4;
+  // Also sync sales: one row per sale of every order's agreements, its
+  // order's, edits', refunds' and returns'. The largest table: a store with
+  // more sales than one table may hold fails that table alone.
+  bool sales = 5;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
@@ -941,7 +946,8 @@ message AmazonSellerConnectorConfig {
   string history_start = 6;
   // Optional tables to read, none by default: transaction_breakdowns
   // (each transaction's fees and charges, a row each), the FBA report
-  // streams fba_fee_estimates, storage_fees, long_term_storage_fees,
+  // streams fba_fee_estimates, fba_inventory_ledger (daily by the country
+  // the stock is in), storage_fees, long_term_storage_fees,
   // storage_overage_fees, reimbursements, removal_orders,
   // removal_shipments, stranded_inventory and replacements (North America
   // and India), and the Selling Partner Insights streams seller_feedback
@@ -967,6 +973,35 @@ message SevdeskConnectorConfig {
   // Tables to sync, such as vouchers and voucher_positions; empty means
   // every table. A test and every sync ask sevdesk for these lists alone.
   repeated string tables = 2;
+}
+
+// EbayConnectorConfig reads an eBay seller account through the seller's own
+// production keyset: orders with their line items and shipping fulfillments,
+// payment disputes, Finances transactions with their fees, payouts, the
+// seller's funds, returns, cancellations and item-not-received
+// inquiries with their line items, and the feedback the seller received with
+// its rating summaries. No buyer's name, address, email or username is
+// stored.
+message EbayConnectorConfig {
+  // The keyset's App ID (Client ID), a production one (no -SBX-).
+  string client_id = 1;
+  // The keyset's Cert ID (Client Secret); write-only.
+  string client_secret = 2;
+  // The user refresh token the seller's consent gave the keyset (v^1.1#…),
+  // with the scopes the guide lists; write-only. It lasts 18 months, and a
+  // change of the seller's eBay username or password ends it.
+  string refresh_token = 3;
+  // The private key of a Key Management API signing key (ED25519 or RSA, PEM
+  // or base64); write-only. Finances answers sellers domiciled in the EU or
+  // the UK only to requests it signs. Sent with signing_jwe, or neither.
+  string signing_private_key = 4;
+  // The signing key's JWE (the x-ebay-signature-key header); write-only.
+  string signing_jwe = 5;
+  // First day of history, YYYY-MM-DD; empty is two years before the
+  // connector was made. eBay serves orders 2 years back, returns,
+  // cancellations, inquiries and payment disputes 18 months and Finances 5
+  // years, whatever this says.
+  string history_start = 6;
 }
 
 // DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line
@@ -1011,6 +1046,9 @@ message TripleWhaleConnectorConfig {
   string timezone = 4;
   // The first shop day kept (YYYY-MM-DD); a year before today when empty.
   string history_start = 5;
+  // Also read spend, impressions and clicks by campaign and day, two
+  // requests a day of history at every sync.
+  bool campaigns = 6;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
@@ -1058,10 +1096,12 @@ message ConnectorConfig {
     DealhubConnectorConfig dealhub = 42;
     ApolloConnectorConfig apollo = 43;
     ClayConnectorConfig clay = 44;
-    // 46 is taken by a kind that has yet to land.
     TripleWhaleConnectorConfig triple_whale = 47;
     RESTConnectorConfig rest = 48;
     PayPalConnectorConfig paypal = 45;
+    MollieConnectorConfig mollie = 46;
+    MicrosoftAdsConnectorConfig microsoft_ads = 49;
+    EbayConnectorConfig ebay = 50;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not
@@ -2524,6 +2564,9 @@ message FoundryDocumentSetConnector {
   // starts, and a sync a person starts still writes them. False for a set
   // without an allowance.
   bool paused = 8;
+  // Documents the last full read of this stream offered past its limit.
+  // A sync of changes leaves this count alone.
+  int64 over_cap = 9;
 }
 
 // FoundryDocumentSetReader is an ontology that reads a document set.
@@ -4941,8 +4984,9 @@ message FoundryAgentModel {
 // FoundryAgentEffort is how hard a turn's model reasons, as its person
 // picked it.
 enum FoundryAgentEffort {
-  // No pick: the model's default. Foundry's worker runs Claude without
-  // thinking and the OpenAI wires (OpenAI, Azure OpenAI, an
+  // No pick: the model's default. Foundry's worker runs Claude
+  // without thinking or, by the model, at low (Sonnet 5.5, Opus 5 and those
+  // that always think), and the OpenAI wires (OpenAI, Azure OpenAI, an
   // OpenAI-compatible server) at low; a helper runs its CLI's default.
   FOUNDRY_AGENT_EFFORT_UNSPECIFIED = 0;
   FOUNDRY_AGENT_EFFORT_LOW = 1;
@@ -5802,6 +5846,12 @@ message PayPalConnectorConfig {
   string end_date = 4;
 }
 
+// MollieConnectorConfig reads an organization's payments and settlement data.
+message MollieConnectorConfig {
+  // Scoped advanced access token; write-only.
+  string api_key = 1;
+}
+
 // RESTConnectorConfig reads JSON from one public HTTPS origin.
 message RESTConnectorConfig {
   // A non-secret JSON definition (origin, auth mode, root table, optional
@@ -5811,4 +5861,17 @@ message RESTConnectorConfig {
   // OAuth 2 client_id:client_secret, with :refresh_token for that grant.
   // Write-only.
   string credential = 2;
+}
+
+// MicrosoftAdsConnectorConfig reads daily campaign performance for one
+// Microsoft Advertising account through Reporting v13.
+message MicrosoftAdsConnectorConfig {
+  string client_id = 1;
+  string customer_id = 2;
+  string account_id = 3;
+  // Optional YYYY-MM-DD. By default the last 90 settled days are read.
+  string history_start = 4;
+  // Write only: JSON with client_secret, refresh_token and developer_token.
+  // Omit when updating the settings to retain the existing credential.
+  string credentials_json = 5;
 }

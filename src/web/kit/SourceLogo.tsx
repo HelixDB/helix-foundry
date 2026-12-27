@@ -1,12 +1,14 @@
 import {
   Braces,
   ChartNoAxesCombined,
+  ChartNoAxesColumn,
   Database,
   FileUp,
   Globe2,
   ReceiptText,
   Rocket,
   Sheet,
+  Store,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -99,12 +101,15 @@ const labels: Record<string, string> = {
   klaviyo: "Klaviyo",
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
+  microsoft_ads: "Microsoft Ads",
   amazon_seller: "Amazon Seller Central",
   triple_whale: "Triple Whale",
   paypal: "PayPal",
+  mollie: "Mollie",
   sevdesk: "sevdesk",
   dealhub: "DealHub",
   apollo: "Apollo",
+  ebay: "eBay",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -139,8 +144,13 @@ const generic: Record<string, LucideIcon> = {
   // (public/connectors/README.md).
   dealhub: ReceiptText,
   paypal: ReceiptText,
+  mollie: ReceiptText,
   // Apollo licenses no logo file: a generic rocket stands for it.
   apollo: Rocket,
+  microsoft_ads: ChartNoAxesColumn,
+  // eBay allows its logo only under a written licence
+  // (public/connectors/README.md): a generic storefront stands for it.
+  ebay: Store,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

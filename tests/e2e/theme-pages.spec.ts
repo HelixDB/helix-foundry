@@ -107,6 +107,24 @@ test("every main page in both themes", async ({ page }, info) => {
   await mock.configure({ loadStepMs: 100, askStepMs: 100, agentStepMs: 100 });
   const failures: string[] = [];
   const shoot = async (name: string) => {
+    // The page scrolls no further than the shell: nothing hidden, clipped
+    // or moved (a screen reader's table, a rolling number's strip) may
+    // stretch it, or the sticky sidebars ride away with the shell.
+    const past = await page.evaluate(() => {
+      const shell = document.querySelector(".hf-shell");
+      if (!shell) return null;
+      const end = shell.getBoundingClientRect().bottom + scrollY;
+      if (document.documentElement.scrollHeight <= Math.ceil(end) + 1)
+        return null;
+      let far: Element | null = null,
+        bottom = end;
+      for (const e of document.querySelectorAll("body *")) {
+        const b = e.getBoundingClientRect().bottom + scrollY;
+        if (b > bottom) [far, bottom] = [e, b];
+      }
+      return `${Math.round(bottom - end)}px by ${far?.tagName.toLowerCase()}.${String(far?.className).replaceAll(" ", ".")}`;
+    });
+    if (past) failures.push(`${name}: scrolls past the shell, ${past}`);
     for (const theme of THEMES) {
       await page.evaluate((t) => {
         localStorage.setItem("foundry.theme", t);

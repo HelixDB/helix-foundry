@@ -1039,6 +1039,81 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Mollie with settlement-only read access", async ({ page }) => {
+  const token = "synthetic-settlements-only";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=mollie");
+  await addData(page).getByLabel("Advanced access token").fill(token);
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /^current_settlements/ }),
+  ).toBeChecked();
+  await expect(addData(page).locator(".dc-unavailable")).toContainText(
+    "payments.read",
+  );
+  await addData(page)
+    .getByRole("checkbox", { name: /^settlements/ })
+    .uncheck();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(1);
+  await expect(tables).toContainText("current_settlements");
+  for (const body of bodies) expect(body).not.toContain(token);
+});
+
+test("connects an eBay seller in the EU, whose Finances tables take a signing key", async ({
+  page,
+}) => {
+  // The keyset's parts, built here: no vendor's pattern.
+  const secrets = {
+    cert: "PRD-" + "c3rt".repeat(4),
+    token: "v^1.1#i^1#" + "euseller" + "mockrefresh9f2a",
+    key: "mock-signing-key",
+  };
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=ebay");
+  const form = addData(page);
+  await form.getByLabel("App ID (Client ID)").fill("Acme-Foundry-PRD-0a1b2c3d");
+  await form.getByLabel("Cert ID (Client Secret)").fill(secrets.cert);
+  await form.getByLabel("User refresh token").fill(secrets.token);
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("checkbox", { name: /^orders/ })).toBeChecked();
+  await expect(form.locator(".dc-unavailable")).toContainText(
+    "eBay requires signed Finances requests for sellers in the EU and the UK",
+  );
+
+  await form.getByText("Signing key (sellers in the EU or the UK)").click();
+  // Clearing a key to paste another leaves its fields open.
+  await form.getByLabel("Private key").fill("wrong-key");
+  await form.getByLabel("Private key").fill("");
+  await expect(form.getByLabel("JWE", { exact: true })).toBeVisible();
+  await form.getByLabel("Private key").fill(secrets.key);
+  await form.getByLabel("JWE", { exact: true }).fill("a.b.c.d.e");
+  await test();
+  await expect(
+    form.getByRole("checkbox", { name: /^transactions/ }),
+  ).toBeChecked();
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("checkbox", { name: /^feedback_rating/ }).uncheck();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(16);
+  await expect(tables).toContainText("payouts");
+  for (const body of bodies)
+    for (const secret of Object.values(secrets))
+      expect(body).not.toContain(secret);
+});
+
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
   page,
 }) => {
@@ -2667,6 +2742,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("read_all_orders");
+  await expect(guide).toContainText("current balance per currency");
   await expect(guide).toContainText("Protected customer data");
   await expect(guide).toContainText("Enable bulk queries");
   await expect(
@@ -2696,8 +2772,13 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(form.getByRole("alert")).toContainText("Enable bulk queries");
   // Without read_all_orders the order tables are read, with a warning.
   await key.fill(secret("e2eShopifynoallnopayments"));
+  // The sales table is off until it is chosen.
+  const sales = form.getByRole("checkbox", { name: /^Sales/ });
+  await expect(sales).not.toBeChecked();
+  await sales.check();
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "payments_balances: the store doesn't use Shopify Payments",
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
@@ -2718,7 +2799,59 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   expect(
     bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
   ).toBe(true);
+  await expect(page.getByText("Optional tables")).toBeVisible();
+  expect(bodies.some((body) => body.includes('"sales":true'))).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
+});
+
+test("connects Microsoft Ads without returning its delegated credential", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=microsoft_ads");
+  const form = addData(page);
+  await form
+    .getByLabel("Entra application (client) ID")
+    .fill("01234567-89ab-cdef-0123-456789abcdef");
+  await form.getByLabel("Manager customer ID").fill("101");
+  await form.getByLabel("Advertiser account ID").fill("202");
+  const secrets = [
+    ["Client secret", "msads-fixture-client"],
+    ["Refresh token", "msads-fixture-refresh"],
+    ["Developer token", "msads-fixture-developer"],
+  ] as const;
+  for (const [label, value] of secrets)
+    await form.getByLabel(label, { exact: true }).fill(value);
+  await expect(form).toContainText("A refresh token lasts about 90 days");
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  await refresh.fill("msads-expired");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "get a new refresh token and enter it with the client secret and developer token",
+  );
+  await refresh.fill("msads-fixture-refresh");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByRole("checkbox", { name: /^campaign_daily\b/ }),
+  ).toBeChecked();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(header(page)).toContainText("Account 202");
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Microsoft Ads" });
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveValue("202");
+  await expect(edit.getByLabel("Advertiser account ID")).toHaveAttribute(
+    "readonly",
+    "",
+  );
+  for (const [label, value] of secrets) {
+    await expect(edit.getByLabel(label, { exact: true })).toHaveValue("");
+    expect(bodies.join(" ")).not.toContain(value);
+  }
 });
 
 test("connects Google Ads with an OAuth client, its manager account and its history", async ({
@@ -2850,6 +2983,10 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
     /^financial_event_groups: /,
     /^settlement_lines: /,
   ]);
+  const ledger = form.getByRole("checkbox", { name: /^FBA inventory ledger/ });
+  await expect(ledger).not.toBeChecked();
+  await ledger.check();
+  await form.getByLabel("Months of monthly reports (optional)").fill("2");
   await refreshToken.fill(token("e2eAmazonToken"));
   await test();
   await form.getByRole("button", { name: /^Connect and sync/ }).click();

@@ -179,7 +179,7 @@ type OnboardingConfig struct {
 	Research CompanyResearchConfig `koanf:"research"`
 }
 
-// CompanyResearchConfig bounds company research (api/company_research.go):
+// CompanyResearchConfig bounds company research (server/api/company_research.go):
 // the API's model calls that read a company's website and draft a new
 // ontology's goal, at once, on the workspace's model; and, apart from
 // those, plan advice (foundry.ontology.plan_advice, AdviseOntologyPlan).
@@ -210,7 +210,7 @@ func (r CompanyResearchConfig) validate(key string) error {
 }
 
 // AutomationsConfig drives automations (package automation,
-// api/automations.go, the foundry-automation-worker): a person's graph of
+// server/api/automations.go, the foundry-automation-worker): a person's graph of
 // steps Foundry runs as them when its trigger fires. Its Assistant steps are
 // the Assistant's turns, run by the foundry-agent-worker (foundry.agent must
 // be enabled for them), under a monthly budget and a running cap of
@@ -229,8 +229,9 @@ type AutomationsConfig struct {
 	// before each step: at least MinAutomationLease, so it outlasts the
 	// longest action a step runs.
 	Lease time.Duration `koanf:"lease"`
-	// MaxAttempts caps the attempts that failed of one run; RetryBackoff is
-	// the wait before the next, doubling.
+	// MaxAttempts caps the attempts of one run that fail in a row, with none
+	// between them that got as far as waiting on a step; RetryBackoff is the
+	// wait before the next, doubling.
 	MaxAttempts  int           `koanf:"max_attempts"`
 	RetryBackoff time.Duration `koanf:"retry_backoff"`
 	// Settle is how long after work ended an event trigger counts it: every
@@ -289,7 +290,7 @@ func (a AutomationsConfig) validate() error {
 	return nil
 }
 
-// DashboardsConfig drives dashboards (package dashboard, api/dashboards.go).
+// DashboardsConfig drives dashboards (package dashboard, server/api/dashboards.go).
 type DashboardsConfig struct {
 	// PublicEnabled lets owners and admins publish a dashboard's snapshot at a
 	// public link, served by the foundry-events door. Off, publishing is
@@ -305,7 +306,7 @@ func (c *Config) PublicDashboards() bool {
 }
 
 // WorkflowsConfig drives workflows' runs: an agent's request, every call it
-// made with the run's id, and its answer (api/workflows.go).
+// made with the run's id, and its answer (server/api/workflows.go).
 type WorkflowsConfig struct {
 	Assess WorkflowAssessConfig `koanf:"assess"`
 }
@@ -361,7 +362,7 @@ type ReviewsConfig struct {
 }
 
 // ReviewAdviceConfig drives review advice: the graph worker's advisor
-// (workers/foundry-graph-worker review_advice.go) asks the workspace's
+// (server/workers/foundry-graph-worker review_advice.go) asks the workspace's
 // verify model about the cards of a current load the rules leave undecided,
 // and the walk shows its pick as unmeasured. Hosted, it advises only on
 // Helix's Claude for a workspace on a sold plan; locally, on the install's
@@ -763,7 +764,7 @@ type GraphConfig struct {
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
 	// agent's internal error (INTERNAL) gets at most
-	// ontologyagent.InternalAttempts. An attempt that reaches Timeout after
+	// engine.InternalAttempts. An attempt that reaches Timeout after
 	// writing a new chunk doesn't count.
 	MaxAttempts int `koanf:"max_attempts"`
 	// RetryBackoff is the first retry's wait, doubling after. It must exceed
@@ -847,7 +848,7 @@ type AskConfig struct {
 	Concurrency int `koanf:"concurrency"`
 	// MaxAttempts caps a question's attempts at a failure a retry may fix;
 	// the agent's internal error (INTERNAL) gets at most
-	// ontologyagent.InternalAttempts.
+	// engine.InternalAttempts.
 	MaxAttempts int `koanf:"max_attempts"`
 	// RetryBackoff is the wait before a failed attempt's retry.
 	RetryBackoff time.Duration `koanf:"retry_backoff"`
@@ -1483,7 +1484,7 @@ type GraphAgentConfig struct {
 	// volume holds Concurrency times it.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
 	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
-	// load uses, for the next loads (ontologyagent.SnapshotCache.KeepBytes):
+	// load uses, for the next loads (engine.SnapshotCache.KeepBytes):
 	// every sync replaces its snapshots, so the old ones go past it.
 	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
@@ -1547,7 +1548,7 @@ func (d DocumentsConfig) validate() error {
 
 // AgentAttemptMargin is what an agent generation's attempt needs beyond the
 // agent's wall-time cap: the snapshot downloads before the call, and the two
-// minutes the call may outlast the cap (ontologyagent.TurnTail).
+// minutes the call may outlast the cap (engine.TurnTail).
 const AgentAttemptMargin = 5 * time.Minute
 
 // OntologyConfig drives the foundry-ontology-worker, which drafts
@@ -1562,7 +1563,7 @@ type OntologyConfig struct {
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a generation's attempts at a failure a retry may fix;
 	// the agent's internal error (INTERNAL) gets at most
-	// ontologyagent.InternalAttempts.
+	// engine.InternalAttempts.
 	MaxAttempts int `koanf:"max_attempts"`
 	// MaxTables caps the tables, synced and table files, one generation reads.
 	MaxTables int `koanf:"max_tables"`
@@ -1597,7 +1598,7 @@ type OntologyConfig struct {
 	// pick the subgraphs it reads (its scope's pick; auto and all are taken
 	// either way), and subgraph drafting run: plans, their proposals, a
 	// version's split proposal, plan advice and verifying a subgraph
-	// (api/ontology_plans.go); off by default. It gates nothing else: a
+	// (server/api/ontology_plans.go); off by default. It gates nothing else: a
 	// split or plan step already queued still runs, split versions still
 	// read and load, and making a version current still moves the load
 	// between versions that differ in subgraphs alone.
@@ -1632,7 +1633,7 @@ type AgentConfig struct {
 	// it stays below the volume's size.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
 	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
-	// generation uses (ontologyagent.SnapshotCache.KeepBytes).
+	// generation uses (engine.SnapshotCache.KeepBytes).
 	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
 
@@ -2281,7 +2282,7 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources (API
 	// sources and Clay sources) and SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "paypal", "triple_whale", "sevdesk", "dealhub", "apollo", "sharepoint_server"}
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{

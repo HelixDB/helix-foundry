@@ -13,7 +13,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/automation"
-	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -90,6 +90,26 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	require.NotNil(t, report.Answer)
 	assert.True(t, *report.Answer)
 	assert.Equal(t, int64(3), *report.Count)
+}
+
+// An automation's report is its answer: a model that says nothing after it
+// has ended the step, and one that says nothing before it is asked again.
+func TestAnAutomationThatReportedOwesNoWords(t *testing.T) {
+	report := call("toolu_1", toolReport, `{"summary":"Loaded the Sales graph."}`)
+	for name, steps := range map[string][][]llm.Chunk{
+		"nothing after": {report, thinkOnly()},
+		"nothing first": {thinkOnly(), report, thinkOnly()},
+	} {
+		h := newHarness(t, steps...)
+		a, err := h.runner.Run(context.Background(), automationTurn(h, loadOnt1))
+		require.NoError(t, err, name)
+		assert.Equal(t, StopAnswered, a.Stop, name)
+		assert.Len(t, h.model.requests, len(steps), name)
+	}
+	h := newHarness(t, call("toolu_1", toolReport, `{"summary":""}`), thinkOnly(), report, say("Done."))
+	_, err := h.runner.Run(context.Background(), automationTurn(h, loadOnt1))
+	require.NoError(t, err)
+	assert.Len(t, h.model.requests, 4, "a report that was refused is none")
 }
 
 // An automation's step asks the Analyst as its owner, and the question it

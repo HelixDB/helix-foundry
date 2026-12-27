@@ -30,8 +30,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // voiceStep is one tool call Founder made before its reply, and what it read.
@@ -241,7 +241,7 @@ func TestVoice(t *testing.T) {
 	}
 	bind := func(name string) llm.Model {
 		b, err := llm.New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: name, Price: ai.PriceTable{}}}},
-			Key: ontologyagent.NewModelKey(key), CallTimeout: 2 * time.Minute}, catalog, llm.Pick{})
+			Key: engine.NewModelKey(key), CallTimeout: 2 * time.Minute}, catalog, llm.Pick{})
 		require.NoError(t, err)
 		return b.Model
 	}

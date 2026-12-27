@@ -14,11 +14,11 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
-	"github.com/helixdb/helix-foundry/backend/local"
-	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
-	"github.com/helixdb/helix-foundry/backend/ports"
-	"github.com/helixdb/helix-foundry/backend/slackbot"
+	"github.com/helixdb/helix-foundry/backend/slack/slackbot"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 

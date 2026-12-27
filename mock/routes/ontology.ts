@@ -39,7 +39,7 @@ import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 // predates evaluation); and a Definition v1 version on the seeded Stripe
 // account.
 import { parse as parseToml } from "smol-toml";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import agentBundle from "../fixtures/agent-bundle.json";
 // An agent draft for contracts with the Stripe customers, with a Contract
 // type that only documents fill: what the graph mock loads (./graph.ts).
@@ -100,7 +100,7 @@ import {
 import { stepDefinition, wantedOf } from "./plan-steps";
 
 // An ontology's versions and generations, as the backend serves them
-// (api/ontolog*.go): immutable versions numbered
+// (server/api/ontolog*.go): immutable versions numbered
 // per ontology, a compare-and-set current pointer, and one live generation
 // per ontology that the mock's agent drafts as an agent_bundle from the Data
 // area's synced tables (workspaceConnectors).
@@ -836,7 +836,7 @@ export function generationsEnded(ontologyId: string) {
     }
 }
 
-// The sample company's ready-made draft (backend/sample/acme.json), which
+// The sample company's ready-made draft (backend/onboarding/sample/acme.json), which
 // a sample generation stores in place of the AI's: its tables, by the names
 // its placeholders give, and its title, as the WFE's.
 const ACME = JSON.stringify(acme),

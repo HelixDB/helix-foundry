@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // FoundryAgentRuntime is who runs a thread's turns. A thread keeps the
@@ -208,7 +208,8 @@ func ParseFoundryAgentSurface(s string) (FoundryAgentSurface, error) {
 
 // FoundryAgentEffort is how hard a turn's model reasons, as its person
 // picked it: a closed set. The zero value is no pick, the provider's own
-// default (Claude doesn't think; the OpenAI wires reason low), stored NULL.
+// default (Claude doesn't think, or thinks at low, by its model; the OpenAI
+// wires reason low), stored NULL.
 type FoundryAgentEffort uint8
 
 const (

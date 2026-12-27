@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/slack"
 )
 
@@ -20,39 +20,39 @@ const threadURL = "https://foundry.helix-db.com/ask/ont_1?workspace=ws_1&thread=
 
 func TestCitationLink(t *testing.T) {
 	s := site(t)
-	acme := ontologyagent.EntityRef{Type: "Customer", ID: "acme"}
-	globex := ontologyagent.EntityRef{Type: "Customer", ID: "globex"}
+	acme := engine.EntityRef{Type: "Customer", ID: "acme"}
+	globex := engine.EntityRef{Type: "Customer", ID: "globex"}
 	for _, c := range []struct {
 		name   string
 		page   slack.QuestionPage
-		target ontologyagent.CitationTarget
+		target engine.CitationTarget
 		want   string
 	}{
 		// The TS examples (mcp-apps.test.ts): a quote opens its span, an entity and a result the thread.
-		{"quote", askPage, ontologyagent.CitationTarget{Quote: &ontologyagent.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}},
+		{"quote", askPage, engine.CitationTarget{Quote: &engine.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}},
 			"https://foundry.helix-db.com/ontology/ont_1/documents/doc_1?load=load_1&workspace=ws_1#s0-4-9"},
-		{"entity", askPage, ontologyagent.CitationTarget{Entity: &acme}, threadURL},
-		{"result", askPage, ontologyagent.CitationTarget{Result: &ontologyagent.ResultTarget{EvidenceID: "e2"}}, threadURL},
+		{"entity", askPage, engine.CitationTarget{Entity: &acme}, threadURL},
+		{"result", askPage, engine.CitationTarget{Result: &engine.ResultTarget{EvidenceID: "e2"}}, threadURL},
 		// The rest of citationHref, as the card knows it: no keys, tables or names.
-		{"fact", askPage, ontologyagent.CitationTarget{Fact: &ontologyagent.FactTarget{Link: "partner_of", Subject: acme, Object: globex}}, threadURL},
-		{"derived", askPage, ontologyagent.CitationTarget{Derived: &ontologyagent.DerivedTarget{Pred: "violation:x", Args: []ontologyagent.EntityRef{acme}}}, threadURL},
-		{"row", askPage, ontologyagent.CitationTarget{Row: &ontologyagent.RowTarget{Source: "src_1", Mapping: "m", RowKey: "1"}}, threadURL},
-		{"violation", askPage, ontologyagent.CitationTarget{Violation: &ontologyagent.ViolationTarget{Constraint: "one owner", Key: "k&1"}},
+		{"fact", askPage, engine.CitationTarget{Fact: &engine.FactTarget{Link: "partner_of", Subject: acme, Object: globex}}, threadURL},
+		{"derived", askPage, engine.CitationTarget{Derived: &engine.DerivedTarget{Pred: "violation:x", Args: []engine.EntityRef{acme}}}, threadURL},
+		{"row", askPage, engine.CitationTarget{Row: &engine.RowTarget{Source: "src_1", Mapping: "m", RowKey: "1"}}, threadURL},
+		{"violation", askPage, engine.CitationTarget{Violation: &engine.ViolationTarget{Constraint: "one owner", Key: "k&1"}},
 			"https://foundry.helix-db.com/ontology/ont_1/loads/load_1/rule-breaks?constraint=one+owner&key=k%261&workspace=ws_1"},
-		{"enrichment", askPage, ontologyagent.CitationTarget{Row: &ontologyagent.RowTarget{Source: ontologyagent.EnrichmentSourceID, Mapping: "people"}},
+		{"enrichment", askPage, engine.CitationTarget{Row: &engine.RowTarget{Source: engine.EnrichmentSourceID, Mapping: "people"}},
 			"https://foundry.helix-db.com/ontology/ont_1/loads/load_1?workspace=ws_1"},
-		{"version of a prop", askPage, ontologyagent.CitationTarget{Version: &ontologyagent.VersionTarget{Tx: "t", At: time.Unix(1, 0),
-			Of: ontologyagent.VersionOf{Prop: &ontologyagent.PropTarget{Entity: acme, Prop: "tier"}}}}, threadURL},
-		{"version of a record", askPage, ontologyagent.CitationTarget{Version: &ontologyagent.VersionTarget{Tx: "t", At: time.Unix(1, 0),
-			Of: ontologyagent.VersionOf{Record: &ontologyagent.ViolationTarget{Constraint: "c", Key: "k"}}}}, threadURL},
+		{"version of a prop", askPage, engine.CitationTarget{Version: &engine.VersionTarget{Tx: "t", At: time.Unix(1, 0),
+			Of: engine.VersionOf{Prop: &engine.PropTarget{Entity: acme, Prop: "tier"}}}}, threadURL},
+		{"version of a record", askPage, engine.CitationTarget{Version: &engine.VersionTarget{Tx: "t", At: time.Unix(1, 0),
+			Of: engine.VersionOf{Record: &engine.ViolationTarget{Constraint: "c", Key: "k"}}}}, threadURL},
 		// Without the load, what reads one opens the thread, and a quote its document.
 		{"violation without a load", slack.QuestionPage{WorkspaceID: "ws_1", OntologyID: "ont_1"},
-			ontologyagent.CitationTarget{Violation: &ontologyagent.ViolationTarget{Constraint: "c", Key: "k"}},
+			engine.CitationTarget{Violation: &engine.ViolationTarget{Constraint: "c", Key: "k"}},
 			"https://foundry.helix-db.com/ask/ont_1?workspace=ws_1"},
 		{"enrichment without a load", slack.QuestionPage{WorkspaceID: "ws_1", OntologyID: "ont_1", ThreadID: "q_1"},
-			ontologyagent.CitationTarget{Row: &ontologyagent.RowTarget{Source: ontologyagent.EnrichmentSourceID, Mapping: "people"}}, threadURL},
+			engine.CitationTarget{Row: &engine.RowTarget{Source: engine.EnrichmentSourceID, Mapping: "people"}}, threadURL},
 		{"quote without a load", slack.QuestionPage{WorkspaceID: "ws_1", OntologyID: "o/1"},
-			ontologyagent.CitationTarget{Quote: &ontologyagent.QuoteTarget{DocID: "d 1", Section: 2, Start: 0, End: 3}},
+			engine.CitationTarget{Quote: &engine.QuoteTarget{DocID: "d 1", Section: 2, Start: 0, End: 3}},
 			"https://foundry.helix-db.com/ontology/o%2F1/documents/d%201?workspace=ws_1#s2-0-3"},
 	} {
 		require.Equal(t, c.want, s.CitationLink(c.page, c.target).String(), c.name)
@@ -61,10 +61,10 @@ func TestCitationLink(t *testing.T) {
 
 func TestCited(t *testing.T) {
 	s := site(t)
-	acme := ontologyagent.EntityRef{Type: "Customer", ID: "acme"}
-	citations := map[string]ontologyagent.CitationTarget{
+	acme := engine.EntityRef{Type: "Customer", ID: "acme"}
+	citations := map[string]engine.CitationTarget{
 		"c1": {Entity: &acme},
-		"c2": {Quote: &ontologyagent.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}},
+		"c2": {Quote: &engine.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}},
 	}
 	numbers := map[string]int{}
 	// Numbered by first use; an unknown marker is dropped; text around is escaped.
@@ -81,8 +81,8 @@ func TestCited(t *testing.T) {
 func ExampleSite_CitationLink() {
 	s, _ := slack.NewSite("https://foundry.helix-db.com")
 	page := slack.QuestionPage{WorkspaceID: "ws_1", OntologyID: "ont_1", LoadID: "load_1", ThreadID: "q_1"}
-	fmt.Println(s.CitationLink(page, ontologyagent.CitationTarget{Quote: &ontologyagent.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}}))
-	fmt.Println(s.CitationLink(page, ontologyagent.CitationTarget{Entity: &ontologyagent.EntityRef{Type: "Customer", ID: "acme"}}))
+	fmt.Println(s.CitationLink(page, engine.CitationTarget{Quote: &engine.QuoteTarget{DocID: "doc_1", Start: 4, End: 9}}))
+	fmt.Println(s.CitationLink(page, engine.CitationTarget{Entity: &engine.EntityRef{Type: "Customer", ID: "acme"}}))
 	// Output:
 	// https://foundry.helix-db.com/ontology/ont_1/documents/doc_1?load=load_1&workspace=ws_1#s0-4-9
 	// https://foundry.helix-db.com/ask/ont_1?workspace=ws_1&thread=q_1

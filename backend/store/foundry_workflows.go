@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // ErrWorkflowRunFinished is an access recorded under a run that finished:
