@@ -72,6 +72,7 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 			if next.After(until) {
 				next = until
 			}
+			var writeErr error
 			err := c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
 				if table == "order_costs" {
 					order := row["order_id"].(string)
@@ -80,8 +81,13 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 					}
 					seen[order] = true
 				}
-				return write(table, row)
+				writeErr = write(table, row)
+				return writeErr
 			}, wanted)
+			if writeErr != nil {
+				cancel()
+				return writeErr
+			}
 			if err == nil && !wanted(r.table) {
 				err = refused(nil, "it holds more rows or bytes than one table may")
 			}
@@ -90,7 +96,9 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 					cancel()
 					return ctx.Err()
 				}
-				if _, alone := oneTables(ctx, err); !alone && !errors.Is(err, errOutOfTime) {
+				var rateLimit *RateLimitError
+				_, alone := oneTables(ctx, err)
+				if errors.As(err, &rateLimit) || (!alone && !errors.Is(err, errOutOfTime)) {
 					cancel()
 					return err
 				}
