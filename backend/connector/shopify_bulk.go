@@ -70,12 +70,15 @@ type shopifyLevel struct {
 // its root connection (shopifyPaymentsAccount). since is its change
 // filter, or nil for a group read in full on every sync. adjustments
 // marks the read of an order's agreements and returns, routed by parent
-// (shopifyRouter.adjust), and group its bulk read's groupObjects.
+// (shopifyRouter.adjust), and group its bulk read's groupObjects. whole
+// refuses a bulk file without as many nodes, nested ones included, as
+// Shopify's objectCount: the root count alone misses a child left out.
 type shopifyOp struct {
 	name        string
 	path        []string
 	root        *shopifyLevel
 	bulk, group bool
+	whole       bool
 	adjustments bool
 	page        int
 	since       func(at time.Time) string
@@ -149,7 +152,7 @@ var shopifyOps = []shopifyOp{
 	// A card's balance moves as it is spent: read in full, and in bulk, as a
 	// paged list ends at 25,000 cards.
 	{name: "gift_cards", bulk: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},
-	{name: shopifyGiftCardTransactions, bulk: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard",
+	{name: shopifyGiftCardTransactions, bulk: true, whole: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard",
 		children: []*shopifyLevel{{field: "transactions", table: shopifyGiftCardTransactions,
 			typename: "GiftCardCreditTransaction GiftCardDebitTransaction GiftCardCashOutTransaction"}}}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
@@ -334,8 +337,8 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines boo
 			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects; Helix will retry",
 				f.read.op.name, router.roots, f.bulk.roots)
 		}
-		if f.read.op.name == shopifyGiftCardTransactions && router.nodes != f.bulk.objects {
-			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects, transactions included; Helix will retry",
+		if f.read.op.whole && router.nodes != f.bulk.objects {
+			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects, nested ones included; Helix will retry",
 				f.read.op.name, router.nodes, f.bulk.objects)
 		}
 		if f.read.since.IsZero() && router.roots == 0 {
