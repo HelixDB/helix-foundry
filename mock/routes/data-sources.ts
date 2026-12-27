@@ -8741,7 +8741,6 @@ const metaAdsObjects = [
       "created_time",
       "balance",
       "min_daily_budget",
-      "is_prepay_account",
     ],
     2,
   ),

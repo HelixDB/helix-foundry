@@ -220,13 +220,13 @@ func (o metaAdsObject) primaryKey() []string {
 }
 
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget,is_prepay_account",
+	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
 			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"},
-			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"}, {"is_prepay_account", "is_prepay_account", ""}}},
+			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"}}},
 	{name: "campaigns", edge: "campaigns",
 		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time,special_ad_category,smart_promotion_type,source_campaign_id,pacing_type,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
