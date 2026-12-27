@@ -710,8 +710,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
-        each payout’s bank account). Tables whose scope the app lacks aren’t
-        read.
+        each payout’s bank account). Gift cards also need an app user who may
+        view gift cards. Tables whose scope the app lacks aren’t read.
       </li>
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}

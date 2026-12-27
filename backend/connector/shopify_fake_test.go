@@ -85,6 +85,7 @@ type shopifyStore struct {
 	noPayments      bool
 	deniedPayments  bool
 	deniedCheckouts bool
+	deniedGiftCards bool
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -288,6 +289,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
 	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
 		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.deniedGiftCards && strings.HasPrefix(q, "query Probe { giftCards("):
+		return `null`, `[{"message":"Access denied for giftCards field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):

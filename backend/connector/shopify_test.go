@@ -1803,6 +1803,24 @@ func TestShopifyAbandonedCheckoutsNeedPermission(t *testing.T) {
 	}
 }
 
+func TestShopifyGiftCardsNeedPermission(t *testing.T) {
+	s := shopifyFullStore(t)
+	s.deniedGiftCards = true
+	d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unavailable []string
+	for _, u := range d.Unavailable {
+		if u.Reason == shopifyNoGiftCards {
+			unavailable = append(unavailable, u.Name)
+		}
+	}
+	if want := []string{"gift_cards"}; !slices.Equal(unavailable, want) {
+		t.Fatalf("unavailable = %v, want %v", unavailable, want)
+	}
+}
+
 func TestShopifyPaymentsBalances(t *testing.T) {
 	const name = "payments_balances"
 	t.Run("account scope alone, then a currency goes away", func(t *testing.T) {
