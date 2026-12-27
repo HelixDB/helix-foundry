@@ -122,6 +122,7 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 	if next.Settlements == nil {
 		next.Settlements = map[string]time.Time{}
 	}
+	tries := FullReadTries(cursor)
 	for _, table := range tables {
 		t, known := amazonTableOf(table.Name)
 		at, ok := prev.Tables[table.Name]
@@ -129,6 +130,10 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 		switch {
 		case !known || t.follow == amazonFull:
 			w.Reset(table.Name, "Amazon's "+table.Name+" are read in full on every sync")
+			continue
+		case tries[table.Name].Floor != nil:
+			w.Reset(table.Name, "the table has unread full-report coverage")
+			next.Tables[table.Name] = fresh
 			continue
 		case !ok:
 			w.Reset(table.Name, "the table has no change cursor yet")

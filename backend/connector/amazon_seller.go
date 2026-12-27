@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -633,6 +634,10 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	// Amazon's two years and sales and traffic days before its first day,
 	// while the history start reaches back further, and every settlement
 	// line, as a settlement's report is written once and listed for 90 days.
+	floor := r.streamFloor(now)
+	if pending, ok := w.(FullReadFloor); ok && !pending.FullReadFloor().IsZero() {
+		floor = minTime(floor, pending.FullReadFloor())
+	}
 	finance := amazonFinanceFloor(now)
 	kiosk, _, _ := amazonKioskRange(r.historyStart, now)
 	switch {
@@ -640,10 +645,10 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = keepUnwrittenBefore(w, finance, "posted_date")
 	case t.report == amazonLedger:
 		// ledger keeps its own.
-	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
+	case t.span == amazonMonthly && floor.After(amazonMonthOf(r.historyStart)):
 		// A dated stream reads its last report_months: the months before
 		// them stay as read, as Amazon writes a closed month once.
-		err = keepUnwrittenBefore(w, r.streamFloor(now), "month")
+		err = keepUnwrittenBefore(w, floor, "month")
 	case t.source == amazonFromEventGroups && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "group_start")
 	case t.source == amazonFromKiosk && r.historyStart.Before(kiosk):
@@ -669,9 +674,14 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
 		if t.report == amazonLedger {
-			return table, r.ledger(ctx, t, now, w)
+			err = r.ledger(ctx, t, floor, now, w)
+		} else {
+			err = r.stream(ctx, t, floor, now, w.Write)
 		}
-		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
+		var gap *FullReadGap
+		if t.span == amazonMonthly && errors.As(err, &gap) {
+			gap.Floor = floor
+		}
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)
 	case amazonFromInventory:

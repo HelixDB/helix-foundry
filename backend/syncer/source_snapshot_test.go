@@ -68,8 +68,43 @@ func sourceSnapshotCount(outcome string) float64 {
 	return testutil.ToFloat64(sourceSnapshots.WithLabelValues("fake", outcome))
 }
 
+type floorSnapshotKind struct {
+	*snapshotKind
+	floor time.Time
+}
+
+func (k *floorSnapshotKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
+	if table.Name == "a" {
+		k.floor = w.(connector.FullReadFloor).FullReadFloor()
+	}
+	return k.snapshotKind.Sync(ctx, src, table, w)
+}
+
 func TestSyncerSourceSnapshot(t *testing.T) {
 	ctx := context.Background()
+	t.Run("keeps a first-ever full-only floor even when a later table fails", func(t *testing.T) {
+		kind := &floorSnapshotKind{snapshotKind: twoTables()}
+		f := newFakeFixture(t, &kind.fakeKind, `{}`)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		floor := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+		kind.fail = map[string]error{"a": &connector.FullReadGap{Message: "REPORT CANCELLED", Floor: floor}, "b": errors.New("unavailable")}
+		result, err := f.syncer.Run(ctx, f.sync)
+		if err == nil || len(result.Gaps) != 1 {
+			t.Fatalf("result = %+v, err = %v", result, err)
+		}
+		f.sync.ID += "-next"
+		kind.fail["a"] = &connector.FullReadGap{Message: "REPORT CANCELLED", Floor: floor}
+		if got, err := f.syncer.Run(ctx, f.sync); err != nil || len(got.Gaps) != 1 || !kind.floor.Equal(floor) || f.store.tables["a"] != nil {
+			t.Fatalf("result = %+v, err = %v, replay floor = %s", got, err, kind.floor)
+		}
+		f.sync.ID += "-resolved"
+		if got, err := f.syncer.Run(ctx, f.sync); err != nil || len(got.Gaps) != 0 || !kind.floor.Equal(floor) || f.store.tables["a"] == nil {
+			t.Fatalf("result = %+v, err = %v, replay floor = %s", got, err, kind.floor)
+		}
+		if tries := connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor); tries["a"].Floor != nil {
+			t.Fatalf("published floor not cleared: %+v", tries)
+		}
+	})
 	for _, stored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("a full read gap is visible and keeps its table, stored=%t", stored), func(t *testing.T) {
 			kind := twoTables()

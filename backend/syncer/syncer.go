@@ -399,8 +399,17 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	spacer, _ := kind.(connector.FullReadSpacer)
+	r.tried = connector.FullReadTries(c.ChangeCursor)
 	if spacer != nil && plan.Sync.ReconcileEvery > 0 {
-		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
+		r.spacer, r.tries = spacer, map[string]connector.FullReadTry{}
+	}
+	for table, attempt := range r.tried {
+		if attempt.Floor != nil {
+			if r.tries == nil {
+				r.tries = map[string]connector.FullReadTry{}
+			}
+			r.tries[table] = attempt
+		}
 	}
 	waiting := 0
 	for _, u := range discovery.Unavailable {
@@ -502,6 +511,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	cursor := c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
+	r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
 	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, isPushed) == model.ConnectorSyncChanges {
 		next, err := r.readChanges(ctx, reader, tables, followed, reconcile, c.ChangeCursor)
 		switch {
@@ -514,7 +524,6 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
-		r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
 			return r.result(res), err
 		}
@@ -549,7 +558,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			return r.result(res), retryable(fmt.Errorf("retain unread full-table coverage: %w", err))
 		}
 	}
-	if r.spacer != nil {
+	if r.tries != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)
 	}
 	if err := r.docs.prune(ctx); err != nil {
@@ -934,6 +943,9 @@ func (r *run) waits(table string) bool {
 	}
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]
 	try, tried := r.tried[table]
+	if try.Floor != nil {
+		return false // retry unresolved coverage and show its outcome
+	}
 	last := try.At
 	switch {
 	case tried && try.Soon:
@@ -992,7 +1004,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return failure
 	}
 	if f.cause == tableOverInFull && r.spacer != nil && !r.followed[f.table] && r.spacer.FullReadEvery(f.table) > 0 {
-		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
+		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon, Floor: r.tried[f.table].Floor}
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
 		"sync", r.sync.ID, "table", f.table, "reason", f.message, "err", f.err)
@@ -1327,6 +1339,7 @@ func (r *run) shortTable(ctx context.Context, table, why string) error {
 // kind keeps (connector.RowKeeper, connector.UnwrittenKeeper), which
 // publishFull copies in.
 type passWriter struct {
+	fullFloor time.Time
 	*snapshot.Writer
 	table string
 	err   error
@@ -1648,6 +1661,8 @@ func (r *run) readFailure(err error) error {
 	return nil
 }
 
+func (w *passWriter) FullReadFloor() time.Time { return w.fullFloor }
+
 // fullTable reads one table in full, with its streams' documents, then
 // publishes it (publishFull).
 func (r *run) fullTable(ctx context.Context, src connector.Source, table connector.Table) error {
@@ -1661,6 +1676,9 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		return err
 	}
 	pw := &passWriter{Writer: w, key: table.PrimaryKey, progress: r.progress}
+	if floor := r.tried[table.Name].Floor; floor != nil {
+		pw.fullFloor = *floor
+	}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
@@ -1670,6 +1688,23 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	var gap *connector.FullReadGap
 	if errors.As(err, &gap) && r.docs.err == nil {
 		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap.Message))
+		if !gap.Floor.IsZero() {
+			if r.tries == nil {
+				r.tries = map[string]connector.FullReadTry{}
+			}
+			attempt := connector.FullReadTry{At: s.now(), Floor: &gap.Floor}
+			r.tries[table.Name] = attempt
+			// Save the floor without advancing coverage, even if a later table fails.
+			if pw.fullFloor.IsZero() || gap.Floor.Before(pw.fullFloor) {
+				tries := connector.FullReadTries(r.prior)
+				tries[table.Name] = attempt
+				next := connector.KeepFullReadTries(r.prior, tries)
+				if err := s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
+					return published(err, "retain unread report floor")
+				}
+				r.prior = next
+			}
+		}
 		if r.followed[table.Name] {
 			r.fullGapTables = append(r.fullGapTables, table.Name)
 		}
@@ -1684,7 +1719,13 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.readFailure(err); err != nil {
 		return err
 	}
-	return r.publishFull(ctx, table, written, pw)
+	if err := r.publishFull(ctx, table, written, pw); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
+		delete(r.tries, table.Name)
+	}
+	return nil
 }
 
 // publishFull copies in the stored rows the read kept (keepRows), hashes a

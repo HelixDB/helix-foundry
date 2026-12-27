@@ -112,6 +112,35 @@ func TestAmazonSellerLedger(t *testing.T) {
 // TestAmazonSellerLedgerDays: days Amazon leaves out at either end, or a
 // report without any, are no failure and drop nothing stored from before;
 // one it skips between two others fails this table alone.
+type ledgerFloorSink struct {
+	*rowSink
+	floor time.Time
+}
+
+func (w ledgerFloorSink) FullReadFloor() time.Time { return w.floor }
+
+func TestAmazonSellerLedgerReplaysOldMonth(t *testing.T) {
+	amazonNoPace(t)
+	f := newAmazonFake(t)
+	k := f.kind()
+	f.status[amazonLedger] = "CANCELLED"
+	now := time.Now().UTC()
+	oldest := amazonMonthOf(now).AddDate(0, -amazonReportMonths, 0)
+	src := amazonTestSource(k, t, `,"history_start":"`+oldest.AddDate(0, -1, 0).Format(time.DateOnly)+`","extra_tables":["fba_inventory_ledger"]`)
+	_, err := k.Sync(context.Background(), src, Table{Name: "fba_inventory_ledger"}, ledgerFloorSink{&rowSink{}, oldest})
+	var gap *FullReadGap
+	if !errors.As(err, &gap) || !gap.Floor.Equal(oldest) {
+		t.Fatalf("gap = %+v, err = %v; want floor %s", gap, err, oldest)
+	}
+	var replayed bool
+	for _, spec := range f.reports {
+		replayed = replayed || spec.start.Equal(oldest)
+	}
+	if !replayed {
+		t.Fatalf("no report replayed the month %s below the rolling floor", oldest)
+	}
+}
+
 func TestAmazonSellerLedgerDays(t *testing.T) {
 	amazonNoPace(t)
 	const name = "fba_inventory_ledger"

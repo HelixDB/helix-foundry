@@ -194,13 +194,13 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 //     three days: a later read gets it;
 //   - between two of its days, the answer is incomplete. The table fails
 //     alone and keeps what it held, and is read again.
-func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w RowWriter) error {
+func (r *amazonRead) ledger(ctx context.Context, t amazonTable, floor, now time.Time, w RowWriter) error {
 	if err := keepUnwritten(w); err != nil {
 		return err
 	}
 	given := map[string]bool{}
 	var stopped error
-	err := r.stream(ctx, t, r.streamFloor(now), now, func(row map[string]any) error {
+	err := r.stream(ctx, t, floor, now, func(row map[string]any) error {
 		given[amazonString(row["date"])] = true
 		stopped = w.Write(row)
 		return stopped

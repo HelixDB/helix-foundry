@@ -98,7 +98,16 @@ type ChangeGapWriter interface {
 
 // FullReadGap means a source did not verify a table's coverage. The
 // syncer keeps its previous snapshot, if any, and reports the gap.
-type FullReadGap struct{ Message string }
+type FullReadGap struct {
+	Message string
+	// Floor is the earliest requested coverage discarded with this read.
+	Floor time.Time
+}
+
+// FullReadFloor supplies the oldest coverage a previous full read left unread.
+type FullReadFloor interface {
+	FullReadFloor() time.Time
+}
 
 func (e *FullReadGap) Error() string { return e.Message }
 
@@ -252,8 +261,9 @@ type FullReadSpacer interface {
 // has no row of its own to say it was tried, and would be read up to its
 // limit again on every sync.
 type FullReadTry struct {
-	At   time.Time `json:"at"`
-	Soon bool      `json:"soon,omitempty"`
+	At    time.Time  `json:"at"`
+	Soon  bool       `json:"soon,omitempty"`
+	Floor *time.Time `json:"floor,omitempty"`
 }
 
 // fullReadTries is the field of a change cursor that holds them, by table. A
