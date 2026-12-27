@@ -90,6 +90,12 @@ type ChangeWriter interface {
 	Reset(table, reason string)
 }
 
+// ChangeGapWriter isolates a table's unread changes. The reader must
+// return its previous cursor for that table. Other tables may still publish.
+type ChangeGapWriter interface {
+	ChangeGap(table, reason string)
+}
+
 // VersionedWriter is a ChangeWriter that deletes a row of a table with a
 // Version column only when the delete is not older than the stored row.
 type VersionedWriter interface {

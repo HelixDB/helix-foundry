@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -149,6 +150,11 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				return upsert(row)
 			})
 			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
+				var cancelled *amazonCancelled
+				if gap, ok := w.(ChangeGapWriter); ok && errors.As(err, &cancelled) {
+					gap.ChangeGap(table.Name, err.Error())
+					continue // next already holds the prior cursor
+				}
 				return nil, err
 			}
 			next.Tables[table.Name] = amazonTableCursor{At: to, Read: at.Read}

@@ -1501,6 +1501,12 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
+		case w.gaps[table.Name] != "":
+			r.short = append(r.short, fmt.Sprintf("table %s: %s", table.Name, w.gaps[table.Name]))
+			if p := r.previous[table.Name]; p != nil {
+				r.keep(p)
+			}
+			err = r.docs.finish(ctx, table.Name, nil, nil)
 		case !followed[table.Name] && r.waits(table.Name):
 		// A spaced table's full read that just failed isn't repeated for a
 		// Reset at every sync: its snapshot waits for the reconcile (failTable).
@@ -1987,6 +1993,7 @@ type changeSets struct {
 	dir      string
 	sets     map[string]*snapshot.ChangeSet
 	resets   map[string]bool
+	gaps     map[string]string
 	columns  map[string][]connector.Column
 	err      error
 }
@@ -2033,6 +2040,13 @@ func (c *changeSets) DeleteVersion(table string, key map[string]any, version any
 
 func (c *changeSets) DeleteWhere(table, column string, value any) error {
 	return c.record(table, func(s *snapshot.ChangeSet) error { return s.DeleteWhere(column, value) })
+}
+
+func (c *changeSets) ChangeGap(table, reason string) {
+	if c.gaps == nil {
+		c.gaps = make(map[string]string)
+	}
+	c.gaps[table] = reason
 }
 
 func (c *changeSets) Reset(table, _ string) { c.resets[table] = true }

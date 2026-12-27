@@ -44,6 +44,13 @@ func (c *amazonChanges) DeleteWhere(table, column string, value any) error {
 
 func (c *amazonChanges) Reset(table, _ string) { c.resets = append(c.resets, table) }
 
+type amazonGapChanges struct {
+	*amazonChanges
+	gaps map[string]string
+}
+
+func (c *amazonGapChanges) ChangeGap(table, reason string) { c.gaps[table] = reason }
+
 // amazonTablesNamed are the tables of names, as the syncer hands them.
 func amazonTablesNamed(names ...string) []Table {
 	tables := make([]Table, len(names))
@@ -150,6 +157,28 @@ func TestAmazonSellerChanges(t *testing.T) {
 			if err == nil || len(next.Tables) != 0 || len(w.deletes) != 0 || len(w.rows) != 0 {
 				t.Fatalf("fatal=%v: cursor %+v, writes %+v, err %v", fatal, next, w, err)
 			}
+		}
+	})
+	t.Run("a repeated empty order window does not block transactions", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.status[amazonOrdersByUpdate] = "CANCELLED"
+		src := amazonTestSource(f.kind(), t, "")
+		was := now.Add(-time.Hour)
+		old := amazonTableCursor{At: was, Read: was}
+		cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
+		w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
+		raw, err := f.kind().Changes(ctx, src, amazonTablesNamed("order_items", "transactions"), encodeJSON(cursor), w)
+		var next amazonCursor
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &next); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w.gaps["order_items"], amazonOrdersByUpdate+" CANCELLED") ||
+			!next.Tables["order_items"].At.Equal(was) || !next.Tables["transactions"].At.After(was) ||
+			len(w.rows["transactions"]) == 0 {
+			t.Fatalf("gaps = %v; cursor = %+v; rows = %v", w.gaps, next.Tables, w.rows)
 		}
 	})
 	t.Run("order items: the orders updated since the cursor, bought after the history start", func(t *testing.T) {
