@@ -81,7 +81,8 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 	if _, err := k.Sync(ctx, src, tables["settlement_payments"], settled); err != nil {
 		t.Fatal(err)
 	}
-	if len(settled.rows) != 2 || settled.rows[0]["profile_id"] != "pfl_a" || settled.rows[1]["profile_id"] != "pfl_b" {
+	if len(settled.rows) != 2 || settled.rows[0]["id"] != "tr_a" || settled.rows[0]["profile_id"] != "pfl_a" ||
+		settled.rows[1]["id"] != "tr_b" || settled.rows[1]["profile_id"] != "pfl_b" {
 		t.Fatalf("settlement payments: %#v", settled.rows)
 	}
 	// A row of a profile the token doesn't list has no pass of its own.
