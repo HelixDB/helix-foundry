@@ -3,6 +3,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -130,7 +131,8 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			}
 			continue
 		}
-		if !docs.Want(f.stream, file.id, file.version) {
+		seen := sha256.Sum256([]byte(c.key + " " + f.stream + " " + file.path + " " + file.version))
+		if _, no := c.noPDF.Load(seen); no || !docs.Want(f.stream, file.id, file.version) {
 			continue
 		}
 		status, body, err := c.get(ctx, file.path, file.query)
@@ -148,9 +150,13 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			continue
 		}
 		if err != nil {
-			// No answer (no connection, HTTP 5xx), so in a row it is an outage.
+			// No answer (no connection, HTTP 5xx). In a row it is an outage only
+			// if sevdesk answers nothing else: broken files can follow each other.
 			if failing++; failing >= sevdeskFileFailures {
-				return missed, err
+				if _, _, down := c.get(ctx, "/Tools/bookkeepingSystemVersion", nil); down != nil {
+					return missed, err
+				}
+				failing = 0
 			}
 			missed = true
 			continue
@@ -182,6 +188,7 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			}
 		}
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+			c.noPDF.Store(seen, true)
 			if err := docs.Drop(f.stream, file.id); err != nil {
 				return missed, err
 			}

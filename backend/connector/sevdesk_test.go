@@ -46,6 +46,8 @@ type sevdeskAccount struct {
 	limited, failing int
 	// nullBalance answers every balance null.
 	nullBalance bool
+	// files answers a download path with that content.
+	files map[string]string
 	// before runs before each list answer, under the lock: a test edits the
 	// account mid-read there.
 	before func(path string, query url.Values)
@@ -131,6 +133,10 @@ func (a *sevdeskAccount) serve() string {
 		}
 		if a.before != nil {
 			a.before(path, q)
+		}
+		if file, ok := a.files[path]; ok {
+			answer(http.StatusOK, map[string]any{"objects": map[string]any{"content": []byte(file)}})
+			return
 		}
 		// A balance is the sum of the account's transactions to the day.
 		if m := sevdeskBalancePathRE.FindStringSubmatch(path); m != nil {

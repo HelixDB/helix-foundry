@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 )
 
 type sevdeskDocs struct {
@@ -33,6 +34,7 @@ func (d *sevdeskDocs) Paused(string) bool { return false }
 func TestSevdeskFiles(t *testing.T) {
 	content := map[string]string{"11": "%PDF-1.7 a", "12": "\x89PNG", "14": "%PDF-1.7 b"}
 	var asked []string
+	var down bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.URL.RequestURI())
 		var id string
@@ -46,6 +48,11 @@ func TestSevdeskFiles(t *testing.T) {
 			return
 		case "/Document/16/download":
 			_, _ = w.Write([]byte("no json"))
+			return
+		case "/Tools/bookkeepingSystemVersion":
+			if down {
+				w.WriteHeader(http.StatusBadGateway)
+			}
 			return
 		case "/Document/17/download":
 			w.WriteHeader(http.StatusBadGateway)
@@ -105,13 +112,18 @@ func TestSevdeskFiles(t *testing.T) {
 	if _, err := c.offer(context.Background(), broken(sevdeskFileFailures), docs); err != nil {
 		t.Fatal(err)
 	}
-	down := sevdeskFilesOf("vouchers")
+	broken5 := sevdeskFilesOf("vouchers")
 	for i := range sevdeskFileFailures {
-		down.add(map[string]any{"id": "d" + strconv.Itoa(i), "document_id": "17", "voucher_date": "2026-01-09"})
+		broken5.add(map[string]any{"id": "d" + strconv.Itoa(i), "document_id": "17", "voucher_date": "2026-01-09"})
 	}
-	if _, err := c.offer(context.Background(), down, docs); err == nil {
-		t.Fatal("five unanswered downloads passed")
+	if missed, err := c.offer(context.Background(), broken5, docs); err != nil || !missed {
+		t.Fatalf("broken files while sevdesk answers: %v, %v", missed, err)
 	}
+	down = true
+	if _, err := c.offer(context.Background(), broken5, docs); err == nil {
+		t.Fatal("an outage passed")
+	}
+	down = false
 
 	// A voucher that lost its file loses the document.
 	bare := sevdeskFilesOf("vouchers")
@@ -146,4 +158,37 @@ func TestSevdeskStreams(t *testing.T) {
 			t.Errorf("%s: prepared %s, %v", settings, prepared, err)
 		}
 	}
+}
+
+func TestSevdeskFilesSync(t *testing.T) {
+	ctx := context.Background()
+	a := newSevdeskAccount(t)
+	a.put("/Voucher", sevdeskDoc("Voucher", 1, 1_700_000_000, time.Now().Unix(),
+		map[string]any{"voucherDate": sevdeskAt(1_700_000_000), "document": sevdeskRef("11", "Document")}))
+	a.put("/Contact", sevdeskDoc("Contact", 5, 1_700_000_000, 1_700_000_000, nil))
+	a.files = map[string]string{"/Document/11/download": "%PDF-1.7"}
+	k := sevdeskTestKind(t, a.serve())
+	src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+	docs := &sevdeskChangeDocs{sevdeskDocs: sevdeskDocs{held: map[string]string{}}}
+	if _, err := k.SyncDocuments(ctx, src, Table{Name: "vouchers"}, &sevdeskRows{}, docs); err != nil || !slices.Equal(docs.put, []string{"1"}) {
+		t.Fatalf("full read: put %v, %v", docs.put, err)
+	}
+	cursor := sevdeskCursorJSON(t, "77", time.Now().Add(-time.Hour), "vouchers")
+	docs.put, docs.held = nil, map[string]string{}
+	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil || !slices.Equal(docs.put, []string{"1"}) || len(docs.resets) != 0 {
+		t.Fatalf("change read: put %v, resets %v, %v", docs.put, docs.resets, err)
+	}
+	a.status["/Document/11/download"], docs.held = http.StatusInternalServerError, map[string]string{}
+	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil || len(docs.resets) != 1 {
+		t.Fatalf("missed file: resets %v, %v", docs.resets, err)
+	}
+}
+
+type sevdeskRows struct{ RowWriter }
+
+func (sevdeskRows) Write(map[string]any) error { return nil }
+
+type sevdeskChangeDocs struct {
+	sevdeskDocs
+	sevdeskChanges
 }

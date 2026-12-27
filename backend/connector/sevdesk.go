@@ -84,6 +84,9 @@ type sevdeskKind struct {
 	mu sync.Mutex
 	// paces holds the limiter of each token in use, by the token's hash.
 	paces map[[sha256.Size]byte]*rate.Limiter
+	// noPDF holds the file versions that were no PDF within the cap, so a
+	// read doesn't download them again; until this process ends.
+	noPDF sync.Map
 }
 
 var (
@@ -480,12 +483,12 @@ func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table
 	if err == nil && t.fixed != "" && len(r.seen) == 0 {
 		err = refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
 	}
+	if alone && stopped == nil {
+		err = tableAlone(ctx, t.name, err)
+	}
 	if err == nil && files != nil {
 		// The next full read asks again for a file that went unanswered.
 		_, err = c.offer(ctx, files, docs)
-	}
-	if alone && stopped == nil {
-		err = tableAlone(ctx, t.name, err)
 	}
 	return table, err
 }
@@ -493,7 +496,7 @@ func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table
 // client is a read of src's token, paced with every other read of it.
 func (k *sevdeskKind) client(src Source) *sevdeskClient {
 	key := strings.TrimSpace(src.Secret)
-	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries}
+	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries, noPDF: &k.noPDF}
 }
 
 // pace is key's limiter, shared by every read of the key in this process
@@ -526,6 +529,7 @@ type sevdeskClient struct {
 	pace      *rate.Limiter
 	// serverRetries is how often it asks a server error again.
 	serverRetries int
+	noPDF         *sync.Map
 }
 
 // errSevdeskLimited marks the refusal of a request sevdesk's rate limit
