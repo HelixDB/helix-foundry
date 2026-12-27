@@ -15,7 +15,7 @@ import (
 )
 
 func TestRESTReadsChildrenAtOnce(t *testing.T) {
-	var running, most atomic.Int32
+	var running, most, limited atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/orders" {
 			rows := make([]string, 12)
@@ -34,6 +34,11 @@ func TestRESTReadsChildrenAtOnce(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 		running.Add(-1)
+		if r.URL.Path == "/orders/1/lines" && limited.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}]}`))
 	}))
 	defer server.Close()
@@ -49,5 +54,6 @@ func TestRESTReadsChildrenAtOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 12, root.n)
 	require.Equal(t, 24, child.n)
-	require.Equal(t, int32(restChildren), most.Load())
+	require.Equal(t, int32(2), limited.Load())
+	require.Equal(t, int32(4), most.Load())
 }
