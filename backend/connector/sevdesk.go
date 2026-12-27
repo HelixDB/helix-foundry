@@ -481,7 +481,7 @@ func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table
 		err = refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
 	}
 	if err == nil && files != nil {
-		err = c.offer(ctx, files, docs)
+		err = c.offer(ctx, files, docs, false)
 	}
 	if alone && stopped == nil {
 		err = tableAlone(ctx, t.name, err)

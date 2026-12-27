@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -43,6 +44,9 @@ func TestSevdeskFiles(t *testing.T) {
 		case "/Document/13/download":
 			w.WriteHeader(http.StatusForbidden)
 			return
+		case "/Document/16/download":
+			_, _ = w.Write([]byte("no json"))
+			return
 		case "/Invoice/4/getPdf":
 			id = "14"
 		case "/Document/15/download":
@@ -66,7 +70,7 @@ func TestSevdeskFiles(t *testing.T) {
 	}
 	docs := &sevdeskDocs{held: map[string]string{"3": "1-old"}}
 	for range 2 {
-		if err := c.offer(context.Background(), vouchers, docs); err != nil {
+		if err := c.offer(context.Background(), vouchers, docs, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,15 +82,41 @@ func TestSevdeskFiles(t *testing.T) {
 
 	limited := sevdeskFilesOf("vouchers")
 	limited.add(map[string]any{"id": "8", "document_id": "15", "voucher_date": "2026-01-08"})
-	if err := c.offer(context.Background(), limited, docs); !errors.Is(err, errSevdeskLimited) {
+	if err := c.offer(context.Background(), limited, docs, false); !errors.Is(err, errSevdeskLimited) {
 		t.Fatalf("rate limit: %v", err)
+	}
+
+	// An unreadable answer fails a change read at once, a full read the fifth time.
+	broken := func(n int) *sevdeskFiles {
+		f := sevdeskFilesOf("vouchers")
+		for i := range n {
+			f.add(map[string]any{"id": "9" + strconv.Itoa(i), "document_id": "16", "voucher_date": "2026-01-09"})
+		}
+		return f
+	}
+	if err := c.offer(context.Background(), broken(1), docs, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.offer(context.Background(), broken(1), docs, true); err == nil {
+		t.Fatal("a change read passed a missed file")
+	}
+	if err := c.offer(context.Background(), broken(sevdeskFileFailures), docs, false); err == nil {
+		t.Fatal("five failures in a row passed")
+	}
+
+	// A voucher that lost its file loses the document.
+	bare := sevdeskFilesOf("vouchers")
+	bare.add(map[string]any{"id": "1"})
+	docs.dropped = nil
+	if err := c.offer(context.Background(), bare, docs, true); err != nil || !slices.Equal(docs.dropped, []string{"1"}) {
+		t.Fatalf("dropped %v, %v", docs.dropped, err)
 	}
 
 	asked = nil
 	invoices := sevdeskFilesOf("invoices")
 	invoices.add(map[string]any{"id": "4", "status": "200", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
 	invoices.add(map[string]any{"id": "7", "status": "100", "created_at": "2026-01-02T10:00:00+01:00"})
-	if err := c.offer(context.Background(), invoices, docs); err != nil {
+	if err := c.offer(context.Background(), invoices, docs, false); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(asked, []string{"/Invoice/4/getPdf?download=true&preventSendBy=true"}) {

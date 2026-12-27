@@ -193,7 +193,7 @@ func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFol
 		return err
 	}
 	if files != nil {
-		if err := c.offer(ctx, files, w); err != nil {
+		if err := c.offer(ctx, files, w, true); err != nil {
 			return err
 		}
 	}

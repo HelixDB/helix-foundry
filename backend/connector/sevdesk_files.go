@@ -24,8 +24,7 @@ var (
 		Description: "The PDF of each invoice that is no draft, under the invoice's id, as sevdesk renders it."}
 )
 
-// sevdeskFileFailures in a row end a read's downloads; the stream keeps
-// what it holds; errors among them (no connection, HTTP 5xx) fail the read.
+// sevdeskFileFailures in a row fail the read.
 const sevdeskFileFailures = 5
 
 // Streams are the files, when the settings ask for them.
@@ -78,6 +77,7 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	case sevdeskVoucherFiles.Name:
 		doc := str("document_id")
 		if doc == "" {
+			f.gone(file.id)
 			return
 		}
 		file.version, file.path = "1-"+doc, "/Document/"+url.PathEscape(doc)+"/download"
@@ -85,6 +85,7 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	case sevdeskInvoiceFiles.Name:
 		// A draft (100) has no final PDF.
 		if str("status") == "100" {
+			f.gone(file.id)
 			return
 		}
 		file.version, file.path = "1-"+str("updated_at"), "/Invoice/"+url.PathEscape(file.id)+"/getPdf"
@@ -106,14 +107,30 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	f.files = append(f.files, file)
 }
 
+// gone notes a row that names no file.
+func (f *sevdeskFiles) gone(id string) {
+	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
+}
+
 // offer fetches and Puts, newest first, each file the stream wants. A file
-// sevdesk no longer has, or that is no PDF within the cap, is dropped; any
-// other failure keeps the held version. A rejected token, a rate limit or the
-// read ending fails the read.
-func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
+// sevdesk no longer has, that its row no longer names or that is no PDF within
+// the cap is dropped; any other failure keeps the held version. A rejected
+// token, a rate limit, the read ending or failures in a row fail the read. A
+// change read (changes) fails on any unanswered file, or its cursor would pass
+// it; one sevdesk refuses (403) is left out either way.
+func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter, changes bool) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	failing := 0
+	var missed error
 	for _, file := range f.files {
+		if file.path == "" {
+			if _, held := docs.Held(f.stream, file.id); held && docs.Want(f.stream, file.id, file.version) {
+				if err := docs.Drop(f.stream, file.id); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if !docs.Want(f.stream, file.id, file.version) {
 			continue
 		}
@@ -131,14 +148,23 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			}
 			continue
 		}
+		if err == nil && status == http.StatusForbidden {
+			continue
+		}
 		var answer struct {
 			Objects struct {
 				Content []byte `json:"content"`
 			} `json:"objects"`
 		}
 		if err != nil || status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
+			if err == nil {
+				err = refused(fmt.Errorf("HTTP %d for %s", status, file.path), "sevdesk failed to answer a file download; Helix will retry")
+			}
 			if failing++; failing >= sevdeskFileFailures {
 				return err
+			}
+			if changes {
+				missed = err
 			}
 			continue
 		}
@@ -155,5 +181,5 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			return err
 		}
 	}
-	return nil
+	return missed
 }
