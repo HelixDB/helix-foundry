@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -44,6 +45,10 @@ func TestSevdeskFiles(t *testing.T) {
 			return
 		case "/Invoice/4/getPdf":
 			id = "14"
+		case "/Document/15/download":
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -69,6 +74,12 @@ func TestSevdeskFiles(t *testing.T) {
 	// refused one keeps what the stream holds.
 	if !slices.Equal(docs.put, []string{"1"}) || docs.held["3"] != "1-old" || !slices.Contains(docs.dropped, "2") || !slices.Contains(docs.dropped, "6") || slices.Contains(docs.dropped, "3") {
 		t.Fatalf("put %v, dropped %v, held %v", docs.put, docs.dropped, docs.held)
+	}
+
+	limited := sevdeskFilesOf("vouchers")
+	limited.add(map[string]any{"id": "8", "document_id": "15", "voucher_date": "2026-01-08"})
+	if err := c.offer(context.Background(), limited, docs); !errors.Is(err, errSevdeskLimited) {
+		t.Fatalf("rate limit: %v", err)
 	}
 
 	asked = nil

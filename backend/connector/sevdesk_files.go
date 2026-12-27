@@ -25,7 +25,7 @@ var (
 )
 
 // sevdeskFileFailures in a row end a read's downloads; the stream keeps
-// what it holds.
+// what it holds; errors among them (no connection, HTTP 5xx) fail the read.
 const sevdeskFileFailures = 5
 
 // Streams are the files, when the settings ask for them.
@@ -108,8 +108,8 @@ func (f *sevdeskFiles) add(row map[string]any) {
 
 // offer fetches and Puts, newest first, each file the stream wants. A file
 // sevdesk no longer has, or that is no PDF within the cap, is dropped; any
-// other failure keeps the held version. A rejected token or the read ending
-// fails the read.
+// other failure keeps the held version. A rejected token, a rate limit or the
+// read ending fails the read.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	failing := 0
@@ -122,7 +122,7 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			return ctx.Err()
 		}
 		var rejected *AuthError
-		if errors.As(err, &rejected) {
+		if errors.As(err, &rejected) || errors.Is(err, errSevdeskLimited) {
 			return err
 		}
 		if err == nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
@@ -138,7 +138,7 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		}
 		if err != nil || status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
 			if failing++; failing >= sevdeskFileFailures {
-				return nil
+				return err
 			}
 			continue
 		}
