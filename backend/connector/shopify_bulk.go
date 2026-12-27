@@ -334,6 +334,10 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines boo
 			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects; Helix will retry",
 				f.read.op.name, router.roots, f.bulk.roots)
 		}
+		if f.read.op.name == shopifyGiftCardTransactions && router.nodes != f.bulk.objects {
+			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects, transactions included; Helix will retry",
+				f.read.op.name, router.nodes, f.bulk.objects)
+		}
 		if f.read.since.IsZero() && router.roots == 0 {
 			if err := c.checkEmpty(ctx, f.read.op); err != nil {
 				return nil, err
@@ -421,11 +425,12 @@ func shopifyFlatten(conn shopifyNode, parent string, each func(shopifyNode) erro
 }
 
 // shopifyRouter writes a read's nodes as rows of their tables, counting
-// the root's.
+// them all and the root's.
 type shopifyRouter struct {
 	op     shopifyOp
 	write  func(table string, row map[string]any) error
 	byType map[string]*shopifyLevel
+	nodes  int64
 	roots  int64
 	// order is the order whose adjustments follow, with its agreements
 	// (by id) and returns.
@@ -455,6 +460,7 @@ func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any)
 // route writes one node's rows.
 func (r *shopifyRouter) route(n shopifyNode) error {
 	parent := shopifyString(n["__parentId"])
+	r.nodes++
 	if parent == "" {
 		r.roots++
 	}

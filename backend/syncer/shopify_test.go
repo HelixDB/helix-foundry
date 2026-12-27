@@ -75,8 +75,11 @@ type shopifyFakeStore struct {
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
 	// giftCards are the transactions of one gift card, JSONL, which grants
-	// the gift card scopes; "" is an app without them.
+	// the gift card scopes; "" is an app without them, " " a card without any.
 	giftCards string
+	// lostTransactions are counted by the gift cards' bulk reads, though
+	// their files lack them.
+	lostTransactions int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -200,7 +203,7 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		})
 	case strings.HasPrefix(query, "{ giftCards"):
 		line(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/1","balance":{"amount":"20.00","currencyCode":"EUR"}}`)
-		if strings.Contains(query, "transactions") {
+		if strings.Contains(query, "transactions") && s.giftCards != " " {
 			line("%s", s.giftCards)
 		}
 	default:
@@ -322,12 +325,16 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 					roots++
 				}
 			}
+			objects := strings.Count(file, "\n")
+			if strings.Contains(file, "\"GiftCard") {
+				objects += s.lostTransactions
+			}
 			address := "null"
 			if file != "" {
 				address = strconv.Quote(server.URL + "/bulk/" + url.PathEscape(strconv.Itoa(i)))
 			}
 			data = fmt.Sprintf(`{"bulkOperation":{"id":%q,"status":"COMPLETED","objectCount":"%d","rootObjectCount":"%d","fileSize":"%d","url":%s}}`,
-				id, strings.Count(file, "\n"), roots, len(file), address)
+				id, objects, roots, len(file), address)
 		case strings.HasPrefix(q, "query FulfillmentLines("):
 			ids, _ := body.Variables["ids"].([]any)
 			s.lineReads += len(ids)
@@ -1459,6 +1466,15 @@ func TestShopifyGiftCardTransactionsFailAlone(t *testing.T) {
 			alone("sync-4", 3)
 			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
 				t.Fatalf("%s = %v, want %v kept", table, got, held)
+			}
+			// Every card is in the file, but none of the transactions is.
+			set(" ", 4)
+			s.mu.Lock()
+			s.lostTransactions = 1
+			s.mu.Unlock()
+			alone("sync-5", 4)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept from a file without them", table, got, held)
 			}
 		})
 	}

@@ -1944,6 +1944,7 @@ func TestShopifyGiftCardTransactions(t *testing.T) {
 	fails("slow", "took longer", func(s *shopifyStore) { s.ends[table] = []string{"RUNNING"} })
 	fails("refused", "table "+table, func(s *shopifyStore) { s.ends[table] = []string{"FAILED:ACCESS_DENIED"} })
 	fails("cards missing", "holds 1 of its 2", func(s *shopifyStore) { s.roots[table] = 2 })
+	fails("transactions missing", "holds 3 of its 4", func(s *shopifyStore) { s.objects[table] = 4 })
 	fails("an unknown type", "which Helix doesn't read", func(s *shopifyStore) {
 		s.bulk[table] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901"}`,
 			`{"__typename":"GiftCardOtherTransaction","id":"gid://shopify/GiftCardOtherTransaction/913","__parentId":"gid://shopify/GiftCard/901"}`)
