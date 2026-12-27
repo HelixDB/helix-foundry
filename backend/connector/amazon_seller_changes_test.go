@@ -115,6 +115,22 @@ func TestAmazonSellerChanges(t *testing.T) {
 			t.Fatal("started without a credential")
 		}
 	})
+	t.Run("a full read gap drops only its own coverage", func(t *testing.T) {
+		f := newAmazonFake(t)
+		k := f.kind()
+		src := amazonTestSource(k, t, "")
+		old := amazonTableCursor{At: now, Read: now}
+		cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
+		raw, err := k.WithoutFullReadCoverage(encodeJSON(cursor), []string{"order_items"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next amazonCursor
+		if err := json.Unmarshal(raw, &next); err != nil || len(next.Tables) != 1 ||
+			!next.Tables["transactions"].At.Equal(now) {
+			t.Fatalf("next = %+v, %v", next, err)
+		}
+	})
 	t.Run("a cursor of other settings, or none at all, has expired", func(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, "")

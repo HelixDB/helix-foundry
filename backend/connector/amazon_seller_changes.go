@@ -86,6 +86,17 @@ func (r *amazonRead) cursor() amazonCursor {
 		HistoryStart: r.settings.HistoryStart, Tables: map[string]amazonTableCursor{}}
 }
 
+func (k *amazonSellerKind) WithoutFullReadCoverage(raw json.RawMessage, tables []string) (json.RawMessage, error) {
+	var cursor amazonCursor
+	if err := json.Unmarshal(raw, &cursor); err != nil {
+		return nil, err
+	}
+	for _, table := range tables {
+		delete(cursor.Tables, table)
+	}
+	return encodeJSON(cursor), nil
+}
+
 // Changes reads what Amazon restated since the cursor (see the kind's doc
 // comment) and upserts it; nothing at Amazon reports deletes. A table the
 // cursor doesn't hold is reset and read in full, as is an order table
@@ -150,7 +161,7 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				return upsert(row)
 			})
 			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
-				var cancelled *amazonCancelled
+				var cancelled *FullReadGap
 				if gap, ok := w.(ChangeGapWriter); ok && errors.As(err, &cancelled) {
 					gap.ChangeGap(table.Name, err.Error())
 					continue // next already holds the prior cursor
@@ -186,6 +197,11 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				}
 			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
+				var cancelled *FullReadGap
+				if gap, ok := w.(ChangeGapWriter); ok && errors.As(err, &cancelled) {
+					gap.ChangeGap(table.Name, err.Error())
+					continue
+				}
 				return nil, err
 			}
 			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}

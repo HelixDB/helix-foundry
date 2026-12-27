@@ -70,6 +70,36 @@ func sourceSnapshotCount(outcome string) float64 {
 
 func TestSyncerSourceSnapshot(t *testing.T) {
 	ctx := context.Background()
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a full read gap is visible and keeps its table, stored=%t", stored), func(t *testing.T) {
+			kind := twoTables()
+			f := newFakeFixture(t, &kind.fakeKind, `{}`)
+			f.syncer.Catalog = connector.NewCatalogOf(kind)
+			if stored {
+				if _, err := f.syncer.Run(ctx, f.sync); err != nil {
+					t.Fatal(err)
+				}
+				// A different attempt must not reuse the first one's rows.
+				f.sync.ID += "-next"
+			}
+			kind.fail = map[string]error{"a": &connector.FullReadGap{Message: "REPORT CANCELLED (window)"}}
+			kind.rows["b"] = []string{`{"id":2}`}
+			got, err := f.syncer.Run(ctx, f.sync)
+			if err != nil || !slices.Equal(got.Gaps, []string{"table a: REPORT CANCELLED (window)"}) {
+				t.Fatalf("result = %+v, %v", got, err)
+			}
+			if got := f.snapshotRows(t, "b"); !slices.Equal(got, []string{`{"id":2}`}) {
+				t.Fatalf("unaffected b = %v", got)
+			}
+			if stored {
+				if got := f.snapshotRows(t, "a"); !slices.Equal(got, []string{`{"id":1}`}) {
+					t.Fatalf("stored a = %v", got)
+				}
+			} else if slices.Contains(got.Changed, "a") {
+				t.Fatalf("missing a was published: %+v", got)
+			}
+		})
+	}
 	t.Run("reads every table at one snapshot, then releases it", func(t *testing.T) {
 		kind := twoTables()
 		f := newFakeFixture(t, &kind.fakeKind, `{}`)

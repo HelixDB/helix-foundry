@@ -130,7 +130,7 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 		{name: "every day but the last three", days: []int{-6, -5, -4}, window: "before " + day(-6) + " date"},
 		{name: "stock that started mid-window", days: []int{-3, -2, -1}, window: "before " + day(-3) + " date"},
 		{name: "no rows"},
-		{name: "cancelled", status: "CANCELLED", want: "table fba_inventory_ledger can't be synced: " + amazonLedger + " CANCELLED"},
+		{name: "cancelled", status: "CANCELLED", want: amazonLedger + " CANCELLED"},
 		{name: "a skipped day", days: []int{-6, -5, -3, -2}, want: "table fba_inventory_ledger can't be synced: Amazon's inventory ledger skips " + day(-4)},
 		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: " + amazonLedger + " FATAL"},
 	} {
@@ -142,6 +142,13 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 			}
 			k, sink := f.kind(), &rowSink{}
 			_, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: name}, sink)
+			if tc.status == "CANCELLED" {
+				var gap *FullReadGap
+				if !errors.As(err, &gap) || !strings.HasPrefix(gap.Message, tc.want) {
+					t.Fatalf("err = %v; want gap %q", err, tc.want)
+				}
+				return
+			}
 			if tc.want != "" {
 				var limit *TableLimitError
 				if !errors.As(err, &limit) || !limit.Passing || !strings.HasPrefix(limit.Message, tc.want) {

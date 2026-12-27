@@ -158,6 +158,8 @@ var sourceSnapshots = promauto.NewCounterVec(prometheus.CounterOpts{
 
 // Result is what a sync did, for the worker to schedule the next one.
 type Result struct {
+	// Gaps are unverified table reads retained on the sync result.
+	Gaps []string
 	Rows int64
 	// StoredRows are the rows the connector's tables held as the sync began,
 	// once it read them; 0 when it stopped before. An event source's
@@ -537,6 +539,16 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 		return r.result(res), failure
 	}
+	if len(r.fullGapTables) > 0 && cursor != nil {
+		reader, ok := kind.(connector.FullReadGapCursor)
+		if !ok {
+			return r.result(res), retryable(errors.New("connector cannot keep its cursor behind a full read gap"))
+		}
+		cursor, err = reader.WithoutFullReadCoverage(cursor, r.fullGapTables)
+		if err != nil {
+			return r.result(res), retryable(fmt.Errorf("retain unread full-table coverage: %w", err))
+		}
+	}
 	if r.spacer != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)
 	}
@@ -855,7 +867,8 @@ type run struct {
 	failed []*tableFailure
 	// short says of published tables that the source counts more rows than
 	// this sync read (connector.Shortfaller).
-	short []string
+	short               []string
+	gaps, fullGapTables []string
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
 	// prior is the connector's cursor before a full read, under generation,
@@ -1039,6 +1052,7 @@ func (r *run) tablesFailure(every bool) *Failure {
 
 func (r *run) result(res Result) Result {
 	res.Rows, res.Changed = r.rows, slices.Clone(r.changed)
+	res.Gaps = slices.Clone(r.gaps)
 	for _, t := range r.earlier {
 		if !slices.Contains(res.Changed, t) {
 			res.Changed = append(res.Changed, t)
@@ -1502,7 +1516,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		set := w.sets[table.Name]
 		switch {
 		case w.gaps[table.Name] != "":
-			r.short = append(r.short, fmt.Sprintf("table %s: %s", table.Name, w.gaps[table.Name]))
+			r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, w.gaps[table.Name]))
 			if p := r.previous[table.Name]; p != nil {
 				r.keep(p)
 			}
@@ -1652,6 +1666,17 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
 	} else {
 		written, err = r.kind.Sync(ctx, src, table, pw)
+	}
+	var gap *connector.FullReadGap
+	if errors.As(err, &gap) && r.docs.err == nil {
+		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap.Message))
+		if r.followed[table.Name] {
+			r.fullGapTables = append(r.fullGapTables, table.Name)
+		}
+		if p := r.previous[table.Name]; p != nil {
+			r.keep(p)
+		}
+		return nil
 	}
 	if limit := r.limitFailure(table.Name, err, tableOverInFull); limit != nil && r.docs.err == nil {
 		return r.failTable(ctx, limit)

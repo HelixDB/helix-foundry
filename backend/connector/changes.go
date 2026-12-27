@@ -96,6 +96,18 @@ type ChangeGapWriter interface {
 	ChangeGap(table, reason string)
 }
 
+// FullReadGap means a source did not verify a table's coverage. The
+// syncer keeps its previous snapshot, if any, and reports the gap.
+type FullReadGap struct{ Message string }
+
+func (e *FullReadGap) Error() string { return e.Message }
+
+// FullReadGapCursor drops coverage for tables whose full read was skipped.
+// Their next change read must request a full read before following changes.
+type FullReadGapCursor interface {
+	WithoutFullReadCoverage(cursor json.RawMessage, tables []string) (json.RawMessage, error)
+}
+
 // VersionedWriter is a ChangeWriter that deletes a row of a table with a
 // Version column only when the delete is not older than the stored row.
 type VersionedWriter interface {

@@ -430,6 +430,16 @@ func TestFoundrySyncWorker(t *testing.T) {
 			t.Fatalf("outcome = %+v", got)
 		}
 	})
+	t.Run("records coverage gaps without failing the sync", func(t *testing.T) {
+		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
+		const gap = "table a: report CANCELLED (unread window)"
+		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+			return syncer.Result{Rows: 42, Gaps: []string{gap}}, nil
+		}).drainWait(context.Background())
+		if got := q.outcomes["s1"]; got.Status != model.ConnectorSyncSucceeded || got.Error != gap || got.RetryAt != nil {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
 	// A sync is queued as a change read; on Free, or with no cursor yet, it reads in full, and the history must say so.
 	t.Run("records the mode the sync read with", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1, Mode: model.ConnectorSyncChanges})

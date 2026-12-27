@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -206,6 +207,10 @@ func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w
 	})
 	if stopped != nil {
 		return stopped // the writer's failure, not Amazon's
+	}
+	var gap *FullReadGap
+	if errors.As(err, &gap) {
+		return err
 	}
 	if err != nil || len(given) == 0 {
 		return tableAlone(ctx, t.name, err)

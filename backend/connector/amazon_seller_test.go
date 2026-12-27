@@ -1025,7 +1025,7 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatalf("retried windows = %d; want 1", retries)
 		}
 	})
-	t.Run("a report Amazon cancels twice is only presumed empty", func(t *testing.T) {
+	t.Run("a report Amazon cancels twice does not verify emptiness", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
 		var logs bytes.Buffer
@@ -1034,7 +1034,7 @@ func TestAmazonSellerSync(t *testing.T) {
 		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err == nil || !strings.Contains(err.Error(), "CANCELLED") || !strings.Contains(err.Error(), "exclusive") || sink.unwritten || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
-		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "presumably empty"} {
+		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "emptiness not verified"} {
 			if !strings.Contains(logs.String(), want) {
 				t.Fatalf("missing %q in %s", want, logs.String())
 			}

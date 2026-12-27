@@ -629,13 +629,8 @@ func (s amazonReportSpec) outcome(id, status string) string {
 		return fmt.Sprintf("%s %s (report %s, marketplaces %v, undated snapshot)", s.Type, status, id, s.Marketplaces)
 	}
 	return fmt.Sprintf("%s %s (report %s, marketplaces %v, %s to %s exclusive)",
-		s.Type, status, id, s.Marketplaces, s.Start.Format(time.RFC3339Nano), s.End.Format(time.RFC3339Nano))
+		s.Type, status, id, s.Marketplaces, amazonTime(s.Start), amazonTime(s.End))
 }
-
-// amazonCancelled is an ambiguous report window, not a failed report.
-type amazonCancelled struct{ *RefusedError }
-
-func (e *amazonCancelled) Unwrap() error { return e.RefusedError }
 
 // reports requests specs and writes each one's rows in order. A cancelled
 // report is ambiguous: Amazon may have found no data or cancelled it before
@@ -672,7 +667,7 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			}
 			message := "amazon: report ended without a document"
 			if status == "CANCELLED" && attempt == 2 {
-				message = "amazon: ended without a report, presumably empty"
+				message = "amazon: ended without a report, emptiness not verified"
 			}
 			log.From(ctx).Warn(message, "status", status, "report_type", spec.Type, "report_id", id,
 				"marketplace_ids", spec.Marketplaces, "start", spec.Start, "end_exclusive", spec.End, "attempt", attempt)
@@ -691,7 +686,7 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			if priorFailure != nil {
 				return refused(priorFailure, "%s after failed attempt: %v", outcome, priorFailure)
 			}
-			return &amazonCancelled{&RefusedError{Message: outcome + ": ended without a report; possibly empty, not verified"}}
+			return &FullReadGap{Message: outcome + ": ended without a report; possibly empty, not verified"}
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
 		if err != nil && !errors.Is(err, errAmazonSkip) {

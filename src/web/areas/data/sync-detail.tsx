@@ -95,7 +95,9 @@ export function SyncDetailDialog({
             <strong id="dc-sync-error-label">
               {s.status === "CONNECTOR_SYNC_STATUS_FAILED"
                 ? "Why it failed"
-                : "Last attempt’s error"}
+                : s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
+                  ? "Coverage gaps"
+                  : "Last attempt’s error"}
             </strong>
             <CopyButton
               size="sm"
