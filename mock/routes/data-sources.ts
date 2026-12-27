@@ -9360,7 +9360,7 @@ const googleAdsTables: {
     [
       "customers",
       ["customer_id"],
-      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id",
+      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id optimization_score tracking_url_template final_url_suffix",
       {},
       false,
       3,
@@ -9368,7 +9368,7 @@ const googleAdsTables: {
     [
       "campaigns",
       ["campaign_id"],
-      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas",
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas primary_status_reasons bidding_strategy_system_status ad_serving_optimization_status experiment_type payment_mode optimization_score tracking_url_template final_url_suffix target_google_search target_search_network target_content_network target_partner_search_network",
       {},
       false,
       14,
@@ -9376,7 +9376,7 @@ const googleAdsTables: {
     [
       "ad_groups",
       ["ad_group_id"],
-      "ad_group_id campaign_id name status type cpc_bid_micros",
+      "ad_group_id campaign_id name status type cpc_bid_micros primary_status primary_status_reasons ad_rotation_mode target_cpa_micros target_roas effective_target_cpa_micros effective_target_roas tracking_url_template final_url_suffix",
       { campaign_id: "campaigns" },
       false,
       41,
@@ -9392,7 +9392,7 @@ const googleAdsTables: {
     [
       "ads",
       ["ad_group_id", "ad_id"],
-      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
+      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions primary_status primary_status_reasons",
       { ad_group_id: "ad_groups" },
       false,
       96,
@@ -9400,7 +9400,7 @@ const googleAdsTables: {
     [
       "keywords",
       ["ad_group_id", "criterion_id"],
-      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score",
+      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score system_serving_status approval_status disapproval_reasons primary_status primary_status_reasons bid_modifier effective_cpc_bid_micros final_urls",
       { ad_group_id: "ad_groups" },
       false,
       318,
@@ -9504,7 +9504,7 @@ const googleAdsTables: {
     [
       "campaign_daily",
       ["campaign_id", "date"],
-      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      `campaign_id ${GOOGLE_ADS_METRICS} search_impression_share search_top_impression_share search_absolute_top_impression_share search_budget_lost_impression_share search_rank_lost_impression_share content_impression_share content_budget_lost_impression_share content_rank_lost_impression_share`,
       { campaign_id: "campaigns" },
       true,
       5110,
