@@ -67,7 +67,8 @@ type shopifyColumn struct {
 	name, typ, path, sel string
 	get                  func(n shopifyNode) any
 	// scope is an access scope the column needs besides its table's: the
-	// query leaves it out, and it is null, when the app lacks it.
+	// query leaves it out, and it is null, when the app lacks it. Of several,
+	// separated by spaces, any one will do.
 	scope string
 }
 
@@ -251,7 +252,7 @@ func (t shopifyTable) selection(granted func(scope string) bool) string {
 	var extra []string
 	for _, c := range t.columns {
 		switch {
-		case c.scope != "" && !granted(c.scope):
+		case c.scope != "" && !slices.ContainsFunc(strings.Fields(c.scope), granted):
 		case c.sel == "-":
 		case c.sel != "":
 			extra = append(extra, c.sel)
@@ -506,7 +507,7 @@ var shopifyTables = []shopifyTable{
 	{name: "inventory_transfers", fks: []ForeignKey{foreignKey("origin_location_id", "locations", "id"),
 		foreignKey("destination_location_id", "locations", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyStr("status", "status"),
-			shopifyStr("reference_name", "referenceName"), shopifyStr("note", "note"), shopifyRaw("tags", "tags"),
+			shopifyStr("reference_name", "referenceName"), shopifyRaw("tags", "tags"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("date_created", "dateCreated"),
 			{name: "origin_location_id", typ: "string", path: "origin.location.id", scope: "read_locations"},
 			shopifyStr("origin_name", "origin.name"),
@@ -514,7 +515,7 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("destination_name", "destination.name"), shopifyNum("quantity", "totalQuantity")}},
 	{name: "inventory_transfer_lines", fks: []ForeignKey{foreignKey("transfer_id", "inventory_transfers", "id"),
 		foreignKey("inventory_item_id", "inventory_items", "id")},
-		columns: []shopifyColumn{shopifyID, shopifyParent("transfer_id"), shopifyStr("inventory_item_id", "inventoryItem.id"),
+		columns: []shopifyColumn{shopifyID, shopifyParent("transfer_id"), shopifyTransferItem,
 			shopifyStr("title", "title"), shopifyStr("created_at", "createdAt"), shopifyNum("quantity", "totalQuantity"),
 			shopifyNum("shipped_quantity", "shippedQuantity"), shopifyNum("shippable_quantity", "shippableQuantity"),
 			shopifyNum("processable_quantity", "processableQuantity"),
@@ -528,7 +529,7 @@ var shopifyTables = []shopifyTable{
 			{name: "shipped_at", typ: "string", path: "parent.dateShipped", sel: "-"},
 			{name: "arrives_at", typ: "string", path: "parent.tracking.arrivesAt", sel: "-"},
 			{name: "received_at", typ: "string", path: "parent.dateReceived", sel: "-"},
-			shopifyStr("inventory_item_id", "inventoryItem.id"), shopifyStr("created_at", "createdAt"),
+			shopifyTransferItem, shopifyStr("created_at", "createdAt"),
 			shopifyNum("quantity", "quantity"), shopifyNum("accepted_quantity", "acceptedQuantity"),
 			shopifyNum("rejected_quantity", "rejectedQuantity"), shopifyNum("canceled_quantity", "canceledQuantity"),
 			shopifyNum("unreceived_quantity", "unreceivedQuantity")}},

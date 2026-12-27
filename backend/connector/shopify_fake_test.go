@@ -726,7 +726,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	)
 	transfer := `{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/901"`
 	s.bulk["inventory_transfers"] = shopifyLines(
-		transfer+`,"name":"#T0001","status":"IN_PROGRESS","tags":["autumn"],"totalQuantity":10,"receivedQuantity":5,`+
+		transfer+`,"name":"#T0001","status":"IN_PROGRESS","note":"call Ann","tags":["autumn"],"totalQuantity":10,"receivedQuantity":5,`+
 			`"origin":{"name":"Depot","location":null},"destination":{"name":"Shop","location":{"id":"gid://shopify/Location/5"}}}`,
 		`{"__typename":"InventoryTransferLineItem","id":"gid://shopify/InventoryTransferLineItem/911","totalQuantity":10,"shippedQuantity":10,`+
 			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"},"__parentId":"gid://shopify/InventoryTransfer/901"}`)

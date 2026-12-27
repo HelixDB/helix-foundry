@@ -36,9 +36,16 @@ func TestShopifyTransfers(t *testing.T) {
 			}
 		}
 	}
-	// The received total would pass for accepted stock.
-	if _, there := got["inventory_transfers"][0]["received_quantity"]; there {
-		t.Error("inventory_transfers shows Shopify's received quantity")
+	// The received total would pass for accepted stock, and a note may name a person.
+	for _, column := range []string{"received_quantity", "note"} {
+		if _, there := got["inventory_transfers"][0][column]; there {
+			t.Errorf("inventory_transfers has a column %s", column)
+		}
+	}
+	for _, op := range s.started {
+		if strings.Contains(op.query, "note") {
+			t.Errorf("%s asks for a note: %s", op.name, op.query)
+		}
 	}
 	again, err := shopifySync(t, k, src, shopifyTransferTables...)
 	if err != nil || fmt.Sprint(again) != fmt.Sprint(got) {
@@ -98,6 +105,35 @@ func TestShopifyTransfersUnavailable(t *testing.T) {
 	})
 }
 
+// Shopify shows a line's item to an app that may read inventory or products:
+// one that may do neither still gets every row, without its item.
+func TestShopifyTransferItemsScope(t *testing.T) {
+	for _, c := range []struct {
+		lacks []string
+		item  bool
+	}{{[]string{"read_inventory"}, true}, {[]string{"write_products"}, true}, {[]string{"read_inventory", "write_products"}, false}} {
+		s := shopifyFullStore(t)
+		s.scopes = slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(have string) bool { return slices.Contains(c.lacks, have) })
+		got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), shopifyTransferTables...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range shopifyTransferTables {
+			if len(got[table]) != 1 {
+				t.Errorf("without %v: %s = %v, want one row", c.lacks, table, got[table])
+			}
+		}
+		if len(s.started) != 2 {
+			t.Fatalf("bulk reads = %v", s.started)
+		}
+		for _, op := range s.started {
+			if strings.Contains(op.query, "inventoryItem {") != c.item {
+				t.Errorf("without %v, want the item asked for %v: %s", c.lacks, c.item, op.query)
+			}
+		}
+	}
+}
+
 // A read of transfers that fails, or takes too long, fails its own tables:
 // the orders and the other read's tables are written.
 func TestShopifyTransfersFailAlone(t *testing.T) {
@@ -132,6 +168,15 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 		s.ends["inventory_transfers"] = []string{"FAILED:ACCESS_DENIED"}
 		sinks, err := sync(t, t.Context(), s)
 		check(t, sinks, err, shopifyTransferTables[:2]...)
+	})
+	t.Run("lines missing from the file", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.objects["inventory_transfers"], s.objects[shopifyShipmentLines] = 3, 4
+		sinks, err := sync(t, t.Context(), s)
+		check(t, sinks, err, shopifyTransferTables...)
+		if why := sinks[shopifyShipmentLines].why; why == nil || !strings.Contains(why.Message, "holds 3 of its 4") {
+			t.Fatalf("why = %v", why)
+		}
 	})
 	t.Run("an outage", func(t *testing.T) {
 		s := shopifyFullStore(t)

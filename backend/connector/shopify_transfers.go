@@ -11,6 +11,10 @@ const shopifyShipmentLines = "inventory_shipment_lines"
 
 var shopifyTransferTables = []string{"inventory_transfers", "inventory_transfer_lines", shopifyShipmentLines}
 
+// shopifyTransferItem is the inventory item of a transfer's or shipment's line.
+var shopifyTransferItem = shopifyColumn{name: "inventory_item_id", typ: "string", path: "inventoryItem.id",
+	scope: "read_inventory read_products"}
+
 // apartAccess adds to why what Shopify says of each read made apart
 // (shopifyOp.apart) whose tables the app has the scopes for: it asks for one
 // node with everything the read selects. An outage passes, and comes back.

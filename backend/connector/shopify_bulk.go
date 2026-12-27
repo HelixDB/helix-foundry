@@ -70,12 +70,15 @@ type shopifyLevel struct {
 // its root connection (shopifyPaymentsAccount). since is its change
 // filter, or nil for a group read in full on every sync. adjustments
 // marks the read of an order's agreements and returns, routed by parent
-// (shopifyRouter.adjust), and group its bulk read's groupObjects.
+// (shopifyRouter.adjust), and group its bulk read's groupObjects. whole
+// refuses a bulk file without as many nodes, nested ones included, as
+// Shopify's objectCount: the root count alone misses a child left out.
 type shopifyOp struct {
 	name        string
 	path        []string
 	root        *shopifyLevel
 	bulk, group bool
+	whole       bool
 	adjustments bool
 	// apart is read after the others, and one that fails, fails its tables
 	// alone (readApart).
@@ -150,10 +153,10 @@ var shopifyOps = []shopifyOp{
 	// Transfers have no updated_at to follow: read in full. The shipments'
 	// lines have a read of their own, as they need a scope more. Grouped, so
 	// a shipment's lines follow it.
-	{name: "inventory_transfers", bulk: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
+	{name: "inventory_transfers", bulk: true, whole: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
 		typename: "InventoryTransfer", table: "inventory_transfers", children: []*shopifyLevel{{field: "lineItems",
 			typename: "InventoryTransferLineItem", table: "inventory_transfer_lines"}}}},
-	{name: shopifyShipmentLines, bulk: true, group: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
+	{name: shopifyShipmentLines, bulk: true, group: true, whole: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
 		typename: "InventoryTransfer", children: []*shopifyLevel{{field: "shipments", typename: "InventoryShipment",
 			sel: "name status dateShipped dateReceived tracking { arrivesAt }", children: []*shopifyLevel{{field: "lineItems",
 				typename: "InventoryShipmentLineItem", table: shopifyShipmentLines}}}}}},
@@ -344,6 +347,10 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines boo
 			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects; Helix will retry",
 				f.read.op.name, router.roots, f.bulk.roots)
 		}
+		if f.read.op.whole && router.nodes != f.bulk.objects {
+			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects, nested ones included; Helix will retry",
+				f.read.op.name, router.nodes, f.bulk.objects)
+		}
 		if f.read.since.IsZero() && router.roots == 0 {
 			if err := c.checkEmpty(ctx, f.read.op); err != nil {
 				return nil, err
@@ -431,11 +438,12 @@ func shopifyFlatten(conn shopifyNode, parent string, each func(shopifyNode) erro
 }
 
 // shopifyRouter writes a read's nodes as rows of their tables, counting
-// the root's.
+// them all and the root's.
 type shopifyRouter struct {
 	op     shopifyOp
 	write  func(table string, row map[string]any) error
 	byType map[string]*shopifyLevel
+	nodes  int64
 	roots  int64
 	// order is the order whose adjustments follow, with its agreements
 	// (by id) and returns.
@@ -468,6 +476,7 @@ func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any)
 // route writes one node's rows.
 func (r *shopifyRouter) route(n shopifyNode) error {
 	parent := shopifyString(n["__parentId"])
+	r.nodes++
 	if parent == "" {
 		r.roots++
 	}

@@ -75,8 +75,12 @@ type shopifyFakeStore struct {
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
 	// shipmentLines are those of one inventory transfer's shipment, JSONL,
-	// which grants the transfer scopes; "" is an app without them.
+	// which grants the transfer scopes; "" is an app without them, " " a
+	// shipment without any.
 	shipmentLines string
+	// lostShipmentLines are counted by the shipments' bulk reads, though
+	// their files lack them.
+	lostShipmentLines int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -201,7 +205,9 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 	case strings.HasPrefix(query, "{ inventoryTransfers") && strings.Contains(query, "shipments"):
 		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1"}`)
 		line(`{"__typename":"InventoryShipment","id":"gid://shopify/InventoryShipment/1","status":"IN_TRANSIT","__parentId":"gid://shopify/InventoryTransfer/1"}`)
-		line("%s", s.shipmentLines)
+		if s.shipmentLines != " " {
+			line("%s", s.shipmentLines)
+		}
 	case strings.HasPrefix(query, "{ inventoryTransfers"):
 		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1","totalQuantity":10}`)
 		line(`{"__typename":"InventoryTransferLineItem","id":"gid://shopify/InventoryTransferLineItem/1","totalQuantity":10,"__parentId":"gid://shopify/InventoryTransfer/1"}`)
@@ -324,12 +330,16 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 					roots++
 				}
 			}
+			objects := strings.Count(file, "\n")
+			if strings.Contains(file, `"InventoryShipment"`) {
+				objects += s.lostShipmentLines
+			}
 			address := "null"
 			if file != "" {
 				address = strconv.Quote(server.URL + "/bulk/" + url.PathEscape(strconv.Itoa(i)))
 			}
 			data = fmt.Sprintf(`{"bulkOperation":{"id":%q,"status":"COMPLETED","objectCount":"%d","rootObjectCount":"%d","fileSize":"%d","url":%s}}`,
-				id, strings.Count(file, "\n"), roots, len(file), address)
+				id, objects, roots, len(file), address)
 		case strings.HasPrefix(q, "query FulfillmentLines("):
 			ids, _ := body.Variables["ids"].([]any)
 			s.lineReads += len(ids)
@@ -1466,6 +1476,15 @@ func TestShopifyShipmentLinesFailAlone(t *testing.T) {
 			alone("sync-4", 3)
 			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
 				t.Fatalf("%s = %v, want %v kept", table, got, held)
+			}
+			// The transfer and shipment are in the file, but not the line.
+			set(" ", 4)
+			s.mu.Lock()
+			s.lostShipmentLines = 1
+			s.mu.Unlock()
+			alone("sync-5", 4)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept from a file without them", table, got, held)
 			}
 		})
 	}
