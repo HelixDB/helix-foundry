@@ -797,7 +797,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Foundry reads ad spend by day, and the orders each ad is credited with
         under First Click, Last Click, Linear All and Triple Attribution, up to
-        yesterday. It reads no customer details.
+        yesterday. It reads no customer details. The optional campaign tables
+        add up spend, impressions and clicks only, without attributed orders,
+        and can miss an ad account Triple Whale’s Ads data lacks.
       </li>
       <li>
         The four models count the same orders, so compare them and never add

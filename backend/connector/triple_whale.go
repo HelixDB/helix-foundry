@@ -87,6 +87,8 @@ const (
 )
 
 var tripleWhaleShop = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
+var tripleWhaleVendorCode = regexp.MustCompile(`^Code: ([0-9]{1,4})\.`)
+var tripleWhaleMissingFields = regexp.MustCompile(`^Missing fields: (shopId|query|period|startDate|endDate|currency)(, (shopId|query|period|startDate|endDate|currency)){0,5}$`)
 var tripleWhaleCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
 
 type TripleWhaleSettings struct {
@@ -94,6 +96,8 @@ type TripleWhaleSettings struct {
 	Currency     string `json:"currency"`
 	Timezone     string `json:"timezone"`
 	HistoryStart string `json:"history_start"`
+	// Campaigns adds the campaign tables, read in full at every sync.
+	Campaigns bool `json:"campaigns,omitempty"`
 }
 
 type tripleWhaleKind struct {
@@ -157,6 +161,13 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 	for _, name := range tripleWhaleTouchFields {
 		tables[1].Columns = append(tables[1].Columns, Column{Name: name, Type: "string", Nullable: true})
 	}
+	var settings TripleWhaleSettings
+	if err := json.Unmarshal(orEmpty(src.Settings), &settings); err != nil {
+		return Discovery{}, err
+	}
+	if settings.Campaigns {
+		tables = append(tables, tripleWhaleCampaignTables()...)
+	}
 	for i, t := range tables {
 		var key []Column
 		for _, name := range t.PrimaryKey {
@@ -182,6 +193,9 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 		defer cancel()
 		for i := range tables {
 			// A hint only: the reads above proved the connection.
+			if strings.HasPrefix(tables[i].Name, tripleWhaleCampaignPrefix) {
+				continue
+			}
 			if rows, err := c.tableRows(counting, tables[i].Name, first, today); err == nil {
 				tables[i].EstimatedRows = &rows
 			}
@@ -307,10 +321,53 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	if err := k.client(src, s).readRange(ctx, first, today,
+	c := k.client(src, s)
+	if err := c.readRange(ctx, first, today,
 		func(table string, row map[string]any) error { return staged[table].write(row) },
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
+	}
+	facts := staged["campaign_daily"]
+	if c.campaignErr != nil || facts != nil && facts.over() {
+		// campaign_daily keeps its last snapshot; campaign_days says no day of
+		// this sync was loaded, so none reads as zero.
+		if stage := staged["campaign_days"]; stage != nil {
+			stage.buffer.Reset(stage.file)
+			if err := stage.file.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			stage.rows, stage.size = 0, 0
+			for day := first; day.Before(today); day = day.AddDate(0, 0, 1) {
+				if err := stage.write(map[string]any{"shop_id": s.ShopID, "day": day.Format(time.DateOnly), "status": "rejected"}); err != nil {
+					return err
+				}
+			}
+		}
+		// Over its limit, campaign_daily's writer reports that itself.
+		// With campaign_daily left out, campaign_days carries the reason.
+		table := "campaign_daily"
+		if writers[table] == nil {
+			table = "campaign_days"
+		}
+		if w := writers[table]; w != nil && c.campaignErr != nil {
+			failer, ok := w.(TableFailer)
+			if !ok {
+				return c.campaignErr
+			}
+			delete(staged, table)
+			why := c.campaignErr.Error()
+			var refusal *RefusedError
+			if errors.As(c.campaignErr, &refusal) {
+				why = refusal.Message
+			}
+			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table " + table + " had: " + why,
+				Err: c.campaignErr, Passing: true}); err != nil {
+				return err
+			}
+		}
 	}
 	for name, stage := range staged {
 		if err := stage.buffer.Flush(); err != nil {
@@ -373,6 +430,8 @@ type tripleWhaleClient struct {
 	http      *http.Client
 	pacer     *rate.Limiter
 	s         TripleWhaleSettings
+	// campaignErr ends the campaign report alone: the other tables go on.
+	campaignErr error
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -394,6 +453,37 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 			}
 		}
 		start = next
+	}
+	// In three quarters of the time left, so a slow report leaves time to publish.
+	reading := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		reading, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/4))
+		defer cancel()
+	}
+	facts := wanted("campaign_daily")
+	for day := first; day.Before(until) && (wanted("campaign_daily") || wanted("campaign_days")); day = day.AddDate(0, 0, 1) {
+		// Over its limit, campaign_daily is not published: read no further.
+		if facts && !wanted("campaign_daily") {
+			break
+		}
+		err := c.readCampaignDay(reading, day.Format(time.DateOnly), write, wanted)
+		if err == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// A rejected key, a spent rate limit and an outage are the whole sync's:
+		// a table that fails alone waits for the next day's.
+		var auth *AuthError
+		var limit *RateLimitError
+		var outage *tripleWhaleOutage
+		if errors.As(err, &auth) || errors.As(err, &limit) || errors.As(err, &outage) {
+			return err
+		}
+		c.campaignErr = err
+		break
 	}
 	return ctx.Err()
 }
@@ -651,6 +741,11 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 	return json.Number(text), true
 }
 
+// tripleWhaleOutage is Triple Whale out of reach or failing (HTTP 5xx).
+type tripleWhaleOutage struct{ error }
+
+func (e *tripleWhaleOutage) Unwrap() error { return e.error }
+
 // query runs sql over the days first to last (inclusive) for the report
 // what names. Its refusals never carry what Triple Whale answered.
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
@@ -659,9 +754,11 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	if err != nil {
 		return nil, err
 	}
+	// The pacer gives up before the deadline does: that is no outage.
+	var unpaced error
 	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
-		if err := c.pacer.Wait(ctx); err != nil {
-			return nil, err
+		if unpaced = c.pacer.Wait(ctx); unpaced != nil {
+			return nil, unpaced
 		}
 		req, err := http.NewRequest(http.MethodPost, c.base+tripleWhalePath, bytes.NewReader(body))
 		if err != nil {
@@ -675,26 +772,35 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
+	case unpaced != nil:
+		return nil, refused(unpaced, "Helix ran out of time to read Triple Whale's %s; Helix will retry", what)
 	case err != nil:
-		return nil, refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)
+		return nil, &tripleWhaleOutage{refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)}
 	case status == http.StatusUnauthorized:
 		return nil, rejectedCredential("Triple Whale", nil, "Triple Whale rejected the API key; check that it hasn't expired "+
 			"(keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one")
 	case status == http.StatusForbidden:
 		return nil, refused(nil, "Triple Whale refused the shop ID %q; copy it from Triple Whale's address, after shop-id=, such as example.myshopify.com", c.s.ShopID)
 	case status == http.StatusTooManyRequests:
-		return nil, refused(rateLimitOf(header), "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
+		limit := cmp.Or(rateLimitOf(header), error(&RateLimitError{Until: time.Now().Add(time.Minute)}))
+		return nil, refused(limit, "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
 	case status >= http.StatusInternalServerError:
-		return nil, refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
-			what, status, c.s.ShopID)
+		return nil, &tripleWhaleOutage{refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
+			what, status, c.s.ShopID)}
 	case status != http.StatusOK:
 		why := fmt.Sprintf("HTTP %d", status)
 		var reply struct {
 			Message string `json:"message"`
 		}
-		// ClickHouse's code for a column it doesn't know is all that is said of the answer.
-		if json.Unmarshal(raw, &reply) == nil && strings.Contains(reply.Message, "Code: 47.") {
-			why += ", code 47"
+		// Vendor text can echo SQL, shop identifiers or credentials.
+		if json.Unmarshal(raw, &reply) == nil {
+			if code := tripleWhaleVendorCode.FindStringSubmatch(reply.Message); code != nil {
+				why += ", code " + code[1]
+			} else if strings.Contains(reply.Message, "Code: 47.") {
+				why += ", code 47"
+			} else if status == http.StatusBadRequest && tripleWhaleMissingFields.MatchString(reply.Message) {
+				why += ", " + reply.Message
+			}
 		}
 		return nil, refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
 	}
