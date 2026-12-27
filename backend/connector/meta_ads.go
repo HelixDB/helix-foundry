@@ -220,23 +220,25 @@ func (o metaAdsObject) primaryKey() []string {
 }
 
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time",
+	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget,is_prepay_account",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
-			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"}}},
+			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"},
+			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"}, {"is_prepay_account", "is_prepay_account", ""}}},
 	{name: "campaigns", edge: "campaigns",
-		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time",
+		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time,special_ad_category,smart_promotion_type,source_campaign_id,pacing_type,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"campaign_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"objective", "objective", "string"}, {"status", "status", "string"}, {"configured_status", "configured_status", "string"},
 			{"effective_status", "effective_status", "string"}, {"buying_type", "buying_type", "string"}, {"bid_strategy", "bid_strategy", "string"},
 			{"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"}, {"budget_remaining", "budget_remaining", "money"},
 			{"spend_cap", "spend_cap", "money"}, {"special_ad_categories", "special_ad_categories", ""}, {"start_time", "start_time", "string"},
-			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"special_ad_category", "special_ad_category", "string"}, {"smart_promotion_type", "smart_promotion_type", "string"}, {"source_campaign_id", "source_campaign_id", "string"}, {"pacing_type", "pacing_type", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ad_sets", edge: "adsets",
-		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time",
+		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time,configured_status,budget_remaining,daily_min_spend_target,daily_spend_cap,lifetime_min_spend_target,lifetime_spend_cap,is_dynamic_creative,pacing_type,learning_stage_info,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_set_id", "id", "string"}, {"campaign_id", "campaign_id", "string"}, {"account_id", "account_id", "string"},
 			{"name", "name", "string"}, {"status", "status", "string"}, {"effective_status", "effective_status", "string"},
@@ -244,15 +246,17 @@ var metaAdsObjects = []metaAdsObject{
 			{"bid_amount", "bid_amount", "money"}, {"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"},
 			{"destination_type", "destination_type", "string"}, {"attribution_spec", "attribution_spec", ""}, {"promoted_object", "promoted_object", ""},
 			{"targeting", "targeting", ""}, {"start_time", "start_time", "string"}, {"end_time", "end_time", "string"},
-			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"configured_status", "configured_status", "string"}, {"budget_remaining", "budget_remaining", "money"}, {"daily_min_spend_target", "daily_min_spend_target", "money"}, {"daily_spend_cap", "daily_spend_cap", "money"}, {"lifetime_min_spend_target", "lifetime_min_spend_target", "money"}, {"lifetime_spend_cap", "lifetime_spend_cap", "money"}, {"is_dynamic_creative", "is_dynamic_creative", ""}, {"pacing_type", "pacing_type", ""}, {"learning_stage_info", "learning_stage_info", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ads", edge: "ads",
-		fields: "id,adset_id,campaign_id,account_id,creative{id},name,status,configured_status,effective_status,created_time,updated_time",
+		fields: "id,adset_id,campaign_id,account_id,creative{id},name,status,configured_status,effective_status,created_time,updated_time,bid_amount,conversion_domain,source_ad_id,preview_shareable_link,ad_review_feedback,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED",
 			"ARCHIVED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_id", "id", "string"}, {"ad_set_id", "adset_id", "string"}, {"campaign_id", "campaign_id", "string"},
 			{"account_id", "account_id", "string"}, {"creative_id", "creative.id", "string"}, {"name", "name", "string"},
 			{"status", "status", "string"}, {"configured_status", "configured_status", "string"}, {"effective_status", "effective_status", "string"},
-			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"bid_amount", "bid_amount", "money"}, {"conversion_domain", "conversion_domain", "string"}, {"source_ad_id", "source_ad_id", "string"}, {"preview_shareable_link", "preview_shareable_link", "string"}, {"ad_review_feedback", "ad_review_feedback", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ad_creatives",
 		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,image_hash,thumbnail_url,video_id,product_set_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
 		columns: []metaAdsColumn{{"creative_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
@@ -372,11 +376,13 @@ var (
 		{"video_p100_watched", "video_p100_watched_actions", "video_view"},
 		{"video_thruplay_watched", "video_thruplay_watched_actions", "video_view"},
 		{"video_avg_time_watched", "video_avg_time_watched_actions", "video_view"},
+		{"unique_clicks", "unique_clicks", ""}, {"unique_inline_link_clicks", "unique_inline_link_clicks", ""}, {"social_spend", "social_spend", ""}, {"inline_post_engagement", "inline_post_engagement", ""},
 	}
 	// metaAdsNames are the names ad_insights_daily carries, so a deleted
 	// ad, which no object table lists, still reads by name.
 	metaAdsNames = []struct{ column, field string }{{"ad_name", "ad_name"}, {"ad_set_name", "adset_name"}, {"campaign_name", "campaign_name"},
-		{"objective", "objective"}, {"optimization_goal", "optimization_goal"}, {"attribution_setting", "attribution_setting"}}
+		{"objective", "objective"}, {"optimization_goal", "optimization_goal"}, {"attribution_setting", "attribution_setting"},
+		{"quality_ranking", "quality_ranking"}, {"engagement_rate_ranking", "engagement_rate_ranking"}, {"conversion_rate_ranking", "conversion_rate_ranking"}}
 )
 
 var metaAdsReports = []metaAdsReport{
