@@ -21756,7 +21756,7 @@
         },
         "historyStart": {
           "type": "string",
-          "description": "First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
+          "description": "First day of the ShopifyQL reports (daily_sessions, daily_sales,\ndaily_sales_taxes; monthly_inventory from that day's month) in the store's\ntime zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
         },
         "sales": {
           "type": "boolean",

@@ -68,7 +68,10 @@ type shopifyStore struct {
 	reportThrottled bool
 	// reportFails answers every ShopifyQL call with these GraphQL errors, or
 	// HTTP 502 when it is "502".
-	reportFails       string
+	reportFails string
+	// reports answer the reports besides the sessions, by the schema they are
+	// FROM: a query's first and last day and its cap to the table's rows.
+	reports           map[string]func(first, last string, limit int) []map[string]string
 	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
@@ -266,6 +269,24 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
 		}
 		report, _ := vars["query"].(string)
+		if words := strings.Fields(report); words[1] != "sessions" {
+			at := slices.Index(words, "SINCE")
+			limit, _ := strconv.Atoi(words[at+5])
+			var rows []map[string]string
+			if answer := s.reports[words[1]]; answer != nil {
+				rows = answer(words[at+1], words[at+3], limit)
+			}
+			// The columns are those the query names.
+			var columns []map[string]string
+			for _, name := range words[3:slices.Index(words, "WITH")] {
+				if name = strings.TrimSuffix(name, ","); name != "GROUP" && name != "BY" {
+					columns = append(columns, map[string]string{"name": name, "dataType": "STRING"})
+				}
+			}
+			data, _ := json.Marshal(map[string]any{"shopifyqlQuery": map[string]any{"parseErrors": []string{},
+				"tableData": map[string]any{"columns": columns, "rows": rows}}})
+			return string(data), ""
+		}
 		// The store's days, and only the sessions Shopify's own reports count.
 		for _, part := range []string{"WHERE human_or_bot_session = 'human' AND session_browser_activity = 'detected' TIMESERIES day",
 			"WITH TIMEZONE 'America/New_York' "} {

@@ -758,17 +758,22 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         and Shopify Payments payouts, balance transactions and disputes. The
         payments_balances table shows the current balance per currency; each
         sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
-        complete days in the store’s time zone, starting at Sessions history
+        complete days in the store’s time zone, starting at Reports history
         start (two years back if blank), and counts human sessions with browser
         activity (Shopify tells bots apart only from 7 October 2025, so earlier
-        days may include them); every sync reads that whole history again.
-        Shopify requires <code>read_reports</code> and Level 2 protected
-        customer data access even though this report reads only aggregate
-        session counts. Foundry doesn’t read fulfillment orders’ lines yet. A
-        table holds up to 2,000,000 rows hosted, and as many as a local
-        install’s <code>foundry.sync.max_rows_per_table</code> allows: sales,
-        then order lines, reach the cap first. Uninstall the app to revoke
-        Foundry’s access.
+        days may include them); every sync reads that whole history again. From
+        the same day, <code>daily_sales</code> holds Shopify’s own sales figures
+        by day, channel and shipping country (a refund or edit counts on the day
+        it happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
+        <code>monthly_inventory</code> each item’s stock, value, units sold and
+        days out of stock over all locations for each complete month. Shopify
+        requires <code>read_reports</code> and Level 2 protected customer data
+        access even though these reports read only aggregates. Foundry doesn’t
+        read fulfillment orders’ lines yet. A table holds up to 2,000,000 rows
+        hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: sales, then order
+        lines, reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),
