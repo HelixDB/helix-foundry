@@ -87,6 +87,8 @@ type sevdeskKind struct {
 	// noPDF holds the file versions that were no PDF within the cap, so a
 	// read doesn't download them again; until this process ends.
 	noPDF sync.Map
+	// failed holds the file versions that already failed a read once.
+	failed sync.Map
 }
 
 var (
@@ -487,8 +489,7 @@ func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table
 		err = tableAlone(ctx, t.name, err)
 	}
 	if err == nil && files != nil {
-		// The next full read asks again for a file that went unanswered.
-		_, err = c.offer(ctx, files, docs)
+		err = c.offer(ctx, files, docs)
 	}
 	return table, err
 }
@@ -496,7 +497,7 @@ func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table
 // client is a read of src's token, paced with every other read of it.
 func (k *sevdeskKind) client(src Source) *sevdeskClient {
 	key := strings.TrimSpace(src.Secret)
-	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries, noPDF: &k.noPDF}
+	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries, noPDF: &k.noPDF, failed: &k.failed}
 }
 
 // pace is key's limiter, shared by every read of the key in this process
@@ -530,6 +531,7 @@ type sevdeskClient struct {
 	// serverRetries is how often it asks a server error again.
 	serverRetries int
 	noPDF         *sync.Map
+	failed        *sync.Map
 }
 
 // errSevdeskLimited marks the refusal of a request sevdesk's rate limit

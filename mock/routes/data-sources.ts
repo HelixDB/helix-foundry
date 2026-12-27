@@ -4278,8 +4278,7 @@ export function documentStreams(
         ]
       : [];
   }
-  if ("microsoft365" in s) return m365Documents(src, syncedAt);
-  if (!("granola" in s)) return [];
+  if (!("granola" in s)) return fileDocuments(src, syncedAt);
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
     stream,
@@ -11629,6 +11628,43 @@ function discoverSevdesk(
         ],
       }
     : d;
+}
+
+/** The documents of the kinds that read files, none for any other. */
+function fileDocuments(src: Source, syncedAt: string) {
+  const s = src.settings;
+  if ("microsoft365" in s) return m365Documents(src, syncedAt);
+  return "sevdesk" in s ? sevdeskDocuments(s.sevdesk, syncedAt) : [];
+}
+
+// sevdesk_files.go's streams, each with the files of three rows.
+function sevdeskDocuments(
+  { files, tables }: { files?: boolean; tables?: string[] },
+  syncedAt: string,
+): { stream: MockStream; documents: MockSourceDocument[] }[] {
+  if (!files) return [];
+  return [
+    ["voucher_files", "vouchers", "Voucher receipts", "Receipt"],
+    ["invoice_files", "invoices", "Invoice PDFs", "Invoice"],
+  ]
+    .filter(([, table]) => !tables?.length || tables.includes(table))
+    .map(([name, table, title, row]) => ({
+      stream: {
+        name,
+        table,
+        title,
+        description: `The PDF of each row of ${table}, under the row's id.`,
+        mediaType: "application/pdf" as const,
+      },
+      documents: [1, 2, 3].map((n) => ({
+        externalId: String(n),
+        version: `2-${n}`,
+        at: syncedAt,
+        title: `${row} ${n}`,
+        url: "",
+        text: textPdf([[`${row} ${n}`]]),
+      })),
+    }));
 }
 
 // ---------------------------------------------------------------- DealHub

@@ -81,7 +81,7 @@ func (f *sevdeskFiles) add(row map[string]any) {
 			f.gone(file.id)
 			return
 		}
-		file.version, file.path = "1-"+doc, "/Document/"+url.PathEscape(doc)+"/download"
+		file.version, file.path = doc, "/Document/"+url.PathEscape(doc)+"/download"
 		file.title, day = str("description"), str("voucher_date")
 	case sevdeskInvoiceFiles.Name:
 		// A draft (100) has no final PDF.
@@ -89,22 +89,24 @@ func (f *sevdeskFiles) add(row map[string]any) {
 			f.gone(file.id)
 			return
 		}
-		file.version, file.path = "1-"+str("updated_at"), "/Invoice/"+url.PathEscape(file.id)+"/getPdf"
+		file.version, file.path = str("updated_at"), "/Invoice/"+url.PathEscape(file.id)+"/getPdf"
 		// Without it sevdesk marks the invoice as sent.
 		file.query = url.Values{"download": {"true"}, "preventSendBy": {"true"}}
 		file.title, day = str("invoice_number"), str("invoice_date")
 	}
 	for _, v := range []string{day, str("created_at")} {
-		if len(v) >= 10 {
-			if at, err := time.Parse(time.DateOnly, v[:10]); err == nil {
+		for _, layout := range []string{time.DateOnly, "02.01.2006"} {
+			if at, err := time.Parse(layout, v[:min(len(v), len(layout))]); err == nil && file.at.IsZero() {
 				file.at = at
-				break
 			}
 		}
 	}
 	if file.at.IsZero() {
 		return
 	}
+	// A new title or date is a new version, or the document keeps the old one.
+	meta := sha256.Sum256([]byte(file.title + "\x00" + day))
+	file.version = fmt.Sprintf("2-%s-%x", file.version, meta[:4])
 	f.files = append(f.files, file)
 }
 
@@ -114,90 +116,116 @@ func (f *sevdeskFiles) gone(id string) {
 }
 
 // offer fetches and Puts, newest first, each file the stream wants. A file
-// sevdesk no longer has, that its row no longer names or that is no PDF within
-// the cap is dropped; any other failure keeps the held version. A rejected
-// token, a rate limit, the read ending or unanswered downloads in a row fail
-// the read.
-// missed says a file went unanswered; one sevdesk refuses (403) doesn't count.
-func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) (missed bool, err error) {
+// its row no longer names or that is no PDF within the cap is dropped; one
+// sevdesk does not answer with a file (no connection, HTTP 4xx or 5xx, an
+// unreadable body) keeps what the stream holds and fails the read once per
+// version, so the sync is retried, but never blocks it for good. A rejected
+// token, a rate limit, the read ending, an outage, or downloads all refused
+// with nothing held fail the read every time.
+func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
-	failing := 0
+	var missed, last error
+	failing, fetched, refusals, held := 0, 0, 0, 0
 	for _, file := range f.files {
+		_, has := docs.Held(f.stream, file.id)
+		if has {
+			held++
+		}
 		if file.path == "" {
-			if _, held := docs.Held(f.stream, file.id); held && docs.Want(f.stream, file.id, file.version) {
+			if has && docs.Want(f.stream, file.id, file.version) {
 				if err := docs.Drop(f.stream, file.id); err != nil {
-					return missed, err
+					return err
 				}
 			}
 			continue
 		}
+		// Want comes first: it counts toward the stream's cap, cached or not.
+		if !docs.Want(f.stream, file.id, file.version) {
+			continue
+		}
 		seen := sha256.Sum256([]byte(c.key + " " + f.stream + " " + file.path + " " + file.version))
-		if _, no := c.noPDF.Load(seen); no || !docs.Want(f.stream, file.id, file.version) {
+		if _, no := c.noPDF.Load(seen); no {
+			if err := docs.Drop(f.stream, file.id); err != nil {
+				return err
+			}
 			continue
 		}
 		status, body, err := c.get(ctx, file.path, file.query)
 		if ctx.Err() != nil {
-			return missed, ctx.Err()
+			return ctx.Err()
 		}
 		var rejected *AuthError
 		if errors.As(err, &rejected) || errors.Is(err, errSevdeskLimited) {
-			return missed, err
+			return err
 		}
-		if err == nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
-			if err := docs.Drop(f.stream, file.id); err != nil {
-				return missed, err
-			}
-			continue
+		silent := err != nil // no connection or HTTP 5xx
+		var pdf []byte
+		if err == nil {
+			pdf, err = sevdeskPDF(status, body, file.path)
 		}
 		if err != nil {
-			// No answer (no connection, HTTP 5xx). In a row it is an outage only
-			// if sevdesk answers nothing else: broken files can follow each other.
-			if failing++; failing >= sevdeskFileFailures {
+			if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusNotFound {
+				refusals++
+				last = err
+			}
+			// In a row it is an outage only if sevdesk answers nothing else:
+			// broken files can follow each other.
+			if !silent {
+				failing = 0
+			} else if failing++; failing >= sevdeskFileFailures {
 				if _, _, down := c.get(ctx, "/Tools/bookkeepingSystemVersion", nil); down != nil {
-					return missed, err
+					return err
 				}
 				failing = 0
 			}
-			missed = true
+			if _, again := c.failed.LoadOrStore(seen, true); !again {
+				missed = err
+			}
 			continue
 		}
 		failing = 0
-		if status == http.StatusForbidden {
-			continue
-		}
-		if status != http.StatusOK {
-			missed = true
-			continue
-		}
-		pdf := body
-		if !bytes.HasPrefix(pdf, []byte("%PDF-")) {
-			// Vouchers wrap the file in objects; getPdf is documented without.
-			var answer struct {
-				Content []byte `json:"content"`
-				Objects struct {
-					Content []byte `json:"content"`
-				} `json:"objects"`
-			}
-			if json.Unmarshal(body, &answer) != nil {
-				missed = true
-				continue
-			}
-			pdf = answer.Objects.Content
-			if pdf == nil {
-				pdf = answer.Content
-			}
-		}
+		fetched++
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 			c.noPDF.Store(seen, true)
 			if err := docs.Drop(f.stream, file.id); err != nil {
-				return missed, err
+				return err
 			}
 			continue
 		}
 		if err := docs.Put(ctx, f.stream, Document{ExternalID: file.id, Version: file.version, At: file.at,
 			Title: strings.TrimSpace(file.title), Text: pdf}); err != nil {
-			return missed, err
+			return err
 		}
 	}
-	return missed, nil
+	if fetched == 0 && held == 0 && refusals >= sevdeskFileFailures {
+		return last
+	}
+	return missed
+}
+
+// sevdeskPDF is the file an answer carries.
+func sevdeskPDF(status int, body []byte, path string) ([]byte, error) {
+	failed := func() error {
+		return refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk did not answer a file download; Helix will retry")
+	}
+	if status != http.StatusOK {
+		return nil, failed()
+	}
+	if bytes.HasPrefix(body, []byte("%PDF-")) {
+		return body, nil
+	}
+	// Vouchers wrap the file in objects; getPdf is documented without.
+	var answer struct {
+		Content []byte `json:"content"`
+		Objects struct {
+			Content []byte `json:"content"`
+		} `json:"objects"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return nil, failed()
+	}
+	if answer.Objects.Content != nil {
+		return answer.Objects.Content, nil
+	}
+	return answer.Content, nil
 }
