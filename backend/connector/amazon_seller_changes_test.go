@@ -135,6 +135,23 @@ func TestAmazonSellerChanges(t *testing.T) {
 			t.Fatalf("resets = %v, next = %+v, %v", w.resets, next, err)
 		}
 	})
+	t.Run("an unread order window does not advance its cursor", func(t *testing.T) {
+		for _, fatal := range []bool{false, true} {
+			f := newAmazonFake(t)
+			f.status[amazonOrdersByUpdate] = "CANCELLED"
+			if fatal {
+				f.fatalFirst = amazonOrdersByUpdate
+			}
+			src := amazonTestSource(f.kind(), t, "")
+			was := now.AddDate(0, 0, -2)
+			w, next, err := changes(t, f, src, amazonCursorOf(t, src, map[string]amazonTableCursor{
+				"order_items": {At: was, Read: was},
+			}), "order_items")
+			if err == nil || len(next.Tables) != 0 || len(w.deletes) != 0 || len(w.rows) != 0 {
+				t.Fatalf("fatal=%v: cursor %+v, writes %+v, err %v", fatal, next, w, err)
+			}
+		}
+	})
 	t.Run("order items: the orders updated since the cursor, bought after the history start", func(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, `,"history_start":"`+now.AddDate(-1, 0, 0).Format(time.DateOnly)+`"`)

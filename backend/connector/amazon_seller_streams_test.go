@@ -217,15 +217,15 @@ func TestAmazonSellerStreams(t *testing.T) {
 	}
 	extra := `,"extra_tables":["storage_fees","reimbursements","fba_fee_estimates","seller_feedback"]`
 
-	t.Run("a dated stream reads its last report months, a report a month, and keeps rows not returned", func(t *testing.T) {
+	t.Run("a dated stream reads its last report months, a report a month, and keeps the months before", func(t *testing.T) {
 		k := f.kind()
 		sink := &rowSink{}
 		if _, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "storage_fees"}, sink); err != nil {
 			t.Fatal(err)
 		}
 		floor := month.AddDate(0, -2, 0)
-		if !sink.unwritten || sink.window != "" {
-			t.Fatalf("kept %t %q", sink.unwritten, sink.window)
+		if sink.window != "before "+floor.Format(time.DateOnly)+" month" {
+			t.Fatalf("kept %q", sink.window)
 		}
 		var starts []string
 		for _, rep := range f.reports {

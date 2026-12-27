@@ -624,10 +624,18 @@ func (s amazonReportSpec) String() string {
 	return s.Type + " from " + s.Start.Format(time.DateOnly) + " to " + s.End.Format(time.DateOnly)
 }
 
+func (s amazonReportSpec) outcome(id, status string) string {
+	if s.Start.IsZero() {
+		return fmt.Sprintf("%s %s (report %s, marketplaces %v, undated snapshot)", s.Type, status, id, s.Marketplaces)
+	}
+	return fmt.Sprintf("%s %s (report %s, marketplaces %v, %s to %s exclusive)",
+		s.Type, status, id, s.Marketplaces, s.Start.Format(time.RFC3339Nano), s.End.Format(time.RFC3339Nano))
+}
+
 // reports requests specs and writes each one's rows in order. A cancelled
 // report is ambiguous: Amazon may have found no data or cancelled it before
-// processing. Retry just that spec once; a second cancellation is only
-// presumed empty. A replacement snapshot cannot safely make that assumption.
+// processing. Retry just that spec once; a second cancellation is not
+// evidence that a replacement snapshot or a change cursor is complete.
 func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
 	ids, made := make([]string, len(specs)), 0
 	for i, spec := range specs {
@@ -640,12 +648,19 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 		}
 		id := ids[i]
 		var doc string
-		var err error
+		var err, priorFailure error
 		for attempt := 1; attempt <= 2; attempt++ {
 			var status string
 			doc, status, err = c.awaitReport(ctx, spec, id)
-			if err != nil && (status == "" || attempt == 2) {
-				return err
+			if err != nil {
+				if status == "" {
+					return err
+				}
+				err = refused(err, "%s: %v", spec.outcome(id, status), err)
+				if attempt == 2 {
+					return err
+				}
+				priorFailure = err
 			}
 			if doc != "" {
 				break
@@ -667,11 +682,11 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			}
 		}
 		if doc == "" {
-			switch spec.Type {
-			case amazonListings, amazonFeePreview, amazonStranded, amazonSellerPerformance:
-				return refused(nil, "Amazon cancelled the replacement report %s (%s) for %v twice; the stored snapshot was kept", spec, id, spec.Marketplaces)
+			outcome := spec.outcome(id, "CANCELLED")
+			if priorFailure != nil {
+				return refused(priorFailure, "%s after failed attempt: %v", outcome, priorFailure)
 			}
-			continue
+			return refused(nil, "%s: ended without a report; possibly empty, not verified", outcome)
 		}
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
 		if err != nil && !errors.Is(err, errAmazonSkip) {

@@ -130,9 +130,9 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 		{name: "every day but the last three", days: []int{-6, -5, -4}, window: "before " + day(-6) + " date"},
 		{name: "stock that started mid-window", days: []int{-3, -2, -1}, window: "before " + day(-3) + " date"},
 		{name: "no rows"},
-		{name: "cancelled", status: "CANCELLED"},
+		{name: "cancelled", status: "CANCELLED", want: "table fba_inventory_ledger can't be synced: " + amazonLedger + " CANCELLED"},
 		{name: "a skipped day", days: []int{-6, -5, -3, -2}, want: "table fba_inventory_ledger can't be synced: Amazon's inventory ledger skips " + day(-4)},
-		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: Amazon could not build"},
+		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: " + amazonLedger + " FATAL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAmazonFake(t)

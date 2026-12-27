@@ -68,6 +68,7 @@ type amazonFakeReport struct {
 	marketplaces []string
 	polls        int
 	cancelled    bool
+	fatal        bool
 }
 
 // amazonFake is a seller's Selling Partner API and Login with Amazon: its
@@ -83,6 +84,7 @@ type amazonFake struct {
 	limited      map[string]int    // an operation's next answers are 429
 	failing      map[string]int    // an operation's next answers are 503
 	status       map[string]string // a report type's final status (default DONE)
+	fatalFirst   string            // fail the next created report of this type
 	cancelFirst  string            // cancel the next created report of this type
 	charset      string            // the report documents' charset (default UTF-8)
 	truncate     bool              // gzip report documents cut short
@@ -277,6 +279,10 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		end, _ := time.Parse(time.RFC3339, create.End)
 		id := "r" + strconv.Itoa(len(f.reports)+1)
 		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
+		if f.fatalFirst == create.ReportType {
+			f.reports[id].fatal = true
+			f.fatalFirst = ""
+		}
 		if f.cancelFirst == create.ReportType {
 			f.reports[id].cancelled = true
 			f.cancelFirst = ""
@@ -291,6 +297,8 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 			status = cmpString(f.status[rep.typ], "DONE")
 			if rep.cancelled {
 				status = "CANCELLED"
+			} else if rep.fatal {
+				status = "FATAL"
 			}
 		}
 		body := map[string]any{"reportId": id, "processingStatus": status}
@@ -537,7 +545,7 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 	rep := f.reports[strings.TrimPrefix(id, "doc-")]
 	var text string
 	switch {
-	case rep != nil && f.status[rep.typ] == "FATAL":
+	case rep != nil && (rep.fatal || f.status[rep.typ] == "FATAL"):
 		text = `{"errorDetails":"Report processing failed"}`
 	case rep != nil:
 		text = f.reportText(rep)
@@ -1023,7 +1031,7 @@ func TestAmazonSellerSync(t *testing.T) {
 		var logs bytes.Buffer
 		k, sink := f.kind(), &rowSink{}
 		ctx := log.Into(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
-		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || !sink.unwritten || len(sink.rows) != 0 {
+		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err == nil || !strings.Contains(err.Error(), "CANCELLED") || !strings.Contains(err.Error(), "exclusive") || sink.unwritten || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
 		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "presumably empty"} {
@@ -1031,25 +1039,31 @@ func TestAmazonSellerSync(t *testing.T) {
 				t.Fatalf("missing %q in %s", want, logs.String())
 			}
 		}
-		for _, report := range f.reports {
-			if report.typ != amazonOrdersByDate {
-				continue
-			}
-			copies := 0
-			for _, other := range f.reports {
-				if other.typ == report.typ && report.start.Equal(other.start) && report.end.Equal(other.end) && slices.Equal(report.marketplaces, other.marketplaces) {
-					copies++
-				}
-			}
-			if copies != 2 {
-				t.Fatalf("window %v requested %d times", report, copies)
-			}
-		}
+
 		f.status[amazonOrdersByDate] = "FATAL"
 		_, err := amazonSync(t, f, "", "order_items")
 		var refusal *RefusedError
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "could not build the report "+amazonOrdersByDate+" from") ||
 			!strings.Contains(refusal.Message, "(Report processing failed)") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a cancelled retry does not hide a fatal attempt", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.fatalFirst = amazonOrdersByDate
+		f.status[amazonOrdersByDate] = "CANCELLED"
+		_, err := amazonSync(t, f, "", "order_items")
+		if err == nil || !strings.Contains(err.Error(), amazonOrdersByDate+" CANCELLED") ||
+			!strings.Contains(err.Error(), amazonOrdersByDate+" FATAL") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a cancelled replacement is not a confirmed empty snapshot", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.status[amazonListings] = "CANCELLED"
+		_, err := amazonSync(t, f, "", "listings")
+		if err == nil || !strings.Contains(err.Error(), amazonListings+" CANCELLED") ||
+			!strings.Contains(err.Error(), "undated snapshot") {
 			t.Fatalf("err = %v", err)
 		}
 	})

@@ -640,13 +640,16 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = keepUnwrittenBefore(w, finance, "posted_date")
 	case t.report == amazonLedger:
 		// ledger keeps its own.
-	case t.span == amazonMonthly || (t.source == amazonFromReport && t.windowed):
-		// A cancelled report proves no deletion, including inside the read range.
-		err = keepUnwritten(w)
+	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
+		// A dated stream reads its last report_months: the months before
+		// them stay as read, as Amazon writes a closed month once.
+		err = keepUnwrittenBefore(w, r.streamFloor(now), "month")
 	case t.source == amazonFromEventGroups && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "group_start")
 	case t.source == amazonFromKiosk && r.historyStart.Before(kiosk):
 		err = keepUnwrittenBefore(w, kiosk, "date")
+	case t.name == "settlement_lines":
+		err = keepUnwritten(w)
 	}
 	if err != nil {
 		return table, err
