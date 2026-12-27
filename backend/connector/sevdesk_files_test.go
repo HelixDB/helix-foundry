@@ -176,9 +176,11 @@ func TestSevdeskFilesSync(t *testing.T) {
 	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil || !slices.Equal(docs.put, []string{"1"}) || len(docs.resets) != 0 {
 		t.Fatalf("change read: put %v, resets %v, %v", docs.put, docs.resets, err)
 	}
-	a.status["/Document/11/download"], docs.held = http.StatusInternalServerError, map[string]string{}
-	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil {
-		t.Fatalf("change read with a refused file: %v", err)
+	a.status["/Document/11/download"] = http.StatusForbidden
+	docs.held, docs.put, docs.ops = map[string]string{"1": "old"}, nil, nil
+	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil ||
+		!slices.Contains(docs.ops, "upsert vouchers 1") || len(docs.put) != 0 || len(docs.dropped) != 0 {
+		t.Fatalf("change read with a refused file: ops %v, put %v, dropped %v, error %v", docs.ops, docs.put, docs.dropped, err)
 	}
 }
 
