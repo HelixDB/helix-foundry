@@ -442,6 +442,8 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
+	need("read_inventory_transfers", shopifyTransferTables...)
+	need("read_inventory_shipments", shopifyShipmentLines)
 	need("read_discounts", "discounts")
 	need("read_gift_cards", "gift_cards")
 	if !c.granted("read_shopify_payments") {

@@ -7667,6 +7667,30 @@ const shopifyObjects: [
       ["inventory_item_id", "inventory_items"],
     ],
   ],
+  [
+    "inventory_transfers",
+    14,
+    [
+      ["origin_location_id", "locations"],
+      ["destination_location_id", "locations"],
+    ],
+  ],
+  [
+    "inventory_transfer_lines",
+    52,
+    [
+      ["transfer_id", "inventory_transfers"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
+  [
+    "inventory_shipment_lines",
+    47,
+    [
+      ["transfer_id", "inventory_transfers"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["gift_cards", 26, [["order_id", "orders"]]],

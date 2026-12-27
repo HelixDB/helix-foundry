@@ -1,0 +1,176 @@
+package connector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestShopifyTransfers(t *testing.T) {
+	s := shopifyFullStore(t)
+	k, src := shopifyTestKind(t, s), shopifySource(s)
+	got, err := shopifySync(t, k, src, shopifyTransferTables...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, wants := range map[string]map[string]any{
+		"inventory_transfers": {"id": "gid://shopify/InventoryTransfer/901", "status": "IN_PROGRESS", "quantity": 10,
+			"origin_location_id": nil, "origin_name": "Depot", "destination_location_id": "gid://shopify/Location/5"},
+		"inventory_transfer_lines": {"transfer_id": "gid://shopify/InventoryTransfer/901",
+			"inventory_item_id": "gid://shopify/InventoryItem/201", "quantity": 10, "shipped_quantity": 10},
+		shopifyShipmentLines: {"transfer_id": "gid://shopify/InventoryTransfer/901", "shipment_id": "gid://shopify/InventoryShipment/921",
+			"shipment_status": "PARTIALLY_RECEIVED", "shipped_at": "2026-12-02T00:00:00Z", "arrives_at": "2026-12-03T00:00:00Z",
+			"received_at": "2026-12-04T00:00:00Z", "inventory_item_id": "gid://shopify/InventoryItem/201", "quantity": 10,
+			"accepted_quantity": 4, "rejected_quantity": 1, "canceled_quantity": 0, "unreceived_quantity": 5},
+	} {
+		if len(got[table]) != 1 {
+			t.Fatalf("%s = %v, want one row", table, got[table])
+		}
+		for column, want := range wants {
+			if row := got[table][0]; fmt.Sprint(row[column]) != fmt.Sprint(want) {
+				t.Errorf("%s.%s = %v, want %v", table, column, row[column], want)
+			}
+		}
+	}
+	// The received total would pass for accepted stock.
+	if _, there := got["inventory_transfers"][0]["received_quantity"]; there {
+		t.Error("inventory_transfers shows Shopify's received quantity")
+	}
+	again, err := shopifySync(t, k, src, shopifyTransferTables...)
+	if err != nil || fmt.Sprint(again) != fmt.Sprint(got) {
+		t.Errorf("a second sync = %v, %v, want %v", again, err, got)
+	}
+	s.bulk["inventory_transfers"], s.bulk[shopifyShipmentLines] = "", ""
+	none, err := shopifySync(t, k, src, shopifyTransferTables...)
+	if err != nil || len(none["inventory_transfers"])+len(none["inventory_transfer_lines"])+len(none[shopifyShipmentLines]) != 0 {
+		t.Errorf("a store without transfers = %v, %v", none, err)
+	}
+}
+
+func TestShopifyTransfersUnavailable(t *testing.T) {
+	without := func(scope string) func(*shopifyStore) {
+		return func(s *shopifyStore) {
+			s.scopes = slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(have string) bool { return have == scope })
+		}
+	}
+	denied := func(read string) func(*shopifyStore) { return func(s *shopifyStore) { s.deniedTransfers = read } }
+	for name, c := range map[string]struct {
+		set    func(*shopifyStore)
+		want   []string
+		reason string
+	}{
+		"no transfers scope":          {without("read_inventory_transfers"), shopifyTransferTables, shopifyLacks("read_inventory_transfers")},
+		"no shipments scope":          {without("read_inventory_shipments"), shopifyTransferTables[2:], shopifyLacks("read_inventory_shipments")},
+		"Shopify denies transfers":    {denied("inventory_transfers"), shopifyTransferTables[:2], ""},
+		"Shopify denies shipments":    {denied(shopifyShipmentLines), shopifyTransferTables[2:], ""},
+		"every scope, nothing denied": {func(*shopifyStore) {}, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := shopifyFullStore(t)
+			c.set(s)
+			d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, u := range d.Unavailable {
+				if slices.Contains(shopifyTransferTables, u.Name) {
+					got = append(got, u.Name)
+					if u.Reason == "" || c.reason != "" && u.Reason != c.reason {
+						t.Errorf("%s is unavailable for %q, want %q", u.Name, u.Reason, c.reason)
+					}
+				}
+			}
+			if !slices.Equal(got, c.want) || !slices.Contains(tableNames(d), "orders") {
+				t.Fatalf("unavailable = %v, want %v; tables = %v", got, c.want, tableNames(d))
+			}
+		})
+	}
+	t.Run("without read_locations the snapshots stay", func(t *testing.T) {
+		q := shopifyTableNamed("inventory_transfers").selection(func(scope string) bool { return scope != "read_locations" })
+		if strings.Contains(q, "location {") || !strings.Contains(q, "origin { name }") {
+			t.Fatalf("selection = %s", q)
+		}
+	})
+}
+
+// A read of transfers that fails, or takes too long, fails its own tables:
+// the orders and the other read's tables are written.
+func TestShopifyTransfersFailAlone(t *testing.T) {
+	sync := func(t *testing.T, ctx context.Context, s *shopifyStore) (map[string]*failingSink, error) {
+		names := append([]string{"orders"}, shopifyTransferTables...)
+		var tables []Table
+		sinks, rows := map[string]*failingSink{}, map[string]RowWriter{}
+		for _, name := range names {
+			tables = append(tables, shopifyTableNamed(name).table())
+			sinks[name] = &failingSink{}
+			rows[name] = sinks[name]
+		}
+		_, err := shopifyTestKind(t, s).SyncPass(ctx, shopifySource(s), tables, rows, noDocuments{})
+		return sinks, err
+	}
+	check := func(t *testing.T, sinks map[string]*failingSink, err error, failed ...string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, sink := range sinks {
+			if (sink.why != nil) != slices.Contains(failed, name) {
+				t.Errorf("%s failed with %v, want failed %v", name, sink.why, failed)
+			}
+			if sink.why == nil && len(sink.rows) == 0 {
+				t.Errorf("%s has no rows", name)
+			}
+		}
+	}
+	t.Run("transfers", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.ends["inventory_transfers"] = []string{"FAILED:ACCESS_DENIED"}
+		sinks, err := sync(t, t.Context(), s)
+		check(t, sinks, err, shopifyTransferTables[:2]...)
+	})
+	t.Run("an outage", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.ends[shopifyShipmentLines] = slices.Repeat([]string{"502"}, 50)
+		sinks, err := sync(t, t.Context(), s)
+		check(t, sinks, err, shopifyShipmentLines)
+		if why := sinks[shopifyShipmentLines].why; why == nil || !why.Passing {
+			t.Fatalf("why = %v, want one that passes", why)
+		}
+	})
+	t.Run("a shipment line without its shipment", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.bulk[shopifyShipmentLines] = strings.ReplaceAll(s.bulk[shopifyShipmentLines],
+			`"__parentId":"gid://shopify/InventoryShipment/921"`, `"__parentId":"gid://shopify/InventoryShipment/922"`)
+		sinks, err := sync(t, t.Context(), s)
+		check(t, sinks, err, shopifyShipmentLines)
+	})
+	t.Run("too slow", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.ends[shopifyShipmentLines] = []string{"RUNNING"}
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		sinks, err := sync(t, ctx, s)
+		check(t, sinks, err, shopifyShipmentLines)
+		if why := sinks[shopifyShipmentLines].why; why == nil || !why.Passing || !strings.Contains(why.Message, "took longer") {
+			t.Fatalf("why = %v", why)
+		}
+	})
+	t.Run("a row Foundry can't store is no failure of Shopify's", func(t *testing.T) {
+		s, full := shopifyFullStore(t), errors.New("the store is full")
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.scopes = shopifyAllScopes
+		err = c.readApart(t.Context(), map[string]bool{"inventory_transfers": true},
+			map[string]RowWriter{"inventory_transfers": &failingSink{}}, func(string, map[string]any) error { return full })
+		if err != full {
+			t.Fatalf("err = %v, want %v", err, full)
+		}
+	})
+}

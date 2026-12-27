@@ -77,8 +77,11 @@ type shopifyOp struct {
 	root        *shopifyLevel
 	bulk, group bool
 	adjustments bool
-	page        int
-	since       func(at time.Time) string
+	// apart is read after the others, and one that fails, fails its tables
+	// alone (readApart).
+	apart bool
+	page  int
+	since func(at time.Time) string
 	// custom reads an op the query can't be rendered for, in full.
 	custom func(c *shopifyClient, ctx context.Context, preview bool, each func(shopifyNode) error) error
 }
@@ -144,6 +147,16 @@ var shopifyOps = []shopifyOp{
 	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
 		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
 			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
+	// Transfers have no updated_at to follow: read in full. The shipments'
+	// lines have a read of their own, as they need a scope more. Grouped, so
+	// a shipment's lines follow it.
+	{name: "inventory_transfers", bulk: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
+		typename: "InventoryTransfer", table: "inventory_transfers", children: []*shopifyLevel{{field: "lineItems",
+			typename: "InventoryTransferLineItem", table: "inventory_transfer_lines"}}}},
+	{name: shopifyShipmentLines, bulk: true, group: true, apart: true, root: &shopifyLevel{field: "inventoryTransfers",
+		typename: "InventoryTransfer", children: []*shopifyLevel{{field: "shipments", typename: "InventoryShipment",
+			sel: "name status dateShipped dateReceived tracking { arrivesAt }", children: []*shopifyLevel{{field: "lineItems",
+				typename: "InventoryShipmentLineItem", table: shopifyShipmentLines}}}}}},
 	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true, includeLegacy: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
 	// A card's balance moves as it is spent: read in full, and in bulk, as a
@@ -429,6 +442,9 @@ type shopifyRouter struct {
 	order      string
 	agreements map[string]shopifyNode
 	returns    map[string]bool
+	// above are the nodes without a table of the root being read, by id:
+	// the rows under them name them as "parent".
+	above map[string]shopifyNode
 	// lines set: fulfillments are kept, to read their lines.
 	lines        bool
 	fulfillments []shopifyFulfillment
@@ -466,6 +482,17 @@ func (r *shopifyRouter) route(n shopifyNode) error {
 		return nil
 	case !ok:
 		return refused(nil, "Shopify's read of the store's %s held a %q, which Helix doesn't read", r.op.name, typename)
+	}
+	if r.op.root.table == "" {
+		if parent == "" {
+			r.above = map[string]shopifyNode{}
+		} else if r.above[parent] == nil {
+			return refused(nil, "Shopify's read of the store's %s held a %s before its parent; Helix will retry", r.op.name, typename)
+		}
+		if level.table == "" {
+			r.above[shopifyString(n["id"])] = n
+		}
+		n["parent"] = r.above[parent]
 	}
 	return r.emit(level.table, level.lists, n)
 }

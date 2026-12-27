@@ -24,8 +24,8 @@ import (
 // and return agreements' sales), every agreement's sales when asked to
 // (ShopifySettings.Sales), returns, fulfillments and their lines, and first
 // and last visits; its abandoned checkouts; customers; products, variants
-// and inventory; purchase orders; discounts; gift cards; locations; and Shopify Payments
-// balances, payouts, balance transactions and disputes, as far as the app's
+// and inventory; purchase orders; inventory transfers and their
+// shipments' lines; discounts; gift cards; locations; and Shopify Payments balances, payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
 //
@@ -281,6 +281,9 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = reason
 		}
 	}
+	if err := c.apartAccess(ctx, why); err != nil {
+		return Discovery{}, err
+	}
 	if why["gift_cards"] == "" {
 		reason, err := c.giftCardAccess(ctx)
 		if err != nil {
@@ -529,7 +532,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	began := time.Now()
 	var reads []shopifyRead
 	for _, op := range shopifyOps {
-		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
+		if !op.apart && slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
@@ -563,6 +566,9 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err != nil {
 			return tables, err
 		}
+	}
+	if err := c.readApart(ctx, asked, rows, write); err != nil {
+		return tables, err
 	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()

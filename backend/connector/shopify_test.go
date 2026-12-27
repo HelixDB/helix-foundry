@@ -366,8 +366,8 @@ func TestShopifyDiscover(t *testing.T) {
 		if got := reasons(d); len(got) != len(shopifyOrderTables)+1 || got["refund_lines"] != shopifyProtected {
 			t.Fatalf("unavailable = %v", got)
 		}
-		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") }) {
-			t.Error("a sync's discovery read previews")
+		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") && !strings.Contains(q, "(first: 1, ") }) {
+			t.Error("a sync's discovery read previews") // the access probes ask for one node
 		}
 		if fks := findTable(t, d, "disputes").ForeignKeys; len(fks) != 0 {
 			t.Errorf("disputes keep a foreign key to unavailable orders: %v", fks)
@@ -837,7 +837,8 @@ func TestShopifySync(t *testing.T) {
 			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
 			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2,
 			"order_journeys":  2,
-			"purchase_orders": 2, "purchase_order_lines": 3}
+			"purchase_orders": 2, "purchase_order_lines": 3,
+			"inventory_transfers": 1, "inventory_transfer_lines": 1, "inventory_shipment_lines": 1}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
 		}
@@ -930,7 +931,7 @@ func TestShopifySync(t *testing.T) {
 			started = append(started, fmt.Sprint(op.name, " ", op.group))
 		}
 		slices.Sort(started)
-		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_cards false", "inventory false", "order_journeys false", "orders false",
+		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_cards false", "inventory false", "inventory_shipment_lines true", "inventory_transfers false", "order_journeys false", "orders false",
 			"products false"}; !slices.Equal(started, want) {
 			t.Fatalf("bulk reads = %v, want %v", started, want)
 		}
@@ -1277,7 +1278,8 @@ func TestShopifyChanges(t *testing.T) {
 			}
 		}); !slices.Equal(got, []string{"abandoned_checkout_lines: the table is read in full",
 			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full", "gift_cards: the table is read in full",
-			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
+			"inventory_items: the table is read in full", "inventory_levels: the table is read in full", "inventory_shipment_lines: the table is read in full",
+			"inventory_transfer_lines: the table is read in full", "inventory_transfers: the table is read in full",
 			"locations: the table is read in full", "payments_balances: the table is read in full",
 			"purchase_order_lines: the table is read in full", "purchase_orders: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
