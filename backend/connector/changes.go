@@ -98,18 +98,41 @@ type ChangeGapWriter interface {
 
 // FullReadGap means a source did not verify a table's coverage. The
 // syncer keeps its previous snapshot, if any, and reports the gap.
-type FullReadGap struct {
-	Message string
-	// Floor is the earliest requested coverage discarded with this read.
-	Floor time.Time
-}
-
-// FullReadFloor supplies the oldest coverage a previous full read left unread.
-type FullReadFloor interface {
-	FullReadFloor() time.Time
-}
+type FullReadGap struct{ Message string }
 
 func (e *FullReadGap) Error() string { return e.Message }
+
+// FullReadFloor checkpoints monthly coverage before a connector reads it.
+type FullReadFloor interface {
+	HoldFullReadFloor(natural time.Time) (time.Time, error)
+}
+
+// FullReadFloors returns the stored monthly coverage, independent of change cursors.
+func FullReadFloors(cursor json.RawMessage) map[string]time.Time {
+	var c struct {
+		Floors map[string]time.Time `json:"full_read_floors"`
+	}
+	if json.Unmarshal(cursor, &c) != nil || c.Floors == nil {
+		return map[string]time.Time{}
+	}
+	return c.Floors
+}
+
+// KeepFullReadFloors replaces the monthly coverage in the cursor envelope.
+func KeepFullReadFloors(cursor json.RawMessage, floors map[string]time.Time) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && (json.Unmarshal(cursor, &fields) != nil || fields == nil) {
+		return cursor
+	}
+	delete(fields, "full_read_floors")
+	if len(floors) > 0 {
+		fields["full_read_floors"] = encodeJSON(floors)
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return encodeJSON(fields)
+}
 
 // FullReadGapCursor drops coverage for tables whose full read was skipped.
 // Their next change read must request a full read before following changes.
@@ -261,9 +284,8 @@ type FullReadSpacer interface {
 // has no row of its own to say it was tried, and would be read up to its
 // limit again on every sync.
 type FullReadTry struct {
-	At    time.Time  `json:"at"`
-	Soon  bool       `json:"soon,omitempty"`
-	Floor *time.Time `json:"floor,omitempty"`
+	At   time.Time `json:"at"`
+	Soon bool      `json:"soon,omitempty"`
 }
 
 // fullReadTries is the field of a change cursor that holds them, by table. A

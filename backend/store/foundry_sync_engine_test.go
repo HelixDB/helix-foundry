@@ -209,6 +209,20 @@ func TestConnectorSchedules(t *testing.T) {
 		assert.WithinDuration(t, owners, *stored.NextSyncAt, time.Millisecond)
 	})
 
+	t.Run("settings retain the monthly floor without retaining the change cursor", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		c := scheduledConnector(t, db, workspaceID, "floor", nil)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-floor"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
+		require.NoError(t, err)
+		require.NoError(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(`{"at":"old","full_read_floors":{"ledger":"2025-04-01T00:00:00Z"}}`), claimed.ID, "w1"))
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Config: json.RawMessage(`{"changed":true}`)}))
+		got, err := db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"full_read_floors":{"ledger":"2025-04-01T00:00:00Z"}}`, string(got.ChangeCursor))
+	})
+
 	// A cursor belongs to the settings it was read with, and only the sync's owner may move it.
 	t.Run("keeps the change cursor behind the lease and drops it with new settings", func(t *testing.T) {
 		ctx := context.Background()

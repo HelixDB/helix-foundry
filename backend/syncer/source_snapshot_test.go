@@ -70,30 +70,198 @@ func sourceSnapshotCount(outcome string) float64 {
 
 type floorSnapshotKind struct {
 	*snapshotKind
-	floor time.Time
+	floor, natural time.Time
 }
 
 func (k *floorSnapshotKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
 	if table.Name == "a" {
-		k.floor = w.(connector.FullReadFloor).FullReadFloor()
+		var err error
+		k.floor, err = w.(connector.FullReadFloor).HoldFullReadFloor(k.natural)
+		if err != nil {
+			return table, err
+		}
 	}
 	return k.snapshotKind.Sync(ctx, src, table, w)
 }
 
+type monthlyChangeKind struct {
+	*changeKind
+	natural, replay time.Time
+	ledger          bool
+	gap             bool
+}
+
+func (k *monthlyChangeKind) Capture(src connector.Source, name string) connector.Capture {
+	if k.ledger && name == "orders" {
+		return connector.CaptureFull
+	}
+	return k.changeKind.Capture(src, name)
+}
+
+func (k *monthlyChangeKind) FullReadEvery(name string) time.Duration {
+	if k.ledger && name == "orders" {
+		return 24 * time.Hour
+	}
+	return 0
+}
+
+func (k *monthlyChangeKind) Changes(ctx context.Context, src connector.Source, tables []connector.Table, raw json.RawMessage, w connector.ChangeWriter) (json.RawMessage, error) {
+	_, err := k.changeKind.Changes(ctx, src, tables, raw, w)
+	return json.RawMessage(`{"at":"next"}`), err
+}
+
+func (k *monthlyChangeKind) WithoutFullReadCoverage(raw json.RawMessage, _ []string) (json.RawMessage, error) {
+	return raw, nil // this fake has no per-table change cursor
+}
+
+func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
+	if table.Name == "orders" {
+		var err error
+		k.replay, err = w.(connector.FullReadFloor).HoldFullReadFloor(k.natural)
+		if err != nil {
+			return table, err
+		}
+		if k.gap {
+			return table, &connector.FullReadGap{Message: "REPORT CANCELLED"}
+		}
+	}
+	return k.fakeKind.Sync(ctx, src, table, w)
+}
+
+func TestSyncerMonthlyCoverage(t *testing.T) {
+	ctx := context.Background()
+	floor := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+	for _, ledger := range []bool{false, true} {
+		t.Run(fmt.Sprintf("monthly floor survives change run, full-only=%t", ledger), func(t *testing.T) {
+			kind := &monthlyChangeKind{changeKind: twoTablesKind(), natural: floor, ledger: ledger}
+			kind.start = json.RawMessage(`{"at":"start"}`)
+			f := newChangeFixture(t, kind, "pro")
+			if _, err := f.syncer.Run(ctx, f.sync); err != nil {
+				t.Fatal(err)
+			}
+			f.sync.ID += "-changes"
+			kind.synced = nil
+			if !ledger {
+				kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+					w.(connector.ChangeGapWriter).ChangeGap("orders", "REPORT CANCELLED")
+					return nil
+				}}
+			}
+			result, err := f.syncer.Run(ctx, f.sync)
+			if err != nil || result.Mode != model.ConnectorSyncChanges || slices.Contains(kind.synced, "orders") ||
+				(!ledger && len(result.Gaps) != 1) {
+				t.Fatalf("changes: result = %+v, read = %v, err = %v", result, kind.synced, err)
+			}
+			if got := connector.FullReadFloors(f.store.connectors["conn-1"].ChangeCursor)["orders"]; !got.Equal(floor) {
+				t.Fatalf("changes lost floor: %s", got)
+			}
+			f.sync.ID += "-full"
+			f.sync.Mode = model.ConnectorSyncFull
+			kind.natural, kind.gap = floor.AddDate(0, 1, 0), true
+			result, err = f.syncer.Run(ctx, f.sync)
+			if err != nil || !kind.replay.Equal(floor) || len(result.Gaps) != 1 {
+				t.Fatalf("full: result = %+v, replay = %s, err = %v", result, kind.replay, err)
+			}
+			if got := f.snapshotRows(t, "orders"); !slices.Equal(got, []string{`{"id":1}`}) {
+				t.Fatalf("changed unread rows: %v", got)
+			}
+		})
+	}
+}
+
 func TestSyncerSourceSnapshot(t *testing.T) {
 	ctx := context.Background()
+	for _, label := range []string{"FATAL then CANCELLED", "FATAL twice", "TIMEOUT", "retry create error"} {
+		t.Run("full-only replay after "+label, func(t *testing.T) {
+			kind := &floorSnapshotKind{snapshotKind: twoTables(), natural: time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)}
+			f := newFakeFixture(t, &kind.fakeKind, `{}`)
+			f.syncer.Catalog = connector.NewCatalogOf(kind)
+			floor := kind.natural
+			kind.fail = map[string]error{"a": errors.New(label)}
+			if _, err := f.syncer.Run(ctx, f.sync); err == nil {
+				t.Fatal("expected incomplete report")
+			}
+			f.sync.ID += "-next"
+			kind.natural = floor.AddDate(0, 1, 0)
+			if _, err := f.syncer.Run(ctx, f.sync); err != nil || !kind.floor.Equal(floor) {
+				t.Fatalf("replayed floor = %s, err = %v", kind.floor, err)
+			}
+		})
+	}
+
+	t.Run("a failed checkpoint prevents full reports", func(t *testing.T) {
+		kind := &floorSnapshotKind{snapshotKind: twoTables(), natural: time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)}
+		f := newFakeFixture(t, &kind.fakeKind, `{}`)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		f.store.cursorErr = errors.New("checkpoint unavailable")
+		if _, err := f.syncer.Run(ctx, f.sync); err == nil || len(kind.synced) != 0 {
+			t.Fatalf("full reads = %v, err = %v", kind.synced, err)
+		}
+	})
+	t.Run("monthly publication cannot advance a floor at a row limit", func(t *testing.T) {
+		kind := &floorSnapshotKind{snapshotKind: twoTables(), natural: time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)}
+		f := newFakeFixture(t, &kind.fakeKind, `{}`)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		if _, err := f.syncer.Run(ctx, f.sync); err != nil {
+			t.Fatal(err)
+		}
+		initial := kind.natural
+		f.sync.ID += "-next"
+		kind.natural = initial.AddDate(0, 1, 0)
+		f.syncer.MaxRows = 1
+		kind.rows["a"] = []string{`{"id":2}`, `{"id":3}`}
+		if _, err := f.syncer.Run(ctx, f.sync); err == nil {
+			t.Fatal("expected row limit")
+		}
+		if floor := connector.FullReadFloors(f.store.connectors["conn-1"].ChangeCursor)["a"]; !floor.Equal(initial) {
+			t.Fatalf("limit advanced floor: %s", floor)
+		}
+		if rows := f.snapshotRows(t, "a"); !slices.Equal(rows, []string{`{"id":1}`}) {
+			t.Fatalf("snapshot was replaced: %v", rows)
+		}
+	})
+
+	t.Run("later table failure keeps the old floor after publication", func(t *testing.T) {
+		kind := &floorSnapshotKind{snapshotKind: twoTables(), natural: time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)}
+		f := newFakeFixture(t, &kind.fakeKind, `{}`)
+		f.syncer.Catalog = connector.NewCatalogOf(kind)
+		if _, err := f.syncer.Run(ctx, f.sync); err != nil {
+			t.Fatal(err)
+		}
+		old := kind.natural
+		kind.natural = old.AddDate(0, 1, 0)
+		f.sync.ID += "-next"
+		kind.rows["a"] = []string{`{"id":2}`}
+		kind.fail = map[string]error{"b": errors.New("unavailable")}
+		if _, err := f.syncer.Run(ctx, f.sync); err == nil {
+			t.Fatal("expected later failure")
+		}
+		if got := connector.FullReadFloors(f.store.connectors["conn-1"].ChangeCursor)["a"]; !got.Equal(old) {
+			t.Fatalf("old floor = %s, got %s", old, got)
+		}
+		f.sync.ID += "-resolved"
+		if _, err := f.syncer.Run(ctx, f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := connector.FullReadFloors(f.store.connectors["conn-1"].ChangeCursor)["a"]; !got.Equal(kind.natural) {
+			t.Fatalf("new floor = %s, got %s", kind.natural, got)
+		}
+	})
+
 	t.Run("keeps a first-ever full-only floor even when a later table fails", func(t *testing.T) {
 		kind := &floorSnapshotKind{snapshotKind: twoTables()}
 		f := newFakeFixture(t, &kind.fakeKind, `{}`)
 		f.syncer.Catalog = connector.NewCatalogOf(kind)
 		floor := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
-		kind.fail = map[string]error{"a": &connector.FullReadGap{Message: "REPORT CANCELLED", Floor: floor}, "b": errors.New("unavailable")}
+		kind.natural = floor
+		kind.fail = map[string]error{"a": &connector.FullReadGap{Message: "REPORT CANCELLED"}, "b": errors.New("unavailable")}
 		result, err := f.syncer.Run(ctx, f.sync)
 		if err == nil || len(result.Gaps) != 1 {
 			t.Fatalf("result = %+v, err = %v", result, err)
 		}
 		f.sync.ID += "-next"
-		kind.fail["a"] = &connector.FullReadGap{Message: "REPORT CANCELLED", Floor: floor}
+		kind.natural = floor.AddDate(0, 1, 0)
+		kind.fail["a"] = &connector.FullReadGap{Message: "REPORT CANCELLED"}
 		if got, err := f.syncer.Run(ctx, f.sync); err != nil || len(got.Gaps) != 1 || !kind.floor.Equal(floor) || f.store.tables["a"] != nil {
 			t.Fatalf("result = %+v, err = %v, replay floor = %s", got, err, kind.floor)
 		}
@@ -101,8 +269,8 @@ func TestSyncerSourceSnapshot(t *testing.T) {
 		if got, err := f.syncer.Run(ctx, f.sync); err != nil || len(got.Gaps) != 0 || !kind.floor.Equal(floor) || f.store.tables["a"] == nil {
 			t.Fatalf("result = %+v, err = %v, replay floor = %s", got, err, kind.floor)
 		}
-		if tries := connector.FullReadTries(f.store.connectors["conn-1"].ChangeCursor); tries["a"].Floor != nil {
-			t.Fatalf("published floor not cleared: %+v", tries)
+		if floors := connector.FullReadFloors(f.store.connectors["conn-1"].ChangeCursor); !floors["a"].Equal(kind.natural) {
+			t.Fatalf("published floor not advanced: %+v", floors)
 		}
 	})
 	for _, stored := range []bool{false, true} {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -617,6 +616,10 @@ func amazonFirstReadWarning(r *amazonRead, now time.Time, readable map[string]bo
 
 // Sync reads one table in full.
 func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.syncAt(ctx, src, table, w, time.Now().UTC())
+}
+
+func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, w RowWriter, now time.Time) (Table, error) {
 	t, ok := amazonTableOf(table.Name)
 	if !ok {
 		return table, invalid("Amazon has no table %q", table.Name)
@@ -628,15 +631,25 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	if !r.settings.offers(t) {
 		return table, invalid("the Amazon %s table is off: choose it in the connection's settings", table.Name)
 	}
-	now := time.Now().UTC()
 	// A full read replaces the table's rows, so what Amazon no longer serves
 	// is kept as earlier syncs read it: transactions and payouts before
 	// Amazon's two years and sales and traffic days before its first day,
 	// while the history start reaches back further, and every settlement
 	// line, as a settlement's report is written once and listed for 90 days.
 	floor := r.streamFloor(now)
-	if pending, ok := w.(FullReadFloor); ok && !pending.FullReadFloor().IsZero() {
-		floor = minTime(floor, pending.FullReadFloor())
+	if t.span == amazonMonthly {
+		if t.report == amazonLedger {
+			floor = maxTime(floor, r.historyStart)
+		}
+		if t.recentDays > 0 {
+			floor = maxTime(minTime(floor, amazonMonthOf(now.AddDate(0, 0, -t.recentDays))), amazonMonthOf(r.historyStart))
+		}
+		if pending, ok := w.(FullReadFloor); ok {
+			floor, err = pending.HoldFullReadFloor(floor)
+			if err != nil {
+				return table, err
+			}
+		}
 	}
 	finance := amazonFinanceFloor(now)
 	kiosk, _, _ := amazonKioskRange(r.historyStart, now)
@@ -674,13 +687,11 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
 		if t.report == amazonLedger {
+			// A later history-start edit cannot erase an already-held range.
+			r.historyStart = minTime(r.historyStart, floor)
 			err = r.ledger(ctx, t, floor, now, w)
 		} else {
 			err = r.stream(ctx, t, floor, now, w.Write)
-		}
-		var gap *FullReadGap
-		if t.span == amazonMonthly && errors.As(err, &gap) {
-			gap.Floor = floor
 		}
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)

@@ -117,7 +117,7 @@ type ledgerFloorSink struct {
 	floor time.Time
 }
 
-func (w ledgerFloorSink) FullReadFloor() time.Time { return w.floor }
+func (w ledgerFloorSink) HoldFullReadFloor(time.Time) (time.Time, error) { return w.floor, nil }
 
 func TestAmazonSellerLedgerReplaysOldMonth(t *testing.T) {
 	amazonNoPace(t)
@@ -129,7 +129,7 @@ func TestAmazonSellerLedgerReplaysOldMonth(t *testing.T) {
 	src := amazonTestSource(k, t, `,"history_start":"`+oldest.AddDate(0, -1, 0).Format(time.DateOnly)+`","extra_tables":["fba_inventory_ledger"]`)
 	_, err := k.Sync(context.Background(), src, Table{Name: "fba_inventory_ledger"}, ledgerFloorSink{&rowSink{}, oldest})
 	var gap *FullReadGap
-	if !errors.As(err, &gap) || !gap.Floor.Equal(oldest) {
+	if !errors.As(err, &gap) {
 		t.Fatalf("gap = %+v, err = %v; want floor %s", gap, err, oldest)
 	}
 	var replayed bool

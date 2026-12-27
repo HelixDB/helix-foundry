@@ -403,14 +403,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	if spacer != nil && plan.Sync.ReconcileEvery > 0 {
 		r.spacer, r.tries = spacer, map[string]connector.FullReadTry{}
 	}
-	for table, attempt := range r.tried {
-		if attempt.Floor != nil {
-			if r.tries == nil {
-				r.tries = map[string]connector.FullReadTry{}
-			}
-			r.tries[table] = attempt
-		}
-	}
+	r.floors = connector.FullReadFloors(c.ChangeCursor)
 	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
@@ -541,12 +534,17 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
 		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
 			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
-				connector.KeepFullReadTries(c.ChangeCursor, r.tries), sync.ID, leaseOwner(sync)); err != nil {
+				connector.KeepFullReadTries(r.prior, r.tries), sync.ID, leaseOwner(sync)); err != nil {
 				return r.result(res), published(err, "store the change cursor")
 			}
 			failure.TablesFailed = true
 		}
 		return r.result(res), failure
+	}
+	for _, f := range r.failed {
+		if !r.floors[f.table].IsZero() && r.followed[f.table] {
+			r.fullGapTables = append(r.fullGapTables, f.table)
+		}
 	}
 	if len(r.fullGapTables) > 0 && cursor != nil {
 		reader, ok := kind.(connector.FullReadGapCursor)
@@ -560,6 +558,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	if r.tries != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)
+	}
+	if len(r.floors) > 0 {
+		cursor = connector.KeepFullReadFloors(cursor, r.floors)
 	}
 	if err := r.docs.prune(ctx); err != nil {
 		return r.result(res), err
@@ -763,7 +764,7 @@ func (s *Syncer) ReleaserKinds() []string {
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
 	// Tries alone (connector.FullReadTry) say nothing of where a change read starts.
-	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
+	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadFloors(connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil), nil) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
 	}
 	anyFollowed := false
@@ -878,6 +879,7 @@ type run struct {
 	// this sync read (connector.Shortfaller).
 	short               []string
 	gaps, fullGapTables []string
+	floors              map[string]time.Time
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
 	// prior is the connector's cursor before a full read, under generation,
@@ -943,9 +945,6 @@ func (r *run) waits(table string) bool {
 	}
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]
 	try, tried := r.tried[table]
-	if try.Floor != nil {
-		return false // retry unresolved coverage and show its outcome
-	}
 	last := try.At
 	switch {
 	case tried && try.Soon:
@@ -1004,7 +1003,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return failure
 	}
 	if f.cause == tableOverInFull && r.spacer != nil && !r.followed[f.table] && r.spacer.FullReadEvery(f.table) > 0 {
-		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon, Floor: r.tried[f.table].Floor}
+		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
 		"sync", r.sync.ID, "table", f.table, "reason", f.message, "err", f.err)
@@ -1160,6 +1159,7 @@ func (r *run) resume(ctx context.Context, kind connector.FullReadResumer, follow
 	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
 		return nil, published(err, "record the full read")
 	}
+	r.prior = next
 	return fresh, nil
 }
 
@@ -1339,7 +1339,7 @@ func (r *run) shortTable(ctx context.Context, table, why string) error {
 // kind keeps (connector.RowKeeper, connector.UnwrittenKeeper), which
 // publishFull copies in.
 type passWriter struct {
-	fullFloor time.Time
+	holdFloor func(time.Time) (time.Time, error)
 	*snapshot.Writer
 	table string
 	err   error
@@ -1511,6 +1511,12 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		columns: map[string][]connector.Column{}}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
+	for _, table := range follow {
+		if gap := w.gaps[table.Name]; gap != "" {
+			r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap))
+		}
+	}
+
 	if r.docs.err != nil {
 		return nil, r.docs.err
 	}
@@ -1529,7 +1535,6 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		set := w.sets[table.Name]
 		switch {
 		case w.gaps[table.Name] != "":
-			r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, w.gaps[table.Name]))
 			if p := r.previous[table.Name]; p != nil {
 				r.keep(p)
 			}
@@ -1661,7 +1666,12 @@ func (r *run) readFailure(err error) error {
 	return nil
 }
 
-func (w *passWriter) FullReadFloor() time.Time { return w.fullFloor }
+func (w *passWriter) HoldFullReadFloor(natural time.Time) (time.Time, error) {
+	if w.holdFloor == nil {
+		return time.Time{}, errors.New("full report floor requires a per-table read")
+	}
+	return w.holdFloor(natural)
+}
 
 // fullTable reads one table in full, with its streams' documents, then
 // publishes it (publishFull).
@@ -1676,8 +1686,21 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		return err
 	}
 	pw := &passWriter{Writer: w, key: table.PrimaryKey, progress: r.progress}
-	if floor := r.tried[table.Name].Floor; floor != nil {
-		pw.fullFloor = *floor
+	var natural time.Time
+	pw.holdFloor = func(start time.Time) (time.Time, error) {
+		natural = start
+		floors := connector.FullReadFloors(r.prior)
+		if prior := floors[table.Name]; !prior.IsZero() && !start.Before(prior) {
+			return prior, nil
+		}
+		floors[table.Name] = start
+		next := connector.KeepFullReadFloors(r.prior, floors)
+		if err := s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
+			return time.Time{}, published(err, "checkpoint unread report floor")
+		}
+		r.prior = next
+		r.floors[table.Name] = start
+		return start, nil
 	}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
@@ -1688,23 +1711,6 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	var gap *connector.FullReadGap
 	if errors.As(err, &gap) && r.docs.err == nil {
 		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap.Message))
-		if !gap.Floor.IsZero() {
-			if r.tries == nil {
-				r.tries = map[string]connector.FullReadTry{}
-			}
-			attempt := connector.FullReadTry{At: s.now(), Floor: &gap.Floor}
-			r.tries[table.Name] = attempt
-			// Save the floor without advancing coverage, even if a later table fails.
-			if pw.fullFloor.IsZero() || gap.Floor.Before(pw.fullFloor) {
-				tries := connector.FullReadTries(r.prior)
-				tries[table.Name] = attempt
-				next := connector.KeepFullReadTries(r.prior, tries)
-				if err := s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-					return published(err, "retain unread report floor")
-				}
-				r.prior = next
-			}
-		}
 		if r.followed[table.Name] {
 			r.fullGapTables = append(r.fullGapTables, table.Name)
 		}
@@ -1724,6 +1730,9 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
 		delete(r.tries, table.Name)
+		if !natural.IsZero() {
+			r.floors[table.Name] = natural
+		}
 	}
 	return nil
 }

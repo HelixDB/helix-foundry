@@ -102,7 +102,7 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
 		if nullCursor {
 			// New settings may point elsewhere, so the change cursor no longer applies.
-			assignments = append(assignments, "change_cursor=NULL")
+			assignments = append(assignments, "change_cursor=CASE WHEN JSON_CONTAINS_PATH(change_cursor, 'one', '$.full_read_floors') THEN JSON_OBJECT('full_read_floors', JSON_EXTRACT(change_cursor, '$.full_read_floors')) ELSE NULL END")
 		}
 	}
 	if update.ExcludedTables != nil {

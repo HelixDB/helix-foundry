@@ -343,7 +343,7 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 	c := amazonCursorOf(t, src, map[string]amazonTableCursor{"transaction_breakdowns": read, "reimbursements": read,
 		"stranded_inventory": read})
 	w := newAmazonChanges()
-	if _, err := k.Changes(ctx, src, amazonTablesNamed("transaction_breakdowns", "reimbursements", "stranded_inventory"), encodeJSON(c), w); err != nil {
+	if _, err := k.Changes(ctx, src, amazonTablesNamed("transaction_breakdowns", "reimbursements", "stranded_inventory"), KeepFullReadFloors(encodeJSON(c), map[string]time.Time{"reimbursements": amazonMonthOf(now)}), w); err != nil {
 		t.Fatal(err)
 	}
 	// Breakdowns follow the last 48 hours on every change read, a
@@ -357,7 +357,7 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 	day := amazonTableCursor{At: now.Add(-25 * time.Hour), Read: now.Add(-25 * time.Hour)}
 	c.Tables["reimbursements"], c.Tables["stranded_inventory"] = day, day
 	w = newAmazonChanges()
-	if _, err := k.Changes(ctx, src, amazonTablesNamed("reimbursements", "stranded_inventory"), encodeJSON(c), w); err != nil {
+	if _, err := k.Changes(ctx, src, amazonTablesNamed("reimbursements", "stranded_inventory"), KeepFullReadFloors(encodeJSON(c), map[string]time.Time{"reimbursements": amazonMonthOf(now)}), w); err != nil {
 		t.Fatal(err)
 	}
 	var months []string
@@ -369,4 +369,22 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 		len(w.rows["reimbursements"]) != 1 || !slices.Equal(w.resets, []string{"stranded_inventory"}) {
 		t.Fatalf("months %v, rows %v, resets %v", months, w.rows["reimbursements"], w.resets)
 	}
+}
+
+func TestAmazonMonthlyOneMonthReconcileCoversRecent(t *testing.T) {
+	amazonNoPace(t)
+	f := newAmazonFake(t)
+	k := f.kind()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	src := amazonTestSource(k, t, `,"history_start":"2026-01-01","report_months":1,"extra_tables":["reimbursements"]`)
+	if _, err := k.syncAt(context.Background(), src, Table{Name: "reimbursements"}, &rowSink{}, now); err != nil {
+		t.Fatal(err)
+	}
+	want := amazonMonthOf(now.AddDate(0, 0, -31))
+	for _, rep := range f.reports {
+		if rep.start.Equal(want) {
+			return
+		}
+	}
+	t.Fatalf("one-month full read missed recent coverage at %s", want)
 }
