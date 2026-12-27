@@ -252,8 +252,12 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if why[shopifyRefundRestockItems] == "" {
 		reason, err := c.protected(ctx, "orders(first: 1) { nodes { refunds(first: 1) { refundLineItems(first: 1) "+shopifyRefundLineFields+" } } }")
 		if err != nil {
-			reason, _ = oneTables(ctx, err)
-			if reason == "" {
+			// Only Shopify's own refusal is this table's: an outage passes, and
+			// the test or sync is tried again.
+			if qe := (*shopifyQueryError)(nil); !errors.As(err, &qe) {
+				return Discovery{}, err
+			}
+			if reason, _ = oneTables(ctx, err); reason == "" {
 				return Discovery{}, err
 			}
 		}

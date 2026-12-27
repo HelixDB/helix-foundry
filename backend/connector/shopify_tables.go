@@ -504,7 +504,7 @@ var shopifyTables = []shopifyTable{
 	{name: "locations",
 		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyBool("is_active", "isActive"),
 			shopifyBool("fulfills_online_orders", "fulfillsOnlineOrders"), shopifyStr("country_code", "address.countryCode"),
-			shopifyStr("city", "address.city")}},
+			shopifyStr("city", "address.city"), shopifyBool("is_fulfillment_service", "isFulfillmentService")}},
 	{name: "discounts",
 		columns: []shopifyColumn{shopifyID, {name: "type", typ: "string", path: "discount.__typename", sel: shopifyDiscountFields},
 			{name: "title", typ: "string", path: "discount.title", sel: "-"}, {name: "status", typ: "string", path: "discount.status", sel: "-"},
@@ -514,15 +514,15 @@ var shopifyTables = []shopifyTable{
 			{name: "async_usage_count", typ: "number", path: "discount.asyncUsageCount", sel: "-"},
 			{name: "codes_count", typ: "number", path: "discount.codesCount.count", sel: "-"},
 			{name: "applies_once_per_customer", typ: "boolean", path: "discount.appliesOncePerCustomer", sel: "-"}}},
-	// One account per store. MoneyV2 has no id, so each currency keys one
-	// row of the current snapshot, even when its amount is zero. No column
-	// says when it was read: every sync would then look like a change.
 	// No code, note, customer or recipient: what's owed on the cards.
 	{name: "gift_cards", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyStr("initial_value", "initialValue.amount"), shopifyStr("balance", "balance.amount"),
 			shopifyStr("currency_code", "balance.currencyCode"), shopifyBool("enabled", "enabled"), shopifyStr("created_at", "createdAt"),
 			shopifyStr("updated_at", "updatedAt"), shopifyStr("expires_on", "expiresOn"), shopifyStr("deactivated_at", "deactivatedAt"),
 			{name: "order_id", typ: "string", path: "order.id", sel: "order { id }", scope: "read_orders"}}},
+	// One account per store. MoneyV2 has no id, so each currency keys one
+	// row of the current snapshot, even when its amount is zero. No column
+	// says when it was read: every sync would then look like a change.
 	{name: "payments_balances", columns: []shopifyColumn{
 		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
 		shopifyStr("amount", "amount")}},

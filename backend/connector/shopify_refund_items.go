@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 const shopifyRefundLineFields = "{ nodes { id lineItem { id } quantity restockType restocked location { id } subtotalSet { shopMoney { amount currencyCode } } totalTaxSet { shopMoney { amount currencyCode } } } pageInfo { hasNextPage endCursor } }"
@@ -26,22 +29,35 @@ type shopifyRefundLinePage struct {
 	} `json:"refundLineItems"`
 }
 
+// refundItems writes the refunds' line items, ten refunds a request and
+// shopifyLinesAtOnce requests at once, in at most half the time left. What
+// goes wrong is this table's alone.
 func (c *shopifyClient) refundItems(ctx context.Context, refs []shopifyRefundRef, write func(string, map[string]any) error) error {
 	spare, cancel := ctx, func() {}
 	if end, ok := ctx.Deadline(); ok {
 		spare, cancel = context.WithTimeout(ctx, time.Until(end)/2)
 	}
 	defer cancel()
+	var mu sync.Mutex // a table's writer takes one row at a time
+	g, reading := errgroup.WithContext(spare)
+	g.SetLimit(shopifyLinesAtOnce)
 	for batch := range slices.Chunk(refs, 10) {
-		err := c.refundItemBatch(spare, batch, write)
-		if err != nil {
-			if ctx.Err() == nil && (spare.Err() != nil || errors.Is(err, errOutOfTime)) {
-				return &TableLimitError{Passing: true, Message: "table refund_restock_items can't be synced: Shopify refund line pagination exceeded its sync time budget"}
-			}
-			return tableAlone(ctx, shopifyRefundRestockItems, err)
-		}
+		g.Go(func() error {
+			return c.refundItemBatch(reading, batch, func(table string, row map[string]any) error {
+				mu.Lock()
+				defer mu.Unlock()
+				return write(table, row)
+			})
+		})
 	}
-	return nil
+	err := g.Wait()
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() == nil && (spare.Err() != nil || errors.Is(err, errOutOfTime)):
+		return &TableLimitError{Passing: true, Message: "table " + shopifyRefundRestockItems + " can't be synced: Shopify's refund lines took longer than a sync may spend on them"}
+	}
+	return tableAlone(ctx, shopifyRefundRestockItems, err)
 }
 
 func (c *shopifyClient) refundItemBatch(ctx context.Context, batch []shopifyRefundRef, write func(string, map[string]any) error) error {
@@ -65,6 +81,9 @@ func (c *shopifyClient) refundItemBatch(ctx context.Context, batch []shopifyRefu
 	}
 	table := shopifyTableNamed(shopifyRefundRestockItems)
 	for i, page := range data.Nodes {
+		if page == nil {
+			continue // deleted since its order was read
+		}
 		ref := batch[i]
 		cursors := map[string]bool{}
 		for {

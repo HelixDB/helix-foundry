@@ -799,7 +799,11 @@ func TestShopifyRefundRestockItems(t *testing.T) {
 	if err != nil || len(w.resets) != 1 || w.resets[shopifyRefundRestockItems] == "" || len(w.rows["orders"]) != 2 {
 		t.Fatalf("incomplete page was not isolated: %v, resets %v", err, w.resets)
 	}
-	s.refundLines = nil
+	s.goneRefunds = map[string]bool{"gid://shopify/Refund/31": true}
+	if got, err = shopifySync(t, k, src, shopifyRefundRestockItems); err != nil || len(got[shopifyRefundRestockItems]) != 0 {
+		t.Fatalf("a refund deleted since its order was read: %v, %v", got, err)
+	}
+	s.goneRefunds, s.refundLines = nil, nil
 	got, err = shopifySync(t, k, src, shopifyRefundRestockItems)
 	if err != nil || len(got[shopifyRefundRestockItems]) != 0 {
 		t.Fatalf("explicit empty page: %v, %v", got, err)
@@ -913,7 +917,7 @@ func TestShopifySync(t *testing.T) {
 			"unit_cost": "4.00", "price": "15.00"})
 		check("inventory_levels", 0, map[string]any{"inventory_item_id": "gid://shopify/InventoryItem/200", "location_id": "gid://shopify/Location/5",
 			"available": 7, "on_hand": 9, "committed": nil})
-		check("locations", 1, map[string]any{"id": "gid://shopify/Location/6", "is_active": false})
+		check("locations", 1, map[string]any{"id": "gid://shopify/Location/6", "is_active": false, "is_fulfillment_service": true})
 		check("gift_cards", 0, map[string]any{"balance": "20.00", "initial_value": "50.00", "currency_code": "USD", "enabled": true,
 			"order_id": "gid://shopify/Order/2"})
 		check("discounts", 0, map[string]any{"type": "DiscountCodeBasic", "title": "Welcome", "codes_count": 1, "async_usage_count": 4, "summary": nil})
@@ -926,7 +930,7 @@ func TestShopifySync(t *testing.T) {
 			started = append(started, fmt.Sprint(op.name, " ", op.group))
 		}
 		slices.Sort(started)
-		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "inventory false", "order_journeys false", "orders false",
+		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_cards false", "inventory false", "order_journeys false", "orders false",
 			"products false"}; !slices.Equal(started, want) {
 			t.Fatalf("bulk reads = %v, want %v", started, want)
 		}

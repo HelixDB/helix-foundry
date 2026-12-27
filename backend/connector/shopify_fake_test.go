@@ -47,6 +47,7 @@ type shopifyStore struct {
 	fulfillmentLines  map[string][]string
 	refundLines       map[string][]string
 	deniedRefundLines bool
+	goneRefunds       map[string]bool // deleted since their orders were read
 	lineReads         int
 
 	// clientID set: it takes client credentials and gives token; else it
@@ -423,6 +424,10 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		}
 		var nodes []string
 		for _, id := range vars["ids"].([]any) {
+			if s.goneRefunds[id.(string)] {
+				nodes = append(nodes, "null")
+				continue
+			}
 			page := `{"nodes":[],"pageInfo":{"hasNextPage":false}}`
 			if pages := s.refundLines[id.(string)]; len(pages) > 0 {
 				page = pages[0]
@@ -725,15 +730,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	s.paged["locations"] = []string{
 		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/5","name":"Warehouse","isActive":true}}],` +
 			`"pageInfo":{"hasNextPage":true,"endCursor":"1"}}}`,
-		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/6","name":"Shop","isActive":false}}],` +
+		`{"locations":{"edges":[{"node":{"__typename":"Location","id":"gid://shopify/Location/6","name":"Shop","isActive":false,"isFulfillmentService":true}}],` +
 			`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`,
 	}
 	s.paged["discounts"] = []string{`{"discountNodes":{"edges":[{"node":{"__typename":"DiscountNode","id":"gid://shopify/DiscountCodeNode/501",` +
 		`"discount":{"__typename":"DiscountCodeBasic","title":"Welcome","status":"ACTIVE","codesCount":{"count":1},"asyncUsageCount":4}}}],` +
 		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
-	s.paged["gift_cards"] = []string{`{"giftCards":{"edges":[{"node":{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901",` +
-		`"initialValue":{"amount":"50.00"},"balance":{"amount":"20.00","currencyCode":"USD"},"enabled":true,"order":{"id":"gid://shopify/Order/2"}}}],` +
-		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
+	s.bulk["gift_cards"] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901",` +
+		`"initialValue":{"amount":"50.00"},"balance":{"amount":"20.00","currencyCode":"USD"},"enabled":true,"order":{"id":"gid://shopify/Order/2"}}`)
 	s.paged["payouts"] = []string{`{"shopifyPaymentsAccount":{"payouts":{"edges":[{"node":{"__typename":"ShopifyPaymentsPayout",` +
 		`"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID","net":{"amount":"28.83","currencyCode":"USD"},` +
 		`"bankAccount":{"accountNumberLastDigits":"6789"},"summary":{"chargesGross":{"amount":"30.00"}}}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}`}
