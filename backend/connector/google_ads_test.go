@@ -378,7 +378,7 @@ func TestGoogleAdsDiscover(t *testing.T) {
 			t.Fatalf("conversions_daily foreign keys = %v", fks)
 		}
 		if p := findTable(t, d, "campaigns").Preview; len(p) != 1 ||
-			string(p[0]) != `{"bidding_strategy_id":"","bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Brand","primary_status":null,"serving_status":null,"start_date_time":null,"status":"ENABLED","target_cpa_micros":null,"target_roas":null}` {
+			string(p[0]) != `{"ad_serving_optimization_status":null,"bidding_strategy_id":"","bidding_strategy_system_status":null,"bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"experiment_type":null,"final_url_suffix":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Brand","optimization_score":null,"payment_mode":null,"primary_status":null,"primary_status_reasons":[],"serving_status":null,"start_date_time":null,"status":"ENABLED","target_content_network":false,"target_cpa_micros":null,"target_google_search":false,"target_partner_search_network":false,"target_roas":null,"target_search_network":false,"tracking_url_template":null}` {
 			t.Fatalf("campaign preview = %s", p)
 		}
 		if p := findTable(t, d, "customers").Preview; len(p) != 1 || !strings.Contains(string(p[0]), `"manager_id":"1111111111"`) {
@@ -569,12 +569,12 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{`{"ad_group_id":"501","ad_id":"7","ad_strength":null,"approval_status":null,"campaign_id":"9001","customer_id":"2222222222","descriptions":[],"final_urls":["https://acme.example/shoes"],"headlines":["Shoes","Boots"],"name":null,"status":"ENABLED","type":"RESPONSIVE_SEARCH_AD"}`}
+		want := []string{`{"ad_group_id":"501","ad_id":"7","ad_strength":null,"approval_status":null,"campaign_id":"9001","customer_id":"2222222222","descriptions":[],"final_urls":["https://acme.example/shoes"],"headlines":["Shoes","Boots"],"name":null,"primary_status":null,"primary_status_reasons":[],"status":"ENABLED","type":"RESPONSIVE_SEARCH_AD"}`}
 		if got := rowsOf(sink); !slices.Equal(got, want) {
 			t.Fatalf("ads = %v", got)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "keywords")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","campaign_id":"9001","cpc_bid_micros":null,"criterion_id":"88","customer_id":"2222222222","match_type":"PHRASE","negative":false,"quality_score":7,"status":null,"text":"red shoes"}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","approval_status":null,"bid_modifier":null,"campaign_id":"9001","cpc_bid_micros":null,"criterion_id":"88","customer_id":"2222222222","disapproval_reasons":[],"effective_cpc_bid_micros":null,"final_urls":[],"match_type":"PHRASE","negative":false,"primary_status":null,"primary_status_reasons":[],"quality_score":7,"status":null,"system_serving_status":null,"text":"red shoes"}`}) {
 			t.Fatalf("keywords = %v, %v", rowsOf(sink), err)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "conversion_actions")
