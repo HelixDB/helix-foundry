@@ -38,7 +38,7 @@ const path = (ws: string) =>
 export const SLACK_NOTICE =
   "Answers in a channel are visible to everyone in it, guests included; ask in a DM for private answers. Helix Foundry doesn’t answer in channels shared with other organisations. AI answers can be wrong; check the cited sources.";
 
-/** The reasons the Slack routes refuse with (backend api/slack.go). */
+/** The reasons the Slack routes refuse with (backend server/api/slack.go). */
 export const SLACK_REASONS = [
   "FOUNDRY_SLACK_DISABLED",
   "FOUNDRY_SLACK_NOT_OFFERED",

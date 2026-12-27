@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/gateway"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 

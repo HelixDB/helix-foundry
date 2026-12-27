@@ -184,7 +184,7 @@ const STEP_MS = 700,
 
 /**
  * How the ask worker words the cap that ended a question (budgetMessage in
- * backend/workers/foundry-ask-worker/run.go), at the mock's caps.
+ * backend/server/workers/foundry-ask-worker/run.go), at the mock's caps.
  */
 function budgetMessage(limit: AskLimit | undefined): string {
   const { questionUsdMicros, maxSteps, maxWallSecs } = ASK_LIMITS,

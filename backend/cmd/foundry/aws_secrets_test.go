@@ -11,7 +11,7 @@ import (
 
 	gomysql "github.com/go-sql-driver/mysql"
 
-	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
+	"github.com/helixdb/helix-foundry/backend/host/local/awssecrets"
 )
 
 // RDS rotated the password: a connection refused with the one cached reads

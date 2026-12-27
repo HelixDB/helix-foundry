@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // Effort is how hard a Founder turn's model reasons, as its person picked

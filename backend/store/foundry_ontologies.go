@@ -341,7 +341,7 @@ WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.auto_refresh`, workspaceID
 // missingFoundryMappedTables are the tables the version of the ontology's
 // current load maps (model.MappedSources over its generation's tables) that
 // no live connector holds synced: a load or refresh of that version fails
-// for good naming them (ontologyagent.SnapshotCache.Pinned), until the
+// for good naming them (engine.SnapshotCache.Pinned), until the
 // version is revised or they sync again. None without a current load, for
 // a version with no generation or mappings (Definition v1), and for mappings
 // that don't read, whose load fails for that instead.

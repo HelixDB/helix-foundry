@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // ErrAuditOutsideTx is errAuditOutsideTx, for the tests that stage outside

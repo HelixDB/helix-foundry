@@ -3692,7 +3692,7 @@ describe("credential forms", () => {
 
   it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
     // The backend's list, in its order (sevdesk.go's sevdeskTables).
-    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const source = readFileSync("backend/data/connector/sevdesk.go", "utf8");
     const block = source.slice(
       source.indexOf("var sevdeskTables = []sevdeskTable{"),
       source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),

@@ -9,7 +9,7 @@ import type {
   QuestionEvent,
   VersionOf,
 } from "@/shared/wfe";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import contractsBundle from "../../mock/fixtures/agent-bundle-contracts.json";
 import { ACME_SPLIT, CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { cannotAnswerKind } from "@/shared/foundry-ask";

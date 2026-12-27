@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 )
 
 // TestPinnedAgentContract asks the ontology agent serving at
 // FOUNDRY_AGENT_CONTRACT_ADDR which contract it speaks, and wants
-// FOUNDRY_AGENT_CONTRACT, else this checkout's (ontologyagent.ContractVersion).
+// FOUNDRY_AGENT_CONTRACT, else this checkout's (engine.ContractVersion).
 // Without the address it is skipped. The Foundry image workflow runs it
 // against a released agent image (.github/workflows/foundry-image.yml): before
 // a foundry release, the agent local/compose.yaml will pin beside it, wanting
@@ -25,8 +25,8 @@ func TestPinnedAgentContract(t *testing.T) {
 	if addr == "" {
 		t.Skip("FOUNDRY_AGENT_CONTRACT_ADDR names no agent to ask")
 	}
-	want := cmp.Or(os.Getenv("FOUNDRY_AGENT_CONTRACT"), ontologyagent.ContractVersion)
-	client, err := ontologyagent.Dial(addr)
+	want := cmp.Or(os.Getenv("FOUNDRY_AGENT_CONTRACT"), engine.ContractVersion)
+	client, err := engine.Dial(addr)
 	if err != nil {
 		t.Fatalf("dial the agent at %s: %v", addr, err)
 	}

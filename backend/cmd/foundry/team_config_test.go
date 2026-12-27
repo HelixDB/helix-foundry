@@ -12,7 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 
-	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
+	"github.com/helixdb/helix-foundry/backend/host/local/awssecrets"
 )
 
 // teamEnvironment is what the team chart passes: no secrets directory, no

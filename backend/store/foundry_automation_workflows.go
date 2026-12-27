@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // Automations' workflows (migrations/20261203000000_foundry_automation_workflows.sql):

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/data/events"
 )
 
 // foundry_event_sources.go is Foundry's event sources (connector kind

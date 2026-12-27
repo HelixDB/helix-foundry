@@ -42,7 +42,7 @@ import { foundryPrecondition } from "./ai";
 import { resumeSlackConnections } from "./data";
 import { relayLinked } from "./relay";
 
-// Helix Foundry for Slack as the backend serves it (backend api/slack.go),
+// Helix Foundry for Slack as the backend serves it (backend server/api/slack.go),
 // in memory: one install per workspace, the OAuth states an install is
 // started with, the one-time link tokens the app sends people in Slack, and
 // who is linked. Slack itself is the mock's own page:
