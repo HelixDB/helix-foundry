@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/config"
 )
 
 // sevdeskOverlap is how far a cursor reaches back before the read that set
@@ -193,7 +195,15 @@ func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFol
 		return err
 	}
 	if files != nil {
-		if err := c.offer(ctx, files, w); err != nil {
+		downloads := 0
+		for _, file := range files.files {
+			if file.path != "" {
+				downloads++
+			}
+		}
+		if downloads > config.MaxDocumentsPerStream {
+			w.Reset(f.parent, "too many files changed since the last sync")
+		} else if err := c.offer(ctx, files, w); err != nil {
 			return err
 		}
 	}

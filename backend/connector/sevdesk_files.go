@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,7 +26,7 @@ var (
 		Description: "The PDF of each invoice that is no draft, under the invoice's id, as sevdesk renders it."}
 )
 
-// sevdeskFileFailures unanswered downloads in a row fail the read.
+// sevdeskFileFailures failed downloads in a row stop requests for the stream.
 const sevdeskFileFailures = 5
 
 // Streams are the files, when the settings ask for them.
@@ -96,7 +97,7 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	}
 	for _, v := range []string{day, str("created_at")} {
 		for _, layout := range []string{time.DateOnly, "02.01.2006"} {
-			if at, err := time.Parse(layout, v[:min(len(v), len(layout))]); err == nil && file.at.IsZero() {
+			if at, err := time.Parse(layout, v[:min(len(v), len(layout))]); err == nil && file.at.IsZero() && (f.stream != sevdeskVoucherFiles.Name || at.Year() >= 1000) {
 				file.at = at
 			}
 		}
@@ -115,22 +116,21 @@ func (f *sevdeskFiles) gone(id string) {
 	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
 }
 
-// offer fetches and Puts, newest first, each file the stream wants. A file
-// its row no longer names or that is no PDF within the cap is dropped; one
-// sevdesk does not answer with a file (no connection, HTTP 4xx or 5xx, an
-// unreadable body) keeps what the stream holds and fails the read once per
-// version, so the sync is retried, but never blocks it for good. A rejected
-// token, a rate limit, the read ending, an outage, or downloads all refused
-// with nothing held fail the read every time.
+// offer visits the newest files first. An unreadable file keeps any held
+// copy. Even after downloads stop, Want marks the rest for retention.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
-	var missed, last error
-	failing, fetched, refusals, held := 0, 0, 0, 0
-	for _, file := range f.files {
-		_, has := docs.Held(f.stream, file.id)
-		if has {
-			held++
+	failed, missed, skipped := 0, 0, 0
+	defer func() {
+		if missed+skipped > 0 {
+			slog.WarnContext(ctx, "sevdesk files not downloaded", "stream", f.stream, "failed", missed, "skipped", skipped)
 		}
+	}()
+	for _, file := range f.files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, has := docs.Held(f.stream, file.id)
 		if file.path == "" {
 			if has && docs.Want(f.stream, file.id, file.version) {
 				if err := docs.Drop(f.stream, file.id); err != nil {
@@ -150,6 +150,10 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			}
 			continue
 		}
+		if failed >= sevdeskFileFailures {
+			skipped++
+			continue
+		}
 		status, body, err := c.get(ctx, file.path, file.query)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -164,27 +168,18 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			pdf, err = sevdeskPDF(status, body, file.path)
 		}
 		if err != nil {
-			if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusNotFound {
-				refusals++
-				last = err
-			}
-			// In a row it is an outage only if sevdesk answers nothing else:
-			// broken files can follow each other.
-			if !silent {
-				failing = 0
-			} else if failing++; failing >= sevdeskFileFailures {
+			failed++
+			missed++
+			// A broken file alone doesn't establish an outage. Probe a
+			// separate endpoint if the last download did not answer.
+			if silent && failed == sevdeskFileFailures {
 				if _, _, down := c.get(ctx, "/Tools/bookkeepingSystemVersion", nil); down != nil {
-					return err
+					return down
 				}
-				failing = 0
-			}
-			if _, again := c.failed.LoadOrStore(seen, true); !again {
-				missed = err
 			}
 			continue
 		}
-		failing = 0
-		fetched++
+		failed = 0
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 			c.noPDF.Store(seen, true)
 			if err := docs.Drop(f.stream, file.id); err != nil {
@@ -197,10 +192,7 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			return err
 		}
 	}
-	if fetched == 0 && held == 0 && refusals >= sevdeskFileFailures {
-		return last
-	}
-	return missed
+	return ctx.Err()
 }
 
 // sevdeskPDF is the file an answer carries.
@@ -224,8 +216,11 @@ func sevdeskPDF(status int, body []byte, path string) ([]byte, error) {
 	if json.Unmarshal(body, &answer) != nil {
 		return nil, failed()
 	}
-	if answer.Objects.Content != nil {
+	if len(answer.Objects.Content) != 0 {
 		return answer.Objects.Content, nil
+	}
+	if len(answer.Content) == 0 {
+		return nil, failed()
 	}
 	return answer.Content, nil
 }

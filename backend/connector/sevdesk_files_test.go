@@ -14,11 +14,14 @@ import (
 )
 
 type sevdeskDocs struct {
-	held         map[string]string
-	put, dropped []string
+	held                 map[string]string
+	put, dropped, wanted []string
 }
 
-func (d *sevdeskDocs) Want(_, id, version string) bool { return d.held[id] != version }
+func (d *sevdeskDocs) Want(_, id, version string) bool {
+	d.wanted = append(d.wanted, id)
+	return d.held[id] != version
+}
 func (d *sevdeskDocs) Put(_ context.Context, _ string, doc Document) error {
 	d.put = append(d.put, doc.ExternalID)
 	d.held[doc.ExternalID] = doc.Version
@@ -47,7 +50,7 @@ func TestSevdeskFiles(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		case "/Document/16/download":
-			_, _ = w.Write([]byte("no json"))
+			_, _ = w.Write([]byte(`{"objects":{"filename":"no-content.pdf"}}`))
 			return
 		case "/Tools/bookkeepingSystemVersion":
 			if down {
@@ -76,31 +79,29 @@ func TestSevdeskFiles(t *testing.T) {
 	c := k.client(Source{Secret: sevdeskTestToken})
 
 	vouchers := sevdeskFilesOf("vouchers")
-	for id, doc := range map[string]any{"1": "11", "2": "12", "3": "13", "5": nil, "6": "99"} {
+	for id, doc := range map[string]any{"1": "11", "2": "12", "3": "13", "5": nil, "6": "99", "9": "16"} {
 		vouchers.add(map[string]any{"id": id, "document_id": doc, "voucher_date": "0" + id + ".01.2026"})
 	}
-	docs := &sevdeskDocs{held: map[string]string{"3": "1-old", "6": "1-old"}}
-	// A failed file fails the read once per version.
-	if err := c.offer(context.Background(), vouchers, docs); err == nil {
-		t.Fatal("a failed download passed")
+	docs := &sevdeskDocs{held: map[string]string{"3": "1-old", "6": "1-old", "9": "1-old"}}
+	if err := c.offer(context.Background(), vouchers, docs); err != nil {
+		t.Fatal(err)
 	}
 	if err := c.offer(context.Background(), vouchers, docs); err != nil {
 		t.Fatal(err)
 	}
 	// The PDF is put once; the image is dropped, again from the cache; the
 	// refused and the missing one keep what the stream holds.
-	if !slices.Equal(docs.put, []string{"1"}) || !slices.Equal(docs.dropped, []string{"2", "2"}) || docs.held["3"] != "1-old" || docs.held["6"] != "1-old" {
+	if !slices.Equal(docs.put, []string{"1"}) || !slices.Equal(docs.dropped, []string{"2", "2"}) || docs.held["3"] != "1-old" || docs.held["6"] != "1-old" || docs.held["9"] != "1-old" {
 		t.Fatalf("put %v, dropped %v, held %v", docs.put, docs.dropped, docs.held)
 	}
 
 	gone := sevdeskFilesOf("vouchers")
-	for i := range sevdeskFileFailures {
+	asked, docs.wanted = nil, nil
+	for i := range sevdeskFileFailures + 1 {
 		gone.add(map[string]any{"id": "g" + strconv.Itoa(i), "document_id": "99", "voucher_date": "2026-01-09"})
 	}
-	for range 2 {
-		if err := c.offer(context.Background(), gone, docs); err == nil {
-			t.Fatal("an unavailable download route passed")
-		}
+	if err := c.offer(context.Background(), gone, docs); err != nil || len(asked) != sevdeskFileFailures || len(docs.wanted) != sevdeskFileFailures+1 {
+		t.Fatalf("refused downloads: asked %v, wanted %v, error %v", asked, docs.wanted, err)
 	}
 
 	limited := sevdeskFilesOf("vouchers")
@@ -112,9 +113,6 @@ func TestSevdeskFiles(t *testing.T) {
 	broken := sevdeskFilesOf("vouchers")
 	for i := range sevdeskFileFailures {
 		broken.add(map[string]any{"id": "d" + strconv.Itoa(i), "document_id": "17", "voucher_date": "2026-01-09"})
-	}
-	if err := c.offer(context.Background(), broken, docs); err == nil {
-		t.Fatal("broken files passed at once")
 	}
 	if err := c.offer(context.Background(), broken, docs); err != nil {
 		t.Fatalf("broken files while sevdesk answers: %v", err)
@@ -179,11 +177,8 @@ func TestSevdeskFilesSync(t *testing.T) {
 		t.Fatalf("change read: put %v, resets %v, %v", docs.put, docs.resets, err)
 	}
 	a.status["/Document/11/download"], docs.held = http.StatusInternalServerError, map[string]string{}
-	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err == nil {
-		t.Fatal("a change read passed a failed file")
-	}
 	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil {
-		t.Fatalf("the retry: %v", err)
+		t.Fatalf("change read with a refused file: %v", err)
 	}
 }
 
@@ -194,4 +189,33 @@ func (sevdeskRows) Write(map[string]any) error { return nil }
 type sevdeskChangeDocs struct {
 	sevdeskDocs
 	sevdeskChanges
+}
+
+func TestSevdeskVoucherFileDateFallback(t *testing.T) {
+	files := sevdeskFilesOf("vouchers")
+	files.add(map[string]any{"id": "1", "document_id": "11", "voucher_date": "0024-05-03", "created_at": "2024-05-04T10:00:00+02:00"})
+	if len(files.files) != 1 || files.files[0].at.Format(time.DateOnly) != "2024-05-04" {
+		t.Fatalf("files = %+v", files.files)
+	}
+}
+
+func TestSevdeskFilesChangeCap(t *testing.T) {
+	ctx := context.Background()
+	a := newSevdeskAccount(t)
+	now := time.Now()
+	rows := make([]map[string]any, 1001)
+	for i := range rows {
+		rows[i] = sevdeskDoc("Voucher", i+1, now.Unix(), now.Unix(),
+			map[string]any{"document": sevdeskRef("11", "Document")})
+	}
+	a.put("/Voucher", rows...)
+	a.put("/Contact", sevdeskDoc("Contact", 1, now.Unix(), now.Unix(), nil))
+	k := sevdeskTestKind(t, a.serve())
+	src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+	cursor := sevdeskCursorJSON(t, "77", now.Add(-time.Hour), "vouchers")
+	docs := &sevdeskChangeDocs{sevdeskDocs: sevdeskDocs{held: map[string]string{}}}
+	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil ||
+		!slices.Equal(docs.resets, []string{"vouchers"}) || len(docs.wanted) != 0 {
+		t.Fatalf("change read: resets %v, wanted %d, error %v", docs.resets, len(docs.wanted), err)
+	}
 }
