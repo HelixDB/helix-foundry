@@ -14,32 +14,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRESTReadsChildrenAtOnce(t *testing.T) {
-	var running, most, limited atomic.Int32
+func syncRESTChildren(t *testing.T, parents int, childHandler http.HandlerFunc) (int, int, error) {
+	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/orders" {
-			rows := make([]string, 12)
+			rows := make([]string, parents)
 			for i := range rows {
 				rows[i] = fmt.Sprintf(`{"id":%d}`, i+1)
 			}
 			_, _ = fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(rows, ","))
 			return
 		}
-		now := running.Add(1)
-		for {
-			max := most.Load()
-			if now <= max || most.CompareAndSwap(max, now) {
-				break
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-		running.Add(-1)
-		if r.URL.Path == "/orders/1/lines" && limited.Add(1) == 1 {
-			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
-		_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}]}`))
+		childHandler(w, r)
 	}))
 	defer server.Close()
 
@@ -51,9 +37,48 @@ func TestRESTReadsChildrenAtOnce(t *testing.T) {
 	root, child := &discardRows{}, &discardRows{}
 	_, err = kind.SyncPass(context.Background(), Source{Settings: settings, Secret: "token"},
 		[]Table{{Name: "orders"}, {Name: "lines"}}, map[string]RowWriter{"orders": root, "lines": child}, nil)
+	return root.n, child.n, err
+}
+
+func TestRESTReadsChildrenAtOnce(t *testing.T) {
+	var running, most atomic.Int32
+	root, child, err := syncRESTChildren(t, 12, func(w http.ResponseWriter, r *http.Request) {
+		now := running.Add(1)
+		for {
+			max := most.Load()
+			if now <= max || most.CompareAndSwap(max, now) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		running.Add(-1)
+		_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}]}`))
+	})
 	require.NoError(t, err)
-	require.Equal(t, 12, root.n)
-	require.Equal(t, 24, child.n)
-	require.Equal(t, int32(2), limited.Load())
+	require.Equal(t, 12, root)
+	require.Equal(t, 24, child)
 	require.Equal(t, int32(4), most.Load())
+}
+
+func TestRESTChildrenBackOffTogether(t *testing.T) {
+	var running, limited atomic.Int32
+	root, child, err := syncRESTChildren(t, 24, func(w http.ResponseWriter, r *http.Request) {
+		n := running.Add(1)
+		if n > 1 {
+			running.Add(-1)
+			limited.Add(1)
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		time.Sleep(120 * time.Millisecond)
+		running.Add(-1)
+		_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}]}`))
+	})
+	require.NoError(t, err)
+	require.Equal(t, 24, root)
+	require.Equal(t, 48, child)
+	// Only attempts already admitted before the first 429 may be throttled.
+	require.Positive(t, limited.Load())
+	require.LessOrEqual(t, limited.Load(), int32(3))
 }

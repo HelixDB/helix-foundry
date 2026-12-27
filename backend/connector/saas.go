@@ -293,9 +293,26 @@ func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*ht
 // starts work could do it twice; 501 and 505 never change.
 func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
 	build func() (*http.Request, error)) (int, http.Header, []byte, error) {
+	return fetchLimitedGated(ctx, client, least, forbidden, build, nil)
+}
+
+// gate admits each HTTP attempt and receives its rate-limit wait on release.
+func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
+	build func() (*http.Request, error), gate func(context.Context) (func(time.Duration), error)) (int, http.Header, []byte, error) {
 	for attempt := 0; ; attempt++ {
+		var release func(time.Duration)
+		if gate != nil {
+			var err error
+			release, err = gate(ctx)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+		}
 		req, err := build()
 		if err != nil {
+			if release != nil {
+				release(0)
+			}
 			return 0, nil, nil, err
 		}
 		res, err := client.Do(req.WithContext(ctx))
@@ -305,6 +322,9 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 			res.Body.Close()
 		}
 		if err != nil {
+			if release != nil {
+				release(0)
+			}
 			if err = resend(ctx, req, attempt, err); err == nil {
 				continue
 			}
@@ -320,13 +340,24 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 				retryAfter = strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10)
 			}
 		}
+		var wait time.Duration
+		if limited || outage {
+			wait = retryBackoff(attempt, retryAfter)
+		}
+		if release != nil {
+			if limited {
+				release(wait)
+			} else {
+				release(0)
+			}
+		}
 		if !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter) {
 			return status, res.Header, body, nil
 		}
 		select {
 		case <-ctx.Done():
 			return 0, nil, nil, ctx.Err()
-		case <-time.After(retryBackoff(attempt, retryAfter)):
+		case <-time.After(wait):
 		}
 	}
 }

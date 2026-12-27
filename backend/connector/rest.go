@@ -792,6 +792,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		}
 		return r.withFields(tables), nil
 	}
+	r.childGate = &restChildGate{changed: make(chan struct{})}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(restChildren)
 	for _, parent := range parents {
@@ -862,7 +863,8 @@ type restRead struct {
 	from, to time.Time
 	// mu guards budget, the token and, with the writers, each row, while
 	// children are read at once.
-	mu *sync.Mutex
+	mu        *sync.Mutex
+	childGate *restChildGate
 	// budget is how many more pages the read may ask for.
 	budget int
 	// sliced is a read of a history in parts, any of which may hold no rows.
@@ -1161,10 +1163,14 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			body = bounds.body(body)
 		}
 	}
+	var gate func(context.Context) (func(time.Duration), error)
+	if r.childGate != nil {
+		gate = r.childGate.acquire
+	}
 	// token is the one the last send used.
 	var token string
 	send := func() (int, http.Header, []byte, error) {
-		return fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
+		return fetchLimitedGated(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
 			req, err := http.NewRequest(method, target, bytes.NewReader(body))
 			if err != nil {
 				return nil, err
@@ -1193,7 +1199,7 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 				req.Header.Set("Authorization", "Bearer "+r.src.Secret)
 			}
 			return req, nil
-		})
+		}, gate)
 	}
 	// signIn renews the token once it is due, or if stale is still the one.
 	signIn := func(stale string) error {

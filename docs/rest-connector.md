@@ -257,8 +257,11 @@ and holds no number past what a 64-bit float does (about 1.8e308).
 
 Connection testing requests the first root page and at most one child page; with
 `history_start` it asks for the first page of up to 24 parts (above).
-A sync reads every page of the root, then each parent's children, and
-replaces the tables only once it has read them all. It counts one logical
+A sync reads every page of the root, then the children of up to four parents
+at once. If a child request hits a rate limit, all child requests wait for
+it to lift, then continue one at a time for the rest of the read. Under
+`history_start`, a child with both window bounds is always read sequentially.
+The sync replaces the tables only once it has read them all. It counts one logical
 request per root page and per child page across all parents, including
 configured 404s (1,000 by default, `request_limit` up to 10,000), and stops
 before any child when there are more parents than requests left. Native HTTP
