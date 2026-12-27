@@ -318,13 +318,13 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
 		d.Tables = append(d.Tables, table)
 	}
-	refusal := ""
+	refusal, now := "", time.Now()
 	for _, report := range shopifyReportDefs() {
 		reason, passing := why[report.Name], false
 		if reason == "" {
 			zone, err := shopifyZone(shop)
 			if err == nil {
-				last := shopifyLastCompleteDay(time.Now(), zone)
+				last := shopifyLastCompleteDay(now, zone)
 				err = c.readReport(ctx, report.Name, shop, zone, last, last, shopifyPreviewRows, func(_ string, row map[string]any) error {
 					if src.ForSync {
 						return nil
@@ -571,14 +571,15 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if !asked[report] {
 			continue
 		}
-		now := time.Now().UTC()
-		first, err := c.s.sessionsStart(now)
+		// Every report ends on the day before the pass began, also when
+		// midnight passes while it reads.
+		first, err := c.s.sessionsStart(began.UTC())
 		if err != nil {
 			return tables, err
 		}
 		zone, err := shopifyZone(shop)
 		if err == nil {
-			err = c.readReport(ctx, report, shop, zone, first, shopifyLastCompleteDay(now, zone), 0, write)
+			err = c.readReport(ctx, report, shop, zone, first, shopifyLastCompleteDay(began, zone), 0, write)
 		}
 		var alone *TableLimitError
 		if w, ok := rows[report].(TableFailer); ok && errors.As(err, &alone) {

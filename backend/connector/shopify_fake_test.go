@@ -70,7 +70,9 @@ type shopifyStore struct {
 	// HTTP 502 when it is "502".
 	reportFails string
 	// reports answer the reports besides the sessions, by the schema they are
-	// FROM: a query's first and last day and its cap to the table's rows.
+	// FROM: a query's first and last day and its cap to the table's rows, nil
+	// for null. reportOmitsRows leaves the rows out of every answer.
+	reportOmitsRows   bool
 	reports           map[string]func(first, last string, limit int) []map[string]string
 	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
@@ -272,7 +274,7 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		if words := strings.Fields(report); words[1] != "sessions" {
 			at := slices.Index(words, "SINCE")
 			limit, _ := strconv.Atoi(words[at+5])
-			var rows []map[string]string
+			rows := []map[string]string{}
 			if answer := s.reports[words[1]]; answer != nil {
 				rows = answer(words[at+1], words[at+3], limit)
 			}
@@ -283,8 +285,11 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 					columns = append(columns, map[string]string{"name": name, "dataType": "STRING"})
 				}
 			}
-			data, _ := json.Marshal(map[string]any{"shopifyqlQuery": map[string]any{"parseErrors": []string{},
-				"tableData": map[string]any{"columns": columns, "rows": rows}}})
+			table := map[string]any{"columns": columns, "rows": rows}
+			if s.reportOmitsRows {
+				delete(table, "rows")
+			}
+			data, _ := json.Marshal(map[string]any{"shopifyqlQuery": map[string]any{"parseErrors": []string{}, "tableData": table}})
 			return string(data), ""
 		}
 		// The store's days, and only the sessions Shopify's own reports count.

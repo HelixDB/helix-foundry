@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -109,28 +112,49 @@ func TestShopifyReports(t *testing.T) {
 		row[key] = value
 		return row
 	}
-	for name, answer := range map[string]func(first, last string, limit int) []map[string]string{
-		"capped": func(first, _ string, limit int) []map[string]string {
-			return slices.Repeat([]map[string]string{with(first, "orders", "1")}, limit)
-		},
-		"repeated row": func(first, _ string, _ int) []map[string]string {
+	for name, c := range map[string]struct {
+		why    string
+		answer func(first, last string, limit int) []map[string]string
+	}{
+		"capped": {"capped daily sales report", func(first, _ string, limit int) []map[string]string {
+			rows := make([]map[string]string, limit)
+			for i := range rows {
+				rows[i] = with(first, "sales_channel", fmt.Sprint("Channel ", i))
+			}
+			return rows
+		}},
+		"repeated row": {"invalid or repeated row in the daily sales report", func(first, _ string, _ int) []map[string]string {
 			return []map[string]string{with(first, "orders", "1"), with(first, "orders", "2")}
-		},
-		"money that isn't a number": func(first, _ string, _ int) []map[string]string {
+		}},
+		"money that isn't a number": {"invalid or repeated row in the daily sales report", func(first, _ string, _ int) []map[string]string {
 			return []map[string]string{with(first, "taxes", "1,50")}
-		},
-		"a day outside the window": func(string, string, int) []map[string]string {
+		}},
+		"a day outside the window": {"invalid or repeated row in the daily sales report", func(string, string, int) []map[string]string {
 			return []map[string]string{with("2019-01-01", "orders", "1")}
-		},
+		}},
+		"null rows": {"no daily sales report", func(string, string, int) []map[string]string { return nil }},
 	} {
 		t.Run("fails its table alone: "+name, func(t *testing.T) {
-			_, err := shopifyReportSync(t, shopifyReportStore(t, "sales", answer), start, "daily_sales")
+			_, err := shopifyReportSync(t, shopifyReportStore(t, "sales", c.answer), start, "daily_sales")
 			var alone *TableLimitError
-			if !errors.As(err, &alone) || !strings.Contains(alone.Message, "daily sales report") {
-				t.Fatalf("error = %v, want the report's alone", err)
+			if !errors.As(err, &alone) || !strings.Contains(alone.Message, c.why) {
+				t.Fatalf("error = %v, want %q for the report alone", err, c.why)
 			}
 		})
 	}
+
+	t.Run("only an explicit empty answer is an empty report", func(t *testing.T) {
+		s := shopifyReportStore(t, "sales", func(string, string, int) []map[string]string { return []map[string]string{} })
+		if rows, err := shopifyReportSync(t, s, start, "daily_sales"); err != nil || len(rows) != 0 {
+			t.Fatalf("rows = %v, %v", rows, err)
+		}
+		s.reportOmitsRows = true
+		_, err := shopifyReportSync(t, s, start, "daily_sales")
+		var alone *TableLimitError
+		if !errors.As(err, &alone) || !strings.Contains(alone.Message, "no daily sales report") {
+			t.Fatalf("error = %v, want the report's alone", err)
+		}
+	})
 
 	t.Run("a test previews every report with a small query", func(t *testing.T) {
 		s := shopifyReportStore(t, "sales", func(first, _ string, limit int) []map[string]string {
@@ -150,4 +174,48 @@ func TestShopifyReports(t *testing.T) {
 			t.Fatalf("daily_sales = %+v", got)
 		}
 	})
+}
+
+// shopifyInProcess answers a client's requests without a network, so they
+// can run on synctest's clock.
+type shopifyInProcess struct{ s *shopifyStore }
+
+func (p shopifyInProcess) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	p.s.serve(w, r)
+	return w.Result(), nil
+}
+
+// The reports of one sync end on the same day, and the months with them, also
+// when the store's midnight passes while it reads them.
+func TestShopifyReportsShareOneCutoff(t *testing.T) {
+	s := shopifyReportStore(t, "", nil)
+	last := map[string]string{}
+	for _, from := range []string{"sales", "sales_taxes", "inventory"} {
+		s.reports[from] = func(_, until string, _ int) []map[string]string {
+			last[from] = until
+			if from == "sales" {
+				time.Sleep(20 * time.Second)
+			}
+			return []map[string]string{}
+		}
+	}
+	k := shopifyTestKind(t, s)
+	k.http = &http.Client{Transport: shopifyInProcess{s}}
+	synctest.Test(t, func(t *testing.T) {
+		// Ten seconds before November ends in the store.
+		time.Sleep(time.Until(time.Date(2026, 11, 30, 23, 59, 50, 0, shopifyFakeZone)))
+		src := shopifySource(s)
+		src.Settings = []byte("{\"shop\":\"acme.myshopify.com\",\"history_start\":\"2026-10-01\"}")
+		tables, rows := shopifyReportDefs()[1:], map[string]RowWriter{}
+		for _, table := range tables {
+			rows[table.Name] = &rowSink{}
+		}
+		if _, err := k.SyncPass(t.Context(), src, tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if last["sales"] != "2026-11-29" || last["sales_taxes"] != "2026-11-29" || last["inventory"] != "2026-10-31" {
+		t.Fatalf("the reports end on %v", last)
+	}
 }

@@ -361,7 +361,8 @@ func (c *shopifyClient) shopifyQL(ctx context.Context, table, query string) (*sh
 	if result != nil && len(result.ParseErrors) != 0 {
 		return nil, shopifyReportFailure(nil, "Shopify could not parse the %s", label)
 	}
-	if result == nil || result.ParseErrors == nil || result.TableData == nil {
+	// Rows left out or null are no answer; an empty report says [].
+	if result == nil || result.ParseErrors == nil || result.TableData == nil || result.TableData.Rows == nil {
 		return nil, shopifyReportFailure(nil, "Shopify returned no %s", label)
 	}
 	return result.TableData, nil
