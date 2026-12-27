@@ -75,7 +75,8 @@ import (
 // where a list holds it already or most accounts hold none: a part's stock
 // (Part/{id}/getStock; parts carry stock), an order's related objects and
 // discounts (Order/{id}/getRelatedObjects, getDiscounts; orders carry their
-// origin), and documents' files (receipts' and invoices' PDFs).
+// origin). Vouchers' and invoices' PDFs are read one at a time only when the
+// settings ask for them (sevdeskKind's Streams).
 type sevdeskKind struct {
 	base string
 	http *http.Client
@@ -87,6 +88,7 @@ type sevdeskKind struct {
 
 var (
 	_ ChangeReader  = (*sevdeskKind)(nil)
+	_ DocumentKind  = (*sevdeskKind)(nil)
 	_ IntervalFloor = (*sevdeskKind)(nil)
 )
 
@@ -278,7 +280,9 @@ func sevdeskTableNamed(name string) (sevdeskTable, bool) {
 // removes the field (JSON_REMOVE(config, '$.tables')), which reads every
 // table, as before.
 type SevdeskSettings struct {
-	Tables     []string          `json:"tables,omitempty"`
+	Tables []string `json:"tables,omitempty"`
+	// Files asks for the vouchers' and invoices' PDFs as documents.
+	Files      bool              `json:"files,omitempty"`
 	Unreadable map[string]string `json:"unreadable"`
 }
 
@@ -331,7 +335,8 @@ func (k *sevdeskKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	return encodeJSON(struct {
 		Tables []string `json:"tables,omitempty"`
-	}{tables}), nil
+		Files  bool     `json:"files,omitempty"`
+	}{tables, s.Files}), nil
 }
 
 func (k *sevdeskKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
@@ -438,12 +443,17 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types")
 	}
 	if asked {
-		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Unreadable: unreadable})
+		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Files: settings.Files, Unreadable: unreadable})
 	}
 	return d, nil
 }
 
 func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
+}
+
+// SyncDocuments reads table, then offers the files its rows name.
+func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table, w RowWriter, docs DocumentWriter) (Table, error) {
 	t, ok := sevdeskTableNamed(table.Name)
 	if !ok {
 		return table, invalid("sevdesk has no table %q", table.Name)
@@ -453,7 +463,11 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, err
 	}
 	var stopped error // the writer's own failure, which is no answer of sevdesk's
-	r := k.client(src).reader(t, func(row map[string]any) error {
+	c, files := k.client(src), sevdeskFilesOf(t.name)
+	r := c.reader(t, func(row map[string]any) error {
+		if files != nil && settings.Files {
+			files.add(row)
+		}
 		stopped = w.Write(row)
 		return stopped
 	})
@@ -465,6 +479,9 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	// Discover found rows here this sync; none now is a read gone wrong.
 	if err == nil && t.fixed != "" && len(r.seen) == 0 {
 		err = refused(fmt.Errorf("%s listed no rows", t.path), "sevdesk listed no %s; Helix will read them again", t.fixed)
+	}
+	if err == nil && files != nil {
+		err = c.offer(ctx, files, docs)
 	}
 	if alone && stopped == nil {
 		err = tableAlone(ctx, t.name, err)

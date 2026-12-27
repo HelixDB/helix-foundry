@@ -983,6 +983,11 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         accounts still on bookkeeping system 1.0 have no tax rules.
       </li>
       <li>
+        With receipt and invoice files on, the PDF of each voucher and of each
+        invoice that is no draft is read as a document, once, and again only
+        when it changes. Receipts stored as images are left out.
+      </li>
+      <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
         export, the API’s only route to account-level bookings (manual entries,
         depreciation), so derive a BWA in your ontology from voucher and invoice

@@ -973,6 +973,8 @@ message SevdeskConnectorConfig {
   // Tables to sync, such as vouchers and voucher_positions; empty means
   // every table. A test and every sync ask sevdesk for these lists alone.
   repeated string tables = 2;
+  // Also read the PDF of each voucher and invoice as a document.
+  bool files = 3;
 }
 
 // EbayConnectorConfig reads an eBay seller account through the seller's own

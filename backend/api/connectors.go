@@ -998,7 +998,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.PayPalSettings{ClientID: p.GetClientId(), StartDate: p.GetStartDate(), EndDate: p.GetEndDate()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
-		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
+		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables(), Files: k.Sevdesk.GetFiles()}
 	case *foundryv1.ConnectorConfig_Dealhub:
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
@@ -1373,6 +1373,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
 			Tables: sv.Tables,
+			Files:  sv.Files,
 		}}}, nil
 	case "dealhub":
 		var d connector.DealhubSettings

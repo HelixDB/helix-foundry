@@ -1044,6 +1044,29 @@ export function ConnectionForm({
               />
             </label>
           )}
+        {form.kind === "sevdesk" && (
+          <div className="span2 selection-row">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={!!form.files}
+                onChange={(e) => {
+                  const files = e.target.checked;
+                  setForm((f) => ({ ...f, files }) as Form);
+                  setDirty(true);
+                }}
+              />
+              <span>
+                Receipt and invoice files
+                <small>
+                  The PDF of each voucher and invoice as a document too. Images
+                  are left out, and the first sync asks sevdesk for one file at
+                  a time.
+                </small>
+              </span>
+            </label>
+          </div>
+        )}
         {form.kind === "granola" && (
           <div className="span2 selection-row">
             <label className="checkbox">
