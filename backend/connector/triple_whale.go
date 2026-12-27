@@ -32,6 +32,7 @@ import (
 //   - order_attribution: one row per touch an order is attributed to, under
 //     each of four attribution models. The models are views of the same
 //     orders, so their rows are never added together.
+//   - ad_bids: the bid amounts each ad and its ad set had on a shop day.
 //
 // What a row's order_revenue means depends on its model, so it is stored
 // under two names. First Click and Last Click give an order one row with all
@@ -153,9 +154,18 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 				{Name: "attributed_revenue", Type: "number", Nullable: true}, {Name: "attributed_orders", Type: "number", Nullable: true},
 				{Name: "full_order_revenue", Type: "number", Nullable: true}, {Name: "order_currency", Type: "string", Nullable: true},
 				{Name: "is_new_customer", Type: "boolean", Nullable: true}}},
+		{Name: "ad_bids", PrimaryKey: []string{"shop_id", "account_id", "channel", "day", "adset_id", "ad_id"},
+			Columns: []Column{{Name: "currency", Type: "string"}, {Name: "timezone", Type: "string"},
+				{Name: "ad_bid_amount", Type: "string", Nullable: true}, {Name: "adset_bid_amount", Type: "string", Nullable: true}}},
 	}
 	for _, name := range tripleWhaleTouchFields {
 		tables[1].Columns = append(tables[1].Columns, Column{Name: name, Type: "string", Nullable: true})
+	}
+	for _, name := range tripleWhaleOrderFields {
+		tables[1].Columns = append(tables[1].Columns, Column{Name: name, Type: "number", Nullable: true})
+	}
+	for _, name := range tripleWhaleProductFields {
+		tables[1].Columns = append(tables[1].Columns, Column{Name: "products_" + name, Type: "array", Nullable: true})
 	}
 	for i, t := range tables {
 		var key []Column
@@ -225,6 +235,20 @@ type tripleWhaleReport struct{ table, model, query, control string }
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
 
+// The order's discounts and fees, which only Triple Attribution rows carry,
+// as they do its whole amount; the product ones hold one value per line.
+var (
+	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", "orders_with_amount"}
+	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product"}
+)
+
+const tripleWhaleBids = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
+	" AND model = 'First Click' AND attribution_window = '1_day' AND COALESCE(ad_id, '') <> ''" +
+	" AND (ad_bid_amount IS NOT NULL OR adset_bid_amount IS NOT NULL)"
+const tripleWhaleBidKeys = "event_date AS day, COALESCE(channel, '') AS spend_channel, COALESCE(account_id, '') AS spend_account, " +
+	"COALESCE(adset_id, '') AS bid_adset, ad_id AS bid_ad"
+const tripleWhaleBidGroups = " GROUP BY event_date, COALESCE(channel, ''), COALESCE(account_id, ''), COALESCE(adset_id, ''), ad_id"
+
 var tripleWhaleReports = []tripleWhaleReport{
 	{"daily_spend", "",
 		"SELECT " + tripleWhaleAccounts + ", SUM(spend) AS amount" + tripleWhaleSpend + tripleWhaleGroups,
@@ -233,13 +257,23 @@ var tripleWhaleReports = []tripleWhaleReport{
 	tripleWhaleAttribution("Last Click"),
 	tripleWhaleAttribution("Triple Attribution"),
 	tripleWhaleAttribution("Linear All"),
+	{"ad_bids", "",
+		"SELECT " + tripleWhaleBidKeys + ", MAX(ad_bid_amount) AS ad_bid, MAX(adset_bid_amount) AS adset_bid" + tripleWhaleBids + tripleWhaleBidGroups,
+		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleBidKeys + tripleWhaleBids + tripleWhaleBidGroups + ") AS ads GROUP BY day"},
 }
 
 func tripleWhaleAttribution(model string) tripleWhaleReport {
 	from := " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter + " AND attribution_window = 'lifetime' AND model = '" + model + "'"
+	extra := ""
+	if model == "Triple Attribution" {
+		extra = ", " + strings.Join(tripleWhaleOrderFields, ", ")
+		for _, name := range tripleWhaleProductFields {
+			extra += ", products_info." + name + " AS products_" + name
+		}
+	}
 	return tripleWhaleReport{"order_attribution", model,
 		"SELECT event_date AS day, order_id, channel, " + strings.Join(tripleWhaleTouchFields, ", ") +
-			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + from,
+			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + extra + from,
 		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date"}
 }
 
@@ -247,8 +281,14 @@ func tripleWhaleAttribution(model string) tripleWhaleReport {
 // selects: rows that tie are the same row, so pages of one report line up.
 func (r tripleWhaleReport) page(offset int) string {
 	columns := 4
-	if r.model != "" {
+	switch {
+	case r.table == "ad_bids":
+		columns = 7
+	case r.model != "":
 		columns = 7 + len(tripleWhaleTouchFields)
+		if r.model == "Triple Attribution" {
+			columns += len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
+		}
 	}
 	order := make([]string, columns)
 	for i := range order {
@@ -532,6 +572,24 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			return nil, errTripleWhaleMoved
 		}
 		row := map[string]any{"shop_id": c.s.ShopID, "day": day, "currency": c.s.Currency, "timezone": c.s.Timezone}
+		if r.table == "ad_bids" {
+			account, channel := tripleWhaleID(input["spend_account"]), tripleWhaleID(input["spend_channel"])
+			adset, ad := tripleWhaleID(input["bid_adset"]), tripleWhaleID(input["bid_ad"])
+			if ad == "" {
+				return nil, tripleWhaleUnread(what, "an ad without its ID")
+			}
+			row["account_id"], row["channel"] = cmp.Or(account, tripleWhaleNone), cmp.Or(channel, tripleWhaleNone)
+			row["adset_id"], row["ad_id"] = cmp.Or(adset, tripleWhaleNone), ad
+			row["ad_bid_amount"], row["adset_bid_amount"] = nil, nil
+			for from, to := range map[string]string{"ad_bid": "ad_bid_amount", "adset_bid": "adset_bid_amount"} {
+				if text := tripleWhaleID(input[from]); text != "" {
+					row[to] = text
+				}
+			}
+			key, _ := json.Marshal([]any{day, account, channel, adset, ad}) // strings always encode
+			rows = append(rows, stored{key: string(key), row: row})
+			continue
+		}
 		if r.model == "" {
 			account, channel := tripleWhaleID(input["spend_account"]), tripleWhaleID(input["spend_channel"])
 			amount, ok := tripleWhaleNumber(input["amount"])
@@ -598,6 +656,23 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			}
 			if ok {
 				row[to] = number
+			}
+		}
+		for _, field := range tripleWhaleOrderFields {
+			row[field] = nil
+			if value := input[field]; r.model == "Triple Attribution" && value != nil {
+				number, ok := tripleWhaleNumber(value)
+				if !ok {
+					return nil, tripleWhaleUnread(what, "an amount")
+				}
+				row[field] = number
+			}
+		}
+		for _, field := range tripleWhaleProductFields {
+			name := "products_" + field
+			row[name] = nil
+			if list, ok := input[name].([]any); ok {
+				row[name] = list
 			}
 		}
 		key, _ := json.Marshal(grain) // strings, booleans and nulls always encode

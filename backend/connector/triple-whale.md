@@ -7,7 +7,8 @@ The connector reads one shop through Triple Whale's read-only [SQL API](https://
 ## Tables
 
 - `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
-- `order_attribution`: one row per touch an order is attributed to, by shop, day, order and model, from [Pixel Orders](https://triplewhale.readme.io/docs/pixel-orders-table) with the lifetime window. Keyed by `shop_id`, `day`, `order_id`, `model` and `touch_key`. No buyer field is read.
+- `order_attribution`: one row per touch an order is attributed to, by shop, day, order and model, from [Pixel Orders](https://triplewhale.readme.io/docs/pixel-orders-table) with the lifetime window. Keyed by `shop_id`, `day`, `order_id`, `model` and `touch_key`. No buyer field is read. Its Triple Attribution rows also carry the order's `discount_amount`, `discount_amount_for_shipping`, `discount_amount_for_product`, `fees`, `handling_fees` and `orders_with_amount`, and per line `products_discount_amount_for_product` and `products_net_discount_amount_for_product`; like `full_order_revenue` they repeat on every row of an order and are never added up over them.
+- `ad_bids`: `ad_bid_amount` and `adset_bid_amount` of each ad on a shop day, from Pixel Joined, keyed by `shop_id`, `account_id`, `channel`, `day`, `adset_id` and `ad_id`; ads with no bid have no row. The values are kept as text, as Triple Whale types them.
 
 `currency` is the currency of every amount; `order_currency` only names the one the order was paid in.
 

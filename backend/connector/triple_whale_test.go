@@ -40,6 +40,9 @@ func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_cou
 
 // report is the attribution model the query reads, or "" for spend.
 func (r whaleRequest) report() string {
+	if strings.Contains(r.Query, "ad_bid_amount") {
+		return "ad_bids"
+	}
 	if strings.Contains(r.Query, "pixel_joined_tvf") {
 		return ""
 	}
@@ -190,6 +193,36 @@ func TestTripleWhaleRevenueByModel(t *testing.T) {
 	if !slices.Equal(d.Tables[0].PrimaryKey, []string{"shop_id", "account_id", "channel", "day"}) ||
 		!slices.Equal(d.Tables[1].PrimaryKey, []string{"shop_id", "day", "order_id", "model", "touch_key"}) {
 		t.Errorf("keys = %v, %v", d.Tables[0].PrimaryKey, d.Tables[1].PrimaryKey)
+	}
+}
+
+// An order's discounts and fees come on its Triple Attribution rows alone,
+// and an ad's bids in their own table.
+func TestTripleWhaleOrderCostsAndAdBids(t *testing.T) {
+	costs := `,"discount_amount":2.5,"fees":"1","products_discount_amount_for_product":[1,1.5]}`
+	withCosts := func(row string) string { return strings.TrimSuffix(row, "}") + costs }
+	f := &fakeWhale{rows: map[string][]string{
+		"First Click":        {whaleTouch("2026-01-31", "o1", "a", "10", "1")},
+		"Triple Attribution": {withCosts(whaleTouch("2026-01-31", "o1", "a", "10", "1"))},
+		"ad_bids":            {`{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"0.4","adset_bid":null}`},
+	}}
+	var attribution, bids whaleRows
+	err := f.kind(t).read(context.Background(), whaleSource("2026-01-31"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
+		map[string]RowWriter{"order_attribution": &attribution, "ad_bids": &bids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := whaleColumn(attribution, "First Click", "discount_amount"); !reflect.DeepEqual(got, []any{nil}) {
+		t.Errorf("First Click discount = %v", got)
+	}
+	for column, want := range map[string]any{"discount_amount": json.Number("2.5"), "fees": json.Number("1"), "handling_fees": nil,
+		"products_discount_amount_for_product": []any{json.Number("1"), json.Number("1.5")}} {
+		if got := whaleColumn(attribution, "Triple Attribution", column); !reflect.DeepEqual(got, []any{want}) {
+			t.Errorf("%s = %#v, want %#v", column, got, want)
+		}
+	}
+	if len(bids) != 1 || bids[0]["ad_id"] != "x" || bids[0]["ad_bid_amount"] != "0.4" || bids[0]["adset_bid_amount"] != nil {
+		t.Errorf("ad_bids = %v", bids)
 	}
 }
 

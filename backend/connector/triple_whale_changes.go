@@ -42,7 +42,7 @@ func tripleWhaleCursorOf(s TripleWhaleSettings) tripleWhaleCursor {
 	}
 }
 
-// Capture follows both tables: a change read replaces at least the 90 days
+// Capture follows every table: a change read replaces at least the 90 days
 // before today, which late conversions and refunds restate.
 func (*tripleWhaleKind) Capture(src Source, _ string) Capture {
 	if src.Allows(CaptureCursor) {
