@@ -741,22 +741,24 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 	return json.Number(text), true
 }
 
-// query runs sql over the days first to last (inclusive) for the report
-// what names. Its refusals never carry what Triple Whale answered.
 // tripleWhaleOutage is Triple Whale out of reach or failing (HTTP 5xx).
 type tripleWhaleOutage struct{ error }
 
 func (e *tripleWhaleOutage) Unwrap() error { return e.error }
 
+// query runs sql over the days first to last (inclusive) for the report
+// what names. Its refusals never carry what Triple Whale answered.
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
 	body, err := json.Marshal(map[string]any{"shopId": c.s.ShopID, "currency": c.s.Currency, "query": sql,
 		"period": map[string]string{"startDate": first, "endDate": last}})
 	if err != nil {
 		return nil, err
 	}
+	// The pacer gives up before the deadline does: that is no outage.
+	var unpaced error
 	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
-		if err := c.pacer.Wait(ctx); err != nil {
-			return nil, err
+		if unpaced = c.pacer.Wait(ctx); unpaced != nil {
+			return nil, unpaced
 		}
 		req, err := http.NewRequest(http.MethodPost, c.base+tripleWhalePath, bytes.NewReader(body))
 		if err != nil {
@@ -770,6 +772,8 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
+	case unpaced != nil:
+		return nil, refused(unpaced, "Helix ran out of time to read Triple Whale's %s; Helix will retry", what)
 	case err != nil:
 		return nil, &tripleWhaleOutage{refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)}
 	case status == http.StatusUnauthorized:

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func TestTripleWhaleCampaignDaily(t *testing.T) {
@@ -212,7 +214,9 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 			var auth *AuthError
 			var limit *RateLimitError
 			var outage *tripleWhaleOutage
-			if !errors.As(err, &auth) && !errors.As(err, &limit) && !errors.As(err, &outage) || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
+			typed := map[int]bool{http.StatusUnauthorized: errors.As(err, &auth),
+				http.StatusTooManyRequests: errors.As(err, &limit), http.StatusNotImplemented: errors.As(err, &outage)}
+			if !typed[status] || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
 				t.Errorf("HTTP %d: error %v, %d spend rows", status, err, len(spend))
 			}
 			continue
@@ -235,6 +239,18 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 		if first := slices.IndexFunc(f.requests, ads); first < 0 || slices.ContainsFunc(f.requests[first:], func(r whaleRequest) bool { return !ads(r) }) {
 			t.Errorf("HTTP %d: campaigns were not read last", status)
 		}
+	}
+}
+
+func TestTripleWhalePacerPastDeadlineIsNoOutage(t *testing.T) {
+	c := &tripleWhaleClient{pacer: rate.NewLimiter(rate.Every(time.Hour), 1), http: http.DefaultClient}
+	c.pacer.Allow()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, err := c.query(ctx, "report", "2026-01-30", "2026-01-30", "SELECT 1")
+	var outage *tripleWhaleOutage
+	if err == nil || errors.As(err, &outage) {
+		t.Fatalf("error = %v, want a failure that is no outage", err)
 	}
 }
 
