@@ -456,6 +456,19 @@ var googleAdsMetrics = []googleAdsColumn{
 	{"view_through_conversions", "metrics.view_through_conversions", googleAdsCount},
 }
 
+// googleAdsShareMetrics are a campaign day's impression shares, null where Google
+// sends none; it reports a share below 0.1 as 0.0999.
+var googleAdsShareMetrics = []googleAdsColumn{
+	{"search_impression_share", "metrics.search_impression_share", googleAdsNumber},
+	{"search_top_impression_share", "metrics.search_top_impression_share", googleAdsNumber},
+	{"search_absolute_top_impression_share", "metrics.search_absolute_top_impression_share", googleAdsNumber},
+	{"search_budget_lost_impression_share", "metrics.search_budget_lost_impression_share", googleAdsNumber},
+	{"search_rank_lost_impression_share", "metrics.search_rank_lost_impression_share", googleAdsNumber},
+	{"content_impression_share", "metrics.content_impression_share", googleAdsNumber},
+	{"content_budget_lost_impression_share", "metrics.content_budget_lost_impression_share", googleAdsNumber},
+	{"content_rank_lost_impression_share", "metrics.content_rank_lost_impression_share", googleAdsNumber},
+}
+
 // googleAdsTermMetrics are the metrics of the search term and Shopping
 // product days.
 var googleAdsTermMetrics = []googleAdsColumn{
@@ -619,7 +632,7 @@ var googleAdsTables = []googleAdsTable{
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
-		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
 	// A campaign's days by device: a day's devices add up to the campaign's
 	// day.
 	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,

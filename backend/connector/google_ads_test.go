@@ -957,13 +957,29 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a campaign day's impression shares are kept as sent, null where Google sends none", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["campaign"] = []string{
+			`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"searchImpressionShare":0.42,"searchBudgetLostImpressionShare":0.0999}}`}
+		sink, err := sync(t, f, "campaign_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(sink)
+		if len(rows) != 1 || !strings.Contains(rows[0], `"search_impression_share":0.42`) ||
+			!strings.Contains(rows[0], `"search_budget_lost_impression_share":0.0999`) ||
+			!strings.Contains(rows[0], `"content_impression_share":null`) {
+			t.Fatalf("rows = %v", rows)
+		}
+	})
+
 	t.Run("a daily table reads from Google's floor a quarter a query and keeps the days before it", func(t *testing.T) {
 		f := googleAdsAgency(t)
 		sink, err := sync(t, f, "campaign_daily")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := rowsOf(sink); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","view_through_conversions":0}` {
+		if got := rowsOf(sink); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"content_budget_lost_impression_share":null,"content_impression_share":null,"content_rank_lost_impression_share":null,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","search_absolute_top_impression_share":null,"search_budget_lost_impression_share":null,"search_impression_share":null,"search_rank_lost_impression_share":null,"search_top_impression_share":null,"view_through_conversions":0}` {
 			t.Fatalf("days = %v", got)
 		}
 		var spans []string

@@ -9504,7 +9504,7 @@ const googleAdsTables: {
     [
       "campaign_daily",
       ["campaign_id", "date"],
-      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      `campaign_id ${GOOGLE_ADS_METRICS} search_impression_share search_top_impression_share search_absolute_top_impression_share search_budget_lost_impression_share search_rank_lost_impression_share content_impression_share content_budget_lost_impression_share content_rank_lost_impression_share`,
       { campaign_id: "campaigns" },
       true,
       5110,
