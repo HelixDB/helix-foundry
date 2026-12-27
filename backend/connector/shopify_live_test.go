@@ -63,7 +63,7 @@ func (a shopifyLiveAccount) writer() shopifyLiveAccount {
 // shopifyLiveSource is the account's source, prepared as the API stores it.
 func shopifyLiveSource(t *testing.T, k *shopifyKind, account shopifyLiveAccount) Source {
 	t.Helper()
-	settings, _ := json.Marshal(ShopifySettings{Shop: account.Shop, ClientID: account.ClientID})
+	settings, _ := json.Marshal(ShopifySettings{Shop: account.Shop, ClientID: account.ClientID, Sales: true})
 	prepared, err := k.Prepare(Source{Settings: settings, Secret: account.Secret})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)

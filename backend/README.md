@@ -38,7 +38,7 @@ from the others:
 
 | Table | PayPal read |
 | --- | --- |
-| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting and other entries; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
+| `transactions` | [Transaction Search v1](https://developer.paypal.com/api/transaction-search/v1/), `reporting/search/read`. Balance-affecting entries only; transaction ID plus event code is the row key. `paypal_reference_id`, with its type (`TXN`, `ODR`, `SUB` or `PAP`), links a refund to its payment, and `invoice_id` a payment to the merchant’s order. |
 | `balances` | Transaction Search v1 Balances, `reporting/balances/read`. Historical UTC daily observations by currency, with total, available and withheld amounts separate. A sub-day window reads its end observation. |
 | `balance_net_summary`, `daily_summary` | Transaction Search v1, `reporting/dataapiserv/balance-net-activity/read` and `reporting/dataapiserv/daily/read`. Provider summaries for completed UTC dates; separate scopes, not substitutes for balance or transaction rows. |
 | `disputes` | [Customer Disputes v1](https://developer.paypal.com/api/customer-disputes/v1/), `disputes/read-seller`. Pages of dispute IDs and one merchant-view detail per dispute, keyed by dispute ID. |
@@ -50,9 +50,10 @@ the reporting delay. Foundry reads transactions in windows of no more than 31 da
 fits. A connection syncs at most once a day, and a start date that ages past
 three years moves up with PayPal’s retention, so older rows leave the snapshot.
 PayPal lists only disputes updated
-within the last 180 days and offers no parameter to reach further back, so older
-disputes are missing from a first sync. One a sync read stays as last read once
-it ages past those days; one updated within them that PayPal no longer lists goes,
+within the last 180 days and Foundry asks by creation date, so older
+disputes are missing from a first sync. A sync asks for none created before those
+days: one it read earlier stays as last read, so its status, amount and outcome
+no longer update. One created within them that PayPal no longer lists goes,
 and a history start within them keeps none. Connect another merchant as its own
 connection: a client ID changed to that merchant’s app would leave the first
 one’s aged disputes in the table.
@@ -379,6 +380,19 @@ Slack never sends an event again once the last retry is answered or dropped, so 
 Repair is capped: a connection spends at most `backfill.gap_calls_per_day` (60) calls a UTC day on gaps (`foundry_slack_gap_budget`), the gap's history and the threads whose latest reply was within `feed.gap_thread_lookback` before it. A gap past the budget is cancelled and its days close `lossy` (`helix_foundry_slack_backfill_total{outcome="lossy"}`): their documents say some messages may be missing, and `slackStatus.lossy_days` counts them. Raising the budget spends Tier-1 calls the history backfill needs; a day already lossy stays so.
 
 The backfill's other outcomes: `busy` (another replica had the slot) and `deferred` (Slack's 429) are normal; `scopes` is an install without a history scope (adding the app again fixes it); `refused` is a token Slack refuses (the uninstall path ends it); `failed` is a window's last attempt after `backfill.max_attempts`; `error` is the store or keyring. A staged switch that never flips shows as `helix_foundry_slack_sweep_total{step="flip",outcome="waiting"}` (a sync live, or its settings changed) while its backfill is done.
+
+## eBay
+
+Connect with a seller's own Production keyset: its App ID and Cert ID, and a user refresh token with the [scopes](https://developer.ebay.com/develop/guides/sell/authorization) the form's guide lists. eBay's User Tokens page shows only a two-hour access token: the refresh token comes from its authorization code grant, whose address and command the guide gives. It lasts 18 months and ends when the seller changes their username or password; Foundry can't renew it, so the connection pauses until a new one is entered. An edit takes a new token of the same seller only: rows eBay no longer serves are kept, and two sellers' never mix.
+
+- Finances answers sellers domiciled in the EU or the UK only to requests signed with a key of eBay's [Key Management API](https://developer.ebay.com/develop/guides/sell/digital-signatures-for-apis) (Ed25519 or RSA). Without one, their `transactions`, `transaction_fees`, `payouts` and `seller_funds` are unavailable; other sellers need none.
+- `transactions` are keyed by `transaction_key`, eBay's transaction ID and type: a sale and its refund may share an ID. Amounts are the decimal strings eBay sends, each with its currency.
+- eBay serves orders for 2 years, returns, cancellations, inquiries and payment disputes for 18 months and Finances for 5 years. Shipping fulfillments take one call an order, so a full read reads those of the last 90 days' orders and keeps older ones.
+- Pro and Max follow orders by their last change and read Finances' last 60 days again; every other table is read in full. Calls are kept to 4 a second, and scheduled syncs to one an hour.
+- A list eBay fails (an outage, a refusal) fails its own tables, which keep their rows; the others sync, and the sync says which failed. The next sync that can read them reads them in full. A rejected credential or signing key, a sign-in eBay fails, a rate limit, a failure during a change read, and one of the orders' during a full read on Pro and Max fail the sync, which is retried where that can help.
+- A buyer's name, username, address, email, phone and notes are never stored.
+
+`FOUNDRY_LIVE_EBAY` (its shape is in `connector/ebay_live_test.go`) runs the live tests against a real seller; without it they skip.
 
 ## Mollie
 

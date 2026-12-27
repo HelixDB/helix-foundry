@@ -1,5 +1,6 @@
 import type {
   AmazonSellerConnectorConfig,
+  EbayConnectorConfig,
   PayPalConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
@@ -110,6 +111,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "dealhub",
   "apollo",
   "rest",
+  "ebay",
   "clay",
   "events",
   "sharepoint_server",
@@ -1805,6 +1807,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "ebay",
+    "eBay",
+    "Orders, finances, payouts, disputes, returns, cancellations and feedback",
+    "applications",
+  ],
+  [
     "sevdesk",
     "sevdesk",
     "Bookkeeping: contacts, invoices, vouchers, bank balances and transactions, and accounts",
@@ -2713,6 +2721,8 @@ export type ConnectionForm =
       // The app's Client secret, or the custom app's access token.
       apiKey: string;
       historyStart: string;
+      // The sales table too: every order agreement's sales.
+      sales: boolean;
     }
   | {
       kind: "microsoft_ads";
@@ -2767,6 +2777,21 @@ export type ConnectionForm =
       // months a dated report stream reads ("" is 3).
       extraTables: string[];
       reportMonths: string;
+      // YYYY-MM-DD; blank is two years back.
+      historyStart: string;
+    }
+  | {
+      kind: "ebay";
+      // The keyset's App ID (Client ID).
+      clientId: string;
+      // The Cert ID and the refresh token are entered together, or both
+      // left blank to keep the stored pair.
+      clientSecret: string;
+      refreshToken: string;
+      // A Key Management signing key's private key and JWE, together or
+      // neither; only EU and UK sellers' Finances need them.
+      signingKey: string;
+      signingJwe: string;
       // YYYY-MM-DD; blank is two years back.
       historyStart: string;
     }
@@ -3013,7 +3038,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
-      return { kind, shop: "", clientId: "", apiKey: "", historyStart: "" };
+      return {
+        kind,
+        shop: "",
+        clientId: "",
+        apiKey: "",
+        historyStart: "",
+        sales: false,
+      };
     case "microsoft_ads":
       return {
         kind,
@@ -3090,6 +3122,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         refreshToken: "",
         extraTables: [],
         reportMonths: "",
+        historyStart: "",
+      };
+    case "ebay":
+      return {
+        kind,
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        signingKey: "",
+        signingJwe: "",
         historyStart: "",
       };
     case "microsoft365":
@@ -3195,6 +3237,7 @@ function shopifyFormFromConfig(
     shop: settings.shop || "",
     clientId: settings.clientId || "",
     historyStart: settings.historyStart || "",
+    sales: !!settings.sales,
   };
 }
 
@@ -3514,6 +3557,14 @@ export function formFromConfig(
         extraTables: a.extraTables || [],
         reportMonths: a.reportMonths ? String(a.reportMonths) : "",
         historyStart: a.historyStart || "",
+      };
+    }
+    case "ebay": {
+      const e = (config as { ebay: EbayConnectorConfig }).ebay;
+      return {
+        ...form,
+        clientId: e.clientId || "",
+        historyStart: e.historyStart || "",
       };
     }
     case "salesforce": {
@@ -4118,6 +4169,7 @@ export function toConfig(
           clientId: form.clientId.trim(),
           apiKey: form.apiKey.trim(),
           historyStart: form.historyStart.trim(),
+          sales: form.sales,
         },
       };
     case "klaviyo":
@@ -4569,6 +4621,17 @@ export function toConfig(
             : {}),
         },
       };
+    case "ebay":
+      return {
+        ebay: {
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          refreshToken: form.refreshToken.trim(),
+          signingPrivateKey: form.signingKey.trim(),
+          signingJwe: form.signingJwe.trim(),
+          historyStart: form.historyStart.trim(),
+        },
+      };
     case "salesforce":
       return {
         salesforce: {
@@ -4706,6 +4769,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret";
     case "amazon_seller":
       return "the client secret and the refresh token";
+    case "ebay":
+      return "the Cert ID and the refresh token";
     default:
       return "the password";
   }
@@ -4765,6 +4830,7 @@ export function hasCredential(form: ConnectionForm) {
     case "paypal":
       return !!form.clientSecret.trim();
     case "amazon_seller":
+    case "ebay":
       return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
@@ -4957,6 +5023,8 @@ export function suggestedName(
       return "PayPal";
     case "amazon_seller":
       return `Amazon Seller Central (${form.region.toUpperCase()})`;
+    case "ebay":
+      return "eBay";
     case "microsoft365":
       return "Microsoft 365";
     case "powerbi":
@@ -5040,6 +5108,8 @@ export function sourceSummary(c: Connector): string {
   if ("paypal" in config) return "PayPal";
   if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("tripleWhale" in config) return config.tripleWhale.shopId || "";
+  if ("ebay" in config)
+    return config.ebay.historyStart ? `From ${config.ebay.historyStart}` : "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

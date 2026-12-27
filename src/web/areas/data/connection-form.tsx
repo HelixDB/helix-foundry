@@ -340,6 +340,7 @@ function MetaAdsChoices({
 function ShopifyFields({
   form,
   update,
+  change,
   keyFocus,
   credentialRequired,
   secretHint,
@@ -347,6 +348,7 @@ function ShopifyFields({
 }: {
   form: Extract<Form, { kind: "shopify" }>;
   update: (key: string, value: string) => void;
+  change: (patch: Partial<Form>) => void;
   keyFocus: { "data-autofocus"?: string };
   credentialRequired: boolean;
   secretHint?: string;
@@ -408,6 +410,27 @@ function ShopifyFields({
           Defaults to two years back; only daily sessions use this date.
         </small>
       </label>
+      <div className="span2 selection-row">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.sales}
+            onChange={(e) =>
+              change({ sales: e.target.checked } as Partial<Form>)
+            }
+          />
+          <span>
+            Sales
+            <small>
+              A sales table with a row for every item, shipping and other amount
+              an order, edit, refund or return added or took away, dated when it
+              happened. It has more rows than any other table: past the most a
+              table may hold (2,000,000 hosted), it doesn’t sync, the
+              connection’s syncs say so, and the other tables still sync.
+            </small>
+          </span>
+        </label>
+      </div>
     </>
   );
 }
@@ -889,6 +912,20 @@ export function ConnectionForm({
     amazonPair =
       form.kind === "amazon_seller" &&
       (!!form.clientSecret.trim() || !!form.refreshToken.trim());
+  // An eBay secret belongs to its keyset: another App ID takes its own. Its
+  // parts are stored as one: a change to any takes the Cert ID and the
+  // refresh token, and a signing key's two parts go together.
+  const storedEbay = stored && "ebay" in stored ? stored.ebay : undefined,
+    ebayMoved =
+      form.kind === "ebay" &&
+      !!storedEbay &&
+      form.clientId.trim() !== (storedEbay.clientId || ""),
+    ebaySigning =
+      form.kind === "ebay" &&
+      (!!form.signingKey.trim() || !!form.signingJwe.trim()),
+    ebayPair =
+      form.kind === "ebay" &&
+      (!!form.clientSecret.trim() || !!form.refreshToken.trim() || ebaySigning);
   // An edit that changes the Drive folders reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
@@ -908,7 +945,8 @@ export function ConnectionForm({
       convexMoved ||
       restMoved ||
       shopifyMoved ||
-      amazonMoved,
+      amazonMoved ||
+      ebayMoved,
     // An OAuth grant's parts go together: once one is set, all are needed.
     grantStarted =
       form.kind === "google_ads" &&
@@ -1912,6 +1950,114 @@ export function ConnectionForm({
             )}
           </>
         )}
+        {form.kind === "ebay" && (
+          <>
+            <label>
+              App ID (Client ID)
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="YourName-HelixFou-PRD-…"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2015-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Left blank, Foundry reads the last two years. eBay serves orders
+              for two years, returns, cancellations, inquiries and payment
+              disputes for 18 months and Finances for five years, whatever this
+              says.
+            </p>
+            <label>
+              Cert ID (Client Secret)
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || ebayPair}
+                placeholder={
+                  secretHint && !ebayMoved && !ebayPair
+                    ? "Leave blank to keep the stored one"
+                    : "PRD-…"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label>
+              User refresh token
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || ebayPair}
+                placeholder={
+                  secretHint && !ebayMoved && !ebayPair
+                    ? `Leave blank to keep ${secretHint}`
+                    : "v^1.1#…"
+                }
+                value={form.refreshToken}
+                onChange={(e) => update("refreshToken", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Enter the Cert ID and the refresh token together: changing either,
+              or the signing key, takes both, and the signing key again if the
+              connection uses one. eBay’s refresh token lasts 18 months, and
+              changing the seller’s eBay password ends it; then enter a new one
+              here.
+            </p>
+            <details className="span2 disclosure">
+              <summary>Signing key (sellers in the EU or the UK)</summary>
+              <div className="form-grid">
+                <p className="span2 muted small">
+                  eBay’s Finances API answers sellers based in the EU or the UK
+                  only to signed requests. Without a signing key, their
+                  transactions, payouts and funds aren’t read. Enter the key’s
+                  private key and its JWE together.
+                </p>
+                <label className="span2">
+                  Private key
+                  <textarea
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={ebaySigning}
+                    placeholder={
+                      secretHint && !ebayPair
+                        ? "Leave blank to keep the stored key, if any"
+                        : "-----BEGIN PRIVATE KEY-----"
+                    }
+                    value={form.signingKey}
+                    onChange={(e) => update("signingKey", e.target.value)}
+                  />
+                </label>
+                <label className="span2">
+                  JWE
+                  <textarea
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={ebaySigning}
+                    placeholder="eyJ…"
+                    value={form.signingJwe}
+                    onChange={(e) => update("signingJwe", e.target.value)}
+                  />
+                </label>
+              </div>
+            </details>
+          </>
+        )}
         {form.kind === "microsoft365" && (
           <>
             <label>
@@ -2508,6 +2654,7 @@ export function ConnectionForm({
           <ShopifyFields
             form={form}
             update={update}
+            change={change}
             keyFocus={keyFocus}
             credentialRequired={credentialRequired}
             secretHint={secretHint}

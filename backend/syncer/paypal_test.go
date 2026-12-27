@@ -73,7 +73,7 @@ func TestPayPalSnapshot(t *testing.T) {
 				fmt.Fprint(w, `{"total_items":10001,"total_pages":10001,"page":1,"transaction_details":[]}`)
 				return
 			}
-			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "N" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "Y" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
 				t.Error("unexpected transaction search scope")
 				w.WriteHeader(400)
 				return
@@ -141,7 +141,7 @@ func TestPayPalSnapshot(t *testing.T) {
 		t.Fatal("replay changed the snapshot")
 	}
 	daily := f.snapshotRows(t, "daily_summary")
-	for i, why := range []string{"page 2", "10000", "read permission", "10000"} {
+	for i, why := range []string{"table transactions can't be synced", "10000", "read permission", "10000"} {
 		mode.Store(int32(i + 1))
 		_, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("paypal-failure-%d", i)))
 		if err == nil || !strings.Contains(err.Error(), why) {
@@ -172,7 +172,7 @@ func TestPayPalKeepsDisputesPastPayPalsWindow(t *testing.T) {
 	day := func(days int) string { return now.AddDate(0, 0, -days).Format(time.RFC3339) }
 	disputes := map[string][2]string{ // opened, updated
 		"AGED":   {day(400), day(200)},
-		"GONE":   {day(400), day(20)},
+		"GONE":   {day(100), day(20)},
 		"LISTED": {day(30), day(10)},
 	}
 	var later atomic.Bool

@@ -289,6 +289,7 @@ test("data: each connector's form", async ({ page }) => {
         "History start": "2025-01-01T00:00:00Z",
       },
     ],
+    ["eBay", { "App ID (Client ID)": "DocsExample-PRD-0a1b2c3d" }],
     ["sevdesk", { "API token": "DocsExample" }],
     ["DealHub", { "Client ID": "DocsExampleId" }],
     ["Apollo", { "API key": "DocsExample" }],

@@ -51,19 +51,21 @@ func (k *shopifyKind) Capture(_ Source, table string) Capture {
 }
 
 // FullReadEvery spaces the full reads of the fulfillments' lines, whose
-// requests grow with the store: a store too large to read them in one sync
-// tries again a day later, not at every sync.
+// requests grow with the store, and of the sales: a store too large to read
+// them in one sync, or with more sales than one table may hold, tries again
+// a day later, not at every sync.
 func (k *shopifyKind) FullReadEvery(table string) time.Duration {
-	if table == shopifyFulfillmentLines {
+	if table == shopifyFulfillmentLines || table == shopifySales {
 		return 24 * time.Hour
 	}
 	return 0
 }
 
 // Start takes the cursor before the full read lists anything. It holds the
-// fulfillments' lines whether or not they are followed yet, as every
-// cursor does: once a sync has read them in full (FullReadSpacer), the
-// cursor it stores was taken before that read, and the next follows them.
+// tables whose full reads are spaced whether or not they are followed yet,
+// as every cursor does (spaced): once a sync has read them in full
+// (FullReadSpacer), the cursor it stores was taken before that read, and the
+// next follows them.
 func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -73,14 +75,24 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 	if err != nil {
 		return Start{}, err
 	}
-	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), Tables: map[string]time.Time{}, AllOrders: c.granted("read_all_orders")}
+	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), AllOrders: c.granted("read_all_orders")}
 	since := shopifyCursorAt(time.Now())
+	cursor.Tables = c.s.spaced(since)
 	for _, t := range tables {
 		cursor.Tables[t.Name] = since
 	}
-	cursor.Tables[shopifyFulfillmentLines] = since
 	raw, err := json.Marshal(cursor)
 	return Start{Cursor: raw}, err
+}
+
+// spaced are the tables FullReadEvery spaces that these settings read, each
+// at a time in a cursor.
+func (s ShopifySettings) spaced(at time.Time) map[string]time.Time {
+	tables := map[string]time.Time{shopifyFulfillmentLines: at}
+	if s.Sales {
+		tables[shopifySales] = at
+	}
+	return tables
 }
 
 // Changes writes the deletes since the cursor (products', orders' and
@@ -126,7 +138,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	}
 	all := c.granted("read_all_orders")
-	out := shopifyCursor{Shop: id, Tables: map[string]time.Time{shopifyFulfillmentLines: next}, AllOrders: all}
+	out := shopifyCursor{Shop: id, Tables: c.s.spaced(next), AllOrders: all}
 	followed := map[string]bool{}
 	since := map[string]time.Time{} // each op's, by name: its tables' oldest
 	var oldest time.Time

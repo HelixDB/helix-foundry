@@ -33,8 +33,20 @@ func shopifySessionsTable() Table {
 // the history length. Every sync reads the whole history again.
 const shopifySessionsWindow = 31
 
-func shopifyLastCompleteDay(now time.Time) time.Time {
-	return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+// shopifyZone is the time zone Shopify's own reports cut their days in.
+func shopifyZone(shop shopifyNode) (*time.Location, error) {
+	name := shopifyString(shop["ianaTimezone"])
+	zone, err := time.LoadLocation(name)
+	if name == "" || name == "Local" || err != nil {
+		return nil, shopifyReportFailure(nil, "Shopify named no time zone for the store, which the daily sessions report needs")
+	}
+	return zone, nil
+}
+
+// shopifyLastCompleteDay is the store's yesterday, as a date at midnight UTC.
+func shopifyLastCompleteDay(now time.Time, zone *time.Location) time.Time {
+	year, month, day := now.In(zone).Date()
+	return time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC)
 }
 
 func (s ShopifySettings) sessionsStart(now time.Time) (time.Time, error) {
@@ -53,7 +65,7 @@ func (s ShopifySettings) sessionsStart(now time.Time) (time.Time, error) {
 // sessions writes a row for each day from first to last. Whatever keeps the
 // report from being read is the table's alone (tableAlone); an error of write
 // is not.
-func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, write func(string, map[string]any) error) error {
+func (c *shopifyClient) sessions(ctx context.Context, zone *time.Location, first, last time.Time, write func(string, map[string]any) error) error {
 	if !c.granted("read_reports") {
 		return refused(nil, "%s", shopifyLacks("read_reports"))
 	}
@@ -62,7 +74,7 @@ func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, wri
 		if end.After(last) {
 			end = last
 		}
-		counts, err := c.sessionsWindow(ctx, day, end)
+		counts, err := c.sessionsWindow(ctx, zone, day, end)
 		if err != nil {
 			return err
 		}
@@ -77,11 +89,14 @@ func (c *shopifyClient) sessions(ctx context.Context, first, last time.Time, wri
 	return nil
 }
 
-func (c *shopifyClient) sessionsWindow(ctx context.Context, from, until time.Time) (map[string]int64, error) {
+func (c *shopifyClient) sessionsWindow(ctx context.Context, zone *time.Location, from, until time.Time) (map[string]int64, error) {
 	first, last := from.Format(time.DateOnly), until.Format(time.DateOnly)
 	days := int(until.Sub(from)/(24*time.Hour)) + 1
 	// An extra row makes truncation or duplicate buckets fail closed.
-	query := fmt.Sprintf("FROM sessions SHOW sessions TIMESERIES day WITH TIMEZONE 'UTC' SINCE %s UNTIL %s LIMIT %d", first, last, days+1)
+	// The filters of Shopify's own sessions reports: no bots, and no sessions
+	// seen only by the server.
+	query := fmt.Sprintf("FROM sessions SHOW sessions WHERE human_or_bot_session = 'human' AND session_browser_activity = 'detected' "+
+		"TIMESERIES day WITH TIMEZONE '%s' SINCE %s UNTIL %s LIMIT %d", zone, first, last, days+1)
 	var response struct {
 		ShopifyQL *struct {
 			ParseErrors []string
