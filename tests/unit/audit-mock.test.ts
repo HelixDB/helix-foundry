@@ -21,7 +21,7 @@ import {
 } from "../../mock/fixtures/subgraphs";
 
 // The mock's audit log behaves as the backend's ListFoundryAuditEvents and
-// ExportFoundryAuditEvents (backend/api/audit_list.go over
+// ExportFoundryAuditEvents (backend/server/api/audit_list.go over
 // backend/store/foundry_audit.go): owners and admins only, single-value
 // filters, free text, keyset pages whose token carries the filter, a scan
 // window that stops a filtered page short, Free's 30 days and Pro-only

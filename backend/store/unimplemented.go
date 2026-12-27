@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/events"
-	"github.com/helixdb/helix-foundry/backend/gateway"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/events"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Unimplemented is a Store whose every method panics. Tests embed it and

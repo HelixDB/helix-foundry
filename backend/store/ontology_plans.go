@@ -41,7 +41,7 @@ const ontologyPlanColumns = `id, workspace_id, ontology_id, state, revision, pla
 // the same transaction; a running or holding one is ErrConflict. p.State must
 // be proposed (or unset); the store sets it, the revision (0) and the expiry
 // (ProposedPlanTTL from now). ErrNotFound means the ontology is gone.
-// Validating the plan itself is package ontologyplan's.
+// Validating the plan itself is package draftplan's.
 func (s *mysqlDB) CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)

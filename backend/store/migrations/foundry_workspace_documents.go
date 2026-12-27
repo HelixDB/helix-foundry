@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/helixdb/helix-foundry/backend/document"
+	"github.com/helixdb/helix-foundry/backend/data/document"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 

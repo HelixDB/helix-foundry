@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
-	"github.com/helixdb/helix-foundry/backend/sourceaccess"
+	"github.com/helixdb/helix-foundry/backend/data/sourceaccess"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // splitVersion is version id of the ontology, drafted by generation gen from
@@ -20,7 +20,7 @@ import (
 // customers.
 func splitVersion(t *testing.T, id, gen string) (*model.OntologyVersion, *model.OntologyGeneration) {
 	t.Helper()
-	def, err := json.Marshal(ontologyagent.Definition{Format: "agent_bundle", OntologyTOML: `
+	def, err := json.Marshal(engine.Definition{Format: "agent_bundle", OntologyTOML: `
 [subgraphs.core]
 description = "Accounts."
 [subgraphs.billing]
@@ -48,7 +48,7 @@ source = %q
 type = "Account"
 props = { name = "name" }
 missing = "create"
-`, ontologyagent.TableSourceID("conn-stripe", "invoices"), ontologyagent.TableSourceID("conn-stripe", "customers"))})
+`, engine.TableSourceID("conn-stripe", "invoices"), engine.TableSourceID("conn-stripe", "customers"))})
 	require.NoError(t, err)
 	return &model.OntologyVersion{ID: id, OntologyID: ontology, Version: 4, Format: model.OntologyFormatAgentBundle, Definition: def, GenerationID: &gen,
 			Subgraphs: []model.OntologyVersionSubgraph{{Name: "billing"}, {Name: "core"}}},

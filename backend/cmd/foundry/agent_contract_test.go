@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 )
 
@@ -32,10 +32,10 @@ func TestCheckAgentContract(t *testing.T) {
 		agent infoAgent
 		want  []string
 	}{
-		"matching": {infoAgent{info: &agentv1.GetInfoResponse{ContractVersion: ontologyagent.ContractVersion}},
-			[]string{"level=INFO", "contract matches", "contract=" + ontologyagent.ContractVersion}},
+		"matching": {infoAgent{info: &agentv1.GetInfoResponse{ContractVersion: engine.ContractVersion}},
+			[]string{"level=INFO", "contract matches", "contract=" + engine.ContractVersion}},
 		"another contract": {infoAgent{info: &agentv1.GetInfoResponse{ContractVersion: "0.0.1", Build: "abc123"}},
-			[]string{"level=ERROR", "agent_contract=0.0.1", "foundry_contract=" + ontologyagent.ContractVersion, "agent_build=abc123"}},
+			[]string{"level=ERROR", "agent_contract=0.0.1", "foundry_contract=" + engine.ContractVersion, "agent_build=abc123"}},
 		"no contract": {infoAgent{info: &agentv1.GetInfoResponse{}},
 			[]string{"level=ERROR", `agent_contract=""`}},
 		"refusing": {infoAgent{err: status.Error(codes.Unimplemented, "no GetInfo")},

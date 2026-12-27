@@ -11,10 +11,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
-	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // A chat's title: once its first turn, a message, ends done, the

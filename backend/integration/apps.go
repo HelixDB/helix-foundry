@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"net/url"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -86,7 +86,7 @@ func (o FoundryQuestionOutput) appView(ctx context.Context, s *Service, identity
 // questionView is q's view in the workspace's ontology: its thread's link on a stamp that names
 // the website.
 func (s *Service) questionView(workspaceID, ontologyID string, q *foundryv1.FoundryQuestion) questionView {
-	view := questionView{Outputs: ontologyagent.VisualOutputs(json.RawMessage(q.GetResultJson())), workspaceID: workspaceID}
+	view := questionView{Outputs: engine.VisualOutputs(json.RawMessage(q.GetResultJson())), workspaceID: workspaceID}
 	if link := s.FoundryLink(workspaceID, "ask", ontologyID); link != "" {
 		view.AskURL = link + "&" + url.Values{"thread": {q.GetThreadId()}}.Encode()
 	}

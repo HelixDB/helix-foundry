@@ -14,7 +14,7 @@ import (
 
 // Review advice (migration 20261219000000): the graph worker's advisor asks
 // the workspace's verify model about the cards of a current load the rules
-// leave undecided (backend/reviewadvice), and stores what it picked.
+// leave undecided (backend/ontology/reviewadvice), and stores what it picked.
 //
 // A load is owed advice (foundry_review_advice_loads, one row a load) as it
 // becomes current (makeFoundryLoadCurrent, every path that makes one) and

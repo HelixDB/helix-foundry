@@ -1,5 +1,5 @@
 // A stand-in for a local install's integration listener: the helper's
-// routes (backend/local/agent_host.go) and /mcp, as they answer, recording
+// routes (backend/host/local/agent_host.go) and /mcp, as they answer, recording
 // what the helper and its CLI send.
 
 import { createServer, type IncomingMessage, type Server } from "node:http";

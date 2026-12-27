@@ -137,7 +137,7 @@ sequenceDiagram
 
 ## Backend module (`helix-foundry/backend`)
 
-### The port (`ports/ports.go`)
+### The port (`host/ports/ports.go`)
 
 ```go
 // ProviderAccounts keeps the accounts users connect by signing in at a
@@ -201,7 +201,7 @@ var ErrAccountsUnavailable = errors.New("signing in to providers is unavailable"
 var ErrAccountCodeRejected, ErrAccountNotThisWorkspace error
 ```
 
-- **Wiring:** the port goes in `api.Deps` (`api/deps.go:22`) as `Accounts`, and in the sync worker's `Deps` (`workers/foundry-sync-worker/task.go:38-49`) as `optional:"true"`, passed to `syncer.Syncer`.
+- **Wiring:** the port goes in `api.Deps` (`server/api/deps.go:22`) as `Accounts`, and in the sync worker's `Deps` (`server/workers/foundry-sync-worker/task.go:38-49`) as `optional:"true"`, passed to `syncer.Syncer`.
 - **Store methods hosts call:** list `BreakConnectorAccounts` in the `ports.go` header, beside the others.
 - **Errors:** every port error is typed. Pipes' response bodies go to logs only, never into a gRPC status, the site or an agent.
 
@@ -258,7 +258,7 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
   - `account_broken VARCHAR(32) NULL` (a reason; NULL means connected), and `account_broken_at DATETIME(6) NULL`;
   - `account_checked_at DATETIME(6) NULL`, when Pipes last vended for it.
 
-  A connector with an account seals an empty secret, as secretless kinds do (`api/connectors.go:111`).
+  A connector with an account seals an empty secret, as secretless kinds do (`server/api/connectors.go:111`).
 
 - **creates `foundry_connector_sign_ins`:**
   - `id CHAR(26)` PK, `workspace_id`, `kind`, `name`, `config JSON`;
@@ -299,7 +299,7 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
 - works through the purges with backoff, deleting each one that `Accounts.Delete` confirms;
 - does the weekly check (see Sync).
 
-### API (`api/sign_ins.go`; changes in `api/connectors.go`)
+### API (`server/api/sign_ins.go`; changes in `server/api/connectors.go`)
 
 **Every sign-in RPC** needs an actor with a `UserID`. `AuthorizeConnectorSignIn` and `FinishConnectorSignIn` also need `SourceUser`.
 
@@ -308,7 +308,7 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
 - Refuses with `FAILED_PRECONDITION`, reason `SIGN_IN_UNAVAILABLE`, when either holds:
   - `Accounts` is nil;
   - the kind isn't in `Accounts.Kinds(ws, actor)`.
-- Then `requireKind` (`api/plan.go:144`).
+- Then `requireKind` (`server/api/plan.go:144`).
 - Checks the settings as `Prepare` does with `Source.SignIn` set and no secret (GitHub: repository names, at most 100).
 - With `connector_id`:
   - the connector must be of the same kind and have an account;
@@ -350,7 +350,7 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
   5. `Discover`. Its error is kept as `discovery_problem` and doesn't stop the sign-in; the connector page and the agent say what to do.
   6. One transaction:
      - refuses a workspace that is being deleted (`store.Workspaces.Deleting`);
-     - creates the connector with `NextSyncAt = now`, as `CreateConnector` does (`api/connectors.go:103-108`).
+     - creates the connector with `NextSyncAt = now`, as `CreateConnector` does (`server/api/connectors.go:103-108`).
 
      Or, when signing in again, it locks the connector row and refuses if it was deleted. Then it updates:
      - `account_id`, `account_user_id` (Pipes' maker), `account_label`;
@@ -376,7 +376,7 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
   - a credential field is `FAILED_PRECONDITION` ("signs in with GitHub: sign it in again instead");
   - adding repositories, or clearing them, by anyone but `account_user_id` is `FAILED_PRECONDITION` `ACCOUNT_OWNER_ONLY`;
   - a re-test asks Pipes for the token. It still seals `""` and sets an empty hint: the vended token must never reach `:215-216`.
-- **`SyncConnector`** (`api/connector_syncs.go:30`): a broken account is `FAILED_PRECONDITION` `ACCOUNT_NEEDS_SIGN_IN`.
+- **`SyncConnector`** (`server/api/connector_syncs.go:30`): a broken account is `FAILED_PRECONDITION` `ACCOUNT_NEEDS_SIGN_IN`.
 - **`DeleteConnector`** (`:274`): purges its account in the delete's transaction.
 - **`credential(ctx, c)`:** one helper that opens the sealed secret or asks `Accounts.Token`, setting `Source.SignIn`. Used by `UpdateConnector` and `Syncer.Run` (`syncer/syncer.go:206`); GitHub and Linear never reach `releaseOld` or `Syncer.Release`.
 
@@ -828,7 +828,7 @@ Five pull requests, then a setup track, verification on dev, and production. Eac
   - the guards in `QueueDueConnectorSyncs` and `FinishConnectorSync`.
 - [ ] Port: `ports.ProviderAccounts` and its types, `api.Deps.Accounts`, the sync worker's optional dependency, and a fake for tests.
 - [ ] API:
-  - `api/sign_ins.go` (Start, Authorize, Finish, Get);
+  - `server/api/sign_ins.go` (Start, Authorize, Finish, Get);
   - the changes to `ListConnectorKinds`, `ListConnectors`, `connectorToProto`, `UpdateConnector`, `SyncConnector` and `DeleteConnector`;
   - `credential(ctx, c)`.
 - [ ] Syncer and worker:

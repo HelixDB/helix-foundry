@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Helix Foundry for Slack's relay (migrations/20261216000000_foundry_slack_relay.sql):

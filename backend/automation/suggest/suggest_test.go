@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/automation/suggest"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
-	"github.com/helixdb/helix-foundry/backend/sample"
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -426,7 +426,7 @@ func TestQuestionsLimit(t *testing.T) {
 func TestSampleQuestions(t *testing.T) {
 	sources := map[string]string{}
 	for _, table := range sample.Tables {
-		sources[table] = ontologyagent.TableSourceID("conn-acme", table)
+		sources[table] = engine.TableSourceID("conn-acme", table)
 	}
 	raw, err := sample.Draft(sample.Acme, sources, "set-acme")
 	require.NoError(t, err)

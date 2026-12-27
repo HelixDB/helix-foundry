@@ -12,7 +12,7 @@ import type {
 
 // SharePoint Server connections (kind sharepoint_server), as the backend
 // serves what a customer's Helix Gateway pushes to one
-// (plans/SHAREPOINT_SERVER_PUSH.md; api/gateway.go, package gateway and
+// (plans/SHAREPOINT_SERVER_PUSH.md; server/api/gateway.go, package gateway and
 // store/foundry_gateway.go): its documents, tombstones and audience
 // snapshot parts, with the backend's rules, messages, client-token replays
 // and reasons. No route pushes: /__mock/gateway/{connectorId}/{route}

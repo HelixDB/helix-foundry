@@ -7,7 +7,7 @@ import type { EntityReview } from "../explore/model";
 // The review walk's cards, as the page renders them: each card the review
 // cards index lists (./cards-api.ts), with the reviews it names read from the
 // load (./cards.ts cardsOf). The index decides what a card is, its lane and
-// its order (backend/reviewcards, and its twin mock/review-cards.ts); the
+// its order (backend/ontology/reviewcards, and its twin mock/review-cards.ts); the
 // page only renders and decides.
 //
 // What a decision writes:
