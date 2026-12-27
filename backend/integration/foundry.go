@@ -472,9 +472,8 @@ type FoundryVersionOutput struct {
 	// get_version sets it.
 	Tables []FoundryVersionTableOutput `json:"tables,omitempty" jsonschema:"The synced tables its generation drafted from, each with the id (source_id, src_ and 16 hex digits) its definition names the table by, in mappings_toml and at the start of a left_out entry. Only helix_foundry_get_version returns it; absent for a version no generation drafted, one drafted from no synced table, and a caller who can't read its generation."`
 	// LoadRefusal is why create_load refuses the version, the backend's own words; empty
-	// when it would load it. Like the definition, it is set only on a version read whole
-	// (get_version, get_ontology's current_version, set_current_version's result): a listed
-	// version has none whether it would load or not.
+	// when it would load it. A listed version or a version read by a grantee has none
+	// whether it would load or not.
 	LoadRefusal string `json:"load_refusal,omitempty"`
 	// The description keeps this schema an object: an any's schema without one marshals as true,
 	// which some clients refuse.
@@ -1270,7 +1269,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"A set with connector is that connection's, named \"<connection> / <stream title>\": its syncs write its documents (the newest max_documents at the source), and no action changes it."+
 				apiSources(" An API source's set is read with generate_ontology's event_sources mode extraction, never document_set_ids.")), s.GetFoundryOntology)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetVersion,
-			"Get one version of a Foundry ontology with its definition (such as a generation's draft before it is made current) and load_refusal: why create_load would refuse it, absent when it would load it. "+
+			"Get one version of a Foundry ontology with its definition (such as a generation's draft before it is made current) and load_refusal: why create_load would refuse it, absent when it would load it or the reader is a grantee. "+
 				"document_set_ids are the sets it was given; document_reads says which of them its routes read (read_set_ids) and which it only stores (unread_set_ids: searchable, nothing extracted into the graph). "+
 				"An agent bundle comes with its open questions (definition.questions; a default is the agent's suggestion, not a decision) and what the draft left out of its sources (definition.left_out, each with its reason; tables lists every synced table by the id the definition uses), "+
 				"each with, when the agent said, because: \"not_assessed\" (it ran out of budget before it looked; a new generation can pick it up), "+
@@ -1730,7 +1729,7 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, identity *Identity
 	if err != nil {
 		return GetFoundryOntologyOutput{}, 0, FoundryError(err)
 	}
-	current := s.FoundryVersion(ws, id, version.GetVersion(), false)
+	current := s.foundryVersion(ws, id, version.GetVersion(), false, true)
 	out.CurrentVersion = &current
 	// Projected to what the grantee holds, as its current_version is: one that holds part of
 	// the load is told only the subgraphs its subgraph grants give, and picks among those (the
@@ -1788,7 +1787,7 @@ func (s *Service) GetFoundryVersion(
 	if err != nil {
 		return GetFoundryVersionOutput{}, 0, FoundryError(err)
 	}
-	version := s.FoundryVersion(input.WorkspaceID, input.OntologyID, response.GetVersion(), true)
+	version := s.foundryVersion(input.WorkspaceID, input.OntologyID, response.GetVersion(), true, identity.IsGrantee != nil && identity.IsGrantee(ctx))
 	// A definition already past the cap is refused as it is: its tables aren't read.
 	if version.definitionBytes <= maxFoundryDefinitionBytes {
 		s.nameVersionTables(ctx, identity, input, &version)
@@ -2829,6 +2828,10 @@ func storedVersion(v *foundryv1.OntologyVersion) *foundrymodel.OntologyVersion {
 }
 
 func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition bool) FoundryVersionOutput {
+	return s.foundryVersion(workspaceID, ontologyID, v, withDefinition, false)
+}
+
+func (s *Service) foundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition, grantee bool) FoundryVersionOutput {
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
 		GenerationID: v.GetGenerationId(), Current: v.GetIsCurrent(), CreatedAt: protoTimestamp(v.GetCreatedAt()),
@@ -2877,6 +2880,14 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	}
 	// AsMap turns the numbers JSON can't hold into strings, so the definition always encodes.
 	raw, _ := json.Marshal(definition)
+	if withDefinition {
+		out.Definition, out.definitionBytes = definition, len(raw)
+	}
+	// The API withholds rule evaluation from grantees, so their definition cannot tell us
+	// whether create_load would refuse the stored version.
+	if grantee {
+		return out
+	}
 	stored := &foundrymodel.OntologyVersion{ID: v.GetId(), Format: foundrymodel.OntologyFormatFoundryV1, Definition: raw}
 	if out.Format == "agent_bundle" {
 		stored.Format = foundrymodel.OntologyFormatAgentBundle
@@ -2890,9 +2901,6 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 		refusal = "Foundry can't read this version's definition"
 	}
 	out.LoadRefusal = refusal
-	if withDefinition {
-		out.Definition, out.definitionBytes = definition, len(raw)
-	}
 	return out
 }
 
