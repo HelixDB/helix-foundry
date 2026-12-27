@@ -22034,6 +22034,18 @@
         "historyStart": {
           "type": "string",
           "description": "The first shop day kept (YYYY-MM-DD); a year before today when empty."
+        },
+        "campaigns": {
+          "type": "boolean",
+          "description": "Also read spend, impressions and clicks by campaign and day, two\nrequests a day of history at every sync."
+        },
+        "orderCosts": {
+          "type": "boolean",
+          "description": "Also read order discounts and fees, one row per order."
+        },
+        "adBids": {
+          "type": "boolean",
+          "description": "Also read ad and ad set bids by day."
         }
       },
       "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."

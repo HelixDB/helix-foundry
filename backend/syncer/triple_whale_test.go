@@ -67,6 +67,8 @@ func TestTripleWhaleChangesPublication(t *testing.T) {
 				amount = 2
 			}
 			switch {
+			case !control && tripleWhaleFinanceFixture(req.Query, day) != nil:
+				rows = append(rows, tripleWhaleFinanceFixture(req.Query, day))
 			case control:
 				count := 1
 				if lastModel && day == newDay && state == "mismatch" {
@@ -212,6 +214,10 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 		for d, n := range orders {
 			switch {
 			case d < req.Period.StartDate || d > req.Period.EndDate:
+			case !strings.Contains(req.Query, "row_count") && tripleWhaleFinanceFixture(req.Query, d) != nil:
+				rows = append(rows, tripleWhaleFinanceFixture(req.Query, d))
+			case strings.Contains(req.Query, "products_info.") && strings.Contains(req.Query, "row_count"):
+				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, d)))
 			case strings.Contains(req.Query, "pixel_joined_tvf") && strings.Contains(req.Query, "row_count"):
 				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, d)))
 			case strings.Contains(req.Query, "pixel_joined_tvf"):
@@ -283,5 +289,67 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 	}
 	if res, err := run("sync-7"); err != nil || res.Mode != model.ConnectorSyncChanges || len(res.Changed) != 0 || attributed() != 24 {
 		t.Fatalf("followed again: %+v, %v", res, err)
+	}
+}
+
+func tripleWhaleFinanceFixture(query, day string) json.RawMessage {
+	switch {
+	case strings.Contains(query, "products_info."):
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"orders_with_amount":1,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2]}`, day, "order-"+day))
+	case strings.Contains(query, "ad_bid_amount"):
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","bid_adset":"s","bid_ad":"ad","ad_bid":"15","adset_bid":null}`, day))
+	}
+	return nil
+}
+
+func TestTripleWhaleFinancePublication(t *testing.T) {
+	t.Parallel()
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	var fail atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		row := tripleWhaleFinanceFixture(req.Query, day)
+		if row == nil {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		if fail.Load() && strings.Contains(req.Query, "products_info.") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if strings.Contains(req.Query, "row_count") {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, day))
+		}
+		if err := json.NewEncoder(w).Encode([]json.RawMessage{row}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	endpoints := connector.DefaultEndpoints()
+	endpoints.TripleWhale = server.URL
+	k, err := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{}).Kind("triple_whale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newChangeFixture(t, k, "pro")
+	c := f.store.connectors["conn-1"]
+	c.Kind = "triple_whale"
+	c.Config = json.RawMessage(fmt.Sprintf(`{"shop_id":"example.myshopify.com","currency":"JPY","timezone":"UTC","history_start":%q,"order_costs":true,"ad_bids":true}`, day))
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.snapshotRows(t, "order_costs")) != 1 || len(f.snapshotRows(t, "ad_bids")) != 1 {
+		t.Fatal("missing optional snapshots")
+	}
+	prior := f.store.tables["order_costs"].S3Key
+	fail.Store(true)
+	_, err = f.syncer.Run(context.Background(), newSync("sync-2"))
+	if fl := failure(t, err); !fl.TablesFailed || f.store.tables["order_costs"].S3Key != prior || len(f.snapshotRows(t, "ad_bids")) != 1 {
+		t.Fatalf("optional table failure: %+v", fl)
 	}
 }

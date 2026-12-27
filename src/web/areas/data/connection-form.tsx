@@ -1442,6 +1442,45 @@ export function ConnectionForm({
                 Leave blank for a year before today.
               </small>
             </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.campaigns}
+                  onChange={(e) => {
+                    const campaigns = e.target.checked;
+                    setForm((f) => ({ ...f, campaigns }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Campaigns by day
+                  <small>
+                    Spend, impressions and clicks of each campaign. Read in full
+                    at every sync, two requests a day of history.
+                  </small>
+                </span>
+              </label>
+              {(
+                [
+                  ["orderCosts", "Order discounts and fees"],
+                  ["adBids", "Ad and ad set bids"],
+                ] as const
+              ).map(([key, label]) => (
+                <label className="checkbox" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={form[key]}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setForm((f) => ({ ...f, [key]: checked }) as Form);
+                      setDirty(true);
+                    }}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
           </>
         )}
         {form.kind === "klaviyo" && (

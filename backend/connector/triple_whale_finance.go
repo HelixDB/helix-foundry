@@ -1,0 +1,108 @@
+package connector
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+var (
+	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", "orders_with_amount"}
+	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product"}
+)
+
+const tripleWhaleBids = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
+	" AND model = 'First Click' AND attribution_window = '1_day' AND COALESCE(ad_id, '') <> ''" +
+	" AND (ad_bid_amount IS NOT NULL OR adset_bid_amount IS NOT NULL)"
+const tripleWhaleBidKeys = "event_date AS day, COALESCE(channel, '') AS spend_channel, COALESCE(account_id, '') AS spend_account, " +
+	"COALESCE(adset_id, '') AS bid_adset, ad_id AS bid_ad"
+const tripleWhaleBidGroups = " GROUP BY event_date, COALESCE(channel, ''), COALESCE(account_id, ''), COALESCE(adset_id, ''), ad_id"
+
+func tripleWhaleFinanceTables(s TripleWhaleSettings) []Table {
+	var tables []Table
+	if s.OrderCosts {
+		t := Table{Name: "order_costs", PrimaryKey: []string{"shop_id", "order_id"},
+			Columns: []Column{{Name: "day", Type: "string"}, {Name: "currency", Type: "string"}, {Name: "timezone", Type: "string"}}}
+		for _, field := range tripleWhaleOrderFields {
+			t.Columns = append(t.Columns, Column{Name: field, Type: "number", Nullable: true})
+		}
+		for _, field := range tripleWhaleProductFields {
+			t.Columns = append(t.Columns, Column{Name: "products_" + field, Type: "array"})
+		}
+		tables = append(tables, t)
+	}
+	if s.AdBids {
+		tables = append(tables, Table{Name: "ad_bids", PrimaryKey: []string{"shop_id", "account_id", "channel", "day", "adset_id", "ad_id"},
+			Columns: []Column{{Name: "timezone", Type: "string"},
+				{Name: "ad_bid_amount", Type: "string", Nullable: true}, {Name: "adset_bid_amount", Type: "string", Nullable: true}}})
+	}
+	return tables
+}
+
+func tripleWhaleOrderCosts() tripleWhaleReport {
+	fields := []string{"event_date AS day", "order_id"}
+	fields = append(fields, tripleWhaleOrderFields...)
+	for _, field := range tripleWhaleProductFields {
+		fields = append(fields, "products_info."+field+" AS products_"+field)
+	}
+	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
+		" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
+	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day"}
+}
+
+var tripleWhaleAdBids = tripleWhaleReport{"ad_bids", "",
+	"SELECT " + tripleWhaleBidKeys + ", argMax(ad_bid_amount, toFloat64OrZero(toString(ad_bid_amount))) AS ad_bid, argMax(adset_bid_amount, toFloat64OrZero(toString(adset_bid_amount))) AS adset_bid" + tripleWhaleBids + tripleWhaleBidGroups,
+	"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleBidKeys + tripleWhaleBids + tripleWhaleBidGroups + ") AS ads GROUP BY day"}
+
+func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.Time,
+	write func(string, map[string]any) error, wanted func(string) bool) error {
+	for _, r := range []tripleWhaleReport{tripleWhaleOrderCosts(), tripleWhaleAdBids} {
+		if !wanted(r.table) || (r.table == "order_costs" && !c.s.OrderCosts) || (r.table == "ad_bids" && !c.s.AdBids) {
+			continue
+		}
+		reading := ctx
+		cancel := func() {}
+		if deadline, ok := ctx.Deadline(); ok {
+			reading, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/2))
+		}
+		seen := map[string]bool{}
+		for start := first; start.Before(until); {
+			next := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+			if next.After(until) {
+				next = until
+			}
+			err := c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
+				if table == "order_costs" {
+					order := row["order_id"].(string)
+					if seen[order] {
+						return refused(nil, "Triple Whale returned conflicting costs for an order")
+					}
+					seen[order] = true
+				}
+				return write(table, row)
+			}, wanted)
+			if err == nil && !wanted(r.table) {
+				err = refused(nil, "it holds more rows or bytes than one table may")
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					cancel()
+					return ctx.Err()
+				}
+				if _, alone := oneTables(ctx, err); !alone && !errors.Is(err, errOutOfTime) {
+					cancel()
+					return err
+				}
+				if c.financeErrors == nil {
+					c.financeErrors = make(map[string]error)
+				}
+				c.financeErrors[r.table] = err
+				break
+			}
+			start = next
+		}
+		cancel()
+	}
+	return nil
+}

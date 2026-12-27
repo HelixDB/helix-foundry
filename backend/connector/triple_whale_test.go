@@ -40,6 +40,9 @@ func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_cou
 
 // report is the attribution model the query reads, or "" for spend.
 func (r whaleRequest) report() string {
+	if strings.Contains(r.Query, "products_info.") {
+		return "order_costs"
+	}
 	if strings.Contains(r.Query, "ad_bid_amount") {
 		return "ad_bids"
 	}
@@ -193,36 +196,6 @@ func TestTripleWhaleRevenueByModel(t *testing.T) {
 	if !slices.Equal(d.Tables[0].PrimaryKey, []string{"shop_id", "account_id", "channel", "day"}) ||
 		!slices.Equal(d.Tables[1].PrimaryKey, []string{"shop_id", "day", "order_id", "model", "touch_key"}) {
 		t.Errorf("keys = %v, %v", d.Tables[0].PrimaryKey, d.Tables[1].PrimaryKey)
-	}
-}
-
-// An order's discounts and fees come on its Triple Attribution rows alone,
-// and an ad's bids in their own table.
-func TestTripleWhaleOrderCostsAndAdBids(t *testing.T) {
-	costs := `,"discount_amount":2.5,"fees":"1","products_discount_amount_for_product":[1,1.5]}`
-	withCosts := func(row string) string { return strings.TrimSuffix(row, "}") + costs }
-	f := &fakeWhale{rows: map[string][]string{
-		"First Click":        {whaleTouch("2026-01-31", "o1", "a", "10", "1")},
-		"Triple Attribution": {withCosts(whaleTouch("2026-01-31", "o1", "a", "10", "1"))},
-		"ad_bids":            {`{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"0.4","adset_bid":null}`},
-	}}
-	var attribution, bids whaleRows
-	err := f.kind(t).read(context.Background(), whaleSource("2026-01-31"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
-		map[string]RowWriter{"order_attribution": &attribution, "ad_bids": &bids})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := whaleColumn(attribution, "First Click", "discount_amount"); !reflect.DeepEqual(got, []any{nil}) {
-		t.Errorf("First Click discount = %v", got)
-	}
-	for column, want := range map[string]any{"discount_amount": json.Number("2.5"), "fees": json.Number("1"), "handling_fees": nil,
-		"products_discount_amount_for_product": []any{json.Number("1"), json.Number("1.5")}} {
-		if got := whaleColumn(attribution, "Triple Attribution", column); !reflect.DeepEqual(got, []any{want}) {
-			t.Errorf("%s = %#v, want %#v", column, got, want)
-		}
-	}
-	if len(bids) != 1 || bids[0]["ad_id"] != "x" || bids[0]["ad_bid_amount"] != "0.4" || bids[0]["adset_bid_amount"] != nil {
-		t.Errorf("ad_bids = %v", bids)
 	}
 }
 
@@ -615,5 +588,94 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 		if day := r.Period.StartDate; !strings.HasSuffix(day, "-01") || day[:7] != r.Period.EndDate[:7] {
 			t.Errorf("not a calendar month: %+v", r.Period)
 		}
+	}
+}
+
+func TestTripleWhaleFinanceReports(t *testing.T) {
+	const day = "2026-01-31"
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"orders_with_amount":1,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":[1,1.5]}`
+	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
+	for _, variant := range []string{"default", "enabled", "bad discount", "missing bids"} {
+		t.Run(variant, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{
+				"First Click": {whaleTouch(day, "o1", "a", "10", "1")},
+				"order_costs": {cost}, "ad_bids": {bid},
+			}}
+			if variant == "bad discount" {
+				f.rows["order_costs"][0] = strings.Replace(cost, "[1,1.5]", "1", 1)
+			}
+			f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+				if r.report() != "ad_bids" {
+					return false
+				}
+				if variant == "missing bids" {
+					w.WriteHeader(http.StatusBadRequest)
+					return true
+				}
+				if !r.control() && (!strings.Contains(r.Query, "argMax(ad_bid_amount, toFloat64OrZero(toString(ad_bid_amount)))") ||
+					!strings.Contains(r.Query, "argMax(adset_bid_amount, toFloat64OrZero(toString(adset_bid_amount)))")) {
+					t.Errorf("bids must compare numerically: %s", r.Query)
+				}
+				return false
+			}
+			k := f.kind(t)
+			src := whaleSource(day)
+			src.ForSync = true
+			if variant != "default" {
+				src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true,"ad_bids":true}`...)
+			}
+			discovery, err := k.Discover(context.Background(), src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attribution whaleRows
+			var costs, bids failedWhaleRows
+			writers := map[string]RowWriter{"order_attribution": &attribution}
+			for _, table := range discovery.Tables {
+				switch table.Name {
+				case "order_costs":
+					writers[table.Name] = &costs
+				case "ad_bids":
+					writers[table.Name] = &bids
+				}
+			}
+			if err := k.read(context.Background(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0, writers); err != nil {
+				t.Fatal(err)
+			}
+			if len(attribution) != 1 || attribution[0]["discount_amount"] != nil {
+				t.Fatalf("attribution changed: %v", attribution)
+			}
+			var optional bool
+			for _, req := range f.requests {
+				switch req.report() {
+				case "order_costs", "ad_bids":
+					optional = true
+				default:
+					if optional {
+						t.Fatal("base query after optional reports")
+					}
+				}
+			}
+			if variant == "default" {
+				if optional || len(discovery.Tables) != 2 {
+					t.Fatal("optional tables on by default")
+				}
+				return
+			}
+			if variant == "bad discount" {
+				if costs.why == nil || len(costs.whaleRows) != 0 {
+					t.Fatalf("invalid discount published: %+v", costs)
+				}
+			} else if costs.why != nil || len(costs.whaleRows) != 1 || costs.whaleRows[0]["discount_amount"] != json.Number("2.5") {
+				t.Fatalf("costs not published: %+v", costs)
+			}
+			if variant == "missing bids" {
+				if bids.why == nil || len(bids.whaleRows) != 0 {
+					t.Fatalf("missing bids published: %+v", bids)
+				}
+			} else if bids.why != nil || len(bids.whaleRows) != 1 || bids.whaleRows[0]["ad_bid_amount"] != "15" {
+				t.Fatalf("bids not published: %+v", bids)
+			}
+		})
 	}
 }

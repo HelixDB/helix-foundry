@@ -343,7 +343,7 @@ func (f *klaviyoFake) seed() {
 		klaviyoRes("event", "E3", map[string]any{"datetime": recent}, map[string]any{"metric": "MOPEN", "profile": "P2"}),
 	}
 	f.included["/api/events"] = []klaviyoResource{klaviyoRes("attribution", "AT1", nil, map[string]any{"event": "E1",
-		"campaign": "C1", "campaign-message": "M1"})}
+		"campaign": "M1", "campaign-message": "X1"})}
 }
 
 func klaviyoSource(settings string) Source {
@@ -429,7 +429,9 @@ func TestKlaviyoDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 		events := findTable(t, d, "events")
-		if !events.Dense || !slices.Equal(events.PrimaryKey, []string{"id"}) || len(events.ForeignKeys) != 4 || events.Preview != nil {
+		if !events.Dense || !slices.Equal(events.PrimaryKey, []string{"id"}) || len(events.ForeignKeys) != 4 || events.Preview != nil ||
+			// Klaviyo names the campaign message under "campaign".
+			!slices.Contains(events.ForeignKeys, foreignKey("attributed_campaign_id", "campaign_messages", "id")) {
 			t.Fatalf("events = %+v", events)
 		}
 		if m := findTable(t, d, "list_members"); !slices.Equal(m.PrimaryKey, []string{"list_id", "profile_id"}) || len(m.ForeignKeys) != 2 {
@@ -821,7 +823,7 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("events = %v", got)
 		}
 		e1 := rows[slices.IndexFunc(rows, func(r map[string]any) bool { return r["id"] == "E1" })]
-		if string(encodeJSON(e1)) != `{"attributed_campaign_id":"C1","attributed_campaign_message_id":"M1","attributed_flow_id":null,"attributed_flow_message_id":null,"datetime":"2025-03-02T10:00:00+00:00","event_id":"1001","id":"E1","metric_id":"MSHOP","profile_id":"P1","properties":{"$event_id":"1001","$value":42.5,"Source":"web"},"uuid":"u1","value":42.5}` {
+		if string(encodeJSON(e1)) != `{"attributed_campaign_id":"M1","attributed_campaign_message_id":"X1","attributed_flow_id":null,"attributed_flow_message_id":null,"datetime":"2025-03-02T10:00:00+00:00","event_id":"1001","id":"E1","metric_id":"MSHOP","profile_id":"P1","properties":{"$event_id":"1001","$value":42.5,"Source":"web"},"uuid":"u1","value":42.5}` {
 			t.Fatalf("E1 = %s", encodeJSON(e1))
 		}
 		for _, get := range f.gets {
