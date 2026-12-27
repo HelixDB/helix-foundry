@@ -29,6 +29,7 @@ func (w *mollieTestRows) WriteJSON(row []byte) error {
 
 func TestMollieReadsEachPaymentProfile(t *testing.T) {
 	ctx := context.Background()
+	foreign := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/permissions":
@@ -49,7 +50,7 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 		case "/v2/settlements":
 			fmt.Fprint(w, `{"_embedded":{"settlements":[{"id":"stl_a"}]},"_links":{"next":null}}`)
 		case "/v2/settlements/stl_a/payments":
-			fmt.Fprint(w, `{"_embedded":{"payments":[{"id":"tr_a","profileId":"pfl_a"},{"id":"tr_b","profileId":"pfl_b"}]},"_links":{"next":null}}`)
+			fmt.Fprint(w, `{"_embedded":{"payments":[{"id":"tr_a","profileId":"pfl_a"},{"id":"tr_b","profileId":"pfl_b"}%s]},"_links":{"next":null}}`, map[bool]string{true: `,{"id":"tr_c","profileId":"pfl_c"}`}[foreign])
 		case "/v2/payments/tr_pfl_a/captures":
 			fmt.Fprint(w, `{"_embedded":{"captures":[{"id":"cpt_a","paymentId":"tr_pfl_a","amount":{"value":"1.00","currency":"EUR"}}]},"_links":{"next":null}}`)
 		default:
@@ -83,6 +84,12 @@ func TestMollieReadsEachPaymentProfile(t *testing.T) {
 	if len(settled.rows) != 2 || settled.rows[0]["profile_id"] != "pfl_a" || settled.rows[1]["profile_id"] != "pfl_b" {
 		t.Fatalf("settlement payments: %#v", settled.rows)
 	}
+	// A row of a profile the token doesn't list has no pass of its own.
+	foreign = true
+	if _, err := k.Sync(ctx, src, tables["settlement_payments"], new(mollieTestRows)); err == nil {
+		t.Fatal("settlement payment of an unlisted profile was dropped")
+	}
+	foreign = false
 	captures := new(mollieTestRows)
 	if _, err := k.Sync(ctx, src, tables["captures"], captures); err != nil {
 		t.Fatal(err)
