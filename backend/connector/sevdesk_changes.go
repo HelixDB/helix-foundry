@@ -193,8 +193,13 @@ func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFol
 		return err
 	}
 	if files != nil {
-		if err := c.offer(ctx, files, w, true); err != nil {
+		missed, err := c.offer(ctx, files, w)
+		if err != nil {
 			return err
+		}
+		// The cursor passes this row; a full read asks for its file again.
+		if missed {
+			w.Reset(f.parent, "a file download failed")
 		}
 	}
 	child, _ := sevdeskTableNamed(f.child)

@@ -70,7 +70,7 @@ func TestSevdeskFiles(t *testing.T) {
 	}
 	docs := &sevdeskDocs{held: map[string]string{"3": "1-old"}}
 	for range 2 {
-		if err := c.offer(context.Background(), vouchers, docs, false); err != nil {
+		if _, err := c.offer(context.Background(), vouchers, docs); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,13 +94,10 @@ func TestSevdeskFiles(t *testing.T) {
 		}
 		return f
 	}
-	if err := c.offer(context.Background(), broken(1), docs, false); err != nil {
-		t.Fatal(err)
+	if missed, err := c.offer(context.Background(), broken(1), docs); err != nil || !missed {
+		t.Fatalf("one unreadable answer: %v, %v", missed, err)
 	}
-	if err := c.offer(context.Background(), broken(1), docs, true); err == nil {
-		t.Fatal("a change read passed a missed file")
-	}
-	if err := c.offer(context.Background(), broken(sevdeskFileFailures), docs, false); err == nil {
+	if _, err := c.offer(context.Background(), broken(sevdeskFileFailures), docs); err == nil {
 		t.Fatal("five failures in a row passed")
 	}
 
@@ -108,7 +105,7 @@ func TestSevdeskFiles(t *testing.T) {
 	bare := sevdeskFilesOf("vouchers")
 	bare.add(map[string]any{"id": "1"})
 	docs.dropped = nil
-	if err := c.offer(context.Background(), bare, docs, true); err != nil || !slices.Equal(docs.dropped, []string{"1"}) {
+	if _, err := c.offer(context.Background(), bare, docs); err != nil || !slices.Equal(docs.dropped, []string{"1"}) {
 		t.Fatalf("dropped %v, %v", docs.dropped, err)
 	}
 
@@ -116,7 +113,7 @@ func TestSevdeskFiles(t *testing.T) {
 	invoices := sevdeskFilesOf("invoices")
 	invoices.add(map[string]any{"id": "4", "status": "200", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
 	invoices.add(map[string]any{"id": "7", "status": "100", "created_at": "2026-01-02T10:00:00+01:00"})
-	if err := c.offer(context.Background(), invoices, docs, false); err != nil {
+	if _, err := c.offer(context.Background(), invoices, docs); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(asked, []string{"/Invoice/4/getPdf?download=true&preventSendBy=true"}) {

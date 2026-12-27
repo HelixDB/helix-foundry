@@ -115,18 +115,16 @@ func (f *sevdeskFiles) gone(id string) {
 // offer fetches and Puts, newest first, each file the stream wants. A file
 // sevdesk no longer has, that its row no longer names or that is no PDF within
 // the cap is dropped; any other failure keeps the held version. A rejected
-// token, a rate limit, the read ending or failures in a row fail the read. A
-// change read (changes) fails on any unanswered file, or its cursor would pass
-// it; one sevdesk refuses (403) is left out either way.
-func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter, changes bool) error {
+// token, a rate limit, the read ending or failures in a row fail the read.
+// missed says a file went unanswered; one sevdesk refuses (403) doesn't count.
+func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) (missed bool, err error) {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	failing := 0
-	var missed error
 	for _, file := range f.files {
 		if file.path == "" {
 			if _, held := docs.Held(f.stream, file.id); held && docs.Want(f.stream, file.id, file.version) {
 				if err := docs.Drop(f.stream, file.id); err != nil {
-					return err
+					return missed, err
 				}
 			}
 			continue
@@ -136,15 +134,15 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		}
 		status, body, err := c.get(ctx, file.path, file.query)
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return missed, ctx.Err()
 		}
 		var rejected *AuthError
 		if errors.As(err, &rejected) || errors.Is(err, errSevdeskLimited) {
-			return err
+			return missed, err
 		}
 		if err == nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
 			if err := docs.Drop(f.stream, file.id); err != nil {
-				return err
+				return missed, err
 			}
 			continue
 		}
@@ -161,25 +159,23 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 				err = refused(fmt.Errorf("HTTP %d for %s", status, file.path), "sevdesk failed to answer a file download; Helix will retry")
 			}
 			if failing++; failing >= sevdeskFileFailures {
-				return err
+				return missed, err
 			}
-			if changes {
-				missed = err
-			}
+			missed = true
 			continue
 		}
 		failing = 0
 		pdf := answer.Objects.Content
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 			if err := docs.Drop(f.stream, file.id); err != nil {
-				return err
+				return missed, err
 			}
 			continue
 		}
 		if err := docs.Put(ctx, f.stream, Document{ExternalID: file.id, Version: file.version, At: file.at,
 			Title: strings.TrimSpace(file.title), Text: pdf}); err != nil {
-			return err
+			return missed, err
 		}
 	}
-	return missed
+	return missed, nil
 }
