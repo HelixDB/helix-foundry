@@ -44,8 +44,10 @@ type shopifyStore struct {
 	mu  sync.Mutex
 	url string
 	// fulfillmentLines are each fulfillment's pages of line items.
-	fulfillmentLines map[string][]string
-	lineReads        int
+	fulfillmentLines  map[string][]string
+	refundLines       map[string][]string
+	deniedRefundLines bool
+	lineReads         int
 
 	// clientID set: it takes client credentials and gives token; else it
 	// takes token as a custom app's.
@@ -317,6 +319,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			s.t.Errorf("order lines asked with %v", vars)
 		}
 		return s.purchaseLines, ""
+	case s.deniedRefundLines && strings.HasPrefix(q, "query Probe") && strings.Contains(q, "refundLineItems"):
+		return `null`, `[{"message":"Access denied for refundLineItems","extensions":{"code":"ACCESS_DENIED"}}]`
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
@@ -413,6 +417,26 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return shopifyFakeEmpty(name), ""
 		}
 		return pages[page], ""
+	case strings.HasPrefix(q, "query RefundLines("):
+		if s.deniedRefundLines {
+			return `null`, `[{"message":"Access denied for refundLineItems","extensions":{"code":"ACCESS_DENIED"}}]`
+		}
+		var nodes []string
+		for _, id := range vars["ids"].([]any) {
+			page := `{"nodes":[],"pageInfo":{"hasNextPage":false}}`
+			if pages := s.refundLines[id.(string)]; len(pages) > 0 {
+				page = pages[0]
+			}
+			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"refundLineItems":%s}`, id, page))
+		}
+		return `{"nodes":[` + strings.Join(nodes, ",") + `]}`, ""
+	case strings.HasPrefix(q, "query RefundLinePage("):
+		id := vars["id"].(string)
+		page, _ := strconv.Atoi(vars["after"].(string))
+		if pages := s.refundLines[id]; page < len(pages) && pages[page] != "" {
+			return fmt.Sprintf(`{"node":{"id":%q,"refundLineItems":%s}}`, id, pages[page]), ""
+		}
+		return `{"node":null}`, ""
 	case strings.HasPrefix(q, "query FulfillmentLines("):
 		s.lineReads++
 		var nodes []string
