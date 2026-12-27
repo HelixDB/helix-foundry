@@ -1590,6 +1590,20 @@ describe("testing and creating", () => {
       ),
     ).toEqual(["1460", "9840"]);
 
+    // Campaigns are a choice, kept, and add their two tables, uncounted.
+    const campaigns = tested(tw({ campaigns: true }));
+    expect(found.config.tripleWhale.campaigns).toBeUndefined();
+    expect(campaigns.config.tripleWhale.campaigns).toBe(true);
+    expect(keys(campaigns)).toMatchObject({
+      campaign_daily: "shop_id+day+channel+account_id+campaign_id",
+      campaign_days: "shop_id+day",
+    });
+    expect(
+      campaigns.discovery.tables.map(
+        (t: { estimatedRows?: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840", undefined, undefined]);
+
     const made = create(tw(), "Example (Triple Whale)");
     expect(made.secretHint).toBe("…a1b2");
     syncOf(made.id);

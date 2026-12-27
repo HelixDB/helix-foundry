@@ -144,7 +144,7 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// Discover lists the two tables. A test also reads yesterday's rows of every
+// Discover lists the two tables, and the campaign ones where chosen. A test also reads yesterday's rows of every
 // report, which proves the key, the shop and each query, and counts each
 // table's rows since the history start (EstimatedRows), where Triple Whale
 // answers that in time.
@@ -328,7 +328,11 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		return err
 	}
 	facts := staged["campaign_daily"]
-	if c.campaignErr != nil || facts != nil && facts.over() {
+	over := facts != nil && facts.over()
+	if c.campaignErr == nil && over {
+		c.campaignErr = refused(nil, "it holds more rows or bytes than one table may")
+	}
+	if c.campaignErr != nil {
 		// campaign_daily keeps its last snapshot; campaign_days says no day of
 		// this sync was loaded, so none reads as zero.
 		if stage := staged["campaign_days"]; stage != nil {
@@ -346,13 +350,12 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 				}
 			}
 		}
-		// Over its limit, campaign_daily's writer reports that itself.
 		// With campaign_daily left out, campaign_days carries the reason.
 		table := "campaign_daily"
 		if writers[table] == nil {
 			table = "campaign_days"
 		}
-		if w := writers[table]; w != nil && c.campaignErr != nil {
+		if w := writers[table]; w != nil {
 			failer, ok := w.(TableFailer)
 			if !ok {
 				return c.campaignErr
@@ -364,7 +367,7 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 				why = refusal.Message
 			}
 			if err := failer.FailTable(&TableLimitError{Message: "Triple Whale's campaign report can't be read, so Helix kept what table " + table + " had: " + why,
-				Err: c.campaignErr, Passing: true}); err != nil {
+				Err: c.campaignErr, Passing: !over}); err != nil {
 				return err
 			}
 		}
@@ -474,13 +477,13 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// A rejected key, a spent rate limit and an outage are the whole sync's:
-		// a table that fails alone waits for the next day's.
-		var auth *AuthError
-		var limit *RateLimitError
-		var outage *tripleWhaleOutage
-		if errors.As(err, &auth) || errors.As(err, &limit) || errors.As(err, &outage) {
+		// Only a rejected key is the whole sync's: spend and attribution are
+		// read by now, and the next sync reads the campaigns again.
+		if _, alone := oneTables(ctx, err); !alone {
 			return err
+		}
+		if reading.Err() != nil {
+			err = refused(err, "it took longer to read than a sync may spend on it")
 		}
 		c.campaignErr = err
 		break
@@ -741,11 +744,6 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 	return json.Number(text), true
 }
 
-// tripleWhaleOutage is Triple Whale out of reach or failing (HTTP 5xx).
-type tripleWhaleOutage struct{ error }
-
-func (e *tripleWhaleOutage) Unwrap() error { return e.error }
-
 // query runs sql over the days first to last (inclusive) for the report
 // what names. Its refusals never carry what Triple Whale answered.
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
@@ -754,7 +752,7 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	if err != nil {
 		return nil, err
 	}
-	// The pacer gives up before the deadline does: that is no outage.
+	// The pacer gives up before the deadline does: Triple Whale was never asked.
 	var unpaced error
 	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
 		if unpaced = c.pacer.Wait(ctx); unpaced != nil {
@@ -775,7 +773,7 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 	case unpaced != nil:
 		return nil, refused(unpaced, "Helix ran out of time to read Triple Whale's %s; Helix will retry", what)
 	case err != nil:
-		return nil, &tripleWhaleOutage{refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)}
+		return nil, refused(err, "Helix could not read Triple Whale's %s; Helix will retry", what)
 	case status == http.StatusUnauthorized:
 		return nil, rejectedCredential("Triple Whale", nil, "Triple Whale rejected the API key; check that it hasn't expired "+
 			"(keys last 90 days unless made otherwise) or been revoked under Data › APIs, and enter a current one")
@@ -785,8 +783,8 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		limit := cmp.Or(rateLimitOf(header), error(&RateLimitError{Until: time.Now().Add(time.Minute)}))
 		return nil, refused(limit, "Triple Whale is limiting this account's requests; Helix will retry when the limit lifts")
 	case status >= http.StatusInternalServerError:
-		return nil, &tripleWhaleOutage{refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
-			what, status, c.s.ShopID)}
+		return nil, refused(nil, "Triple Whale failed its %s (HTTP %d); check that the shop ID %q is a store this API key's account has connected, else Helix will retry",
+			what, status, c.s.ShopID)
 	case status != http.StatusOK:
 		why := fmt.Sprintf("HTTP %d", status)
 		var reply struct {

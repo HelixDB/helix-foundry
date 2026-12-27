@@ -16,7 +16,9 @@ import (
 )
 
 func TestTripleWhaleCampaignDaily(t *testing.T) {
+	noBackoff(t)
 	const day = "2026-01-02"
+	restated := 0 // controls read before the day's total settles
 	scenario := "ok"
 	grouped := "GROUP BY event_date, channel, account_id, campaign_id"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +69,10 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 				spend = "42.12500000000001"
 			case "mismatch":
 				spend = "43.125"
+			case "restated":
+				if restated++; restated < tripleWhaleReads {
+					spend = "43.125"
+				}
 			case "large total":
 				spend = "200000000"
 			case "impressions":
@@ -124,14 +130,17 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 		scenario = "ok"
 		src := Source{Settings: json.RawMessage(`{"shop_id":"test.example","currency":"EUR","timezone":"UTC","history_start":"2026-01-02"}`), Secret: "fake-key"}
 		src.Limits.MaxRows = 1
-		var rows, coverage whaleRows
+		rows, coverage := &failedWhaleRows{}, whaleRows{}
 		if err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0,
-			map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage}); err != nil {
+			map[string]RowWriter{table.Name: rows, "campaign_days": &coverage}); err != nil {
 			t.Fatal(err)
+		}
+		if rows.why == nil || rows.why.Passing || len(rows.whaleRows) != 0 {
+			t.Fatalf("campaign_daily: why %v, %d rows", rows.why, len(rows.whaleRows))
 		}
 		wantRejected(t, coverage, day)
 	})
-	for _, name := range []string{"ok", "rounding", "large total", "mismatch", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "new channel", "malformed channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
+	for _, name := range []string{"ok", "rounding", "large total", "mismatch", "restated", "empty", "missing control", "source rows", "spend", "impressions", "clicks", "truncated", "duplicate", "new channel", "malformed channel", "missing ID", "null metric", "partial null metric", "fractional count", "control HTTP 400", "grouped HTTP 400"} {
 		t.Run(name, func(t *testing.T) {
 			scenario = name
 			if name == "truncated" {
@@ -147,7 +156,7 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 			var rows, coverage whaleRows
 			err := k.read(context.Background(), src, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), 0, map[string]RowWriter{table.Name: &rows, "campaign_days": &coverage})
 			switch name {
-			case "ok", "rounding", "large total", "new channel":
+			case "ok", "rounding", "large total", "restated", "new channel":
 				if err != nil || len(rows) != 2 || rows[0]["day"] != day || rows[0]["campaign_id"] != "1" ||
 					rows[1]["campaign_id"] != "2" || rows[0]["account_id"] != "42" ||
 					rows[0]["currency"] != currency || rows[0]["timezone"] != "UTC" ||
@@ -169,7 +178,8 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 					t.Fatalf("want safe diagnostic %q and no writes, got %v, %d facts, %d coverage rows", want, err, len(rows), len(coverage))
 				}
 			default:
-				if err == nil || len(rows)+len(coverage) != 0 {
+				// A test says why, rather than failing as Foundry's own error.
+				if refusal := (*RefusedError)(nil); !errors.As(err, &refusal) || len(rows)+len(coverage) != 0 {
 					t.Fatalf("invalid response published rows = %v, error = %v", rows, err)
 				}
 			}
@@ -178,13 +188,13 @@ func TestTripleWhaleCampaignDaily(t *testing.T) {
 }
 
 // A campaign report refused, broken or slow on a later day leaves spend and
-// attribution to load and marks every day rejected. A rejected key or a rate
-// limit fails the whole sync.
+// attribution to load and marks every day rejected, and so does a rate limit
+// or an outage. A rejected key fails the whole sync.
 func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	// 0: the report stalls until the sync's time runs short.
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusNotImplemented, 0} {
 		// 501 stands for an outage: it is the one server error not sent again.
-		whole := status == http.StatusUnauthorized || status == http.StatusTooManyRequests || status == http.StatusNotImplemented
+		whole := status == http.StatusUnauthorized
 		f := &fakeWhale{rows: map[string][]string{
 			"":            {whaleSpend("2026-01-31", "facebook-ads", "1", "5")},
 			"First Click": {whaleTouch("2026-01-31", "o1", "a", "10.00", "1")}},
@@ -212,11 +222,7 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 			map[string]RowWriter{"daily_spend": &spend, "order_attribution": &attribution, "campaign_daily": campaigns, "campaign_days": days})
 		if whole {
 			var auth *AuthError
-			var limit *RateLimitError
-			var outage *tripleWhaleOutage
-			typed := map[int]bool{http.StatusUnauthorized: errors.As(err, &auth),
-				http.StatusTooManyRequests: errors.As(err, &limit), http.StatusNotImplemented: errors.As(err, &outage)}
-			if !typed[status] || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
+			if !errors.As(err, &auth) || len(spend)+len(campaigns.whaleRows)+len(days.whaleRows) != 0 {
 				t.Errorf("HTTP %d: error %v, %d spend rows", status, err, len(spend))
 			}
 			continue
@@ -242,15 +248,14 @@ func TestTripleWhaleCampaignRefusalFailsItsTablesAlone(t *testing.T) {
 	}
 }
 
-func TestTripleWhalePacerPastDeadlineIsNoOutage(t *testing.T) {
+func TestTripleWhalePacerPastDeadline(t *testing.T) {
 	c := &tripleWhaleClient{pacer: rate.NewLimiter(rate.Every(time.Hour), 1), http: http.DefaultClient}
 	c.pacer.Allow()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, err := c.query(ctx, "report", "2026-01-30", "2026-01-30", "SELECT 1")
-	var outage *tripleWhaleOutage
-	if err == nil || errors.As(err, &outage) {
-		t.Fatalf("error = %v, want a failure that is no outage", err)
+	if msg := refusedMessage(t, err); msg != "Helix ran out of time to read Triple Whale's report; Helix will retry" {
+		t.Fatalf("message = %q", msg)
 	}
 }
 

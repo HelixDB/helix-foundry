@@ -10904,6 +10904,48 @@ const tripleWhaleObjects: ApiObject[] = [
   ),
 ];
 
+// triple_whale_campaign.go's tables, read where the connector asks for them.
+const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
+  s.campaigns
+    ? [
+        ...tripleWhaleObjects,
+        object(
+          "campaign_daily",
+          ["shop_id", "day", "channel", "account_id", "campaign_id"],
+          [
+            "shop_id",
+            "day",
+            "channel",
+            "account_id",
+            "campaign_id",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+          ],
+          5_110,
+        ),
+        object(
+          "campaign_days",
+          ["shop_id", "day"],
+          [
+            "shop_id",
+            "day",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+            "status",
+          ],
+          365,
+        ),
+      ]
+    : tripleWhaleObjects;
+
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
 function dayIn(timeZone: string, daysAgo = 0) {
   try {
@@ -10956,14 +10998,22 @@ function prepareTripleWhale(
     );
   return {
     kind: "triple_whale",
-    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    settings: {
+      tripleWhale: {
+        shopId,
+        currency,
+        timezone,
+        historyStart,
+        ...(raw.campaigns && { campaigns: true }),
+      },
+    },
     secret,
     workspaceId,
   };
 }
 
 // triple_whale.go's Discover, which reads yesterday first and counts each
-// table's rows. A shop ID containing "missing" is a store the key's account
+// table's rows but the campaigns'. A shop ID containing "missing" is a store the key's account
 // hasn't connected, "refused" one Triple Whale won't take, and a key
 // containing "limited" one past its rate limit: each fails the test, in the
 // backend's words.
@@ -10984,15 +11034,13 @@ function discoverTripleWhale(
     return refused(
       `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
     );
-  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  const d = apiDiscovery(tripleWhaleTables(s), {}, () => true);
   return {
     ...d,
-    tables: d.tables!.map((t) => ({
-      ...t,
-      estimatedRows: String(
-        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
-      ),
-    })),
+    tables: d.tables!.map((t) => {
+      const counted = tripleWhaleObjects.find((o) => o.name === t.name);
+      return counted ? { ...t, estimatedRows: String(counted.rows) } : t;
+    }),
   };
 }
 
@@ -14180,7 +14228,9 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
-          triple_whale: tripleWhaleObjects,
+          ...("tripleWhale" in s && {
+            triple_whale: tripleWhaleTables(s.tripleWhale),
+          }),
           paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,

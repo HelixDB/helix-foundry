@@ -3,10 +3,12 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const tripleWhaleCampaignFrom = " FROM ads_table WHERE " + tripleWhaleDateFilter
@@ -50,60 +52,95 @@ type tripleWhaleCampaignTotals struct {
 	counts [3]int64 // source rows, impressions, clicks
 }
 
-func campaignTotals(row map[string]any) (tripleWhaleCampaignTotals, error) {
+func campaignTotals(what string, row map[string]any) (tripleWhaleCampaignTotals, error) {
 	var totals tripleWhaleCampaignTotals
 	for i, name := range []string{"source_rows", "impression_total", "click_total"} {
 		value, _ := row[name].(json.Number)
 		n, err := value.Int64()
 		if err != nil || n < 0 {
-			return totals, fmt.Errorf("invalid campaign %s", name)
+			return totals, tripleWhaleUnread(what, "a count")
 		}
 		totals.counts[i] = n
 	}
 	for _, name := range []string{"spend_rows", "impression_rows", "click_rows"} {
 		value, _ := row[name].(json.Number)
 		if n, err := value.Int64(); err != nil || n != totals.counts[0] {
-			return totals, fmt.Errorf("invalid campaign metric coverage")
+			return totals, tripleWhaleUnread(what, "a row without its spend, impressions or clicks")
 		}
 	}
 	spend, ok := row["spend_total"].(json.Number)
 	if !ok || !tripleWhaleCampaignMoney.MatchString(spend.String()) {
-		return totals, fmt.Errorf("invalid campaign spend")
+		return totals, tripleWhaleUnread(what, "an amount")
 	}
 	totals.spend, ok = new(big.Rat).SetString(spend.String())
 	if !ok || new(big.Rat).Abs(totals.spend).Cmp(new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(29), nil))) >= 0 {
-		return totals, fmt.Errorf("invalid campaign spend")
+		return totals, tripleWhaleUnread(what, "an amount")
 	}
 	if totals.counts[0] == 0 && (totals.counts[1] != 0 || totals.counts[2] != 0 || totals.spend.Sign() != 0) {
-		return totals, fmt.Errorf("nonzero campaign metrics for zero source rows")
+		return totals, tripleWhaleUnread(what, "totals of no rows")
 	}
 	return totals, nil
 }
 
+// readCampaignDay writes one day's campaigns and its total once the two
+// agree. A day restated between its two queries is read again.
 func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 	day string, write func(string, map[string]any) error, selected func(string) bool) error {
-	query := func(what, sql string) ([]map[string]any, error) {
-		return c.query(ctx, what, day, day, sql)
+	for read := range tripleWhaleReads {
+		if read > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryBackoff(read, "")):
+			}
+		}
+		rows, total, err := c.campaignDay(ctx, day)
+		if errors.Is(err, errTripleWhaleMoved) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if selected("campaign_daily") {
+			for _, row := range rows {
+				if err := write("campaign_daily", row); err != nil {
+					return err
+				}
+			}
+		}
+		if selected("campaign_days") {
+			total["status"] = "loaded"
+			return write("campaign_days", total)
+		}
+		return nil
 	}
-	control, err := query("campaign independent totals", "SELECT "+tripleWhaleCampaignMetrics+tripleWhaleCampaignFrom)
+	return refused(errTripleWhaleMoved, "Triple Whale's campaigns for %s differed from that day's total each of the %d times Helix read them; Helix will retry",
+		day, tripleWhaleReads)
+}
+
+// campaignDay reads a day's campaigns and its independent total, as stored,
+// or errTripleWhaleMoved where they disagree.
+func (c *tripleWhaleClient) campaignDay(ctx context.Context, day string) ([]map[string]any, map[string]any, error) {
+	what := "campaign report for " + day
+	control, err := c.query(ctx, "campaign independent totals", day, day, "SELECT "+tripleWhaleCampaignMetrics+tripleWhaleCampaignFrom)
 	if err != nil {
-		return fmt.Errorf("independent totals: %w", err)
+		return nil, nil, fmt.Errorf("independent totals: %w", err)
 	}
 	if len(control) != 1 {
-		return fmt.Errorf("expected one independent campaign control")
+		return nil, nil, tripleWhaleUnread(what, "a day's total")
 	}
-	want, err := campaignTotals(control[0])
+	want, err := campaignTotals(what, control[0])
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	// shortcut: a capped day fails closed; add ordered pagination when a measured day needs it.
-	rows, err := query("campaign grouped report", fmt.Sprintf("SELECT event_date AS day, channel, account_id, campaign_id, %s%s GROUP BY event_date, channel, account_id, campaign_id LIMIT %d",
+	// A capped day fails closed; add ordered pagination when a measured day needs it.
+	rows, err := c.query(ctx, "campaign grouped report", day, day, fmt.Sprintf("SELECT event_date AS day, channel, account_id, campaign_id, %s%s GROUP BY event_date, channel, account_id, campaign_id LIMIT %d",
 		tripleWhaleCampaignMetrics, tripleWhaleCampaignFrom, tripleWhalePage+1))
 	if err != nil {
-		return fmt.Errorf("grouped report: %w", err)
+		return nil, nil, fmt.Errorf("grouped report: %w", err)
 	}
 	if len(rows) >= tripleWhalePage {
-		return fmt.Errorf("campaign report reached the row cap")
+		return nil, nil, refused(nil, "Triple Whale has more campaigns for %s than the %d Helix reads of a day", day, tripleWhalePage)
 	}
 	got := tripleWhaleCampaignTotals{spend: new(big.Rat)}
 	seen := make(map[[3]string]bool, len(rows))
@@ -113,25 +150,25 @@ func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 		if channel == "facebook-ads" {
 			account = strings.TrimPrefix(account, "act_")
 			if !tripleWhaleMetaAccount.MatchString(account) {
-				return fmt.Errorf("invalid Meta campaign account")
+				return nil, nil, tripleWhaleUnread(what, "a Meta ad account")
 			}
 		}
 		key := [3]string{channel, account, campaign}
 		if input["day"] != day || !tripleWhaleCampaignID.MatchString(channel) ||
 			!tripleWhaleCampaignID.MatchString(account) || !tripleWhaleCampaignID.MatchString(campaign) || seen[key] {
-			return fmt.Errorf("invalid or duplicate campaign grain")
+			return nil, nil, tripleWhaleUnread(what, "a campaign without its day, channel, account or ID, or one sent twice,")
 		}
 		seen[key] = true
-		totals, err := campaignTotals(input)
+		totals, err := campaignTotals(what, input)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		if totals.counts[0] == 0 {
-			return fmt.Errorf("campaign group has no source rows")
+			return nil, nil, tripleWhaleUnread(what, "a campaign of no rows")
 		}
 		for j, n := range totals.counts {
 			if n > want.counts[j]-got.counts[j] {
-				return fmt.Errorf("campaign counts disagree with independent control")
+				return nil, nil, errTripleWhaleMoved
 			}
 			got.counts[j] += n
 		}
@@ -147,21 +184,9 @@ func (c *tripleWhaleClient) readCampaignDay(ctx context.Context,
 		tolerance = billionth
 	}
 	if got.counts != want.counts || new(big.Rat).Abs(got.spend.Sub(got.spend, want.spend)).Cmp(tolerance) > 0 {
-		return fmt.Errorf("campaign sums disagree with independent control")
+		return nil, nil, errTripleWhaleMoved
 	}
-	if selected("campaign_daily") {
-		for _, row := range rows {
-			if err := write("campaign_daily", row); err != nil {
-				return err
-			}
-		}
-	}
-	if selected("campaign_days") {
-		row := want.row(c.s, day)
-		row["status"] = "loaded"
-		return write("campaign_days", row)
-	}
-	return nil
+	return rows, want.row(c.s, day), nil
 }
 
 func (t tripleWhaleCampaignTotals) row(s TripleWhaleSettings, day string) map[string]any {
