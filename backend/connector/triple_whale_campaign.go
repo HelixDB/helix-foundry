@@ -20,8 +20,6 @@ const tripleWhaleCampaignMetrics = "COALESCE(SUM(spend), 0) AS spend_total, COAL
 
 const tripleWhaleCampaignScale = 9
 
-const tripleWhaleCampaignPrefix = "campaign_"
-
 // tripleWhaleCampaignTables are campaign_daily and campaign_days, the
 // independent total of each day, zero days included, and whether the last
 // sync could load it.

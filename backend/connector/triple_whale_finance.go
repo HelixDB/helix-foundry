@@ -96,9 +96,8 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 					cancel()
 					return ctx.Err()
 				}
-				var rateLimit *RateLimitError
 				_, alone := oneTables(ctx, err)
-				if errors.As(err, &rateLimit) || (!alone && !errors.Is(err, errOutOfTime)) {
+				if !alone && !errors.Is(err, errOutOfTime) {
 					cancel()
 					return err
 				}

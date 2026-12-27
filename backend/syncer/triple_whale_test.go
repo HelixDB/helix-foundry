@@ -305,7 +305,7 @@ func tripleWhaleFinanceFixture(query, day string) json.RawMessage {
 func TestTripleWhaleFinancePublication(t *testing.T) {
 	t.Parallel()
 	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
-	var fail atomic.Bool
+	var status atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Query string }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -314,13 +314,16 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 			return
 		}
 		row := tripleWhaleFinanceFixture(req.Query, day)
-		if row == nil {
-			fmt.Fprint(w, `[]`)
+		code := int(status.Load())
+		if code != 0 && strings.Contains(req.Query, "products_info.") {
+			w.WriteHeader(code)
 			return
 		}
-		if fail.Load() && strings.Contains(req.Query, "products_info.") {
-			w.WriteHeader(http.StatusBadRequest)
-			return
+		amount := 1 + code
+		if row == nil && strings.Contains(req.Query, "pixel_joined_tvf") {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","amount":%d}`, day, amount))
+		} else if row == nil {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":"o","channel":"search","order_revenue":%d,"orders_quantity":1,"order_currency":"JPY"}`, day, amount))
 		}
 		if strings.Contains(req.Query, "row_count") {
 			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, day))
@@ -347,9 +350,16 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 		t.Fatal("missing optional snapshots")
 	}
 	prior := f.store.tables["order_costs"].S3Key
-	fail.Store(true)
-	_, err = f.syncer.Run(context.Background(), newSync("sync-2"))
-	if fl := failure(t, err); !fl.TablesFailed || f.store.tables["order_costs"].S3Key != prior || len(f.snapshotRows(t, "ad_bids")) != 1 {
-		t.Fatalf("optional table failure: %+v", fl)
+	for _, code := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusNotImplemented} {
+		status.Store(int32(code))
+		_, err = f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%d", code)))
+		if fl := failure(t, err); !fl.TablesFailed || f.store.tables["order_costs"].S3Key != prior || len(f.snapshotRows(t, "ad_bids")) != 1 {
+			t.Fatalf("optional table failure HTTP %d: %+v", code, fl)
+		}
+		for table, column := range map[string]string{"daily_spend": "amount", "order_attribution": "attributed_revenue"} {
+			if got := strings.Join(f.snapshotRows(t, table), " "); !strings.Contains(got, fmt.Sprintf(`"%s":%d`, column, 1+code)) {
+				t.Fatalf("HTTP %d: %s did not publish new rows: %s", code, table, got)
+			}
+		}
 	}
 }
