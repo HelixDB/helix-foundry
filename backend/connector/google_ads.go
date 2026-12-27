@@ -356,6 +356,8 @@ const (
 	googleAdsNumber
 	// googleAdsBoolean is false when absent, as proto3's JSON leaves false out.
 	googleAdsBoolean
+	// googleAdsFlag is a boolean Google may leave unset (proto3 optional), null when absent.
+	googleAdsFlag
 	// googleAdsCount is a metric's int64, 0 when absent.
 	googleAdsCount
 	// googleAdsAmount is a metric's double, 0 when absent.
@@ -398,6 +400,8 @@ func (c googleAdsColumn) column() Column {
 		return Column{Name: c.name, Type: "number"}
 	case googleAdsBoolean:
 		return Column{Name: c.name, Type: "boolean"}
+	case googleAdsFlag:
+		return Column{Name: c.name, Type: "boolean", Nullable: true}
 	}
 	return Column{Name: c.name}
 }
@@ -515,10 +519,10 @@ var googleAdsTables = []googleAdsTable{
 		{"optimization_score", "campaign.optimization_score", googleAdsNumber},
 		{"tracking_url_template", "campaign.tracking_url_template", googleAdsText},
 		{"final_url_suffix", "campaign.final_url_suffix", googleAdsText},
-		{"target_google_search", "campaign.network_settings.target_google_search", googleAdsBoolean},
-		{"target_search_network", "campaign.network_settings.target_search_network", googleAdsBoolean},
-		{"target_content_network", "campaign.network_settings.target_content_network", googleAdsBoolean},
-		{"target_partner_search_network", "campaign.network_settings.target_partner_search_network", googleAdsBoolean},
+		{"target_google_search", "campaign.network_settings.target_google_search", googleAdsFlag},
+		{"target_search_network", "campaign.network_settings.target_search_network", googleAdsFlag},
+		{"target_content_network", "campaign.network_settings.target_content_network", googleAdsFlag},
+		{"target_partner_search_network", "campaign.network_settings.target_partner_search_network", googleAdsFlag},
 	}},
 	{name: "ad_groups", from: "ad_group", key: []string{"ad_group_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
@@ -1040,6 +1044,11 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 	case googleAdsBoolean:
 		b, _ := v.(bool) // absent is false
 		return b, nil
+	case googleAdsFlag:
+		if b, ok := v.(bool); ok {
+			return b, nil
+		}
+		return nil, nil
 	case googleAdsStrings, googleAdsAssets:
 		items, _ := v.([]any)
 		out := make([]string, 0, len(items))
