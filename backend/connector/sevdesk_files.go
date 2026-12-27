@@ -159,16 +159,28 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		if status == http.StatusForbidden {
 			continue
 		}
-		var answer struct {
-			Objects struct {
-				Content []byte `json:"content"`
-			} `json:"objects"`
-		}
-		if status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
+		if status != http.StatusOK {
 			missed = true
 			continue
 		}
-		pdf := answer.Objects.Content
+		pdf := body
+		if !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+			// Vouchers wrap the file in objects; getPdf is documented without.
+			var answer struct {
+				Content []byte `json:"content"`
+				Objects struct {
+					Content []byte `json:"content"`
+				} `json:"objects"`
+			}
+			if json.Unmarshal(body, &answer) != nil {
+				missed = true
+				continue
+			}
+			pdf = answer.Objects.Content
+			if pdf == nil {
+				pdf = answer.Content
+			}
+		}
 		if len(pdf) > config.MaxDocumentBytes || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
 			if err := docs.Drop(f.stream, file.id); err != nil {
 				return missed, err

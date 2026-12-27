@@ -51,7 +51,8 @@ func TestSevdeskFiles(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		case "/Invoice/4/getPdf":
-			id = "14"
+			_, _ = w.Write([]byte(`{"filename":"RE-4.pdf","base64encoded":true,"content":"JVBERi0xLjQ="}`))
+			return
 		case "/Document/15/download":
 			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -124,8 +125,9 @@ func TestSevdeskFiles(t *testing.T) {
 	invoices := sevdeskFilesOf("invoices")
 	invoices.add(map[string]any{"id": "4", "status": "200", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
 	invoices.add(map[string]any{"id": "7", "status": "100", "created_at": "2026-01-02T10:00:00+01:00"})
-	if _, err := c.offer(context.Background(), invoices, docs); err != nil {
-		t.Fatal(err)
+	docs.put = nil
+	if missed, err := c.offer(context.Background(), invoices, docs); err != nil || missed || len(docs.put) != 1 {
+		t.Fatalf("invoice: put %v, %v, %v", docs.put, missed, err)
 	}
 	if !slices.Equal(asked, []string{"/Invoice/4/getPdf?download=true&preventSendBy=true"}) {
 		t.Fatalf("asked %v", asked)
