@@ -146,6 +146,8 @@ var shopifyOps = []shopifyOp{
 			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
 	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
+	// A card's balance moves as it is spent: read in full.
+	{name: "gift_cards", page: 100, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
 	// Shopify's cost of 1,000.
 	{name: "payouts", page: 50, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("issued_at", shopifyRecent),

@@ -24,7 +24,7 @@ import (
 // and return agreements' sales), every agreement's sales when asked to
 // (ShopifySettings.Sales), returns, fulfillments and their lines, and first
 // and last visits; its abandoned checkouts; customers; products, variants
-// and inventory; purchase orders; discounts; locations; and Shopify Payments
+// and inventory; purchase orders; discounts; gift cards; locations; and Shopify Payments
 // balances, payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
@@ -266,6 +266,13 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		for _, t := range shopifyPurchaseTables {
 			why[t] = reason
 		}
+	}
+	if why["gift_cards"] == "" {
+		reason, err := c.giftCardAccess(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		why["gift_cards"] = reason
 	}
 	var customer shopifyNode
 	if why["customers"] == "" {
