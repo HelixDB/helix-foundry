@@ -7660,6 +7660,7 @@ const shopifyObjects: [
   ],
   ["locations", 2, []],
   ["discounts", 12, []],
+  ["gift_cards", 26, [["order_id", "orders"]]],
   ["payments_balances", 2, []],
   ["payouts", 180, []],
   [

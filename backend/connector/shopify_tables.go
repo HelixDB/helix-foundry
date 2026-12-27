@@ -317,6 +317,10 @@ func shopifyVisit(which string) []shopifyColumn {
 	return columns
 }
 
+// shopifyNoGiftCards is why gift_cards is unavailable when Shopify denies
+// them to an app with read_gift_cards.
+const shopifyNoGiftCards = "Shopify doesn't give this app the gift cards: they need read_gift_cards and an app user who may view gift cards"
+
 var shopifyCheckoutTables = []string{"abandoned_checkouts", "abandoned_checkout_lines"}
 
 // shopifyNoCheckouts is why the checkout tables are unavailable when
@@ -503,6 +507,12 @@ var shopifyTables = []shopifyTable{
 	// One account per store. MoneyV2 has no id, so each currency keys one
 	// row of the current snapshot, even when its amount is zero. No column
 	// says when it was read: every sync would then look like a change.
+	// No code, note, customer or recipient: what's owed on the cards.
+	{name: "gift_cards", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyStr("initial_value", "initialValue.amount"), shopifyStr("balance", "balance.amount"),
+			shopifyStr("currency_code", "balance.currencyCode"), shopifyBool("enabled", "enabled"), shopifyStr("created_at", "createdAt"),
+			shopifyStr("updated_at", "updatedAt"), shopifyStr("expires_on", "expiresOn"), shopifyStr("deactivated_at", "deactivatedAt"),
+			{name: "order_id", typ: "string", path: "order.id", sel: "order { id }", scope: "read_orders"}}},
 	{name: "payments_balances", columns: []shopifyColumn{
 		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
 		shopifyStr("amount", "amount")}},

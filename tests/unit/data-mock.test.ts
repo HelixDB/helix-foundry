@@ -2466,6 +2466,7 @@ describe("testing and creating", () => {
       "purchase_order_lines",
       "locations",
       "discounts",
+      "gift_cards",
       "payments_balances",
       "payouts",
       "balance_transactions",

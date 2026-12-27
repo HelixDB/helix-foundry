@@ -704,13 +704,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
         <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
-        , <code>read_locations</code>, <code>read_discounts</code> and, for
-        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
+        , <code>read_locations</code>, <code>read_discounts</code>,{" "}
+        <code>read_gift_cards</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
-        each payout’s bank account). Tables whose scope the app lacks aren’t
-        read.
+        each payout’s bank account). Gift cards also need an app user who may
+        view gift cards. Tables whose scope the app lacks aren’t read.
       </li>
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}
@@ -753,8 +754,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
         by the day it happened); customers; products, variants and inventory;
-        purchase orders; abandoned checkouts; discounts; locations; and Shopify
-        Payments payouts, balance transactions and disputes. The
+        purchase orders; abandoned checkouts; discounts; gift cards; locations;
+        and Shopify Payments payouts, balance transactions and disputes. The
         payments_balances table shows the current balance per currency; each
         sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
         complete days in the store’s time zone, starting at Sessions history

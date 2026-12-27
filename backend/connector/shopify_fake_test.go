@@ -25,7 +25,7 @@ var (
 
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
-	"read_inventory", "read_locations", "read_discounts", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
+	"read_inventory", "read_locations", "read_discounts", "read_gift_cards", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
 	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
 	"read_inventory_purchase_orders"}
 
@@ -85,6 +85,7 @@ type shopifyStore struct {
 	noPayments      bool
 	deniedPayments  bool
 	deniedCheckouts bool
+	deniedGiftCards bool
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -288,6 +289,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
 	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
 		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.deniedGiftCards && strings.HasPrefix(q, "query Probe { giftCards("):
+		return `null`, `[{"message":"Access denied for giftCards field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
 		return `null`, `[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.deniedPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
@@ -588,6 +591,8 @@ func shopifyFakeName(q string) string {
 		return "abandoned_checkouts"
 	case "balanceTransactions":
 		return "balance_transactions"
+	case "giftCards":
+		return "gift_cards"
 	case "discountNodes":
 		return "discounts"
 	}
@@ -701,6 +706,9 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	}
 	s.paged["discounts"] = []string{`{"discountNodes":{"edges":[{"node":{"__typename":"DiscountNode","id":"gid://shopify/DiscountCodeNode/501",` +
 		`"discount":{"__typename":"DiscountCodeBasic","title":"Welcome","status":"ACTIVE","codesCount":{"count":1},"asyncUsageCount":4}}}],` +
+		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
+	s.paged["gift_cards"] = []string{`{"giftCards":{"edges":[{"node":{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901",` +
+		`"initialValue":{"amount":"50.00"},"balance":{"amount":"20.00","currencyCode":"USD"},"enabled":true,"order":{"id":"gid://shopify/Order/2"}}}],` +
 		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
 	s.paged["payouts"] = []string{`{"shopifyPaymentsAccount":{"payouts":{"edges":[{"node":{"__typename":"ShopifyPaymentsPayout",` +
 		`"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID","net":{"amount":"28.83","currencyCode":"USD"},` +

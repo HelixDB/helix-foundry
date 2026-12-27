@@ -175,7 +175,7 @@ func TestShopifyTablesAndQueries(t *testing.T) {
 		if q := op("payouts").query("", 50, func(scope string) bool { return scope != "read_shopify_payments_bank_accounts" }); strings.Contains(q, "bankAccount") {
 			t.Errorf("the payouts read asks for a bank account the app may not read: %s", q)
 		}
-		if q := op("locations").query("", 100, all); !strings.Contains(q, "locations(first: 100, after: $after, includeInactive: true)") {
+		if q := op("locations").query("", 100, all); !strings.Contains(q, "locations(first: 100, after: $after, includeInactive: true, includeLegacy: true)") {
 			t.Errorf("the locations read = %s", q)
 		}
 		if q := op("orders").query("", 5, all); !strings.Contains(q, "lineItems(first: 2)") || !strings.Contains(q, "transactions(first: 2) { id") {
@@ -766,7 +766,7 @@ func TestShopifySync(t *testing.T) {
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
 			"fulfillments": 1, "fulfillment_lines": 1, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
-			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
 			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2,
 			"order_journeys":  2,
 			"purchase_orders": 2, "purchase_order_lines": 3}
@@ -850,6 +850,8 @@ func TestShopifySync(t *testing.T) {
 		check("inventory_levels", 0, map[string]any{"inventory_item_id": "gid://shopify/InventoryItem/200", "location_id": "gid://shopify/Location/5",
 			"available": 7, "on_hand": 9, "committed": nil})
 		check("locations", 1, map[string]any{"id": "gid://shopify/Location/6", "is_active": false})
+		check("gift_cards", 0, map[string]any{"balance": "20.00", "initial_value": "50.00", "currency_code": "USD", "enabled": true,
+			"order_id": "gid://shopify/Order/2"})
 		check("discounts", 0, map[string]any{"type": "DiscountCodeBasic", "title": "Welcome", "codes_count": 1, "async_usage_count": 4, "summary": nil})
 		check("payouts", 0, map[string]any{"legacy_id": "401", "net": "28.83", "bank_last_digits": "6789", "charges_gross": "30.00"})
 		check("balance_transactions", 0, map[string]any{"order_transaction_id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
@@ -1206,7 +1208,7 @@ func TestShopifyChanges(t *testing.T) {
 				}
 			}
 		}); !slices.Equal(got, []string{"abandoned_checkout_lines: the table is read in full",
-			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full",
+			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full", "gift_cards: the table is read in full",
 			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
 			"locations: the table is read in full", "payments_balances: the table is read in full",
 			"purchase_order_lines: the table is read in full", "purchase_orders: the table is read in full", "shop: the table is read in full"}) {
@@ -1797,6 +1799,24 @@ func TestShopifyAbandonedCheckoutsNeedPermission(t *testing.T) {
 		}
 	}
 	if want := []string{"abandoned_checkouts", "abandoned_checkout_lines"}; !slices.Equal(unavailable, want) {
+		t.Fatalf("unavailable = %v, want %v", unavailable, want)
+	}
+}
+
+func TestShopifyGiftCardsNeedPermission(t *testing.T) {
+	s := shopifyFullStore(t)
+	s.deniedGiftCards = true
+	d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unavailable []string
+	for _, u := range d.Unavailable {
+		if u.Reason == shopifyNoGiftCards {
+			unavailable = append(unavailable, u.Name)
+		}
+	}
+	if want := []string{"gift_cards"}; !slices.Equal(unavailable, want) {
 		t.Fatalf("unavailable = %v, want %v", unavailable, want)
 	}
 }
