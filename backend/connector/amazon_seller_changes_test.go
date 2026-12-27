@@ -197,6 +197,50 @@ func TestAmazonSellerChanges(t *testing.T) {
 			t.Fatalf("gaps = %v; cursor = %+v; rows = %v", w.gaps, next.Tables, w.rows)
 		}
 	})
+	t.Run("a rolling report keeps its first due floor through cancelled syncs", func(t *testing.T) {
+		f := newAmazonFake(t)
+		k := f.kind()
+		src := amazonTestSource(k, t, "")
+		table := "merchant_returns"
+		cfg, _ := amazonTableOf(table)
+		was := now.Truncate(time.Second).Add(-cfg.every)
+		old := amazonTableCursor{At: was, Read: was}
+		raw := encodeJSON(amazonCursorOf(t, src, map[string]amazonTableCursor{table: old}))
+		want := now.Truncate(time.Second).AddDate(0, 0, -cfg.recentDays)
+		for day := range 3 {
+			f.status[amazonMerchantReturns] = "CANCELLED"
+			if day == 2 {
+				f.status[amazonMerchantReturns] = "DONE"
+			}
+			f.reports = map[string]*amazonFakeReport{}
+			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
+			at := now.AddDate(0, 0, day)
+			var err error
+			raw, err = k.changesAt(ctx, src, amazonTablesNamed(table), raw, w, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.reports) == 0 {
+				t.Fatal("no report requested")
+			}
+			for _, rep := range f.reports {
+				if !rep.start.Equal(want) {
+					t.Fatalf("day %d start = %v, want %v", day, rep.start, want)
+				}
+			}
+			var next amazonCursor
+			if err := json.Unmarshal(raw, &next); err != nil {
+				t.Fatal(err)
+			}
+			wantRead := was
+			if day == 2 {
+				wantRead = at
+			}
+			if !next.Tables[table].Read.Equal(wantRead) || (w.gaps[table] != "") != (day < 2) {
+				t.Fatalf("day %d cursor = %+v, gaps = %v", day, next.Tables, w.gaps)
+			}
+		}
+	})
 	t.Run("order items: the orders updated since the cursor, bought after the history start", func(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, `,"history_start":"`+now.AddDate(-1, 0, 0).Format(time.DateOnly)+`"`)

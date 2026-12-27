@@ -102,7 +102,10 @@ func (k *amazonSellerKind) WithoutFullReadCoverage(raw json.RawMessage, tables [
 // cursor doesn't hold is reset and read in full, as is an order table
 // whose cursor is more than a report's 30 days old.
 func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
-	now := time.Now().UTC()
+	return k.changesAt(ctx, src, tables, cursor, w, time.Now().UTC())
+}
+
+func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter, now time.Time) (json.RawMessage, error) {
 	var prev amazonCursor
 	if err := json.Unmarshal(cursor, &prev); err != nil || prev.V != amazonCursorVersion {
 		return nil, fmt.Errorf("decode amazon change cursor: %w", ErrCursorExpired)
@@ -175,6 +178,10 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 			switch {
 			case now.Sub(at.Read) >= t.every:
 				since, read = now.AddDate(0, 0, -t.recentDays), now
+				if !at.Read.IsZero() && (t.source == amazonFromReport || t.source == amazonFromStream) {
+					// Retain the first due report window until its rows publish.
+					since = minTime(since, at.Read.Add(t.every).AddDate(0, 0, -t.recentDays))
+				}
 			case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns:
 				since = at.At.Add(-amazonTransactionLag)
 			default:

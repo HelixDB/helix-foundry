@@ -726,8 +726,10 @@ func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, i
 	defer reportWait(ctx)()
 	for {
 		var r struct {
-			ProcessingStatus string `json:"processingStatus"`
-			ReportDocumentID string `json:"reportDocumentId"`
+			ProcessingStatus    string     `json:"processingStatus"`
+			ReportDocumentID    string     `json:"reportDocumentId"`
+			ProcessingStartTime *time.Time `json:"processingStartTime"`
+			ProcessingEndTime   *time.Time `json:"processingEndTime"`
 		}
 		if err := c.call(ctx, "getReport", http.MethodGet, "/reports/2021-06-30/reports/"+url.PathEscape(id), nil, nil, nil, &r); err != nil {
 			return "", "", err
@@ -739,6 +741,10 @@ func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, i
 			}
 			return r.ReportDocumentID, r.ProcessingStatus, nil
 		case "CANCELLED":
+			log.From(ctx).Warn("amazon: cancelled report processing timestamps",
+				"report_type", spec.Type, "report_id", id, "marketplace_ids", spec.Marketplaces,
+				"start", spec.Start, "end_exclusive", spec.End,
+				"processing_start_time", r.ProcessingStartTime, "processing_end_time", r.ProcessingEndTime)
 			return "", r.ProcessingStatus, nil
 		case "FATAL":
 			why := ""

@@ -1672,6 +1672,8 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap.Message))
 		if r.followed[table.Name] {
 			r.fullGapTables = append(r.fullGapTables, table.Name)
+		} else if r.spacer != nil && r.spacer.FullReadEvery(table.Name) > 0 {
+			r.tries[table.Name] = connector.FullReadTry{At: s.now()}
 		}
 		if p := r.previous[table.Name]; p != nil {
 			r.keep(p)

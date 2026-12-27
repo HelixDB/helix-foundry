@@ -305,6 +305,10 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		if status == "DONE" || status == "FATAL" {
 			body["reportDocumentId"] = "doc-" + id
 		}
+		if status == "CANCELLED" {
+			body["processingStartTime"] = "2026-01-02T03:04:05Z"
+			body["processingEndTime"] = "2026-01-02T03:04:07Z"
+		}
 		f.json(w, http.StatusOK, body)
 	case op == "getReportDocument":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/documents/")
@@ -1034,7 +1038,7 @@ func TestAmazonSellerSync(t *testing.T) {
 		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err == nil || !strings.Contains(err.Error(), "CANCELLED") || !strings.Contains(err.Error(), "exclusive") || sink.unwritten || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
-		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "emptiness not verified"} {
+		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=2", "emptiness not verified", "processing_start_time=2026-01-02T03:04:05Z", "processing_end_time=2026-01-02T03:04:07Z"} {
 			if !strings.Contains(logs.String(), want) {
 				t.Fatalf("missing %q in %s", want, logs.String())
 			}
