@@ -163,6 +163,8 @@ func TestSevdeskFilesSync(t *testing.T) {
 	a := newSevdeskAccount(t)
 	a.put("/Voucher", sevdeskDoc("Voucher", 1, 1_700_000_000, time.Now().Unix(),
 		map[string]any{"voucherDate": sevdeskAt(1_700_000_000), "document": sevdeskRef("11", "Document")}))
+	a.put("/Invoice", sevdeskDoc("Invoice", 2, 1_700_000_000, time.Now().Unix(),
+		map[string]any{"invoiceDate": sevdeskAt(1_700_000_000), "status": "200"}))
 	a.put("/Contact", sevdeskDoc("Contact", 5, 1_700_000_000, 1_700_000_000, nil))
 	a.files = map[string]string{"/Document/11/download": "%PDF-1.7"}
 	k := sevdeskTestKind(t, a.serve())
@@ -177,10 +179,19 @@ func TestSevdeskFilesSync(t *testing.T) {
 		t.Fatalf("change read: put %v, resets %v, %v", docs.put, docs.resets, err)
 	}
 	a.status["/Document/11/download"] = http.StatusForbidden
-	docs.held, docs.put, docs.ops = map[string]string{"1": "old"}, nil, nil
-	if _, err := k.Changes(ctx, src, sevdeskTablesNamed("vouchers"), cursor, docs); err != nil ||
-		!slices.Contains(docs.ops, "upsert vouchers 1") || len(docs.put) != 0 || len(docs.dropped) != 0 {
-		t.Fatalf("change read with a refused file: ops %v, put %v, dropped %v, error %v", docs.ops, docs.put, docs.dropped, err)
+	a.status["/Invoice/2/getPdf"] = http.StatusForbidden
+	for _, tc := range []struct{ table, id, path string }{
+		{"vouchers", "1", "/Document/11/download"},
+		{"invoices", "2", "/Invoice/2/getPdf"},
+	} {
+		cursor := sevdeskCursorJSON(t, "77", time.Now().Add(-time.Hour), tc.table)
+		docs.held, docs.put, docs.ops = map[string]string{tc.id: "old"}, nil, nil
+		calls := a.requests(tc.path)
+		if _, err := k.Changes(ctx, src, sevdeskTablesNamed(tc.table), cursor, docs); err != nil ||
+			a.requests(tc.path) != calls+1 || !slices.Contains(docs.ops, "upsert "+tc.table+" "+tc.id) ||
+			len(docs.put) != 0 || len(docs.dropped) != 0 {
+			t.Fatalf("%s change read with a refused file: ops %v, put %v, dropped %v, error %v", tc.table, docs.ops, docs.put, docs.dropped, err)
+		}
 	}
 }
 
