@@ -1466,7 +1466,7 @@ describe("testing and creating", () => {
     expect(links(all, "events")).toEqual([
       "metric_id>metrics.id",
       "profile_id>profiles.id",
-      "attributed_campaign_message_id>campaign_messages.id",
+      "attributed_campaign_id>campaign_messages.id",
       "attributed_flow_message_id>flow_messages.id",
     ]);
     expect(
@@ -1589,6 +1589,20 @@ describe("testing and creating", () => {
         (t: { estimatedRows: string }) => t.estimatedRows,
       ),
     ).toEqual(["1460", "9840"]);
+
+    // Campaigns are a choice, kept, and add their two tables, uncounted.
+    const campaigns = tested(tw({ campaigns: true }));
+    expect(found.config.tripleWhale.campaigns).toBeUndefined();
+    expect(campaigns.config.tripleWhale.campaigns).toBe(true);
+    expect(keys(campaigns)).toMatchObject({
+      campaign_daily: "shop_id+day+channel+account_id+campaign_id",
+      campaign_days: "shop_id+day",
+    });
+    expect(
+      campaigns.discovery.tables.map(
+        (t: { estimatedRows?: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840", undefined, undefined]);
 
     const made = create(tw(), "Example (Triple Whale)");
     expect(made.secretHint).toBe("…a1b2");
@@ -2452,6 +2466,7 @@ describe("testing and creating", () => {
       "refunds",
       "fulfillments",
       "fulfillment_lines",
+      "refund_restock_items",
       "refund_lines",
       "returns",
       "return_lines",
@@ -2466,6 +2481,7 @@ describe("testing and creating", () => {
       "purchase_order_lines",
       "locations",
       "discounts",
+      "gift_cards",
       "payments_balances",
       "payouts",
       "balance_transactions",
@@ -2542,6 +2558,7 @@ describe("testing and creating", () => {
       "refunds",
       "fulfillments",
       "fulfillment_lines",
+      "refund_restock_items",
       "refund_lines",
       "returns",
       "return_lines",

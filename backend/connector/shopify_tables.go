@@ -317,6 +317,10 @@ func shopifyVisit(which string) []shopifyColumn {
 	return columns
 }
 
+// shopifyNoGiftCards is why gift_cards is unavailable when Shopify denies
+// them to an app with read_gift_cards.
+const shopifyNoGiftCards = "Shopify doesn't give this app the gift cards: they need read_gift_cards and an app user who may view gift cards"
+
 var shopifyCheckoutTables = []string{"abandoned_checkouts", "abandoned_checkout_lines"}
 
 // shopifyNoCheckouts is why the checkout tables are unavailable when
@@ -327,11 +331,12 @@ const shopifyNoCheckouts = "Shopify denies this app the abandoned checkouts: the
 // shopifyOrderTables are the tables read from the store's orders, which
 // read_orders gives for the last 60 days and read_all_orders for all.
 var shopifyOrderTables = []string{"orders", "order_journeys", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
-	shopifyFulfillmentLines, "refund_lines", shopifySales, "returns", "return_lines"}
+	shopifyFulfillmentLines, shopifyRefundRestockItems, "refund_lines", shopifySales, "returns", "return_lines"}
 
 // shopifyFulfillmentLines is the table read a few fulfillments a request
 // (fulfillmentLines), where every other large one comes from a bulk read.
 const shopifyFulfillmentLines = "fulfillment_lines"
+const shopifyRefundRestockItems = "refund_restock_items"
 
 // shopifySales is every agreement's sales, read only when the settings ask
 // for it (ShopifySettings.Sales): at least a row per order line, it reaches
@@ -417,6 +422,15 @@ var shopifyTables = []shopifyTable{
 		foreignKey("fulfillment_id", "fulfillments", "id"), foreignKey("line_item_id", "order_lines", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("fulfillment_id"), shopifyStr("order_id", "__orderId"),
 			shopifyStr("line_item_id", "lineItem.id"), shopifyNum("quantity", "quantity")}},
+	// RefundLineItems are independent of agreement sales and read after bulk.
+	{name: shopifyRefundRestockItems, parent: "order_id", fks: []ForeignKey{foreignKey("order_id", "orders", "id"),
+		foreignKey("refund_id", "refunds", "id"), foreignKey("line_item_id", "order_lines", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("refund_id"), shopifyStr("order_id", "__orderId"),
+			shopifyStr("line_item_id", "lineItem.id"), shopifyNum("quantity", "quantity"),
+			shopifyStr("restock_type", "restockType"), shopifyBool("restocked", "restocked"),
+			shopifyStr("location_id", "location.id"), shopifyMoney("subtotal", "subtotalSet"),
+			shopifyStr("subtotal_currency", "subtotalSet.shopMoney.currencyCode"), shopifyMoney("total_tax", "totalTaxSet"),
+			shopifyStr("total_tax_currency", "totalTaxSet.shopMoney.currencyCode")}},
 	// A refund line is a sale of a refund's or a return's agreement; sales
 	// holds every agreement's. Both are written with their agreement's
 	// columns (shopifyRouter.adjust).
@@ -490,7 +504,7 @@ var shopifyTables = []shopifyTable{
 	{name: "locations",
 		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyBool("is_active", "isActive"),
 			shopifyBool("fulfills_online_orders", "fulfillsOnlineOrders"), shopifyStr("country_code", "address.countryCode"),
-			shopifyStr("city", "address.city")}},
+			shopifyStr("city", "address.city"), shopifyBool("is_fulfillment_service", "isFulfillmentService")}},
 	{name: "discounts",
 		columns: []shopifyColumn{shopifyID, {name: "type", typ: "string", path: "discount.__typename", sel: shopifyDiscountFields},
 			{name: "title", typ: "string", path: "discount.title", sel: "-"}, {name: "status", typ: "string", path: "discount.status", sel: "-"},
@@ -500,6 +514,12 @@ var shopifyTables = []shopifyTable{
 			{name: "async_usage_count", typ: "number", path: "discount.asyncUsageCount", sel: "-"},
 			{name: "codes_count", typ: "number", path: "discount.codesCount.count", sel: "-"},
 			{name: "applies_once_per_customer", typ: "boolean", path: "discount.appliesOncePerCustomer", sel: "-"}}},
+	// No code, note, customer or recipient: what's owed on the cards.
+	{name: "gift_cards", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyStr("initial_value", "initialValue.amount"), shopifyStr("balance", "balance.amount"),
+			shopifyStr("currency_code", "balance.currencyCode"), shopifyBool("enabled", "enabled"), shopifyStr("created_at", "createdAt"),
+			shopifyStr("updated_at", "updatedAt"), shopifyStr("expires_on", "expiresOn"), shopifyStr("deactivated_at", "deactivatedAt"),
+			{name: "order_id", typ: "string", path: "order.id", sel: "order { id }", scope: "read_orders"}}},
 	// One account per store. MoneyV2 has no id, so each currency keys one
 	// row of the current snapshot, even when its amount is zero. No column
 	// says when it was read: every sync would then look like a change.

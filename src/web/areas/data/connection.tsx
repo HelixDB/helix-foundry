@@ -636,6 +636,7 @@ function details(
       ...(tw.historyStart
         ? [{ label: "History from", value: tw.historyStart }]
         : []),
+      { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
     );
   }
   if (config && "klaviyo" in config) {

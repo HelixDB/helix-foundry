@@ -7590,6 +7590,15 @@ const shopifyObjects: [
     ],
   ],
   [
+    "refund_restock_items",
+    70,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  [
     "refund_lines",
     71,
     [
@@ -7660,6 +7669,7 @@ const shopifyObjects: [
   ],
   ["locations", 2, []],
   ["discounts", 12, []],
+  ["gift_cards", 26, [["order_id", "orders"]]],
   ["payments_balances", 2, []],
   ["payouts", 180, []],
   [
@@ -7686,6 +7696,7 @@ const shopifyOrderTables = [
   "refunds",
   "fulfillments",
   "fulfillment_lines",
+  "refund_restock_items",
   "refund_lines",
   "sales",
   "returns",
@@ -8473,7 +8484,7 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
-    fk("attributed_campaign_message_id", "campaign_messages", "id"),
+    fk("attributed_campaign_id", "campaign_messages", "id"),
     fk("attributed_flow_message_id", "flow_messages", "id"),
   ],
   metric_daily: [fk("metric_id", "metrics", "id")],
@@ -8739,6 +8750,8 @@ const metaAdsObjects = [
       "amount_spent",
       "spend_cap",
       "created_time",
+      "balance",
+      "min_daily_budget",
     ],
     2,
   ),
@@ -8764,6 +8777,11 @@ const metaAdsObjects = [
       "stop_time",
       "created_time",
       "updated_time",
+      "special_ad_category",
+      "smart_promotion_type",
+      "source_campaign_id",
+      "pacing_type",
+      "issues_info",
     ],
     14,
   ),
@@ -8791,6 +8809,16 @@ const metaAdsObjects = [
       "end_time",
       "created_time",
       "updated_time",
+      "configured_status",
+      "budget_remaining",
+      "daily_min_spend_target",
+      "daily_spend_cap",
+      "lifetime_min_spend_target",
+      "lifetime_spend_cap",
+      "is_dynamic_creative",
+      "pacing_type",
+      "learning_stage_info",
+      "issues_info",
     ],
     38,
   ),
@@ -8809,6 +8837,12 @@ const metaAdsObjects = [
       "effective_status",
       "created_time",
       "updated_time",
+      "bid_amount",
+      "conversion_domain",
+      "source_ad_id",
+      "preview_shareable_link",
+      "ad_review_feedback",
+      "issues_info",
     ],
     112,
   ),
@@ -8978,6 +9012,9 @@ const metaAdsObjects = [
               "objective",
               "optimization_goal",
               "attribution_setting",
+              "quality_ranking",
+              "engagement_rate_ranking",
+              "conversion_rate_ranking",
             ]),
         "account_currency",
         "impressions",
@@ -9006,6 +9043,10 @@ const metaAdsObjects = [
               "video_p100_watched",
               "video_thruplay_watched",
               "video_avg_time_watched",
+              "unique_clicks",
+              "unique_inline_link_clicks",
+              "social_spend",
+              "inline_post_engagement",
             ]),
       ],
       rows,
@@ -9360,7 +9401,7 @@ const googleAdsTables: {
     [
       "customers",
       ["customer_id"],
-      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id",
+      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id optimization_score tracking_url_template final_url_suffix",
       {},
       false,
       3,
@@ -9368,7 +9409,7 @@ const googleAdsTables: {
     [
       "campaigns",
       ["campaign_id"],
-      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas",
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas primary_status_reasons bidding_strategy_system_status ad_serving_optimization_status experiment_type payment_mode optimization_score tracking_url_template final_url_suffix target_google_search target_search_network target_content_network target_partner_search_network",
       {},
       false,
       14,
@@ -9376,7 +9417,7 @@ const googleAdsTables: {
     [
       "ad_groups",
       ["ad_group_id"],
-      "ad_group_id campaign_id name status type cpc_bid_micros",
+      "ad_group_id campaign_id name status type cpc_bid_micros primary_status primary_status_reasons ad_rotation_mode target_cpa_micros target_roas effective_target_cpa_micros effective_target_roas tracking_url_template final_url_suffix",
       { campaign_id: "campaigns" },
       false,
       41,
@@ -9392,7 +9433,7 @@ const googleAdsTables: {
     [
       "ads",
       ["ad_group_id", "ad_id"],
-      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
+      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions primary_status primary_status_reasons",
       { ad_group_id: "ad_groups" },
       false,
       96,
@@ -9400,7 +9441,7 @@ const googleAdsTables: {
     [
       "keywords",
       ["ad_group_id", "criterion_id"],
-      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score",
+      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score system_serving_status approval_status disapproval_reasons primary_status primary_status_reasons bid_modifier effective_cpc_bid_micros final_urls",
       { ad_group_id: "ad_groups" },
       false,
       318,
@@ -9504,7 +9545,7 @@ const googleAdsTables: {
     [
       "campaign_daily",
       ["campaign_id", "date"],
-      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      `campaign_id ${GOOGLE_ADS_METRICS} search_impression_share search_top_impression_share search_absolute_top_impression_share search_budget_lost_impression_share search_rank_lost_impression_share content_impression_share content_budget_lost_impression_share content_rank_lost_impression_share`,
       { campaign_id: "campaigns" },
       true,
       5110,
@@ -10863,6 +10904,48 @@ const tripleWhaleObjects: ApiObject[] = [
   ),
 ];
 
+// triple_whale_campaign.go's tables, read where the connector asks for them.
+const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
+  s.campaigns
+    ? [
+        ...tripleWhaleObjects,
+        object(
+          "campaign_daily",
+          ["shop_id", "day", "channel", "account_id", "campaign_id"],
+          [
+            "shop_id",
+            "day",
+            "channel",
+            "account_id",
+            "campaign_id",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+          ],
+          5_110,
+        ),
+        object(
+          "campaign_days",
+          ["shop_id", "day"],
+          [
+            "shop_id",
+            "day",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+            "status",
+          ],
+          365,
+        ),
+      ]
+    : tripleWhaleObjects;
+
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
 function dayIn(timeZone: string, daysAgo = 0) {
   try {
@@ -10915,14 +10998,22 @@ function prepareTripleWhale(
     );
   return {
     kind: "triple_whale",
-    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    settings: {
+      tripleWhale: {
+        shopId,
+        currency,
+        timezone,
+        historyStart,
+        ...(raw.campaigns && { campaigns: true }),
+      },
+    },
     secret,
     workspaceId,
   };
 }
 
 // triple_whale.go's Discover, which reads yesterday first and counts each
-// table's rows. A shop ID containing "missing" is a store the key's account
+// table's rows but the campaigns'. A shop ID containing "missing" is a store the key's account
 // hasn't connected, "refused" one Triple Whale won't take, and a key
 // containing "limited" one past its rate limit: each fails the test, in the
 // backend's words.
@@ -10943,15 +11034,13 @@ function discoverTripleWhale(
     return refused(
       `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
     );
-  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  const d = apiDiscovery(tripleWhaleTables(s), {}, () => true);
   return {
     ...d,
-    tables: d.tables!.map((t) => ({
-      ...t,
-      estimatedRows: String(
-        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
-      ),
-    })),
+    tables: d.tables!.map((t) => {
+      const counted = tripleWhaleObjects.find((o) => o.name === t.name);
+      return counted ? { ...t, estimatedRows: String(counted.rows) } : t;
+    }),
   };
 }
 
@@ -14139,7 +14228,9 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
-          triple_whale: tripleWhaleObjects,
+          ...("tripleWhale" in s && {
+            triple_whale: tripleWhaleTables(s.tripleWhale),
+          }),
           paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
