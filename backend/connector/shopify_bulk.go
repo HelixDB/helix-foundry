@@ -112,7 +112,7 @@ const shopifyAgreementFields = "happenedAt reason ... on RefundAgreement { refun
 var shopifyOps = []shopifyOp{
 	{name: "orders", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "orders",
-			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{shopifyFulfillmentLines},
+			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{shopifyFulfillmentLines, shopifyRefundRestockItems},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
 	// Shopify works an order's visits out after taking it, not always

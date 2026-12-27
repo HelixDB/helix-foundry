@@ -249,6 +249,16 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
+	if why[shopifyRefundRestockItems] == "" {
+		reason, err := c.protected(ctx, "orders(first: 1) { nodes { refunds(first: 1) { refundLineItems(first: 1) "+shopifyRefundLineFields+" } } }")
+		if err != nil {
+			reason, _ = oneTables(ctx, err)
+			if reason == "" {
+				return Discovery{}, err
+			}
+		}
+		why[shopifyRefundRestockItems] = reason
+	}
 	if why["abandoned_checkouts"] == "" {
 		reason, err := c.checkouts(ctx)
 		if err != nil {
@@ -512,7 +522,14 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], write, nil)
+	var refunds []shopifyRefundRef
+	collect := func(table string, row map[string]any) error {
+		if asked[shopifyRefundRestockItems] && table == "refunds" {
+			refunds = append(refunds, shopifyRefundRefOf(row))
+		}
+		return write(table, row)
+	}
+	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], collect, nil)
 	if err != nil {
 		return tables, err
 	}
@@ -520,6 +537,16 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		err := c.lines(ctx, fulfillments, write)
 		var alone *TableLimitError
 		if w, ok := rows[shopifyFulfillmentLines].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	if asked[shopifyRefundRestockItems] {
+		err := c.refundItems(ctx, refunds, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyRefundRestockItems].(TableFailer); ok && errors.As(err, &alone) {
 			err = w.FailTable(alone)
 		}
 		if err != nil {
