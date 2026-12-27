@@ -127,7 +127,7 @@ const (
 	// the month after it, at least 28 days, as long as Meta updates one.
 	metaAdsProductMonths = 2
 	// metaAdsPixelStatsDays are the days of a pixel's event stats a read
-	// keeps: ads_pixel_stats holds those days, read again at every sync.
+	// keeps: ads_pixel_stats reads those days again at every sync.
 	metaAdsPixelStatsDays = 7
 	// metaAdsShortPage is about as short as a page Meta finds too heavy is cut.
 	metaAdsShortPage = 25
@@ -1000,7 +1000,12 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	case o == nil:
 		return table, invalid("Meta Ads has no table %q", table.Name)
 	case o.name == "ads_pixel_stats":
-		return table, c.pixelStats(ctx, accounts, w.Write)
+		to := metaAdsNow().UTC().Truncate(time.Hour)
+		from := to.AddDate(0, 0, -metaAdsPixelStatsDays)
+		if err := keepUnwrittenBefore(w, from, "start_time"); err != nil {
+			return table, err
+		}
+		return table, c.pixelStats(ctx, accounts, from, to, w.Write)
 	case o.name == "product_catalogs":
 		catalogs, err := c.catalogs(ctx, s)
 		for _, raw := range catalogs {
@@ -1090,7 +1095,7 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 
 // pixelStats writes each pixel's events by hour over the last
 // metaAdsPixelStatsDays, each pixel once however many accounts list it.
-func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, write func(map[string]any) error) error {
+func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, from, to time.Time, write func(map[string]any) error) error {
 	o := metaAdsObjectOf("ads_pixels")
 	seen := map[string]bool{}
 	var pixels []string
@@ -1105,8 +1110,7 @@ func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccoun
 			return c.accountRefusal(err, a.id, "the ads pixels of ")
 		}
 	}
-	now := metaAdsNow().UTC().Truncate(time.Hour)
-	query := metaAdsStatsQuery(now.AddDate(0, 0, -metaAdsPixelStatsDays), now)
+	query := metaAdsStatsQuery(from, to)
 	for _, pixel := range pixels {
 		err := c.list(ctx, "/"+url.PathEscape(pixel)+"/stats", query, func(raw map[string]any) error {
 			start, aggregation := metaAdsText(raw["start_time"]), metaAdsText(raw["aggregation"])

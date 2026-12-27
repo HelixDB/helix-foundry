@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMetaAdsMorePrepare: the more breakdowns are stored once each in the
@@ -199,6 +200,17 @@ func metaAccountObjects(f *metaFake) {
 	f.objects["1/instagram_accounts"] = []map[string]any{{"id": "ig1", "username": "shop", "is_published": true, "media_count": json.Number("412")}}
 }
 
+// pixelWindowSink captures the hour as well as rowSink's date and columns.
+type pixelWindowSink struct {
+	rowSink
+	before time.Time
+}
+
+func (s *pixelWindowSink) KeepUnwrittenBefore(at time.Time, columns ...string) error {
+	s.before = at
+	return s.rowSink.KeepUnwrittenBefore(at, columns...)
+}
+
 // TestMetaAdsAccountObjects: each account's images, videos, pixels and
 // their stats, labels, pages and Instagram accounts are object tables read
 // in full; an edge the token may not read for an account makes its table
@@ -271,6 +283,42 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		// 2026-12-14 12:00 UTC, and seven days before it.
 		if len(stats) != 1 || stats[0].Get("aggregation") != "event" || stats[0].Get("start_time") != "1796644800" || stats[0].Get("end_time") != "1797249600" {
 			t.Fatalf("stats reads = %v", stats)
+		}
+	})
+	t.Run("keeps stored pixel hours strictly before the next read", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		metaAccountObjects(f)
+		var first rowSink
+		table := Table{Name: "ads_pixel_stats"}
+		k, src := f.serve(), metaSource(settings)
+		if _, err := k.Sync(ctx, src, table, &first); err != nil {
+			t.Fatal(err)
+		}
+		// Move the seven-day window to 11:00 UTC: the 10:00 rows are no
+		// longer served, but the 11:00 row must be read again.
+		metaAdsNow = func() time.Time { return metaTestNow.AddDate(0, 0, 7).Add(-time.Hour) }
+		f.stats["px7"] = []map[string]any{
+			{"start_time": "2026-12-14T11:00:00+0000", "aggregation": "event", "data": []any{
+				map[string]any{"value": "PageView", "count": json.Number("91")}}},
+		}
+		var next pixelWindowSink
+		if _, err := k.Sync(ctx, src, table, &next); err != nil {
+			t.Fatal(err)
+		}
+		old, err := ParseRowTime(first.rows[0]["start_time"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		boundary, err := ParseRowTime(first.rows[2]["start_time"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !old.Before(next.before) || !boundary.Equal(next.before) || next.window != "before 2026-12-14 start_time" {
+			t.Fatalf("keep before %v (%s), want %v on start_time", next.before, next.window, boundary)
+		}
+		if len(next.rows) != 1 || next.rows[0]["start_time"] != first.rows[2]["start_time"] || next.rows[0]["count"] != 91.0 {
+			t.Fatalf("refreshed stats = %v", next.rows)
 		}
 	})
 	t.Run("a stats hour without its start fails the table", func(t *testing.T) {
