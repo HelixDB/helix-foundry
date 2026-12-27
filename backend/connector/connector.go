@@ -208,6 +208,15 @@ type TableFailer interface {
 	FailTable(why *TableLimitError) error
 }
 
+// Shortfaller is the RowWriter of a table read in full, which a PassKind
+// tells that the source counts more than the read gave. The table is
+// published all the same, the sync then fails saying why (once, however many
+// tables are told the same), and the next one reads the table in full again,
+// unless this one already did for that.
+type Shortfaller interface {
+	Short(why string)
+}
+
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
 // kind tells that the source shows only some of its rows this time while
 // the rest still stand (a Shopify app without read_all_orders sees the last
@@ -280,6 +289,10 @@ type Discovery struct {
 	// Passing names the Unavailable tables whose source gave no answer about
 	// them this time (oneTables): the next discovery may well list them.
 	Passing []string
+	// PassingFails has a sync fail a Passing table that never synced too, so
+	// a first sync names what it couldn't read. A kind leaves it unset for
+	// tables the connection can do without until their source answers.
+	PassingFails bool
 	// Settings replaces the stored settings when discovery decided a value,
 	// such as the PostHog project; nil keeps them.
 	Settings json.RawMessage
@@ -581,6 +594,7 @@ func rejectedCredential(provider string, cause error, format string, args ...any
 // Endpoints are the SaaS API roots; tests point them at local servers.
 type Endpoints struct {
 	Stripe string
+	Mollie string
 	WorkOS string
 	// PostHogUS and PostHogEU are the cloud regions; a custom host comes from settings.
 	PostHogUS string
@@ -644,6 +658,8 @@ type Endpoints struct {
 	Meta string
 	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
 	GoogleAds string
+	// MicrosoftAds is the Reporting API root; delegated tokens use MicrosoftLogin.
+	MicrosoftAds string
 	// AmazonSeller is the Selling Partner API's root, "{region}" where the
 	// region goes (na, eu, fe); tests give one without it, which every
 	// region's requests reach. AmazonLWA is Login with Amazon's token
@@ -654,16 +670,26 @@ type Endpoints struct {
 	Sevdesk string
 	// TripleWhale is Triple Whale's API root.
 	TripleWhale string
+	// PayPal is the merchant reporting and token API root.
+	PayPal string
 	// Dealhub is a DealHub instance's root, "{host}" where its host goes;
 	// tests give one without it, which every host's requests reach.
 	Dealhub string
 	// Apollo is Apollo.io's API root; the kind adds /api/v1 paths.
 	Apollo string
+	// Ebay is api.ebay.com's root (Fulfillment, Feedback, OAuth), EbayZ
+	// apiz.ebay.com's (Identity, Finances, Fulfillment's payment disputes),
+	// and EbayGraphQL eBay's GraphQL endpoint; tests may point all three at
+	// one server.
+	Ebay        string
+	EbayZ       string
+	EbayGraphQL string
 }
 
 func DefaultEndpoints() Endpoints {
 	return Endpoints{
 		Stripe:      "https://api.stripe.com",
+		Mollie:      "https://api.mollie.com/v2",
 		WorkOS:      "https://api.workos.com",
 		PostHogUS:   "https://us.posthog.com",
 		PostHogEU:   "https://eu.posthog.com",
@@ -684,6 +710,7 @@ func DefaultEndpoints() Endpoints {
 		BigQuery:    "https://bigquery.googleapis.com",
 		GoogleAds:   "https://googleads.googleapis.com",
 
+		MicrosoftAds:   "https://reporting.api.bingads.microsoft.com",
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
@@ -692,9 +719,13 @@ func DefaultEndpoints() Endpoints {
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 		TripleWhale:    "https://api.triplewhale.com",
+		PayPal:         "https://api-m.paypal.com",
 		Sevdesk:        "https://my.sevdesk.de/api/v1",
 		Dealhub:        "https://{host}",
 		Apollo:         "https://api.apollo.io",
+		Ebay:           "https://api.ebay.com",
+		EbayZ:          "https://apiz.ebay.com",
+		EbayGraphQL:    "https://graphqlapi.ebay.com/graphql",
 	}
 }
 
@@ -766,8 +797,11 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A search stream of a quarter's search terms may take minutes to send.
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
+		&microsoftAdsKind{base: endpoints.MicrosoftAds, login: endpoints.MicrosoftLogin, http: saas, files: guard.HTTPClient(), pollEvery: 10 * time.Second},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
+		&paypalKind{base: endpoints.PayPal, http: saas},
+		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		// An instance's host is the customer's choice, so its requests go
 		// through guard; DealHub may generate a quote's PDF as it is asked.
@@ -775,6 +809,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&apolloKind{base: endpoints.Apollo, http: saas},
 		&restKind{http: (Guard{Resolver: guard.Resolver}).HTTPClient()},
+		newEbayKind(endpoints.Ebay, endpoints.EbayZ, endpoints.EbayGraphQL, saas),
 		// Clay's rows arrive as an API source's pieces do, under its own name.
 		&eventsKind{EventsOptions: pushed, clay: true},
 		&eventsKind{EventsOptions: pushed},

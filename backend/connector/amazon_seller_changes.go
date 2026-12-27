@@ -54,6 +54,16 @@ func (k *amazonSellerKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
+// FullReadEvery spaces the full reads of the inventory ledger: no change
+// read follows it, so one that Amazon gives with a gap fails alone, even
+// the first (a followed table that never synced can't).
+func (k *amazonSellerKind) FullReadEvery(table string) time.Duration {
+	if t, ok := amazonTableOf(table); ok && t.follow == amazonFull {
+		return t.every
+	}
+	return 0
+}
+
 // Start takes every followed table's cursor before the full read lists
 // anything.
 func (k *amazonSellerKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {

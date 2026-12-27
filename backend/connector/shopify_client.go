@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -226,15 +227,21 @@ func (e *shopifyUnsure) Error() string {
 	return fmt.Sprintf("shopify: HTTP %d to a mutation", e.status)
 }
 
-// graphql sends one query with its variables and decodes its data into
-// out. A throttled query (Shopify answers HTTP 200 THROTTLED, not 429)
-// waits until the cost it asked for is restored; a 429 or an outage is
-// retried, except an outage's answer to a mutation, which comes back as a
-// *shopifyUnsure in a refusal; a refused token is asked for again once (a
-// client credentials token may be revoked within its day); every other
-// HTTP refusal is worded with its fix. Errors in the answer come back as a
-// *shopifyQueryError in a refusal.
+// graphql sends one query with its variables and decodes its data into out.
+// A throttled query (Shopify answers HTTP 200 THROTTLED, not 429) waits
+// until the cost it asked for is restored; a 429 or an outage is retried,
+// except an outage's answer to a mutation, which comes back as a
+// *shopifyUnsure in a refusal; a connection that dropped is retried too
+// (resend), unless it carried a mutation; a refused token is asked for again
+// once (a client credentials token may be revoked within its day); every
+// other HTTP refusal is worded with its fix. Errors in the answer come back
+// as a *shopifyQueryError in a refusal.
 func (c *shopifyClient) graphql(ctx context.Context, query string, variables map[string]any, out any) error {
+	return c.graphqlAt(ctx, shopifyVersion, query, variables, out)
+}
+
+// graphqlAt is graphql at another version of the API.
+func (c *shopifyClient) graphqlAt(ctx context.Context, version, query string, variables map[string]any, out any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
 		return err
@@ -246,15 +253,21 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/admin/api/"+shopifyVersion+"/graphql.json",
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/admin/api/"+version+"/graphql.json",
 			bytes.NewReader(payload))
 		if err != nil {
 			return err
 		}
 		req.Header = http.Header{"X-Shopify-Access-Token": {token}, "Content-Type": {"application/json"},
 			"Accept": {"application/json"}}
+		if !mutation {
+			readOnly(req)
+		}
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -263,10 +276,13 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return refused(shopifyCause(err), "could not read Shopify's answer; Helix will retry")
 		}
-		if v := res.Header.Get("X-Shopify-API-Version"); v != "" && v != shopifyVersion && c.warned.CompareAndSwap(false, true) {
-			log.From(ctx).Warn("shopify: the store answered with another API version than asked", "asked", shopifyVersion, "served", v)
+		if v := res.Header.Get("X-Shopify-API-Version"); v != "" && v != version && c.warned.CompareAndSwap(false, true) {
+			log.From(ctx).Warn("shopify: the store answered with another API version than asked", "asked", version, "served", v)
 		}
 		retryAfter := res.Header.Get("Retry-After")
 		switch status := res.StatusCode; {
@@ -421,12 +437,15 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
+	need("read_orders", shopifyCheckoutTables...)
 	need("read_products", "products", "product_variants")
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
+	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
 	need("read_discounts", "discounts")
+	need("read_gift_cards", "gift_cards")
 	if !c.granted("read_shopify_payments") {
-		need("read_shopify_payments_accounts", "payouts", "balance_transactions", "disputes")
+		need("read_shopify_payments_accounts", "payments_balances", "payouts", "balance_transactions", "disputes")
 	}
 	need("read_shopify_payments_payouts", "payouts", "balance_transactions")
 	need("read_shopify_payments_disputes", "disputes")
@@ -441,6 +460,36 @@ func (c *shopifyClient) protected(ctx context.Context, query string) (string, er
 		return shopifyProtected, nil
 	}
 	return "", err
+}
+
+// checkouts is why the abandoned checkouts can't be read, or "": Shopify
+// asks a permission of the app's user for them besides read_orders.
+func (c *shopifyClient) checkouts(ctx context.Context) (string, error) {
+	reason, err := c.protected(ctx, "abandonedCheckouts(first: 1) { edges { node { id } } }")
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return shopifyNoCheckouts, nil
+	}
+	return reason, err
+}
+
+// purchaseOrderAccess is why the purchase orders can't be read, or "".
+func (c *shopifyClient) purchaseOrderAccess(ctx context.Context) (string, error) {
+	err := c.graphqlAt(ctx, shopifyPurchaseVersion, "query Probe { inventoryPurchaseOrders(first: 1) { nodes { id } } }", nil, nil)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) &&
+		(qe.has("ACCESS_DENIED", "") || qe.has("undefinedField", "doesn't exist on type")) {
+		return shopifyNoPurchaseOrders, nil
+	}
+	return "", err
+}
+
+// giftCardAccess is why the gift cards can't be read, or "": they are
+// protected customer data, and Shopify asks a permission of the app's user.
+func (c *shopifyClient) giftCardAccess(ctx context.Context) (string, error) {
+	reason, err := c.protected(ctx, "giftCards(first: 1) { edges { node { id } } }")
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return shopifyNoGiftCards, nil
+	}
+	return reason, err
 }
 
 // firstCustomer reads one customer, a test's look at what Shopify gives of
@@ -485,6 +534,52 @@ func (c *shopifyClient) payments(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+var shopifyDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// balances reads the account's whole list in one query. A missing list
+// must never clear the last snapshot. Check every currency before writing.
+func (c *shopifyClient) balances(ctx context.Context, write func(string, map[string]any) error) error {
+	if !c.granted("read_shopify_payments") && !c.granted("read_shopify_payments_accounts") {
+		return refused(nil, "%s", shopifyLacks("read_shopify_payments_accounts"))
+	}
+	var data struct {
+		Account *struct {
+			Balance []struct {
+				Amount   string `json:"amount"`
+				Currency string `json:"currencyCode"`
+			} `json:"balance"`
+		} `json:"shopifyPaymentsAccount"`
+	}
+	err := c.graphql(ctx, "query PaymentsBalances { shopifyPaymentsAccount { balance { amount currencyCode } } }", nil, &data)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
+		return refused(err, "%s", shopifyLacks("read_shopify_payments_accounts"))
+	}
+	if err != nil {
+		return err
+	}
+	if data.Account == nil {
+		return refused(nil, "the store doesn't use Shopify Payments")
+	}
+	if data.Account.Balance == nil {
+		return refused(nil, "Shopify returned no balance list; Helix will retry")
+	}
+	seen := map[string]bool{}
+	for _, item := range data.Account.Balance {
+		if item.Currency == "" || seen[item.Currency] || !shopifyDecimal.MatchString(item.Amount) {
+			return refused(nil, "Shopify returned an invalid balance or repeated a currency; Helix will retry")
+		}
+		seen[item.Currency] = true
+	}
+	table := shopifyTableNamed("payments_balances")
+	for _, item := range data.Account.Balance {
+		row := table.row(shopifyNode{"amount": item.Amount, "currencyCode": item.Currency})
+		if err := write(table.name, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // previews gives each table up to shopifyPreviewRows rows, from a paged
 // read of a few of each group's nodes: a test never starts a bulk read.
 func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopifyNode) error {
@@ -506,12 +601,21 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 	if err := add("shop", shopifyTableNamed("shop").row(shop)); err != nil {
 		return err
 	}
+	if _, ok := index["payments_balances"]; ok {
+		if err := c.balances(ctx, add); err != nil {
+			return err
+		}
+	}
 	for _, op := range shopifyOps {
 		if !slices.ContainsFunc(op.tables(), func(t string) bool { _, ok := index[t]; return ok }) {
 			continue
 		}
 		r := newShopifyRouter(op, add)
+		_, r.lines = index[shopifyFulfillmentLines]
 		if err := c.paged(ctx, op, "", true, r.route); err != nil {
+			return err
+		}
+		if err := c.fulfillmentLines(ctx, r.fulfillments, add); err != nil {
 			return err
 		}
 	}

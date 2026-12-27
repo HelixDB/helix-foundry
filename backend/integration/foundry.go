@@ -597,6 +597,8 @@ type FoundryJobOutput struct {
 	// preparing its attempt, and a retry keeps the phase it reached.
 	Phase    string                    `json:"phase" jsonschema:"The step the job is on. provisioning: a load or apply job not started yet, parked while People enrichment looks people up, or, running, preparing its attempt (usually under a second). ingest: writing the tables' rows. documents: reading documents and writing what they state; an extract or resend starts here. finishing: documents done, recording the result. deleting: a delete job removing the load. A queued job keeps the phase its last attempt reached; the next attempt carries on from there, at documents once the tables are in."`
 	Progress *FoundryJobProgressOutput `json:"progress,omitempty"`
+	// LastProgressAt is a time only.
+	LastProgressAt string `json:"last_progress_at,omitempty" jsonschema:"When progress last counted a chunk or document (RFC 3339): a running job whose time stays far back may have stalled. Absent until it has counted one."`
 	// Error is why its last attempt failed, written for the customer. The
 	// claim that takes a job from the queue clears it (claimLease).
 	Error      string `json:"error,omitempty" jsonschema:"Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."`
@@ -1102,6 +1104,12 @@ type FoundrySyncOutput struct {
 	NextAttemptAt string `json:"next_attempt_at,omitempty"`
 	// LastProgressAt is the running attempt's, a time only (no rows).
 	LastProgressAt string `json:"last_progress_at,omitempty" jsonschema:"While it runs, when its attempt last read rows from the source, written at most every 30 seconds while it reads; absent until it has read a row. A sync of millions of rows can run for hours: a recent last_progress_at means it is still reading, not stuck."`
+	// The running attempt's, counts and a table name.
+	TablesTotal     int32  `json:"tables_total,omitempty" jsonschema:"While it runs, the tables a full read reads."`
+	TablesDone      int32  `json:"tables_done,omitempty" jsonschema:"While it runs, how many of them are finished."`
+	CurrentTable    string `json:"current_table,omitempty" jsonschema:"While it runs, the table being read; empty when one pass reads several."`
+	RowsRead        int64  `json:"rows_read,omitempty" jsonschema:"While it runs, rows its attempt has read from the source so far; no total is known."`
+	WaitingOnReport bool   `json:"waiting_on_report,omitempty" jsonschema:"While it runs, true while it waits for the vendor to build a report: no rows arrive then."`
 }
 
 type FoundryTableOutput struct {
@@ -2321,6 +2329,7 @@ func (s *Service) GetFoundryLoad(
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),
 			Error: job.GetError(), USDMicros: job.GetUsdMicros(), CreatedAt: protoTimestamp(job.GetCreatedAt()),
 			StartedAt: protoTimestamp(job.GetStartedAt()), FinishedAt: protoTimestamp(job.GetFinishedAt()), Subgraphs: job.GetSubgraphs(),
+			LastProgressAt: protoTimestamp(job.GetLastProgressAt()),
 		})
 	}
 	return out, 1, nil
@@ -3140,6 +3149,8 @@ func FoundrySync(sync *foundryv1.ConnectorSync) FoundrySyncOutput {
 		out.NextAttemptAt = protoTimestamp(sync.GetNextAttemptAt())
 	case foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING:
 		out.LastProgressAt = protoTimestamp(sync.GetLastProgressAt())
+		out.TablesTotal, out.TablesDone = sync.GetTablesTotal(), sync.GetTablesDone()
+		out.CurrentTable, out.RowsRead, out.WaitingOnReport = sync.GetCurrentTable(), sync.GetRowsRead(), sync.GetWaitingOnReport()
 	}
 	return out
 }

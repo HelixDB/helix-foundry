@@ -27,9 +27,11 @@ import type {
   KlaviyoConnectorConfig,
   ShopifyConnectorConfig,
   MetaAdsConnectorConfig,
+  PayPalConnectorConfig,
   TripleWhaleConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
+  EbayConnectorConfig,
   DealhubConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
@@ -126,6 +128,17 @@ import { layout, type Listed } from "./data-files";
 //   "refused" one Triple Whale won't take (403), and a key containing
 //   "limited" is past its rate limit: each fails the test. "bad" is
 //   rejected as above. Both tables' tests carry their rows.
+//   An eBay seller (ebay.go) reads through a production keyset: an App ID
+//   with -SBX-, a Cert ID starting SBX- or an Auth'n'Auth token (AgAAAA…)
+//   is refused as the backend refuses them. A refresh token containing
+//   "bad" is rejected, as is a Cert ID containing "bad"; a refresh token
+//   containing "nofinance" lacks sell.finances (transactions,
+//   transaction_fees, payouts and seller_funds), "noreturns"
+//   sell.return.read (returns and return_line_items), and "euseller" a seller
+//   in the EU, whose Finances tables need a signing key; one containing
+//   "otherseller" reads another seller, which an edit refuses. A signing key
+//   containing "bad" isn't one eBay made. A history start over two years
+//   back is warned of as the backend warns.
 //   A sevdesk API token is 32 hexadecimal characters, so its trigger
 //   words are hexadecimal too ("bad" rejected as above): one containing
 //   "fee" is on a tariff without API access (the test fails), "decade" an
@@ -197,9 +210,10 @@ import { layout, type Listed } from "./data-files";
 //   lacks read_returns, read_inventory and read_shopify_payments_payouts,
 //   "noprotected" isn't approved for protected customer data (the order
 //   tables and customers can't be read), "nopayments" is a store without
-//   Shopify Payments (payouts, balance transactions and disputes can't be
+//   Shopify Payments (balances, payouts, balance transactions and disputes can't be
 //   read), "hidden" reads customers without their names (the test warns),
 //   and "nothing" has none of the scopes Helix reads with (the test fails).
+//   Its sales table is read only with `sales` on.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -323,16 +337,20 @@ export const kinds: MockKind[] = [
   { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
   { name: "google_ads", displayName: "Google Ads", requiresPro: false },
+  { name: "microsoft_ads", displayName: "Microsoft Ads", requiresPro: false },
   {
     name: "amazon_seller",
     displayName: "Amazon Seller Central",
     requiresPro: false,
   },
   { name: "triple_whale", displayName: "Triple Whale", requiresPro: false },
+  { name: "paypal", displayName: "PayPal", requiresPro: false },
+  { name: "mollie", displayName: "Mollie", requiresPro: false },
   { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "dealhub", displayName: "DealHub", requiresPro: false },
   { name: "apollo", displayName: "Apollo", requiresPro: false },
   { name: "rest", displayName: "REST API", requiresPro: true },
+  { name: "ebay", displayName: "eBay", requiresPro: false },
   { name: "clay", displayName: "Clay", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
@@ -398,6 +416,123 @@ const object = (
   columns,
   rows,
 });
+
+const microsoftAdsObjects = [
+  object(
+    "campaign_daily",
+    ["account_id", "campaign_id", "date"],
+    [
+      "account_id",
+      "campaign_id",
+      "campaign_name",
+      "date",
+      "currency_code",
+      "spend",
+      "impressions",
+      "clicks",
+      "conversions",
+      "all_conversions_qualified",
+    ],
+    90,
+  ),
+];
+
+const mollieScopes = new Map([
+  ["settlements", "settlements.read"],
+  ["current_settlements", "settlements.read"],
+  ["settlement_payments", "settlements.read payments.read profiles.read"],
+  ["settlement_captures", "settlements.read payments.read"],
+  ["settlement_refunds", "settlements.read refunds.read"],
+  ["settlement_chargebacks", "settlements.read payments.read"],
+  ["payments", "payments.read profiles.read"],
+  ["captures", "payments.read profiles.read"],
+  ["refunds", "refunds.read profiles.read"],
+  ["chargebacks", "payments.read profiles.read"],
+  ["balances", "balances.read"],
+  ["balance_transactions", "balances.read"],
+  ["invoices", "invoices.read"],
+]);
+const mollieLinks: Record<string, string[]> = {
+  settlements: ["balance_id", "invoice_id"],
+  payments: ["settlement_id"],
+  settlement_payments: ["settlement_id", "payment_id"],
+  settlement_captures: ["settlement_id", "payment_id"],
+  settlement_refunds: ["settlement_id", "payment_id"],
+  settlement_chargebacks: ["settlement_id", "payment_id"],
+  captures: ["payment_id"],
+  refunds: ["payment_id", "settlement_id"],
+  chargebacks: ["payment_id", "settlement_id"],
+  balance_transactions: ["balance_id"],
+};
+const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
+  name,
+  key: ["id"],
+  columns: [
+    "id",
+    "status",
+    "amount_value",
+    "amount_currency",
+    ...new Set([
+      ...(mollieLinks[name] ?? []),
+      ...(name === "current_settlements" ? ["observation"] : []),
+      ...(name === "settlement_captures" ? ["method"] : []),
+    ]),
+  ],
+  rows: 2,
+}));
+const mollieForeignKeys = Object.fromEntries(
+  Object.entries(mollieLinks).map(([table, columns]) => [
+    table,
+    columns.map((column) => ({
+      column,
+      referencedTable: (
+        {
+          balance_id: "balances",
+          invoice_id: "invoices",
+          settlement_id: "settlements",
+          payment_id: "payments",
+        } as Record<string, string>
+      )[column]!,
+      referencedColumn: "id",
+    })),
+  ]),
+);
+
+function prepareMollie(
+  raw: { apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!key) return invalid("enter a Mollie advanced access token");
+  return {
+    kind: "mollie",
+    settings: { mollie: {} },
+    secret: key,
+    workspaceId,
+  };
+}
+
+function discoverMollie(s: { mollie: { apiKey?: string } }, secret: string) {
+  const readable = (name: string) =>
+    !secret.includes("settlements-only") ||
+    name === "settlements" ||
+    name === "current_settlements";
+  return {
+    discovery: apiDiscovery(
+      mollieObjects,
+      mollieForeignKeys,
+      readable,
+      (name) =>
+        "Mollie token needs " +
+        mollieScopes
+          .get(name)!
+          .split(" ")
+          .filter((scope) => scope !== "settlements.read")
+          .join(", "),
+    ),
+    settings: s,
+  };
+}
 
 const stripeObjects = [
   object(
@@ -7424,6 +7559,7 @@ const shopifyObjects: [
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
+  ["order_journeys", 1240, [["order_id", "orders"]]],
   [
     "order_lines",
     2875,
@@ -7445,8 +7581,37 @@ const shopifyObjects: [
     ],
   ],
   [
+    "fulfillment_lines",
+    2650,
+    [
+      ["order_id", "orders"],
+      ["fulfillment_id", "fulfillments"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  [
+    "refund_restock_items",
+    70,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  [
     "refund_lines",
     71,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+      ["shipping_line_id", "shipping_lines"],
+    ],
+  ],
+  [
+    "sales",
+    3310,
     [
       ["order_id", "orders"],
       ["refund_id", "refunds"],
@@ -7462,6 +7627,16 @@ const shopifyObjects: [
     [
       ["return_id", "returns"],
       ["line_item_id", "order_lines"],
+    ],
+  ],
+  ["abandoned_checkouts", 210, []],
+  [
+    "abandoned_checkout_lines",
+    388,
+    [
+      ["checkout_id", "abandoned_checkouts"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
     ],
   ],
   ["customers", 918, []],
@@ -7483,8 +7658,19 @@ const shopifyObjects: [
       ["location_id", "locations"],
     ],
   ],
+  ["purchase_orders", 31, [["location_id", "locations"]]],
+  [
+    "purchase_order_lines",
+    164,
+    [
+      ["purchase_order_id", "purchase_orders"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
+  ["gift_cards", 26, [["order_id", "orders"]]],
+  ["payments_balances", 2, []],
   ["payouts", 180, []],
   [
     "balance_transactions",
@@ -7503,14 +7689,25 @@ const shopifyTables = (): ApiObject[] => [
 ];
 const shopifyOrderTables = [
   "orders",
+  "order_journeys",
   "order_lines",
   "shipping_lines",
   "order_transactions",
   "refunds",
   "fulfillments",
+  "fulfillment_lines",
+  "refund_restock_items",
   "refund_lines",
+  "sales",
   "returns",
   "return_lines",
+];
+
+const shopifyProtectedTables = [
+  ...shopifyOrderTables,
+  "abandoned_checkouts",
+  "abandoned_checkout_lines",
+  "customers",
 ];
 
 /** shopify.go's shopifyLacks: a table unavailable without scope. */
@@ -7618,6 +7815,7 @@ function prepareShopify(
       shopify: {
         ...store,
         ...(clientId ? { clientId } : {}),
+        ...(raw.sales === true ? { sales: true } : {}),
       },
     },
     secret,
@@ -7639,10 +7837,11 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
     );
   }
   if (secret.includes("noprotected"))
-    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+    lack(SHOPIFY_PROTECTED, ...shopifyProtectedTables);
   if (secret.includes("nopayments"))
     lack(
       "the store doesn't use Shopify Payments",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -7667,9 +7866,9 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
 // protected customer data (orders and customers can't be read),
 // "nopayments" is a store without Shopify Payments, "hidden" reads
 // customers without their names (a warning), and "nothing" has none of the
-// scopes Helix reads with.
+// scopes Helix reads with. The sales table is there only when it is chosen.
 function discoverShopify(
-  s: { shop?: string; clientId?: string },
+  s: ShopifyConnectorConfig,
   secret: string,
 ): ConnectorDiscovery | SourceError {
   const shop = s.shop || "";
@@ -7697,7 +7896,7 @@ function discoverShopify(
   if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
-    shopifyTables(),
+    shopifyTables().filter((t) => t.name !== "sales" || s.sales),
     Object.fromEntries(
       shopifyObjects.map(([name, , links]) => [
         name,
@@ -8153,6 +8352,21 @@ const klaviyoObjects = [
     9310,
   ),
   object(
+    "flow_message_monthly",
+    ["flow_message_id", "send_channel", "month"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "month",
+      "flow_id",
+      "window_start",
+      "window_end",
+      "conversion_metric_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    480,
+  ),
+  object(
     "metrics",
     "id",
     [
@@ -8266,10 +8480,11 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   flow_actions: [fk("flow_id", "flows", "id")],
   flow_messages: [fk("flow_action_id", "flow_actions", "id")],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [
     fk("metric_id", "metrics", "id"),
     fk("profile_id", "profiles", "id"),
-    fk("attributed_campaign_message_id", "campaign_messages", "id"),
+    fk("attributed_campaign_id", "campaign_messages", "id"),
     fk("attributed_flow_message_id", "flow_messages", "id"),
   ],
   metric_daily: [fk("metric_id", "metrics", "id")],
@@ -8411,7 +8626,11 @@ function discoverKlaviyo(
       : {}),
     ...(!filled.conversionMetricId
       ? Object.fromEntries(
-          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+          [
+            "campaign_message_stats",
+            "flow_message_daily",
+            "flow_message_monthly",
+          ].map((t) => [
             t,
             "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
           ]),
@@ -8495,6 +8714,27 @@ const META_ADS_ID_COLUMNS = [
 ];
 const metaAdsObjects = [
   object(
+    "ad_invoices",
+    "invoice_node_id",
+    [
+      "invoice_node_id",
+      "business_id",
+      "ad_account_ids",
+      "type",
+      "account_id",
+      "invoice_number",
+      "invoice_date",
+      "billing_period",
+      "amount",
+      "currency",
+      "due_date",
+      "amount_due",
+      "amount_due_currency",
+      "payment_status",
+    ],
+    2,
+  ),
+  object(
     "ad_accounts",
     "account_id",
     [
@@ -8510,6 +8750,8 @@ const metaAdsObjects = [
       "amount_spent",
       "spend_cap",
       "created_time",
+      "balance",
+      "min_daily_budget",
     ],
     2,
   ),
@@ -8535,6 +8777,11 @@ const metaAdsObjects = [
       "stop_time",
       "created_time",
       "updated_time",
+      "special_ad_category",
+      "smart_promotion_type",
+      "source_campaign_id",
+      "pacing_type",
+      "issues_info",
     ],
     14,
   ),
@@ -8562,6 +8809,16 @@ const metaAdsObjects = [
       "end_time",
       "created_time",
       "updated_time",
+      "configured_status",
+      "budget_remaining",
+      "daily_min_spend_target",
+      "daily_spend_cap",
+      "lifetime_min_spend_target",
+      "lifetime_spend_cap",
+      "is_dynamic_creative",
+      "pacing_type",
+      "learning_stage_info",
+      "issues_info",
     ],
     38,
   ),
@@ -8580,6 +8837,12 @@ const metaAdsObjects = [
       "effective_status",
       "created_time",
       "updated_time",
+      "bid_amount",
+      "conversion_domain",
+      "source_ad_id",
+      "preview_shareable_link",
+      "ad_review_feedback",
+      "issues_info",
     ],
     112,
   ),
@@ -8597,8 +8860,10 @@ const metaAdsObjects = [
       "link_url",
       "url_tags",
       "image_url",
+      "image_hash",
       "thumbnail_url",
       "video_id",
+      "product_set_id",
       "effective_object_story_id",
       "instagram_permalink_url",
       "status",
@@ -8747,6 +9012,9 @@ const metaAdsObjects = [
               "objective",
               "optimization_goal",
               "attribution_setting",
+              "quality_ranking",
+              "engagement_rate_ranking",
+              "conversion_rate_ranking",
             ]),
         "account_currency",
         "impressions",
@@ -8775,6 +9043,10 @@ const metaAdsObjects = [
               "video_p100_watched",
               "video_thruplay_watched",
               "video_avg_time_watched",
+              "unique_clicks",
+              "unique_inline_link_clicks",
+              "social_spend",
+              "inline_post_engagement",
             ]),
       ],
       rows,
@@ -8844,6 +9116,7 @@ const metaAdsObjects = [
   ),
 ];
 const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ad_invoices: [fk("account_id", "ad_accounts")],
   campaigns: [fk("account_id", "ad_accounts")],
   ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
   ads: [
@@ -8982,6 +9255,7 @@ function prepareMetaAds(
         ...(ids.length ? { adAccountIds: ids } : {}),
         historyStart,
         ...(raw.productInsights ? { productInsights: true } : {}),
+        monthlyInvoices: raw.monthlyInvoices,
         ...(months > 2 ? { productMonths: months } : {}),
         ...(breakdowns.length ? { breakdowns } : {}),
         ...(catalogs.length ? { catalogIds: catalogs } : {}),
@@ -9052,6 +9326,7 @@ function discoverMetaAds(
   const listed = metaAdsObjects.filter(
     (o) =>
       (s.productInsights || o.name !== "ad_insights_product_daily") &&
+      (s.monthlyInvoices || o.name !== "ad_invoices") &&
       (catalogs.length ||
         !["product_catalogs", "product_items"].includes(o.name)) &&
       META_ADS_BREAKDOWN_OPTIONS.every(
@@ -9126,7 +9401,7 @@ const googleAdsTables: {
     [
       "customers",
       ["customer_id"],
-      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id",
+      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id optimization_score tracking_url_template final_url_suffix",
       {},
       false,
       3,
@@ -9134,7 +9409,7 @@ const googleAdsTables: {
     [
       "campaigns",
       ["campaign_id"],
-      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas",
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros bidding_strategy_id target_cpa_micros target_roas maximize_conversions_target_cpa_micros maximize_conversion_value_target_roas primary_status_reasons bidding_strategy_system_status ad_serving_optimization_status experiment_type payment_mode optimization_score tracking_url_template final_url_suffix target_google_search target_search_network target_content_network target_partner_search_network",
       {},
       false,
       14,
@@ -9142,7 +9417,7 @@ const googleAdsTables: {
     [
       "ad_groups",
       ["ad_group_id"],
-      "ad_group_id campaign_id name status type cpc_bid_micros",
+      "ad_group_id campaign_id name status type cpc_bid_micros primary_status primary_status_reasons ad_rotation_mode target_cpa_micros target_roas effective_target_cpa_micros effective_target_roas tracking_url_template final_url_suffix",
       { campaign_id: "campaigns" },
       false,
       41,
@@ -9158,7 +9433,7 @@ const googleAdsTables: {
     [
       "ads",
       ["ad_group_id", "ad_id"],
-      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
+      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions primary_status primary_status_reasons",
       { ad_group_id: "ad_groups" },
       false,
       96,
@@ -9166,7 +9441,7 @@ const googleAdsTables: {
     [
       "keywords",
       ["ad_group_id", "criterion_id"],
-      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score",
+      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score system_serving_status approval_status disapproval_reasons primary_status primary_status_reasons bid_modifier effective_cpc_bid_micros final_urls",
       { ad_group_id: "ad_groups" },
       false,
       318,
@@ -9270,7 +9545,7 @@ const googleAdsTables: {
     [
       "campaign_daily",
       ["campaign_id", "date"],
-      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      `campaign_id ${GOOGLE_ADS_METRICS} search_impression_share search_top_impression_share search_absolute_top_impression_share search_budget_lost_impression_share search_rank_lost_impression_share content_impression_share content_budget_lost_impression_share content_rank_lost_impression_share`,
       { campaign_id: "campaigns" },
       true,
       5110,
@@ -9779,6 +10054,12 @@ const amazonTables: {
   ...(
     [
       ["fba_fee_estimates", ["sku", "amazon_store"], "snapshot", 96],
+      [
+        "fba_inventory_ledger",
+        ["date", "location", "fnsku", "msku", "disposition", "store"],
+        "dated",
+        4500,
+      ],
       ["storage_fees", ["month", "fnsku", "fulfillment_center"], "dated", 240],
       [
         "long_term_storage_fees",
@@ -10115,6 +10396,467 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- eBay
+
+// ebay.go's tables, in ebayTables' order, with the columns its rows write
+// and the scope (after ebayScopePrefix) the read that fills them needs.
+const EBAY_SCOPE_PREFIX = "https://api.ebay.com/oauth/api_scope/";
+const ebayTables: (ApiObject & { scope: string })[] = (
+  [
+    [
+      "orders",
+      ["order_id"],
+      "sell.fulfillment.readonly",
+      1840,
+      [
+        "order_id",
+        "created_at",
+        "last_modified_at",
+        "order_fulfillment_status",
+        "order_payment_status",
+        "currency",
+        "total",
+        "total_due_seller",
+        "total_due_seller_currency",
+        "total_marketplace_fee",
+        "total_marketplace_fee_currency",
+        "ship_to_country",
+      ],
+    ],
+    [
+      "order_line_items",
+      ["line_item_id"],
+      "sell.fulfillment.readonly",
+      2310,
+      [
+        "line_item_id",
+        "order_id",
+        "order_created_at",
+        "legacy_item_id",
+        "sku",
+        "title",
+        "quantity",
+        "currency",
+        "total",
+      ],
+    ],
+    [
+      "shipping_fulfillments",
+      ["order_id", "fulfillment_id"],
+      "sell.fulfillment.readonly",
+      212,
+      [
+        "order_id",
+        "fulfillment_id",
+        "order_created_at",
+        "shipped_at",
+        "shipping_carrier_code",
+        "shipment_tracking_number",
+      ],
+    ],
+    [
+      "shipping_fulfillment_line_items",
+      ["order_id", "fulfillment_id", "line_item_id"],
+      "sell.fulfillment.readonly",
+      268,
+      ["order_id", "fulfillment_id", "line_item_id", "order_created_at"],
+    ],
+    [
+      "payment_disputes",
+      ["payment_dispute_id"],
+      "sell.payment.dispute",
+      9,
+      [
+        "payment_dispute_id",
+        "order_id",
+        "status",
+        "reason",
+        "open_date",
+        "closed_date",
+        "amount",
+        "currency",
+      ],
+    ],
+    [
+      "transactions",
+      ["transaction_key"],
+      "sell.finances",
+      4120,
+      [
+        "transaction_key",
+        "transaction_id",
+        "transaction_type",
+        "transaction_status",
+        "transaction_date",
+        "booking_entry",
+        "amount",
+        "currency",
+        "order_id",
+        "payout_id",
+      ],
+    ],
+    [
+      "transaction_fees",
+      ["transaction_key", "line_item_id", "fee_index"],
+      "sell.finances",
+      5480,
+      [
+        "transaction_key",
+        "transaction_id",
+        "transaction_type",
+        "transaction_date",
+        "line_item_id",
+        "fee_index",
+        "kind",
+        "fee_type",
+        "amount",
+        "currency",
+      ],
+    ],
+    [
+      "payouts",
+      ["payout_id"],
+      "sell.finances",
+      104,
+      [
+        "payout_id",
+        "payout_status",
+        "payout_date",
+        "amount",
+        "currency",
+        "transaction_count",
+      ],
+    ],
+    [
+      "seller_funds",
+      ["user_id"],
+      "sell.finances",
+      1,
+      [
+        "user_id",
+        "total_funds",
+        "processing_funds",
+        "available_funds",
+        "funds_on_hold",
+        "currency",
+      ],
+    ],
+    [
+      "returns",
+      ["return_id"],
+      "sell.return.read",
+      46,
+      [
+        "return_id",
+        "order_id",
+        "requested_at",
+        "closed_at",
+        "requester",
+        "status",
+      ],
+    ],
+    [
+      "return_line_items",
+      ["return_line_item_id"],
+      "sell.return.read",
+      48,
+      [
+        "return_line_item_id",
+        "return_id",
+        "line_item_id",
+        "order_id",
+        "requested_quantity",
+        "reason",
+      ],
+    ],
+    [
+      "cancellations",
+      ["cancellation_id"],
+      "sell.cancellation.read",
+      31,
+      [
+        "cancellation_id",
+        "kind",
+        "order_id",
+        "requested_at",
+        "requester",
+        "reason",
+        "status",
+      ],
+    ],
+    [
+      "cancellation_line_items",
+      ["cancellation_line_item_id"],
+      "sell.cancellation.read",
+      33,
+      [
+        "cancellation_line_item_id",
+        "cancellation_id",
+        "line_item_id",
+        "order_id",
+        "requested_quantity",
+        "cancelled_quantity",
+      ],
+    ],
+    [
+      "inquiries",
+      ["inquiry_id"],
+      "sell.inquiry.read",
+      14,
+      ["inquiry_id", "kind", "order_id", "created_at", "initiator", "status"],
+    ],
+    [
+      "inquiry_line_items",
+      ["inquiry_line_item_id"],
+      "sell.inquiry.read",
+      14,
+      [
+        "inquiry_line_item_id",
+        "inquiry_id",
+        "line_item_id",
+        "order_id",
+        "quantity",
+      ],
+    ],
+    [
+      "feedback",
+      ["feedback_id"],
+      "commerce.feedback.readonly",
+      1290,
+      [
+        "feedback_id",
+        "entered_at",
+        "comment_type",
+        "comment_text",
+        "line_item_id",
+        "listing_id",
+        "listing_title",
+      ],
+    ],
+    [
+      "feedback_rating_summary",
+      ["rating_type", "user_role", "period_days"],
+      "commerce.feedback.readonly",
+      7,
+      ["rating_type", "user_role", "period_days", "metrics", "distribution"],
+    ],
+  ] as [string, string[], string, number, string[]][]
+).map(([name, key, scope, rows, columns]) => ({
+  ...object(name, key, columns, rows),
+  scope,
+}));
+const ebayFk = (column: string, table: string, referenced = column) => ({
+  column,
+  referencedTable: table,
+  referencedColumn: referenced,
+});
+// ebayForeignKeys.
+const ebayForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  order_line_items: [ebayFk("order_id", "orders")],
+  shipping_fulfillments: [ebayFk("order_id", "orders")],
+  shipping_fulfillment_line_items: [
+    ebayFk("order_id", "orders"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  payment_disputes: [ebayFk("order_id", "orders")],
+  transactions: [ebayFk("order_id", "orders"), ebayFk("payout_id", "payouts")],
+  transaction_fees: [
+    ebayFk("transaction_key", "transactions"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  returns: [ebayFk("order_id", "orders")],
+  return_line_items: [
+    ebayFk("return_id", "returns"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  cancellations: [ebayFk("order_id", "orders")],
+  cancellation_line_items: [
+    ebayFk("cancellation_id", "cancellations"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  inquiries: [ebayFk("order_id", "orders")],
+  inquiry_line_items: [
+    ebayFk("inquiry_id", "inquiries"),
+    ebayFk("line_item_id", "order_line_items"),
+  ],
+  feedback: [ebayFk("line_item_id", "order_line_items")],
+};
+// ebay.go's isSpaceOrControl, on any rune.
+const ebayNoSpace = (v: string) => [...v].some((c) => c <= " " || c === "\x7f");
+
+// ebay.go's Prepare and ebaySecretOf, in their words; the secret is stored
+// as their JSON, as EbaySecret seals it.
+function prepareEbay(
+  raw: EbayConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const clientId = String(raw.clientId || "").trim();
+  if (!clientId)
+    return invalid(
+      "enter the keyset's App ID (Client ID), under Application Keys",
+    );
+  if (clientId.includes("-SBX-"))
+    return invalid(
+      "that is a Sandbox App ID; enter your Production keyset's App ID",
+    );
+  if (clientId.length > 200 || ebayNoSpace(clientId))
+    return invalid(
+      "enter the keyset's App ID as eBay shows it, under Application Keys",
+    );
+  const today = utcMidnight(new Date());
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
+  else {
+    const start = new Date(historyStart + "T00:00:00Z");
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+      isNaN(start.getTime()) ||
+      isoDay(start) !== historyStart
+    )
+      return invalid("enter the history start as a date, YYYY-MM-DD");
+    if (start > today)
+      return invalid("the history start can't be in the future");
+    if (historyStart < "2015-01-01")
+      return invalid("the history start can't be before 2015-01-01");
+  }
+  const secret = {
+    client_secret: String(raw.clientSecret || "").trim(),
+    refresh_token: String(raw.refreshToken || "").trim(),
+    signing_key: String(raw.signingPrivateKey || "").trim(),
+    signing_jwe: String(raw.signingJwe || "").trim(),
+  };
+  const { client_secret: cert, refresh_token: token } = secret;
+  if (
+    !secret.client_secret &&
+    !token &&
+    !secret.signing_key &&
+    !secret.signing_jwe
+  )
+    return invalid("enter the keyset's Cert ID and the refresh token");
+  if (!cert || !token)
+    return invalid(
+      "enter the Cert ID and the refresh token together: a change to any secret needs both",
+    );
+  if (cert.startsWith("SBX-"))
+    return invalid(
+      "that is a Sandbox Cert ID; enter your Production keyset's Cert ID",
+    );
+  if (cert.length > 200 || ebayNoSpace(cert))
+    return invalid(
+      "enter the keyset's Cert ID (Client Secret) as eBay shows it",
+    );
+  if (token.startsWith("AgAAAA"))
+    return invalid(
+      "that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+    );
+  if (token.length < 20 || token.length > 8000 || ebayNoSpace(token))
+    return invalid(
+      "enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+    );
+  if (!secret.signing_key !== !secret.signing_jwe)
+    return invalid("enter the signing key's private key and its JWE together");
+  if (secret.signing_key) {
+    if (secret.signing_key.includes("bad"))
+      return invalid(
+        "the signing key isn't a private key eBay's Key Management API made; paste its privateKey as returned",
+      );
+    if (
+      secret.signing_jwe.split(".").length !== 5 ||
+      ebayNoSpace(secret.signing_jwe)
+    )
+      return invalid(
+        "enter the signing key's JWE as the Key Management API returned it (five parts joined by dots)",
+      );
+  }
+  return {
+    kind: "ebay",
+    settings: { ebay: { clientId, historyStart } },
+    secret: JSON.stringify(
+      Object.fromEntries(Object.entries(secret).filter(([, v]) => v)),
+    ),
+    workspaceId,
+  };
+}
+
+/** The stored eBay secret, as the config's fields name them. */
+export function ebaySecretParts(secret: string) {
+  try {
+    const p = JSON.parse(secret) as Record<string, string | undefined>;
+    return {
+      clientSecret: p.client_secret || "",
+      refreshToken: p.refresh_token || "",
+      signingPrivateKey: p.signing_key || "",
+      signingJwe: p.signing_jwe || "",
+    };
+  } catch {
+    return {
+      clientSecret: "",
+      refreshToken: "",
+      signingPrivateKey: "",
+      signingJwe: "",
+    };
+  }
+}
+
+/** The seller a stored eBay secret reads, which an edit never changes. */
+export const ebaySeller = (secret: string) =>
+  ebaySecretParts(secret).refreshToken.includes("otherseller")
+    ? "other-shop"
+    : "acme-shop";
+
+// ebay.go's Discover and ebayWarnings, in their words.
+function discoverEbay(
+  s: EbayConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const parts = ebaySecretParts(secret);
+  if (parts.refreshToken.includes("bad"))
+    return {
+      ...refused(
+        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, and the token eBay's User Tokens page shows is only an access token. Get a new one with eBay's authorization code grant and enter it with the Cert ID",
+      ),
+      rejected: true,
+    };
+  if (parts.clientSecret.includes("bad"))
+    return {
+      ...refused(
+        "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys",
+      ),
+      rejected: true,
+    };
+  const lacks = new Set([
+    ...(parts.refreshToken.includes("nofinance") ? ["sell.finances"] : []),
+    ...(parts.refreshToken.includes("noreturns") ? ["sell.return.read"] : []),
+  ]);
+  const unsigned =
+    parts.refreshToken.includes("euseller") && !parts.signingPrivateKey;
+  const why = (name: string) => {
+    const t = ebayTables.find((t) => t.name === name)!;
+    if (lacks.has(t.scope))
+      return `the refresh token lacks the ${EBAY_SCOPE_PREFIX}${t.scope} scope; grant it to the keyset and enter a new refresh token`;
+    if (unsigned && t.scope === "sell.finances")
+      return "eBay requires signed Finances requests for sellers in the EU and the UK; create a signing key with eBay's Key Management API and enter its private key and JWE";
+    return "";
+  };
+  const d = apiDiscovery(ebayTables, ebayForeignKeys, (n) => !why(n), why);
+  if (forSync) return d;
+  const today = utcMidnight(new Date()),
+    start = s.historyStart || "",
+    orders = isoDay(yearsBack(today, 2)),
+    finances = isoDay(yearsBack(today, 5));
+  const cases = new Date(today);
+  cases.setUTCMonth(cases.getUTCMonth() - 18);
+  return start < orders
+    ? {
+        ...d,
+        warnings: [
+          `the history start is before what eBay serves: orders are read from ${orders}, returns, cancellations, inquiries and payment disputes from ${isoDay(cases)}, and Finances from ${start < finances ? finances : start}`,
+        ],
+      }
+    : d;
+}
+
 // ---------------------------------------------------------------- Triple Whale
 
 // triple_whale.go's Discover: its tables, keys and columns.
@@ -10161,6 +10903,48 @@ const tripleWhaleObjects: ApiObject[] = [
     9_840,
   ),
 ];
+
+// triple_whale_campaign.go's tables, read where the connector asks for them.
+const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
+  s.campaigns
+    ? [
+        ...tripleWhaleObjects,
+        object(
+          "campaign_daily",
+          ["shop_id", "day", "channel", "account_id", "campaign_id"],
+          [
+            "shop_id",
+            "day",
+            "channel",
+            "account_id",
+            "campaign_id",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+          ],
+          5_110,
+        ),
+        object(
+          "campaign_days",
+          ["shop_id", "day"],
+          [
+            "shop_id",
+            "day",
+            "currency",
+            "timezone",
+            "spend",
+            "impressions",
+            "clicks",
+            "source_rows",
+            "status",
+          ],
+          365,
+        ),
+      ]
+    : tripleWhaleObjects;
 
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
 function dayIn(timeZone: string, daysAgo = 0) {
@@ -10214,14 +10998,22 @@ function prepareTripleWhale(
     );
   return {
     kind: "triple_whale",
-    settings: { tripleWhale: { shopId, currency, timezone, historyStart } },
+    settings: {
+      tripleWhale: {
+        shopId,
+        currency,
+        timezone,
+        historyStart,
+        ...(raw.campaigns && { campaigns: true }),
+      },
+    },
     secret,
     workspaceId,
   };
 }
 
 // triple_whale.go's Discover, which reads yesterday first and counts each
-// table's rows. A shop ID containing "missing" is a store the key's account
+// table's rows but the campaigns'. A shop ID containing "missing" is a store the key's account
 // hasn't connected, "refused" one Triple Whale won't take, and a key
 // containing "limited" one past its rate limit: each fails the test, in the
 // backend's words.
@@ -10242,16 +11034,164 @@ function discoverTripleWhale(
     return refused(
       `Triple Whale failed its daily_spend report for ${dayIn(s.timezone!, 1)} (HTTP 500); check that the shop ID ${JSON.stringify(shop)} is a store this API key's account has connected, else Helix will retry`,
     );
-  const d = apiDiscovery(tripleWhaleObjects, {}, () => true);
+  const d = apiDiscovery(tripleWhaleTables(s), {}, () => true);
   return {
     ...d,
-    tables: d.tables!.map((t) => ({
-      ...t,
-      estimatedRows: String(
-        tripleWhaleObjects.find((o) => o.name === t.name)!.rows,
-      ),
-    })),
+    tables: d.tables!.map((t) => {
+      const counted = tripleWhaleObjects.find((o) => o.name === t.name);
+      return counted ? { ...t, estimatedRows: String(counted.rows) } : t;
+    }),
   };
+}
+
+// ---------------------------------------------------------------- PayPal
+
+const paypalObjects: ApiObject[] = [
+  object(
+    "transactions",
+    ["transaction_id", "transaction_event_code"],
+    [
+      "transaction_id",
+      "transaction_event_code",
+      "transaction_initiation_date",
+      "transaction_updated_date",
+      "transaction_status",
+      "amount",
+      "currency_code",
+      "fee",
+      "fee_currency_code",
+      "paypal_reference_id",
+      "paypal_reference_id_type",
+      "invoice_id",
+    ],
+    3,
+  ),
+  object(
+    "balances",
+    ["as_of_time", "currency_code"],
+    [
+      "as_of_time",
+      "currency_code",
+      "last_refresh_time",
+      "is_primary",
+      "total_balance",
+      "available_balance",
+      "withheld_balance",
+    ],
+    2,
+  ),
+  object(
+    "disputes",
+    "dispute_id",
+    [
+      "dispute_id",
+      "create_time",
+      "update_time",
+      "status",
+      "reason",
+      "dispute_state",
+      "lifecycle_stage",
+      "channel",
+      "amount",
+      "currency_code",
+      "asset_symbol",
+      "asset_quantity",
+      "seller_transaction_ids",
+      "outcome_code",
+      "amount_refunded",
+      "refund_currency_code",
+    ],
+    2,
+  ),
+  object(
+    "balance_net_summary",
+    ["from_date", "to_date"],
+    [
+      "from_date",
+      "to_date",
+      "last_refresh_date",
+      "reconciliation_passed",
+      "balance_summary",
+      "net_activity",
+    ],
+    1,
+  ),
+  object(
+    "daily_summary",
+    ["from_date", "to_date"],
+    ["from_date", "to_date", "currencies", "summaries"],
+    1,
+  ),
+];
+
+const paypalDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
+const paypalISO = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function paypalStart(value: string): number | null {
+  const earliest = new Date();
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 3);
+  const start = Date.parse(value);
+  return paypalDateTime.test(value) && start > earliest.getTime()
+    ? start
+    : null;
+}
+
+// An empty end means "up to the latest PayPal serves".
+function paypalEnd(value: string, start: number): number | null {
+  const latest = Date.now() - 3 * 3600_000;
+  if (value && !paypalDateTime.test(value)) return null;
+  const end = value ? Date.parse(value) : latest;
+  return end > start && end <= latest ? end : null;
+}
+
+function preparePaypal(
+  raw: PayPalConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const trimmed = (v?: string) => String(v || "").trim(),
+    clientId = trimmed(raw.clientId),
+    secret = trimmed(raw.clientSecret),
+    startDate = trimmed(raw.startDate),
+    endDate = trimmed(raw.endDate);
+  if (!clientId || /[:\r\n]/.test(clientId))
+    return invalid("enter a PayPal app client ID");
+  if (!secret) return invalid("enter the PayPal app client secret");
+  const start = paypalStart(startDate);
+  if (start === null)
+    return invalid(
+      "enter a PayPal start date in RFC 3339 (whole seconds) within the last three years",
+    );
+  const end = paypalEnd(endDate, start);
+  if (end === null)
+    return invalid(
+      "the PayPal end date must follow the start and be at least three hours ago",
+    );
+  return {
+    kind: "paypal",
+    settings: {
+      paypal: {
+        clientId,
+        startDate: paypalISO(start),
+        endDate: endDate ? paypalISO(end) : "",
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+function discoverPaypal(s: { paypal: PayPalConnectorConfig }, secret: string) {
+  if (secret.includes("bad"))
+    return refused("check the PayPal app client ID and secret");
+  const discovery = apiDiscovery(
+    paypalObjects,
+    {},
+    (name) => name !== "disputes" || !secret.includes("no-disputes"),
+    () => "enable PayPal seller disputes read permission for the app",
+  );
+  return { discovery, settings: s };
 }
 
 // ---------------------------------------------------------------- sevdesk
@@ -11079,6 +12019,7 @@ const apolloScopes: Record<string, string> = {
 type RestStream = {
   name: string;
   key: string[];
+  empty_keys?: string[];
   columns?: string[];
   project?: Record<string, string>;
   total_rows?: string;
@@ -11096,6 +12037,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    format?: string;
   };
 };
 
@@ -11106,10 +12048,10 @@ const restFields = {
       " ",
     ),
   stream:
-    "name path method rows key columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
+    "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start".split(" "),
+  window: "days column timezone completed_days history_start format".split(" "),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -11195,8 +12137,30 @@ export function restDefinition(definitionJson = ""): RestDefinition | string {
 function restTablesError(d: RestDefinition) {
   if (d.child?.name.toLowerCase() === d.root.name.toLowerCase())
     return "REST root and child need different table names, and upper and lower case don't tell them apart";
+  const emptyKeys = restEmptyKeysError(d);
+  if (emptyKeys) return emptyKeys;
+  if (d.window?.format && d.window.format !== "rfc3339")
+    return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+}
+
+// rest.go's checks of empty_keys; a child is keyed by its parent's key too.
+function restEmptyKeysError({ root, child }: RestDefinition) {
+  for (const [at, t, parts] of [
+    ["root", root, 0],
+    ["child", child, root.key.length],
+  ] as const) {
+    const empty = t?.empty_keys ?? [];
+    if (
+      t &&
+      empty.length &&
+      (parts + t.key.length < 2 ||
+        new Set(empty).size !== empty.length ||
+        !empty.every((k) => t.key.includes(k)))
+    )
+      return `REST definition field ${at}.empty_keys must list different key columns of a composite key`;
+  }
 }
 
 // rest.go's checks of window.history_start.
@@ -11372,6 +12336,8 @@ export function prepare(
   const kind = set[0]!,
     raw = c[field(kind)] || {};
   switch (kind) {
+    case "mollie":
+      return prepareMollie(raw, workspaceId);
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
       const key = String(raw.apiKey || "").trim();
@@ -12111,10 +13077,74 @@ export function prepare(
       return prepareMetaAds(raw, workspaceId);
     case "google_ads":
       return prepareGoogleAds(raw, workspaceId);
+    case "microsoft_ads": {
+      const clientId = String(raw.clientId || "")
+        .trim()
+        .toLowerCase();
+      const customerId = String(raw.customerId || "").trim();
+      const accountId = String(raw.accountId || "").trim();
+      const historyStart = String(raw.historyStart || "").trim();
+      if (
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(clientId) ||
+        ![customerId, accountId].every(
+          (id) =>
+            /^[1-9][0-9]*$/.test(id) &&
+            BigInt(id) <= BigInt("9223372036854775807"),
+        )
+      ) {
+        return invalid(
+          "enter the Entra application ID and numeric Microsoft Advertising customer and account IDs",
+        );
+      }
+      const start = new Date(historyStart + "T00:00:00Z"),
+        settled = isoDay(new Date(Date.now() - 2 * 86_400_000));
+      if (
+        historyStart &&
+        (isNaN(start.getTime()) ||
+          isoDay(start) !== historyStart ||
+          historyStart > settled)
+      )
+        return invalid(
+          "history start must be YYYY-MM-DD and at least two days ago",
+        );
+      const secret = String(raw.credentialsJson || "").trim();
+      try {
+        const grant = JSON.parse(secret);
+        if (
+          !["client_secret", "refresh_token", "developer_token"].every(
+            (key) =>
+              typeof grant?.[key] === "string" &&
+              /^[!-~]+$/.test(grant[key].trim()),
+          )
+        )
+          throw new Error();
+      } catch {
+        return invalid(
+          "enter the Microsoft Ads client secret, refresh token and developer token",
+        );
+      }
+      return {
+        kind,
+        settings: {
+          microsoftAds: {
+            clientId,
+            customerId,
+            accountId,
+            ...(historyStart ? { historyStart } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
     case "triple_whale":
       return prepareTripleWhale(raw, workspaceId);
+    case "paypal":
+      return preparePaypal(raw, workspaceId);
+    case "ebay":
+      return prepareEbay(raw, workspaceId);
     case "sevdesk": {
       // sevdesk.go's checks: 32 hexadecimal characters, and tables it has,
       // kept in its tables' order.
@@ -12538,8 +13568,36 @@ export function discover(
   }
   if ("googleAds" in s)
     return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("microsoftAds" in s) {
+    // A refresh token containing "expired" is past its 90 days, and a client
+    // secret containing "bad" is refused, as microsoft_ads.go says each.
+    const grant = JSON.parse(src.secret);
+    if (grant.client_secret.includes("bad"))
+      return {
+        ...refused(
+          "Microsoft doesn't accept this application ID and client secret, or the secret expired; check them and enter them again",
+        ),
+        rejected: true,
+      };
+    if (grant.refresh_token.includes("expired"))
+      return {
+        ...refused(
+          "Microsoft no longer accepts the refresh token: one lasts about 90 days, less if it is revoked; get a new refresh token and enter it with the client secret and developer token",
+        ),
+        rejected: true,
+      };
+    return {
+      discovery: apiDiscovery(microsoftAdsObjects, {}, () => true),
+      settings: s,
+    };
+  }
+  if ("paypal" in s) return discoverPaypal(s, src.secret);
   if ("amazonSeller" in s) {
     const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("ebay" in s) {
+    const d = discoverEbay(s.ebay, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -12561,6 +13619,7 @@ export function discover(
       ...refused(
         (
           {
+            mollie: "Mollie rejected this access token",
             stripe: "Stripe rejected this key; check it and test again",
             workos: "WorkOS rejected this key; check it and test again",
             posthog:
@@ -12599,6 +13658,7 @@ export function discover(
       ),
       rejected: true,
     };
+  if ("mollie" in s) return discoverMollie(s, src.secret);
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
@@ -12948,6 +14008,7 @@ export function hint(src: Source) {
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
+  if (src.kind === "mollie") return "Mollie advanced access token";
   // An Attio token has no prefix: only its last four characters.
   if (
     src.kind === "attio" ||
@@ -12985,11 +14046,20 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  if (src.kind === "paypal") return "";
+  if (src.kind === "microsoft_ads") return "Microsoft Ads OAuth";
   // The refresh token's prefix and last four characters, as
   // amazon_seller.go's Hint.
   if (src.kind === "amazon_seller") {
     const token = amazonSecretPair(src.secret).refreshToken;
     return token.length < 12 ? "…" : "Atzr|…" + token.slice(-4);
+  }
+  // ebay.go's Hint: the refresh token's prefix and last four characters.
+  if (src.kind === "ebay") {
+    const token = ebaySecretParts(src.secret).refreshToken;
+    return token.length < 12
+      ? "…"
+      : (token.startsWith("v^1.1#") ? "v^1.1#" : "") + "…" + token.slice(-4);
   }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
@@ -13116,6 +14186,7 @@ export function syncTables(
     : (shops[src.kind] ??
       (
         {
+          mollie: mollieObjects,
           stripe: stripeObjects,
           workos: workosObjects,
           posthog: posthogObjects,
@@ -13157,7 +14228,10 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
-          triple_whale: tripleWhaleObjects,
+          ...("tripleWhale" in s && {
+            triple_whale: tripleWhaleTables(s.tripleWhale),
+          }),
+          paypal: paypalObjects,
           sevdesk: sevdeskObjects,
           dealhub: dealhubObjects,
           apollo: apolloObjects,
@@ -13173,12 +14247,14 @@ export function syncTables(
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
           shopify: shopifyTables(),
           meta_ads: metaAdsObjects,
+          microsoft_ads: microsoftAdsObjects,
           google_ads: googleAdsTables.map((t) =>
             object(t.name, t.key, t.columns, t.rows),
           ),
           amazon_seller: amazonTables.map((t) =>
             object(t.name, t.key, [], t.rows),
           ),
+          ebay: ebayTables,
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day

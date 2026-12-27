@@ -175,7 +175,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		db := newTestStore(t)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
 		syncID := id26("SYNC-A")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "a queued sync reads nothing")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{}, true), store.ErrNotFound, "a queued sync reads nothing")
 		progressOf := func() *time.Time {
 			t.Helper()
 			stored, err := db.GetConnectorSync(ctx, workspaceID, syncID)
@@ -184,13 +184,18 @@ func TestConnectorSyncQueue(t *testing.T) {
 		}
 		marked := func(worker string) {
 			t.Helper()
-			require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, worker))
+			require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, worker, model.ConnectorSyncState{TablesTotal: 2, CurrentTable: "orders"}, true))
 			require.NotNil(t, progressOf())
 		}
 
 		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second, 1)
 		require.NoError(t, err)
 		assert.Nil(t, claimed.LastProgressAt)
+		require.NoError(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{WaitingOnReport: true}, false))
+		assert.Nil(t, progressOf(), "a state write alone reads no row")
+		stored, err := db.GetConnectorSync(ctx, workspaceID, syncID)
+		require.NoError(t, err)
+		assert.True(t, stored.State.WaitingOnReport)
 		assert.Nil(t, progressOf(), "an attempt has read nothing when it is claimed")
 		marked("worker-1")
 
@@ -199,8 +204,12 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, again)
 		assert.Nil(t, again.LastProgressAt)
+		assert.Zero(t, again.State)
+		reclaimed, err := db.GetConnectorSync(ctx, workspaceID, syncID)
+		require.NoError(t, err)
+		assert.Zero(t, reclaimed.State, "the claim clears the attempt before's state")
 		assert.Nil(t, progressOf(), "a claim after a lapsed lease clears the attempt before's progress")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1"), store.ErrNotFound, "the worker that lost the lease writes none")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-1", model.ConnectorSyncState{}, true), store.ErrNotFound, "the worker that lost the lease writes none")
 		marked("worker-2")
 
 		due := time.Now().Add(-time.Minute)
@@ -219,7 +228,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		last := progressOf()
 		require.NoError(t, db.FinishConnectorSync(ctx, syncID, "worker-3", succeeded(3)))
 		assert.Equal(t, last, progressOf(), "the end keeps the last attempt's progress")
-		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-3"), store.ErrNotFound, "an ended sync reads nothing")
+		assert.ErrorIs(t, db.MarkConnectorSyncProgress(ctx, syncID, "worker-3", model.ConnectorSyncState{}, true), store.ErrNotFound, "an ended sync reads nothing")
 	})
 
 	// A workspace with many connectors must not hold every worker while others wait.

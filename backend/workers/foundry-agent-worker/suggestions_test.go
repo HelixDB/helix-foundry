@@ -394,6 +394,37 @@ func TestSuggestionsStayWithinTheAssistantsBudget(t *testing.T) {
 	assert.NotEmpty(t, db.ended["ver-1"].Suggestions, "room for the worst case")
 }
 
+// A model that thinks though no effort is asked for has room for that beside
+// its answer, and the month must hold that room.
+func TestSuggestionsLeaveRoomForThinking(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	bound, err := llm.NewFor(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{},
+		Models: ai.Roles{Extract: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}}}, catalog, ai.RoleExtract)
+	require.NoError(t, err)
+	const room = suggest.MaxOutputTokens + 2048
+	write := func(left int64) *scriptedModel {
+		db, m := newSuggestionDB("ver-1"), &scriptedModel{answers: []answer{toolCall(goodAnswer)}}
+		s, _ := newSuggester(db, m)
+		s.models = func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) {
+			b := bound
+			b.Model = m
+			return b, nil
+		}
+		db.spent = s.monthly - left
+		s.drain(context.Background())
+		return m
+	}
+	m := write(1_000_000)
+	require.Len(t, m.requests, 1)
+	r := m.requests[0]
+	assert.Equal(t, room, r.MaxOutput)
+	prompt := int64((len(r.System)+len(r.Messages[0].Content[0].(llm.Text).Text)+len(suggest.ToolSchema))/charsPerToken + 1)
+	worst := suggestionCalls * bound.Pricer.Micros(llm.Usage{In: prompt, Out: room})
+	assert.Len(t, write(worst).requests, 1, "a month that holds its calls at their most")
+	assert.Empty(t, write(worst-1).requests, "and one that doesn't")
+}
+
 func TestSuggestionsThatCantBeWritten(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(*suggester, *suggestionDB)

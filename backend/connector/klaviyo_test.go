@@ -343,7 +343,7 @@ func (f *klaviyoFake) seed() {
 		klaviyoRes("event", "E3", map[string]any{"datetime": recent}, map[string]any{"metric": "MOPEN", "profile": "P2"}),
 	}
 	f.included["/api/events"] = []klaviyoResource{klaviyoRes("attribution", "AT1", nil, map[string]any{"event": "E1",
-		"campaign": "C1", "campaign-message": "M1"})}
+		"campaign": "M1", "campaign-message": "X1"})}
 }
 
 func klaviyoSource(settings string) Source {
@@ -415,7 +415,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{"account", "profiles", "lists", "list_members", "segments", "campaigns", "campaign_audiences", "campaign_messages",
-			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "metrics",
+			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "flow_message_monthly",
+			"metrics",
 			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes"}
 		if got := tableNames(d); !slices.Equal(got, want) {
 			t.Fatalf("tables = %v", got)
@@ -428,7 +429,9 @@ func TestKlaviyoDiscover(t *testing.T) {
 			t.Fatalf("settings = %s", d.Settings)
 		}
 		events := findTable(t, d, "events")
-		if !events.Dense || !slices.Equal(events.PrimaryKey, []string{"id"}) || len(events.ForeignKeys) != 4 || events.Preview != nil {
+		if !events.Dense || !slices.Equal(events.PrimaryKey, []string{"id"}) || len(events.ForeignKeys) != 4 || events.Preview != nil ||
+			// Klaviyo names the campaign message under "campaign".
+			!slices.Contains(events.ForeignKeys, foreignKey("attributed_campaign_id", "campaign_messages", "id")) {
 			t.Fatalf("events = %+v", events)
 		}
 		if m := findTable(t, d, "list_members"); !slices.Equal(m.PrimaryKey, []string{"list_id", "profile_id"}) || len(m.ForeignKeys) != 2 {
@@ -484,6 +487,7 @@ func TestKlaviyoDiscover(t *testing.T) {
 			"segment_members":        "the key lacks Read access to Profiles (profiles:read)",
 			"campaign_message_stats": "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
 			"flow_message_daily":     "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
+			"flow_message_monthly":   "the key lacks Read access to Metrics (metrics:read), which finds the reports' conversion metric",
 			"metrics":                "the key lacks Read access to Metrics (metrics:read)",
 			"events":                 "the key lacks Read access to Metrics (metrics:read), which picks the events to read",
 			"metric_daily":           "the key lacks Read access to Metrics (metrics:read)",
@@ -553,6 +557,9 @@ func TestKlaviyoDiscover(t *testing.T) {
 		if got["events"] != "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings" ||
 			got["metric_channel_daily"] != got["events"] ||
 			got["flow_message_daily"] != "this account has no Placed Order metric; choose a conversion metric in the connection's settings" {
+			t.Fatalf("unavailable = %v", got)
+		}
+		if got["flow_message_monthly"] != got["flow_message_daily"] {
 			t.Fatalf("unavailable = %v", got)
 		}
 	})
@@ -816,7 +823,7 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("events = %v", got)
 		}
 		e1 := rows[slices.IndexFunc(rows, func(r map[string]any) bool { return r["id"] == "E1" })]
-		if string(encodeJSON(e1)) != `{"attributed_campaign_id":"C1","attributed_campaign_message_id":"M1","attributed_flow_id":null,"attributed_flow_message_id":null,"datetime":"2025-03-02T10:00:00+00:00","event_id":"1001","id":"E1","metric_id":"MSHOP","profile_id":"P1","properties":{"$event_id":"1001","$value":42.5,"Source":"web"},"uuid":"u1","value":42.5}` {
+		if string(encodeJSON(e1)) != `{"attributed_campaign_id":"M1","attributed_campaign_message_id":"X1","attributed_flow_id":null,"attributed_flow_message_id":null,"datetime":"2025-03-02T10:00:00+00:00","event_id":"1001","id":"E1","metric_id":"MSHOP","profile_id":"P1","properties":{"$event_id":"1001","$value":42.5,"Source":"web"},"uuid":"u1","value":42.5}` {
 			t.Fatalf("E1 = %s", encodeJSON(e1))
 		}
 		for _, get := range f.gets {
@@ -1305,6 +1312,7 @@ func TestKlaviyoSync(t *testing.T) {
 			{"/api/flow-series-reports", "flow_message_daily", settings, "flow_message_id", []string{"flow_message_id", "date"}},
 			{"/api/segment-series-reports", "segment_daily", `{"history_start":"2025-01-01","segment_ids":["S1"]}`, "segment_id", []string{"segment_id", "date"}},
 			{"/api/campaign-values-reports", "campaign_message_stats", settings, "campaign_message_id", []string{"campaign_message_id"}},
+			{"/api/flow-values-reports", "flow_message_monthly", settings, "flow_message_id", []string{"flow_message_id"}},
 		} {
 			t.Run(c.table, func(t *testing.T) {
 				f := newKlaviyoFake(t)

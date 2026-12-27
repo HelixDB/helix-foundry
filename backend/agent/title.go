@@ -221,7 +221,8 @@ func (w *Titler) Write(ctx context.Context, turn *model.FoundryAgentTurn) bool {
 		return false
 	}
 	prompt := int64((len(system)+len(user)+len(titleToolSchema))/3 + 1)
-	if spent+titleCalls*binding.Pricer.Micros(llm.Usage{In: prompt, Out: titleMaxOutput}) > w.Monthly {
+	room := binding.Room(titleMaxOutput)
+	if spent+titleCalls*binding.Pricer.Micros(llm.Usage{In: prompt, Out: int64(room)}) > w.Monthly {
 		logger.Info("thread title: Founder's monthly budget is spent; the first line stays")
 		return false
 	}
@@ -232,7 +233,7 @@ func (w *Titler) Write(ctx context.Context, turn *model.FoundryAgentTurn) bool {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	title, cost, failure := llm.CallTool(callCtx, binding, llm.Request{
-		System: system, MaxOutput: titleMaxOutput,
+		System: system, MaxOutput: room,
 		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
 		Tools: []llm.Tool{{Name: titleTool, Description: "Names the conversation: call it once with its title.",
 			InputSchema: titleToolSchema}},

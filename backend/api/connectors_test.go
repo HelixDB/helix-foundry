@@ -24,6 +24,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -102,7 +103,7 @@ func (s *connectorStore) EnqueueConnectorFollowUp(_ context.Context, sync *found
 		return x.ConnectorID != sync.ConnectorID || (x.Status != foundrymodel.ConnectorSyncQueued && x.Status != foundrymodel.ConnectorSyncRunning)
 	})
 	switch {
-	case len(live) > 0 && live[0].StartedAt == nil:
+	case len(live) > 0 && live[0].StartedAt == nil && live[0].WindowStart == "":
 		live = live[:1]
 	case len(live) > 1:
 		live = live[1:2]
@@ -1013,6 +1014,9 @@ func TestKeyOnlyConnectorConfigs(t *testing.T) {
 		kind, key, hint string
 		config          func(key string) *foundryv1.ConnectorConfig
 	}{
+		{"mollie", "test-token", "Mollie advanced access token", func(key string) *foundryv1.ConnectorConfig {
+			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{ApiKey: key}}}
+		}},
 		{"calcom", "cal_live_0123456789abcdef01234567894f2a", "cal_live…4f2a", func(key string) *foundryv1.ConnectorConfig {
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Calcom{Calcom: &foundryv1.CalcomConnectorConfig{ApiKey: key}}}
 		}},
@@ -1745,6 +1749,38 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
+func TestPayPalConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	end := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
+	input := &foundryv1.PayPalConnectorConfig{
+		ClientId: "fixture-client", ClientSecret: "fixture-secret",
+		StartDate: end.Add(-31 * 24 * time.Hour).Format(time.RFC3339), EndDate: end.Format(time.RFC3339),
+	}
+	config := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Paypal{Paypal: input}}
+	kind, src, secretless, err := sourceFromProto(catalog, config)
+	if err != nil || kind.Name() != "paypal" || secretless || src.Secret != "fixture-secret" {
+		t.Fatalf("unexpected PayPal source: %v", err)
+	}
+	stored, err := kind.Prepare(src)
+	if err != nil || bytes.Contains(stored, []byte("fixture-secret")) {
+		t.Fatalf("invalid prepared settings: %v", err)
+	}
+	got, err := configToProto("paypal", stored)
+	input.ClientSecret = ""
+	if err != nil || !proto.Equal(got, config) {
+		t.Fatalf("stored PayPal config did not round-trip: %v", err)
+	}
+	input.StartDate = end.AddDate(-4, 0, 0).Format(time.RFC3339)
+	_, src, _, err = sourceFromProto(catalog, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Secret = "fixture-secret"
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "within the last three years") {
+		t.Fatalf("expected a window refusal, got %v", err)
+	}
+}
+
 // A DealHub connector stores its host and client ID; the client secret is
 // the credential, which never comes back, and a host off dealhub.io is refused.
 func TestDealhubConnectorConfig(t *testing.T) {
@@ -1942,6 +1978,20 @@ func TestShopifyConnectorConfig(t *testing.T) {
 	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
+	// Asked for, sales are stored and come back.
+	want.GetShopify().Sales, want.GetShopify().ApiKey = true, secret
+	_, src, _, err = sourceFromProto(catalog, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = kind.Prepare(src)
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123","history_start":"2025-01-01","sales":true}` {
+		t.Fatalf("prepare with sales = (%s, %v)", settings, err)
+	}
+	want.GetShopify().ApiKey = ""
+	if got, err := configToProto("shopify", settings); err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config with sales = (%v, %v)", got, err)
+	}
 	if _, err := configToProto("shopify", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")
 	}
@@ -1989,29 +2039,101 @@ func TestMetaAdsConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real token.
 	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
-	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
-		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01", ProductInsights: true,
-			ProductMonths: 6, Breakdowns: []string{"hourly", "region"}, CatalogIds: []string{"5502", "5501"}}}})
+	var config foundryv1.ConnectorConfig
+	if err := protojson.Unmarshal([]byte(`{"metaAds":{"apiKey":" `+token+`\n","adAccountIds":["act_20","10 ","20"],"historyStart":"2022-06-01","productInsights":true,"productMonths":6,"breakdowns":["hourly","region"],"catalogIds":["5502","5501"],"monthlyInvoices":true}}`), &config); err != nil {
+		t.Fatal(err)
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &config)
 	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
 		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
 	}
 	settings, err := kind.Prepare(src)
 	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01","product_insights":true,"product_months":6,`+
-		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"]}` || kind.Hint(src.Secret) != "…WXYZ" {
+		`"breakdowns":["region","hourly"],"catalog_ids":["5501","5502"],"monthly_invoices":true}` || kind.Hint(src.Secret) != "…WXYZ" {
 		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
 	}
 	got, err := configToProto("meta_ads", settings)
 	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01", ProductInsights: true, ProductMonths: 6,
-		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}}}}
+		Breakdowns: []string{"region", "hourly"}, CatalogIds: []string{"5501", "5502"}, MonthlyInvoices: true}}}
 	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
-	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() {
-		t.Fatalf("a connector without the choice reads products: (%v, %v)", got, err)
+	if got, err := configToProto("meta_ads", []byte(`{"history_start":"2022-06-01"}`)); err != nil || got.GetMetaAds().GetProductInsights() || got.GetMetaAds().GetMonthlyInvoices() {
+		t.Fatalf("a connector without the choices reads products or invoices: (%v, %v)", got, err)
 	}
 	if _, err := configToProto("meta_ads", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+func TestMicrosoftAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	want := &foundryv1.MicrosoftAdsConnectorConfig{
+		ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: "101", AccountId: "202", HistoryStart: "2025-01-01",
+	}
+	input := proto.CloneOf(want)
+	input.CredentialsJson = `{"client_secret":"fixture-client","refresh_token":"fixture-refresh","developer_token":"fixture-developer"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{
+		MicrosoftAds: input,
+	}})
+	if err != nil || kind.Name() != "microsoft_ads" || secretless || src.Secret != input.CredentialsJson {
+		t.Fatalf("Microsoft Ads credential did not reach the connector: %v", err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := configToProto(kind.Name(), settings)
+	if err != nil || !proto.Equal(out.GetMicrosoftAds(), want) {
+		t.Fatal("returned configuration did not match the non-secret settings")
+	}
+}
+
+// A connection keeps days Microsoft no longer serves, so an edit takes a new
+// credential for its account and refuses another account's.
+func TestMicrosoftAdsKeepsItsAccount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			fmt.Fprint(w, `{"access_token":"fixture-token","expires_in":3600}`)
+			return
+		}
+		fmt.Fprint(w, `{"ReportRequestId":"fixture-report"}`)
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.MicrosoftAds, endpoints.MicrosoftLogin = server.URL, server.URL
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(customer, account, refreshToken string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: "01234567-89ab-cdef-0123-456789abcdef", CustomerId: customer, AccountId: account,
+			CredentialsJson: fmt.Sprintf(`{"client_secret":"fixture-client","refresh_token":%q,"developer_token":"fixture-developer"}`, refreshToken),
+		}}}
+	}
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Ads", Config: config("101", "202", "first")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(customer, account string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(customer, account, "second")})
+		return err
+	}
+	stored := string(store.rows[id].SecretCiphertext)
+	for _, other := range [][2]string{{"101", "203"}, {"102", "202"}} {
+		if err := change(other[0], other[1]); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "create a new connection") {
+			t.Fatalf("account %v: %v", other, err)
+		}
+	}
+	if string(store.rows[id].SecretCiphertext) != stored {
+		t.Fatal("a refused edit stored its credential")
+	}
+	if err := change("101", "202"); err != nil {
+		t.Fatalf("a renewed refresh token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) == stored {
+		t.Fatal("the renewed refresh token was not stored")
 	}
 }
 
@@ -2086,6 +2208,102 @@ func TestAmazonSellerConnectorConfig(t *testing.T) {
 	}
 	if _, err := configToProto("amazon_seller", []byte("not json")); err == nil {
 		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// An eBay connector stores its App ID and history start; the Cert ID,
+// refresh token and signing key are sealed as one credential and never
+// come back, and all of them blank keep the stored one.
+func TestEbayConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixtures for real credentials.
+	cert, token := "PRD-"+strings.Repeat("1b", 10), "v^1.1#i^1#r^1#"+strings.Repeat("Zz09", 6)+"wxyz"
+	cfg := func(cert, token string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: " Helix-Test-PRD-0a0a0a0a ", ClientSecret: cert, RefreshToken: token, HistoryStart: "2025-06-01"}}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+cert+"\n", token+" "))
+	if err != nil || kind.Name() != "ebay" || kind.DisplayName() != "eBay" || secretless {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	if src.Secret != `{"client_secret":"`+cert+`","refresh_token":"`+token+`"}` {
+		t.Fatalf("secret was not sealed as one trimmed credential")
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"client_id":"Helix-Test-PRD-0a0a0a0a","history_start":"2025-06-01"}` || kind.Hint(src.Secret) != "v^1.1#…wxyz" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("ebay", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+		ClientId: "Helix-Test-PRD-0a0a0a0a", HistoryStart: "2025-06-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetEbay().GetClientSecret() != "" || got.GetEbay().GetRefreshToken() != "" ||
+		got.GetEbay().GetSigningPrivateKey() != "" || got.GetEbay().GetSigningJwe() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, src, _, _ := sourceFromProto(catalog, cfg("", " ")); src.Secret != "" {
+		t.Fatal("blank secrets did not keep the stored credential")
+	}
+	_, src, _, _ = sourceFromProto(catalog, cfg(cert, ""))
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("a Cert ID without its refresh token = %v", err)
+	}
+	if _, err := configToProto("ebay", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// An eBay connector keeps rows eBay no longer serves, so an edit takes a new
+// refresh token of its own seller and refuses another seller's.
+func TestEbayKeepsItsSeller(t *testing.T) {
+	// The refresh token's last word is its seller, whose access token is it.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/identity/v1/oauth2/token":
+			token := r.FormValue("refresh_token")
+			fmt.Fprintf(w, `{"access_token":%q,"expires_in":7200}`, token[strings.LastIndex(token, "#")+1:])
+		case "/commerce/identity/v1/user/":
+			fmt.Fprintf(w, `{"userId":%q,"username":"acme-shop"}`, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		case "/graphql":
+			fmt.Fprint(w, `{"errors":[{"message":"no scope","extensions":{"code":"FORBIDDEN"}}]}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	endpoints := connector.DefaultEndpoints()
+	endpoints.Ebay, endpoints.EbayZ, endpoints.EbayGraphQL = server.URL, server.URL, server.URL+"/graphql"
+	s.deps.ConnectorCatalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	token := func(use, seller string) string { return "v^1.1#" + strings.Repeat(use, 20) + "#" + seller }
+	config := func(token, start string) *foundryv1.ConnectorConfig {
+		c := &foundryv1.EbayConnectorConfig{ClientId: "Helix-Test-PRD-0a0a0a0a", RefreshToken: token, HistoryStart: start}
+		if token != "" {
+			c.ClientSecret = "PRD-" + strings.Repeat("1b", 10)
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: c}}
+	}
+	created, err := s.CreateConnector(t.Context(), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "eBay",
+		Config: config(token("a", "u-ada"), "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	change := func(token, start string) error {
+		_, err := s.UpdateConnector(t.Context(), &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config(token, start)})
+		return err
+	}
+	if err := change(token("b", "u-ada"), ""); err != nil {
+		t.Fatalf("a new token of the same seller: %v", err)
+	}
+	before := string(store.rows[id].SecretCiphertext)
+	if err := change(token("c", "u-eve"), ""); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "another eBay seller") {
+		t.Fatalf("another seller's token: %v", err)
+	}
+	if string(store.rows[id].SecretCiphertext) != before {
+		t.Fatal("a refused edit stored the other seller's token")
+	}
+	if err := change("", time.Now().AddDate(0, -1, 0).UTC().Format(time.DateOnly)); err != nil {
+		t.Fatalf("an edit that keeps the credential: %v", err)
 	}
 }
 
@@ -2641,6 +2859,39 @@ type followUpFails struct {
 
 func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
 	return nil, s.err
+}
+
+// windowQueuedFirst queues a windowed sync just before a connector update
+// lands, after the update's check for a live sync.
+type windowQueuedFirst struct{ *connectorStore }
+
+func (s windowQueuedFirst) UpdateConnector(ctx context.Context, workspaceID, id string, u foundrymodel.ConnectorUpdate) error {
+	if err := s.EnqueueConnectorSync(ctx, &foundrymodel.ConnectorSync{ID: "window", ConnectorID: id, WorkspaceID: workspaceID,
+		WindowStart: "2026-01-01", WindowEnd: "2026-01-02"}); err != nil {
+		return err
+	}
+	return s.connectorStore.UpdateConnector(ctx, workspaceID, id, u)
+}
+
+// Changed settings still get their full read when a windowed sync slips in.
+func TestSettingsSyncBehindAWindow(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	_, stripeURL := newStripeStub(t)
+	s, store, _ := connectorService(t, stripeURL, freePlan)
+	cfg := stripeConfig("sk_test_x")
+	resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.syncs = nil
+	s.deps.DB = windowQueuedFirst{store}
+	cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: []string{"customers"}}
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: resp.GetConnector().GetId(), Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.syncs) != 2 || store.syncs[1].Mode != foundrymodel.ConnectorSyncFull || store.syncs[1].Origin != foundrymodel.ConnectorSyncSettings {
+		t.Fatalf("syncs = %+v", store.syncs)
+	}
 }
 
 // freeSyncEvery is the Free plan's sync interval under s's catalog.

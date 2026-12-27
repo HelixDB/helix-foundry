@@ -458,6 +458,10 @@ type FoundryDocumentSetOwner struct {
 	// Stream is the kind of document the set holds, the kind's own name
 	// for it ("notes"); it never changes.
 	Stream string
+	// OverCap counts documents offered past the limit on the last full
+	// read of this stream, 0 once it is turned off. Change reads cannot tell
+	// how many still lie beyond it.
+	OverCap int64
 }
 
 // DisplayName is what the user calls the set: its name, or "<connection> /
@@ -1089,14 +1093,17 @@ type FoundryGraphJob struct {
 	Status FoundryGraphJobStatus
 	Phase  FoundryGraphJobPhase
 	// ClientToken makes queueing a load idempotent; extract jobs have none.
-	ClientToken       *string
-	LeaseOwner        *string
-	LeaseUntil        *time.Time
-	Attempts          int
-	NextAttemptAt     time.Time
-	Error             *string
-	Report            json.RawMessage
-	Progress          FoundryGraphJobProgress
+	ClientToken   *string
+	LeaseOwner    *string
+	LeaseUntil    *time.Time
+	Attempts      int
+	NextAttemptAt time.Time
+	Error         *string
+	Report        json.RawMessage
+	Progress      FoundryGraphJobProgress
+	// LastProgressAt is when Progress last counted a chunk or document; nil
+	// until it has.
+	LastProgressAt    *time.Time
 	Spend             FoundryGraphJobSpend
 	RequestedByUserID *string
 	CreatedAt         time.Time

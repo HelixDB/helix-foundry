@@ -1195,16 +1195,6 @@ main.hf-main[data-pending] {
   gap: 12px;
   color: var(--hf-text-2);
 }
-/* A heading that takes focus after a navigation or the skip link says
-   "you are here" to the keyboard: a ring with a heading's soft corners, none
-   after a click. */
-.hf-main h1[tabindex="-1"]:focus:not(:focus-visible) {
-  outline: none;
-}
-.hf-app .hf-main h1[tabindex="-1"]:focus-visible {
-  border-radius: 6px;
-  outline-offset: 4px;
-}
 .hf-sidebar-fallback {
   display: grid;
   gap: 2px;

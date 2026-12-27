@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -42,10 +43,10 @@ func tripleWhaleCursorOf(s TripleWhaleSettings) tripleWhaleCursor {
 	}
 }
 
-// Capture follows both tables: a change read replaces at least the 90 days
+// Capture follows the two base tables, not the campaign ones: a change read replaces at least the 90 days
 // before today, which late conversions and refunds restate.
-func (*tripleWhaleKind) Capture(src Source, _ string) Capture {
-	if src.Allows(CaptureCursor) {
+func (*tripleWhaleKind) Capture(src Source, table string) Capture {
+	if src.Allows(CaptureCursor) && !strings.HasPrefix(table, tripleWhaleCampaignPrefix) {
 		return CaptureCursor
 	}
 	return CaptureFull

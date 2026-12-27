@@ -356,6 +356,8 @@ const (
 	googleAdsNumber
 	// googleAdsBoolean is false when absent, as proto3's JSON leaves false out.
 	googleAdsBoolean
+	// googleAdsFlag is a boolean Google may leave unset (proto3 optional), null when absent.
+	googleAdsFlag
 	// googleAdsCount is a metric's int64, 0 when absent.
 	googleAdsCount
 	// googleAdsAmount is a metric's double, 0 when absent.
@@ -398,6 +400,8 @@ func (c googleAdsColumn) column() Column {
 		return Column{Name: c.name, Type: "number"}
 	case googleAdsBoolean:
 		return Column{Name: c.name, Type: "boolean"}
+	case googleAdsFlag:
+		return Column{Name: c.name, Type: "boolean", Nullable: true}
 	}
 	return Column{Name: c.name}
 }
@@ -441,6 +445,11 @@ func (t googleAdsTable) floor(today time.Time) time.Time {
 	return googleAdsFloor(today)
 }
 
+// googleAdsImpact is a message Google Ads selects only whole: a query that
+// names a field inside it is refused, so its columns' fields are read from
+// the message in the answer.
+const googleAdsImpact = "recommendation.impact"
+
 // googleAdsMetrics are the metrics of the campaign, ad group, ad and
 // keyword days.
 var googleAdsMetrics = []googleAdsColumn{
@@ -449,6 +458,19 @@ var googleAdsMetrics = []googleAdsColumn{
 	{"conversions", "metrics.conversions", googleAdsAmount}, {"conversions_value", "metrics.conversions_value", googleAdsAmount},
 	{"all_conversions", "metrics.all_conversions", googleAdsAmount}, {"all_conversions_value", "metrics.all_conversions_value", googleAdsAmount},
 	{"view_through_conversions", "metrics.view_through_conversions", googleAdsCount},
+}
+
+// googleAdsShareMetrics are a campaign day's impression shares, null where Google
+// sends none; it reports a share below 0.1 as 0.0999.
+var googleAdsShareMetrics = []googleAdsColumn{
+	{"search_impression_share", "metrics.search_impression_share", googleAdsNumber},
+	{"search_top_impression_share", "metrics.search_top_impression_share", googleAdsNumber},
+	{"search_absolute_top_impression_share", "metrics.search_absolute_top_impression_share", googleAdsNumber},
+	{"search_budget_lost_impression_share", "metrics.search_budget_lost_impression_share", googleAdsNumber},
+	{"search_rank_lost_impression_share", "metrics.search_rank_lost_impression_share", googleAdsNumber},
+	{"content_impression_share", "metrics.content_impression_share", googleAdsNumber},
+	{"content_budget_lost_impression_share", "metrics.content_budget_lost_impression_share", googleAdsNumber},
+	{"content_rank_lost_impression_share", "metrics.content_rank_lost_impression_share", googleAdsNumber},
 }
 
 // googleAdsTermMetrics are the metrics of the search term and Shopping
@@ -468,6 +490,9 @@ var googleAdsTables = []googleAdsTable{
 		{"auto_tagging_enabled", "customer.auto_tagging_enabled", googleAdsBoolean},
 		// The login customer the account is read through; filled in by the kind.
 		{"manager_id", "", googleAdsText},
+		{"optimization_score", "customer.optimization_score", googleAdsNumber},
+		{"tracking_url_template", "customer.tracking_url_template", googleAdsText},
+		{"final_url_suffix", "customer.final_url_suffix", googleAdsText},
 	}},
 	{name: "campaigns", from: "campaign", key: []string{"campaign_id"}, columns: []googleAdsColumn{
 		{"campaign_id", "campaign.id", googleAdsKey}, {"name", "campaign.name", googleAdsText},
@@ -486,11 +511,32 @@ var googleAdsTables = []googleAdsTable{
 		{"target_roas", "campaign.target_roas.target_roas", googleAdsNumber},
 		{"maximize_conversions_target_cpa_micros", "campaign.maximize_conversions.target_cpa_micros", googleAdsInteger},
 		{"maximize_conversion_value_target_roas", "campaign.maximize_conversion_value.target_roas", googleAdsNumber},
+		{"primary_status_reasons", "campaign.primary_status_reasons", googleAdsStrings},
+		{"bidding_strategy_system_status", "campaign.bidding_strategy_system_status", googleAdsText},
+		{"ad_serving_optimization_status", "campaign.ad_serving_optimization_status", googleAdsText},
+		{"experiment_type", "campaign.experiment_type", googleAdsText},
+		{"payment_mode", "campaign.payment_mode", googleAdsText},
+		{"optimization_score", "campaign.optimization_score", googleAdsNumber},
+		{"tracking_url_template", "campaign.tracking_url_template", googleAdsText},
+		{"final_url_suffix", "campaign.final_url_suffix", googleAdsText},
+		{"target_google_search", "campaign.network_settings.target_google_search", googleAdsFlag},
+		{"target_search_network", "campaign.network_settings.target_search_network", googleAdsFlag},
+		{"target_content_network", "campaign.network_settings.target_content_network", googleAdsFlag},
+		{"target_partner_search_network", "campaign.network_settings.target_partner_search_network", googleAdsFlag},
 	}},
 	{name: "ad_groups", from: "ad_group", key: []string{"ad_group_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
 		{"name", "ad_group.name", googleAdsText}, {"status", "ad_group.status", googleAdsText}, {"type", "ad_group.type", googleAdsText},
 		{"cpc_bid_micros", "ad_group.cpc_bid_micros", googleAdsInteger},
+		{"primary_status", "ad_group.primary_status", googleAdsText},
+		{"primary_status_reasons", "ad_group.primary_status_reasons", googleAdsStrings},
+		{"ad_rotation_mode", "ad_group.ad_rotation_mode", googleAdsText},
+		{"target_cpa_micros", "ad_group.target_cpa_micros", googleAdsInteger},
+		{"target_roas", "ad_group.target_roas", googleAdsNumber},
+		{"effective_target_cpa_micros", "ad_group.effective_target_cpa_micros", googleAdsInteger},
+		{"effective_target_roas", "ad_group.effective_target_roas", googleAdsNumber},
+		{"tracking_url_template", "ad_group.tracking_url_template", googleAdsText},
+		{"final_url_suffix", "ad_group.final_url_suffix", googleAdsText},
 	}},
 	// Performance Max's asset groups, which its campaigns have in place of
 	// ad groups.
@@ -509,6 +555,8 @@ var googleAdsTables = []googleAdsTable{
 		{"final_urls", "ad_group_ad.ad.final_urls", googleAdsStrings},
 		{"headlines", "ad_group_ad.ad.responsive_search_ad.headlines", googleAdsAssets},
 		{"descriptions", "ad_group_ad.ad.responsive_search_ad.descriptions", googleAdsAssets},
+		{"primary_status", "ad_group_ad.primary_status", googleAdsText},
+		{"primary_status_reasons", "ad_group_ad.primary_status_reasons", googleAdsStrings},
 	}},
 	{name: "keywords", from: "ad_group_criterion", where: "ad_group_criterion.type = 'KEYWORD'", key: []string{"ad_group_id", "criterion_id"},
 		columns: []googleAdsColumn{
@@ -518,6 +566,14 @@ var googleAdsTables = []googleAdsTable{
 			{"negative", "ad_group_criterion.negative", googleAdsBoolean},
 			{"cpc_bid_micros", "ad_group_criterion.cpc_bid_micros", googleAdsInteger},
 			{"quality_score", "ad_group_criterion.quality_info.quality_score", googleAdsInteger},
+			{"system_serving_status", "ad_group_criterion.system_serving_status", googleAdsText},
+			{"approval_status", "ad_group_criterion.approval_status", googleAdsText},
+			{"disapproval_reasons", "ad_group_criterion.disapproval_reasons", googleAdsStrings},
+			{"primary_status", "ad_group_criterion.primary_status", googleAdsText},
+			{"primary_status_reasons", "ad_group_criterion.primary_status_reasons", googleAdsStrings},
+			{"bid_modifier", "ad_group_criterion.bid_modifier", googleAdsNumber},
+			{"effective_cpc_bid_micros", "ad_group_criterion.effective_cpc_bid_micros", googleAdsInteger},
+			{"final_urls", "ad_group_criterion.final_urls", googleAdsStrings},
 		}},
 	{name: "conversion_actions", from: "conversion_action", key: []string{"conversion_action_id"}, columns: []googleAdsColumn{
 		{"conversion_action_id", "conversion_action.id", googleAdsKey}, {"name", "conversion_action.name", googleAdsText},
@@ -585,7 +641,7 @@ var googleAdsTables = []googleAdsTable{
 			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
 		}},
 	// Google's recommendations as they stand, with what each is expected
-	// to change.
+	// to change (googleAdsImpact).
 	{name: "recommendations", from: "recommendation", key: []string{"recommendation_id"}, columns: []googleAdsColumn{
 		{"recommendation_id", "recommendation.resource_name", googleAdsName}, {"type", "recommendation.type", googleAdsText},
 		{"campaign_id", "recommendation.campaign", googleAdsResourceID}, {"ad_group_id", "recommendation.ad_group", googleAdsResourceID},
@@ -614,7 +670,7 @@ var googleAdsTables = []googleAdsTable{
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
-		columns: append([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
 	// A campaign's days by device: a day's devices add up to the campaign's
 	// day.
 	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,
@@ -823,8 +879,12 @@ func (t googleAdsTable) since(start, today time.Time, recent int) time.Time {
 func (t googleAdsTable) query(from, to time.Time, limit int) string {
 	var fields []string
 	for _, c := range t.stored() {
-		if c.field != "" && !slices.Contains(fields, c.field) {
-			fields = append(fields, c.field)
+		field := c.field
+		if strings.HasPrefix(field, googleAdsImpact+".") {
+			field = googleAdsImpact
+		}
+		if field != "" && !slices.Contains(fields, field) {
+			fields = append(fields, field)
 		}
 	}
 	var where []string
@@ -984,6 +1044,11 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 	case googleAdsBoolean:
 		b, _ := v.(bool) // absent is false
 		return b, nil
+	case googleAdsFlag:
+		if b, ok := v.(bool); ok {
+			return b, nil
+		}
+		return nil, nil
 	case googleAdsStrings, googleAdsAssets:
 		items, _ := v.([]any)
 		out := make([]string, 0, len(items))
@@ -1273,9 +1338,10 @@ func googleAdsShown(id string) string {
 
 // call sends one request for customer (the login customer goes with it)
 // and returns the answer whose status is 200, its body still to be read,
-// or an error. A 401 is sent again once under a new token; a 5xx, and a
-// quota or rate limit Google asks to wait out for no longer than a retry
-// sleeps, are retried; a longer one is refused with when it lifts.
+// or an error. A 401 is sent again once under a new token; a 5xx, a
+// connection dropped before the answer (resend), and a quota or rate limit
+// Google asks to wait out for no longer than a retry sleeps, are retried; a
+// longer one is refused with when it lifts. Every call only reads.
 func (c *googleAdsClient) call(ctx context.Context, method, path string, body any, customer string) (*http.Response, error) {
 	var payload []byte
 	if body != nil {
@@ -1303,11 +1369,15 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		if c.login != "" && customer != "" {
 			req.Header.Set("login-customer-id", c.login)
 		}
+		readOnly(req)
 		res, err := c.kind.http.Do(req)
 		switch {
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		case err != nil:
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not reach Google Ads; try again")
 		case res.StatusCode == http.StatusOK:
 			return res, nil
@@ -1315,6 +1385,9 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 		out, err := io.ReadAll(io.LimitReader(res.Body, googleAdsErrorBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return nil, refused(err, "could not read Google Ads' answer; try again")
 		}
 		e := googleAdsFailureOf(res.StatusCode, out)

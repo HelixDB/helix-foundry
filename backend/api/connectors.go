@@ -361,12 +361,21 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			now, errNow := targeted.Target(prepared)
 			moved = errWas != nil || errNow != nil || was != now
 		}
+		// Microsoft Ads retains rows beyond Reporting's history window. They
+		// must never carry over from a different advertiser account.
+		if moved && kind.Name() == "microsoft_ads" {
+			return nil, status.Error(codes.InvalidArgument, "create a new connection to change the Microsoft Ads account")
+		}
 		if kept && moved {
 			return nil, status.Error(codes.InvalidArgument, "these settings connect to a different server; enter the credential again")
 		}
 		settings, d, err := s.testSource(ctx, req.GetWorkspaceId(), kind, src)
 		if err != nil {
 			return nil, err
+		}
+		if kind.Name() == "ebay" && connector.EbaySellerChanged(current.Config, settings) {
+			return nil, status.Error(codes.InvalidArgument,
+				"this refresh token reads another eBay seller; create a new connection for that seller")
 		}
 		discovery = &d
 		excluded, err := excludedTables(kind, config, d, current.ExcludedTables)
@@ -432,10 +441,25 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	if err != nil {
 		return nil, err
 	}
-	// AlreadyExists is a sync queued since the check above; it loads the connector when it starts.
+	// AlreadyExists is a sync queued since the check above. It may read only a
+	// window, so the full read is asked for as a follow-up, which that sync or
+	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		if _, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull); err != nil &&
-			status.Code(err) != codes.AlreadyExists {
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		if status.Code(err) == codes.AlreadyExists {
+			err = nil
+			if !foundrymodel.TakesPieces(stored.Kind) {
+				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+				if userID := actor(ctx).UserID; userID != "" {
+					sync.RequestedByUserID = &userID
+				}
+				if _, followErr := s.deps.DB.EnqueueConnectorFollowUp(ctx, sync); followErr != nil {
+					err = status.Errorf(codes.Internal, "queue connector sync: %v", followErr)
+				}
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -745,6 +769,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		secret   string
 	)
 	switch k := cfg.GetKind().(type) {
+	case *foundryv1.ConnectorConfig_Mollie:
+		name, settings, secret = "mollie", struct{}{}, strings.TrimSpace(k.Mollie.GetApiKey())
 	case *foundryv1.ConnectorConfig_Stripe:
 		name, settings, secret = "stripe", connector.StripeSettings{}, strings.TrimSpace(k.Stripe.GetApiKey())
 	case *foundryv1.ConnectorConfig_Workos:
@@ -935,7 +961,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Shopify:
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
-		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart()}
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId(), HistoryStart: s.GetHistoryStart(), Sales: s.GetSales()}
 	case *foundryv1.ConnectorConfig_Klaviyo:
 		c := k.Klaviyo
 		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
@@ -945,12 +971,17 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		m := k.MetaAds
 		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
 		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart(), ProductInsights: m.GetProductInsights(),
-			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds()}
+			ProductMonths: int(m.GetProductMonths()), Breakdowns: m.GetBreakdowns(), CatalogIDs: m.GetCatalogIds(), MonthlyInvoices: m.GetMonthlyInvoices()}
 	case *foundryv1.ConnectorConfig_GoogleAds:
 		g := k.GoogleAds
 		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
 		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart(),
 			RecentDays: int(g.GetRecentDays())}
+	case *foundryv1.ConnectorConfig_MicrosoftAds:
+		m := k.MicrosoftAds
+		name, secret = "microsoft_ads", strings.TrimSpace(m.GetCredentialsJson())
+		settings = connector.MicrosoftAdsSettings{ClientID: m.GetClientId(), CustomerID: m.GetCustomerId(),
+			AccountID: m.GetAccountId(), HistoryStart: m.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_AmazonSeller:
 		a := k.AmazonSeller
 		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
@@ -960,7 +991,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_TripleWhale:
 		tw := k.TripleWhale
 		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
-		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart())}
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart()), Campaigns: tw.GetCampaigns()}
+	case *foundryv1.ConnectorConfig_Paypal:
+		p := k.Paypal
+		name, secret = "paypal", strings.TrimSpace(p.GetClientSecret())
+		settings = connector.PayPalSettings{ClientID: p.GetClientId(), StartDate: p.GetStartDate(), EndDate: p.GetEndDate()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
 		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
@@ -979,6 +1014,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = json.RawMessage(definition)
 	case *foundryv1.ConnectorConfig_Apollo:
 		name, settings, secret = "apollo", struct{}{}, strings.TrimSpace(k.Apollo.GetApiKey())
+	case *foundryv1.ConnectorConfig_Ebay:
+		e := k.Ebay
+		// The secrets are one credential: all blank keep the stored one, and a part alone is refused by Prepare.
+		name, secret = "ebay", connector.EbaySecret(e.GetClientSecret(), e.GetRefreshToken(), e.GetSigningPrivateKey(), e.GetSigningJwe())
+		settings = connector.EbaySettings{ClientID: e.GetClientId(), HistoryStart: e.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1012,6 +1052,8 @@ func databaseSettings(c *foundryv1.DatabaseConnectorConfig) connector.DatabaseSe
 // can never carry a credential.
 func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
 	switch kind {
+	case "mollie":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mollie{Mollie: &foundryv1.MollieConnectorConfig{}}}, nil
 	case "stripe":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Stripe{Stripe: &foundryv1.StripeConnectorConfig{}}}, nil
 	case "workos":
@@ -1265,7 +1307,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
-			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart,
+			Shop: s.Shop, ClientId: s.ClientID, HistoryStart: s.HistoryStart, Sales: s.Sales,
 		}}}, nil
 	case "klaviyo":
 		var c connector.KlaviyoSettings
@@ -1283,7 +1325,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
 			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart, ProductInsights: m.ProductInsights,
-			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs,
+			ProductMonths: int32(m.ProductMonths), Breakdowns: m.Breakdowns, CatalogIds: m.CatalogIDs, MonthlyInvoices: m.MonthlyInvoices,
 		}}}, nil
 	case "google_ads":
 		var g connector.GoogleAdsSettings
@@ -1292,6 +1334,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
 			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart, RecentDays: int32(g.RecentDays),
+		}}}, nil
+	case "microsoft_ads":
+		var m connector.MicrosoftAdsSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MicrosoftAds{MicrosoftAds: &foundryv1.MicrosoftAdsConnectorConfig{
+			ClientId: m.ClientID, CustomerId: m.CustomerID, AccountId: m.AccountID, HistoryStart: m.HistoryStart,
 		}}}, nil
 	case "amazon_seller":
 		var a connector.AmazonSellerSettings
@@ -1307,7 +1357,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &tw); err != nil {
 			return nil, err
 		}
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart}}}, nil
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart, Campaigns: tw.Campaigns}}}, nil
+	case "paypal":
+		var p connector.PayPalSettings
+		if err := json.Unmarshal(settings, &p); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Paypal{Paypal: &foundryv1.PayPalConnectorConfig{
+			ClientId: p.ClientID, StartDate: p.StartDate, EndDate: p.EndDate,
+		}}}, nil
 	case "sevdesk":
 		var sv connector.SevdeskSettings
 		if err := json.Unmarshal(settings, &sv); err != nil {
@@ -1333,6 +1391,13 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}, nil
 	case "apollo":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Apollo{Apollo: &foundryv1.ApolloConnectorConfig{}}}, nil
+	case "ebay":
+		var e connector.EbaySettings
+		if err := json.Unmarshal(settings, &e); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Ebay{Ebay: &foundryv1.EbayConnectorConfig{
+			ClientId: e.ClientID, HistoryStart: e.HistoryStart}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

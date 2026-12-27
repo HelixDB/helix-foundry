@@ -348,7 +348,7 @@ func TestConnectorChangeBatches(t *testing.T) {
 		return &model.ConnectorTable{
 			ID: id26("CB-T-" + key), ConnectorID: connectorID, WorkspaceID: workspaceID, TableName: "customers",
 			Columns: json.RawMessage(`[]`), PrimaryKey: json.RawMessage(`["customer_id"]`), ForeignKeys: json.RawMessage(`[]`),
-			S3Key: "ws/customers/" + key, RowCount: 2, SyncID: sync.ID, SyncedAt: time.Now(), ContentDigest: digestOf(key),
+			S3Key: "ws/customers/" + key, RowCount: 2, SyncID: sync.ID, SyncedAt: time.Now(), ContentDigest: digestOf(key), SourceScope: "scope-" + key,
 		}
 	}
 	batch := func(sync *model.ConnectorSync, tag string) *model.ConnectorChangeBatch {
@@ -372,6 +372,7 @@ func TestConnectorChangeBatches(t *testing.T) {
 		require.Len(t, tables, 1)
 		assert.Equal(t, int64(2), tables[0].ChangeSeq)
 		assert.Equal(t, digestOf("b"), tables[0].ContentDigest)
+		assert.Equal(t, "scope-b", tables[0].SourceScope)
 		batches, err := db.ListConnectorChangeBatches(ctx, workspaceID, second.ID)
 		require.NoError(t, err)
 		require.Len(t, batches, 1)

@@ -69,11 +69,15 @@ describe("categories", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
+      "paypal",
+      "mollie",
       "sevdesk",
       "dealhub",
       "apollo",
       "rest",
+      "ebay",
       "events",
       "nope",
     ])
@@ -148,8 +152,12 @@ describe("the catalog", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
       "triple_whale",
+      "paypal",
+      "mollie",
+      "ebay",
       "sevdesk",
       "dealhub",
       "clay",
@@ -343,10 +351,12 @@ describe("the kinds a workspace may add", () => {
     expect(found("  STRIPE ")).toEqual(["stripe"]);
     expect(found("jira")).toEqual(["atlassian"]);
     expect(found("crm")).toEqual(["salesforce", "attio", "hubspot"]);
-    expect(found("payouts")).toEqual(["shopify"]);
+    expect(found("payouts")).toEqual(["shopify", "ebay"]);
     expect(found("sms marketing")).toEqual(["klaviyo"]);
     expect(found("instagram")).toEqual(["meta_ads"]);
     expect(found("seller central")).toEqual(["amazon_seller"]);
+    expect(found("ebay")).toEqual(["ebay"]);
+    expect(found("feedback")).toEqual(["ebay"]);
     expect(found("bookkeeping")).toEqual(["sevdesk"]);
     expect(found("Invoices")).toContain("sevdesk");
     expect(found("order attribution")).toEqual(["triple_whale"]);

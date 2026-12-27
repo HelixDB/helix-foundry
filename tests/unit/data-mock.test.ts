@@ -166,12 +166,16 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
+      "mollie:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
       "rest:true",
+      "ebay:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -211,12 +215,16 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "microsoft_ads:true",
       "amazon_seller:true",
       "triple_whale:true",
+      "paypal:true",
+      "mollie:true",
       "sevdesk:true",
       "dealhub:true",
       "apollo:true",
       "rest:false",
+      "ebay:true",
       "clay:true",
       "events:true",
       "sharepoint_server:true",
@@ -1444,6 +1452,7 @@ describe("testing and creating", () => {
       list_members: "list_id+profile_id",
       campaign_message_stats: "campaign_message_id+send_channel",
       flow_message_daily: "flow_message_id+send_channel+date",
+      flow_message_monthly: "flow_message_id+send_channel+month",
       metric_daily: "metric_id+date",
       metric_channel_daily: "metric_id+date+channel",
       metric_message_monthly: "metric_id+message_id+month",
@@ -1457,7 +1466,7 @@ describe("testing and creating", () => {
     expect(links(all, "events")).toEqual([
       "metric_id>metrics.id",
       "profile_id>profiles.id",
-      "attributed_campaign_message_id>campaign_messages.id",
+      "attributed_campaign_id>campaign_messages.id",
       "attributed_flow_message_id>flow_messages.id",
     ]);
     expect(
@@ -1472,6 +1481,7 @@ describe("testing and creating", () => {
       "segment_members: choose the segments whose members to read in the connection's settings",
       "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "flow_message_monthly: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
       "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
       "metric_channel_daily: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
     ]);
@@ -1580,6 +1590,20 @@ describe("testing and creating", () => {
       ),
     ).toEqual(["1460", "9840"]);
 
+    // Campaigns are a choice, kept, and add their two tables, uncounted.
+    const campaigns = tested(tw({ campaigns: true }));
+    expect(found.config.tripleWhale.campaigns).toBeUndefined();
+    expect(campaigns.config.tripleWhale.campaigns).toBe(true);
+    expect(keys(campaigns)).toMatchObject({
+      campaign_daily: "shop_id+day+channel+account_id+campaign_id",
+      campaign_days: "shop_id+day",
+    });
+    expect(
+      campaigns.discovery.tables.map(
+        (t: { estimatedRows?: string }) => t.estimatedRows,
+      ),
+    ).toEqual(["1460", "9840", undefined, undefined]);
+
     const made = create(tw(), "Example (Triple Whale)");
     expect(made.secretHint).toBe("…a1b2");
     syncOf(made.id);
@@ -1612,6 +1636,94 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain("tw-test-key-a1b2");
+  });
+
+  it("reads a PayPal app's tables with the connector's columns, and refuses as it does", () => {
+    const paypal = (clientSecret: string) => ({
+      paypal: {
+        clientId: "synthetic-client",
+        clientSecret,
+        startDate: new Date(Date.now() - 86400_000)
+          .toISOString()
+          .replace(/\.\d+Z$/, "Z"),
+      },
+    });
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, { config: paypal("bad") }),
+      ),
+    ).toEqual({
+      status: 400,
+      message: "check the PayPal app client ID and secret",
+    });
+    const { id } = create(paypal("synthetic-secret"), "PayPal");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    // Every column the backend's tables declare, and no other.
+    const source = ["paypal.go", "paypal_reporting.go"]
+      .map((file) => readFileSync(`backend/connector/${file}`, "utf8"))
+      .join("\n");
+    const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
+      (m) => m[1]!,
+    );
+    expect(declared).toContain("invoice_id");
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)).sort(),
+    ).toEqual(declared.sort());
+    expect(JSON.stringify(synced)).not.toContain("synthetic-secret");
+  });
+
+  it("refuses a Microsoft Ads grant and first day as microsoft_ads.go does, and reads its columns", () => {
+    const day = (ago: number) =>
+      new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const microsoftAds = (
+      grant: Record<string, string> = {},
+      historyStart = "",
+    ) => ({
+      microsoftAds: {
+        clientId: "01234567-89ab-cdef-0123-456789abcdef",
+        customerId: "101",
+        accountId: "202",
+        historyStart,
+        credentialsJson: JSON.stringify({
+          client_secret: "synthetic-secret",
+          refresh_token: "synthetic-refresh",
+          developer_token: "synthetic-developer",
+          ...grant,
+        }),
+      },
+    });
+    const test = (config: unknown) =>
+      call("POST", `${base()}/connectors:test`, { config });
+    const source = readFileSync("backend/connector/microsoft_ads.go", "utf8")
+      // A string Go joins over two lines, as one.
+      .replaceAll(/" ?\+\n\s*"/g, "");
+    for (const config of [
+      microsoftAds({ refresh_token: "expired-refresh" }),
+      microsoftAds({ client_secret: "bad-secret" }),
+      microsoftAds({}, day(1)),
+      microsoftAds({}, "2026-02-30"),
+    ]) {
+      const { status, message } = refusal(test(config));
+      expect(status).toBe(400);
+      expect(source).toContain(message);
+    }
+    ok(test(microsoftAds({}, day(2))));
+
+    const { id } = create(microsoftAds(), "Microsoft Ads");
+    syncOf(id);
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${id}`),
+    ).connector;
+    expect(
+      synced.tables!.flatMap((t) => t.columns!.map((c) => c.name)),
+    ).toEqual(
+      [...source.matchAll(/\{"[A-Za-z]+", "([a-z_]+)", "/g)].map((m) => m[1]!),
+    );
   });
 
   it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
@@ -2335,6 +2447,7 @@ describe("testing and creating", () => {
         clientId: "abc123",
         apiKey: "",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
     expect(all.discovery.unavailable).toEqual([
@@ -2346,21 +2459,30 @@ describe("testing and creating", () => {
     expect(Object.keys(keys(all))).toEqual([
       "shop",
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",
       "refunds",
       "fulfillments",
+      "fulfillment_lines",
+      "refund_restock_items",
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
       "products",
       "product_variants",
       "inventory_items",
       "inventory_levels",
+      "purchase_orders",
+      "purchase_order_lines",
       "locations",
       "discounts",
+      "gift_cards",
+      "payments_balances",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -2376,6 +2498,15 @@ describe("testing and creating", () => {
       "payout_id>payouts.id",
       "order_transaction_id>order_transactions.id",
     ]);
+    // The sales table is there only once it is chosen, after refund_lines.
+    const chosen = tested({
+      shopify: { ...app().shopify, sales: true },
+    });
+    expect(chosen.config.shopify.sales).toBe(true);
+    const names = Object.keys(keys(chosen));
+    expect(names.filter((n) => n !== "sales")).toEqual(Object.keys(keys(all)));
+    expect(names[names.indexOf("refund_lines") + 1]).toBe("sales");
+    expect(links(chosen, "sales")).toEqual(links(chosen, "refund_lines"));
     // A custom app's token needs no Client ID.
     expect(
       tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
@@ -2386,6 +2517,7 @@ describe("testing and creating", () => {
         clientId: "",
         apiKey: "",
         historyStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        sales: false,
       },
     });
 
@@ -2419,18 +2551,24 @@ describe("testing and creating", () => {
     );
     expect(lacking("noprotected")).toEqual([
       "orders",
+      "order_journeys",
       "order_lines",
       "shipping_lines",
       "order_transactions",
       "refunds",
       "fulfillments",
+      "fulfillment_lines",
+      "refund_restock_items",
       "refund_lines",
       "returns",
       "return_lines",
+      "abandoned_checkouts",
+      "abandoned_checkout_lines",
       "customers",
       "daily_sessions",
     ]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
+      "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
@@ -2464,6 +2602,7 @@ describe("testing and creating", () => {
         clientId: "abc123",
         apiKey: "",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
     syncOf(c.id, GLOBEX);
@@ -2475,6 +2614,23 @@ describe("testing and creating", () => {
       rowCount: "1240",
       primaryKey: ["id"],
     });
+    // Without sales, no sync writes them; an edit that asks for them does.
+    const synced = () =>
+      ok<{ connector: Connector }>(
+        call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+      ).connector.tables!.map((t) => t.name);
+    expect(synced()).not.toContain("sales");
+    for (const sales of [true, false]) {
+      ok(
+        call("PATCH", `${base(GLOBEX)}/connectors/${c.id}`, {
+          config: {
+            shopify: { ...(c.config as { shopify: object }).shopify, sales },
+          },
+        }),
+      );
+      vi.advanceTimersByTime(3000);
+      expect(synced().includes("sales")).toBe(sales);
+    }
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
     ).not.toContain(secret());
@@ -3261,7 +3417,7 @@ describe("testing and creating", () => {
       },
     });
     expect(test(seller({ extraTables: ["orders"] })).message).toBe(
-      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
+      '"orders" is no table this connector can add: choose transaction_breakdowns, fba_fee_estimates, fba_inventory_ledger, storage_fees, long_term_storage_fees, storage_overage_fees, reimbursements, removal_orders, removal_shipments, stranded_inventory, replacements, seller_feedback or seller_performance',
     );
     expect(
       test(seller({ extraTables: ["storage_fees"], reportMonths: 19 })).message,
@@ -3273,6 +3429,7 @@ describe("testing and creating", () => {
             "seller_performance",
             "transaction_breakdowns",
             "replacements",
+            "fba_inventory_ledger",
             "storage_fees",
           ],
           reportMonths: 6,
@@ -3283,6 +3440,7 @@ describe("testing and creating", () => {
     expect(chosen.config.amazonSeller).toMatchObject({
       extraTables: [
         "transaction_breakdowns",
+        "fba_inventory_ledger",
         "storage_fees",
         "replacements",
         "seller_performance",
@@ -3291,6 +3449,7 @@ describe("testing and creating", () => {
     });
     expect(keys(chosen)).toMatchObject({
       transaction_breakdowns: "transaction_id+line+breakdown",
+      fba_inventory_ledger: "date+location+fnsku+msku+disposition+store",
       storage_fees: "month+fnsku+fulfillment_center",
     });
     expect(chosen.discovery.unavailable).toEqual([
@@ -3327,6 +3486,200 @@ describe("testing and creating", () => {
     expect(deep.discovery.warnings).toEqual([
       "a full read asks Amazon for about 234 reports, which takes about 3.8 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
     ]);
+  });
+
+  it("checks an eBay keyset, says which scopes a token lacks and when Finances needs a signing key, and keeps the secrets only together", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no fixture is a whole credential.
+    const clientId = "Acme-Foundry-PRD-" + "0a1b2c3d",
+      cert = (word = "") => "PRD-" + word + "c3rt0a1b",
+      token = (word = "") => "v^1.1#i^1#" + word + "mockrefresh9f2a";
+    const seller = (extra: Record<string, unknown> = {}) => ({
+      ebay: {
+        clientId,
+        clientSecret: cert(),
+        refreshToken: token(),
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { clientId: "" },
+        "enter the keyset's App ID (Client ID), under Application Keys",
+      ],
+      [
+        { clientId: "Acme-Foundry-SBX-0a1b" },
+        "that is a Sandbox App ID; enter your Production keyset's App ID",
+      ],
+      [
+        { historyStart: "01/06/2025" },
+        "enter the history start as a date, YYYY-MM-DD",
+      ],
+      [
+        { historyStart: "2026-10-19" },
+        "the history start can't be in the future",
+      ],
+      [
+        { historyStart: "2014-12-31" },
+        "the history start can't be before 2015-01-01",
+      ],
+      [
+        { clientSecret: "", refreshToken: "" },
+        "enter the keyset's Cert ID and the refresh token",
+      ],
+      [
+        { refreshToken: "" },
+        "enter the Cert ID and the refresh token together: a change to any secret needs both",
+      ],
+      [
+        { clientSecret: "SBX-0a1b" },
+        "that is a Sandbox Cert ID; enter your Production keyset's Cert ID",
+      ],
+      [
+        { refreshToken: "AgAAAA" + "x".repeat(30) },
+        "that is an Auth'n'Auth token; enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+      ],
+      [
+        { refreshToken: "v^1.1#short" },
+        "enter the OAuth refresh token (v^1.1#…) eBay's authorization code grant gives",
+      ],
+      [
+        { signingPrivateKey: "mock-key" },
+        "enter the signing key's private key and its JWE together",
+      ],
+      [
+        { signingPrivateKey: "mock-bad-key", signingJwe: "a.b.c.d.e" },
+        "the signing key isn't a private key eBay's Key Management API made; paste its privateKey as returned",
+      ],
+      [
+        { signingPrivateKey: "mock-key", signingJwe: "a.b.c" },
+        "enter the signing key's JWE as the Key Management API returned it (five parts joined by dots)",
+      ],
+    ] as const)
+      expect(test(seller(extra))).toEqual({ status: 400, message });
+    expect(test(seller({ refreshToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "eBay rejected the refresh token: it lasts 18 months and ends when the seller changes their eBay username or password, and the token eBay's User Tokens page shows is only an access token. Get a new one with eBay's authorization code grant and enter it with the Cert ID",
+    });
+    expect(test(seller({ clientSecret: cert("bad") })).message).toBe(
+      "eBay rejected the App ID or Cert ID; copy both from the Production keyset under Application Keys",
+    );
+
+    const all = tested(seller());
+    expect(all.config).toEqual({
+      ebay: {
+        clientId,
+        clientSecret: "",
+        refreshToken: "",
+        signingPrivateKey: "",
+        signingJwe: "",
+        historyStart: "2024-10-18",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toHaveLength(17);
+    expect(keys(all)).toMatchObject({
+      orders: "order_id",
+      transactions: "transaction_key",
+      transaction_fees: "transaction_key+line_item_id+fee_index",
+      feedback_rating_summary: "rating_type+user_role+period_days",
+    });
+    expect(links(all, "transactions")).toEqual([
+      "order_id>orders.order_id",
+      "payout_id>payouts.payout_id",
+    ]);
+    expect(links(all, "transaction_fees")).toEqual([
+      "transaction_key>transactions.transaction_key",
+      "line_item_id>order_line_items.line_item_id",
+    ]);
+    // A token without sell.finances, a history start before eBay's two
+    // years: no link to payouts, and the warning.
+    const lacking = tested(
+      seller({ refreshToken: token("nofinance"), historyStart: "2023-06-01" }),
+    );
+    const lacks =
+      ": the refresh token lacks the https://api.ebay.com/oauth/api_scope/sell.finances scope; grant it to the keyset and enter a new refresh token";
+    expect(lacking.discovery.unavailable).toEqual(
+      ["transactions", "transaction_fees", "payouts", "seller_funds"].map(
+        (t) => t + lacks,
+      ),
+    );
+    expect(lacking.discovery.warnings).toEqual([
+      "the history start is before what eBay serves: orders are read from 2024-10-18, returns, cancellations, inquiries and payment disputes from 2025-04-18, and Finances from 2023-06-01",
+    ]);
+    expect(
+      tested(seller({ historyStart: "2016-01-01" })).discovery.warnings[0],
+    ).toContain("and Finances from 2021-10-18");
+    // A seller in the EU reads Finances only with a signing key.
+    const unsigned = tested(seller({ refreshToken: token("euseller") }));
+    expect(unsigned.discovery.unavailable).toEqual(
+      ["transactions", "transaction_fees", "payouts", "seller_funds"].map(
+        (t) =>
+          t +
+          ": eBay requires signed Finances requests for sellers in the EU and the UK; create a signing key with eBay's Key Management API and enter its private key and JWE",
+      ),
+    );
+    const signed = {
+      refreshToken: token("euseller"),
+      signingPrivateKey: "mock-key",
+      signingJwe: "a.b.c.d.e",
+    };
+    expect(tested(seller(signed)).discovery.unavailable).toEqual([]);
+
+    const c = create(seller(signed));
+    expect(c.secretHint).toBe("v^1.1#…9f2a");
+    const patch = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
+    const blank = { clientSecret: "", refreshToken: "" };
+    // Every secret blank keeps them all, the signing key too; one alone is
+    // refused; another App ID takes them again.
+    expect(
+      ok<{ connector: Connector }>(
+        patch(seller({ ...blank, historyStart: "2025-01-01" })),
+      ).connector.config,
+    ).toMatchObject({
+      ebay: { historyStart: "2025-01-01", clientSecret: "" },
+    });
+    expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
+      "enter the Cert ID and the refresh token together: a change to any secret needs both",
+    );
+    expect(
+      refusal(patch(seller({ ...blank, clientId: "Other-App-PRD-0a1b" })))
+        .message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    // Another refresh token is taken for the same seller alone.
+    expect(
+      refusal(patch(seller({ refreshToken: token("otherseller") }))),
+    ).toEqual({
+      status: 400,
+      message:
+        "this refresh token reads another eBay seller; create a new connection for that seller",
+    });
+    ok(
+      patch(
+        seller({
+          ...signed,
+          refreshToken: token("eusellerrenewed"),
+          historyStart: "2025-01-01",
+        }),
+      ),
+    );
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("payouts");
+    const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
+    expect(listed).not.toContain(cert());
+    expect(listed).not.toContain(token("euseller"));
+    expect(listed).not.toContain("mock-key");
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

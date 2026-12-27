@@ -68,7 +68,7 @@ func TestKlaviyoCapture(t *testing.T) {
 	k := &klaviyoKind{}
 	for _, table := range klaviyoTables {
 		want := CaptureCursor
-		if slices.Contains(klaviyoWhole, table.name) || slices.Contains([]string{"metric_channel_daily", "metric_message_monthly", "coupons", "coupon_codes"}, table.name) {
+		if slices.Contains(klaviyoWhole, table.name) || slices.Contains([]string{"metric_channel_daily", "metric_message_monthly", "flow_message_monthly", "coupons", "coupon_codes"}, table.name) {
 			want = CaptureFull
 		}
 		if got := k.Capture(Source{}, table.name); got != want {

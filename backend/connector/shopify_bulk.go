@@ -16,7 +16,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Bulk operations: how Shopify reads a large set of objects. A query is
@@ -58,13 +61,15 @@ type shopifyLevel struct {
 	field, args, table, typename, sel string
 	lists                             []string
 	children                          []*shopifyLevel
+	// after are tables a later read fills from this level's rows.
+	after []string
 }
 
 // shopifyOp is one read of a group of tables: a bulk read, or a paged one
 // of page nodes at a time for the small ones. path are the fields above
 // its root connection (shopifyPaymentsAccount). since is its change
 // filter, or nil for a group read in full on every sync. adjustments
-// marks the read of refund and return agreements, routed by parent
+// marks the read of an order's agreements and returns, routed by parent
 // (shopifyRouter.adjust), and group its bulk read's groupObjects.
 type shopifyOp struct {
 	name        string
@@ -74,6 +79,8 @@ type shopifyOp struct {
 	adjustments bool
 	page        int
 	since       func(at time.Time) string
+	// custom reads an op the query can't be rendered for, in full.
+	custom func(c *shopifyClient, ctx context.Context, preview bool, each func(shopifyNode) error) error
 }
 
 // shopifyAfter is a filter on field from at.
@@ -105,20 +112,27 @@ const shopifyAgreementFields = "happenedAt reason ... on RefundAgreement { refun
 var shopifyOps = []shopifyOp{
 	{name: "orders", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", table: "orders",
-			lists: []string{"order_transactions", "refunds", "fulfillments"},
+			lists: []string{"order_transactions", "refunds", "fulfillments"}, after: []string{shopifyFulfillmentLines, shopifyRefundRestockItems},
 			children: []*shopifyLevel{{field: "lineItems", typename: "LineItem", table: "order_lines"},
 				{field: "shippingLines", args: "includeRemovals: true", typename: "ShippingLine", table: "shipping_lines"}}}},
-	// An order's adjustments: the sales of its refunds' and returns'
-	// agreements (refund_lines; its order agreements' sales are its own
-	// lines, left out), and its returns with their lines. Grouped, so an
-	// order's adjustments follow it.
+	// Shopify works an order's visits out after taking it, not always
+	// moving updated_at: orders of the two days before the cursor are read again.
+	{name: "order_journeys", bulk: true, since: shopifyAfter("updated_at", 48*time.Hour),
+		root: &shopifyLevel{field: "orders", typename: "Order", table: "order_journeys"}},
+	// An order's adjustments: the sales of its agreements (sales; those of
+	// refunds and returns are refund_lines too), and its returns with their
+	// lines. Grouped, so an order's adjustments follow it.
 	{name: "adjustments", bulk: true, group: true, adjustments: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "orders", typename: "Order", children: []*shopifyLevel{
-			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: "refund_lines"}}},
+			{field: "agreements", sel: shopifyAgreementFields, children: []*shopifyLevel{{field: "sales", table: shopifySales}}},
 			{field: "returns", typename: "Return", table: "returns",
 				children: []*shopifyLevel{{field: "returnLineItems", table: "return_lines"}}}}}},
 	{name: "customers", bulk: true, since: shopifyDayAfter("updated_at"),
 		root: &shopifyLevel{field: "customers", typename: "Customer", table: "customers"}},
+	// A checkout Shopify drops leaves no trace: read in full.
+	{name: "abandoned_checkouts", bulk: true, root: &shopifyLevel{field: "abandonedCheckouts", typename: "AbandonedCheckout",
+		table: "abandoned_checkouts", children: []*shopifyLevel{{field: "lineItems", typename: "AbandonedCheckoutLineItem",
+			table: "abandoned_checkout_lines"}}}},
 	{name: "products", bulk: true, since: shopifyAfter("updated_at", 0),
 		root: &shopifyLevel{field: "products", typename: "Product", table: "products",
 			children: []*shopifyLevel{{field: "variants", typename: "ProductVariant", table: "product_variants"}}}},
@@ -127,8 +141,14 @@ var shopifyOps = []shopifyOp{
 		children: []*shopifyLevel{{field: "inventoryLevels", typename: "InventoryLevel", table: "inventory_levels"}}}},
 	{name: "balance_transactions", bulk: true, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("processed_at", shopifyRecent),
 		root: &shopifyLevel{field: "balanceTransactions", typename: "ShopifyPaymentsBalanceTransaction", table: "balance_transactions"}},
-	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true", typename: "Location", table: "locations"}},
+	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
+		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
+			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
+	{name: "locations", page: 100, root: &shopifyLevel{field: "locations", args: "includeInactive: true, includeLegacy: true", typename: "Location", table: "locations"}},
 	{name: "discounts", page: 100, root: &shopifyLevel{field: "discountNodes", typename: "DiscountNode", table: "discounts"}},
+	// A card's balance moves as it is spent: read in full, and in bulk, as a
+	// paged list ends at 25,000 cards.
+	{name: "gift_cards", bulk: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
 	// Shopify's cost of 1,000.
 	{name: "payouts", page: 50, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("issued_at", shopifyRecent),
@@ -146,11 +166,15 @@ func (op shopifyOp) tables() []string {
 			out = append(out, l.table)
 		}
 		out = append(out, l.lists...)
+		out = append(out, l.after...)
 		for _, c := range l.children {
 			walk(c)
 		}
 	}
 	walk(op.root)
+	if op.adjustments { // the sales level's rows are refund_lines too
+		out = append(out, "refund_lines")
+	}
 	return out
 }
 
@@ -248,9 +272,10 @@ func (r shopifyRead) filter() string {
 // the bulk ones at once, up to shopifyBulkAtOnce, each file written as its
 // read finishes. A full read whose bulk file holds nothing while the store
 // has something is refused (checkEmpty); a change read past
-// shopifyChangedCap objects writes nothing and is handed to tooMany.
-func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write func(table string, row map[string]any) error,
-	tooMany func(shopifyRead)) error {
+// shopifyChangedCap objects writes nothing and is handed to tooMany. With
+// lines, it returns the fulfillments of the orders read, for lines to read.
+func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines bool,
+	write func(table string, row map[string]any) error, tooMany func(shopifyRead)) (fulfillments []shopifyFulfillment, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type finished struct {
@@ -285,39 +310,44 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, write fun
 		}
 		router := newShopifyRouter(r.op, write)
 		if err := c.paged(ctx, r.op, r.filter(), false, router.route); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for range bulk {
 		f := <-results
 		if f.err != nil {
-			return f.err
+			return nil, f.err
 		}
 		if !f.read.since.IsZero() && f.bulk.objects > shopifyChangedCap && tooMany != nil {
 			tooMany(f.read)
 			continue
 		}
 		router := newShopifyRouter(f.read.op, write)
+		router.lines = lines
 		if err := c.download(ctx, f.read.op.name, f.bulk, router.route); err != nil {
-			return err
+			return nil, err
 		}
 		if len(f.read.op.path) == 0 && router.roots != f.bulk.roots {
-			return refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects; Helix will retry",
+			return nil, refused(nil, "Shopify's bulk read of the store's %s holds %d of its %d objects; Helix will retry",
 				f.read.op.name, router.roots, f.bulk.roots)
 		}
 		if f.read.since.IsZero() && router.roots == 0 {
 			if err := c.checkEmpty(ctx, f.read.op); err != nil {
-				return err
+				return nil, err
 			}
 		}
+		fulfillments = append(fulfillments, router.fulfillments...)
 	}
-	return nil
+	return fulfillments, nil
 }
 
 // paged reads op a page at a time, each node (its nested connections' too,
 // after it, naming it as their parent as a bulk file does) to each: every
 // page, or one of shopifyPreviewRows for a preview.
 func (c *shopifyClient) paged(ctx context.Context, op shopifyOp, filter string, preview bool, each func(shopifyNode) error) error {
+	if op.custom != nil {
+		return op.custom(c, ctx, preview, each)
+	}
 	page := op.page
 	if preview || page == 0 {
 		page = shopifyPreviewRows
@@ -399,6 +429,9 @@ type shopifyRouter struct {
 	order      string
 	agreements map[string]shopifyNode
 	returns    map[string]bool
+	// lines set: fulfillments are kept, to read their lines.
+	lines        bool
+	fulfillments []shopifyFulfillment
 }
 
 func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any) error) *shopifyRouter {
@@ -453,6 +486,9 @@ func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error 
 				continue
 			}
 			m["__parentId"] = n["id"]
+			if r.lines && t.name == "fulfillments" {
+				r.fulfillments = append(r.fulfillments, shopifyFulfillment{id: shopifyString(m["id"]), order: shopifyString(n["id"])})
+			}
 			if err := r.write(t.name, t.row(m)); err != nil {
 				return err
 			}
@@ -463,10 +499,9 @@ func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error 
 
 // adjust routes an order's adjustments by parent: an order, then its
 // agreements and returns, each followed by its sales or lines (the bulk
-// read groups them so). A sale of a refund's or return's agreement is a
-// refund line, written with its agreement's details; an order agreement's
-// sales, the order's own lines, are left out. A node whose parent the
-// read hasn't given is refused: the file is out of order.
+// read groups them so). A sale is written with its agreement's details,
+// and one of a refund's or return's agreement is a refund line too. A node
+// whose parent the read hasn't given is refused: the file is out of order.
 func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 	id := shopifyString(n["id"])
 	switch {
@@ -481,14 +516,16 @@ func (r *shopifyRouter) adjust(n shopifyNode, parent string) error {
 		return nil
 	case r.agreements[parent] != nil:
 		a := r.agreements[parent]
-		switch shopifyString(a["__typename"]) {
-		case "RefundAgreement", "ReturnAgreement":
-		default:
-			return nil
-		}
 		n["agreement"] = map[string]any{"order": r.order, "refund": a["refund"], "return": a["return"], "reason": a["reason"],
 			"happenedAt": a["happenedAt"]}
-		return r.emit("refund_lines", nil, n)
+		if err := r.emit(shopifySales, nil, n); err != nil {
+			return err
+		}
+		switch shopifyString(a["__typename"]) {
+		case "RefundAgreement", "ReturnAgreement":
+			return r.emit("refund_lines", nil, n)
+		}
+		return nil
 	case r.returns[parent]:
 		return r.emit("return_lines", nil, n)
 	}
@@ -744,4 +781,134 @@ func (c *shopifyClient) download(ctx context.Context, name string, b shopifyBulk
 			return refused(shopifyCause(readErr), "could not download the file of Shopify's bulk read of the store's %s; Helix will retry", name)
 		}
 	}
+}
+
+// shopifyFulfillment is a fulfillment whose lines are to be read.
+type shopifyFulfillment struct{ id, order string }
+
+// A request reads the first lines of shopifyFulfillmentBatch fulfillments,
+// shopifyFulfillmentFirst each, which keeps its cost under Shopify's 1,000.
+// shopifyLinesAtOnce run at once: one at a time leaves most of what the
+// larger plans restore each second unspent.
+const (
+	shopifyFulfillmentBatch = 10
+	shopifyFulfillmentFirst = 25
+	shopifyFulfillmentNext  = 100
+	shopifyLinesAtOnce      = 4
+)
+
+const shopifyFulfillmentLineFields = "{ nodes { id quantity lineItem { id } } pageInfo { hasNextPage endCursor } }"
+
+type shopifyFulfillmentLinePage struct {
+	Lines struct {
+		Nodes    []shopifyNode `json:"nodes"`
+		PageInfo struct {
+			HasNextPage bool   `json:"hasNextPage"`
+			EndCursor   string `json:"endCursor"`
+		} `json:"pageInfo"`
+	} `json:"fulfillmentLineItems"`
+}
+
+// lines reads fulfillment_lines once every other table is in: its requests
+// grow with the store's fulfillments, past what an attempt has for the
+// largest. It takes at most half the time the attempt has left, which leaves
+// the rest to publish what was read, and what keeps the lines from being
+// read in it is that table's alone (a *TableLimitError).
+func (c *shopifyClient) lines(ctx context.Context, fulfillments []shopifyFulfillment,
+	write func(table string, row map[string]any) error) error {
+	spare, cancel := ctx, func() {}
+	if end, ok := ctx.Deadline(); ok {
+		spare, cancel = context.WithTimeout(ctx, time.Until(end)/2)
+	}
+	defer cancel()
+	err := c.fulfillmentLines(spare, fulfillments, write)
+	if err != nil && ctx.Err() == nil && spare.Err() != nil {
+		return &TableLimitError{Passing: true, Message: fmt.Sprintf("table %s can't be synced: reading the lines of %d fulfillments takes longer "+
+			"than a sync has left after the other tables; leave it out in the connection's settings if you don't need it", shopifyFulfillmentLines, len(fulfillments))}
+	}
+	return tableAlone(ctx, shopifyFulfillmentLines, err)
+}
+
+// fulfillmentLines writes the fulfillment_lines rows of the fulfillments,
+// shopifyLinesAtOnce requests at once. One deleted since its order was read
+// has none.
+func (c *shopifyClient) fulfillmentLines(ctx context.Context, fulfillments []shopifyFulfillment,
+	write func(table string, row map[string]any) error) error {
+	var mu sync.Mutex // a table's writer takes one row at a time
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(shopifyLinesAtOnce)
+	for batch := range slices.Chunk(fulfillments, shopifyFulfillmentBatch) {
+		g.Go(func() error {
+			return c.fulfillmentBatch(ctx, batch, func(table string, row map[string]any) error {
+				mu.Lock()
+				defer mu.Unlock()
+				return write(table, row)
+			})
+		})
+	}
+	return g.Wait()
+}
+
+// linesQuery is graphql for the lines' queries, which throttle each other:
+// one Shopify's rate limit turned away as often as graphql asks waits for the
+// limit to lift, while ctx leaves the time.
+func (c *shopifyClient) linesQuery(ctx context.Context, query string, variables map[string]any, out any) error {
+	for {
+		err := c.graphql(ctx, query, variables, out)
+		var limit *RateLimitError
+		if end, ok := ctx.Deadline(); !errors.As(err, &limit) || !ok || limit.Until.After(end) {
+			return err
+		}
+		if err := shopifySleep(ctx, time.Until(limit.Until)); err != nil {
+			return err
+		}
+	}
+}
+
+// fulfillmentBatch writes the lines of one request's fulfillments, and of
+// the further pages of those with more.
+func (c *shopifyClient) fulfillmentBatch(ctx context.Context, batch []shopifyFulfillment,
+	write func(table string, row map[string]any) error) error {
+	table := shopifyTableNamed(shopifyFulfillmentLines)
+	batchQuery := "query FulfillmentLines($ids: [ID!]!) { nodes(ids: $ids) { ... on Fulfillment { fulfillmentLineItems(first: " +
+		strconv.Itoa(shopifyFulfillmentFirst) + ") " + shopifyFulfillmentLineFields + " } } }"
+	nextQuery := "query FulfillmentLinePage($id: ID!, $after: String) { fulfillment(id: $id) { fulfillmentLineItems(first: " +
+		strconv.Itoa(shopifyFulfillmentNext) + ", after: $after) " + shopifyFulfillmentLineFields + " } }"
+	ids := make([]string, len(batch))
+	for i, f := range batch {
+		ids[i] = f.id
+	}
+	var data struct {
+		Nodes []*shopifyFulfillmentLinePage `json:"nodes"`
+	}
+	if err := c.linesQuery(ctx, batchQuery, map[string]any{"ids": ids}, &data); err != nil {
+		return err
+	}
+	if len(data.Nodes) != len(batch) {
+		return refused(nil, "Shopify answered %d of %d fulfillments; Helix will retry", len(data.Nodes), len(batch))
+	}
+	for i, page := range data.Nodes {
+		for page != nil {
+			for _, n := range page.Lines.Nodes {
+				n["__parentId"], n["__orderId"] = batch[i].id, batch[i].order
+				if err := write(table.name, table.row(n)); err != nil {
+					return err
+				}
+			}
+			if !page.Lines.PageInfo.HasNextPage || page.Lines.PageInfo.EndCursor == "" {
+				break
+			}
+			var next struct {
+				Fulfillment *shopifyFulfillmentLinePage `json:"fulfillment"`
+			}
+			if err := c.linesQuery(ctx, nextQuery, map[string]any{"id": batch[i].id, "after": page.Lines.PageInfo.EndCursor}, &next); err != nil {
+				return err
+			}
+			if next.Fulfillment == nil {
+				return refused(nil, "Shopify dropped a fulfillment between its pages; Helix will retry")
+			}
+			page = next.Fulfillment
+		}
+	}
+	return nil
 }

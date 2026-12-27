@@ -148,6 +148,63 @@ func (s *failingSink) FailTable(why *TableLimitError) error {
 	return nil
 }
 
+func TestKlaviyoFlowMonthly(t *testing.T) {
+	klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))
+	const settings = `{"history_start":"2026-05-20","conversion_metric_id":"MSHOP"}`
+	// One profile opens on two days of June: the window counts it once.
+	account := func(t *testing.T) *klaviyoFake {
+		f := newKlaviyoFake(t)
+		f.listings["/api/accounts"][0].Attributes["timezone"] = "UTC"
+		f.reports["/api/flow-values-reports"] = func(map[string]any) any {
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{
+				map[string]any{"groupings": map[string]any{"flow_id": "F1", "flow_message_id": "FM1", "send_channel": "email"},
+					"statistics": map[string]any{"opens": 2.0, "opens_unique": 1.0}}}}}}
+		}
+		return f
+	}
+
+	t.Run("a report a month, the provider's values with their window", func(t *testing.T) {
+		f := account(t)
+		rows, err := klaviyoSync(t, f, settings, "flow_message_monthly")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := klaviyoIDsOf(rows, "month", "window_start", "window_end"); !slices.Equal(got, []string{
+			"2026-05/2026-05-20T00:00:00/2026-05-31T23:59:59", "2026-06/2026-06-01T00:00:00/2026-06-16T23:59:59"}) {
+			t.Fatalf("rows = %v", got)
+		}
+		if rows[1]["opens_unique"] != 1.0 || rows[1]["flow_id"] != "F1" || rows[1]["conversion_metric_id"] != "MSHOP" {
+			t.Fatalf("row = %v", rows[1])
+		}
+		if f.posts["/api/flow-series-reports"] != nil || len(f.posts["/api/flow-values-reports"]) != 2 {
+			t.Fatalf("posts = %v", f.posts)
+		}
+		// A window ends in its own month's last hour, never the next month's first.
+		if got := fmt.Sprint(f.posts["/api/flow-values-reports"][0]["timeframe"]); got != "map[end:2026-05-31T23:59:59 start:2026-05-20T00:00:00]" {
+			t.Fatalf("timeframe = %s", got)
+		}
+	})
+	t.Run("a long history reads its latest 36 months", func(t *testing.T) {
+		klaviyoPin(t, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		f := account(t)
+		rows, err := klaviyoSync(t, f, `{"history_start":"2018-01-01","conversion_metric_id":"MSHOP"}`, "flow_message_monthly")
+		if err != nil || len(rows) != 36 || rows[0]["month"] != "2024-01" || rows[0]["window_start"] != "2024-01-01T00:00:00" {
+			t.Fatalf("%d rows, %v", len(rows), err)
+		}
+	})
+	t.Run("more reports than its share fail the read", func(t *testing.T) {
+		saved := slices.Clone(klaviyoExtras)
+		t.Cleanup(func() { klaviyoExtras = saved })
+		klaviyoExtras[slices.IndexFunc(klaviyoExtras, func(e klaviyoExtra) bool { return e.name == "flow_message_monthly" })].requests = 1
+		sink := &failingSink{}
+		_, err := account(t).kind().SyncPass(context.Background(), klaviyoSource(settings), []Table{{Name: "flow_message_monthly"}},
+			map[string]RowWriter{"flow_message_monthly": sink}, noDocuments{})
+		if err != nil || sink.why == nil || !strings.Contains(sink.why.Message, "takes more than 1 requests") {
+			t.Fatalf("failed with %v, %v", sink.why, err)
+		}
+	})
+}
+
 func TestKlaviyoExtras(t *testing.T) {
 	ctx := context.Background()
 	klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))

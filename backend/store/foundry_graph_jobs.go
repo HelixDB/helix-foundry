@@ -16,7 +16,7 @@ import (
 const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, client_token, lease_owner,
        lease_until, attempts, next_attempt_at, error, report, chunks_done, documents_done, documents_total, usd_micros,
        input_tokens, output_tokens, requested_by_user_id, created_at, started_at, finished_at, sources,
-       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at`
+       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at, last_progress_at`
 
 // insertFoundryGraphJob inserts job as queued. The caller holds the
 // ontology's lock and has checked no job of it is live. ErrConflict means
@@ -253,6 +253,12 @@ func (s *mysqlDB) RenewFoundryGraphJobLease(ctx context.Context, id, workerID st
 // ErrNotFound means workerID lost the lease, and nothing was written.
 func (s *mysqlDB) UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error {
 	p := update.Progress
+	// Its own statement, before the counts change: MySQL orders no SET of a
+	// joined UPDATE. A lost lease matches nothing here and fails below.
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET last_progress_at=?`+ownedFoundryGraphJob+
+		` AND (chunks_done<>? OR documents_done<>?)`, time.Now().UTC(), id, workerID, p.ChunksDone, p.DocumentsDone); err != nil {
+		return fmt.Errorf("record graph job progress time: %w", err)
+	}
 	if update.IngestViolations == nil {
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs
 SET phase=?, chunks_done=?, documents_done=?, documents_total=?`+ownedFoundryGraphJob,
@@ -955,17 +961,20 @@ func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 	var job model.FoundryGraphJob
 	var kind, status, phase string
 	var clientToken, leaseOwner, errText, report, requestedBy, sources, subgraphs, remapFrom sql.NullString
-	var leaseUntil, startedAt, finishedAt, indexesPendingSince, graphTouchedAt sql.NullTime
+	var leaseUntil, startedAt, finishedAt, indexesPendingSince, graphTouchedAt, lastProgressAt sql.NullTime
 	p, spend := &job.Progress, &job.Spend
 	if err := scanner.Scan(&job.ID, &job.WorkspaceID, &job.OntologyID, &job.VersionID, &job.LoadID, &kind, &status, &phase, &clientToken,
 		&leaseOwner, &leaseUntil, &job.Attempts, &job.NextAttemptAt, &errText, &report, &p.ChunksDone, &p.DocumentsDone,
 		&p.DocumentsTotal, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &requestedBy, &job.CreatedAt, &startedAt,
-		&finishedAt, &sources, &indexesPendingSince, &subgraphs, &remapFrom, &graphTouchedAt,
+		&finishedAt, &sources, &indexesPendingSince, &subgraphs, &remapFrom, &graphTouchedAt, &lastProgressAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	if lastProgressAt.Valid {
+		job.LastProgressAt = &lastProgressAt.Time
 	}
 	job.Kind, job.Status, job.Phase = model.FoundryGraphJobKind(kind), model.FoundryGraphJobStatus(status), model.FoundryGraphJobPhase(phase)
 	if report.Valid {

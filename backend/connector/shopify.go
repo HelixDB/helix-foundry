@@ -21,9 +21,11 @@ import (
 // 2026-01-01), or a custom app's Admin API access token made in the
 // Shopify admin before then. It reads the store's orders with their lines,
 // shipping lines, transactions, refunds, refunds to the line (the refund
-// and return agreements' sales), returns and fulfillments; its customers;
-// products, variants and inventory; discounts; locations; and Shopify
-// Payments payouts, balance transactions and disputes, as far as the app's
+// and return agreements' sales), every agreement's sales when asked to
+// (ShopifySettings.Sales), returns, fulfillments and their lines, and first
+// and last visits; its abandoned checkouts; customers; products, variants
+// and inventory; purchase orders; discounts; gift cards; locations; and Shopify Payments
+// balances, payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
 //
@@ -31,7 +33,9 @@ import (
 // file per group, which Shopify writes without the paging cap (25,000) or
 // the cost limits single queries have, downloaded through the Guard and
 // checked whole (its size, its last line, its root objects) before any of
-// it is published. The small ones are paged.
+// it is published. The small ones are paged, the account's current balances
+// come as a list, replaced in full on each sync, and the fulfillments' lines,
+// which a bulk read can't hold, are read last, a few fulfillments a request.
 //
 // Orders, their adjustments, customers and products are followed by their
 // updated_at, and payouts and balance transactions by re-reading their
@@ -50,11 +54,14 @@ import (
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
 // they are read in full, every order with them. The scoped ShopifyQL
-// daily_sessions reads complete UTC days from the configured history start.
+// daily_sessions reads the store's complete days from the configured history
+// start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
+
+	_ FullReadSpacer = (*shopifyKind)(nil)
 )
 
 // shopifyVersion is the dated version of the Admin API every request
@@ -71,11 +78,12 @@ var shopifyShopRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com
 // ShopifySettings are a Shopify connector's stored settings: its store
 // and, for a Dev Dashboard app, its Client ID. The secret is that app's
 // Client secret when ClientID is set, else a custom app's Admin API access
-// token.
+// token. Sales adds the sales table, which grows faster than any other.
 type ShopifySettings struct {
 	Shop         string `json:"shop"`
 	ClientID     string `json:"client_id,omitempty"`
 	HistoryStart string `json:"history_start,omitempty"`
+	Sales        bool   `json:"sales,omitempty"`
 }
 
 // name is the store's name, the domain's first label.
@@ -112,7 +120,7 @@ func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start")
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start and whether to read sales")
 	}
 	shop, err := shopifyShop(s.Shop)
 	if err != nil {
@@ -241,6 +249,45 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
+	if why[shopifyRefundRestockItems] == "" {
+		reason, err := c.protected(ctx, "orders(first: 1) { nodes { refunds(first: 1) { refundLineItems(first: 1) "+shopifyRefundLineFields+" } } }")
+		if err != nil {
+			// Only Shopify's own refusal is this table's: an outage passes, and
+			// the test or sync is tried again.
+			if qe := (*shopifyQueryError)(nil); !errors.As(err, &qe) {
+				return Discovery{}, err
+			}
+			if reason, _ = oneTables(ctx, err); reason == "" {
+				return Discovery{}, err
+			}
+		}
+		why[shopifyRefundRestockItems] = reason
+	}
+	if why["abandoned_checkouts"] == "" {
+		reason, err := c.checkouts(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyCheckoutTables {
+			why[t] = reason
+		}
+	}
+	if why["purchase_orders"] == "" {
+		reason, err := c.purchaseOrderAccess(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyPurchaseTables {
+			why[t] = reason
+		}
+	}
+	if why["gift_cards"] == "" {
+		reason, err := c.giftCardAccess(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		why["gift_cards"] = reason
+	}
 	var customer shopifyNode
 	if why["customers"] == "" {
 		reason, node, err := c.firstCustomer(ctx)
@@ -249,17 +296,20 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		why["customers"], customer = reason, node
 	}
-	if why["payouts"] == "" || why["disputes"] == "" {
+	if why["payments_balances"] == "" {
 		reason, err := c.payments(ctx)
 		if err != nil {
 			return Discovery{}, err
 		}
-		for _, t := range []string{"payouts", "balance_transactions", "disputes"} {
+		for _, t := range []string{"payments_balances", "payouts", "balance_transactions", "disputes"} {
 			why[t] = shopifyFirst(why[t], reason)
 		}
 	}
 	var d Discovery
 	for _, t := range shopifyTables {
+		if t.name == shopifySales && !c.s.Sales {
+			continue
+		}
 		if why[t.name] != "" {
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why[t.name]})
 			continue
@@ -271,17 +321,20 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	report := shopifySessionsTable()
 	reason, passing := why[report.Name], false
 	if reason == "" {
-		last := shopifyLastCompleteDay(time.Now())
-		err := c.sessions(ctx, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
-			if src.ForSync {
-				return nil
-			}
-			raw, err := json.Marshal(row)
-			if err == nil {
-				report.Preview = append(report.Preview, raw)
-			}
-			return err
-		})
+		zone, err := shopifyZone(shop)
+		if err == nil {
+			last := shopifyLastCompleteDay(time.Now(), zone)
+			err = c.sessions(ctx, zone, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
+				if src.ForSync {
+					return nil
+				}
+				raw, err := json.Marshal(row)
+				if err == nil {
+					report.Preview = append(report.Preview, raw)
+				}
+				return err
+			})
+		}
 		var alone *TableLimitError
 		if errors.As(err, &alone) {
 			reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
@@ -377,7 +430,10 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // files are written one at a time as they finish. Without read_all_orders,
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; every other row the read
-// leaves out was deleted, and goes.
+// leaves out was deleted, and goes. The fulfillments' lines and the sessions
+// report come last, and one that fails, fails alone (TableFailer), as sales
+// past what one table may hold do. With read_all_orders, the orders read are
+// then held against Shopify's count of them (shortOrders).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -394,10 +450,18 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	write := func(table string, row map[string]any) error {
-		if w := rows[table]; w != nil && asked[table] {
-			return w.Write(row)
+		w := rows[table]
+		if w == nil || !asked[table] {
+			return nil
 		}
-		return nil
+		err := w.Write(row)
+		if f, ok := w.(TableFailer); ok && err != nil && table == shopifySales {
+			// Failed here, the sales go no further and the pass goes on, so
+			// the store isn't read again for the other tables.
+			asked[table] = false
+			return f.FailTable(&TableLimitError{Message: "table " + table + " can't be synced: " + err.Error(), Err: err})
+		}
+		return err
 	}
 	if !c.granted("read_all_orders") {
 		// Kept: orders older than Shopify's window that the read can't see,
@@ -428,14 +492,77 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
+	if asked["payments_balances"] {
+		// Alone, so balances Shopify won't give never stop the orders.
+		err := tableAlone(ctx, "payments_balances", c.balances(ctx, write))
+		var alone *TableLimitError
+		if w, ok := rows["payments_balances"].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	// The orders read, by month of processed_at (shortOrders), for the
+	// tables of that read: an order it leaves out takes its lines and the
+	// rest with it, and each table's full read may come due without orders.
+	// Without read_all_orders the kept rows are not read again, so there is
+	// nothing to count against.
+	months := map[string]int{}
+	var checked []Shortfaller
+	if op, _ := shopifyOpOf("orders"); c.granted("read_all_orders") {
+		for _, t := range op.tables() {
+			if w, ok := rows[t].(Shortfaller); ok {
+				checked = append(checked, w)
+			}
+		}
+	}
+	if len(checked) > 0 {
+		plain := write
+		write = func(table string, row map[string]any) error {
+			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
+				months[at[:7]]++
+			}
+			return plain(table, row)
+		}
+	}
+	began := time.Now()
 	var reads []shopifyRead
 	for _, op := range shopifyOps {
 		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
-	if err := c.read(ctx, reads, write, nil); err != nil {
+	var refunds []shopifyRefundRef
+	collect := func(table string, row map[string]any) error {
+		if asked[shopifyRefundRestockItems] && table == "refunds" {
+			refunds = append(refunds, shopifyRefundRefOf(row))
+		}
+		return write(table, row)
+	}
+	fulfillments, err := c.read(ctx, reads, asked[shopifyFulfillmentLines], collect, nil)
+	if err != nil {
 		return tables, err
+	}
+	if asked[shopifyFulfillmentLines] {
+		err := c.lines(ctx, fulfillments, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyFulfillmentLines].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	if asked[shopifyRefundRestockItems] {
+		err := c.refundItems(ctx, refunds, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyRefundRestockItems].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
 	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()
@@ -443,13 +570,24 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err != nil {
 			return tables, err
 		}
-		err = c.sessions(ctx, first, shopifyLastCompleteDay(now), write)
+		zone, err := shopifyZone(shop)
+		if err == nil {
+			err = c.sessions(ctx, zone, first, shopifyLastCompleteDay(now, zone), write)
+		}
 		var alone *TableLimitError
 		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &alone) {
 			err = w.FailTable(alone)
 		}
 		if err != nil {
 			return tables, err
+		}
+	}
+	// Last, so a slow count takes no table's time.
+	if len(checked) > 0 {
+		if why := c.shortOrders(ctx, began, months); why != "" {
+			for _, w := range checked {
+				w.Short(why)
+			}
 		}
 	}
 	return tables, nil

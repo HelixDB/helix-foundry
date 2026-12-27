@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -62,6 +63,11 @@ const (
 	// IndexesPendingSince). Those retries give their attempts back, so
 	// without it a build that never finishes would retry the job forever.
 	indexWait = 2 * time.Hour
+	// conflictWait is how long after a job's first attempt began a write
+	// Helix aborted as a conflict (failure.Conflict) still gives its attempt
+	// back. Past it a conflict counts as any failure does, so one that never
+	// clears fails the job at max_attempts rather than retrying it forever.
+	conflictWait = 24 * time.Hour
 )
 
 type Deps struct {
@@ -501,7 +507,10 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // out of local ports, which closed connections free within a minute
 // (hostFailure says so). So is one the
 // agent turned away for being busy (failure.Busy), after busyRetry: its
-// call did nothing, and every call before it in the attempt ended. The agent's
+// call did nothing, and every call before it in the attempt ended. So is one
+// whose write Helix aborted as a conflict (failure.Conflict), after busyRetry
+// to twice that, until conflictWait after the job's first attempt began: it
+// then counts, backing off as any failure. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
 // gets ontologyagent.InternalAttempts attempts at most.
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
@@ -577,6 +586,12 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		retryAt := t.now().Add(busyRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case f.Conflict && t.now().Sub(*job.StartedAt) <= conflictWait:
+		// Jittered, so two jobs that collided don't come due together again.
+		// The write reached the database, so a streak of indexes still building
+		// ends.
+		retryAt := t.now().Add(busyRetry + rand.N(busyRetry))
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 	case f.Uncounted:
 		since := t.now()
 		if job.IndexesPendingSince != nil {

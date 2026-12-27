@@ -50,7 +50,22 @@ func (k *shopifyKind) Capture(_ Source, table string) Capture {
 	return CaptureFull
 }
 
-// Start takes the cursor before the full read lists anything.
+// FullReadEvery spaces the full reads of the fulfillments' lines, whose
+// requests grow with the store, and of the sales: a store too large to read
+// them in one sync, or with more sales than one table may hold, tries again
+// a day later, not at every sync.
+func (k *shopifyKind) FullReadEvery(table string) time.Duration {
+	if table == shopifyFulfillmentLines || table == shopifyRefundRestockItems || table == shopifySales {
+		return 24 * time.Hour
+	}
+	return 0
+}
+
+// Start takes the cursor before the full read lists anything. It holds the
+// tables whose full reads are spaced whether or not they are followed yet,
+// as every cursor does (spaced): once a sync has read them in full
+// (FullReadSpacer), the cursor it stores was taken before that read, and the
+// next follows them.
 func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -60,13 +75,24 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 	if err != nil {
 		return Start{}, err
 	}
-	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), Tables: map[string]time.Time{}, AllOrders: c.granted("read_all_orders")}
+	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), AllOrders: c.granted("read_all_orders")}
 	since := shopifyCursorAt(time.Now())
+	cursor.Tables = c.s.spaced(since)
 	for _, t := range tables {
 		cursor.Tables[t.Name] = since
 	}
 	raw, err := json.Marshal(cursor)
 	return Start{Cursor: raw}, err
+}
+
+// spaced are the tables FullReadEvery spaces that these settings read, each
+// at a time in a cursor.
+func (s ShopifySettings) spaced(at time.Time) map[string]time.Time {
+	tables := map[string]time.Time{shopifyFulfillmentLines: at, shopifyRefundRestockItems: at}
+	if s.Sales {
+		tables[shopifySales] = at
+	}
+	return tables
 }
 
 // Changes writes the deletes since the cursor (products', orders' and
@@ -78,9 +104,11 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 // balance transactions. A table the cursor has no time for, or whose
 // group changed past shopifyChangedCap objects, is reset and read in full;
 // a cursor of another store, or older than Shopify keeps its events, is
-// expired. Once the app has read_all_orders while the cursor says the
-// order tables were last read in full without it, they are reset: a
-// change read would never reach the orders older than 60 days.
+// expired. Fulfillments' lines that can't be read now are reset too, so
+// their full read fails alone rather than the sync. Once the app has
+// read_all_orders while the cursor says the order tables were last read in
+// full without it, they are reset: a change read would never reach the
+// orders older than 60 days.
 //
 // A deleted product's variants leave with it, and a deleted order's lines,
 // transactions, refunds and the rest with it; a changed order's or
@@ -110,7 +138,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 	}
 	all := c.granted("read_all_orders")
-	out := shopifyCursor{Shop: id, Tables: map[string]time.Time{}, AllOrders: all}
+	out := shopifyCursor{Shop: id, Tables: c.s.spaced(next), AllOrders: all}
 	followed := map[string]bool{}
 	since := map[string]time.Time{} // each op's, by name: its tables' oldest
 	var oldest time.Time
@@ -150,7 +178,11 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 			reads = append(reads, shopifyRead{op: op, since: at})
 		}
 	}
+	var refunds []shopifyRefundRef
 	write := func(table string, row map[string]any) error {
+		if table == "refunds" && followed[shopifyRefundRestockItems] && !reset[shopifyRefundRestockItems] {
+			refunds = append(refunds, shopifyRefundRefOf(row))
+		}
 		if !followed[table] || reset[table] {
 			return nil
 		}
@@ -168,7 +200,7 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 		return w.Upsert(table, row)
 	}
-	err = c.read(ctx, reads, write, func(r shopifyRead) {
+	fulfillments, err := c.read(ctx, reads, followed[shopifyFulfillmentLines] && !reset[shopifyFulfillmentLines], write, func(r shopifyRead) {
 		for _, t := range r.op.tables() {
 			if followed[t] {
 				reset[t] = true
@@ -178,6 +210,30 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 	})
 	if err != nil {
 		return nil, err
+	}
+	err = c.lines(ctx, fulfillments, write)
+	if alone := (*TableLimitError)(nil); errors.As(err, &alone) {
+		w.Reset(shopifyFulfillmentLines, alone.Message)
+		// The next change read takes in what this one couldn't, unless that
+		// is so old that their own full read is due: the orders are read
+		// from here too, and a span that only grew would end in their reset.
+		if at := prev.Tables[shopifyFulfillmentLines]; now.Sub(at) < k.FullReadEvery(shopifyFulfillmentLines) {
+			out.Tables[shopifyFulfillmentLines] = at
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	if !reset[shopifyRefundRestockItems] && followed[shopifyRefundRestockItems] {
+		err := c.refundItems(ctx, refunds, write)
+		var alone *TableLimitError
+		if errors.As(err, &alone) {
+			w.Reset(shopifyRefundRestockItems, alone.Message)
+			if at := prev.Tables[shopifyRefundRestockItems]; now.Sub(at) < k.FullReadEvery(shopifyRefundRestockItems) {
+				out.Tables[shopifyRefundRestockItems] = at
+			}
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(out)
 }

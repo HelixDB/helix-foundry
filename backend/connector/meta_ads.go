@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net"
@@ -84,8 +85,9 @@ import (
 // catalog_management permission and the catalog assigned to the system
 // user.
 var (
-	_ Kind         = (*metaAdsKind)(nil)
-	_ ChangeReader = (*metaAdsKind)(nil)
+	_ Kind            = (*metaAdsKind)(nil)
+	_ ChangeReader    = (*metaAdsKind)(nil)
+	_ FullReadResumer = (*metaAdsKind)(nil)
 )
 
 // metaAdsVersion is the Graph API version every path names.
@@ -127,6 +129,8 @@ const (
 	// metaAdsPixelStatsDays are the days of a pixel's event stats a read
 	// keeps: ads_pixel_stats holds those days, read again at every sync.
 	metaAdsPixelStatsDays = 7
+	// metaAdsShortPage is about as short as a page Meta finds too heavy is cut.
+	metaAdsShortPage = 25
 )
 
 var (
@@ -145,6 +149,8 @@ var (
 	metaAdsChunkDays = 92
 	metaAdsPoll      = 2 * time.Second
 	metaAdsPollMost  = 15 * time.Second
+	// metaAdsReportWait is the longest one report is polled.
+	metaAdsReportWait = time.Hour
 	// metaAdsInteractiveTimeout bounds a request a person waits on: the
 	// site gives up on the answer after 60 seconds. Tests shorten it.
 	metaAdsInteractiveTimeout = 30 * time.Second
@@ -171,6 +177,7 @@ type MetaAdsSettings struct {
 	ProductMonths   int      `json:"product_months,omitempty"`
 	Breakdowns      []string `json:"breakdowns,omitempty"`
 	CatalogIDs      []string `json:"catalog_ids,omitempty"`
+	MonthlyInvoices bool     `json:"monthly_invoices,omitempty"`
 }
 
 // metaAdsBreakdownOptions are the breakdowns a connector may choose, each
@@ -215,23 +222,25 @@ func (o metaAdsObject) primaryKey() []string {
 }
 
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time",
+	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
-			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"}}},
+			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"},
+			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"}}},
 	{name: "campaigns", edge: "campaigns",
-		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time",
+		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time,special_ad_category,smart_promotion_type,source_campaign_id,pacing_type,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"campaign_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"objective", "objective", "string"}, {"status", "status", "string"}, {"configured_status", "configured_status", "string"},
 			{"effective_status", "effective_status", "string"}, {"buying_type", "buying_type", "string"}, {"bid_strategy", "bid_strategy", "string"},
 			{"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"}, {"budget_remaining", "budget_remaining", "money"},
 			{"spend_cap", "spend_cap", "money"}, {"special_ad_categories", "special_ad_categories", ""}, {"start_time", "start_time", "string"},
-			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"special_ad_category", "special_ad_category", "string"}, {"smart_promotion_type", "smart_promotion_type", "string"}, {"source_campaign_id", "source_campaign_id", "string"}, {"pacing_type", "pacing_type", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ad_sets", edge: "adsets",
-		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time",
+		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time,configured_status,budget_remaining,daily_min_spend_target,daily_spend_cap,lifetime_min_spend_target,lifetime_spend_cap,is_dynamic_creative,pacing_type,learning_stage_info,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_set_id", "id", "string"}, {"campaign_id", "campaign_id", "string"}, {"account_id", "account_id", "string"},
 			{"name", "name", "string"}, {"status", "status", "string"}, {"effective_status", "effective_status", "string"},
@@ -239,21 +248,23 @@ var metaAdsObjects = []metaAdsObject{
 			{"bid_amount", "bid_amount", "money"}, {"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"},
 			{"destination_type", "destination_type", "string"}, {"attribution_spec", "attribution_spec", ""}, {"promoted_object", "promoted_object", ""},
 			{"targeting", "targeting", ""}, {"start_time", "start_time", "string"}, {"end_time", "end_time", "string"},
-			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"configured_status", "configured_status", "string"}, {"budget_remaining", "budget_remaining", "money"}, {"daily_min_spend_target", "daily_min_spend_target", "money"}, {"daily_spend_cap", "daily_spend_cap", "money"}, {"lifetime_min_spend_target", "lifetime_min_spend_target", "money"}, {"lifetime_spend_cap", "lifetime_spend_cap", "money"}, {"is_dynamic_creative", "is_dynamic_creative", ""}, {"pacing_type", "pacing_type", ""}, {"learning_stage_info", "learning_stage_info", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ads", edge: "ads",
-		fields: "id,adset_id,campaign_id,account_id,creative{id},name,status,configured_status,effective_status,created_time,updated_time",
+		fields: "id,adset_id,campaign_id,account_id,creative{id},name,status,configured_status,effective_status,created_time,updated_time,bid_amount,conversion_domain,source_ad_id,preview_shareable_link,ad_review_feedback,issues_info",
 		statuses: []string{"ACTIVE", "PAUSED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED",
 			"ARCHIVED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_id", "id", "string"}, {"ad_set_id", "adset_id", "string"}, {"campaign_id", "campaign_id", "string"},
 			{"account_id", "account_id", "string"}, {"creative_id", "creative.id", "string"}, {"name", "name", "string"},
 			{"status", "status", "string"}, {"configured_status", "configured_status", "string"}, {"effective_status", "effective_status", "string"},
-			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
+			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
+			{"bid_amount", "bid_amount", "money"}, {"conversion_domain", "conversion_domain", "string"}, {"source_ad_id", "source_ad_id", "string"}, {"preview_shareable_link", "preview_shareable_link", "string"}, {"ad_review_feedback", "ad_review_feedback", ""}, {"issues_info", "issues_info", ""}}},
 	{name: "ad_creatives",
-		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,thumbnail_url,video_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
+		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,image_hash,thumbnail_url,video_id,product_set_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
 		columns: []metaAdsColumn{{"creative_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"title", "title", "string"}, {"body", "body", "string"}, {"object_type", "object_type", "string"},
 			{"call_to_action_type", "call_to_action_type", "string"}, {"link_url", "link_url", "string"}, {"url_tags", "url_tags", "string"},
-			{"image_url", "image_url", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"},
+			{"image_url", "image_url", "string"}, {"image_hash", "image_hash", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"}, {"product_set_id", "product_set_id", "string"},
 			{"effective_object_story_id", "effective_object_story_id", "string"}, {"instagram_permalink_url", "instagram_permalink_url", "string"},
 			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""}}},
 	// An image's id is its account's and its hash: one hash in two accounts
@@ -367,11 +378,13 @@ var (
 		{"video_p100_watched", "video_p100_watched_actions", "video_view"},
 		{"video_thruplay_watched", "video_thruplay_watched_actions", "video_view"},
 		{"video_avg_time_watched", "video_avg_time_watched_actions", "video_view"},
+		{"unique_clicks", "unique_clicks", ""}, {"unique_inline_link_clicks", "unique_inline_link_clicks", ""}, {"social_spend", "social_spend", ""}, {"inline_post_engagement", "inline_post_engagement", ""},
 	}
 	// metaAdsNames are the names ad_insights_daily carries, so a deleted
 	// ad, which no object table lists, still reads by name.
 	metaAdsNames = []struct{ column, field string }{{"ad_name", "ad_name"}, {"ad_set_name", "adset_name"}, {"campaign_name", "campaign_name"},
-		{"objective", "objective"}, {"optimization_goal", "optimization_goal"}, {"attribution_setting", "attribution_setting"}}
+		{"objective", "objective"}, {"optimization_goal", "optimization_goal"}, {"attribution_setting", "attribution_setting"},
+		{"quality_ranking", "quality_ranking"}, {"engagement_rate_ranking", "engagement_rate_ranking"}, {"conversion_rate_ranking", "conversion_rate_ranking"}}
 )
 
 var metaAdsReports = []metaAdsReport{
@@ -527,7 +540,7 @@ func (k *metaAdsKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
 		return nil, invalid("this connector takes only its token, its ad accounts, its history start, its breakdowns, " +
-			"whether it reads catalog product insights and how many months, and its product catalogs")
+			"whether it reads catalog product insights and how many months, its product catalogs, and whether it reads monthly invoices")
 	}
 	ids := make([]string, 0, len(s.AdAccountIDs))
 	for _, id := range s.AdAccountIDs {
@@ -754,6 +767,45 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; "+
 			"ask for standard access in the app's Marketing API settings")
 	}
+	if s.MonthlyInvoices {
+		table := metaAdsInvoiceTable()
+		// Discovery can't tell whether the invoices are wanted, so they get
+		// one try and little time: retries would spend the sync's deadline.
+		probeCtx, cancel := context.WithTimeout(ctx, metaAdsInvoiceProbe)
+		defer cancel()
+		c.once = true
+		err := c.invoices(probeCtx, accounts, start, true, func(row map[string]any) error {
+			if src.ForSync || len(table.Preview) >= metaAdsPreviewRows {
+				return nil
+			}
+			data, err := json.Marshal(row)
+			if err == nil {
+				table.Preview = append(table.Preview, data)
+			}
+			return err
+		})
+		c.once = false
+		if err != nil {
+			var graph *metaAdsError
+			reason := c.refusal(err, "the monthly invoices")
+			denied := errors.Is(err, errMetaAdsNoInvoiceBusiness) || (errors.As(err, &graph) && graph.denied())
+			if !denied && !metaAdsTableAlone(ctx, err) {
+				return Discovery{}, reason
+			}
+			// A sync keeps a table whose probe only failed for now: its read
+			// fails it alone, so even a first sync reports it.
+			if !denied && src.ForSync {
+				d.Tables = append(d.Tables, table)
+			} else {
+				d.Unavailable = append(d.Unavailable, Unavailable{Name: table.Name, Reason: reason.Error()})
+			}
+		} else {
+			d.Tables = append(d.Tables, table)
+			if !src.ForSync {
+				d.Warnings = append(d.Warnings, "monthly invoices without account IDs or with any unselected account are omitted; their totals cannot be allocated safely")
+			}
+		}
+	}
 	if src.ForSync || len(accounts) == 0 {
 		return d, nil
 	}
@@ -925,6 +977,21 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 					return table, err
 				}
 			}
+		}
+		return table, nil
+	}
+	if table.Name == metaAdsInvoiceTableName {
+		if !s.MonthlyInvoices {
+			return table, invalid("enable monthly invoices before syncing %q", table.Name)
+		}
+		if err := c.invoices(ctx, accounts, start, false, w.Write); err != nil {
+			refusal := c.refusal(err, "the monthly invoices")
+			if !metaAdsTableAlone(ctx, err) {
+				return table, refusal
+			}
+			var graph *metaAdsError
+			return table, &TableLimitError{Err: refusal, Passing: !errors.As(err, &graph) || !graph.denied(),
+				Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
 		}
 		return table, nil
 	}
@@ -1238,7 +1305,9 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 		for i, job := range batch {
 			err := failed[i]
 			if err == nil {
+				waited := reportWait(ctx)
 				err = c.await(ctx, job)
+				waited()
 			}
 			if err != nil {
 				jobs, err := c.retry(r, job, err, account)
@@ -1359,6 +1428,7 @@ func (c *metaAdsClient) start(ctx context.Context, account string, r metaAdsRepo
 // or expired, with Meta's reason.
 func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 	wait := metaAdsPoll
+	deadline := time.Now().Add(metaAdsReportWait)
 	for {
 		var run struct {
 			Status       string      `json:"async_status"`
@@ -1377,6 +1447,12 @@ func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 			}
 		case "Job Failed", "Job Skipped":
 			return &metaAdsError{Code: run.ErrorCode, Subcode: run.ErrorSubcode, Message: cmp.Or(run.ErrorMessage, run.Status), failedJob: true}
+		}
+		if time.Now().After(deadline) {
+			slog.WarnContext(ctx, "meta ads report did not finish", "report_run_id", job.run, "status", run.Status,
+				"percent", run.Percent.String(), "waited", metaAdsReportWait)
+			return refused(nil, "Meta did not finish a report within %s (%s, %s%%); Helix will retry",
+				metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
 		}
 		select {
 		case <-ctx.Done():
@@ -1509,6 +1585,8 @@ type metaAdsClient struct {
 	pace  *rate.Limiter
 	// tier is the app's Marketing API access tier, as Meta last said it.
 	tier string
+	// once sends each request once: a probe that must not wait out retries.
+	once bool
 }
 
 func (k *metaAdsKind) client(src Source) *metaAdsClient {
@@ -1580,6 +1658,16 @@ func (c *metaAdsClient) refusal(err error, what string) error {
 		return refused(err, "Meta refused this access token %s: %s", what, e.Message)
 	}
 	return refused(err, "Meta refused reading %s: %s", what, cmp.Or(e.Message, "no reason given"))
+}
+
+const metaAdsInvoiceProbe = 30 * time.Second
+
+// metaAdsTableAlone says an error of one table's own endpoint leaves the
+// other tables readable: not a rejected token, a blocked app or a sync that
+// is over.
+func metaAdsTableAlone(ctx context.Context, err error) bool {
+	var e *metaAdsError
+	return ctx.Err() == nil && (!errors.As(err, &e) || !e.rejected() && e.Code != 368)
 }
 
 // metaAdsTooMuchAtOnce is Meta refusing a synchronous read as too much to
@@ -1667,6 +1755,14 @@ func (c *metaAdsClient) call(ctx context.Context, method, path string, query url
 func (c *metaAdsClient) list(ctx context.Context, path string, query url.Values, each func(map[string]any) error) error {
 	for after := ""; ; {
 		rows, next, err := c.page(ctx, path, query, after)
+		if metaAdsTooMuchAtOnce(err) {
+			// A page too heavy for Meta is asked for again, half as long.
+			if limit, _ := strconv.Atoi(query.Get("limit")); limit > metaAdsShortPage {
+				query = maps.Clone(query)
+				query.Set("limit", strconv.Itoa(limit/2))
+				continue
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -1720,8 +1816,10 @@ func (c *metaAdsClient) page(ctx context.Context, path string, query url.Values,
 // asks (X-Business-Use-Case-Usage's estimated_time_to_regain_access), else
 // metaAdsThrottleWait, and refused with when it lifts once that is longer
 // than a retry sleeps (longWait); a passing error and an outage are retried
-// (retryBackoff); a rejected token, a refusal and anything else come back
-// at once. A sync's GET that times out is sent again the same way.
+// (retryBackoff), as is a GET whose connection dropped or, in a sync, that
+// timed out, all within maxRetries; a rejected token, a refusal and anything
+// else come back at once. A POST so lost isn't sent again: Meta may have
+// started its report, whose run only the lost answer named.
 func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	target := c.k.base + "/" + metaAdsVersion + path
 	if method == http.MethodGet && len(query) > 0 {
@@ -1750,11 +1848,12 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		// one slow page must not end a read of hours
+		// one slow page or lost connection must not end a read of hours
 		again := func(err *error, wait string) bool {
 			var timeout net.Error
-			if waiting || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
-				!errors.As(*err, &timeout) || !timeout.Timeout() {
+			slow := errors.As(*err, &timeout) && timeout.Timeout()
+			if c.once || method != http.MethodGet || attempt >= maxRetries || ctx.Err() != nil ||
+				!(slow && !waiting) && !dropped(*err) {
 				return false
 			}
 			select {
@@ -1801,10 +1900,10 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 		switch {
 		case e.throttled():
 			wait = strconv.Itoa(int(max(regain, metaAdsThrottleWait).Seconds()))
-			if attempt >= maxRetries || longWait(ctx, wait) {
+			if c.once || attempt >= maxRetries || longWait(ctx, wait) {
 				return nil, limited()
 			}
-		case e.transient() && attempt < maxRetries:
+		case e.transient() && !c.once && attempt < maxRetries:
 		default:
 			return nil, e
 		}

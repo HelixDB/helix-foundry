@@ -142,8 +142,10 @@ func TestChatStopsAndFailures(t *testing.T) {
 		"answered": {chunks: []string{chunk(`{"content":"Done."}`, "stop"), chatUsage}, stop: StopEnd},
 		"length":   {chunks: []string{chunk(`{"content":"Hal"}`, "length"), chatUsage}, stop: StopMaxTokens},
 		"filtered": {chunks: []string{chunk(`{}`, "content_filter")}, stop: StopRefusal},
-		"refusal":  {chunks: []string{chunk(`{"refusal":"No."}`, "")}, stop: StopRefusal},
-		"cut off":  {chunks: []string{chunk(`{"content":"Hal"}`, "")}, fail: ErrUnavailable},
+		"filtered in a call": {chunks: []string{chunk(`{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run","arguments":"{\"command\":\"rm"}}]}`, "content_filter")},
+			stop: StopRefusal},
+		"refusal": {chunks: []string{chunk(`{"refusal":"No."}`, "")}, stop: StopRefusal},
+		"cut off": {chunks: []string{chunk(`{"content":"Hal"}`, "")}, fail: ErrUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeChunks(w, c.chunks...) }))

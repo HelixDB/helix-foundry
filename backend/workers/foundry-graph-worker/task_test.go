@@ -2681,13 +2681,16 @@ func TestLoadOutcomes(t *testing.T) {
 	t.Run("clears the index streak on any other outcome", func(t *testing.T) {
 		for name, setup := range map[string]func(*harness){
 			"a counted retry": func(h *harness) { h.agent.extract = extractResult(`{"status":"store_failed","error":"no"}`) },
-			"a success":       func(*harness) {},
+			"a write conflict": func(h *harness) {
+				h.agent.extract = extractResult(`{"status":"store_failed","error":"{\"error\":\"transaction_conflict\",\"retryable\":true}"}`)
+			},
+			"a success": func(*harness) {},
 		} {
 			h := newHarness(t)
 			setup(h)
 			job := loadJob()
 			since := h.task.now().Add(-time.Hour)
-			job.IndexesPendingSince = &since
+			job.StartedAt, job.IndexesPendingSince = &since, &since
 			outcome := h.run(t, job)
 			if outcome.IndexesPendingSince != nil {
 				t.Fatalf("%s: indexes pending since %v, want it cleared", name, outcome.IndexesPendingSince)
@@ -5237,6 +5240,93 @@ func TestInDoubt(t *testing.T) {
 				t.Fatalf("inDoubt = %v, want a retry saying %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A write Helix aborted as a retryable conflict gives its attempt back and is
+// retried after a jittered pause, on every graph call, until conflictWait
+// after the job's first attempt began, however long it was queued before. Past
+// it the conflict counts: it backs off as any failure, and fails the job at
+// max_attempts.
+func TestTransactionConflictKeepsTheAttempt(t *testing.T) {
+	const conflict = `helix: Got Error from server: {"error":"transaction_conflict","msg":"transaction conflict","retryable":true}`
+	result, err := json.Marshal(map[string]any{"status": "store_failed", "error": conflict})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := func(fields map[string]any) string {
+		fields["status"], fields["error"] = "outcome_unknown", conflict
+		out, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	for name, tc := range map[string]struct {
+		job   func() *model.FoundryGraphJob
+		setup func(*harness)
+	}{
+		"ingest": {loadJob, func(h *harness) {
+			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+				return ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+		"extract": {extractJob, func(h *harness) {
+			h.agent.extract = func(_ string, stream agentv1.Agent_ExtractServer) error {
+				return extractEvents(stream, []string{`{"event":"extract_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+		"extract, outcome unknown": {extractJob, func(h *harness) {
+			h.agent.extract = func(_ string, stream agentv1.Agent_ExtractServer) error {
+				return extractEvents(stream, []string{`{"event":"extract_started","contract_version":"4.27.0"}`},
+					unknown(map[string]any{"doc_id": "doc-a"}))
+			}
+		}},
+		"ingest, outcome unknown": {loadJob, func(h *harness) {
+			h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+				return ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`},
+					unknown(map[string]any{"mapping": "m", "pass": "create", "chunk": 0}))
+			}
+		}},
+		"delete load": {deleteJob, func(h *harness) {
+			h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+				if err := writeThroughProxy(req); err != nil {
+					return status.Error(codes.Internal, err.Error())
+				}
+				return deleteEvents(stream, []string{`{"event":"delete_started","contract_version":"4.27.0"}`}, string(result))
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.setup(h)
+			now := h.task.now()
+			run := func(ran time.Duration, attempts int) model.FoundryGraphJobOutcome {
+				job := tc.job()
+				began := now.Add(-ran)
+				job.CreatedAt, job.StartedAt, job.Attempts = began.Add(-2*conflictWait), &began, attempts
+				return h.run(t, job)
+			}
+			last := h.task.cfg.MaxAttempts
+			for _, ran := range []time.Duration{0, conflictWait} {
+				outcome := run(ran, last)
+				if outcome.Status != "" || !outcome.Uncounted || outcome.RetryAt == nil ||
+					outcome.RetryAt.Before(now.Add(busyRetry)) || !outcome.RetryAt.Before(now.Add(2*busyRetry)) {
+					t.Fatalf("%s after the job began: outcome = %+v, want an uncounted retry", ran, outcome)
+				}
+			}
+			past := conflictWait + time.Second
+			if outcome := run(past, 1); outcome.Status != "" || outcome.Uncounted || outcome.RetryAt == nil ||
+				!outcome.RetryAt.Equal(now.Add(h.task.cfg.RetryBackoff)) {
+				t.Fatalf("past conflictWait: outcome = %+v, want a counted retry", outcome)
+			}
+			if outcome := run(past, last); outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.Uncounted {
+				t.Fatalf("past conflictWait, on the last attempt: outcome = %+v, want a failure", outcome)
+			}
+		})
+	}
+	if conflictFailure(`{"error":"transaction_conflict","retryable":false}`) != nil {
+		t.Fatal("a conflict Helix doesn't mark retryable counts")
 	}
 }
 

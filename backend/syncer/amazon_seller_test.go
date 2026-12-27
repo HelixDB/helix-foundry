@@ -29,7 +29,10 @@ var (
 	amazonToken    = "Atzr|" + "fake-refresh-token-0000"
 )
 
-const amazonDE = "A1PA6795UKMFR9"
+const (
+	amazonDE     = "A1PA6795UKMFR9"
+	amazonLedger = "GET_LEDGER_SUMMARY_VIEW_DATA"
+)
 
 // amazonSeller is a seller in Amazon.de a test edits between syncs: its
 // orders by id (each last updated at its time), and the reports and
@@ -39,6 +42,9 @@ type amazonSeller struct {
 	orders  map[string]time.Time
 	reports []string
 	queries int
+	// ledger is the inventory ledger: its days' stock, whatever range a
+	// report asks for.
+	ledger map[string]int
 }
 
 func (s *amazonSeller) serve(t *testing.T) string {
@@ -139,6 +145,14 @@ func (s *amazonSeller) report(asked string) string {
 		for _, id := range slices.Sorted(maps.Keys(s.orders)) {
 			if at := s.orders[id]; !at.Before(start) && !at.After(end) {
 				out += fmt.Sprintf("%s\tSKU-1\t%s\t%s\tAmazon.de\tBerlin\tBE\n", id, at.Format(time.RFC3339), at.Format(time.RFC3339))
+			}
+		}
+		return out
+	case amazonLedger:
+		out := "Date\tFNSKU\tMSKU\tDisposition\tEnding Warehouse Balance\tLocation\tStore\n"
+		for _, date := range slices.Sorted(maps.Keys(s.ledger)) {
+			if day, _ := time.Parse(time.DateOnly, date); !day.Before(start) && !day.After(end) {
+				out += fmt.Sprintf("%s\tX1\tSKU-1\tSELLABLE\t%d\tDE\t\n", day.Format("01/02/2006"), s.ledger[date])
 			}
 		}
 		return out
@@ -250,6 +264,114 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		if fl := failure(t, err); !fl.Permanent || !strings.HasPrefix(fl.Message, "Amazon rejected the refresh token") ||
 			!errors.As(err, &auth) || strings.Contains(err.Error(), "revoked-0000") {
 			t.Fatalf("failure = %+v", fl)
+		}
+	})
+}
+
+// TestAmazonSellerLedgerSyncs runs the inventory ledger beside the tables
+// every connector reads. Days Amazon has yet to publish, or a ledger with
+// nothing in it, fail nothing. One that skips a day fails alone, on its
+// first read, on a change read and on Free: the orders sync, and the
+// ledger keeps the days it held until Amazon gives them all.
+func TestAmazonSellerLedgerSyncs(t *testing.T) {
+	const name = "fba_inventory_ledger"
+	now := time.Now().UTC()
+	day := func(n int) string { return now.AddDate(0, 0, n).Format(time.DateOnly) }
+	settings := `{"region":"eu","client_id":"` + amazonClientID + `","history_start":"` + day(-10) + `","extra_tables":["` + name + `"]}`
+	whole := func() map[string]int { return map[string]int{day(-6): 5, day(-5): 4, day(-4): 3} }
+	gap := func() map[string]int { return map[string]int{day(-6): 5, day(-4): 3} }
+	setup := func(t *testing.T, code string, ledger map[string]int) (*amazonSeller, fixture, *time.Time) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}, ledger: ledger}
+		api := seller.serve(t)
+		f, at := amazonSellerFixture(t, code, api, api+"/auth/o2/token", settings, amazonSecret, amazonToken), time.Now()
+		f.syncer.Now = func() time.Time { return at }
+		return seller, f, &at
+	}
+	alone := func(t *testing.T, f fixture, id string) Result {
+		t.Helper()
+		res, err := f.syncer.Run(context.Background(), newSync(id))
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "skips "+day(-5)) {
+			t.Fatalf("%s: %+v", id, fl)
+		}
+		return res
+	}
+	// due puts the ledger's last full read a day back, and no other table's.
+	due := func(f fixture) {
+		at := f.store.tables[name].ReconciledAt.Add(-24 * time.Hour)
+		f.store.tables[name].ReconciledAt = &at
+	}
+	order := func(s *amazonSeller, id string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.orders[id] = time.Now().UTC().Add(-connector.ChangeOverlap - time.Minute)
+	}
+	give := func(s *amazonSeller, ledger map[string]int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.ledger = ledger
+	}
+
+	t.Run("late days and an empty ledger fail nothing", func(t *testing.T) {
+		for _, ledger := range []map[string]int{whole(), nil} {
+			_, f, _ := setup(t, "pro", ledger)
+			f.run(t, "sync-1")
+			if f.store.tables[name].RowCount != int64(len(ledger)) || len(f.snapshotRows(t, "order_items")) != 1 {
+				t.Fatalf("%d ledger rows; want %d", f.store.tables[name].RowCount, len(ledger))
+			}
+		}
+	})
+	t.Run("a first read with a gap fails alone, and is read again within the hour", func(t *testing.T) {
+		seller, f, at := setup(t, "pro", gap())
+		alone(t, f, "sync-1")
+		if len(f.store.tables) != len(amazonSellerTables) || f.store.tables[name] != nil || len(f.snapshotRows(t, "order_items")) != 1 {
+			t.Fatalf("tables = %v", slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		order(seller, "303-2")
+		give(seller, whole())
+		*at = at.Add(time.Hour)
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || len(f.snapshotRows(t, "order_items")) != 2 || len(f.snapshotRows(t, name)) != 3 {
+			t.Fatalf("mode = %s, ledger = %v", res.Mode, f.snapshotRows(t, name))
+		}
+		seller.took()
+		*at = at.Add(time.Hour)
+		if f.run(t, "sync-3"); slices.Contains(seller.took(), amazonLedger) {
+			t.Fatal("read again within the day")
+		}
+	})
+	t.Run("a change read keeps its days while Amazon skips one", func(t *testing.T) {
+		seller, f, at := setup(t, "pro", whole())
+		f.run(t, "sync-1")
+		held := f.snapshotRows(t, name)
+		order(seller, "303-2")
+		give(seller, gap())
+		due(f)
+		if res := alone(t, f, "sync-2"); res.Mode != model.ConnectorSyncChanges || slices.Contains(res.Changed, name) {
+			t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+		}
+		if got := f.snapshotRows(t, name); !slices.Equal(got, held) || len(f.snapshotRows(t, "order_items")) != 2 {
+			t.Fatalf("ledger = %v, orders = %v", got, f.snapshotRows(t, "order_items"))
+		}
+		// Amazon restates a day, publishes a late one, and no longer gives the first.
+		give(seller, map[string]int{day(-5): 9, day(-4): 3, day(-3): 2})
+		*at = at.Add(time.Hour)
+		if f.run(t, "sync-3"); len(f.snapshotRows(t, name)) != 4 || !strings.Contains(strings.Join(f.snapshotRows(t, name), "\n"), `"ending_warehouse_balance":"9"`) {
+			t.Fatalf("ledger = %v", f.snapshotRows(t, name))
+		}
+	})
+	t.Run("an empty answer keeps the days it held", func(t *testing.T) {
+		seller, f, _ := setup(t, "pro", whole())
+		f.run(t, "sync-1")
+		give(seller, nil)
+		due(f)
+		if f.run(t, "sync-2"); len(f.snapshotRows(t, name)) != 3 {
+			t.Fatalf("an empty answer dropped days: %v", f.snapshotRows(t, name))
+		}
+	})
+	t.Run("free fails it alone too", func(t *testing.T) {
+		_, f, _ := setup(t, "free", gap())
+		alone(t, f, "sync-1")
+		if len(f.snapshotRows(t, "order_items")) != 1 {
+			t.Fatal("the orders didn't sync")
 		}
 	})
 }

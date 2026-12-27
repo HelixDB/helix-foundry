@@ -580,6 +580,9 @@ func foundryJobToProto(job *foundrymodel.FoundryGraphJob) *foundryv1.FoundryGrap
 	if job.StartedAt != nil {
 		out.StartedAt = timestamppb.New(*job.StartedAt)
 	}
+	if job.LastProgressAt != nil {
+		out.LastProgressAt = timestamppb.New(*job.LastProgressAt)
+	}
 	if job.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*job.FinishedAt)
 	}
