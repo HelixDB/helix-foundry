@@ -139,7 +139,7 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 	first := amazonMonthOf(from)
 	if t.report == amazonLedger {
 		// Whole days only: the history start's to yesterday, UTC.
-		first, now = maxTime(first, r.historyStart), now.UTC().Truncate(24*time.Hour)
+		first, now = maxTime(from, r.historyStart), now.UTC().Truncate(24*time.Hour)
 	}
 	var specs []amazonReportSpec
 	for _, m := range amazonMonths(first, now) {
