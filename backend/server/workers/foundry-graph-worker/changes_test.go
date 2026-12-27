@@ -19,14 +19,14 @@ import (
 func changeCase() (tableChange, []*model.ConnectorChangeBatch, *engine.MappedTable) {
 	key := func(s string) *string { return &s }
 	return tableChange{
-		pin:      model.FoundryLoadSource{ConnectorID: "conn-1", Table: "customers", S3Key: "s5", ChangeSeq: 5},
-		position: &model.FoundryLoadSource{ConnectorID: "conn-1", Table: "customers", S3Key: "s3", ChangeSeq: 3},
-		table:    &model.ConnectorTable{TableName: "customers", PrimaryKey: json.RawMessage(`["id"]`), RowCount: 1000},
-		kind:     "postgres",
-	}, []*model.ConnectorChangeBatch{
-		{Seq: 4, Kind: model.ConnectorChangesBatch, S3Key: key("b4"), Updates: 2},
-		{Seq: 5, Kind: model.ConnectorChangesBatch, S3Key: key("b5"), Deletes: 1},
-	}, &engine.MappedTable{RowKeys: [][]string{{"id"}}}
+			pin:      model.FoundryLoadSource{ConnectorID: "conn-1", Table: "customers", S3Key: "s5", ChangeSeq: 5},
+			position: &model.FoundryLoadSource{ConnectorID: "conn-1", Table: "customers", S3Key: "s3", ChangeSeq: 3},
+			table:    &model.ConnectorTable{TableName: "customers", PrimaryKey: json.RawMessage(`["id"]`), RowCount: 1000},
+			kind:     "postgres",
+		}, []*model.ConnectorChangeBatch{
+			{Seq: 4, Kind: model.ConnectorChangesBatch, S3Key: key("b4"), Updates: 2},
+			{Seq: 5, Kind: model.ConnectorChangesBatch, S3Key: key("b5"), Deletes: 1},
+		}, &engine.MappedTable{RowKeys: [][]string{{"id"}}}
 }
 
 func TestFitsChangeFile(t *testing.T) {

@@ -118,8 +118,8 @@ func TestAskRequest(t *testing.T) {
 			`{"key":{"id":"c1","day":"2026-03-14"}}`:   true,
 			`{"name":"Acme Corp"}`:                     true,
 			`{"type":"Customer","id":"c1","key":"c1"}`: false,
-			`{"id":"c1"}`:                              false,
-			`{"type":"Customer","key":1.5}`:            false,
+			`{"id":"c1"}`:                   false,
+			`{"type":"Customer","key":1.5}`: false,
 		} {
 			loose := strings.Replace(string(body), `"question":`, `"focus":`+focus+`,"question":`, 1)
 			if err := contracttest.Validate(t, schema, []byte(loose)); (err == nil) != ok {

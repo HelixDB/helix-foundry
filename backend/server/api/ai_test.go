@@ -468,11 +468,11 @@ func TestGetFoundryAI(t *testing.T) {
 		s, store := aiService(t, aiConfig(modeCloud, false), "pro")
 		keys := s.deps.ConnectorKeys
 		for report, want := range map[string]foundryv1.FoundryAIAssistantCheck{
-			``:                                    foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_UNSPECIFIED,
-			`{"checks":[]}`:                       foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_UNSPECIFIED,
-			`{"checks":[],"assistant":"passed"}`:  foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_PASSED,
-			`{"checks":[],"assistant":"auth"}`:    foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_AUTH,
-			`{"checks":[],"assistant":"refused"}`: foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_REFUSED,
+			``:                                         foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_UNSPECIFIED,
+			`{"checks":[]}`:                            foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_UNSPECIFIED,
+			`{"checks":[],"assistant":"passed"}`:       foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_PASSED,
+			`{"checks":[],"assistant":"auth"}`:         foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_AUTH,
+			`{"checks":[],"assistant":"refused"}`:      foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_REFUSED,
 			`{"checks":[],"assistant":"no_tool_call"}`: foundryv1.FoundryAIAssistantCheck_FOUNDRY_AI_ASSISTANT_CHECK_NO_TOOL_CALL,
 		} {
 			store.view.Active = savedClaude(t, keys, "cfg-1", ownKey)
