@@ -89,6 +89,7 @@ type monthlyChangeKind struct {
 	natural, replay time.Time
 	ledger          bool
 	gap             bool
+	limit           error
 }
 
 func (k *monthlyChangeKind) Capture(src connector.Source, name string) connector.Capture {
@@ -120,6 +121,9 @@ func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, tabl
 		k.replay, err = w.(connector.FullReadFloor).HoldFullReadFloor(k.natural)
 		if err != nil {
 			return table, err
+		}
+		if k.limit != nil {
+			return table, k.limit
 		}
 		if k.gap {
 			return table, &connector.FullReadGap{Message: "REPORT CANCELLED"}
@@ -166,6 +170,49 @@ func TestSyncerMonthlyCoverage(t *testing.T) {
 				t.Fatalf("changed unread rows: %v", got)
 			}
 		})
+	}
+}
+
+// A full-only monthly table whose read failed stays visible while it waits
+// for its next try, though the syncs between read nothing of it.
+func TestSyncerMonthlyCoverageWaits(t *testing.T) {
+	ctx := context.Background()
+	kind := &monthlyChangeKind{changeKind: twoTablesKind(), natural: time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC), ledger: true}
+	kind.start = json.RawMessage(`{"at":"start"}`)
+	f := newChangeFixture(t, kind, "pro")
+	at := time.Now()
+	f.syncer.Now = func() time.Time { return at }
+	fatal := &connector.TableLimitError{Message: "REPORT FATAL", Passing: true}
+	for i, step := range []struct {
+		after             time.Duration
+		limit             error
+		read, failed, gap bool
+	}{
+		{read: true},
+		{after: time.Hour},
+		{after: 24 * time.Hour, limit: fatal, read: true, failed: true},
+		{after: 30 * time.Minute, gap: true},
+		{after: 30 * time.Minute, limit: fatal, read: true, failed: true},
+		{after: 6 * time.Hour, gap: true},
+		{after: 6 * time.Hour, gap: true},
+		{after: 12 * time.Hour, read: true},
+		{after: time.Hour},
+	} {
+		at, kind.limit, kind.synced, kind.replay = at.Add(step.after), step.limit, nil, time.Time{}
+		got, err := f.syncer.Run(ctx, newSync(fmt.Sprint("sync-", i+1)))
+		if (err != nil) != step.failed || kind.replay.IsZero() == step.read {
+			t.Fatalf("step %d: replay = %s, err = %v", i, kind.replay, err)
+		}
+		if (len(got.Gaps) == 1) != step.gap || step.gap && !strings.HasPrefix(got.Gaps[0], "table orders: ") {
+			t.Fatalf("step %d: gaps = %v", i, got.Gaps)
+		}
+		if step.read && !step.failed {
+			read := at // the fake store stamps the wall clock
+			f.store.tables["orders"].ReconciledAt = &read
+		}
+		if rows := f.snapshotRows(t, "orders"); !slices.Equal(rows, []string{`{"id":1}`}) {
+			t.Fatalf("step %d: rows = %v", i, rows)
+		}
 	}
 }
 

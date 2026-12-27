@@ -217,7 +217,9 @@ func TestConnectorSchedules(t *testing.T) {
 		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(`{"at":"old","full_read_floors":{"ledger":"2025-04-01T00:00:00Z"}}`), claimed.ID, "w1"))
-		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Config: json.RawMessage(`{"changed":true}`)}))
+		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{
+			Config: json.RawMessage(`{"changed":true}`), SecretCiphertext: []byte("x"), SecretKeyID: "k1", SecretHint: "h",
+		}))
 		got, err := db.GetConnector(ctx, workspaceID, c.ID)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"full_read_floors":{"ledger":"2025-04-01T00:00:00Z"}}`, string(got.ChangeCursor))
