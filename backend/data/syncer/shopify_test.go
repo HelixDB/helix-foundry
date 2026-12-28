@@ -754,6 +754,31 @@ func TestShopifyShortOrders(t *testing.T) {
 		}
 	})
 
+	// The retry reads the same rows, which only Shopify's count can clear.
+	for name, edit := range map[string]func(s *shopifyFakeStore){
+		"fails": func(s *shopifyFakeStore) {
+			s.counts = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }
+		},
+		"isn't exact":                 func(s *shopifyFakeStore) { s.atLeast = true },
+		"needs a scope it lost since": func(s *shopifyFakeStore) { s.recent = true },
+	} {
+		t.Run("a retry whose count "+name+" leaves them short", func(t *testing.T) {
+			s := store()
+			f := shopifyFixture(t, "pro", s)
+			sync := newSync("sync-1")
+			if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).Message != message {
+				t.Fatalf("Run = %v", err)
+			}
+			s.mu.Lock()
+			edit(s)
+			s.mu.Unlock()
+			sync.Attempts = 2
+			if _, err := f.syncer.Run(context.Background(), sync); !failure(t, err).TablesFailed {
+				t.Fatalf("Run = %v", err)
+			}
+		})
+	}
+
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"a count that fails": func(s *shopifyFakeStore) {
 			s.counts = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }

@@ -1720,8 +1720,10 @@ type passKind struct {
 	passes [][]string
 	// failLast ends a pass once every table is read.
 	failLast error
-	// short is told of the table people (connector.Shortfaller).
-	short string
+	// short is told of the table people (connector.Shortfaller); uncounted
+	// says instead that its count could not be read.
+	short     string
+	uncounted bool
 }
 
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
@@ -1733,6 +1735,9 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 	k.passes = append(k.passes, names)
 	if w, ok := rows["people"].(connector.Shortfaller); ok && k.short != "" {
 		w.Short(k.short)
+	}
+	if w, ok := rows["people"].(interface{ Uncounted() }); ok && k.uncounted {
+		w.Uncounted()
 	}
 	for _, t := range tables {
 		if notes, ok := k.notes[t.Name]; ok {
@@ -1982,6 +1987,135 @@ func TestSyncerPass(t *testing.T) {
 			f.store.owed != 2 {
 			t.Fatalf("notes = %v, calls = %v, owed = %d", notes, calls, f.store.owed)
 		}
+	})
+}
+
+// spacedPeople is a passKind that follows its tables but people, whose full
+// reads it spaces.
+type spacedPeople struct{ *passKind }
+
+func (k spacedPeople) FullReadEvery(table string) time.Duration {
+	if table == "people" {
+		return 24 * time.Hour
+	}
+	return 0
+}
+
+func (k spacedPeople) Capture(_ connector.Source, table string) connector.Capture {
+	if table == "people" {
+		return connector.CaptureFull
+	}
+	return connector.CaptureCursor
+}
+
+// No attempt of a sync ends it as a success while people, which an attempt of
+// it published, is known short. Each attempt here is lost before its end is
+// stored, so the next knows only what the store holds.
+func TestSyncerShortUntilReadWhole(t *testing.T) {
+	const late = `{"id":"late"}`
+	attempt := func(f fixture, sync *model.ConnectorSync) error {
+		_, err := f.syncer.Run(context.Background(), sync)
+		sync.Attempts++
+		return err
+	}
+	alone := func(t *testing.T, err error) {
+		t.Helper()
+		if fl := failure(t, err); !fl.TablesFailed {
+			t.Fatalf("failure = %+v", fl)
+		}
+	}
+	// whole reads people with the row it lacked, which must be published.
+	whole := func(t *testing.T, f fixture, kind *passKind, sync *model.ConnectorSync) {
+		t.Helper()
+		kind.short, kind.uncounted, f.syncer.MaxRows = "", false, 1000
+		if !slices.Contains(kind.rows["people"], late) {
+			kind.rows["people"] = append(slices.Clone(kind.rows["people"]), late)
+		}
+		if err := attempt(f, sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.snapshotRows(t, "people"); !slices.Contains(got, late) || f.store.tables["people"].ReconciledAt == nil {
+			t.Fatalf("people = %v, %+v", got, f.store.tables["people"])
+		}
+	}
+	// published is a sync whose first attempt published people short.
+	published := func(t *testing.T, kind *passKind, as connector.Kind) (fixture, *model.ConnectorSync) {
+		t.Helper()
+		f, sync := newNoteFixture(t, as), newSync("sync-1")
+		kind.short = "table people is incomplete"
+		alone(t, attempt(f, sync))
+		return f, sync
+	}
+	// over is an attempt that finds people over a limit.
+	over := func(t *testing.T, f fixture, kind *passKind, sync *model.ConnectorSync) {
+		t.Helper()
+		kind.rows["people"], f.syncer.MaxRows = []string{`{"id":"p1"}`, late, `{"id":"p3"}`}, 2
+		alone(t, attempt(f, sync))
+	}
+
+	for _, capture := range []connector.Capture{connector.CaptureFull, connector.CaptureCursor} {
+		t.Run(fmt.Sprintf("after a retry that found it over a limit, captured by %s", capture), func(t *testing.T) {
+			kind := newPassKind(capture)
+			f, sync := published(t, kind, kind)
+			over(t, f, kind, sync)
+			over(t, f, kind, sync)
+			whole(t, f, kind, sync)
+		})
+	}
+	t.Run("and a followed table over a limit still waits its interval in later syncs", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		f, sync := published(t, kind, kind)
+		over(t, f, kind, sync)
+		over(t, f, kind, newSync("sync-2"))
+		passes := len(kind.passes)
+		if f.run(t, "sync-3"); len(kind.passes) != passes {
+			t.Fatalf("passes = %v", kind.passes)
+		}
+	})
+	for name, gone := range map[string]bool{"": false, " and the source can't read it for now": true} {
+		t.Run("after a retry whose failed read has a spaced table wait"+name, func(t *testing.T) {
+			kind := newPassKind(connector.CaptureCursor)
+			f, sync := published(t, kind, spacedPeople{kind})
+			over(t, f, kind, sync)
+			tables := kind.discovery.Tables
+			if gone {
+				kind.discovery.Tables = slices.DeleteFunc(slices.Clone(tables), func(t connector.Table) bool { return t.Name == "people" })
+				kind.discovery.Unavailable = []connector.Unavailable{{Name: "people", Reason: "busy"}}
+				kind.discovery.Passing = []string{"people"}
+				alone(t, attempt(f, sync))
+				kind.discovery.Tables, kind.discovery.Unavailable, kind.discovery.Passing = tables, nil, nil
+			}
+			whole(t, f, kind, sync)
+		})
+	}
+	t.Run("after a retry lost as it published the last table, that found the kept one short", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		for _, table := range []string{"people", "calls"} {
+			f.store.leaseOwner = "worker-1"
+			f.store.fail = func(step string) error {
+				if step == "stored "+table {
+					f.store.leaseOwner = "worker-2"
+				}
+				return nil
+			}
+			if err := attempt(f, sync); err == nil {
+				t.Fatal("a lost attempt succeeded")
+			}
+			kind.short = "table people is incomplete"
+		}
+		f.store.fail, f.store.leaseOwner = nil, "worker-1"
+		whole(t, f, kind, sync)
+	})
+	t.Run("after a retry that could not count it", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f, sync := published(t, kind, kind)
+		kind.short, kind.uncounted = "", true
+		alone(t, attempt(f, sync))
+		alone(t, attempt(f, sync))
+		// A sync that found nothing short itself needs no count.
+		f.run(t, "sync-2")
+		whole(t, f, kind, newSync("sync-3"))
 	})
 }
 
