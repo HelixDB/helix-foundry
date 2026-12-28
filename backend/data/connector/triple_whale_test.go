@@ -595,7 +595,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
 	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":[1,1.5]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
-	for _, variant := range []string{"default", "enabled", "bad discount", "missing bids"} {
+	for _, variant := range []string{"default", "enabled", "bad discount", "missing bids", "invalid bid", "absent bid", "no bid"} {
 		t.Run(variant, func(t *testing.T) {
 			f := &fakeWhale{rows: map[string][]string{
 				"First Click": {whaleTouch(day, "o1", "a", "10", "1")},
@@ -603,6 +603,14 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 			}}
 			if variant == "bad discount" {
 				f.rows["order_costs"][0] = strings.Replace(cost, "[1,1.5]", "1", 1)
+			}
+			switch variant {
+			case "invalid bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"15"`, "false", 1)
+			case "absent bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `,"adset_bid":null`, "", 1)
+			case "no bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"15"`, "null", 1)
 			}
 			f.before = func(w http.ResponseWriter, r whaleRequest) bool {
 				if r.report() != "ad_bids" {
@@ -669,9 +677,9 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 			} else if costs.why != nil || len(costs.whaleRows) != 1 || costs.whaleRows[0]["discount_amount"] != json.Number("2.5") {
 				t.Fatalf("costs not published: %+v", costs)
 			}
-			if variant == "missing bids" {
+			if strings.HasSuffix(variant, " bid") || variant == "missing bids" {
 				if bids.why == nil || len(bids.whaleRows) != 0 {
-					t.Fatalf("missing bids published: %+v", bids)
+					t.Fatalf("%s published: %+v", variant, bids)
 				}
 			} else if bids.why != nil || len(bids.whaleRows) != 1 || bids.whaleRows[0]["ad_bid_amount"] != "15" {
 				t.Fatalf("bids not published: %+v", bids)

@@ -664,9 +664,21 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			row["adset_id"], row["ad_id"] = cmp.Or(adset, tripleWhaleNone), ad
 			row["ad_bid_amount"], row["adset_bid_amount"] = nil, nil
 			for from, to := range map[string]string{"ad_bid": "ad_bid_amount", "adset_bid": "adset_bid_amount"} {
-				if text := tripleWhaleID(input[from]); text != "" {
-					row[to] = text
+				value, exists := input[from]
+				if !exists {
+					return nil, tripleWhaleUnread(what, "missing "+to)
 				}
+				if value != nil {
+					bid, ok := tripleWhaleNumber(value)
+					if !ok {
+						return nil, tripleWhaleUnread(what, "invalid "+to)
+					}
+					row[to] = bid.String()
+				}
+			}
+			// The report asks only for ads with a bid.
+			if row["ad_bid_amount"] == nil && row["adset_bid_amount"] == nil {
+				return nil, tripleWhaleUnread(what, "an ad without a bid")
 			}
 			key, _ := json.Marshal([]any{day, account, channel, adset, ad}) // strings always encode
 			rows = append(rows, stored{key: string(key), row: row})
