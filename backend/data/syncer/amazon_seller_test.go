@@ -255,6 +255,42 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		}
 	})
 
+	t.Run("a table read alone after a first read that got nothing is followed from there", func(t *testing.T) {
+		for _, mode := range []model.ConnectorSyncMode{model.ConnectorSyncChanges, model.ConnectorSyncFull} {
+			seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}}
+			api := seller.serve(t)
+			f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+			f.run(t, "sync-1")
+			// What a first read whose order reports were all cancelled leaves.
+			delete(f.store.tables, "order_items")
+			conn := f.store.connectors["conn-1"]
+			var cursor map[string]any
+			if err := json.Unmarshal(conn.ChangeCursor, &cursor); err != nil {
+				t.Fatal(err)
+			}
+			delete(cursor["tables"].(map[string]any), "order_items")
+			raw, err := json.Marshal(cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.ChangeCursor = connector.KeepFullReadTries(raw, map[string]connector.FullReadTry{"order_items": {At: time.Now().Add(-25 * time.Hour)}})
+			const full, updated = "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL", "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_LAST_UPDATE_GENERAL"
+			seller.took()
+			retry := newSync("sync-2")
+			if mode == model.ConnectorSyncFull {
+				retry.Mode = mode
+			}
+			res, err := f.syncer.Run(t.Context(), retry)
+			if err != nil || res.Mode != mode || !slices.Contains(seller.took(), full) || f.store.tables["order_items"] == nil {
+				t.Fatalf("%s: retry = %+v, %v", mode, res, err)
+			}
+			f.run(t, "sync-3")
+			if got := seller.took(); !slices.Equal(got, []string{updated}) {
+				t.Fatalf("%s: reports = %v; want only the orders updated since the retry", mode, got)
+			}
+		}
+	})
+
 	t.Run("a revoked refresh token fails for good, without the token", func(t *testing.T) {
 		seller := &amazonSeller{orders: map[string]time.Time{}}
 		api := seller.serve(t)

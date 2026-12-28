@@ -17,6 +17,7 @@ type gapKind struct {
 	*changeKind
 	unread []connector.ReadGap
 	none   bool
+	limit  error    // fails the full read of orders, after its gaps
 	bounds []string // the tables WithPriorBounds was asked for
 }
 
@@ -47,6 +48,9 @@ func (k *gapKind) Sync(ctx context.Context, src connector.Source, table connecto
 		}
 		for _, gap := range k.unread {
 			keeper.Unread(gap)
+		}
+		if k.limit != nil {
+			return table, k.limit
 		}
 		if k.none {
 			k.synced = append(k.synced, table.Name)
@@ -139,6 +143,48 @@ func TestSyncerReportsOpenGapsUntilRead(t *testing.T) {
 		if step.changes != nil && len(kind.synced) > 0 {
 			t.Fatalf("step %d: read %v in full", i, kind.synced)
 		}
+	}
+}
+
+// Changes a due reconcile replaces are never merged, so when it then fails
+// alone, no gap they covered is filled, and none is listed twice.
+func TestSyncerFailedReconcileKeepsOpenGaps(t *testing.T) {
+	may, june := monthGap(time.May), monthGap(time.June)
+	mayOpen, juneOpen := "table orders: May CANCELLED", "table orders: June CANCELLED"
+	for _, test := range []struct {
+		name          string
+		changes, full []connector.ReadGap
+		want          []string
+	}{
+		{"the changes covered it", nil, nil, []string{mayOpen}},
+		{"the changes left it open", []connector.ReadGap{may}, nil, []string{mayOpen}},
+		{"the changes left another", []connector.ReadGap{june}, nil, []string{mayOpen, juneOpen}},
+		{"the full read left it open", nil, []connector.ReadGap{may}, []string{mayOpen}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			kind, f := newGapFixture(t)
+			kind.unread = []connector.ReadGap{may}
+			if _, err := f.syncer.Run(t.Context(), f.sync); err != nil {
+				t.Fatal(err)
+			}
+			long := time.Now().Add(-72 * time.Hour)
+			f.store.tables["orders"].ReconciledAt = &long
+			kind.unread, kind.limit = test.full, &connector.TableLimitError{Message: "TOO MANY ROWS"}
+			kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+				w.(connector.ChangeGapWriter).ChangeRead("orders", may.Start)
+				for _, gap := range test.changes {
+					w.(connector.ChangeGapWriter).ChangeGap("orders", gap)
+				}
+				return w.Upsert("orders", map[string]any{"id": 9})
+			}}
+			got, err := f.syncer.Run(t.Context(), newSync("sync-reconcile"))
+			if fl := failure(t, err); !fl.TablesFailed || !slices.Equal(got.Gaps, test.want) {
+				t.Fatalf("reconcile: gaps = %v, failure = %+v, want %v", got.Gaps, fl, test.want)
+			}
+			if got, err = f.syncer.Run(t.Context(), newSync("sync-idle")); err != nil || !slices.Equal(got.Gaps, test.want) {
+				t.Fatalf("after: gaps = %v, err = %v, want %v", got.Gaps, err, test.want)
+			}
+		})
 	}
 }
 

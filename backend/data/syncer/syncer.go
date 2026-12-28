@@ -488,6 +488,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	followed := map[string]bool{}
 	// reconcile are the followed tables a change read reads in full (reconcileDue).
 	reconcile := map[string]bool{}
+	unpublished := map[string]bool{}
 	if follows {
 		for _, t := range tables {
 			capture := reader.Capture(*src, t.Name)
@@ -497,7 +498,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			// A table whose full reads are spaced is followed once one has
 			// stored it, so a first read that can't finish fails alone (failTable).
 			unread := previous[t.Name] == nil && r.spaced(t.Name)
-			followed[t.Name] = keyed && !unread && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
+			follow := keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
+			followed[t.Name], unpublished[t.Name] = follow && !unread, follow && unread
 			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
 				// Changes never merge into rows of another scope, unless the
 				// full read that would replace them failed: its next is due as
@@ -505,7 +507,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 				r.otherScope(t.Name) && !overLimit(previous[t.Name]))
 		}
 	}
-	r.followed = followed
+	r.followed, r.unpublished = followed, unpublished
 	cursor := c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
@@ -905,6 +907,8 @@ type run struct {
 	floors  map[string]time.Time
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
+	// unpublished are those it follows once a full read has stored them.
+	unpublished map[string]bool
 	// prior is the connector's cursor before a full read, under generation,
 	// and resumed the followed tables an earlier attempt read, kept now.
 	prior      json.RawMessage
@@ -1178,10 +1182,14 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 			}
 		}
 	}
+	bounds, err := r.startUnpublished(ctx, reader, tables)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.readTables(ctx, src, tables, followed); err != nil {
 		return nil, err
 	}
-	return cursor, nil
+	return r.followPublished(cursor, bounds)
 }
 
 // resume takes up an earlier attempt's full read: it marks the followed
@@ -1627,11 +1635,20 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		if err != nil {
 			return nil, err
 		}
-		if followed[table.Name] && !w.resets[table.Name] && !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
-			r.changeGaps(table.Name, w)
+		if followed[table.Name] && !w.resets[table.Name] {
+			dropped := slices.ContainsFunc(full, func(t connector.Table) bool { return t.Name == table.Name }) ||
+				slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name })
+			r.changeGaps(table.Name, w, !dropped)
 		}
 	}
+	bounds, err := r.startUnpublished(ctx, reader, full)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.readTables(ctx, r.src, full, followed); err != nil {
+		return nil, err
+	}
+	if next, err = r.followPublished(next, bounds); err != nil {
 		return nil, err
 	}
 	// A reset table's read replaced no changes: none were read.
@@ -1640,19 +1657,60 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 }
 
 // changeGaps updates table's open gaps by its change read: those from where
-// it read on are the ones it reports now. A full read of the table later in
-// the sync has the last word (fullTable).
-func (r *run) changeGaps(table string, w *changeSets) {
-	open := slices.Clone(r.open[table])
-	if from, ok := w.read[table]; ok {
-		open = slices.DeleteFunc(open, func(g connector.ReadGap) bool { return !g.Start.IsZero() && !g.Start.Before(from) })
+// it read on are the ones it reports now. Changes that weren't merged fill
+// none. A full read of the table later in the sync has the last word once it
+// publishes (fullTable).
+func (r *run) changeGaps(table string, w *changeSets, merged bool) {
+	if from, ok := w.read[table]; ok && merged {
+		r.setOpen(table, slices.DeleteFunc(slices.Clone(r.open[table]), func(g connector.ReadGap) bool { return !g.Start.IsZero() && !g.Start.Before(from) }))
 	}
-	for _, gap := range w.gaps[table] {
-		if !gap.Start.IsZero() {
-			open = append(open, gap)
-		}
+	r.addOpen(table, slices.DeleteFunc(slices.Clone(w.gaps[table]), func(g connector.ReadGap) bool { return g.Start.IsZero() }))
+}
+
+// addOpen adds gaps to table's open ones, but for a period already open.
+func (r *run) addOpen(table string, gaps []connector.ReadGap) {
+	open := r.open[table]
+	added := slices.DeleteFunc(slices.Clone(gaps), func(g connector.ReadGap) bool {
+		return slices.ContainsFunc(open, func(o connector.ReadGap) bool {
+			if g.Start.IsZero() || o.Start.IsZero() {
+				return g == o
+			}
+			return !o.Start.After(g.Start) && !o.End.Before(g.End)
+		})
+	})
+	r.setOpen(table, append(slices.Clone(open), added...))
+}
+
+// startUnpublished is the cursor changes of the tables among full that the
+// kind follows, but this sync doesn't since none is published yet
+// (r.unpublished), begin from; taken before they are read in full.
+func (r *run) startUnpublished(ctx context.Context, reader connector.ChangeReader, full []connector.Table) (json.RawMessage, error) {
+	first := slices.DeleteFunc(slices.Clone(full), func(t connector.Table) bool { return !r.unpublished[t.Name] })
+	if _, ok := r.kind.(connector.FullReadGapCursor); !ok || len(first) == 0 {
+		return nil, nil
 	}
-	r.setOpen(table, open)
+	start, err := reader.Start(ctx, r.src, first)
+	if err != nil {
+		return nil, classify(err)
+	}
+	if start.Close != nil {
+		start.Close() // these are read from the source itself
+	}
+	return start.Cursor, nil
+}
+
+// followPublished is cursor following from bounds (startUnpublished) the
+// tables published since, so the next sync doesn't read them in full again.
+func (r *run) followPublished(cursor, bounds json.RawMessage) (json.RawMessage, error) {
+	if cursor == nil || bounds == nil {
+		return cursor, nil
+	}
+	published := slices.DeleteFunc(slices.Collect(maps.Keys(r.unpublished)), func(table string) bool { return !slices.Contains(r.synced, table) })
+	next, err := r.kind.(connector.FullReadGapCursor).WithPriorBounds(cursor, bounds, published)
+	if err != nil {
+		return nil, retryable(fmt.Errorf("follow the tables first published: %w", err))
+	}
+	return next, nil
 }
 
 func (r *run) setOpen(table string, gaps []connector.ReadGap) {
@@ -1825,7 +1883,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	had := len(r.open[table.Name]) > 0
 	if len(pw.gaps) > 0 || skipped {
 		// Beside those open before, until what this read got is published.
-		r.setOpen(table.Name, append(slices.Clone(r.open[table.Name]), pw.gaps...))
+		r.addOpen(table.Name, pw.gaps)
 		if skipped {
 			if len(pw.gaps) == 0 {
 				pw.gaps = []connector.ReadGap{{Reason: gap.Message}}

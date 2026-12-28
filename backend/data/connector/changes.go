@@ -206,7 +206,8 @@ type FullReadGapCursor interface {
 	WithoutFullReadCoverage(cursor json.RawMessage, tables []string) (json.RawMessage, error)
 	// WithPriorBounds is cursor with tables' changes starting where prior's
 	// did, if prior follows them under the same settings: a full read that
-	// left a part unread replaced the changes read since.
+	// left a part unread replaced the changes read since, and one that first
+	// published a table is followed from where it began.
 	WithPriorBounds(cursor, prior json.RawMessage, tables []string) (json.RawMessage, error)
 }
 
