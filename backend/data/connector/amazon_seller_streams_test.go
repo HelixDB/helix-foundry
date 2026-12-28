@@ -330,6 +330,32 @@ func TestAmazonSellerStreams(t *testing.T) {
 		}
 		f.lost = nil
 	})
+	t.Run("a month whose second request meets the rate limit is a gap like one cancelled twice", func(t *testing.T) {
+		defer func() { f.limitSecond = ""; delete(f.status, amazonStorageFees) }()
+		f.limitSecond = amazonStorageFees
+		k := f.kind()
+		src := amazonTestSource(k, t, extra)
+		f.reports, f.cancelFirst = map[string]*amazonFakeReport{}, amazonStorageFees // one month; the others are read
+		sink := &unreadSink{rowSink: &rowSink{}}
+		if _, err := k.Sync(context.Background(), src, Table{Name: "storage_fees"}, sink); err != nil || len(sink.gaps) != 1 || len(sink.rows) == 0 {
+			t.Fatalf("gaps = %v, rows = %v, err = %v", sink.gaps, sink.rows, err)
+		}
+		// Every month: a change read keeps the gap and goes on to the next table.
+		f.reports, f.status[amazonStorageFees] = map[string]*amazonFakeReport{}, "CANCELLED"
+		was := now.AddDate(0, 0, -2)
+		old := amazonTableCursor{At: was, Read: was}
+		w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
+		raw, err := k.Changes(context.Background(), src, amazonTablesNamed("storage_fees", "transactions"), KeepFullReadFloors(encodeJSON(amazonCursorOf(t, src,
+			map[string]amazonTableCursor{"storage_fees": old, "transactions": old})), map[string]time.Time{"storage_fees": month}), w)
+		var next amazonCursor
+		if err != nil || json.Unmarshal(raw, &next) != nil {
+			t.Fatal(err)
+		}
+		if w.gaps["storage_fees"] == "" || next.Tables["storage_fees"].Unread.IsZero() || len(w.rows["storage_fees"])+len(w.deletes)+len(w.resets) != 0 ||
+			!next.Tables["transactions"].At.After(was) {
+			t.Fatalf("gaps = %v, changes = %+v, cursor = %+v", w.gaps, w, next.Tables)
+		}
+	})
 	t.Run("a table is unread only without any report, not with empty ones", func(t *testing.T) {
 		held := f.streams[amazonStorageFees]
 		defer func() { f.streams[amazonStorageFees] = held; delete(f.status, amazonStorageFees) }()

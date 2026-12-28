@@ -198,11 +198,14 @@ func TestAmazonSellerChanges(t *testing.T) {
 		}
 	})
 	t.Run("a repeated empty order window does not block transactions", func(t *testing.T) {
-		for _, fatal := range []bool{false, true} {
+		for _, second := range []string{"cancelled", "cancelled after fatal", "limited"} {
 			f := newAmazonFake(t)
 			f.status[amazonOrdersByUpdate] = "CANCELLED"
-			if fatal {
+			switch second {
+			case "cancelled after fatal":
 				f.fatalFirst = amazonOrdersByUpdate
+			case "limited":
+				f.limitSecond = amazonOrdersByUpdate
 			}
 			src := amazonTestSource(f.kind(), t, "")
 			was := now.Add(-time.Hour)
@@ -220,7 +223,7 @@ func TestAmazonSellerChanges(t *testing.T) {
 			if !strings.Contains(w.gaps["order_items"], amazonOrdersByUpdate+" CANCELLED") ||
 				!next.Tables["order_items"].At.Equal(was) || !next.Tables["transactions"].At.After(was) ||
 				len(w.rows["transactions"]) == 0 {
-				t.Fatalf("fatal=%v: gaps = %v; cursor = %+v; rows = %v", fatal, w.gaps, next.Tables, w.rows)
+				t.Fatalf("%s: gaps = %v; cursor = %+v; rows = %v", second, w.gaps, next.Tables, w.rows)
 			}
 		}
 	})
