@@ -236,7 +236,9 @@ date. Each sync reads the recent window and at most one earlier slice of up
 to `days` days, even if it is empty. All configured tables must be selected.
 Size `days` so both windows and their child requests fit in `request_limit`.
 If a single day cannot fit, this definition cannot backfill it. If an outage
-leaves a gap before the recent window, temporarily raise `days` to cover it.
+leaves a gap before the recent window, the sync refuses; temporarily raise
+`days` to cover it. The day of a sync isn't over yet and is read again, so
+without `completed_days` set `days` to at least 2.
 
 The cursor advances only after both tables publish. A failed read leaves both
 unchanged. If publication fails after one table, that table can show newer
