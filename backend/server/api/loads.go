@@ -40,8 +40,8 @@ import (
 //     never made current by its end: it needs a current load, and no other
 //     staged load writing, ready or partial (FailedPrecondition both).
 func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
-	if req.GetClientToken() == "" || len(req.GetClientToken()) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(req.GetClientToken()) {
+		return nil, errClientToken
 	}
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {

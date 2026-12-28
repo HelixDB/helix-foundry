@@ -1184,13 +1184,8 @@ func (s *Service) CreateFoundrySlackLink(ctx context.Context, req *foundryv1.Cre
 		return nil, err
 	}
 	if msg, refused := slackLinkRefusals[c.refusal]; refused {
-		st, detailErr := status.New(codes.FailedPrecondition, msg).WithDetails(&errdetails.ErrorInfo{
-			Reason: "FOUNDRY_SLACK_LINK_REFUSED", Domain: foundryDomain, Metadata: map[string]string{"workspace_id": ws, "refusal": c.refusal.String()},
-		})
-		if detailErr != nil {
-			return nil, status.Error(codes.FailedPrecondition, msg)
-		}
-		return nil, st.Err()
+		return nil, refusal(codes.FailedPrecondition, foundryDomain, "FOUNDRY_SLACK_LINK_REFUSED", msg,
+			map[string]string{"workspace_id": ws, "refusal": c.refusal.String()})
 	}
 	link, err := s.deps.DB.LinkFoundrySlackUser(ctx, ws, c.token.TokenHash, userID)
 	switch {
