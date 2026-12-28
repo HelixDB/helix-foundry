@@ -1030,7 +1030,7 @@ func TestRESTBackfillSettings(t *testing.T) {
 		t.Fatalf("a root with one bound: %v", err)
 	}
 	tables := []Table{{Name: "returns"}}
-	_, _, err := (&restKind{}).ResumePass(context.Background(), Source{Settings: definition(`"days":2,"backfill_from":"2024-01-01"`, "")},
+	_, _, _, err := (&restKind{}).ResumePass(context.Background(), Source{Settings: definition(`"days":2,"backfill_from":"2024-01-01"`, "")},
 		tables, map[string]RowWriter{"returns": &rowSink{}}, noDocuments{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "all of its tables") {
 		t.Fatalf("a backfill without its child table: %v", err)

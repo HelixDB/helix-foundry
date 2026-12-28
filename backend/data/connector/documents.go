@@ -206,11 +206,12 @@ type PassKind interface {
 }
 
 // ResumablePass uses the connector cursor for an opt-in full read. The
-// syncer stores its next cursor only after every table publishes.
+// syncer stores retry before the first table publishes, for a sync that
+// publishes only some of them, and next after every table did.
 type ResumablePass interface {
 	PassKind
 	ResumesPass(src Source) bool
-	ResumePass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter, prior json.RawMessage) ([]Table, json.RawMessage, error)
+	ResumePass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter, prior json.RawMessage) (written []Table, retry, next json.RawMessage, err error)
 }
 
 // DocumentError is a kind bug: a malformed id, version or time, empty text, a Put

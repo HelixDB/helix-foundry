@@ -707,21 +707,28 @@ func (*restKind) ResumesPass(src Source) bool {
 type restBackfillCursor struct {
 	Lower time.Time `json:"lower"`
 	Upper time.Time `json:"upper"`
+	// Retry is where the recent window began of a sync that may have published
+	// only one of its tables; the next one reads from there again.
+	Retry time.Time `json:"retry,omitzero"`
 }
 
-func (k *restKind) ResumePass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, _ DocumentWriter, prior json.RawMessage) ([]Table, json.RawMessage, error) {
+func (k *restKind) ResumePass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, _ DocumentWriter, prior json.RawMessage) (written []Table, retry, next json.RawMessage, err error) {
 	state := restBackfillCursor{}
 	if len(prior) > 0 {
 		if err := json.Unmarshal(prior, &state); err != nil {
-			return nil, nil, invalid("invalid REST history cursor")
+			return nil, nil, nil, invalid("invalid REST history cursor")
 		}
 	}
-	written, err := k.syncPass(ctx, src, tables, writers, &state)
-	if err != nil {
-		return nil, nil, err
+	again := state
+	if written, err = k.syncPass(ctx, src, tables, writers, &state); err != nil {
+		return nil, nil, nil, err
 	}
-	next, err := json.Marshal(state)
-	return written, next, err
+	again.Retry, state.Retry = state.Retry, time.Time{}
+	if retry, err = json.Marshal(again); err != nil {
+		return nil, nil, nil, err
+	}
+	next, err = json.Marshal(state)
+	return written, retry, next, err
 }
 
 func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, state *restBackfillCursor) ([]Table, error) {
@@ -738,6 +745,9 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 		return nil, invalid("REST history needs all of its tables in the sync")
 	}
 	r := k.read(src, s)
+	if state != nil && !state.Retry.IsZero() && state.Retry.Before(r.from) {
+		r.from = state.Retry
+	}
 	// A read with a history_start holds all there is, so it keeps no older row.
 	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
@@ -1051,7 +1061,7 @@ func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit
 		if !w.CompletedDays {
 			to = to.AddDate(0, 0, -1)
 		}
-		state.Lower, state.Upper = lower, to
+		state.Lower, state.Upper, state.Retry = lower, to, from
 		return nil
 	}
 	if s.Window == nil || s.Window.HistoryStart == "" {

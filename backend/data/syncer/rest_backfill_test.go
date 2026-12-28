@@ -51,17 +51,16 @@ func TestRESTBackfillResumes(t *testing.T) {
 	require.Equal(t, checkpoint, cursor())
 	f.store.connectors["conn-1"].Config = config
 
-	db := &restBackfillStore{memoryStore: f.store, failParent: true}
+	db := &restBackfillStore{memoryStore: f.store, failChild: true}
 	f.syncer.DB = db
 	_, err = f.syncer.Run(context.Background(), newSync("s3"))
-	require.ErrorContains(t, err, "parent publish interrupted")
-	require.Equal(t, 2, rows("returns"))
-	require.Equal(t, 3, rows("items"))
-	require.Equal(t, checkpoint, cursor())
-	db.failParent = false
+	require.ErrorContains(t, err, "child publish interrupted")
+	require.Equal(t, 3, rows("returns"))
+	require.Equal(t, 2, rows("items"))
+	db.failChild = false
 	sync("s3")
 	require.Equal(t, failedSlice, src.slices[len(src.slices)-1])
-	require.Equal(t, 3, rows("returns"))
+	require.Equal(t, 3, rows("items"))
 
 	// The empty slice advances the cursor, then the last slice reaches the floor.
 	sync("s4")
@@ -118,8 +117,8 @@ func TestRESTBackfillRollsOver(t *testing.T) {
 	require.Contains(t, f.snapshotRows(t, "items"), `{"id":1,"parent_id":4}`)
 }
 
-// A return found late on a day the window has left by the retry never stays
-// without its items.
+// A sync that published only one table reads the same dates again, also when
+// the window has left the oldest of them by then.
 func TestRESTBackfillRetriesAPublishOnALaterDay(t *testing.T) {
 	today := berlinToday(t)
 	day := func(age int) string { return today.AddDate(0, 0, -age).Format(time.DateOnly) }
@@ -132,15 +131,20 @@ func TestRESTBackfillRetriesAPublishOnALaterDay(t *testing.T) {
 	src.dates = append(src.dates, day(30))
 	config := conn.Config
 	conn.Config = []byte(strings.Replace(string(config), `"days":30`, `"days":31`, 1))
-	db := &restBackfillStore{memoryStore: f.store, failParent: true}
+	db := &restBackfillStore{memoryStore: f.store, failChild: true}
 	f.syncer.DB = db
 	_, err = f.syncer.Run(context.Background(), newSync("s2"))
-	require.ErrorContains(t, err, "parent publish interrupted")
-	db.failParent, conn.Config = false, config
-	_, err = f.syncer.Run(context.Background(), newSync("s3"))
-	require.NoError(t, err)
-	require.Len(t, f.snapshotRows(t, "returns"), 1)
-	require.Equal(t, []string{`{"id":1,"parent_id":1}`}, f.snapshotRows(t, "items"))
+	require.ErrorContains(t, err, "child publish interrupted")
+	db.failChild, conn.Config = false, config
+	src.slices = nil
+	for _, id := range []string{"s3", "s4"} {
+		_, err = f.syncer.Run(context.Background(), newSync(id))
+		require.NoError(t, err)
+		require.Len(t, f.snapshotRows(t, "returns"), 2)
+		require.ElementsMatch(t, []string{`{"id":1,"parent_id":1}`, `{"id":1,"parent_id":2}`}, f.snapshotRows(t, "items"))
+	}
+	require.Equal(t, day(30)+" "+day(-1), src.slices[0])
+	require.Equal(t, day(29)+" "+day(-1), src.slices[2])
 }
 
 // A window that ends yesterday has read all its days, so one day after
@@ -258,12 +262,12 @@ func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int)
 
 type restBackfillStore struct {
 	*memoryStore
-	failParent bool
+	failChild bool
 }
 
 func (s *restBackfillStore) UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error {
-	if s.failParent && t.TableName == "returns" {
-		return fmt.Errorf("parent publish interrupted")
+	if s.failChild && t.TableName == "items" {
+		return fmt.Errorf("child publish interrupted")
 	}
 	return s.memoryStore.UpsertConnectorTable(ctx, t, batch, workerID)
 }

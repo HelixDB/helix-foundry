@@ -1252,12 +1252,12 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 			}
 		}
 		var written []connector.Table
-		var cursor json.RawMessage
+		var retry, cursor json.RawMessage
 		var err error
 		if resume == nil {
 			written, err = pass.SyncPass(ctx, src, tables, rows, r.docs)
 		} else {
-			written, cursor, err = resume.ResumePass(ctx, src, tables, rows, r.docs, r.prior)
+			written, retry, cursor, err = resume.ResumePass(ctx, src, tables, rows, r.docs, r.prior)
 			if err := r.readFailure(err); err != nil {
 				return nil, err
 			}
@@ -1292,9 +1292,9 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 			return nil, err
 		}
 		if resume != nil {
-			// A child before its parent: a retry may no longer read that day,
-			// and drops a child without a parent but not one the other way.
-			slices.Reverse(read)
+			if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, retry, r.sync.ID, leaseOwner(r.sync)); err != nil {
+				return nil, published(err, "record the read to retry")
+			}
 		}
 		for _, table := range read {
 			got := table
