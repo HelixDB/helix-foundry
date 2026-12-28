@@ -317,6 +317,10 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 		row := tripleWhaleFinanceFixture(req.Query, day)
 		code := int(status.Load())
 		if code != 0 && row != nil && failBids.Load() == strings.Contains(req.Query, "ad_bid_amount") {
+			if code == http.StatusRequestTimeout { // no answer in time
+				<-r.Context().Done()
+				return
+			}
 			if code == http.StatusTooManyRequests {
 				w.Header().Set("Retry-After", "3600")
 			}
@@ -364,9 +368,18 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 	} {
 		failBids.Store(failureCase.bids)
 		prior := f.store.tables[failureCase.failed].S3Key
-		for _, code := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		for _, code := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusRequestTimeout} {
 			status.Store(int32(code))
-			_, err = f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%s-%d", failureCase.failed, code)))
+			ctx, cancel := context.Background(), func() {}
+			if code == http.StatusRequestTimeout {
+				ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+			}
+			_, err = f.syncer.Run(ctx, newSync(fmt.Sprintf("sync-%s-%d", failureCase.failed, code)))
+			spent := ctx.Err()
+			cancel()
+			if spent != nil {
+				t.Fatalf("%s: the slow report left no time to publish in", failureCase.failed)
+			}
 			if fl := failure(t, err); !fl.TablesFailed || f.store.tables[failureCase.failed].S3Key != prior || len(f.snapshotRows(t, failureCase.kept)) != 1 {
 				t.Fatalf("%s HTTP %d: %+v", failureCase.failed, code, fl)
 			}
