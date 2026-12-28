@@ -12149,16 +12149,7 @@ function restTablesError(d: RestDefinition) {
     return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
-  const since = d.window?.backfill_from;
-  if (
-    since &&
-    (d.window?.history_start ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(since) ||
-      !new Date(since + "T00:00Z").toJSON()?.startsWith(since) ||
-      since >= (dayIn(d.window?.timezone || "UTC") || "") ||
-      /\{(?:from|to|through)\}/.test(JSON.stringify(d.child?.query ?? {})) ||
-      /\{(?:from|to|through)\}/.test(JSON.stringify(d.child?.body ?? {})))
-  )
+  if (!restBackfillFromOk(d))
     return "set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child";
 }
 
@@ -12185,10 +12176,25 @@ function restHistoryStartOk({ window, root }: RestDefinition) {
   const since = window?.history_start;
   if (!since) return true;
   return (
-    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
-    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
-    since < (dayIn(window.timezone || "UTC") || "") &&
-    root.key.includes(window.column)
+    restPastDate(since, window.timezone) && root.key.includes(window.column)
+  );
+}
+
+function restBackfillFromOk({ window, child }: RestDefinition) {
+  const since = window?.backfill_from;
+  if (!since) return true;
+  return (
+    !window.history_start &&
+    restPastDate(since, window.timezone) &&
+    !/\{(?:from|to|through)\}/.test(JSON.stringify([child?.query, child?.body]))
+  );
+}
+
+function restPastDate(date: string, timezone?: string) {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !!new Date(date + "T00:00Z").toJSON()?.startsWith(date) &&
+    date < (dayIn(timezone || "UTC") || "")
   );
 }
 
