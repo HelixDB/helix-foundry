@@ -232,11 +232,9 @@ func TestAmazonSellerChanges(t *testing.T) {
 			if err := json.Unmarshal(raw, &next); err != nil {
 				t.Fatal(err)
 			}
-			wantRead := was
-			if day == 2 {
-				wantRead = at
-			}
-			if !next.Tables[table].Read.Equal(wantRead) || (w.gaps[table] != "") != (day < 2) {
+			// The table's own interval spaces its tries: a period that is
+			// always cancelled isn't asked for at every sync.
+			if !next.Tables[table].Read.Equal(at) || next.Tables[table].Unread.IsZero() != (day == 2) || (w.gaps[table] != "") != (day < 2) {
 				t.Fatalf("day %d cursor = %+v, gaps = %v", day, next.Tables, w.gaps)
 			}
 		}

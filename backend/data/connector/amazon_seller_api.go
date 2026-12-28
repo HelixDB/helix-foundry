@@ -624,6 +624,11 @@ func (s amazonReportSpec) String() string {
 	return s.Type + " from " + s.Start.Format(time.DateOnly) + " to " + s.End.Format(time.DateOnly)
 }
 
+// touches says a day of some marketplace's time may lie in the spec's UTC range.
+func (s amazonReportSpec) touches(day time.Time) bool {
+	return !day.Before(s.Start.AddDate(0, 0, -1).Truncate(24*time.Hour)) && !day.After(s.End)
+}
+
 func (s amazonReportSpec) outcome(id, status string) string {
 	if s.Start.IsZero() {
 		return fmt.Sprintf("%s %s (report %s, marketplaces %v, undated snapshot)", s.Type, status, id, s.Marketplaces)
@@ -634,10 +639,13 @@ func (s amazonReportSpec) outcome(id, status string) string {
 
 // reports requests specs and writes each one's rows in order. A cancelled
 // report is ambiguous: Amazon may have found no data or cancelled it before
-// processing. Retry just that spec once; a second cancellation is not
-// evidence that a replacement snapshot or a change cursor is complete.
-func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
+// processing. Retry just that spec once; a second cancellation is never
+// evidence that the spec holds no rows. A spec still without a report then
+// goes to unread and the others are read on; with no unread, or when none
+// could be read and one of them failed, it is the read's error.
+func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error, unread func(amazonReportSpec, string)) error {
 	ids, made := make([]string, len(specs)), 0
+	read, failure := false, error(nil)
 	for i, spec := range specs {
 		for ; made < len(specs) && made <= i+amazonReportsAhead; made++ {
 			id, err := c.createReport(ctx, specs[made])
@@ -653,12 +661,12 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			var status string
 			doc, status, err = c.awaitReport(ctx, spec, id)
 			if err != nil {
-				if status == "" {
+				if status == "" && attempt == 1 {
 					return err
 				}
-				err = refused(err, "%s: %v", spec.outcome(id, status), err)
+				err = refused(err, "%s: %v", spec.outcome(id, cmp.Or(status, "unread")), err)
 				if attempt == 2 {
-					return err
+					break
 				}
 				priorFailure = err
 			}
@@ -675,23 +683,46 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 				if err := amazonSleep(ctx, amazonPoll); err != nil {
 					return err
 				}
+				first := spec.outcome(id, status)
 				id, err = c.createReport(ctx, spec)
 				if err != nil {
-					return err
+					err = refused(err, "%s, and it could not be requested again: %v", first, err)
+					break
 				}
 			}
 		}
 		if doc == "" {
 			outcome := spec.outcome(id, "CANCELLED")
-			if priorFailure != nil {
-				return refused(priorFailure, "%s after failed attempt: %v", outcome, priorFailure)
+			var auth *AuthError
+			switch {
+			case ctx.Err() != nil || errors.As(err, &auth):
+				return err
+			case err != nil:
+				failure = err
+			case priorFailure != nil:
+				err = refused(priorFailure, "%s after failed attempt: %v", outcome, priorFailure)
+				failure = err
+			default:
+				err = &FullReadGap{Message: outcome + ": ended without a report; possibly empty, not verified"}
 			}
-			return &FullReadGap{Message: outcome + ": ended without a report; possibly empty, not verified"}
+			if unread == nil {
+				return err
+			}
+			message := err.Error()
+			if refusal := (*RefusedError)(nil); errors.As(err, &refusal) {
+				message = refusal.Message // which holds its cause
+			}
+			unread(spec, message)
+			continue
 		}
+		read = true
 		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
 		if err != nil && !errors.Is(err, errAmazonSkip) {
 			return err
 		}
+	}
+	if !read {
+		return failure
 	}
 	return nil
 }
@@ -1427,7 +1458,7 @@ func (r *amazonRead) catalog(ctx context.Context, now time.Time, write func(map[
 		if len(reports) > 0 && reports[0].ReportDocumentID != "" {
 			err = r.client.reportRows(ctx, amazonListings, reports[0].ReportDocumentID, func(row map[string]any) error { return collect(amazonReportSpec{}, row) })
 		} else {
-			err = r.client.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, collect)
+			err = r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, collect)
 		}
 		if err != nil {
 			return err

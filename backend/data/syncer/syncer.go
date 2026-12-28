@@ -1363,6 +1363,12 @@ type passWriter struct {
 	beforeColumns []string
 	parent        *passWriter
 	parentColumn  string
+	// keepAll keeps every unwritten row where neither narrows them
+	// (KeepUnwritten); unread keeps those of a part the source refused
+	// (KeepUnread), beside the rest, and gaps are those parts.
+	keepAll bool
+	unread  func(map[string]json.RawMessage) bool
+	gaps    []string
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
@@ -1401,6 +1407,21 @@ func (w *passWriter) KeepWhere(column string, value any) error {
 // KeepUnwritten is asked for before the read writes a row of a keyed
 // table: the keys of every row it writes are noted from then on.
 func (w *passWriter) KeepUnwritten() error {
+	w.keepAll = true
+	return w.noteWritten()
+}
+
+// KeepUnread keeps the stored rows the read leaves out that unread says are
+// of a part it could not read.
+func (w *passWriter) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
+	w.unread = unread
+	return w.noteWritten()
+}
+
+// Unread reports a part the read could not get (connector.UnreadKeeper).
+func (w *passWriter) Unread(reason string) { w.gaps = append(w.gaps, reason) }
+
+func (w *passWriter) noteWritten() error {
 	switch {
 	case len(w.key) == 0:
 		return errors.New("syncer: only a keyed table keeps the stored rows its read leaves out")
@@ -1518,7 +1539,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
 	for _, table := range follow {
-		if gap := w.gaps[table.Name]; gap != "" {
+		for _, gap := range w.gaps[table.Name] {
 			r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap))
 		}
 	}
@@ -1540,11 +1561,6 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
-		case w.gaps[table.Name] != "":
-			if p := r.previous[table.Name]; p != nil {
-				r.keep(p)
-			}
-			err = r.docs.finish(ctx, table.Name, nil, nil)
 		case !followed[table.Name] && r.waits(table.Name):
 		// A spaced table's full read that just failed isn't repeated for a
 		// Reset at every sync: its snapshot waits for the reconcile (failTable).
@@ -1714,6 +1730,9 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	} else {
 		written, err = r.kind.Sync(ctx, src, table, pw)
 	}
+	for _, gap := range pw.gaps {
+		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap))
+	}
 	var gap *connector.FullReadGap
 	if errors.As(err, &gap) && r.docs.err == nil {
 		r.gaps = append(r.gaps, fmt.Sprintf("table %s: %s", table.Name, gap.Message))
@@ -1736,7 +1755,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
 		delete(r.tries, table.Name)
-		if !natural.IsZero() {
+		if !natural.IsZero() && len(pw.gaps) == 0 {
 			r.floors[table.Name] = natural
 		}
 	}
@@ -1861,7 +1880,8 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		}
 	}
 	prev := r.previous[table]
-	if len(pw.kept) == 0 && pw.written == nil || prev == nil || prev.S3Key == "" ||
+	keeps := pw.keepAll || len(pw.gaps) > 0 // else KeepUnread alone was asked, and nothing is unread
+	if len(pw.kept) == 0 && !keeps || prev == nil || prev.S3Key == "" ||
 		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
@@ -1905,8 +1925,12 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // unseen says a stored row the read left out is one its source no longer
 // shows, so it stays: one of its columns holds a time (RFC 3339, or a date
 // as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
-// kept (KeepUnwrittenOf); with neither, every one.
+// kept (KeepUnwrittenOf); with neither, every one KeepUnwritten asked for.
+// One of a part the read could not get stays whatever those say (KeepUnread).
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
+	if len(w.gaps) > 0 && w.unread(fields) {
+		return true, nil
+	}
 	switch {
 	case !w.before.IsZero():
 		for _, column := range w.beforeColumns {
@@ -1932,7 +1956,7 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 		_, ok := w.parent.keptKeys[k]
 		return ok, nil
 	}
-	return true, nil
+	return w.keepAll, nil
 }
 
 func (r *run) batch(table string, kind model.ConnectorChangeKind) *model.ConnectorChangeBatch {
@@ -2074,7 +2098,7 @@ type changeSets struct {
 	dir      string
 	sets     map[string]*snapshot.ChangeSet
 	resets   map[string]bool
-	gaps     map[string]string
+	gaps     map[string][]string
 	columns  map[string][]connector.Column
 	err      error
 }
@@ -2125,9 +2149,9 @@ func (c *changeSets) DeleteWhere(table, column string, value any) error {
 
 func (c *changeSets) ChangeGap(table, reason string) {
 	if c.gaps == nil {
-		c.gaps = make(map[string]string)
+		c.gaps = make(map[string][]string)
 	}
-	c.gaps[table] = reason
+	c.gaps[table] = append(c.gaps[table], reason)
 }
 
 func (c *changeSets) Reset(table, _ string) { c.resets[table] = true }

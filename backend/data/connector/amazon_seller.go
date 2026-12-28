@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -488,6 +489,56 @@ type amazonRead struct {
 	client       *amazonClient
 	marketplaces []amazonMarketplace
 	historyStart time.Time
+	// gap, when set, reports a period Amazon gave no report for, which
+	// joins unread; without it such a period fails the read.
+	gap    func(reason string)
+	unread []amazonReportSpec
+}
+
+// reports are the client's, noting the periods Amazon gave no report for.
+func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
+	if r.gap == nil {
+		return r.client.reports(ctx, specs, each, nil)
+	}
+	return r.client.reports(ctx, specs, each, func(spec amazonReportSpec, reason string) {
+		r.unread = append(r.unread, spec)
+		r.gap(reason)
+	})
+}
+
+// unreadRow says a stored row of t may belong to a period r could not read.
+// A row whose period can't be told may, so it stays.
+func (r *amazonRead) unreadRow(t amazonTable, row map[string]json.RawMessage) bool {
+	text := func(column string) (s string) {
+		_ = json.Unmarshal(row[column], &s) // no text is no value
+		return s
+	}
+	for _, spec := range r.unread {
+		if spec.Start.IsZero() {
+			if m := text("marketplace_id"); m == "" || slices.Contains(spec.Marketplaces, m) {
+				return true
+			}
+			continue
+		}
+		if t.span == amazonMonthly && t.report != amazonLedger {
+			if m := text("month"); m == "" || m == amazonMonthOf(spec.Start).Format(time.DateOnly) {
+				return true
+			}
+			continue
+		}
+		at := cmp.Or(text("purchase_date"), text("return_date"), text("return_request_date"), text("date"))
+		if when, err := ParseRowTime(at); err == nil {
+			if !when.Before(spec.Start) && when.Before(spec.End) {
+				return true
+			}
+			continue
+		}
+		day, err := time.Parse(time.DateOnly, at)
+		if err != nil || spec.touches(day) {
+			return true
+		}
+	}
+	return false
 }
 
 // read opens a read: the settings, a client, and the marketplaces it reads,
@@ -651,6 +702,13 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 			}
 		}
 	}
+	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
+		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
+		if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
+			return table, err
+		}
+		r.gap = keeper.Unread
+	}
 	finance := amazonFinanceFloor(now)
 	kiosk, _, _ := amazonKioskRange(r.historyStart, now)
 	switch {
@@ -712,7 +770,7 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	switch t.name {
 	case "listings":
 		for _, m := range r.marketplaces {
-			err := r.client.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, func(_ amazonReportSpec, row map[string]any) error {
+			err := r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, func(_ amazonReportSpec, row map[string]any) error {
 				row["marketplace_id"] = m.ID
 				return write(row)
 			})
@@ -724,13 +782,13 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	case "settlement_lines":
 		return r.settlements(ctx, now.AddDate(0, 0, -90), nil, write)
 	case "order_items":
-		return r.client.reports(ctx, amazonOrderSpecs(r.ids(), r.historyStart, now), r.orderRow(write))
+		return r.reports(ctx, amazonOrderSpecs(r.ids(), r.historyStart, now), r.orderRow(write))
 	}
 	var specs []amazonReportSpec
 	for _, w := range amazonWindows(r.historyStart, now, t.windowDays) {
 		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 	}
-	return r.client.reports(ctx, specs, amazonDedupe(t.key, write))
+	return r.reports(ctx, specs, amazonDedupe(t.key, write))
 }
 
 // amazonOrderSpecs are the order reports from start to now, 30 days each:

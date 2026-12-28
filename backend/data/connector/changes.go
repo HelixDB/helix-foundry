@@ -90,8 +90,9 @@ type ChangeWriter interface {
 	Reset(table, reason string)
 }
 
-// ChangeGapWriter isolates a table's unread changes. The reader must
-// return its previous cursor for that table. Other tables may still publish.
+// ChangeGapWriter reports a table's changes a read could not get. What the
+// read did write still merges and the stored rows it left out stay, so the
+// reader's cursor must make a later read ask for the unread changes again.
 type ChangeGapWriter interface {
 	ChangeGap(table, reason string)
 }
@@ -101,6 +102,18 @@ type ChangeGapWriter interface {
 type FullReadGap struct{ Message string }
 
 func (e *FullReadGap) Error() string { return e.Message }
+
+// UnreadKeeper is the RowWriter of a keyed table read in full in parts, of
+// which the source may refuse one: the others still publish.
+type UnreadKeeper interface {
+	// KeepUnread, asked before the read writes a row, keeps each stored row
+	// the read leaves out that unread says belongs to a part it could not
+	// read, beside those an UnwrittenKeeper keeps. unread is called once the
+	// read is over.
+	KeepUnread(unread func(row map[string]json.RawMessage) bool) error
+	// Unread reports such a part on the sync's result.
+	Unread(reason string)
+}
 
 // FullReadFloor checkpoints monthly coverage before a connector reads it.
 type FullReadFloor interface {

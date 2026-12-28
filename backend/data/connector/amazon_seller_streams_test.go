@@ -289,6 +289,46 @@ func TestAmazonSellerStreams(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a month without a report stays unread and the others publish", func(t *testing.T) {
+		months := []string{month.AddDate(0, -2, 0).Format(time.DateOnly), month.AddDate(0, -1, 0).Format(time.DateOnly), month.Format(time.DateOnly)}
+		for _, second := range []string{"CANCELLED", "FATAL", "DENIED"} {
+			f.reports, f.lost = map[string]*amazonFakeReport{}, map[string]string{months[1]: second}
+			k := f.kind()
+			src := amazonTestSource(k, t, extra)
+			sink := &unreadSink{rowSink: &rowSink{}}
+			if _, err := k.Sync(context.Background(), src, Table{Name: "storage_fees"}, sink); err != nil {
+				t.Fatalf("%s: %v", second, err)
+			}
+			read := slices.Compact(amazonColumnOf(sink.rows, "month"))
+			if !slices.Equal(read, []string{months[0], months[2]}) || len(sink.gaps) != 1 || !strings.Contains(sink.gaps[0], amazonStorageFees) || !strings.Contains(sink.gaps[0], months[1]) {
+				t.Fatalf("%s: months = %v, gaps = %v", second, read, sink.gaps)
+			}
+			for i, m := range months {
+				if kept := sink.unread(map[string]json.RawMessage{"month": json.RawMessage(`"` + m + `"`)}); kept != (i == 1) {
+					t.Errorf("%s: a stored row of %s kept = %t", second, m, kept)
+				}
+			}
+
+			// A change read publishes the others too, moves on, and asks
+			// for the unread month again.
+			f.reports = map[string]*amazonFakeReport{}
+			was := now.AddDate(0, 0, -2)
+			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
+			raw, err := k.Changes(context.Background(), src, amazonTablesNamed("storage_fees"), KeepFullReadFloors(encodeJSON(amazonCursorOf(t, src, map[string]amazonTableCursor{
+				"storage_fees": {At: was, Read: was},
+			})), map[string]time.Time{"storage_fees": month.AddDate(0, -2, 0)}), w)
+			var next amazonCursor
+			if err != nil || json.Unmarshal(raw, &next) != nil {
+				t.Fatalf("%s: %v", second, err)
+			}
+			at := next.Tables["storage_fees"]
+			if slices.Contains(amazonColumnOf(w.rows["storage_fees"], "month"), months[1]) || len(w.rows["storage_fees"]) == 0 ||
+				len(w.deletes)+len(w.resets) != 0 || w.gaps["storage_fees"] == "" || !at.Read.After(was) || at.Unread.Format(time.DateOnly) != months[1] {
+				t.Fatalf("%s: changes = %+v, gaps = %v, cursor = %+v", second, w, w.gaps, at)
+			}
+		}
+		f.lost = nil
+	})
 	t.Run("a row without its key fails the read", func(t *testing.T) {
 		f.streams[amazonStorageFees] = "asin\tfnsku\tfulfillment_center\nB0001\t\tLEJ1\n"
 		_, err := amazonSync(t, f, extra, "storage_fees")

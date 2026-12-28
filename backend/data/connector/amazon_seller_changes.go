@@ -30,6 +30,9 @@ type amazonCursor struct {
 type amazonTableCursor struct {
 	At   time.Time `json:"at"`
 	Read time.Time `json:"read"`
+	// Unread is the start of the first period of the recent window Amazon
+	// gave no report for: the next recent read starts there again.
+	Unread time.Time `json:"unread,omitzero"`
 }
 
 const (
@@ -168,7 +171,7 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 				}
 				return upsert(row)
 			})
-			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
+			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order, nil); err != nil {
 				var cancelled *FullReadGap
 				if gap, ok := w.(ChangeGapWriter); ok && errors.As(err, &cancelled) {
 					gap.ChangeGap(table.Name, err.Error())
@@ -186,6 +189,9 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 				if !at.Read.IsZero() && (t.source == amazonFromReport || t.source == amazonFromStream) {
 					// Retain the first due report window until its rows publish.
 					since = minTime(since, at.Read.Add(t.every).AddDate(0, 0, -t.recentDays))
+					if !at.Unread.IsZero() {
+						since = minTime(since, at.Unread)
+					}
 				}
 			case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns:
 				since = at.At.Add(-amazonTransactionLag)
@@ -208,15 +214,18 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 					return upsert(row)
 				}
 			}
+			r.gap, r.unread = nil, nil
+			if gaps, ok := w.(ChangeGapWriter); ok {
+				r.gap = func(reason string) { gaps.ChangeGap(table.Name, reason) }
+			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
-				var cancelled *FullReadGap
-				if gap, ok := w.(ChangeGapWriter); ok && errors.As(err, &cancelled) {
-					gap.ChangeGap(table.Name, err.Error())
-					continue
-				}
 				return nil, err
 			}
-			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}
+			done := amazonTableCursor{At: timeCursor(now), Read: read}
+			if len(r.unread) > 0 {
+				done.Unread = r.unread[0].Start // the oldest: they are read in order
+			}
+			next.Tables[table.Name] = done
 		case amazonNewReports:
 			if err := r.settlements(ctx, at.At.Add(-amazonSettlementLag), next.Settlements, upsert); err != nil {
 				return nil, err
@@ -253,7 +262,7 @@ func (r *amazonRead) recent(ctx context.Context, t amazonTable, since, now time.
 		for _, w := range amazonWindows(since, now, t.windowDays) {
 			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 		}
-		return r.client.reports(ctx, specs, amazonDedupe(t.key, write))
+		return r.reports(ctx, specs, amazonDedupe(t.key, write))
 	}
 	return fmt.Errorf("amazon %s has no recent read", t.name)
 }

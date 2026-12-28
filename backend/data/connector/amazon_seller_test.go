@@ -78,17 +78,20 @@ type amazonFake struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu           sync.Mutex
-	lwaError     string
-	denied       map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
-	limited      map[string]int    // an operation's next answers are 429
-	failing      map[string]int    // an operation's next answers are 503
-	status       map[string]string // a report type's final status (default DONE)
-	fatalFirst   string            // fail the next created report of this type
-	cancelFirst  string            // cancel the next created report of this type
-	charset      string            // the report documents' charset (default UTF-8)
-	truncate     bool              // gzip report documents cut short
-	expired      string            // every SP-API answer is 403 with these details
+	mu          sync.Mutex
+	lwaError    string
+	denied      map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
+	limited     map[string]int    // an operation's next answers are 429
+	failing     map[string]int    // an operation's next answers are 503
+	status      map[string]string // a report type's final status (default DONE)
+	fatalFirst  string            // fail the next created report of this type
+	cancelFirst string            // cancel the next created report of this type
+	// lost cancels the first report starting on each day it names; a second
+	// is CANCELLED or FATAL too, or refused (DENIED).
+	lost         map[string]string
+	charset      string // the report documents' charset (default UTF-8)
+	truncate     bool   // gzip report documents cut short
+	expired      string // every SP-API answer is 403 with these details
 	orders       []amazonOrder
 	settled      []amazonFakeSettlement
 	settledSince time.Time
@@ -278,10 +281,24 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		start, _ := time.Parse(time.RFC3339, create.Start)
 		end, _ := time.Parse(time.RFC3339, create.End)
 		id := "r" + strconv.Itoa(len(f.reports)+1)
+		second := ""
+		for _, rep := range f.reports {
+			if rep.start.Equal(start) {
+				second = f.lost[start.Format(time.DateOnly)]
+			}
+		}
+		if second == "DENIED" {
+			f.json(w, http.StatusForbidden, amazonFakeError("Unauthorized", "Access to requested resource is denied.", ""))
+			return
+		}
 		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
 		if f.fatalFirst == create.ReportType {
 			f.reports[id].fatal = true
 			f.fatalFirst = ""
+		}
+		if f.lost[start.Format(time.DateOnly)] != "" {
+			f.reports[id].fatal = second == "FATAL"
+			f.reports[id].cancelled = second != "FATAL"
 		}
 		if f.cancelFirst == create.ReportType {
 			f.reports[id].cancelled = true

@@ -1328,6 +1328,27 @@ func TestSyncerChanges(t *testing.T) {
 		}
 	})
 
+	t.Run("a change read with an unread part publishes the rest", func(t *testing.T) {
+		kind := twoTablesKind()
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		f.sync.ID += "-next"
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			w.(connector.ChangeGapWriter).ChangeGap("orders", "MAY CANCELLED")
+			w.(connector.ChangeGapWriter).ChangeGap("orders", "JUNE CANCELLED")
+			return w.Upsert("orders", map[string]any{"id": 9})
+		}}
+		got, err := f.syncer.Run(context.Background(), f.sync)
+		if err != nil || !slices.Equal(got.Gaps, []string{"table orders: MAY CANCELLED", "table orders: JUNE CANCELLED"}) {
+			t.Fatalf("gaps = %v, err = %v", got.Gaps, err)
+		}
+		if rows := f.snapshotRows(t, "orders"); !slices.Equal(rows, []string{`{"id":1}`, `{"id":9}`}) {
+			t.Fatalf("rows = %v", rows)
+		}
+	})
+
 	// A full read compares with the previous snapshot; the batch is what an engine applying changes reads.
 	t.Run("records a full read's changes as a batch", func(t *testing.T) {
 		kind := ordersKind(`{"id":1,"n":"a"}`, `{"id":2,"n":"b"}`)
