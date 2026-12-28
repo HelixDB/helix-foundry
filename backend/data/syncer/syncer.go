@@ -405,11 +405,19 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		r.spacer, r.tries = spacer, map[string]connector.FullReadTry{}
 	}
 	r.floors = connector.FullReadFloors(c.ChangeCursor)
+	// Only a read that covers its period closes an open gap, so one of a
+	// table the source doesn't offer now stays; one the owner leaves out goes.
 	r.open = connector.OpenGaps(c.ChangeCursor)
+	maps.DeleteFunc(r.open, func(name string, _ []connector.ReadGap) bool {
+		return slices.Contains(c.ExcludedTables, name) || len(choice) > 0 && !slices.Contains(choice, name)
+	})
 	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
 			continue
+		}
+		if try, ok := r.tried[u.Name]; ok && r.tries != nil && previous[u.Name] == nil && len(r.open[u.Name]) > 0 {
+			r.tries[u.Name] = try // once it can be read, it is still read alone
 		}
 		passing := slices.Contains(discovery.Passing, u.Name)
 		if passing && r.waits(u.Name) { // it wouldn't be read now either
@@ -430,10 +438,6 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
-	// A stored table kept above, which can't be read now, keeps its gaps too.
-	maps.DeleteFunc(r.open, func(name string, _ []connector.ReadGap) bool {
-		return !slices.Contains(r.synced, name) && !slices.ContainsFunc(tables, func(t connector.Table) bool { return t.Name == name })
-	})
 	// connector_tables takes some names spelled differently as one
 	// (ConnectorTableTwins), so of a source's tables named so (PostgreSQL's
 	// "Users" and "users") a connection holds one, the one it holds already or
@@ -1666,18 +1670,27 @@ func (r *run) changeGaps(table string, w *changeSets, merged bool) {
 	r.addOpen(table, slices.DeleteFunc(slices.Clone(w.gaps[table]), func(g connector.ReadGap) bool { return g.Start.IsZero() }))
 }
 
-// addOpen adds gaps to table's open ones, but for a period already open.
+// addOpen adds gaps to table's open ones, listing no period twice: gaps
+// replace the open ones they cover, and one an open one covers adds nothing.
 func (r *run) addOpen(table string, gaps []connector.ReadGap) {
-	open := r.open[table]
-	added := slices.DeleteFunc(slices.Clone(gaps), func(g connector.ReadGap) bool {
-		return slices.ContainsFunc(open, func(o connector.ReadGap) bool {
-			if g.Start.IsZero() || o.Start.IsZero() {
-				return g == o
-			}
-			return !o.Start.After(g.Start) && !o.End.Before(g.End)
-		})
-	})
-	r.setOpen(table, append(slices.Clone(open), added...))
+	open := slices.DeleteFunc(slices.Clone(r.open[table]), func(g connector.ReadGap) bool { return gapCovered(g, gaps) })
+	added := slices.DeleteFunc(slices.Clone(gaps), func(g connector.ReadGap) bool { return gapCovered(g, open) })
+	r.setOpen(table, append(open, added...))
+}
+
+// gapCovered reports whether gaps together span gap's period, or, when it
+// names none, whether one of them names none either.
+func gapCovered(gap connector.ReadGap, gaps []connector.ReadGap) bool {
+	if gap.Start.IsZero() {
+		return slices.ContainsFunc(gaps, func(g connector.ReadGap) bool { return g.Start.IsZero() })
+	}
+	to := gap.Start
+	for _, g := range slices.SortedFunc(slices.Values(gaps), func(a, b connector.ReadGap) int { return a.Start.Compare(b.Start) }) {
+		if !g.Start.IsZero() && !g.Start.After(to) && g.End.After(to) {
+			to = g.End
+		}
+	}
+	return !to.Before(gap.End)
 }
 
 // startUnpublished is the cursor changes of the tables among full that the
@@ -1894,6 +1907,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	var gap *connector.FullReadGap
 	skipped := errors.As(err, &gap) && r.docs.err == nil
+	nothing := skipped // no part was read, so no open gap closes
 	stored := r.previous[table.Name]
 	if skipped && len(pw.gaps) > 0 && stored != nil {
 		// Every part is unread, so every stored row stays: published as they
@@ -1902,14 +1916,11 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	had := len(r.open[table.Name]) > 0
 	if len(pw.gaps) > 0 || skipped {
+		if len(pw.gaps) == 0 {
+			pw.gaps = []connector.ReadGap{{Reason: gap.Message}}
+		}
 		// Beside those open before, until what this read got is published.
 		r.addOpen(table.Name, pw.gaps)
-		if skipped {
-			if len(pw.gaps) == 0 {
-				pw.gaps = []connector.ReadGap{{Reason: gap.Message}}
-			}
-			r.setOpen(table.Name, pw.gaps)
-		}
 		if err := r.checkpointOpen(ctx); err != nil {
 			return err
 		}
@@ -1938,7 +1949,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
 		delete(r.tries, table.Name)
-		if had || len(pw.gaps) > 0 {
+		if !nothing && (had || len(pw.gaps) > 0) {
 			r.setOpen(table.Name, pw.gaps)
 			if err := r.checkpointOpen(ctx); err != nil {
 				return err

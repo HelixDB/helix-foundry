@@ -297,3 +297,105 @@ func TestSyncerKeepsOpenGapsOfStoredTable(t *testing.T) {
 		})
 	}
 }
+
+// An open gap goes only when a read covers its period or the owner leaves
+// its table out, whatever else a sync finds, with or without a stored table.
+func TestSyncerDropsOpenGapsOnlyWhenReadOrLeftOut(t *testing.T) {
+	may, june := monthGap(time.May), monthGap(time.June)
+	both := connector.ReadGap{Reason: "both CANCELLED", Start: may.Start, End: june.End}
+	mayOpen, juneOpen, nothing := "table orders: May CANCELLED", "table orders: June CANCELLED", "table orders: NOTHING READ"
+	without := func(k *gapKind) {
+		k.discovery.Tables = slices.DeleteFunc(slices.Clone(k.discovery.Tables), func(t connector.Table) bool { return t.Name == "orders" })
+	}
+	unavailable := func(k *gapKind, _ *model.Connector) {
+		without(k)
+		k.discovery.Unavailable = []connector.Unavailable{{Name: "orders", Reason: "NO ACCESS"}}
+	}
+	reads := func(none bool, unread ...connector.ReadGap) func(*gapKind, *model.Connector) {
+		return func(k *gapKind, _ *model.Connector) { k.none, k.unread = none, unread }
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*gapKind, *model.Connector)
+		want   []string
+		fails  bool
+	}{
+		{"unavailable", unavailable, []string{mayOpen}, false},
+		{"unavailable though chosen", func(k *gapKind, c *model.Connector) {
+			unavailable(k, c)
+			c.Config = json.RawMessage(`{"tables":["orders","items"]}`)
+		}, []string{mayOpen}, true},
+		{"not listed", func(k *gapKind, _ *model.Connector) { without(k) }, []string{mayOpen}, false},
+		{"nothing read, no period named", reads(true), []string{mayOpen, nothing}, false},
+		{"nothing read, another period named", reads(true, june), []string{mayOpen, juneOpen}, false},
+		{"nothing read, in other parts", reads(true, both), []string{"table orders: both CANCELLED"}, false},
+		{"read in part", reads(false, june), []string{juneOpen}, false},
+		{"read", reads(false), nil, false},
+		{"excluded", func(_ *gapKind, c *model.Connector) { c.ExcludedTables = []string{"orders"} }, nil, false},
+		{"unavailable and excluded", func(k *gapKind, c *model.Connector) {
+			unavailable(k, c)
+			c.ExcludedTables = []string{"orders"}
+		}, nil, false},
+		{"not chosen", func(_ *gapKind, c *model.Connector) { c.Config = json.RawMessage(`{"tables":["items"]}`) }, nil, false},
+	} {
+		for _, stored := range []bool{false, true} {
+			if stored && test.name == "unavailable" {
+				continue // fails alone: TestSyncerKeepsOpenGapsOfStoredTable
+			}
+			name := test.name + ", never stored"
+			if stored {
+				name = test.name + ", stored"
+			}
+			t.Run(name, func(t *testing.T) {
+				kind, f := newGapFixture(t)
+				kind.unread, kind.none = []connector.ReadGap{may}, !stored
+				if _, err := f.syncer.Run(t.Context(), f.sync); err != nil || (f.store.tables["orders"] != nil) != stored {
+					t.Fatalf("first: err = %v, orders = %+v", err, f.store.tables["orders"])
+				}
+				conn := f.store.connectors["conn-1"]
+				test.change(kind, conn)
+				next := newSync("sync-2")
+				next.Mode = model.ConnectorSyncFull // no table waits
+				got, err := f.syncer.Run(t.Context(), next)
+				if test.fails {
+					if fl := failure(t, err); !fl.TablesFailed {
+						t.Fatalf("failure = %+v", fl)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				var kept []string
+				for _, gap := range connector.OpenGaps(conn.ChangeCursor)["orders"] {
+					kept = append(kept, "table orders: "+gap.Reason)
+				}
+				if !slices.Equal(got.Gaps, test.want) || !slices.Equal(kept, test.want) {
+					t.Fatalf("gaps = %v, kept = %v, want %v", got.Gaps, kept, test.want)
+				}
+			})
+		}
+	}
+}
+
+// A table never stored that the source can't read for a while is still tried
+// alone once it can: the others stay on change reads.
+func TestSyncerRetriesUnpublishedTableAloneOnceBack(t *testing.T) {
+	kind, f := newGapFixture(t)
+	at := time.Now()
+	f.syncer.Now = func() time.Time { return at }
+	kind.unread, kind.none = []connector.ReadGap{monthGap(time.May)}, true
+	if _, err := f.syncer.Run(t.Context(), f.sync); err != nil {
+		t.Fatal(err)
+	}
+	listed := kind.discovery.Tables
+	kind.discovery.Tables = slices.DeleteFunc(slices.Clone(listed), func(t connector.Table) bool { return t.Name == "orders" })
+	kind.discovery.Unavailable = []connector.Unavailable{{Name: "orders", Reason: "NO ACCESS"}}
+	if _, err := f.syncer.Run(t.Context(), newSync("sync-away")); err != nil {
+		t.Fatal(err)
+	}
+	kind.discovery.Tables, kind.discovery.Unavailable = listed, nil
+	at, kind.synced, kind.unread, kind.none = at.Add(2*time.Hour), nil, nil, false
+	got, err := f.syncer.Run(t.Context(), newSync("sync-back"))
+	if err != nil || got.Mode != model.ConnectorSyncChanges || !slices.Equal(kind.synced, []string{"orders"}) || len(got.Gaps) > 0 {
+		t.Fatalf("back: mode = %s, read %v in full, gaps = %v, err = %v", got.Mode, kind.synced, got.Gaps, err)
+	}
+}
