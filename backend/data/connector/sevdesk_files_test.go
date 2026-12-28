@@ -272,6 +272,7 @@ func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
 	}{
 		{name: "still sent", rows: 1, asked: 1},
 		{name: "a draft again", change: map[string]any{"status": "100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
+		{name: "a draft with a leading zero", change: map[string]any{"status": "0100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
 		{name: "no send date now", change: map[string]any{"sendDate": nil}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
 		{name: "no status answered", change: map[string]any{"status": nil}, rows: 1, counted: "failed=1"},
 		{name: "blank status answered", change: map[string]any{"status": " "}, rows: 1, counted: "failed=1"},

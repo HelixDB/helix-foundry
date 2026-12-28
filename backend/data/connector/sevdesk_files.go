@@ -119,7 +119,8 @@ func (f *sevdeskFiles) add(row map[string]any) {
 // no final PDF even if sent before.
 func sevdeskSent(row map[string]any) bool {
 	sent, err := time.Parse(time.RFC3339, fmt.Sprint(row["send_date"]))
-	return err == nil && !sent.Before(sevdeskEpoch) && fmt.Sprint(row["status"]) != "100"
+	status, _ := strconv.Atoi(fmt.Sprint(row["status"]))
+	return err == nil && !sent.Before(sevdeskEpoch) && status != 100
 }
 
 // stillSent reads invoice id again: its row may be minutes old by the time
