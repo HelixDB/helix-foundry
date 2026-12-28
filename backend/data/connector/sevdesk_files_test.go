@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -221,6 +223,39 @@ func TestSevdeskInvoiceFileAskedOnce(t *testing.T) {
 	}
 }
 
+// Go resends a GET whose reused connection drops, so getPdf gets its own.
+func TestSevdeskInvoiceFileNotResent(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("HTTP/2 %v", h2), func(t *testing.T) {
+			var mu sync.Mutex
+			var asked, protos []string
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				asked, protos = append(asked, r.URL.Path), append(protos, r.Proto)
+				if strings.HasSuffix(r.URL.Path, "/getPdf") {
+					panic(http.ErrAbortHandler) // drops the connection unanswered
+				}
+				_, _ = w.Write([]byte(`{"objects":[{"id":"4","status":"200","sendDate":"2026-01-02T10:00:00+01:00"}]}`))
+			}))
+			srv.EnableHTTP2 = h2
+			srv.StartTLS()
+			defer srv.Close()
+			k := sevdeskTestKind(t, srv.URL)
+			k.http = srv.Client()
+			files := &sevdeskFiles{stream: sevdeskInvoiceFiles.Name, files: []sevdeskFile{{id: "4", version: "1", path: "/Invoice/4/getPdf"}}}
+			if err := k.client(Source{Secret: sevdeskTestToken}).offer(context.Background(), files, &sevdeskDocs{}); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(asked, []string{"/Invoice/4", "/Invoice/4/getPdf"}) || protos[len(protos)-1] != "HTTP/1.1" {
+				t.Errorf("asked %v over %v, want getPdf once over HTTP/1.1", asked, protos)
+			}
+		})
+	}
+}
+
 // Each invoice is read again right before its getPdf, which is asked only
 // when that answer still shows it as sent.
 func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
@@ -238,6 +273,8 @@ func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
 		{name: "still sent", rows: 1, asked: 1},
 		{name: "a draft again", change: map[string]any{"status": "100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
 		{name: "no send date now", change: map[string]any{"sendDate": nil}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
+		{name: "no status answered", change: map[string]any{"status": nil}, rows: 1, counted: "failed=1"},
+		{name: "blank status answered", change: map[string]any{"status": " "}, rows: 1, counted: "failed=1"},
 		{name: "another invoice answered", change: map[string]any{"id": "3"}, rows: 1, counted: "failed=1"},
 		{name: "refused", status: http.StatusForbidden, counted: "failed=1"},
 		{name: "deleted", status: http.StatusNotFound, counted: "failed=1"},

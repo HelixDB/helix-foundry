@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,7 +138,29 @@ func (c *sevdeskClient) stillSent(ctx context.Context, id string) (bool, error) 
 	if len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != id {
 		return false, fmt.Errorf("sevdesk %s: another answer than the invoice", path)
 	}
+	if _, err := strconv.Atoi(fmt.Sprint(rows[0]["status"])); err != nil {
+		return false, fmt.Errorf("sevdesk %s: no status in its answer", path)
+	}
 	return sevdeskSent(sevdeskRow(rows[0])), nil
+}
+
+// unrepeated is client on a new HTTP/1 connection per request: net/http
+// itself sends a GET again when a reused connection drops, or over HTTP/2.
+func unrepeated(client *http.Client) *http.Client {
+	from := client.Transport
+	if from == nil {
+		from = http.DefaultTransport
+	}
+	transport := from.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetHTTP1(true)
+	if transport.TLSClientConfig != nil {
+		transport.TLSClientConfig.NextProtos = nil // a clone still offers h2
+	}
+	once := *client
+	once.Transport = transport
+	return &once
 }
 
 // gone notes a row that names no file.
@@ -153,7 +176,9 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 	// is never repeated without reading the invoice again.
 	invoices := f.stream == sevdeskInvoiceFiles.Name
 	files := *c
-	files.once = invoices
+	if invoices {
+		files.once, files.http = true, unrepeated(c.http)
+	}
 	failed, missed, skipped := 0, 0, 0
 	defer func() {
 		if f.unsent > 0 {
