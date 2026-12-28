@@ -948,6 +948,9 @@ func (r *run) waits(table string) bool {
 	return true
 }
 
+// longAgo is a last full read that every reconcile interval has passed.
+var longAgo = time.Unix(0, 0).UTC()
+
 // failTable records that a table failed this attempt alone and keeps its
 // snapshot, if it has one, so it is neither dropped nor emptied. The
 // cursor the sync stores may be past what that snapshot holds, so a table
@@ -968,6 +971,10 @@ func (r *run) waits(table string) bool {
 //     what changed meanwhile, as it misses what is past the limit. A
 //     pushed table has no interval: the first merge that fits again owes
 //     it a reconcile (mergeTable), which reads those changes back.
+//
+// A table an earlier attempt of this sync published whole owes its reconcile
+// as one last read longAgo, since nil would call it short (owes). A pushed
+// table, which only nil has read in full (readMode), is never short.
 //
 // A followed table with no snapshot can't fail alone: nothing stored would
 // say the cursor covers it, so every later sync would read the whole
@@ -994,6 +1001,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return nil
 	}
 	r.keep(p)
+	_, pushed := r.kind.(connector.Pushed)
 	var at *time.Time
 	switch {
 	case f.cause == tableOverInFull && !r.owes(f.table):
@@ -1001,6 +1009,8 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		at = &now
 	case f.cause == tableOverInMerge && overLimit(p):
 		return nil
+	case p.SyncID == r.sync.ID && p.ReconciledAt != nil && !pushed:
+		at = &longAgo
 	}
 	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, f.table, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
 		return published(err, "set table "+f.table+"'s reconcile")
@@ -1059,8 +1069,6 @@ func (r *run) result(res Result) Result {
 // attempt may end the sync as a success over it, so only a full read that
 // finds nothing missing, or the sync's stored end (Result.Settled), clears it,
 // and none of its reads waits (waits).
-// A merge or a failed read may leave a whole table owing too: that costs one
-// full read more.
 func (r *run) owes(table string) bool {
 	p := r.previous[table]
 	return p != nil && p.SyncID == r.sync.ID && p.ReconciledAt == nil

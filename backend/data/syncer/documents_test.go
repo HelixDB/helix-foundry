@@ -2119,6 +2119,29 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 		f.run(t, "sync-2")
 		whole(t, f, kind, newSync("sync-3"))
 	})
+	for _, capture := range []connector.Capture{connector.CaptureFull, connector.CaptureCursor} {
+		t.Run(fmt.Sprintf("but not for a retry that could not read a table published whole, captured by %s", capture), func(t *testing.T) {
+			kind := newPassKind(capture)
+			f, sync := newNoteFixture(t, kind), newSync("sync-1")
+			if err := attempt(f, sync); err != nil {
+				t.Fatal(err)
+			}
+			// The end of that attempt is lost, and the next can't read people.
+			tables := kind.discovery.Tables
+			kind.discovery.Tables = slices.DeleteFunc(slices.Clone(tables), func(t connector.Table) bool { return t.Name == "people" })
+			kind.discovery.Unavailable = []connector.Unavailable{{Name: "people", Reason: "access denied"}}
+			alone(t, attempt(f, sync))
+			kind.discovery.Tables, kind.discovery.Unavailable = tables, nil
+			due := f.store.tables["people"]
+			if !f.syncer.reconcileDue("conn-1", due, connector.CaptureLog, 365*24*time.Hour, false) {
+				t.Fatalf("people = %+v, which owes no full read", due)
+			}
+			kind.uncounted = true
+			if err := attempt(f, sync); err != nil {
+				t.Fatalf("no attempt found people short: %v", err)
+			}
+		})
+	}
 }
 
 func TestDocumentText(t *testing.T) {
