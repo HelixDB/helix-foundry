@@ -245,6 +245,8 @@ unchanged. If publication fails after one table, that table can show newer
 rows than the other until the same historical slice is replayed. After the
 floor is reached, only the recent window is read. Updates and deletions to
 older rows are not seen. The child's request can't hold window bounds.
+Saving changed settings or a new credential starts the backfill again from the
+newest slice; the stored rows stay.
 
 Testing a history looks for its newest rows part by part, back from today, in
 at most 24 requests and about 30 seconds. If it has read back to

@@ -3,10 +3,8 @@ package connector
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -704,32 +702,19 @@ func (*restKind) ResumesPass(src Source) bool {
 	return err == nil && s.Window != nil && s.Window.BackfillFrom != ""
 }
 
+// restBackfillCursor is the range of dates read. Saving the connection drops
+// it, so it is always one of the present definition.
 type restBackfillCursor struct {
-	Scope string    `json:"rest_backfill_scope"`
 	Lower time.Time `json:"lower"`
 	Upper time.Time `json:"upper"`
 }
 
 func (k *restKind) ResumePass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, _ DocumentWriter, prior json.RawMessage) ([]Table, json.RawMessage, error) {
-	s, err := parseRESTSettings(src.Settings)
-	if err != nil {
-		return nil, nil, err
-	}
-	// A changed batch size or budget does not change what dates were read.
-	s.Window.Days, s.RequestLimit, s.AllowEmpty = 0, 0, false
-	definition, err := json.Marshal(s)
-	if err != nil {
-		return nil, nil, err
-	}
-	scope := fmt.Sprintf("%x", sha256.Sum256(definition))
 	state := restBackfillCursor{}
 	if len(prior) > 0 {
 		if err := json.Unmarshal(prior, &state); err != nil {
 			return nil, nil, invalid("invalid REST history cursor")
 		}
-	}
-	if state.Scope != scope {
-		state = restBackfillCursor{Scope: scope}
 	}
 	written, err := k.syncPass(ctx, src, tables, writers, &state)
 	if err != nil {
