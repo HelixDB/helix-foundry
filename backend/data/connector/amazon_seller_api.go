@@ -1465,6 +1465,7 @@ func (r *amazonRead) catalog(ctx context.Context, now time.Time, write func(map[
 		}
 		if len(reports) > 0 && reports[0].ReportDocumentID != "" {
 			err = r.client.reportRows(ctx, amazonListings, reports[0].ReportDocumentID, func(row map[string]any) error { return collect(amazonReportSpec{}, row) })
+			r.given = r.given || err == nil
 		} else {
 			err = r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, collect)
 		}

@@ -450,6 +450,11 @@ func amazonFakeParticipation(id, name, country, currency, domain string, partici
 }
 
 func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
+	if q.Get("reportTypes") == amazonListings && q.Get("marketplaceIds") == amazonUK && f.reports["cached"] != nil {
+		f.json(w, http.StatusOK, map[string]any{"reports": []any{map[string]any{"reportId": "cached", "reportDocumentId": "doc-cached", "processingStatus": "DONE"}}})
+		return
+	}
+
 	if q.Get("nextToken") == "" && q.Get("reportTypes") == amazonSettlements {
 		since, _ := time.Parse(time.RFC3339, q.Get("createdSince"))
 		f.settledSince = since
@@ -1563,5 +1568,20 @@ func TestAmazonSellerSlowTokenExchange(t *testing.T) {
 	release <- struct{}{}
 	if a, b := <-tokens, <-tokens; a != "Atza|slow" || b != a || exchanges.Load() != 1 {
 		t.Fatalf("tokens %q, %q from %d exchanges; want one exchange both reads share", a, b, exchanges.Load())
+	}
+}
+
+func TestAmazonCatalogCachedListingsCountsAsRead(t *testing.T) {
+	amazonNoPace(t)
+	f := newAmazonFake(t)
+	f.reports["cached"] = &amazonFakeReport{typ: amazonListings, marketplaces: []string{amazonUK}}
+	f.status[amazonListings], f.limitSecond = "CANCELLED", amazonListings
+	k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
+	_, err := k.Sync(t.Context(), amazonTestSource(k, t, ""), Table{Name: "catalog_items"}, sink)
+	if len(sink.rows) != 2 || len(sink.gaps) != 1 || !strings.Contains(sink.gaps[0], amazonDE) || !strings.Contains(sink.gaps[0], "rate limit for createReport") {
+		t.Fatalf("unexpected fixture result: rows=%d, gaps=%v, err=%v", len(sink.rows), sink.gaps, err)
+	}
+	if err != nil {
+		t.Fatalf("got %T (%v) despite %d catalog rows from %s and one unread market gap: %v", err, err, len(sink.rows), amazonUK, sink.gaps)
 	}
 }
