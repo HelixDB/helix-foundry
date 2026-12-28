@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 )
 
 // OntologyGenerationStatus is where a generation is in its run.

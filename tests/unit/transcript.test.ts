@@ -11,7 +11,10 @@ import {
 // backend's own goldens: each testdata/*.vtt reads as its .txt, byte for
 // byte, so what the Data page shows and the mock's loads read is what the
 // WFE's loads read.
-const testdata = new URL("../../backend/transcript/testdata/", import.meta.url);
+const testdata = new URL(
+  "../../backend/data/transcript/testdata/",
+  import.meta.url,
+);
 const goldens = readdirSync(testdata).filter((f) => f.endsWith(".vtt"));
 
 describe("transcriptText", () => {

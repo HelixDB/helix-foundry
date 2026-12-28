@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/audit"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // ontologyGenerationColumns leave out the agent's session state, which only

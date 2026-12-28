@@ -3281,7 +3281,7 @@ export type AgentDraftView = {
 };
 
 /**
- * agent_bundle (the backend's ontologyagent Definition):
+ * agent_bundle (the backend's engine Definition):
  * the ontology agent's draft as its start turn rendered it.
  */
 export type AgentBundleDefinition = {
@@ -5691,7 +5691,7 @@ export type AgentConnectorRef = AgentRef & { kind?: string; sample?: true };
 export type AgentVersionRef = { id: string; number?: number };
 /**
  * A kind of what a version defines (the backend's
- * ontologyagent.DefinitionKind), in the order lists keep them.
+ * engine.DefinitionKind), in the order lists keep them.
  */
 export type DefinitionKind =
   | "type"
@@ -6308,7 +6308,7 @@ export type AgentEvent =
 
 // ---------------------------------------------------------------- Dashboards
 // Routes under /v1/workspaces/{workspaceId}/foundry/dashboards...
-// (backend/api/dashboards.go, backend/dashboard): tiles of typed queries over
+// (backend/server/api/dashboards.go, backend/dashboard): tiles of typed queries over
 // ontologies' loads, shown as tables and charts. A dashboard holds queries,
 // never data: the viewer reads each tile through the tile's load's :read
 // (POST .../ontologies/{ontologyId}/loads/{loadId}:read, a tile's
@@ -6564,7 +6564,7 @@ export type DashboardSnapshot = {
 
 // ---------------------------------------------------------------- Automations
 // Routes under /v1/workspaces/{workspaceId}/foundry/automations...
-// (backend/api/automations.go, backend/automation): a person's graph of
+// (backend/server/api/automations.go, backend/automation): a person's graph of
 // steps Foundry runs as them, its owner, when its trigger fires. Every member
 // lists and reads every automation and creates their own; only its owner
 // edits, approves, resumes and runs one; its owner or an owner or admin
@@ -7421,7 +7421,7 @@ export type ListReviewLabelsResponse = {
 
 // ---------------------------------------------------------------- Ontology: review cards
 // The review walk's cards, kept by the graph worker's index of each live
-// load (backend/reviewcards): one card a decision, its reviews read from the
+// load (backend/ontology/reviewcards): one card a decision, its reviews read from the
 // load by key. A card is open while no decision decides it and no spot
 // check drew it.
 

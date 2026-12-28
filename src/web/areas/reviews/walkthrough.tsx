@@ -56,7 +56,12 @@ import {
   type Decidable,
   type Effect,
 } from "./advice";
-import { deleteReviewDecision, refusalReason, settleReviews } from "./api";
+import {
+  deleteReviewDecision,
+  readDecisions,
+  refusalReason,
+  settleAndRead,
+} from "./api";
 import { BatchDialog } from "./batch-dialog";
 import { ADVICE_PAGES, adjustSummary } from "./cards-api";
 import { choicesOf, founderAsk, layoutChoices, type Choice } from "./choices";
@@ -67,6 +72,7 @@ import type { QueueCard } from "./queue";
 import { KIND_TEXT, ReviewCard, cardLine } from "./review-card";
 import { Cancelled, createOutbox, type Outbox } from "./outbox";
 import { onSettled } from "./settled";
+import { choiceOf, savedChoice } from "./model";
 import { SpotChecks } from "./spot-checks";
 import {
   batchOf,
@@ -128,12 +134,12 @@ type Answer =
   | { kind: "cancelled" };
 
 /**
- * A choice in the outbox: its card, the review it settles, and what it
+ * A choice in the outbox: its card, whose review it settles, and what it
  * decides (walk.ts `decides`), of which a request carries one.
  */
 type Item = {
   key: string;
-  reviewId: string;
+  card: Decidable;
   choice: FoundryReviewChoice;
   decides: string;
 };
@@ -161,18 +167,6 @@ const memberName = (
   return m?.displayName || m?.email || "a teammate";
 };
 
-/** The choice a saved decision made. */
-const choiceOf = (d: FoundryReviewDecision): FoundryReviewChoice =>
-  d.kind === "release"
-    ? { release: { statementHash: d.statementHash } }
-    : d.kind === "reject" || d.kind === "withdraw"
-      ? { reject: { statementHash: d.statementHash } }
-      : d.kind === "prop"
-        ? { prop: d.value }
-        : d.entityKey
-          ? { resolve: { entityKey: d.entityKey } }
-          : { resolve: { notInData: true } };
-
 const same = (a: FoundryReviewChoice, b: FoundryReviewChoice) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -198,6 +192,12 @@ export function useWalk() {
   now.current = state;
   const outboxes = useRef(new Map<string, Outbox<Item, Answer>>());
   const sends = useRef(new Map<string, Promise<Answer>>());
+  // The choices on each card no answer came back for, none of them found
+  // saved (settleAndRead): the backend may have saved one, so Undo reads the
+  // decisions again before it says the choice is gone.
+  const unsure = useRef(
+    new Map<string, { card: Decidable; choices: FoundryReviewChoice[] }>(),
+  );
   // Why the walk stopped deciding (FULL), until the page is read again.
   const [stopped, setStopped] = useState("");
   // Each card decided in this walk, and what its choice does.
@@ -285,19 +285,29 @@ export function useWalk() {
     if (box) return box;
     box = createOutbox<Item, Answer>(
       async (items) => {
-        const results = await settleReviews(ws, o, {
+        const results = await settleAndRead(ws, o, user.id, {
           loadId,
           items: items.map((it) => ({
-            reviewId: it.reviewId,
+            settle: settleOf(it.card),
             decision: it.choice,
           })),
           expectOpen: true,
         });
         return results.map((r, i): Answer => {
-          const key = items[i]!.key;
-          if (r.decision) {
+          const { key, card, choice } = items[i]!;
+          if ("decision" in r) {
+            unsure.current.delete(key);
             dispatch({ type: "sent", key, decision: r.decision });
             return { kind: "saved", decision: r.decision };
+          }
+          if ("lost" in r) {
+            const message = errorText(r.lost);
+            unsure.current.set(key, {
+              card,
+              choices: [...(unsure.current.get(key)?.choices ?? []), choice],
+            });
+            dispatch({ type: "refused", key, message, retry: true });
+            return { kind: "refused", message };
           }
           const reason = refusalReason(r.refused),
             message = r.refused?.message || "The choice was refused.";
@@ -338,25 +348,18 @@ export function useWalk() {
       try {
         return await box.push({
           key,
-          reviewId: settleOf(s.card).reviewId,
+          card: s.card,
           choice: s.choice,
           decides: decides(s.card),
         });
       } catch (e) {
         if (e instanceof Cancelled) return { kind: "cancelled" };
-        const message = errorText(e);
-        // A request that failed: each of its choices is to retry, unless the
-        // API refused it for what it is.
-        dispatch({
-          type: "refused",
-          key,
-          message,
-          retry:
-            !(e instanceof ApiError) ||
-            e.status >= 500 ||
-            e.code === FAILED_PRECONDITION,
-        });
-        if (e instanceof ApiError && e.code === FAILED_PRECONDITION)
+        const message = errorText(e),
+          moved = e instanceof ApiError && e.code === FAILED_PRECONDITION;
+        // A batch the API refused whole: its choices are to retry only when
+        // the load moved on, not when it refused them for what they are.
+        dispatch({ type: "refused", key, message, retry: moved });
+        if (moved)
           void qc.invalidateQueries({
             queryKey: [ws, "ontology", o, "review-cards"],
           });
@@ -443,7 +446,8 @@ export function useWalk() {
     },
     /**
      * Takes the last choice or batch back: one still queued is taken from
-     * the outbox unsent; one in flight first finishes; what each saved is
+     * the outbox unsent; one in flight first finishes; one no answer came
+     * back for is looked for among the decisions; what each saved is
      * removed when the person saved it (anyone else's is forgotten here and
      * left saved) and forgotten, but a name's link
      * the current load holds (linkedNow, by the decisions as last read)
@@ -457,6 +461,17 @@ export function useWalk() {
       const keys = now.current.undo.at(-1);
       if (!keys || undoing.current) return null;
       undoing.current = true;
+      // The decisions, read once for every key whose choice may be saved
+      // though no answer said so (unsure).
+      let read: Promise<FoundryReviewDecision[]> | undefined;
+      const unanswered = async (key: string) => {
+        const at = unsure.current.get(key);
+        if (!at) return undefined;
+        const decisions = await (read ??= readDecisions(ws, o));
+        return at.choices
+          .map((c) => savedChoice(decisions, settleOf(at.card), c, user.id))
+          .find((d) => d);
+      };
       try {
         const removed = await Promise.all(
           keys.map(async (key) => {
@@ -468,18 +483,22 @@ export function useWalk() {
                 : await sends.current.get(key);
             if (answer?.kind === "elsewhere")
               return { key, ok: true, theirs: answer } as const;
-            if (answer?.kind !== "saved") return { key, ok: true } as const;
-            // Another person's decision is theirs to take back.
-            if (answer.decision.decidedByUserId !== user.id)
-              return { key, ok: true } as const;
+            let decision: FoundryReviewDecision | undefined;
             try {
-              await deleteReviewDecision(ws, o, answer.decision.id);
-              return { key, ok: true, decision: answer.decision } as const;
+              decision =
+                answer?.kind === "saved"
+                  ? answer.decision
+                  : await unanswered(key);
+              // Another person's decision is theirs to take back.
+              if (decision?.decidedByUserId !== user.id)
+                return { key, ok: true } as const;
+              await deleteReviewDecision(ws, o, decision.id);
             } catch (e) {
-              return e instanceof ApiError && e.status === 404
-                ? ({ key, ok: true, decision: answer.decision } as const)
-                : ({ key, ok: false, error: e as Error } as const);
+              if (!(decision && e instanceof ApiError && e.status === 404))
+                return { key, ok: false, error: e as Error } as const;
             }
+            unsure.current.delete(key);
+            return { key, ok: true, decision } as const;
           }),
         );
         // Gone from the undo stack; those another person decided keep their
@@ -489,7 +508,7 @@ export function useWalk() {
           r.ok && "theirs" in r ? [r.theirs] : [],
         );
         const ours = removed.length - theirs.length;
-        const read = new Map(
+        const applied = new Map(
           qc
             .getQueriesData<FoundryReviewDecision[]>({ queryKey: decidedKey })
             .flatMap(([, data]) => data ?? [])
@@ -501,7 +520,7 @@ export function useWalk() {
             r.decision &&
             linkedNow(
               r.decision,
-              read,
+              applied,
               made.current.get(r.key)?.effect.kind === "applies_now",
             )
               ? [r.key]

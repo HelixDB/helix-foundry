@@ -41,7 +41,7 @@ import { config, db, resetState } from "../../mock/state";
 
 // A run's reads and results are the engine's JSON, read without trust; the
 // mock serves workflows and records a run's calls as the backend does
-// (api/workflows.go).
+// (server/api/workflows.go).
 
 const compiled = routes.map((r) => ({ ...r, c: compileTemplate(r.path) }));
 async function call(

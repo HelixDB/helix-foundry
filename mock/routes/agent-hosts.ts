@@ -16,7 +16,7 @@ import { config, isReply, LOCAL_TOKEN, membership, onReset } from "../state";
 import { foundryPrecondition as refused } from "./ai";
 
 // Where a local install's Assistant runs, and the helpers paired with it
-// (backend api/agent_hosts.go): the owner chooses each workspace's runtime
+// (backend server/api/agent_hosts.go): the owner chooses each workspace's runtime
 // for its new threads (api, claude_code or codex), makes one-time pairing
 // codes, and revokes helpers. Hosted (no MOCK_LOCAL_TOKEN) every route is
 // FAILED_PRECONDITION, FOUNDRY_AGENT_HOSTS_LOCAL_ONLY, and every thread runs

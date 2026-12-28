@@ -15,13 +15,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
-	"github.com/helixdb/helix-foundry/backend/document"
-	"github.com/helixdb/helix-foundry/backend/events"
-	"github.com/helixdb/helix-foundry/backend/sample"
+	"github.com/helixdb/helix-foundry/backend/data/document"
+	"github.com/helixdb/helix-foundry/backend/data/events"
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/text/unicode/norm"
@@ -1189,8 +1189,8 @@ const maxNotedItems = 30
 
 // note names what the version lacks that the expected current version defines, which new loads
 // stop writing once it is current, and says when making it current deletes review decisions
-// for good (ontologyagent.DropsDecisions): nothing when nothing is current, when either can't
-// be read or the two can't be compared (ontologyagent.VersionDefinitionChanges), or when it
+// for good (engine.DropsDecisions): nothing when nothing is current, when either can't
+// be read or the two can't be compared (engine.VersionDefinitionChanges), or when it
 // lacks nothing.
 func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
 	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
@@ -1210,7 +1210,7 @@ func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string
 		return ""
 	}
 	stored := storedVersion(next)
-	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current), stored)
+	changes, ok := engine.VersionDefinitionChanges(storedVersion(current), stored)
 	if !ok || len(changes.Removed) == 0 {
 		return ""
 	}
@@ -1220,14 +1220,14 @@ func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string
 		things, them = fmt.Sprintf("%d things", len(removed)), "them"
 	}
 	decisions := ""
-	if ontologyagent.DropsDecisions(stored.Format, removed) {
+	if engine.DropsDecisions(stored.Format, removed) {
 		decisions = fmt.Sprintf("Review decisions about the types and properties it lacks are deleted, and making version %d current again doesn't bring them back. ",
 			current.GetVersion())
 	}
 	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, defines: %s. "+
 		"Once it is current, new loads no longer write %s. %sTell the user before they run it; to keep %s, keep version %d current "+
 		"(a new generation builds on the current version).",
-		next.GetVersion(), things, current.GetVersion(), ontologyagent.ItemsInWords(removed, maxNotedItems), them, decisions, them, current.GetVersion())
+		next.GetVersion(), things, current.GetVersion(), engine.ItemsInWords(removed, maxNotedItems), them, decisions, them, current.GetVersion())
 }
 
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {

@@ -58,7 +58,7 @@ import { ontologyVersion } from "./ontology";
 import { ontologyLabels } from "./reviews";
 import { modelAdviceOf } from "../review-advice";
 
-// The review cards routes, as the backend serves them (api/review_cards.go
+// The review cards routes, as the backend serves them (server/api/review_cards.go
 // over store/foundry_review_cards.go): the open count of each current load
 // (the summary), its open cards a page at a time in the walk's order, and
 // its spot checks, drawn once and kept. The backend's graph worker keeps an
@@ -307,7 +307,7 @@ const walkOrder = (a: Card, b: Card) =>
 
 /**
  * The load whose reviews are read, servable, or the backend's refusal
- * (api/review_cards.go reviewLoad): `loadId` empty for the current load,
+ * (server/api/review_cards.go reviewLoad): `loadId` empty for the current load,
  * else the current load or a staged one.
  */
 function reviewLoad(o: StoredOntology, loadId = ""): string | MockReply {

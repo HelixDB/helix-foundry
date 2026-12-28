@@ -17,7 +17,7 @@ import { db, resetState } from "../../mock/state";
 
 // A workspace's answer style (src/shared/answer-style.ts) is checked in the
 // backend's words (backend/store/model: NewAnswerStyle), and the mock serves
-// the setting as the backend does (backend/api/answer_settings.go).
+// the setting as the backend does (backend/server/api/answer_settings.go).
 
 const compiled = routes.map((r) => ({ ...r, c: compileTemplate(r.path) }));
 async function call(

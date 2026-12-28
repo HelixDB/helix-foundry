@@ -13,7 +13,7 @@ import {
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's member Slack sign-in for Founder's search
-// (mock/routes/slack.ts), as the backend's api/slack_user_search.go
+// (mock/routes/slack.ts), as the backend's server/api/slack_user_search.go
 // answers: off until the flag, each member's own sign-in through the mock
 // Slack's code, the state's owner, workspace and purpose, who it links,
 // what removes it, and the mock's Real-time Search over its fixtures.

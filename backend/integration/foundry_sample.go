@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/document"
+	"github.com/helixdb/helix-foundry/backend/data/document"
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
-	"github.com/helixdb/helix-foundry/backend/sample"
 )
 
 // SampleDatabase is where the host serves the sample company's tables, which add_sample_data

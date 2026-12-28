@@ -13,8 +13,14 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "contract/directory.swagger.json",
     "backend/pb/gen/openapiv2/helix/foundry/directory/v1/directory.swagger.json",
   ],
-  ["contract/audit-actions.json", "backend/audit/testdata/actions.json"],
-  ["contract/role-uses.json", "backend/access/testdata/role-uses.json"],
+  [
+    "contract/audit-actions.json",
+    "backend/workspace/audit/testdata/actions.json",
+  ],
+  [
+    "contract/role-uses.json",
+    "backend/workspace/access/testdata/role-uses.json",
+  ],
   ...[
     "read_request.json",
     "read_result.json",

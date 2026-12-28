@@ -42,9 +42,9 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/openai/openai-go/v3/shared"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // Model streams one call's answer.
@@ -297,7 +297,7 @@ func New(r ai.Resolved, catalog *ai.Catalog, pick Pick) (Binding, error) {
 // same (claudeLeast) needs Binding.Room. Ollama loads the model in the role's
 // window.
 func NewFor(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (Binding, error) {
-	var spec ontologyagent.ModelSpec
+	var spec engine.ModelSpec
 	switch role {
 	case ai.RoleAsk:
 		spec = r.Ask().Ask

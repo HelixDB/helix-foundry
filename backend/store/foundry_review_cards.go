@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // The review cards index (migration 20261218000000): what each live load
 // asks a person to decide, built per document by the graph worker's indexer
-// (backend/reviewcards) and read by the review walk.
+// (backend/ontology/reviewcards) and read by the review walk.
 //
 // A live load is the current load of a live ontology, or one a queued or
 // running job other than a delete writes. Its documents are owed a rebuild

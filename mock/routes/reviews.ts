@@ -55,7 +55,7 @@ import { ontologyVersion } from "./ontology";
 import { isRecord } from "../../src/shared/json";
 
 // Review decisions, as the backend serves them
-// (api/review_decisions.go): settling reads the
+// (server/api/review_decisions.go): settling reads the
 // review's identity from the current load's FoundryReview, checks it and
 // the choice against the loaded version's ontology.toml, and saves one
 // decision per identity with its value as the engine keeps it (trimmed

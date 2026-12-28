@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 )
 
 // citations.go links an Analyst answer's citations to Foundry's site, as the
@@ -54,7 +54,7 @@ func (s Site) Thread(p QuestionPage) Link {
 // one the question knows (a quote's document span; with the load known, a
 // rule break's record and a People enrichment profile's load), else the
 // question's thread.
-func (s Site) CitationLink(p QuestionPage, t ontologyagent.CitationTarget) Link {
+func (s Site) CitationLink(p QuestionPage, t engine.CitationTarget) Link {
 	ontology := "/ontology/" + url.PathEscape(p.OntologyID)
 	switch {
 	case t.Quote != nil:
@@ -64,7 +64,7 @@ func (s Site) CitationLink(p QuestionPage, t ontologyagent.CitationTarget) Link 
 	case t.Violation != nil && p.LoadID != "":
 		return s.page(ontology+"/loads/"+url.PathEscape(p.LoadID)+"/rule-breaks",
 			[]string{"constraint", t.Violation.Constraint, "key", t.Violation.Key, "workspace", p.WorkspaceID}, "")
-	case t.Row != nil && t.Row.Source == ontologyagent.EnrichmentSourceID && p.LoadID != "":
+	case t.Row != nil && t.Row.Source == engine.EnrichmentSourceID && p.LoadID != "":
 		return s.page(ontology+"/loads/"+url.PathEscape(p.LoadID), []string{"workspace", p.WorkspaceID}, "")
 	}
 	return s.Thread(p)
@@ -77,7 +77,7 @@ var markerRE = regexp.MustCompile(`\[(c\d+)\]`)
 // numbered by first use across the calls that share numbers: [c2] becomes
 // <link|[1]> when c2 is the first marker cited. A marker no citation
 // resolves is dropped, as the Analyst drops it.
-func (s Site) Cited(p QuestionPage, text string, citations map[string]ontologyagent.CitationTarget, numbers map[string]int) Mrkdwn {
+func (s Site) Cited(p QuestionPage, text string, citations map[string]engine.CitationTarget, numbers map[string]int) Mrkdwn {
 	var parts []Mrkdwn
 	at := 0
 	for _, m := range markerRE.FindAllStringSubmatchIndex(text, -1) {

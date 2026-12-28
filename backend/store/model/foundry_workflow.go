@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // Workflows' caps, which the API and the store's checks hold.
