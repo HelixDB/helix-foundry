@@ -159,7 +159,10 @@ type UnreadKeeper interface {
 	// the read leaves out that unread says belongs to a part it could not
 	// read, beside those an UnwrittenKeeper keeps. unread is called once the
 	// read is over.
-	KeepUnread(unread func(row map[string]json.RawMessage) bool) error
+	//
+	// from is where the periods the read asks for start, zero for a read of
+	// the whole table: a gap from before it stays open.
+	KeepUnread(from time.Time, unread func(row map[string]json.RawMessage) bool) error
 	// Unread reports such a part on the sync's result, and on those after it
 	// until a read covers it. A read that got no part at all returns a
 	// FullReadGap after them: the stored rows then all stay, and a table

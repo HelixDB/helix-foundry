@@ -41,7 +41,7 @@ type unreadPartKind struct {
 
 func (k *unreadPartKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
 	keeper := w.(connector.UnreadKeeper)
-	if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return string(row["part"]) == k.refused }); err != nil {
+	if err := keeper.KeepUnread(time.Time{}, func(row map[string]json.RawMessage) bool { return string(row["part"]) == k.refused }); err != nil {
 		return table, err
 	}
 	if k.refused != "" {

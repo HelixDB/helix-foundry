@@ -293,6 +293,9 @@ type Discovery struct {
 	// a first sync names what it couldn't read. A kind leaves it unset for
 	// tables the connection can do without until their source answers.
 	PassingFails bool
+	// LeftOut names the tables the kind's own settings leave out: the owner's
+	// choice, unlike one the source doesn't list or refuses for now.
+	LeftOut []string
 	// Settings replaces the stored settings when discovery decided a value,
 	// such as the PostHog project; nil keeps them.
 	Settings json.RawMessage

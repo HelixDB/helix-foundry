@@ -132,7 +132,7 @@ func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, tabl
 		}
 		if k.part {
 			keeper := w.(connector.UnreadKeeper)
-			if err := keeper.KeepUnread(func(map[string]json.RawMessage) bool { return true }); err != nil {
+			if err := keeper.KeepUnread(time.Time{}, func(map[string]json.RawMessage) bool { return true }); err != nil {
 				return table, err
 			}
 			keeper.Unread(connector.ReadGap{Reason: "REPORT CANCELLED"})

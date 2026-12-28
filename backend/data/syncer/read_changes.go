@@ -112,40 +112,6 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	return next, nil
 }
 
-// changeGaps updates table's open gaps by its change read: those from where
-// it read on are the ones it reports now. Changes that weren't merged fill
-// none. A full read of the table later in the sync has the last word once it
-// publishes (fullTable).
-func (r *run) changeGaps(table string, w *changeSets, merged bool) {
-	if from, ok := w.read[table]; ok && merged {
-		r.setOpen(table, slices.DeleteFunc(slices.Clone(r.open[table]), func(g connector.ReadGap) bool { return !g.Start.IsZero() && !g.Start.Before(from) }))
-	}
-	r.addOpen(table, slices.DeleteFunc(slices.Clone(w.gaps[table]), func(g connector.ReadGap) bool { return g.Start.IsZero() }))
-}
-
-// addOpen adds gaps to table's open ones, listing no period twice: gaps
-// replace the open ones they cover, and one an open one covers adds nothing.
-func (r *run) addOpen(table string, gaps []connector.ReadGap) {
-	open := slices.DeleteFunc(slices.Clone(r.open[table]), func(g connector.ReadGap) bool { return gapCovered(g, gaps) })
-	added := slices.DeleteFunc(slices.Clone(gaps), func(g connector.ReadGap) bool { return gapCovered(g, open) })
-	r.setOpen(table, append(open, added...))
-}
-
-// gapCovered reports whether gaps together span gap's period, or, when it
-// names none, whether one of them names none either.
-func gapCovered(gap connector.ReadGap, gaps []connector.ReadGap) bool {
-	if gap.Start.IsZero() {
-		return slices.ContainsFunc(gaps, func(g connector.ReadGap) bool { return g.Start.IsZero() })
-	}
-	to := gap.Start
-	for _, g := range slices.SortedFunc(slices.Values(gaps), func(a, b connector.ReadGap) int { return a.Start.Compare(b.Start) }) {
-		if !g.Start.IsZero() && !g.Start.After(to) && g.End.After(to) {
-			to = g.End
-		}
-	}
-	return !to.Before(gap.End)
-}
-
 // startUnpublished is the cursor changes of the tables among full that the
 // kind follows, but this sync doesn't since none is published yet
 // (r.unpublished), begin from; taken before they are read in full.
@@ -197,25 +163,6 @@ func (r *run) followPublished(cursor, bounds json.RawMessage) (json.RawMessage, 
 		return nil, retryable(fmt.Errorf("follow the tables first published: %w", err))
 	}
 	return next, nil
-}
-
-func (r *run) setOpen(table string, gaps []connector.ReadGap) {
-	if len(gaps) == 0 {
-		delete(r.open, table)
-		return
-	}
-	r.open[table] = gaps
-}
-
-// checkpointOpen stores the open gaps before the sync's cursor is, so a
-// retry that keeps a table this attempt wrote still knows them.
-func (r *run) checkpointOpen(ctx context.Context) error {
-	next := connector.KeepOpenGaps(r.prior, r.open)
-	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-		return published(err, "checkpoint the open gaps")
-	}
-	r.prior = next
-	return nil
 }
 
 // readWindow reads the sync's days again of the stored daily tables and

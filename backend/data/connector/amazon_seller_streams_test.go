@@ -343,6 +343,9 @@ func TestAmazonSellerStreams(t *testing.T) {
 			if errors.As(err, &gap) != (status == "CANCELLED") || gap == nil && err != nil || (len(sink.gaps) > 0) != (gap != nil) || len(sink.rows) != 0 {
 				t.Fatalf("%s: err = %v, gaps = %v, rows = %v", status, err, sink.gaps, sink.rows)
 			}
+			if sink.from.IsZero() || sink.from.Day() != 1 {
+				t.Fatalf("%s: read from %v; want the first month it asks for", status, sink.from)
+			}
 		}
 	})
 	t.Run("a row without its key fails the read", func(t *testing.T) {

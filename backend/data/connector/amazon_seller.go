@@ -594,6 +594,7 @@ func (k *amazonSellerKind) Discover(ctx context.Context, src Source) (Discovery,
 	for _, t := range amazonTables {
 		switch {
 		case !r.settings.offers(t):
+			d.LeftOut = append(d.LeftOut, t.name)
 			continue
 		case t.name == "replacements" && !r.replacementsServed():
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: "Amazon reports replacements only in North America and India"})
@@ -709,7 +710,14 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 	}
 	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
 		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
-		if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
+		var from time.Time // a snapshot, or listings by marketplace
+		switch {
+		case t.span == amazonMonthly:
+			from = floor
+		case t.source == amazonFromReport:
+			from = r.historyStart
+		}
+		if err := keeper.KeepUnread(from, func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
 			return table, err
 		}
 		r.gap = keeper.Unread

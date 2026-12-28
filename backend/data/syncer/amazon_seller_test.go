@@ -306,6 +306,21 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		}
 	})
 
+	t.Run("a settings change closes no gap but one of a table it leaves out", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		conn := f.store.connectors["conn-1"]
+		// Left from an earlier history start, with storage_fees chosen.
+		earlier := connector.ReadGap{Reason: "EARLIER CANCELLED", Start: now.AddDate(0, 0, -50), End: now.AddDate(0, 0, -20)}
+		recent := connector.ReadGap{Reason: "RECENT CANCELLED", Start: now.AddDate(0, 0, -5), End: now.AddDate(0, 0, -4)}
+		conn.ChangeCursor = connector.KeepOpenGaps(nil, map[string][]connector.ReadGap{"order_items": {earlier, recent}, "storage_fees": {earlier}})
+		res := f.run(t, "sync-1")
+		if want := []string{"table order_items: EARLIER CANCELLED"}; !slices.Equal(res.Gaps, want) || len(connector.OpenGaps(conn.ChangeCursor)) != 1 {
+			t.Fatalf("gaps = %v, cursor = %s; want %v", res.Gaps, conn.ChangeCursor, want)
+		}
+	})
+
 	t.Run("a revoked refresh token fails for good, without the token", func(t *testing.T) {
 		seller := &amazonSeller{orders: map[string]time.Time{}}
 		api := seller.serve(t)

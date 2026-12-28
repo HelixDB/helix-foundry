@@ -50,12 +50,13 @@ func (s *rowSink) KeepUnwrittenOf(parent RowWriter, column string) error {
 // unreadSink is a rowSink whose reader may leave a period unread.
 type unreadSink struct {
 	*rowSink
+	from   time.Time
 	unread func(map[string]json.RawMessage) bool
 	gaps   []string
 }
 
-func (s *unreadSink) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
-	s.unread = unread
+func (s *unreadSink) KeepUnread(from time.Time, unread func(map[string]json.RawMessage) bool) error {
+	s.from, s.unread = from, unread
 	return nil
 }
 

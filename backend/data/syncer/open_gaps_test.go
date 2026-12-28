@@ -16,6 +16,7 @@ import (
 type gapKind struct {
 	*changeKind
 	unread []connector.ReadGap
+	from   time.Time // where the full read of orders starts
 	none   bool
 	limit  error    // fails the full read of orders, after its gaps
 	bounds []string // the tables WithPriorBounds was asked for
@@ -43,7 +44,7 @@ func (k *gapKind) WithPriorBounds(raw, prior json.RawMessage, tables []string) (
 func (k *gapKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
 	if table.Name == "orders" {
 		keeper := w.(connector.UnreadKeeper)
-		if err := keeper.KeepUnread(func(map[string]json.RawMessage) bool { return len(k.unread) > 0 }); err != nil {
+		if err := keeper.KeepUnread(k.from, func(map[string]json.RawMessage) bool { return len(k.unread) > 0 }); err != nil {
 			return table, err
 		}
 		for _, gap := range k.unread {
@@ -311,6 +312,9 @@ func TestSyncerDropsOpenGapsOnlyWhenReadOrLeftOut(t *testing.T) {
 		without(k)
 		k.discovery.Unavailable = []connector.Unavailable{{Name: "orders", Reason: "NO ACCESS"}}
 	}
+	readsFrom := func(from time.Time, unread ...connector.ReadGap) func(*gapKind, *model.Connector) {
+		return func(k *gapKind, _ *model.Connector) { k.none, k.unread, k.from = false, unread, from }
+	}
 	reads := func(none bool, unread ...connector.ReadGap) func(*gapKind, *model.Connector) {
 		return func(k *gapKind, _ *model.Connector) { k.none, k.unread = none, unread }
 	}
@@ -331,6 +335,14 @@ func TestSyncerDropsOpenGapsOnlyWhenReadOrLeftOut(t *testing.T) {
 		{"nothing read, in other parts", reads(true, both), []string{"table orders: both CANCELLED"}, false},
 		{"read in part", reads(false, june), []string{juneOpen}, false},
 		{"read", reads(false), nil, false},
+		{"read from its start", readsFrom(may.Start), nil, false},
+		{"read from a later start", readsFrom(june.Start), []string{mayOpen}, false},
+		{"read in part from a later start", readsFrom(june.Start, june), []string{mayOpen, juneOpen}, false},
+		{"read from within it", readsFrom(may.Start.AddDate(0, 0, 9)), []string{mayOpen}, false},
+		{"left out by the kind's settings", func(k *gapKind, _ *model.Connector) {
+			without(k)
+			k.discovery.LeftOut = []string{"orders"}
+		}, nil, false},
 		{"excluded", func(_ *gapKind, c *model.Connector) { c.ExcludedTables = []string{"orders"} }, nil, false},
 		{"unavailable and excluded", func(k *gapKind, c *model.Connector) {
 			unavailable(k, c)

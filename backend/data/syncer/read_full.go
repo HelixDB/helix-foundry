@@ -339,7 +339,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
 		delete(r.tries, table.Name)
 		if !nothing && (had || len(pw.gaps) > 0) {
-			r.setOpen(table.Name, pw.gaps)
+			r.fullGaps(table.Name, pw)
 			if err := r.checkpointOpen(ctx); err != nil {
 				return err
 			}

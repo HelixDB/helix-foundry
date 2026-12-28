@@ -42,6 +42,8 @@ type passWriter struct {
 	keepAll bool
 	unread  func(map[string]json.RawMessage) bool
 	gaps    []connector.ReadGap
+	// unreadFrom is where the periods the read asks for start (KeepUnread).
+	unreadFrom time.Time
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
@@ -86,8 +88,8 @@ func (w *passWriter) KeepUnwritten() error {
 
 // KeepUnread keeps the stored rows the read leaves out that unread says are
 // of a part it could not read.
-func (w *passWriter) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
-	w.unread = unread
+func (w *passWriter) KeepUnread(from time.Time, unread func(map[string]json.RawMessage) bool) error {
+	w.unread, w.unreadFrom = unread, from
 	return w.noteWritten()
 }
 

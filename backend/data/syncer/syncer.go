@@ -384,12 +384,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		r.spacer, r.tries = spacer, map[string]connector.FullReadTry{}
 	}
 	r.floors = connector.FullReadFloors(c.ChangeCursor)
-	// Only a read that covers its period closes an open gap, so one of a
-	// table the source doesn't offer now stays; one the owner leaves out goes.
 	r.open = connector.OpenGaps(c.ChangeCursor)
-	maps.DeleteFunc(r.open, func(name string, _ []connector.ReadGap) bool {
-		return slices.Contains(c.ExcludedTables, name) || len(choice) > 0 && !slices.Contains(choice, name)
-	})
+	r.closeLeftOut(c.ExcludedTables, choice, discovery.LeftOut)
 	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
