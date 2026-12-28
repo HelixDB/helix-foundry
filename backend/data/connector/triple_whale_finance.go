@@ -51,6 +51,8 @@ func tripleWhaleOrderCosts() tripleWhaleReport {
 	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day"}
 }
 
+// Both bid columns are Nullable(Float32) at Triple Whale, so the maximum hides
+// no unreadable value.
 var tripleWhaleAdBids = tripleWhaleReport{"ad_bids", "",
 	"SELECT " + tripleWhaleBidKeys + ", argMax(ad_bid_amount, toFloat64OrZero(toString(ad_bid_amount))) AS ad_bid, argMax(adset_bid_amount, toFloat64OrZero(toString(adset_bid_amount))) AS adset_bid" + tripleWhaleBids + tripleWhaleBidGroups,
 	"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleBidKeys + tripleWhaleBids + tripleWhaleBidGroups + ") AS ads GROUP BY day"}

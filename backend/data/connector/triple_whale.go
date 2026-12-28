@@ -686,7 +686,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			if row["ad_bid_amount"] == nil && row["adset_bid_amount"] == nil {
 				return nil, tripleWhaleUnread(what, "an ad without a bid")
 			}
-			key, _ := json.Marshal([]any{day, account, channel, adset, ad}) // strings always encode
+			key, _ := json.Marshal([]any{day, row["account_id"], row["channel"], row["adset_id"], ad}) // strings always encode
 			rows = append(rows, stored{key: string(key), row: row})
 			continue
 		}

@@ -596,7 +596,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
 	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "missing bids", "invalid bid", "absent bid", "no bid",
-		"no account in bid", "no channel in bid", "null ad set in bid", "empty account"} {
+		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "empty account"} {
 		t.Run(variant, func(t *testing.T) {
 			f := &fakeWhale{rows: map[string][]string{
 				"First Click": {whaleTouch(day, "o1", "a", "10", "1")},
@@ -614,6 +614,9 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_channel":"search",`, "", 1)
 			case "null ad set in bid":
 				f.rows["ad_bids"][0] = strings.Replace(bid, `"bid_adset":"s"`, `"bid_adset":null`, 1)
+			case "colliding bid":
+				f.rows["ad_bids"] = []string{strings.Replace(bid, `"spend_account":"a"`, `"spend_account":""`, 1),
+					strings.Replace(bid, `"spend_account":"a"`, `"spend_account":"(none)"`, 1)}
 			case "empty account":
 				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_account":"a"`, `"spend_account":""`, 1)
 			case "invalid bid":
