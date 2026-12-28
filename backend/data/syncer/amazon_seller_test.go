@@ -291,6 +291,21 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		}
 	})
 
+	t.Run("the only table read after a first read that got nothing is followed from there", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		conn := f.store.connectors["conn-1"]
+		conn.ExcludedTables = slices.DeleteFunc(slices.Clone(amazonSellerTables), func(name string) bool { return name == "order_items" })
+		conn.ChangeCursor = connector.KeepFullReadTries(nil, map[string]connector.FullReadTry{"order_items": {At: now.Add(-25 * time.Hour)}})
+		f.run(t, "sync-retry")
+		seller.took()
+		res := f.run(t, "sync-next")
+		if got := seller.took(); res.Mode != model.ConnectorSyncChanges || !slices.Equal(got, []string{"GET_FLAT_FILE_ALL_ORDERS_DATA_BY_LAST_UPDATE_GENERAL"}) {
+			t.Fatalf("mode = %s, reports = %v; want only the orders updated since the retry", res.Mode, got)
+		}
+	})
+
 	t.Run("a revoked refresh token fails for good, without the token", func(t *testing.T) {
 		seller := &amazonSeller{orders: map[string]time.Time{}}
 		api := seller.serve(t)

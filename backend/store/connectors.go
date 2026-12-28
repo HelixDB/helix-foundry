@@ -101,8 +101,9 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 		assignments = append(assignments, "config=CAST(? AS JSON)", "secret_ciphertext=?", "secret_key_id=?", "secret_hint=?")
 		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
 		if nullCursor {
-			// New settings may point elsewhere, so the change cursor no longer applies.
-			assignments = append(assignments, "change_cursor=CASE WHEN JSON_CONTAINS_PATH(change_cursor, 'one', '$.full_read_floors') THEN JSON_OBJECT('full_read_floors', JSON_EXTRACT(change_cursor, '$.full_read_floors')) ELSE NULL END")
+			// New settings may point elsewhere, so the change cursor no longer applies. What the stored rows
+			// lack still does until they are read again; the patch drops the field the cursor doesn't hold.
+			assignments = append(assignments, "change_cursor=CASE WHEN JSON_CONTAINS_PATH(change_cursor, 'one', '$.full_read_floors', '$.open_gaps') THEN JSON_MERGE_PATCH('{}', JSON_OBJECT('full_read_floors', JSON_EXTRACT(change_cursor, '$.full_read_floors'), 'open_gaps', JSON_EXTRACT(change_cursor, '$.open_gaps'))) ELSE NULL END")
 		}
 	}
 	if update.ExcludedTables != nil {

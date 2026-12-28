@@ -406,9 +406,6 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	r.floors = connector.FullReadFloors(c.ChangeCursor)
 	r.open = connector.OpenGaps(c.ChangeCursor)
-	maps.DeleteFunc(r.open, func(name string, _ []connector.ReadGap) bool {
-		return !slices.ContainsFunc(tables, func(t connector.Table) bool { return t.Name == name })
-	})
 	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
@@ -433,6 +430,10 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
+	// A stored table kept above, which can't be read now, keeps its gaps too.
+	maps.DeleteFunc(r.open, func(name string, _ []connector.ReadGap) bool {
+		return !slices.Contains(r.synced, name) && !slices.ContainsFunc(tables, func(t connector.Table) bool { return t.Name == name })
+	})
 	// connector_tables takes some names spelled differently as one
 	// (ConnectorTableTwins), so of a source's tables named so (PostgreSQL's
 	// "Users" and "users") a connection holds one, the one it holds already or
@@ -578,9 +579,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	if len(r.floors) > 0 {
 		cursor = connector.KeepFullReadFloors(cursor, r.floors)
 	}
-	if cursor != nil {
-		cursor = connector.KeepOpenGaps(cursor, r.open)
-	}
+	cursor = connector.KeepOpenGaps(cursor, r.open)
 	if err := r.docs.prune(ctx); err != nil {
 		return r.result(res), err
 	}
@@ -1701,12 +1700,33 @@ func (r *run) startUnpublished(ctx context.Context, reader connector.ChangeReade
 
 // followPublished is cursor following from bounds (startUnpublished) the
 // tables published since, so the next sync doesn't read them in full again.
+// With no cursor, as when the sync follows no other table, it is bounds
+// without the tables still unpublished.
 func (r *run) followPublished(cursor, bounds json.RawMessage) (json.RawMessage, error) {
-	if cursor == nil || bounds == nil {
+	if bounds == nil {
 		return cursor, nil
 	}
-	published := slices.DeleteFunc(slices.Collect(maps.Keys(r.unpublished)), func(table string) bool { return !slices.Contains(r.synced, table) })
-	next, err := r.kind.(connector.FullReadGapCursor).WithPriorBounds(cursor, bounds, published)
+	var published, rest []string
+	for table, unpublished := range r.unpublished {
+		switch {
+		case !unpublished:
+		case slices.Contains(r.synced, table):
+			published = append(published, table)
+		default:
+			rest = append(rest, table)
+		}
+	}
+	if len(published) == 0 {
+		return cursor, nil
+	}
+	kind := r.kind.(connector.FullReadGapCursor)
+	var next json.RawMessage
+	var err error
+	if cursor == nil {
+		next, err = kind.WithoutFullReadCoverage(bounds, rest)
+	} else {
+		next, err = kind.WithPriorBounds(cursor, bounds, published)
+	}
 	if err != nil {
 		return nil, retryable(fmt.Errorf("follow the tables first published: %w", err))
 	}

@@ -228,3 +228,72 @@ func TestSyncerRetriesUnpublishedTableAlone(t *testing.T) {
 		}
 	}
 }
+
+// The only table read alone after a first read that got nothing is followed
+// from there: the next sync reads its changes and still knows its open gaps.
+func TestSyncerFollowsOnlyTableOnceItsRetryPublished(t *testing.T) {
+	may := monthGap(time.May)
+	for _, test := range []struct {
+		name   string
+		unread []connector.ReadGap
+		want   []string
+	}{
+		{"in full", nil, nil},
+		{"in part", []connector.ReadGap{may}, []string{"table orders: May CANCELLED"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			kind, f := newGapFixture(t)
+			f.store.connectors["conn-1"].ExcludedTables = []string{"items"}
+			at := time.Now()
+			f.syncer.Now = func() time.Time { return at }
+			kind.unread, kind.none = []connector.ReadGap{may}, true
+			for i, none := range []bool{true, true, false} { // a second try gets nothing either
+				if kind.none = none; !none {
+					kind.unread = test.unread
+				}
+				got, err := f.syncer.Run(t.Context(), newSync("sync-"+string(rune('1'+i))))
+				if err != nil || (f.store.tables["orders"] == nil) != none {
+					t.Fatalf("read %d: result = %+v, err = %v, orders = %+v", i, got, err, f.store.tables["orders"])
+				}
+				at = at.Add(25 * time.Hour)
+			}
+			at, kind.synced = time.Now(), nil
+			got, err := f.syncer.Run(t.Context(), newSync("sync-next"))
+			if err != nil || got.Mode != model.ConnectorSyncChanges || len(kind.synced) > 0 || !slices.Equal(got.Gaps, test.want) {
+				t.Fatalf("next: mode = %s, read %v in full, gaps = %v, err = %v, want %v", got.Mode, kind.synced, got.Gaps, err, test.want)
+			}
+		})
+	}
+}
+
+// A stored table's open gaps outlast a sync that can't read it again, on a
+// plan that follows no changes, and while the source can't read the table.
+func TestSyncerKeepsOpenGapsOfStoredTable(t *testing.T) {
+	for _, test := range []struct {
+		name, plan string
+		fail       func(*gapKind)
+	}{
+		{"no cursor", "free", func(k *gapKind) { k.limit = &connector.TableLimitError{Message: "TOO MANY ROWS"} }},
+		{"unavailable", "pro", func(k *gapKind) {
+			k.discovery.Tables = slices.DeleteFunc(slices.Clone(k.discovery.Tables), func(t connector.Table) bool { return t.Name == "orders" })
+			k.discovery.Unavailable = []connector.Unavailable{{Name: "orders", Reason: "NO ACCESS"}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			kind, _ := newGapFixture(t)
+			f := newChangeFixture(t, kind, test.plan)
+			kind.unread = []connector.ReadGap{monthGap(time.May)}
+			if _, err := f.syncer.Run(t.Context(), f.sync); err != nil {
+				t.Fatal(err)
+			}
+			kind.unread = nil
+			test.fail(kind)
+			for _, id := range []string{"sync-2", "sync-3"} {
+				got, err := f.syncer.Run(t.Context(), newSync(id))
+				if fl := failure(t, err); !fl.TablesFailed || !slices.Equal(got.Gaps, []string{"table orders: May CANCELLED"}) {
+					t.Fatalf("%s: gaps = %v, failure = %+v", id, got.Gaps, fl)
+				}
+			}
+		})
+	}
+}
