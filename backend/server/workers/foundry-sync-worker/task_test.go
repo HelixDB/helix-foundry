@@ -874,12 +874,13 @@ func TestFoundrySyncSchedule(t *testing.T) {
 	t.Run("ends a sync whose tables failed alone and keeps the schedule", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
 		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
-			return syncer.Result{Plan: planNamed(t, "pro"), Mode: model.ConnectorSyncChanges},
+			return syncer.Result{Plan: planNamed(t, "pro"), Mode: model.ConnectorSyncChanges, Settled: []string{"orders"}},
 				&syncer.Failure{Message: "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced", TablesFailed: true}
 		}).drain(context.Background())
 		got := q.outcomes["s1"]
 		if got.RetryAt != nil || got.Status != model.ConnectorSyncFailed || got.Mode != model.ConnectorSyncChanges ||
-			got.Error != "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced" {
+			got.Error != "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced" ||
+			!slices.Equal(got.Settled, []string{"orders"}) {
 			t.Fatalf("outcome = %+v", got)
 		}
 		if got.Schedule == nil || !got.Schedule.NextSyncAt.Equal(now.Add(time.Hour)) || got.Schedule.Paused != "" {

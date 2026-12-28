@@ -170,6 +170,9 @@ type Result struct {
 	Mode model.ConnectorSyncMode
 	// Changed are the tables whose content the sync changed.
 	Changed []string
+	// Settled are the tables that owe no reconcile once the sync's end is
+	// stored, though still short (shortTable).
+	Settled []string
 	// SyncEverySeconds is the connector's own interval: nil the plan's, 0 manual only.
 	SyncEverySeconds *int
 	// AccountGeneration is the account generation the sync read the
@@ -575,12 +578,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	if audienced, ok := kind.(connector.Audienced); ok {
 		s.storeAudiences(ctx, c, audienced, *src)
 	}
-	// Last, since a retry reads a table that owes a reconcile again (done).
-	for _, table := range r.settle {
-		if err := s.DB.TouchConnectorTable(ctx, c.ID, table, sync.ID, true, leaseOwner(sync)); err != nil {
-			return res, published(err, "record table "+table)
-		}
-	}
+	res.Settled = r.settle
 	if len(r.failed) > 0 {
 		f := r.tablesFailure(false)
 		f.Message = strings.Join(append(r.short, f.Message), "; ")
@@ -877,7 +875,7 @@ type run struct {
 	tried, tries map[string]connector.FullReadTry
 	// progress records that the source gives rows, through every row writer.
 	progress *progress
-	// settle are the short tables that owe no reconcile once the sync ends (shortTable).
+	// settle becomes Result.Settled.
 	settle []string
 }
 
@@ -1289,8 +1287,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		for _, table := range tables {
 			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
-				if err := r.shortTable(ctx, table.Name, d.short); err != nil {
-					return err
+				r.shortTable(table.Name, d.short)
+				if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+					return published(err, "owe table "+table.Name+" a reconcile")
 				}
 			}
 		}
@@ -1302,30 +1301,19 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 // shortTable records that the source counts more rows of a table than its
 // full read has (connector.Shortfaller). The cursor the sync stores is past
 // the rows it missed, which no change read would then bring, so the table
-// owes a reconcile: the next sync reads it in full, as a retry of this one
-// does (done), so it is owed before the table is published. A read that an
-// earlier sync owed (reconciled_at nil before it) owes none once this sync
-// ends (settle), and the next waits a reconcile interval: a source whose
-// count never agrees has each table read in full at most twice an interval,
-// not at every sync.
-func (r *run) shortTable(ctx context.Context, table, why string) error {
+// owes a reconcile, from the write that publishes it (publishFull): the next
+// sync reads it in full, as a retry of this one does (done).
+// A read that an earlier sync owed (reconciled_at nil before it) owes none
+// once this sync's end is stored (Result.Settled), and the next waits a
+// reconcile interval: a source whose count never agrees has each table read
+// in full at most twice an interval, not at every sync.
+func (r *run) shortTable(table, why string) {
 	if !slices.Contains(r.short, why) {
 		r.short = append(r.short, why)
 	}
-	p := r.previous[table]
-	if p == nil {
-		return nil
+	if p := r.previous[table]; p != nil && p.ReconciledAt == nil && p.SyncID != r.sync.ID {
+		r.settle = append(r.settle, table)
 	}
-	if p.ReconciledAt == nil {
-		if p.SyncID != r.sync.ID {
-			r.settle = append(r.settle, table)
-		}
-		return nil
-	}
-	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-		return published(err, "owe table "+table+" a reconcile")
-	}
-	return nil
 }
 
 // passWriter is a table's snapshot in a full read, keeping the error that
@@ -1698,11 +1686,6 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		}
 		return err
 	}
-	if pw.short != "" {
-		if err := r.shortTable(ctx, table.Name, pw.short); err != nil {
-			return err
-		}
-	}
 	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {
@@ -1737,20 +1720,22 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		SourceScope: r.scopes[table.Name],
 	}
 	if pw.short != "" {
+		r.shortTable(table.Name, pw.short)
 		row.ReconciledAt = nil
 	}
 	prev := r.previous[table.Name]
 	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
 		// A new scope is recorded below with the snapshot kept.
-		if prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
-			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, pw.short == "", leaseOwner(r.sync)); err != nil {
+		if pw.short == "" && prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
+			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
 			r.keep(prev)
 			return nil
 		}
-		// The same rows under a new schema, such as a widened column type: the
-		// snapshot stays, and the table records the schema later readers see.
+		// The same rows, still short or under a new schema, such as a widened
+		// column type: the snapshot stays, and the table records the full read
+		// it owes and the schema later readers see.
 		row.S3Key = prev.S3Key
 		if err := s.DB.UpsertConnectorTable(ctx, row, nil, leaseOwner(r.sync)); err != nil {
 			return published(err, "record table "+table.Name)
@@ -1960,12 +1945,8 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 	// A pushed table whose last full read stopped at a limit dropped every
 	// merge that went over it (failTable), and is never reconciled: the
 	// first merge that fits again owes it the full read that brings those
-	// arrivals back, before it is published, since the snapshot's write
-	// keeps a stored reconciled_at it isn't given.
+	// arrivals back.
 	if _, pushed := r.kind.(connector.Pushed); pushed && overLimit(prev) {
-		if err := s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-			return published(err, "owe table "+table.Name+" a reconcile")
-		}
 		reconciledAt = nil
 	}
 	row := &model.ConnectorTable{

@@ -194,11 +194,11 @@ func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.Connector
 	}
 	if prev, ok := m.tables[t.TableName]; ok {
 		t.ChangeSeq = prev.ChangeSeq
+		if prev.ReconciledAt != nil && t.ReconciledAt == nil {
+			m.reconciles = append(m.reconciles, t.TableName)
+		}
 		if prev.S3Key != t.S3Key {
 			m.replaced = append(m.replaced, prev.S3Key)
-		}
-		if t.ReconciledAt == nil {
-			t.ReconciledAt = prev.ReconciledAt
 		}
 	}
 	if batch != nil {
@@ -208,6 +208,13 @@ func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.Connector
 	}
 	m.tables[t.TableName] = t
 	return m.failStep("stored " + t.TableName)
+}
+
+// finish settles res's tables, as a terminal FinishConnectorSync does.
+func (m *memoryStore) finish(res Result) {
+	for _, table := range res.Settled {
+		m.tables[table].ReconciledAt = &m.tables[table].SyncedAt
+	}
 }
 
 func (m *memoryStore) ListConnectorChangeBatches(_ context.Context, _, syncID string) ([]*model.ConnectorChangeBatch, error) {

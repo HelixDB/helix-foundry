@@ -626,6 +626,7 @@ func TestShopifyShortOrders(t *testing.T) {
 		if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != message {
 			t.Fatalf("%s: %+v", id, fl)
 		}
+		f.store.finish(res)
 		return res
 	}
 	// rows are the rows each table of the orders' read holds.

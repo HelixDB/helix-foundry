@@ -428,6 +428,12 @@ WHERE id=?`, string(outcome.Status), outcome.Error, outcome.RowsSynced, string(o
 WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
 			return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
 		}
+		for _, table := range outcome.Settled {
+			if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=synced_at
+WHERE connector_id=? AND table_name=? AND sync_id=? AND reconciled_at IS NULL`, connectorID, table, id); err != nil {
+				return fmt.Errorf("settle connector table %s after sync %s: %w", table, id, err)
+			}
+		}
 		if schedule == "" {
 			return nil
 		}
@@ -676,7 +682,7 @@ VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, 
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at), source_scope=VALUES(source_scope)`,
+  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
 			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
 		if err != nil {

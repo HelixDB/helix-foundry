@@ -1840,6 +1840,54 @@ func TestSyncerPass(t *testing.T) {
 			})
 		}
 	}
+	t.Run("reads a table short twice again until the sync's end is stored", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f := newNoteFixture(t, kind)
+		kind.short = "table people is incomplete"
+		sync := newSync("sync-1")
+		for _, s := range []*model.ConnectorSync{newSync("sync-0"), sync} {
+			if _, err := f.syncer.Run(context.Background(), s); !failure(t, err).TablesFailed || f.store.tables["people"].ReconciledAt != nil {
+				t.Fatalf("%s: err = %v, people = %+v", s.ID, err, f.store.tables["people"])
+			}
+		}
+		// The worker is lost before it stores the end: the lease runs out.
+		sync.Attempts, kind.short = 2, ""
+		kind.rows["people"] = append(slices.Clone(kind.rows["people"]), `{"id":"late"}`)
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.snapshotRows(t, "people"); !slices.Contains(got, `{"id":"late"}`) || f.store.tables["people"].ReconciledAt == nil {
+			t.Fatalf("people = %v, %+v", got, f.store.tables["people"])
+		}
+	})
+	t.Run("a retry owes the full read an attempt lost before it published found due", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f := newNoteFixture(t, kind)
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-0")); err != nil {
+			t.Fatal(err)
+		}
+		kind.short = "table people is incomplete"
+		kind.rows["people"] = append(slices.Clone(kind.rows["people"]), `{"id":"new"}`)
+		f.store.fail = func(step string) error {
+			if step == "table" {
+				return errors.New("connection reset")
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		f.store.fail, sync.Attempts = nil, 2
+		res, err := f.syncer.Run(context.Background(), sync)
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short {
+			t.Fatalf("failure = %+v", fl)
+		}
+		f.store.finish(res)
+		if p := f.store.tables["people"]; p.ReconciledAt != nil || p.RowCount != 2 {
+			t.Fatalf("people = %+v", p)
+		}
+	})
 	t.Run("reads every table in one pass", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f := newNoteFixture(t, kind)

@@ -181,6 +181,9 @@ type ConnectorSyncOutcome struct {
 	Schedule *ConnectorScheduleOutcome
 	// Mode, on a terminal outcome, is how the sync read; empty keeps the mode it was queued with.
 	Mode ConnectorSyncMode
+	// Settled, on a terminal outcome, are the tables the sync published that
+	// owe no reconcile any more: they count as read in full when it wrote them.
+	Settled []string
 }
 
 // ConnectorScheduleOutcome is the connector's schedule after a sync: the next

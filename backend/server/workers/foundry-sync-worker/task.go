@@ -658,7 +658,8 @@ func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, resul
 		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 			Generation: result.AccountGeneration}
 	}
-	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule}
+	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule,
+		Settled: result.Settled}
 }
 
 // pushedNext schedules a pushed connector by what waits beyond the cursor
