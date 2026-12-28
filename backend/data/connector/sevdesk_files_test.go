@@ -136,7 +136,7 @@ func TestSevdeskFiles(t *testing.T) {
 
 	asked = nil
 	invoices := sevdeskFilesOf("invoices")
-	invoices.add(map[string]any{"id": "4", "status": "200", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
+	invoices.add(map[string]any{"id": "4", "status": "200", "send_date": "2026-01-02T10:00:00+01:00", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
 	invoices.add(map[string]any{"id": "7", "status": "100", "created_at": "2026-01-02T10:00:00+01:00"})
 	docs.put = nil
 	if err := c.offer(context.Background(), invoices, docs); err != nil || len(docs.put) != 1 {
@@ -154,16 +154,16 @@ func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
 		name, status, kind, sendDate string
 		asked                        bool
 	}{
-		{"open", "200", "RE", "", true},
-		{"partially paid", "750", "RE", "", true},
+		{"open", "200", "RE", sent, true},
+		{"partially paid", "750", "RE", sent, true},
 		{"paid", "1000", "RE", sent, true},
 		{"reminder", "200", "MA", sent, true},
+		{"open, never sent", "200", "RE", "", false},
+		{"settled cancellation, never sent", "1000", "SR", "", false},
 		{"draft", "100", "RE", "", false},
 		{"draft again after sending", "100", "RE", sent, false},
 		{"deactivated recurring", "50", "WKR", "", false},
 		{"active recurring", "200", "WKR", "", false},
-		{"unknown status", "300", "RE", "", false},
-		{"no status", "", "RE", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newSevdeskAccount(t)
@@ -197,7 +197,11 @@ func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
 func TestSevdeskUnsentInvoicesLimits(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
 	invoice := func(id int, status string) map[string]any {
-		return sevdeskDoc("Invoice", id, now.Unix(), now.Unix(), map[string]any{"status": status, "invoiceType": "RE"})
+		row := map[string]any{"status": status}
+		if status != "100" {
+			row["sendDate"] = sevdeskAt(now.Unix())
+		}
+		return sevdeskDoc("Invoice", id, now.Unix(), now.Unix(), row)
 	}
 	src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
 	read := func(t *testing.T, held map[string]string, rows ...map[string]any) (*sevdeskAccount, *sevdeskChangeDocs) {
@@ -263,7 +267,7 @@ func TestSevdeskFilesSync(t *testing.T) {
 	a.put("/Voucher", sevdeskDoc("Voucher", 1, 1_700_000_000, time.Now().Unix(),
 		map[string]any{"voucherDate": sevdeskAt(1_700_000_000), "document": sevdeskRef("11", "Document")}))
 	a.put("/Invoice", sevdeskDoc("Invoice", 2, 1_700_000_000, time.Now().Unix(),
-		map[string]any{"invoiceDate": sevdeskAt(1_700_000_000), "status": "200"}))
+		map[string]any{"invoiceDate": sevdeskAt(1_700_000_000), "status": "200", "sendDate": sevdeskAt(1_700_000_000)}))
 	a.put("/Contact", sevdeskDoc("Contact", 5, 1_700_000_000, 1_700_000_000, nil))
 	a.files = map[string]string{"/Document/11/download": "%PDF-1.7"}
 	k := sevdeskTestKind(t, a.serve())

@@ -55,7 +55,7 @@ type sevdeskFile struct {
 type sevdeskFiles struct {
 	stream string
 	files  []sevdeskFile
-	unsent int // invoices left out because they were never sent
+	unsent int // invoices left out as drafts or never sent
 }
 
 func sevdeskFilesOf(table string) *sevdeskFiles {
@@ -86,7 +86,10 @@ func (f *sevdeskFiles) add(row map[string]any) {
 		file.version, file.path = doc, "/Document/"+url.PathEscape(doc)+"/download"
 		file.title, day = str("description"), str("voucher_date")
 	case sevdeskInvoiceFiles.Name:
-		if !sevdeskSent(str("status"), str("invoice_type"), str("send_date")) {
+		// getPdf can mark an invoice as sent, so it is asked for none without
+		// a send date: a status doesn't prove one, as a cancellation is
+		// settled unsent. A draft (100) has no final PDF even if sent before.
+		if str("send_date") == "" || str("status") == "100" {
 			f.unsent++
 			f.gone(file.id)
 			return
@@ -112,18 +115,6 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	f.files = append(f.files, file)
 }
 
-// sevdeskSent reports whether an invoice was already sent. getPdf can mark
-// an invoice as sent, so it is asked for no other: not for drafts (100),
-// deactivated recurring invoices (50) or a status sevdesk adds later. An
-// active recurring invoice (WKR) is only the template of those it sends.
-func sevdeskSent(status, kind, sendDate string) bool {
-	switch status {
-	case "200", "750", "1000":
-		return kind != "WKR" || sendDate != ""
-	}
-	return false
-}
-
 // gone notes a row that names no file.
 func (f *sevdeskFiles) gone(id string) {
 	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
@@ -134,7 +125,7 @@ func (f *sevdeskFiles) gone(id string) {
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	if f.unsent > 0 {
-		slog.InfoContext(ctx, "sevdesk invoices without a PDF, as never sent", "stream", f.stream, "unsent", f.unsent)
+		slog.InfoContext(ctx, "sevdesk invoices without a PDF, as drafts or never sent", "stream", f.stream, "unsent", f.unsent)
 	}
 	failed, missed, skipped := 0, 0, 0
 	defer func() {
