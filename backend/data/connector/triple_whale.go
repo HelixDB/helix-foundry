@@ -675,11 +675,11 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					return nil, tripleWhaleUnread(what, "missing "+to)
 				}
 				if value != nil {
-					bid, ok := tripleWhaleNumber(value)
-					if !ok {
+					bid := tripleWhaleID(value)
+					if !tripleWhaleCampaignMoney.MatchString(bid) {
 						return nil, tripleWhaleUnread(what, "invalid "+to)
 					}
-					row[to] = bid.String()
+					row[to] = bid
 				}
 			}
 			// The report asks only for ads with a bid.

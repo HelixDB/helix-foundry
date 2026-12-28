@@ -43,7 +43,7 @@ func tripleWhaleCampaignTables() []Table {
 
 var tripleWhaleCampaignID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,160}$`)
 var tripleWhaleMetaAccount = regexp.MustCompile(`^[0-9]{1,160}$`)
-var tripleWhaleCampaignMoney = regexp.MustCompile(`^-?[0-9]{1,38}(\.[0-9]{1,38})?([eE][+-]?[0-9]{1,2})?$`)
+var tripleWhaleCampaignMoney = regexp.MustCompile(`^-?[0-9]{1,38}([.][0-9]{1,38})?([eE][+-]?[0-9]{1,2})?$`)
 
 type tripleWhaleCampaignTotals struct {
 	spend  *big.Rat

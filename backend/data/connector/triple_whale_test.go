@@ -597,7 +597,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
 	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "missing bids", "invalid bid", "absent bid", "no bid",
-		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "empty account"} {
+		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "padded bid", "padded ad set bid", "empty account"} {
 		t.Run(variant, func(t *testing.T) {
 			f := &fakeWhale{rows: map[string][]string{
 				"First Click": {whaleTouch(day, "o1", "a", "10", "1")},
@@ -638,7 +638,12 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				if r.control() {
 					return false
 				}
-				for column, hidden := range map[string]bool{"ad_bid_amount": variant == "hidden bid", "adset_bid_amount": variant == "hidden ad set bid"} {
+				unread := "bad"
+				if strings.HasPrefix(variant, "padded ") {
+					unread = "\t9"
+				}
+				for column, hidden := range map[string]bool{"ad_bid_amount": variant == "hidden bid" || variant == "padded bid",
+					"adset_bid_amount": variant == "hidden ad set bid" || variant == "padded ad set bid"} {
 					if got := whaleHighest(t, r.Query, column, "9", "15"); got != "15" {
 						t.Errorf("%s: 9 and 15 answer %s", column, got)
 					}
@@ -646,7 +651,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 						answer := strings.Replace(bid, `"adset_bid":null`, `"adset_bid":"15"`, 1)
 						field := strings.TrimSuffix(column, "_amount")
 						fmt.Fprintf(w, "[%s]", strings.Replace(answer, fmt.Sprintf(`"%s":"15"`, field),
-							fmt.Sprintf(`"%s":%q`, field, whaleHighest(t, r.Query, column, "bad", "15")), 1))
+							fmt.Sprintf(`"%s":%q`, field, whaleHighest(t, r.Query, column, unread, "15")), 1))
 						return true
 					}
 				}
@@ -767,7 +772,11 @@ func whaleHighest(t *testing.T, query, column string, values ...string) string {
 		if err != nil {
 			n = 0
 		}
-		if checked != nil && !regexp.MustCompile(checked[1]).MatchString(value) {
+		text := value
+		if strings.Contains(rank, "trimBoth(") {
+			text = strings.Trim(value, " ") // ClickHouse trims spaces alone
+		}
+		if checked != nil && !regexp.MustCompile(checked[1]).MatchString(text) {
 			n = math.Inf(1)
 		}
 		if n > top {
@@ -779,9 +788,9 @@ func whaleHighest(t *testing.T, query, column string, values ...string) string {
 
 // Every bid the row check refuses outranks a readable one, so none is hidden.
 func TestTripleWhaleUnreadableBidsRankFirst(t *testing.T) {
-	for _, value := range []string{"", "bad", "nan", "inf", "-inf", "0x20", "015", "1.", ".5", "1_000", "1,5", "15 EUR", "+1"} {
-		if _, ok := tripleWhaleNumber(value); ok {
-			t.Errorf("%q reads as a number", value)
+	for _, value := range []string{"", "bad", "nan", "inf", "-inf", "\t9", " 9", "9\n", "1e999", "0x20", "1.", ".5", "1_000", "1,5", "15 EUR", "+1"} {
+		if tripleWhaleCampaignMoney.MatchString(value) {
+			t.Errorf("%q reads as a bid", value)
 		}
 		for _, column := range []string{"ad_bid_amount", "adset_bid_amount"} {
 			if got := whaleHighest(t, tripleWhaleAdBids.query, column, value, "15"); got != value {

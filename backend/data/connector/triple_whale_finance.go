@@ -52,11 +52,11 @@ func tripleWhaleOrderCosts() tripleWhaleReport {
 }
 
 // tripleWhaleHighest is a bid column's highest number in SQL. Triple Whale
-// documents bids as text: what tripleWhaleNumber can't read ranks first, so the
-// row is refused rather than the bad bid hidden behind a good one.
+// documents bids as text: what the row check refuses ranks first, by the same
+// pattern, so a bad bid is never hidden behind a good one.
 func tripleWhaleHighest(column string) string {
-	text := "trimBoth(toString(" + column + "))"
-	return "argMax(" + column + ", if(match(" + text + ", '^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?$'), toFloat64OrZero(" + text + "), inf))"
+	text := "toString(" + column + ")"
+	return "argMax(" + column + ", if(match(" + text + ", '" + tripleWhaleCampaignMoney.String() + "'), toFloat64OrZero(" + text + "), inf))"
 }
 
 var tripleWhaleAdBids = tripleWhaleReport{"ad_bids", "",
