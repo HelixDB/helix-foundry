@@ -2,59 +2,27 @@ package syncer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/helixdb/helix-foundry/backend/store/model"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/require"
 )
 
 // A history larger than one sync's requests loads over several.
 func TestRESTBackfillResumes(t *testing.T) {
-	loc, err := time.LoadLocation("Europe/Berlin")
-	require.NoError(t, err)
-	y, m, d := time.Now().In(loc).Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	today := berlinToday(t)
 	// Returns 40 days apart leave empty windows between them.
 	dates := []string{}
 	for _, age := range []int{1, 40, 80, 120} {
 		dates = append(dates, today.AddDate(0, 0, -age).Format(time.DateOnly))
 	}
-	fail, emptyRecentChild := false, false
-	var slices []string
-	f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/returns" {
-			if fail {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if emptyRecentChild && r.URL.Path == "/returns/1/items" {
-				_, _ = w.Write([]byte(`{"data":[]}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"data":[{"id":1}]}`))
-			return
-		}
-		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
-		slices = append(slices, from+" "+to)
-		rows := ""
-		for i, date := range dates {
-			if date >= from && date < to {
-				if rows != "" {
-					rows += ","
-				}
-				rows += fmt.Sprintf(`{"id":%d,"date":%q}`, i+1, date)
-			}
-		}
-		_, _ = fmt.Fprintf(w, `{"data":[%s]}`, rows)
-	}, fmt.Sprintf(`{"url":"https://helpdesk.example","auth":"bearer","request_limit":4,
-	  "root":{"name":"returns","path":"/returns","rows":"data","key":["id"],"query":{"from":"{from}","to":"{to}"}},
-	  "child":{"name":"items","path":"/returns/{id}/items","rows":"data","key":["id"]},
-	  "window":{"days":30,"column":"date","timezone":"Europe/Berlin","backfill_from":%q}}`, today.AddDate(0, 0, -130).Format(time.DateOnly)))
+	src := &restReturns{dates: dates}
+	f := src.fixture(t, today, 30, 4)
 
 	sync := func(id string) {
 		t.Helper()
@@ -66,14 +34,14 @@ func TestRESTBackfillResumes(t *testing.T) {
 	require.Equal(t, 2, rows("returns"))
 	cursor := func() string { return string(f.store.connectors["conn-1"].ChangeCursor) }
 	checkpoint := cursor()
-	fail = true
+	src.fail = true
 	before := f.published()
-	_, err = f.syncer.Run(context.Background(), newSync("s2"))
+	_, err := f.syncer.Run(context.Background(), newSync("s2"))
 	require.Error(t, err)
 	require.Equal(t, before, f.published())
 	require.Equal(t, checkpoint, cursor())
-	failedSlice := slices[len(slices)-1]
-	fail = false
+	failedSlice := src.slices[len(src.slices)-1]
+	src.fail = false
 
 	config := f.store.connectors["conn-1"].Config
 	f.store.connectors["conn-1"].Config = []byte(strings.Replace(string(config), `"request_limit":4`, `"request_limit":3`, 1))
@@ -92,7 +60,7 @@ func TestRESTBackfillResumes(t *testing.T) {
 	require.Equal(t, checkpoint, cursor())
 	db.failChild = false
 	sync("s3")
-	require.Equal(t, failedSlice, slices[len(slices)-1])
+	require.Equal(t, failedSlice, src.slices[len(src.slices)-1])
 	require.Equal(t, 3, rows("items"))
 
 	// The empty slice advances the cursor, then the last slice reaches the floor.
@@ -104,15 +72,146 @@ func TestRESTBackfillResumes(t *testing.T) {
 		`{"id":1,"parent_id":1}`, `{"id":1,"parent_id":2}`,
 		`{"id":1,"parent_id":3}`, `{"id":1,"parent_id":4}`,
 	}, f.snapshotRows(t, "items"))
-	n := len(slices)
-	emptyRecentChild = true
+	n := len(src.slices)
+	src.emptyRecentChild = true
 	sync("s6")
-	require.Len(t, slices, n+1)
+	require.Len(t, src.slices, n+1)
 	require.Equal(t, 4, rows("returns"))
 	require.ElementsMatch(t, []string{
 		`{"id":1,"parent_id":2}`, `{"id":1,"parent_id":3}`,
 		`{"id":1,"parent_id":4}`,
 	}, f.snapshotRows(t, "items"))
+}
+
+// Days that pass between syncs move the recent window, not the older slices:
+// they go on from the last date read, and a day the source was still adding
+// rows to at the last sync is read again or the sync refuses.
+func TestRESTBackfillRollsOver(t *testing.T) {
+	today := berlinToday(t)
+	day := func(age int) string { return today.AddDate(0, 0, -age).Format(time.DateOnly) }
+	src := &restReturns{dates: []string{day(1), day(40), day(80)}}
+	f := src.fixture(t, today, 30, 6)
+	conn := f.store.connectors["conn-1"]
+	sync := func(id string) {
+		t.Helper()
+		_, err := f.syncer.Run(context.Background(), newSync(id))
+		require.NoError(t, err)
+	}
+	// pass makes the last sync one of days ago.
+	pass := func(days int) {
+		t.Helper()
+		var cursor map[string]any
+		require.NoError(t, json.Unmarshal(conn.ChangeCursor, &cursor))
+		for _, bound := range []string{"lower", "upper"} {
+			at, err := time.Parse(time.RFC3339, cursor[bound].(string))
+			require.NoError(t, err)
+			cursor[bound] = at.AddDate(0, 0, -days)
+		}
+		moved, err := json.Marshal(cursor)
+		require.NoError(t, err)
+		conn.ChangeCursor = moved
+	}
+
+	sync("s1")
+	require.Equal(t, []string{day(29) + " " + day(-1), day(59) + " " + day(29)}, src.slices)
+
+	// 29 days later the window still holds the day of the last sync.
+	src.slices = nil
+	pass(29)
+	sync("s2")
+	require.Equal(t, []string{day(29) + " " + day(-1), day(118) + " " + day(88)}, src.slices)
+
+	// 30 days later it starts the day after, and that day got a row since.
+	src.dates = append(src.dates, day(30))
+	pass(30)
+	checkpoint := string(conn.ChangeCursor)
+	f.refuses(t, "s3", "no longer overlaps its last sync", true)
+	require.Equal(t, checkpoint, string(conn.ChangeCursor))
+	conn.Config = []byte(strings.Replace(string(conn.Config), `"days":30`, `"days":31`, 1))
+	sync("s4")
+	require.Contains(t, f.snapshotRows(t, "returns"), fmt.Sprintf(`{"date":%q,"id":4}`, day(30)))
+	require.Contains(t, f.snapshotRows(t, "items"), `{"id":1,"parent_id":4}`)
+}
+
+// A row stored before the backfill was set says nothing about the dates
+// after it: they are read, and it stays with its children.
+func TestRESTBackfillIgnoresAnOlderStoredRow(t *testing.T) {
+	today := berlinToday(t)
+	day := func(age int) string { return today.AddDate(0, 0, -age).Format(time.DateOnly) }
+	src := &restReturns{dates: []string{day(1), day(100)}}
+	f := src.fixture(t, today, 120, 6)
+	conn := f.store.connectors["conn-1"]
+	backfill := string(conn.Config)
+	conn.Config = []byte(strings.Replace(backfill, fmt.Sprintf(`,"backfill_from":%q`, day(130)), "", 1))
+	require.NotEqual(t, backfill, string(conn.Config))
+	sync := func(id string, returns ...string) {
+		t.Helper()
+		_, err := f.syncer.Run(context.Background(), newSync(id))
+		require.NoError(t, err)
+		var items []string
+		for _, id := range returns {
+			items = append(items, fmt.Sprintf(`{"id":1,"parent_id":%s}`, id))
+		}
+		require.ElementsMatch(t, items, f.snapshotRows(t, "items"))
+		require.Len(t, f.snapshotRows(t, "returns"), len(returns))
+	}
+	sync("s1", "1", "2")
+	require.Empty(t, conn.ChangeCursor)
+
+	conn.Config = []byte(strings.Replace(backfill, `"days":120`, `"days":30`, 1))
+	src.dates = append(src.dates, day(40), day(80))
+	src.slices = nil
+	sync("s2", "1", "2", "3")
+	require.Equal(t, day(59)+" "+day(29), src.slices[1])
+	sync("s3", "1", "2", "3", "4")
+	// The slice that reaches the row replaces it.
+	sync("s4", "1", "2", "3", "4")
+	require.Equal(t, day(119)+" "+day(89), src.slices[5])
+}
+
+func berlinToday(t *testing.T) time.Time {
+	t.Helper()
+	loc, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	y, m, d := time.Now().In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// restReturns serves a return per date, numbered from 1, each with one item.
+type restReturns struct {
+	dates                  []string
+	fail, emptyRecentChild bool
+	slices                 []string
+}
+
+func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int) fixture {
+	t.Helper()
+	return restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/returns" {
+			if s.fail {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if s.emptyRecentChild && r.URL.Path == "/returns/1/items" {
+				_, _ = w.Write([]byte(`{"data":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":1}]}`))
+			return
+		}
+		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+		s.slices = append(s.slices, from+" "+to)
+		var rows []string
+		for i, date := range s.dates {
+			if date >= from && date < to {
+				rows = append(rows, fmt.Sprintf(`{"id":%d,"date":%q}`, i+1, date))
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(rows, ","))
+	}, fmt.Sprintf(`{"url":"https://helpdesk.example","auth":"bearer","request_limit":%d,
+	  "root":{"name":"returns","path":"/returns","rows":"data","key":["id"],"query":{"from":"{from}","to":"{to}"}},
+	  "child":{"name":"items","path":"/returns/{id}/items","rows":"data","key":["id"]},
+	  "window":{"days":%d,"column":"date","timezone":"Europe/Berlin","backfill_from":%q}}`, requests, days, today.AddDate(0, 0, -130).Format(time.DateOnly)))
 }
 
 type restBackfillStore struct {

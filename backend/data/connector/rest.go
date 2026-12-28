@@ -1058,6 +1058,10 @@ func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit
 			r.sliced = false
 			r.from, r.to = from, to
 		}
+		// The source may still add rows to today, so that day isn't read yet.
+		if !w.CompletedDays {
+			to = to.AddDate(0, 0, -1)
+		}
 		state.Lower, state.Upper = lower, to
 		return nil
 	}
