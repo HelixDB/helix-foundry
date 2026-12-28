@@ -300,6 +300,7 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 // A serial admission keeps the turn across retries.
 func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
 	build func() (*http.Request, error), gate func(context.Context) (func(time.Duration), bool, error)) (int, http.Header, []byte, error) {
+	gated := gate != nil
 	var finalWait time.Duration
 	for attempt := 0; ; attempt++ {
 		var release func(time.Duration)
@@ -347,8 +348,10 @@ func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Dura
 				retryAfter = strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10)
 			}
 		}
+		handBack := !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter)
+		// The gate also needs the wait of a rate limit handed back.
 		var wait time.Duration
-		if limited || outage {
+		if !handBack || limited && gated {
 			wait = retryBackoff(attempt, retryAfter)
 		}
 		if release != nil {
@@ -358,10 +361,8 @@ func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Dura
 				release(0)
 			}
 		}
-		if !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter) {
-			if limited {
-				finalWait = wait
-			}
+		if handBack {
+			finalWait = wait
 			return status, res.Header, body, nil
 		}
 		select {
