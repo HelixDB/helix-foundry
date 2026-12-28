@@ -510,7 +510,7 @@ test("a grantee of part of it by source grants is told of no subgraph, in its an
   await signIn(eve, "eve@example.com");
   await eve.goto(`${AREAS}?new=1&subgraph=billing`);
   // A pick isn't offered: the parameter is dropped. Source grants alone
-  // tell it of no subgraph (the backend's granteeSubgraphs), so the
+  // tell it of no subgraph (the backend's granteeVersionSubgraphs), so the
   // version it reads names none and there is no control at all; it asks
   // the version whole, so its answer has no Tags either: they would name
   // the subgraphs it read.

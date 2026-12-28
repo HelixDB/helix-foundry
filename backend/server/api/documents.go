@@ -83,8 +83,8 @@ func (s *Service) createFoundryDocument(ctx context.Context, ontologyID string, 
 			mediaType.Format(), cfg.MaxBytesFor(mediaType)>>10, req.GetSizeBytes())
 	case !document.ValidSHA256(req.GetSha256()):
 		return nil, status.Error(codes.InvalidArgument, "sha256 must be the lowercase hex SHA-256 of the bytes")
-	case req.GetClientToken() == "" || len(req.GetClientToken()) > maxClientTokenLength:
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	case !clientTokenTaken(req.GetClientToken()):
+		return nil, errClientToken
 	case req.GetSetId() == "":
 		return nil, status.Error(codes.InvalidArgument, "set_id is required: the document set to upload into")
 	}

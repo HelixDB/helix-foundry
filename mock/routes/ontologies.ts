@@ -170,7 +170,7 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
  * grants hold, without its database, versions, jobs or counts. One who holds
  * the whole load is told the subgraphs of the version it is read at; one
  * who holds part of it only those its subgraph grants give anything of
- * (granteeSubgraphs), since a subgraph's name and description may be of
+ * (granteeVersionSubgraphs), since a subgraph's name and description may be of
  * what is withheld: none with source grants alone.
  */
 const granteeOntology = (

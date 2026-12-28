@@ -17,42 +17,56 @@ option go_package = "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/fo
 // (workspace_id), made for the Actor (actor.proto) the front end that
 // authenticated and authorized the caller sends with it.
 service FoundryService {
+  // ========================================================================
+  // Plan
+  // ========================================================================
+
   // Helix Foundry plan
   rpc GetFoundryPlan(GetFoundryPlanRequest) returns (FoundryPlanResponse) {
     option (google.api.http) = {get: "/v1/foundry/plan"};
   }
+
   rpc CreateFoundryProCheckout(CreateFoundryProCheckoutRequest) returns (CreateFoundryProCheckoutResponse) {
     option (google.api.http) = {
       post: "/v1/foundry/plan:checkout"
       body: "*"
     };
   }
+
   rpc CancelFoundryPro(CancelFoundryProRequest) returns (FoundryPlanResponse) {
     option (google.api.http) = {
       post: "/v1/foundry/plan:cancel"
       body: "*"
     };
   }
+
   rpc ResumeFoundryPro(ResumeFoundryProRequest) returns (FoundryPlanResponse) {
     option (google.api.http) = {
       post: "/v1/foundry/plan:resume"
       body: "*"
     };
   }
+
   rpc ListFoundryPlans(ListFoundryPlansRequest) returns (ListFoundryPlansResponse) {
     option (google.api.http) = {get: "/v1/foundry/plans"};
   }
+
+  // ========================================================================
+  // Connectors and syncs
+  // ========================================================================
 
   // Helix Foundry connectors
   rpc ListConnectorKinds(ListConnectorKindsRequest) returns (ListConnectorKindsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connector-kinds"};
   }
+
   rpc TestConnector(TestConnectorRequest) returns (TestConnectorResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/connectors:test"
       body: "*"
     };
   }
+
   // A Slack connection through Helix's Slack app (SlackAppCredential) is
   // refused with FAILED_PRECONDITION, by reason: FOUNDRY_SLACK_FEED_DISABLED
   // (not offered here), FOUNDRY_SLACK_APP_NOT_INSTALLED,
@@ -71,39 +85,51 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListConnectors(ListConnectorsRequest) returns (ListConnectorsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors"};
   }
+
   rpc GetConnector(GetConnectorRequest) returns (ConnectorResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{id}"};
   }
+
   rpc UpdateConnector(UpdateConnectorRequest) returns (ConnectorResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/connectors/{id}"
       body: "*"
     };
   }
+
   rpc DeleteConnector(DeleteConnectorRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/connectors/{id}"};
   }
+
   rpc SyncConnector(SyncConnectorRequest) returns (ConnectorSyncResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/connectors/{id}:sync"
       body: "*"
     };
   }
+
   rpc GetConnectorSync(GetConnectorSyncRequest) returns (ConnectorSyncResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}"};
   }
+
   rpc CancelConnectorSync(CancelConnectorSyncRequest) returns (ConnectorSyncResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/connector-syncs/{id}:cancel"
       body: "*"
     };
   }
+
   rpc ListConnectorSyncs(ListConnectorSyncsRequest) returns (ListConnectorSyncsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/syncs"};
   }
+
+  // ========================================================================
+  // Connector sign-in
+  // ========================================================================
 
   // Connecting a connector by signing in at its provider: started by a user
   // or their agent, authorized and finished in that user's browser. Only
@@ -114,21 +140,28 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc GetConnectorSignIn(GetConnectorSignInRequest) returns (ConnectorSignInResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/sign-ins/{id}"};
   }
+
   rpc AuthorizeConnectorSignIn(AuthorizeConnectorSignInRequest) returns (AuthorizeConnectorSignInResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/sign-ins/{id}:authorize"
       body: "*"
     };
   }
+
   rpc FinishConnectorSignIn(FinishConnectorSignInRequest) returns (ConnectorSignInResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/sign-ins/{id}:finish"
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Event sources (API sources)
+  // ========================================================================
 
   // Helix Foundry event sources: connectors of kind events, made, changed and
   // deleted through the connector routes. No route sends pieces.
@@ -138,18 +171,22 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryEventSourceTokens(ListFoundryEventSourceTokensRequest) returns (ListFoundryEventSourceTokensResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/tokens"};
   }
+
   rpc RevokeFoundryEventSourceToken(RevokeFoundryEventSourceTokenRequest) returns (FoundryEventSourceTokenResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/tokens/{id}:revoke"
       body: "*"
     };
   }
+
   rpc ListFoundryEventBatches(ListFoundryEventBatchesRequest) returns (ListFoundryEventBatchesResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/event-batches"};
   }
+
   // The pieces of an event source with a text field, newest first, each as
   // the document a sync makes of it, from the moment it is sent: those no
   // sync has read yet, and its table's. With a query, those holding its
@@ -158,53 +195,67 @@ service FoundryService {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/connectors/{connector_id}/pieces"};
   }
 
+  // ========================================================================
+  // Documents
+  // ========================================================================
+
   // Helix Foundry documents and document sets, the workspace's: the Data
   // area.
   rpc ListFoundryDocuments(ListFoundryDocumentsRequest) returns (ListFoundryDocumentsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents"};
   }
+
   rpc CreateFoundryDocument(CreateFoundryDocumentRequest) returns (CreateFoundryDocumentResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/documents"
       body: "*"
     };
   }
+
   rpc GetFoundryDocument(GetFoundryDocumentRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents/{id}"};
   }
+
   rpc UpdateFoundryDocument(UpdateFoundryDocumentRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/documents/{id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryDocument(DeleteFoundryDocumentRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/documents/{id}"};
   }
+
   rpc GetFoundryDocumentContent(GetFoundryDocumentContentRequest) returns (GetFoundryDocumentContentResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:content"};
   }
+
   rpc GetFoundryDocumentBytes(GetFoundryDocumentBytesRequest) returns (GetFoundryDocumentBytesResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:bytes"};
   }
+
   rpc CompleteFoundryDocumentUpload(CompleteFoundryDocumentUploadRequest) returns (FoundryDocumentReadsResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:complete"
       body: "*"
     };
   }
+
   rpc MoveFoundryDocument(MoveFoundryDocumentRequest) returns (FoundryDocumentReadsResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:move"
       body: "*"
     };
   }
+
   // GetFoundryDeepReadQuote says whether a PDF may be read with AI (a deep
   // read: its pages' images read by the workspace's own model) and what it
   // would cost: only a scanned PDF's, one whose standard read found no text.
   rpc GetFoundryDeepReadQuote(GetFoundryDeepReadQuoteRequest) returns (GetFoundryDeepReadQuoteResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:deep-read"};
   }
+
   // StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
   // admins ask for, within the month's deep read budget. Once it reads, the
   // document reads as its text, as a born-digital PDF does, and the loads
@@ -215,24 +266,62 @@ service FoundryService {
       body: "*"
     };
   }
+
+  // An ontology's documents, read only: what its current load holds and
+  // what its reading version's scope holds, each with its extraction there.
+  rpc ListFoundryOntologyDocuments(ListFoundryOntologyDocumentsRequest) returns (ListFoundryDocumentsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents"};
+  }
+
+  rpc GetFoundryOntologyDocument(GetFoundryOntologyDocumentRequest) returns (FoundryDocumentResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents/{id}"};
+  }
+
+  // ========================================================================
+  // Document sets
+  // ========================================================================
+
   rpc ListFoundryDocumentSets(ListFoundryDocumentSetsRequest) returns (ListFoundryDocumentSetsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/document-sets"};
   }
+
   rpc CreateFoundryDocumentSet(CreateFoundryDocumentSetRequest) returns (FoundryDocumentSetResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/document-sets"
       body: "*"
     };
   }
+
   rpc UpdateFoundryDocumentSet(UpdateFoundryDocumentSetRequest) returns (FoundryDocumentSetResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/document-sets/{set_id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryDocumentSet(DeleteFoundryDocumentSetRequest) returns (DeleteFoundryDocumentSetResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/document-sets/{set_id}"};
   }
+
+  // ========================================================================
+  // Data layout
+  // ========================================================================
+
+  rpc GetFoundryDataLayout(GetFoundryDataLayoutRequest) returns (FoundryDataLayoutResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/data-layout"};
+  }
+
+  rpc PutFoundryDataLayout(PutFoundryDataLayoutRequest) returns (FoundryDataLayoutResponse) {
+    option (google.api.http) = {
+      put: "/v1/workspaces/{workspace_id}/foundry/data-layout"
+      body: "*"
+    };
+  }
+
+  // ========================================================================
+  // Ontology-scoped document routes (aliases of the workspace routes)
+  // ========================================================================
+
   // The ontology-scoped document and set writes, and the set list, from
   // before documents were the workspace's: aliases of the routes above,
   // with the same workspace semantics, kept for the website still on them
@@ -243,48 +332,50 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc DeleteFoundryOntologyDocument(DeleteFoundryOntologyDocumentRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents/{id}"};
   }
+
   rpc CompleteFoundryOntologyDocumentUpload(CompleteFoundryOntologyDocumentUploadRequest) returns (FoundryDocumentReadsResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents/{id}:complete"
       body: "*"
     };
   }
+
   rpc MoveFoundryOntologyDocument(MoveFoundryOntologyDocumentRequest) returns (FoundryDocumentReadsResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents/{id}:move"
       body: "*"
     };
   }
+
   rpc ListFoundryOntologyDocumentSets(ListFoundryOntologyDocumentSetsRequest) returns (ListFoundryDocumentSetsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/document-sets"};
   }
+
   rpc CreateFoundryOntologyDocumentSet(CreateFoundryOntologyDocumentSetRequest) returns (FoundryDocumentSetResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/document-sets"
       body: "*"
     };
   }
+
   rpc UpdateFoundryOntologyDocumentSet(UpdateFoundryOntologyDocumentSetRequest) returns (FoundryDocumentSetResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/document-sets/{set_id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryOntologyDocumentSet(DeleteFoundryOntologyDocumentSetRequest) returns (DeleteFoundryDocumentSetResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/document-sets/{set_id}"};
   }
-  rpc GetFoundryDataLayout(GetFoundryDataLayoutRequest) returns (FoundryDataLayoutResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/data-layout"};
-  }
-  rpc PutFoundryDataLayout(PutFoundryDataLayoutRequest) returns (FoundryDataLayoutResponse) {
-    option (google.api.http) = {
-      put: "/v1/workspaces/{workspace_id}/foundry/data-layout"
-      body: "*"
-    };
-  }
+
+  // ========================================================================
+  // Ontologies
+  // ========================================================================
 
   // Helix Foundry ontologies, each bound to one tenant database. Deleting one
   // leaves its database as it is.
@@ -294,24 +385,29 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryOntologies(ListFoundryOntologiesRequest) returns (ListFoundryOntologiesResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies"};
   }
+
   rpc GetFoundryOntology(GetFoundryOntologyRequest) returns (FoundryOntologyResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}"};
   }
+
   rpc DeleteFoundryOntology(DeleteFoundryOntologyRequest) returns (FoundryOntologyResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}"};
   }
+
   rpc UpdateFoundryOntology(UpdateFoundryOntologyRequest) returns (FoundryOntologyResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}"
       body: "*"
     };
   }
-  rpc GetCurrentOntologyVersion(GetCurrentOntologyVersionRequest) returns (OntologyVersionResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/current"};
-  }
+
+  // ========================================================================
+  // Company research
+  // ========================================================================
 
   // Helix Foundry company research, for a new ontology's goal: the wizard
   // reads the company's website, asks what a website can't answer, then
@@ -337,6 +433,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // DraftFoundryGoal writes a goal, and an ontology name, from a research's
   // answers and the data chosen. A research the workspace hasn't is
   // NOT_FOUND; an answer to a question it didn't ask INVALID_ARGUMENT.
@@ -346,54 +443,81 @@ service FoundryService {
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Ontology versions
+  // ========================================================================
+
+  rpc GetCurrentOntologyVersion(GetCurrentOntologyVersionRequest) returns (OntologyVersionResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/current"};
+  }
+
   rpc ListOntologyVersions(ListOntologyVersionsRequest) returns (ListOntologyVersionsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions"};
   }
+
   rpc GetOntologyVersion(GetOntologyVersionRequest) returns (OntologyVersionResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions/{id}"};
   }
+
   rpc CreateOntologyVersion(CreateOntologyVersionRequest) returns (OntologyVersionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions"
       body: "*"
     };
   }
+
   rpc SetCurrentOntologyVersion(SetCurrentOntologyVersionRequest) returns (OntologyVersionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}:set-current"
       body: "*"
     };
   }
+
   rpc ReviseOntologyVersion(ReviseOntologyVersionRequest) returns (OntologyGenerationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/versions/{version_id}:revise"
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Ontology generations
+  // ========================================================================
+
   rpc GenerateOntology(GenerateOntologyRequest) returns (OntologyGenerationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}:generate"
       body: "*"
     };
   }
+
   rpc GetOntologyGeneration(GetOntologyGenerationRequest) returns (OntologyGenerationResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/generations/{id}"};
   }
+
   rpc ListOntologyGenerations(ListOntologyGenerationsRequest) returns (ListOntologyGenerationsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/generations"};
   }
+
   rpc AnswerOntologyGeneration(AnswerOntologyGenerationRequest) returns (OntologyGenerationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/generations/{id}:answer"
       body: "*"
     };
   }
+
   rpc CancelOntologyGeneration(CancelOntologyGenerationRequest) returns (OntologyGenerationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/generations/{id}:cancel"
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Subgraph plans
+  // ========================================================================
+
   // Subgraph drafting (behind foundry.ontology.split_subgraphs; off, each
   // is FAILED_PRECONDITION, reason FOUNDRY_SUBGRAPH_SPLIT_OFF). A plan is an
   // ordered list of subgraphs, each drafted by one scoped generation (a
@@ -417,6 +541,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // ProposeOntologySubgraphs has the agent propose a split of a finished
   // agent draft into subgraphs, for the split editor: a generation whose
   // result is the proposal (OntologyGeneration.proposal, on its GET), with
@@ -427,6 +552,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // CreateOntologyPlan writes a plan by hand (Add a subgraph, Redraft a
   // subgraph) over the ontology's newest version, which must be split. It
   // replaces a proposed plan of the ontology; a running or holding one is
@@ -438,9 +564,11 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc GetOntologyPlan(GetOntologyPlanRequest) returns (OntologyPlanResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/plans/{plan_id}"};
   }
+
   // UpdateOntologyPlan replaces a proposed plan's subgraphs, at the
   // revision the caller read (FAILED_PRECONDITION, reason
   // FOUNDRY_SUBGRAPH_PLAN_STALE, when it moved on).
@@ -450,6 +578,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // RunOntologyPlan confirms a proposed plan, continues a holding one, asks
   // a running one to pause after its live step, or cancels one, at the
   // revision the caller read (FOUNDRY_SUBGRAPH_PLAN_STALE when it moved
@@ -461,6 +590,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // VerifyOntologySubgraph records that the caller verified a version's
   // subgraph, by the digest of what it holds: the subgraph reads verified
   // in every version where its digest is the same.
@@ -470,6 +600,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // AdviseOntologyPlan says whether a goal over the chosen data spans
   // clearly different domains, so planning subgraphs first may help: one
   // cheap call on the workspace's model, under foundry.ontology.plan_advice's
@@ -482,12 +613,120 @@ service FoundryService {
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Loads
+  // ========================================================================
+
+  rpc CreateFoundryLoad(CreateFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads"
+      body: "*"
+    };
+  }
+
+  rpc ListFoundryLoads(ListFoundryLoadsRequest) returns (ListFoundryLoadsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads"};
+  }
+
+  rpc GetFoundryLoad(GetFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}"};
+  }
+
+  rpc SetCurrentFoundryLoad(SetCurrentFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:set-current"
+      body: "*"
+    };
+  }
+
+  rpc DeleteFoundryLoad(DeleteFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}"};
+  }
+
+  rpc CancelFoundryLoad(CancelFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:cancel"
+      body: "*"
+    };
+  }
+
+  // Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+  // behind foundry.graph.remap_in_place): brings subgraphs of the current
+  // load up to date in place.
+  rpc ReloadFoundryLoad(ReloadFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:reload"
+      body: "*"
+    };
+  }
+
+  rpc StopFoundryLoadEnrichment(StopFoundryLoadEnrichmentRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:stop-enrichment"
+      body: "*"
+    };
+  }
+
+  // ========================================================================
+  // Graph reads
+  // ========================================================================
+
+  rpc ReadFoundryGraph(ReadFoundryGraphRequest) returns (ReadFoundryGraphResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{load_id}:read"
+      body: "*"
+    };
+  }
+
+  // ========================================================================
+  // Questions
+  // ========================================================================
+
+  rpc AskFoundryQuestion(AskFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions"
+      body: "*"
+    };
+  }
+
+  rpc GetFoundryQuestion(GetFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}"};
+  }
+
+  rpc ListFoundryQuestions(ListFoundryQuestionsRequest) returns (ListFoundryQuestionsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions"};
+  }
+
+  rpc ListFoundryQuestionEvents(ListFoundryQuestionEventsRequest) returns (ListFoundryQuestionEventsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}/events"};
+  }
+
+  rpc CancelFoundryQuestion(CancelFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:cancel"
+      body: "*"
+    };
+  }
+
+  rpc RateFoundryQuestion(RateFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:rate"
+      body: "*"
+    };
+  }
+
+  // ========================================================================
+  // Reviews
+  // ========================================================================
+
   rpc SettleFoundryReview(SettleFoundryReviewRequest) returns (FoundryReviewDecisionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/reviews/{review_id}:settle"
       body: "*"
     };
   }
+
   // Settles up to 100 reviews of the current load in one transaction, each
   // as SettleFoundryReview settles one: an item refused (it reads differently
   // now, another person decided it, ...) says why, and the rest are saved.
@@ -500,18 +739,22 @@ service FoundryService {
       body: "*"
     };
   }
+
   // The reviews the ontology's current load holds, as SettleFoundryReview
   // reads them: each with what settles it. Read from the load's database as
   // the caller, a page at a time, or by review key.
   rpc ListFoundryReviews(ListFoundryReviewsRequest) returns (ListFoundryReviewsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/reviews"};
   }
+
   rpc ListFoundryReviewDecisions(ListFoundryReviewDecisionsRequest) returns (ListFoundryReviewDecisionsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/review-decisions"};
   }
+
   rpc DeleteFoundryReviewDecision(DeleteFoundryReviewDecisionRequest) returns (DeleteFoundryReviewDecisionResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/review-decisions/{id}"};
   }
+
   // A person's word on a claim drawn for the review queue's random slice or
   // re-checked by a second person: a label that measures precision. It
   // changes no decision and no load.
@@ -521,26 +764,31 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryReviewLabels(ListFoundryReviewLabelsRequest) returns (ListFoundryReviewLabelsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/review-labels"};
   }
+
   // What each ontology's current load asks a person to decide: its open
   // review cards, counted by the graph worker's index. A restricted member
   // gets none.
   rpc GetFoundryReviewSummary(GetFoundryReviewSummaryRequest) returns (GetFoundryReviewSummaryResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/review-summary"};
   }
+
   // The review walk's cards of the ontology's current load, a page at a
   // time in the walk's order: names, held claims and values to decide, or
   // for information.
   rpc ListFoundryReviewCards(ListFoundryReviewCardsRequest) returns (ListFoundryReviewCardsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/review-cards"};
   }
+
   // The current load's spot checks, as drawn, with what may be re-checked
   // and the decisions and labels at their places. Read only.
   rpc ListFoundryReviewSpotChecks(ListFoundryReviewSpotChecksRequest) returns (FoundryReviewSpotChecksResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/review-spot-checks"};
   }
+
   // Tops the current load's spot checks up to five not yet labelled: each
   // drawn once, the same for everyone, and never changed. Idempotent. While
   // the load's index is first being built (indexing) it draws none.
@@ -550,11 +798,17 @@ service FoundryService {
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Self-healing findings
+  // ========================================================================
+
   // Self-healing suggestions: what audits of the ontology's current load
   // found its ontology and mappings lack, the top open ones by support.
   rpc ListFoundryHealFindings(ListFoundryHealFindingsRequest) returns (ListFoundryHealFindingsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/heal-findings"};
   }
+
   // Hides an open finding until audits find it with twice the support it
   // has now, or under a spelling it doesn't hold.
   rpc DismissFoundryHealFinding(DismissFoundryHealFindingRequest) returns (FoundryHealFindingResponse) {
@@ -563,6 +817,10 @@ service FoundryService {
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Workflows (use cases)
+  // ========================================================================
 
   // Workflows: an agent's task over an ontology, whose runs record what the
   // agent read of the ontology and wrote to Foundry between its request and
@@ -580,36 +838,45 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryWorkflows(ListFoundryWorkflowsRequest) returns (ListFoundryWorkflowsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows"};
   }
+
   rpc GetFoundryWorkflow(GetFoundryWorkflowRequest) returns (FoundryWorkflowResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{id}"};
   }
+
   rpc DeleteFoundryWorkflow(DeleteFoundryWorkflowRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{id}"};
   }
+
   rpc StartFoundryWorkflowRun(StartFoundryWorkflowRunRequest) returns (FoundryWorkflowRunResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{workflow_id}/runs"
       body: "*"
     };
   }
+
   rpc GetFoundryWorkflowInsights(GetFoundryWorkflowInsightsRequest) returns (FoundryWorkflowInsights) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows:insights"};
   }
+
   rpc ListFoundryWorkflowRuns(ListFoundryWorkflowRunsRequest) returns (ListFoundryWorkflowRunsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{workflow_id}/runs"};
   }
+
   rpc GetFoundryWorkflowRun(GetFoundryWorkflowRunRequest) returns (FoundryWorkflowRunResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{workflow_id}/runs/{id}"};
   }
+
   rpc FinishFoundryWorkflowRun(FinishFoundryWorkflowRunRequest) returns (FoundryWorkflowRunResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{workflow_id}/runs/{id}:finish"
       body: "*"
     };
   }
+
   // Queues a finished run's assessment again (owners and admins).
   rpc AssessFoundryWorkflowRun(AssessFoundryWorkflowRunRequest) returns (FoundryWorkflowRunResponse) {
     option (google.api.http) = {
@@ -617,92 +884,14 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryWorkflowRunAccesses(ListFoundryWorkflowRunAccessesRequest) returns (ListFoundryWorkflowRunAccessesResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/workflows/{workflow_id}/runs/{id}/accesses"};
   }
-  // An ontology's documents, read only: what its current load holds and
-  // what its reading version's scope holds, each with its extraction there.
-  rpc ListFoundryOntologyDocuments(ListFoundryOntologyDocumentsRequest) returns (ListFoundryDocumentsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents"};
-  }
-  rpc GetFoundryOntologyDocument(GetFoundryOntologyDocumentRequest) returns (FoundryDocumentResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/documents/{id}"};
-  }
-  rpc CreateFoundryLoad(CreateFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads"
-      body: "*"
-    };
-  }
-  rpc ListFoundryLoads(ListFoundryLoadsRequest) returns (ListFoundryLoadsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads"};
-  }
-  rpc GetFoundryLoad(GetFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}"};
-  }
-  rpc SetCurrentFoundryLoad(SetCurrentFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:set-current"
-      body: "*"
-    };
-  }
-  rpc DeleteFoundryLoad(DeleteFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}"};
-  }
-  rpc CancelFoundryLoad(CancelFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:cancel"
-      body: "*"
-    };
-  }
-  // Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
-  // behind foundry.graph.remap_in_place): brings subgraphs of the current
-  // load up to date in place.
-  rpc ReloadFoundryLoad(ReloadFoundryLoadRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:reload"
-      body: "*"
-    };
-  }
-  rpc ReadFoundryGraph(ReadFoundryGraphRequest) returns (ReadFoundryGraphResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{load_id}:read"
-      body: "*"
-    };
-  }
-  rpc AskFoundryQuestion(AskFoundryQuestionRequest) returns (FoundryQuestionResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions"
-      body: "*"
-    };
-  }
-  rpc GetFoundryQuestion(GetFoundryQuestionRequest) returns (FoundryQuestionResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}"};
-  }
-  rpc ListFoundryQuestions(ListFoundryQuestionsRequest) returns (ListFoundryQuestionsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions"};
-  }
-  rpc ListFoundryQuestionEvents(ListFoundryQuestionEventsRequest) returns (ListFoundryQuestionEventsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}/events"};
-  }
-  rpc CancelFoundryQuestion(CancelFoundryQuestionRequest) returns (FoundryQuestionResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:cancel"
-      body: "*"
-    };
-  }
-  rpc RateFoundryQuestion(RateFoundryQuestionRequest) returns (FoundryQuestionResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:rate"
-      body: "*"
-    };
-  }
-  rpc StopFoundryLoadEnrichment(StopFoundryLoadEnrichmentRequest) returns (FoundryLoadResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:stop-enrichment"
-      body: "*"
-    };
-  }
+
+  // ========================================================================
+  // Assistant (Founder)
+  // ========================================================================
 
   // The Assistant: a person's conversations with Foundry's own agent, which
   // reads the workspace with Foundry's tools and prepares actions only that
@@ -715,15 +904,19 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ListFoundryAgentThreads(ListFoundryAgentThreadsRequest) returns (ListFoundryAgentThreadsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/threads"};
   }
+
   rpc GetFoundryAgentThread(GetFoundryAgentThreadRequest) returns (FoundryAgentThreadResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/threads/{id}"};
   }
+
   rpc DeleteFoundryAgentThread(DeleteFoundryAgentThreadRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/agent/threads/{id}"};
   }
+
   // How a person keeps their threads: pinned, in groups of their own and
   // settled, per person and workspace, wherever they may list their
   // threads. None of it is a thread's activity. Whether a thread reads
@@ -735,36 +928,43 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc CreateFoundryAgentThreadGroup(CreateFoundryAgentThreadGroupRequest) returns (FoundryAgentThreadGroupResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups"
       body: "*"
     };
   }
+
   rpc UpdateFoundryAgentThreadGroup(UpdateFoundryAgentThreadGroupRequest) returns (FoundryAgentThreadGroupResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups/{id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryAgentThreadGroup(DeleteFoundryAgentThreadGroupRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups/{id}"};
   }
+
   rpc SetFoundryAgentThreadSettings(SetFoundryAgentThreadSettingsRequest) returns (FoundryAgentThreadSettingsResponse) {
     option (google.api.http) = {
       put: "/v1/workspaces/{workspace_id}/foundry/agent/thread-settings"
       body: "*"
     };
   }
+
   rpc ListFoundryAgentTurnEvents(ListFoundryAgentTurnEventsRequest) returns (ListFoundryAgentTurnEventsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/turns/{id}/events"};
   }
+
   rpc CancelFoundryAgentTurn(CancelFoundryAgentTurnRequest) returns (FoundryAgentTurnResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/turns/{id}:cancel"
       body: "*"
     };
   }
+
   // A held turn's new text: a message waiting its turn in its thread.
   rpc EditFoundryAgentTurn(EditFoundryAgentTurnRequest) returns (FoundryAgentTurnResponse) {
     option (google.api.http) = {
@@ -772,24 +972,31 @@ service FoundryService {
       body: "*"
     };
   }
+
   rpc ExecuteFoundryAgentAction(ExecuteFoundryAgentActionRequest) returns (FoundryAgentActionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/actions/{id}:execute"
       body: "*"
     };
   }
+
   rpc RefreshFoundryAgentAction(RefreshFoundryAgentActionRequest) returns (FoundryAgentActionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/actions/{id}:refresh"
       body: "*"
     };
   }
+
   rpc DismissFoundryAgentAction(DismissFoundryAgentActionRequest) returns (FoundryAgentActionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/actions/{id}:dismiss"
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Assistant runtime and helpers
+  // ========================================================================
 
   // Where a local install's Assistant runs its new threads' turns: Foundry's
   // own worker on the workspace's model provider (api), or a helper on the
@@ -800,24 +1007,31 @@ service FoundryService {
   rpc GetFoundryAgentRuntime(GetFoundryAgentRuntimeRequest) returns (FoundryAgentRuntimeResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/runtime"};
   }
+
   rpc UpdateFoundryAgentRuntime(UpdateFoundryAgentRuntimeRequest) returns (FoundryAgentRuntimeResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/agent/runtime"
       body: "*"
     };
   }
+
   rpc CreateFoundryAgentHostPairing(CreateFoundryAgentHostPairingRequest) returns (FoundryAgentHostPairingResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/host-pairings"
       body: "*"
     };
   }
+
   rpc RevokeFoundryAgentHost(RevokeFoundryAgentHostRequest) returns (FoundryAgentHostResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/hosts/{id}:revoke"
       body: "*"
     };
   }
+
+  // ========================================================================
+  // Dashboards
+  // ========================================================================
 
   // Dashboards: tiles of typed queries over ontologies' loads (package
   // dashboard), which every member of the workspace sees and reads as
@@ -831,60 +1045,71 @@ service FoundryService {
   rpc ListFoundryDashboards(ListFoundryDashboardsRequest) returns (ListFoundryDashboardsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/dashboards"};
   }
+
   rpc GetFoundryDashboard(GetFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}"};
   }
+
   rpc CreateFoundryDashboard(CreateFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards"
       body: "*"
     };
   }
+
   rpc UpdateFoundryDashboard(UpdateFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryDashboard(DeleteFoundryDashboardRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}"};
   }
+
   rpc PinFoundryDashboard(PinFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}:pin"
       body: "*"
     };
   }
+
   rpc AddFoundryDashboardQuestionVisual(AddFoundryDashboardQuestionVisualRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}:add-question-visual"
       body: "*"
     };
   }
+
   rpc PreviewFoundryDashboardTile(PreviewFoundryDashboardTileRequest) returns (PreviewFoundryDashboardTileResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards:preview-tile"
       body: "*"
     };
   }
+
   rpc PublishFoundryDashboard(PublishFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}:publish"
       body: "*"
     };
   }
+
   rpc UnpublishFoundryDashboard(UnpublishFoundryDashboardRequest) returns (FoundryDashboardResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/dashboards/{id}:unpublish"
       body: "*"
     };
   }
+
   // The workspace's dashboard settings: whether its dashboards may be
   // published at public links. Any member reads them (a grantee doesn't);
   // only an owner changes them.
   rpc GetFoundryDashboardSettings(GetFoundryDashboardSettingsRequest) returns (FoundryDashboardSettingsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/dashboard-settings"};
   }
+
   rpc UpdateFoundryDashboardSettings(UpdateFoundryDashboardSettingsRequest) returns (FoundryDashboardSettingsResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/dashboard-settings"
@@ -892,31 +1117,9 @@ service FoundryService {
     };
   }
 
-  // How the workspace's answers read (FoundryAnswerSettings): any member,
-  // grantee or key of the workspace reads it, since their answers and
-  // answer cards follow it; only an owner or admin changes it.
-  rpc GetFoundryAnswerSettings(GetFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/answer-settings"};
-  }
-  rpc UpdateFoundryAnswerSettings(UpdateFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
-    option (google.api.http) = {
-      patch: "/v1/workspaces/{workspace_id}/foundry/answer-settings"
-      body: "*"
-    };
-  }
-
-  // What the workspace's admins and members may do in each area
-  // (FoundryRolePermissions, Settings › Roles): any member reads it, so the
-  // site hides what is hidden to them; only an owner sets it.
-  rpc GetFoundryRolePermissions(GetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/roles"};
-  }
-  rpc SetFoundryRolePermissions(SetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
-    option (google.api.http) = {
-      put: "/v1/workspaces/{workspace_id}/foundry/roles"
-      body: "*"
-    };
-  }
+  // ========================================================================
+  // Automations (agents)
+  // ========================================================================
 
   // Automations (package automation): a person's graph of steps, WHEN its
   // trigger fires (a schedule, or a sync, load, upload or draft that ended)
@@ -933,60 +1136,72 @@ service FoundryService {
   rpc ListFoundryAutomations(ListFoundryAutomationsRequest) returns (ListFoundryAutomationsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/automations"};
   }
+
   rpc GetFoundryAutomation(GetFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/automations/{id}"};
   }
+
   rpc CreateFoundryAutomation(CreateFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations"
       body: "*"
     };
   }
+
   rpc UpdateFoundryAutomation(UpdateFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {
       patch: "/v1/workspaces/{workspace_id}/foundry/automations/{id}"
       body: "*"
     };
   }
+
   rpc DeleteFoundryAutomation(DeleteFoundryAutomationRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/automations/{id}"};
   }
+
   rpc ApproveFoundryAutomation(ApproveFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations/{id}:approve"
       body: "*"
     };
   }
+
   rpc PauseFoundryAutomation(PauseFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations/{id}:pause"
       body: "*"
     };
   }
+
   rpc ResumeFoundryAutomation(ResumeFoundryAutomationRequest) returns (FoundryAutomationResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations/{id}:resume"
       body: "*"
     };
   }
+
   rpc RunFoundryAutomation(RunFoundryAutomationRequest) returns (FoundryAutomationRunResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations/{id}:run"
       body: "*"
     };
   }
+
   rpc ListFoundryAutomationRuns(ListFoundryAutomationRunsRequest) returns (ListFoundryAutomationRunsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/automations/{automation_id}/runs"};
   }
+
   rpc GetFoundryAutomationRun(GetFoundryAutomationRunRequest) returns (FoundryAutomationRunResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/automations/{automation_id}/runs/{id}"};
   }
+
   rpc CancelFoundryAutomationRun(CancelFoundryAutomationRunRequest) returns (FoundryAutomationRunResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/automations/{automation_id}/runs/{id}:cancel"
       body: "*"
     };
   }
+
   // Suggestions for Founder, written for one ontology's current version:
   // prompts of four kinds (2 questions, 2 dashboards, 2 changes to the
   // ontology and 4 workflows, in that order) that fill a composer for the
@@ -1008,6 +1223,82 @@ service FoundryService {
   rpc ListFoundryAutomationSuggestions(ListFoundryAutomationSuggestionsRequest) returns (ListFoundryAutomationSuggestionsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/automation-suggestions"};
   }
+
+  // ========================================================================
+  // Workspace settings: answers, roles, People enrichment, model providers
+  // ========================================================================
+
+  // How the workspace's answers read (FoundryAnswerSettings): any member,
+  // grantee or key of the workspace reads it, since their answers and
+  // answer cards follow it; only an owner or admin changes it.
+  rpc GetFoundryAnswerSettings(GetFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/answer-settings"};
+  }
+
+  rpc UpdateFoundryAnswerSettings(UpdateFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/answer-settings"
+      body: "*"
+    };
+  }
+
+  // What the workspace's admins and members may do in each area
+  // (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+  // site hides what is hidden to them; only an owner sets it.
+  rpc GetFoundryRolePermissions(GetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/roles"};
+  }
+
+  rpc SetFoundryRolePermissions(SetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
+    option (google.api.http) = {
+      put: "/v1/workspaces/{workspace_id}/foundry/roles"
+      body: "*"
+    };
+  }
+
+  // Helix Foundry People enrichment
+  rpc GetFoundryEnrichment(GetFoundryEnrichmentRequest) returns (FoundryEnrichmentResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/enrichment"};
+  }
+
+  rpc UpdateFoundryEnrichment(UpdateFoundryEnrichmentRequest) returns (FoundryEnrichmentResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/enrichment"
+      body: "*"
+    };
+  }
+
+  // Helix Foundry model providers
+  rpc GetFoundryAI(GetFoundryAIRequest) returns (FoundryAIResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ai"};
+  }
+
+  rpc UpdateFoundryAI(UpdateFoundryAIRequest) returns (FoundryAIResponse) {
+    option (google.api.http) = {
+      put: "/v1/workspaces/{workspace_id}/foundry/ai"
+      body: "*"
+    };
+  }
+
+  // A local install's only (FAILED_PRECONDITION elsewhere): looks again for
+  // the install's default on its machine (FoundryAI.detected), as Settings ›
+  // AI models opens, so a model pulled since is used without a restart.
+  rpc DetectFoundryAIDefault(DetectFoundryAIDefaultRequest) returns (FoundryAIResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ai/detect"
+      body: "*"
+    };
+  }
+
+  // A local install's only (FAILED_PRECONDITION elsewhere): the models an
+  // Ollama server has, for the Ollama card's model choice.
+  rpc ListFoundryOllamaModels(ListFoundryOllamaModelsRequest) returns (ListFoundryOllamaModelsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ai/ollama-models"};
+  }
+
+  // ========================================================================
+  // Usage and audit log
+  // ========================================================================
 
   // Helix Foundry usage: the workspace's AI spend this month, by task
   //
@@ -1031,6 +1322,7 @@ service FoundryService {
   rpc ListFoundryAuditEvents(ListFoundryAuditEventsRequest) returns (ListFoundryAuditEventsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/audit-events"};
   }
+
   // The same filter, up to 1,000 a page, for a download: FAILED_PRECONDITION
   // with reason FOUNDRY_PRO_REQUIRED on Free. Never later than a minute ago,
   // so an event whose transaction commits late is in the next export
@@ -1039,41 +1331,9 @@ service FoundryService {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/audit-events:export"};
   }
 
-  // Helix Foundry People enrichment
-  rpc GetFoundryEnrichment(GetFoundryEnrichmentRequest) returns (FoundryEnrichmentResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/enrichment"};
-  }
-  rpc UpdateFoundryEnrichment(UpdateFoundryEnrichmentRequest) returns (FoundryEnrichmentResponse) {
-    option (google.api.http) = {
-      patch: "/v1/workspaces/{workspace_id}/foundry/enrichment"
-      body: "*"
-    };
-  }
-
-  // Helix Foundry model providers
-  rpc GetFoundryAI(GetFoundryAIRequest) returns (FoundryAIResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ai"};
-  }
-  rpc UpdateFoundryAI(UpdateFoundryAIRequest) returns (FoundryAIResponse) {
-    option (google.api.http) = {
-      put: "/v1/workspaces/{workspace_id}/foundry/ai"
-      body: "*"
-    };
-  }
-  // A local install's only (FAILED_PRECONDITION elsewhere): looks again for
-  // the install's default on its machine (FoundryAI.detected), as Settings ›
-  // AI models opens, so a model pulled since is used without a restart.
-  rpc DetectFoundryAIDefault(DetectFoundryAIDefaultRequest) returns (FoundryAIResponse) {
-    option (google.api.http) = {
-      post: "/v1/workspaces/{workspace_id}/foundry/ai/detect"
-      body: "*"
-    };
-  }
-  // A local install's only (FAILED_PRECONDITION elsewhere): the models an
-  // Ollama server has, for the Ollama card's model choice.
-  rpc ListFoundryOllamaModels(ListFoundryOllamaModelsRequest) returns (ListFoundryOllamaModelsResponse) {
-    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ai/ollama-models"};
-  }
+  // ========================================================================
+  // Access: source grants and teams
+  // ========================================================================
 
   // Helix Foundry source grants. An owner or admin grants a principal (a
   // user, a team, or a service credential: an agent's key) the workspace's
@@ -1089,6 +1349,7 @@ service FoundryService {
   rpc ListFoundryAccess(ListFoundryAccessRequest) returns (ListFoundryAccessResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/access"};
   }
+
   // Replaces one principal's grants. Giving a member or a team any restricts
   // that member or the team's members: FAILED_PRECONDITION for an owner or
   // admin, or a member (of the team too) holding project write or query scope,
@@ -1099,6 +1360,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Who would stop reading which ontologies through grants after a change:
   // loading or making current a version, deleting a connector, or moving a
   // document to another set. The site asks before it makes one.
@@ -1108,11 +1370,13 @@ service FoundryService {
       body: "*"
     };
   }
+
   // What the caller reads through grants: whether it came as a grantee, and
   // the ontologies its grants cover.
   rpc GetMyFoundryAccess(GetMyFoundryAccessRequest) returns (GetMyFoundryAccessResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/access/me"};
   }
+
   // The connections whose sources' own permissions narrow what grants give
   // (a Slack connection follows its channels' membership): a grantee reads of
   // one only the items its source shares with the grantee's verified email,
@@ -1124,6 +1388,7 @@ service FoundryService {
   rpc ListFoundrySourceAudiences(ListFoundrySourceAudiencesRequest) returns (ListFoundrySourceAudiencesResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/access/sources"};
   }
+
   // Restricts a member to what grants give, or lifts it. A restricted
   // member is a grantee on every Foundry call while their role is member:
   // they see only the ontologies their grants cover, and change nothing.
@@ -1137,6 +1402,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Teams of the workspace's members, which hold grants for them.
   rpc CreateFoundryTeam(CreateFoundryTeamRequest) returns (FoundryTeamResponse) {
     option (google.api.http) = {
@@ -1144,6 +1410,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Renames a team and replaces its members. Whoever joins a team holding
   // grants is restricted to them (FAILED_PRECONDITION for one holding project
   // write or query scope), and whoever leaves stays restricted.
@@ -1153,10 +1420,15 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Deletes a team with its grants.
   rpc DeleteFoundryTeam(DeleteFoundryTeamRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/access/teams/{team_id}"};
   }
+
+  // ========================================================================
+  // Slack
+  // ========================================================================
 
   // Helix Foundry for Slack (foundry.slack): Helix's own Slack app, which
   // answers a Slack workspace's people as Founder (the Assistant), each
@@ -1171,6 +1443,7 @@ service FoundryService {
   rpc GetFoundrySlack(GetFoundrySlackRequest) returns (FoundrySlackResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/slack"};
   }
+
   // Starts adding the app, for an owner or admin: the Slack page to send
   // them to, whose state is bound to them and the workspace for ten
   // minutes, once. With an install that lacks permissions what Helix
@@ -1185,6 +1458,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Finishes adding the app with what Slack returned to the site: the
   // state names the workspace, and must be the caller's, unexpired and
   // unspent (FOUNDRY_SLACK_INSTALL_EXPIRED), and the caller still an owner
@@ -1209,6 +1483,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Disconnects the workspace's install, for an owner or admin: the app is
   // removed from the Slack workspace (Helix tries again shortly when Slack
   // can't be reached), and its links, and what Slack sent, are deleted.
@@ -1218,6 +1493,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Sets whom the install's bot acts as, for an owner or admin. BOT makes
   // one shared bot for the whole Slack workspace: Helix makes it a
   // workspace service credential no one holds the token of, which reads
@@ -1234,10 +1510,12 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Who is linked, for owners and admins.
   rpc ListFoundrySlackLinks(ListFoundrySlackLinksRequest) returns (ListFoundrySlackLinksResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/slack/links"};
   }
+
   // What linking the token's Slack user to the caller would do, before it
   // is spent: the Slack user, and whether they may be linked to the caller.
   // FAILED_PRECONDITION FOUNDRY_SLACK_LINK_EXPIRED for a token not live in
@@ -1248,6 +1526,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Links the token's Slack user to the caller, spending the token: their
   // Slack email must be the caller's, confirmed, and they a full member of
   // the installed Slack workspace (FAILED_PRECONDITION
@@ -1260,11 +1539,13 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Unlinks a Slack user: the caller's own, or, for an owner or admin,
   // anyone's.
   rpc DeleteFoundrySlackLink(DeleteFoundrySlackLinkRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/slack/links/{slack_user_id}"};
   }
+
   // Sets what a Slack user may do with a standalone install, for its owner:
   // READ lets one who asked read and ask, as the owner, and drops their
   // request; NONE removes their read-only link, or drops their request. The
@@ -1279,6 +1560,10 @@ service FoundryService {
     };
   }
 
+  // ========================================================================
+  // Slack user search
+  // ========================================================================
+
   // A member's own Slack account for Founder's search
   // (foundry.slack.user_search, hosted only): each member signs in to the
   // workspace's install with user scopes only, and Founder then searches
@@ -1292,6 +1577,7 @@ service FoundryService {
   rpc GetFoundrySlackUserSearch(GetFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
   }
+
   // Starts the caller's sign-in: Slack's page asking for the user scopes
   // search needs, in the installed Slack workspace, whose state is bound to
   // the caller and the workspace for ten minutes, once, and returns to the
@@ -1305,6 +1591,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Finishes the caller's sign-in with what Slack returned to the site: the
   // state must be the caller's, of this workspace, unexpired and unspent
   // (FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends
@@ -1323,12 +1610,17 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Removes the caller's sign-in: Helix asks Slack to revoke its token, then
   // deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
   // without one.
   rpc DeleteFoundrySlackUserSearch(DeleteFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
   }
+
+  // ========================================================================
+  // Helix's Slack relay
+  // ========================================================================
 
   // Helix's Slack relay (foundry.slack.relay), from a standalone install:
   // its owner links it to a Helix workspace, through which Slack reaches it.
@@ -1340,6 +1632,7 @@ service FoundryService {
   rpc GetFoundryRelay(GetFoundryRelayRequest) returns (FoundryRelayResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/relay"};
   }
+
   // Starts linking, for the owner: Helix's page that asks an owner or admin
   // of a Helix workspace to link the install, which hands a code back to
   // this install's Settings › Slack within ten minutes.
@@ -1349,6 +1642,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Finishes linking with what Helix handed back: the state must be the
   // install's, unexpired and unspent (FAILED_PRECONDITION
   // FOUNDRY_RELAY_LINK_EXPIRED). It replaces any link the install had.
@@ -1358,6 +1652,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Turns approving changes from Slack on or off, for the owner: off, the
   // relay only reads and asks. NOT_FOUND while unlinked.
   rpc UpdateFoundryRelay(UpdateFoundryRelayRequest) returns (FoundryRelayResponse) {
@@ -1366,6 +1661,7 @@ service FoundryService {
       body: "*"
     };
   }
+
   // Unlinks the install, for the owner: Helix revokes its link, and its
   // Slack installs with it.
   rpc UnlinkFoundryRelay(UnlinkFoundryRelayRequest) returns (FoundryRelayResponse) {
@@ -1390,11 +1686,13 @@ service FoundryService {
       body: "*"
     };
   }
+
   // The workspace's linked installs, newest first, with their Slack installs
   // and today's counts.
   rpc ListFoundryRelayLinks(ListFoundryRelayLinksRequest) returns (ListFoundryRelayLinksResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/relay-links"};
   }
+
   // Revokes a linked install: its token stops working, and its Slack
   // installs leave Slack.
   rpc RevokeFoundryRelayLink(RevokeFoundryRelayLinkRequest) returns (google.protobuf.Empty) {

@@ -226,8 +226,7 @@ WHERE d.status='uploaded' AND d.id IN (`+idPlaceholders(len(unsendable))+`)`, ap
 // ends filled once it owes no document. An outcome the binary doesn't know
 // counts as refused.
 func (s *mysqlDB) RecordFoundryFillDocument(ctx context.Context, jobID, workerID string, d model.FoundryFillDocument) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var loadID, ontologyID, workspaceID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id, ontology_id, workspace_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`,
 			jobID, workerID).Scan(&loadID, &ontologyID, &workspaceID); err != nil {
@@ -331,8 +330,7 @@ ON DUPLICATE KEY UPDATE usd_micros=usd_micros+VALUES(usd_micros)`, utcMonth(time
 // the fill's and its set's allowance's (spendFoundryFill). Its request stays
 // owed, and nothing is counted.
 func (s *mysqlDB) SpendFoundryFillDocument(ctx context.Context, jobID, workerID string, d model.FoundryFillDocument) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var loadID, workspaceID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id, workspace_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`,
 			jobID, workerID).Scan(&loadID, &workspaceID); err != nil {
@@ -369,8 +367,7 @@ func (s *mysqlDB) EndFoundryFillDocument(ctx context.Context, jobID, workerID, f
 // job jobID's lease (ErrNotFound when it lost it): only while it applies, so
 // a job that outlived its fill never stops the one that applies since.
 func (s *mysqlDB) StopFoundryFill(ctx context.Context, jobID, workerID, loadID, fillID, reason string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var held string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&held); err != nil {
@@ -394,8 +391,7 @@ func (s *mysqlDB) StopFoundryFill(ctx context.Context, jobID, workerID, loadID, 
 // day's cap, or add_in_place is off: only while it applies. Its rows queue
 // no job meanwhile, and the heal worker resumes it (ResumeFoundryFill).
 func (s *mysqlDB) PauseFoundryFill(ctx context.Context, jobID, workerID, loadID, fillID string, until time.Time) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var held string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&held); err != nil {
@@ -518,8 +514,7 @@ ORDER BY f.state IN ('applying', 'moving') DESC, f.collect_after IS NOT NULL DES
 // collect listed. ok is false when the fill, its lease, its finding or its
 // load changed, and nothing changes.
 func (s *mysqlDB) RestartFoundryFillCollect(ctx context.Context, fill *model.FoundryHealFill, workspaceID, versionID string) (ok bool, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, fill.OntologyID)
 		if err == ErrNotFound {
 			return nil
@@ -581,8 +576,7 @@ func (s *mysqlDB) OweFoundryFillDocuments(ctx context.Context, fill *model.Found
 	if at.After == "" || at.VersionID == "" || at.Owed < 0 || at.Left < 0 {
 		return false, fmt.Errorf("a collect's cursor names its last document and version, and counts no less than nothing: %+v", at)
 	}
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, fill.OntologyID)
 		if err == ErrNotFound {
 			return nil
@@ -806,8 +800,7 @@ const clearFoundryFillCursor = `collect_after=NULL, collect_version_id=NULL, col
 // (ErrConflict otherwise). Refused, nothing changes.
 func (s *mysqlDB) StartFoundryFill(ctx context.Context, fill *model.FoundryHealFill, workspaceID, versionID string, owed, left int64,
 	resend *model.FoundryGraphJob) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, fill.OntologyID)
 		if err == ErrNotFound {
 			return ErrConflict
@@ -872,8 +865,7 @@ func (s *mysqlDB) StartFoundryFill(ctx context.Context, fill *model.FoundryHealF
 // the ontology's lock, while the load is current. queued reports a job
 // queued.
 func (s *mysqlDB) ResumeFoundryFill(ctx context.Context, fill *model.FoundryHealFill, workspaceID string, resend *model.FoundryGraphJob) (queued bool, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, fill.OntologyID)
 		if err == ErrNotFound {
 			return nil
@@ -921,8 +913,7 @@ func (s *mysqlDB) FailFoundryFillCollect(ctx context.Context, fill *model.Foundr
 	if fill.PausedUntil == nil {
 		return nil
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryLoadFills(ctx, fill.LoadID); err != nil {
 			return err
 		}

@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -289,12 +288,5 @@ func researchFailed(workspaceID string, r ai.Resolved, what, failure string) err
 		msg = fmt.Sprintf("%s: the model (%s) didn’t answer within %d seconds, which a slow or local model can need more than. Try again, or skip this step.",
 			what, r.Label(), int(researchDeadline/time.Second))
 	}
-	st := status.New(codes.Unavailable, msg)
-	detail, err := st.WithDetails(&errdetails.ErrorInfo{
-		Reason: "FOUNDRY_RESEARCH_FAILED", Domain: foundryDomain, Metadata: map[string]string{"workspace_id": workspaceID},
-	})
-	if err != nil {
-		return st.Err()
-	}
-	return detail.Err()
+	return refusal(codes.Unavailable, foundryDomain, "FOUNDRY_RESEARCH_FAILED", msg, map[string]string{"workspace_id": workspaceID})
 }

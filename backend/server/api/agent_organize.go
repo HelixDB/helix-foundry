@@ -100,8 +100,8 @@ func (s *Service) CreateFoundryAgentThreadGroup(ctx context.Context, req *foundr
 		return nil, err
 	}
 	token := req.GetClientToken()
-	if token == "" || len(token) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(token) {
+		return nil, errClientToken
 	}
 	name, err := threadGroupName(req.GetName())
 	if err != nil {
