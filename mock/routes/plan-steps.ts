@@ -256,7 +256,7 @@ export function wantedOf(
 /**
  * The partition an exports step cuts its head by: the head's, with each
  * export `wanted` names added to its subgraph's and each wanted use to
- * `name`'s, neither twice (the backend's ontologyplan.WithWanted, in its
+ * `name`'s, neither twice (the backend's draftplan.WithWanted, in its
  * words); or why it can't be.
  *
  * @example

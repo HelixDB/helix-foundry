@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/reviewadvice"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewadvice"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 )
 
 // FoundryReviewAdviceStop is why the advisor's last claim of a load stopped:

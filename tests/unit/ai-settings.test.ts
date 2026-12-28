@@ -399,7 +399,7 @@ describe("Cohere", () => {
   it("is called at the WFE's Compatibility API address", () => {
     // The backend's ai.CohereBaseURL, which its model ids name.
     const go = readFileSync(
-      new URL("../../backend/ai/settings.go", import.meta.url),
+      new URL("../../backend/workspace/ai/settings.go", import.meta.url),
       "utf8",
     );
     expect(go).toContain(`CohereBaseURL = "${AI.COHERE_BASE_URL}"`);
@@ -1113,7 +1113,7 @@ describe("endpointProblem", () => {
   // One table for the WFE's ai.parseAzure and this side's azureTarget.
   it("reads every Azure URL of the shared table as the WFE does", () => {
     const { vectors } = read(
-      "../../backend/ai/testdata/azure_endpoints.json",
+      "../../backend/workspace/ai/testdata/azure_endpoints.json",
     ) as {
       vectors: {
         input: string;

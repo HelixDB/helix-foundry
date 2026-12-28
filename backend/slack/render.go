@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 )
 
 // render.go draws a Founder turn in posted mode: its reply (what the model

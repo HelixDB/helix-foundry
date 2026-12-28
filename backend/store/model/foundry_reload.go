@@ -123,7 +123,7 @@ type FoundryReloadTable struct {
 }
 
 // FoundryReloadPlan is what a reload of version VersionID reads, worked out
-// from the version's files and its generation (ontologyagent.PlanReload),
+// from the version's files and its generation (engine.PlanReload),
 // which never change: the store checks under the ontology's lock that the
 // version is still the one to reload into (the load's, or for a remap the
 // ontology's current), then pins its tables.
@@ -335,7 +335,7 @@ type FoundrySubgraphReads struct {
 }
 
 // FoundryReloadReads is what each subgraph of version VersionID reads
-// (ontologyagent.SubgraphReads), in name order, and Blocked, why none of
+// (engine.SubgraphReads), in name order, and Blocked, why none of
 // them can be reloaded by the version's files alone ("" when they can).
 type FoundryReloadReads struct {
 	VersionID string

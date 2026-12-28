@@ -33,7 +33,7 @@ import { isScope, ontologyById, ontologyOf } from "./ontologies";
 import { insights, starterOf } from "./workflow-insights";
 
 // Use cases (the Usage pages; workflows in the API's paths and types), as
-// the backend serves them (api/workflows.go): an agent's task over one
+// the backend serves them (server/api/workflows.go): an agent's task over one
 // ontology. A run of one is started and finished by the agent (in
 // tests, through /__mock/agent, mock/server.ts), and records every read and
 // question of the ontology made with its id (workflowRunId on
@@ -52,7 +52,7 @@ import { insights, starterOf } from "./workflow-insights";
 const BASE =
   "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/workflows";
 
-// A page of runs, as the backend's (api/workflows.go workflowRunsPage).
+// A page of runs, as the backend's (server/api/workflows.go workflowRunsPage).
 export const RUNS_PAGE = 50;
 
 // The backend's caps (store/model/foundry_workflow.go).

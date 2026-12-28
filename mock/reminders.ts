@@ -3,11 +3,11 @@ import { MOCK_REMINDERS_SECRET } from "./env";
 import { after, first, zoneOf } from "./reminder-schedule";
 import { config, onReset } from "./state";
 
-// The reminders to try Foundry on a computer at Foundry's door (backend/services/foundry-
+// The reminders to try Foundry on a computer at Foundry's door (backend/server/services/foundry-
 // events: POST /v1/reminders and /v1/reminders/stop on ingest.helix-db.com),
 // which the site's server calls with FOUNDRY_REMINDERS_SECRET as the bearer
 // (src/server/reminders.ts). The mock is the door and the backend at once,
-// with the backend's rules (backend/reminder, api/reminders.go): one schedule
+// with the backend's rules (backend/onboarding/reminder, server/api/reminders.go): one schedule
 // per address, the first at the next weekday 9am in its zone, and asking
 // again while it runs changes nothing; one that ended starts again, never
 // within a week of its last email; at most 300 new an hour
@@ -86,7 +86,7 @@ function fields(raw: string, keys: string[]): Record<string, string> | null {
 }
 
 /**
- * The address as backend/reminder's Normalize keeps it, else null: trimmed
+ * The address as backend/onboarding/reminder's Normalize keeps it, else null: trimmed
  * and lowercased, then one plain address of at most 254 bytes, its local
  * part a dot-atom and its domain with a dot, and no name, comment, quoted
  * part or control character.

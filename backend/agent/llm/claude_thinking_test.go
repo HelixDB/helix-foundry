@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // The rule is the model's however its id is written, and an id that isn't
@@ -155,7 +155,7 @@ func TestNoEffortOnTheWire(t *testing.T) {
 func TestRoomForThinkingNoOneAskedFor(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
-	key := ontologyagent.NewModelKey("k")
+	key := engine.NewModelKey("k")
 	for name, c := range map[string]struct {
 		provider               ai.Provider
 		model                  string

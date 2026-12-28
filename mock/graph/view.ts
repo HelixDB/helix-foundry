@@ -304,7 +304,7 @@ const heads = (datalog: string) =>
  * `ontologyToml` as the agent is given it for a reader holding part of a
  * load, `told` the subgraphs its subgraph grants tell it of: whole, its
  * subgraphs taken out (the engine's `schema::without_subgraphs`, the
- * backend's `ontologyagent.WithoutSubgraphs`), while it is told of none, so
+ * backend's `engine.WithoutSubgraphs`), while it is told of none, so
  * nothing the engine shows it (the projected file, a question's route and
  * scope record) names one; else as it is. A subgraph's name and description
  * may be of what is withheld.

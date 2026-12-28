@@ -19,7 +19,7 @@ import { liveKey } from "./access";
 import { invitations, manages } from "./workspaces";
 
 // The workspace audit log, as the backend's ListFoundryAuditEvents and
-// ExportFoundryAuditEvents serve it (backend/api/audit_list.go over
+// ExportFoundryAuditEvents serve it (backend/server/api/audit_list.go over
 // backend/store/foundry_audit.go): owners and admins only (PERMISSION_DENIED
 // for members; a grantee is refused before, as ./access.ts's RULES don't
 // name either route), newest first, each filter a single value, free text
@@ -71,7 +71,7 @@ const ACTIONS = contractActions as {
   label: string;
 }[];
 /**
- * Each action's English label, as backend/audit/action.go has it: free text
+ * Each action's English label, as backend/workspace/audit/action.go has it: free text
  * matches them.
  */
 const LABELS = Object.fromEntries(
@@ -149,7 +149,7 @@ const SOURCES: Record<SourceKey, true> = {
   automation: true,
   worker: true,
 };
-/** Each worker's English label, as backend/audit/actor.go has it: free text matches them. */
+/** Each worker's English label, as backend/workspace/audit/actor.go has it: free text matches them. */
 const WORKERS: Record<FoundryAuditWorker, string> = {
   scheduler: "Scheduler",
   accounts: "Accounts",
@@ -159,11 +159,11 @@ const WORKERS: Record<FoundryAuditWorker, string> = {
   slack: "Slack",
   agent_hosts: "Founder helpers",
 };
-/** Folds the apostrophes text may be typed with into the labels' ’, as backend/audit does. */
+/** Folds the apostrophes text may be typed with into the labels' ’, as backend/workspace/audit does. */
 const apostrophes = (text: string) => text.replace(/['‘ʼ]/g, "’");
 
 /**
- * Who made a change, as backend/audit's sealed Actor: a person or an agent
+ * Who made a change, as backend/workspace/audit's sealed Actor: a person or an agent
  * key from one of the sources each may use, an automation's run for its
  * owner, or a worker on its own (for whoever asked for the job).
  */
@@ -1643,7 +1643,7 @@ const kept = (fields: Record<string, string | undefined>) =>
 
 /**
  * The changes the mock records as they happen, as the backend's catalog
- * records them (backend/api/audit_catalog.go): by route, what to read before
+ * records them (backend/server/api/audit_catalog.go): by route, what to read before
  * the call (a deleted thing's name) and what to record from its answer.
  */
 const RECORDED: Record<
