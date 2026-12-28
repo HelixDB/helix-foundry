@@ -14,8 +14,8 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | `integration/` | The same operations as MCP tools and HTTP Ask, for outside agents. |
 | `store/` | All SQL, one file per area; `store/model` the row types, `store/migrations` every table. |
 | `server/` | Everything that runs as a process. `api/`: the handlers of every route, one file per area, which a host mounts on its own server. `workers/`: the background workers, one folder each (sync, document, ontology, graph, ask, agent, automation, enrichment, heal, notify, slack), listed in `workers.go`, with `kit`, the scaffolding each is built on. `services/`: the two other roles, `foundry-events` (the public HTTP door) and `foundry-read` (reads of a load). `endpoint` is the gRPC server, gateway and health checks a service runs on. |
-| `cmd/foundry/` | The standalone binary: the API and every worker in one process. |
-| `config/` | Every setting, under fixed keys, a file per area. `reference.yaml` lists them all with their defaults, written from the code (`go test ./config -run TestReference -update`). |
+| `cmd/foundry/` | The standalone binary: the API and every worker in one process. `reference.yaml` lists every setting an install reads, with its defaults; `foundry.yaml` is what the image ships. |
+| `config/` | Every setting, under fixed keys, a file per area. `reference.yaml` lists them all with their defaults, written from the code (`go test ./config -run TestReference -update`); `cmd/foundry/reference.yaml` is the same for a standalone or team install, with its own settings. |
 
 **Who runs Foundry**
 
@@ -58,7 +58,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 
 | Folder | Role |
 | --- | --- |
-| `internal/` | Not importable from outside this module: `objectstore` (the bucket), `graphproxy` (the agent's way to a Helix database), `boost` (rate-limit lifts during a load), `iplimit`. |
+| `internal/` | Not importable from outside this module: `objectstore` (the bucket), `graphproxy` (the agent's way to a Helix database), `boost` (rate-limit lifts during a load), `iplimit`, `configref` (writes the settings references). |
 | `pkg/` | Small shared helpers: ids, logs, tokens, sealing, the Helix gateway client, name words. |
 
 ## Build and test

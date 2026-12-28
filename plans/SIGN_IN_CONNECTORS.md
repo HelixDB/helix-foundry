@@ -378,14 +378,14 @@ Regenerate with `buf generate && buf generate --template buf.internal.gen.yaml`,
   - a re-test asks Pipes for the token. It still seals `""` and sets an empty hint: the vended token must never reach `:215-216`.
 - **`SyncConnector`** (`server/api/connector_syncs.go:30`): a broken account is `FAILED_PRECONDITION` `ACCOUNT_NEEDS_SIGN_IN`.
 - **`DeleteConnector`** (`:274`): purges its account in the delete's transaction.
-- **`credential(ctx, c)`:** one helper that opens the sealed secret or asks `Accounts.Token`, setting `Source.SignIn`. Used by `UpdateConnector` and `Syncer.Run` (`syncer/syncer.go:206`); GitHub and Linear never reach `releaseOld` or `Syncer.Release`.
+- **`credential(ctx, c)`:** one helper that opens the sealed secret or asks `Accounts.Token`, setting `Source.SignIn`. Used by `UpdateConnector` and `Syncer.Run` (`data/syncer/syncer.go`); GitHub and Linear never reach `releaseOld` or `Syncer.Release`.
 
 ### Sync
 
 **Getting the credential.** `Syncer.Run` gets it through `credential(ctx, c)`:
 
 - **A connector with an account and no port,** or `ErrAccountsUnavailable`: a refusal (`RefusedError`), retried with backoff. Never a permanent failure, which would pause the connector for good.
-- **`AccountBroken`:** `breakAccount` with the generation it asked with, then a permanent failure (`syncer.classify`, `syncer.go:1036`). Its error reads: "GitHub needs signing in again: the member who connected it left the workspace. Its data is frozen as of its last sync. An owner or admin signs it in again from its page."
+- **`AccountBroken`:** `breakAccount` with the generation it asked with, then a permanent failure (`syncer.classify`, `data/syncer/failure.go`). Its error reads: "GitHub needs signing in again: the member who connected it left the workspace. Its data is frozen as of its last sync. An owner or admin signs it in again from its page."
 - **A broken account** is refused before asking Pipes, with the same words.
 
 **When the provider rejects a vended token.**

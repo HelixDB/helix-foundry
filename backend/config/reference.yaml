@@ -1,6 +1,10 @@
-# Every setting Helix Foundry's backend reads, at the key a deployment sets it
-# under, with its default. A setting with no default is shown empty ("", 0,
-# false, [] or {}): set it where the feature it belongs to is used.
+# Every setting this module reads, at the key a deployment sets it under,
+# with its default. A setting with no default is shown empty ("", 0, false,
+# [] or {}): set it where the feature it belongs to is used.
+#
+# These are the settings every deployment has. A standalone or team install
+# has more of its own (its database, its site, sign-in, mail, storage) and a
+# few defaults that differ: cmd/foundry/reference.yaml lists all of its.
 #
 # This file is written from the config package's types and Defaults():
 #
@@ -8,8 +12,6 @@
 #
 # TestReference fails while it differs, so it is never out of date. It is a
 # reference, not a file to deploy: a deployment sets only what it changes.
-# The standalone install's own defaults, which differ for a few settings, are
-# in cmd/foundry/foundry.yaml.
 #
 # A duration is written as Go writes one ("2m0s"). An environment variable
 # overrides a key: HELIX_ and the key in capitals, its dots as two
