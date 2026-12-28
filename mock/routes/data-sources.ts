@@ -12192,7 +12192,9 @@ function restBackfillFromOk({ window, child }: RestDefinition) {
   return (
     !window.history_start &&
     restPastDate(since, window.timezone) &&
-    !/\{(?:from|to|through)\}/.test(JSON.stringify([child?.query, child?.body]))
+    !/\{(?:from|to|through)\}/.test(
+      JSON.stringify([Object.values(child?.query ?? {}), child?.body]),
+    )
   );
 }
 

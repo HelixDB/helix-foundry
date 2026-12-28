@@ -1291,6 +1291,11 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 		if err := r.readFailure(err); err != nil {
 			return nil, err
 		}
+		if resume != nil {
+			// A child before its parent: a retry may no longer read that day,
+			// and drops a child without a parent but not one the other way.
+			slices.Reverse(read)
+		}
 		for _, table := range read {
 			got := table
 			if i := slices.IndexFunc(written, func(t connector.Table) bool { return t.Name == table.Name }); i >= 0 {

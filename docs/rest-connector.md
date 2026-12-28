@@ -241,8 +241,8 @@ leaves a gap before the recent window, the sync refuses; temporarily raise
 without `completed_days` `days` must be at least 2.
 
 The cursor advances only after both tables publish. A failed read leaves both
-unchanged. If publication fails after one table, that table can show newer
-rows than the other until the same historical slice is replayed. After the
+unchanged. If publication fails after one table, the child can show newer
+rows than the root until the next sync that succeeds. After the
 floor is reached, only the recent window is read. Updates and deletions to
 older rows are not seen. The child's request can't hold window bounds.
 Saving changed settings or a new credential starts the backfill again from the
