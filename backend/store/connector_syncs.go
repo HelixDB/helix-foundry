@@ -299,6 +299,7 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
+		sync.Reclaimed = sync.StartedAt != nil
 		if sync.StartedAt == nil {
 			sync.StartedAt = &now
 		}

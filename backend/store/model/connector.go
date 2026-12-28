@@ -142,13 +142,17 @@ const (
 // ConnectorSync is one run copying a connector's tables to S3, and the
 // leased job the sync worker claims. A connector has at most one live sync.
 type ConnectorSync struct {
-	ID                string
-	ConnectorID       string
-	WorkspaceID       string
-	Status            ConnectorSyncStatus
-	LeaseOwner        *string
-	LeaseUntil        *time.Time
-	Attempts          int
+	ID          string
+	ConnectorID string
+	WorkspaceID string
+	Status      ConnectorSyncStatus
+	LeaseOwner  *string
+	LeaseUntil  *time.Time
+	Attempts    int
+	// Reclaimed is set by a claim of a sync an earlier attempt began, also
+	// one its stopping worker gave back, which Attempts doesn't count. It
+	// isn't stored.
+	Reclaimed         bool
 	NextAttemptAt     time.Time
 	Error             *string
 	RowsSynced        *int64

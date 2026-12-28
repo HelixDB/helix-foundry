@@ -115,6 +115,8 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, again, "it is due at once")
 		assert.Equal(t, 1, again.Attempts, "the stopped attempt is not counted")
+		assert.False(t, claimed.Reclaimed)
+		assert.True(t, again.Reclaimed, "though it began the sync")
 	})
 
 	// A retry's error says why the attempt before failed and that the sync

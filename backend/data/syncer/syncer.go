@@ -171,7 +171,7 @@ type Result struct {
 	// Changed are the tables whose content the sync changed.
 	Changed []string
 	// Settled are the tables that owe no reconcile once the sync's end is
-	// stored, though still short (shortTable).
+	// stored, though still short (shortTable) or never counted (publishFull).
 	Settled []string
 	// SyncEverySeconds is the connector's own interval: nil the plan's, 0 manual only.
 	SyncEverySeconds *int
@@ -1065,7 +1065,8 @@ func (r *run) result(res Result) Result {
 }
 
 // owes reports a table an earlier attempt of this sync wrote that still owes
-// a full read, as one published short of its source does (publishFull). No
+// a full read, as one published short of its source, or without its count,
+// does (publishFull). No
 // attempt may end the sync as a success over it, so only a full read that
 // finds nothing missing, or the sync's stored end (Result.Settled), clears it,
 // and none of its reads waits (waits).
@@ -1281,10 +1282,8 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			p := r.previous[table.Name]
 			ours := p != nil && p.SyncID == r.sync.ID
 			// An attempt lost before it stored a shortfall left no trace of
-			// it, so no retry succeeds on a read nothing was held against. A
-			// worker that stops gives its attempt back, so the count of
-			// attempts alone doesn't tell a retry.
-			retry := ours || r.sync.Attempts > 1
+			// it, so no retry succeeds on a read nothing was held against.
+			retry := ours || r.sync.Reclaimed
 			var why string
 			switch w := rows[table.Name].(type) {
 			case *discard:
@@ -1789,11 +1788,16 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 	if pw.short != "" {
 		r.shortTable(table.Name, pw.short)
 		row.ReconciledAt = nil
+	} else if pw.uncounted {
+		// Nothing says it is whole, so a retry reads it again rather than
+		// keep it; the sync's end settles it.
+		r.settle = append(r.settle, table.Name)
+		row.ReconciledAt = nil
 	}
 	prev := r.previous[table.Name]
 	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
 		// A new scope is recorded below with the snapshot kept.
-		if pw.short == "" && prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
+		if row.ReconciledAt != nil && prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
 			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
