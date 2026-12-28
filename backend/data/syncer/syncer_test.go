@@ -207,7 +207,7 @@ func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.Connector
 		m.batches[t.TableName] = append(m.batches[t.TableName], batch)
 	}
 	m.tables[t.TableName] = t
-	return nil
+	return m.failStep("stored " + t.TableName)
 }
 
 func (m *memoryStore) ListConnectorChangeBatches(_ context.Context, _, syncID string) ([]*model.ConnectorChangeBatch, error) {
@@ -232,7 +232,7 @@ func (m *memoryStore) TouchConnectorTable(_ context.Context, _, table, syncID st
 	if reconciled {
 		t.ReconciledAt = &now
 	}
-	return nil
+	return m.failStep("stored " + table)
 }
 
 func (m *memoryStore) SetConnectorTableReconciled(_ context.Context, _, table, _ string, at *time.Time, workerID string) error {

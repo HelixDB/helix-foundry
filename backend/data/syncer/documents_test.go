@@ -1782,6 +1782,64 @@ func TestSyncerPass(t *testing.T) {
 			t.Fatalf("failure = %+v, reconciles = %v", fl, f.store.reconciles)
 		}
 	})
+	// Each attempt ends early once people is published short of a row.
+	loseLease := func(f fixture) {
+		f.store.fail = func(step string) error {
+			if step == "stored people" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+	}
+	for name, end := range map[string]func(f fixture, kind *passKind){
+		"as it is published, last": func(f fixture, kind *passKind) {
+			tables := kind.discovery.Tables
+			tables[1], tables[2] = tables[2], tables[1]
+			loseLease(f)
+		},
+		"before the next table": func(f fixture, _ *passKind) { loseLease(f) },
+		"once every table is":   func(f fixture, _ *passKind) { f.store.failPrune = true },
+	} {
+		for _, owed := range []bool{false, true} {
+			start := func(t *testing.T) (*passKind, fixture, *model.ConnectorSync) {
+				kind := newPassKind(connector.CaptureFull)
+				f := newNoteFixture(t, kind)
+				kind.short = "table people is incomplete"
+				if owed {
+					_, err := f.syncer.Run(context.Background(), newSync("sync-0"))
+					if fl := failure(t, err); fl.Message != kind.short || f.store.tables["people"].ReconciledAt != nil {
+						t.Fatalf("failure = %+v", fl)
+					}
+				}
+				end(f, kind)
+				sync := newSync("sync-1")
+				if _, err := f.syncer.Run(context.Background(), sync); err == nil || failure(t, err).TablesFailed {
+					t.Fatalf("Run = %v", err)
+				}
+				f.store.fail, f.store.leaseOwner, sync.Attempts = nil, "worker-1", 2
+				return kind, f, sync
+			}
+			label := fmt.Sprintf("a shortfall of an attempt that ends %s, owed before %t, ", name, owed)
+			t.Run(label+"fails the retry that finds it too", func(t *testing.T) {
+				kind, f, sync := start(t)
+				_, err := f.syncer.Run(context.Background(), sync)
+				if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || f.store.tables["people"].ReconciledAt != nil {
+					t.Fatalf("failure = %+v, people = %+v", fl, f.store.tables["people"])
+				}
+			})
+			t.Run(label+"is made good by the retry that reads every row", func(t *testing.T) {
+				kind, f, sync := start(t)
+				kind.short = ""
+				kind.rows["people"] = append(slices.Clone(kind.rows["people"]), `{"id":"late"}`)
+				if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.snapshotRows(t, "people"); !slices.Contains(got, `{"id":"late"}`) || f.store.tables["people"].ReconciledAt == nil {
+					t.Fatalf("people = %v, %+v", got, f.store.tables["people"])
+				}
+			})
+		}
+	}
 	t.Run("reads every table in one pass", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f := newNoteFixture(t, kind)

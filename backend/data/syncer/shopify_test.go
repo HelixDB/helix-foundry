@@ -720,6 +720,39 @@ func TestShopifyShortOrders(t *testing.T) {
 		}
 	})
 
+	// A plan that follows changes reads them in full only when that is due.
+	t.Run("a retry reads them in full again after an attempt lost as it published them", func(t *testing.T) {
+		s := store()
+		s.omitted = nil
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		at := f.store.tables["order_lines"].ReconciledAt.Add(-25 * time.Hour)
+		f.store.tables["order_lines"].ReconciledAt = &at
+		s.mu.Lock()
+		s.omitted = map[int]bool{3: true}
+		s.mu.Unlock()
+		f.store.fail = func(step string) error {
+			if step == "stored order_lines" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-2")
+		if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		f.store.fail, f.store.leaseOwner, sync.Attempts = nil, "worker-1", 2
+		s.mu.Lock()
+		s.omitted = nil
+		s.mu.Unlock()
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{3, 3, 3, 3}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"a count that fails": func(s *shopifyFakeStore) {
 			s.counts = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }

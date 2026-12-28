@@ -575,6 +575,12 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	if audienced, ok := kind.(connector.Audienced); ok {
 		s.storeAudiences(ctx, c, audienced, *src)
 	}
+	// Last, since a retry reads a table that owes a reconcile again (done).
+	for _, table := range r.settle {
+		if err := s.DB.TouchConnectorTable(ctx, c.ID, table, sync.ID, true, leaseOwner(sync)); err != nil {
+			return res, published(err, "record table "+table)
+		}
+	}
 	if len(r.failed) > 0 {
 		f := r.tablesFailure(false)
 		f.Message = strings.Join(append(r.short, f.Message), "; ")
@@ -871,6 +877,8 @@ type run struct {
 	tried, tries map[string]connector.FullReadTry
 	// progress records that the source gives rows, through every row writer.
 	progress *progress
+	// settle are the short tables that owe no reconcile once the sync ends (shortTable).
+	settle []string
 }
 
 // tableFailure is why one table fails a sync alone: it is over a limit, or
@@ -1048,13 +1056,14 @@ func (r *run) result(res Result) Result {
 }
 
 // done reports a table this sync already wrote on an earlier attempt, which
-// is not read again. A followed table is read again, since this attempt's
-// cursor is later than the one the earlier attempt read up to, unless the
-// read resumes at that attempt's cursor (resume). A table of a read at one snapshot
-// of its source is kept too, though it shows the earlier attempt's moment
-// rather than the rest's (readTables).
+// is not read again, unless it still owes a full read, as one written short
+// of its source does (publishFull). A followed table is read again, since this
+// attempt's cursor is later than the one the earlier attempt read up to,
+// unless the read resumes at that attempt's cursor (resume). A table of a
+// read at one snapshot of its source is kept too, though it shows the earlier
+// attempt's moment rather than the rest's (readTables).
 func (r *run) done(table string, followed bool) bool {
-	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID {
+	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID && p.ReconciledAt != nil {
 		r.keep(p)
 		return true
 	}
@@ -1275,11 +1284,6 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
-			if why := writers[table.Name].short; why != "" {
-				if err := r.shortTable(ctx, table.Name, why); err != nil {
-					return err
-				}
-			}
 			done++
 			tablesDone()
 		}
@@ -1295,18 +1299,27 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	return nil
 }
 
-// shortTable records that the source counts more rows of a table than the
-// full read just published (connector.Shortfaller). The cursor the sync
-// stores is past the rows it missed, which no change read would then bring,
-// so the table owes a reconcile: the next sync reads it in full. A read that
-// was itself owed so (reconciled_at nil before it) owes none, and the next
-// waits a reconcile interval: a source whose count never agrees has each
-// table read in full at most twice an interval, not at every sync.
+// shortTable records that the source counts more rows of a table than its
+// full read has (connector.Shortfaller). The cursor the sync stores is past
+// the rows it missed, which no change read would then bring, so the table
+// owes a reconcile: the next sync reads it in full, as a retry of this one
+// does (done), so it is owed before the table is published. A read that an
+// earlier sync owed (reconciled_at nil before it) owes none once this sync
+// ends (settle), and the next waits a reconcile interval: a source whose
+// count never agrees has each table read in full at most twice an interval,
+// not at every sync.
 func (r *run) shortTable(ctx context.Context, table, why string) error {
 	if !slices.Contains(r.short, why) {
 		r.short = append(r.short, why)
 	}
-	if p := r.previous[table]; p != nil && p.ReconciledAt == nil {
+	p := r.previous[table]
+	if p == nil {
+		return nil
+	}
+	if p.ReconciledAt == nil {
+		if p.SyncID != r.sync.ID {
+			r.settle = append(r.settle, table)
+		}
 		return nil
 	}
 	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
@@ -1685,6 +1698,11 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		}
 		return err
 	}
+	if pw.short != "" {
+		if err := r.shortTable(ctx, table.Name, pw.short); err != nil {
+			return err
+		}
+	}
 	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {
@@ -1718,11 +1736,14 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: reconciled, ContentDigest: digest, ReconciledAt: &reconciled,
 		SourceScope: r.scopes[table.Name],
 	}
+	if pw.short != "" {
+		row.ReconciledAt = nil
+	}
 	prev := r.previous[table.Name]
 	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
 		// A new scope is recorded below with the snapshot kept.
 		if prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
-			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
+			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, pw.short == "", leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
 			r.keep(prev)
