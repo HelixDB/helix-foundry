@@ -983,6 +983,8 @@ func TestSyncerWrittenTables(t *testing.T) {
 		kind := &fakeKind{discovery: discovery, rows: rows}
 		f := newFakeFixture(t, kind, `{}`)
 		f.store.tables["orders"] = storedTable("orders", "orders-key", "sync-1")
+		read := time.Now()
+		f.store.tables["orders"].ReconciledAt = &read // as every full read stores it
 		f.store.tables["items"] = storedTable("items", "items-key", "sync-0")
 		res, err := f.syncer.Run(context.Background(), f.sync)
 		if err != nil {
