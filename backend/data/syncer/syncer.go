@@ -939,8 +939,9 @@ const soonAgain = time.Hour
 // (failTable) counts as one that worked, except that the first of a run of
 // failures is tried again soonAgain when it may pass. None waits in a sync
 // asked to read in full, as after the connection's settings change. A table
-// with a coverage floor (connector.FullReadFloor) that waits after a failure
-// still misses the periods it was to read, so the sync reports it as a gap.
+// with a coverage floor (connector.FullReadFloor) that waits after a failure,
+// or after a read that left a part unread (connector.UnreadKeeper), still
+// misses the periods it was to read, so the sync reports it as a gap.
 func (r *run) waits(table string) bool {
 	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull {
 		return false
@@ -962,7 +963,7 @@ func (r *run) waits(table string) bool {
 	if tried {
 		r.tries[table] = try
 		if !r.floors[table].IsZero() {
-			r.gaps = append(r.gaps, fmt.Sprintf("table %s: its last full read failed; it is read again after %s",
+			r.gaps = append(r.gaps, fmt.Sprintf("table %s: its last full read failed or left a period unread; it is read again after %s",
 				table, last.Add(every).UTC().Format(time.RFC3339)))
 		}
 	}
@@ -1755,6 +1756,10 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	}
 	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
 		delete(r.tries, table.Name)
+		if len(pw.gaps) > 0 && r.spacer != nil && !r.followed[table.Name] && r.spacer.FullReadEvery(table.Name) > 0 {
+			// The syncs until its next full read still say it misses a part (waits).
+			r.tries[table.Name] = connector.FullReadTry{At: r.s.now()}
+		}
 		if !natural.IsZero() && len(pw.gaps) == 0 {
 			r.floors[table.Name] = natural
 		}

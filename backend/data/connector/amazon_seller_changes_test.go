@@ -176,25 +176,30 @@ func TestAmazonSellerChanges(t *testing.T) {
 		}
 	})
 	t.Run("a repeated empty order window does not block transactions", func(t *testing.T) {
-		f := newAmazonFake(t)
-		f.status[amazonOrdersByUpdate] = "CANCELLED"
-		src := amazonTestSource(f.kind(), t, "")
-		was := now.Add(-time.Hour)
-		old := amazonTableCursor{At: was, Read: was}
-		cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
-		w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
-		raw, err := f.kind().Changes(ctx, src, amazonTablesNamed("order_items", "transactions"), encodeJSON(cursor), w)
-		var next amazonCursor
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(raw, &next); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(w.gaps["order_items"], amazonOrdersByUpdate+" CANCELLED") ||
-			!next.Tables["order_items"].At.Equal(was) || !next.Tables["transactions"].At.After(was) ||
-			len(w.rows["transactions"]) == 0 {
-			t.Fatalf("gaps = %v; cursor = %+v; rows = %v", w.gaps, next.Tables, w.rows)
+		for _, fatal := range []bool{false, true} {
+			f := newAmazonFake(t)
+			f.status[amazonOrdersByUpdate] = "CANCELLED"
+			if fatal {
+				f.fatalFirst = amazonOrdersByUpdate
+			}
+			src := amazonTestSource(f.kind(), t, "")
+			was := now.Add(-time.Hour)
+			old := amazonTableCursor{At: was, Read: was}
+			cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
+			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
+			raw, err := f.kind().Changes(ctx, src, amazonTablesNamed("order_items", "transactions"), encodeJSON(cursor), w)
+			var next amazonCursor
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &next); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(w.gaps["order_items"], amazonOrdersByUpdate+" CANCELLED") ||
+				!next.Tables["order_items"].At.Equal(was) || !next.Tables["transactions"].At.After(was) ||
+				len(w.rows["transactions"]) == 0 {
+				t.Fatalf("fatal=%v: gaps = %v; cursor = %+v; rows = %v", fatal, w.gaps, next.Tables, w.rows)
+			}
 		}
 	})
 	t.Run("a rolling report keeps its first due floor through cancelled syncs", func(t *testing.T) {

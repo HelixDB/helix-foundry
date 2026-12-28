@@ -89,6 +89,7 @@ type monthlyChangeKind struct {
 	natural, replay time.Time
 	ledger          bool
 	gap             bool
+	part            bool // one part unread, the rest published
 	limit           error
 }
 
@@ -124,6 +125,13 @@ func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, tabl
 		}
 		if k.limit != nil {
 			return table, k.limit
+		}
+		if k.part {
+			keeper := w.(connector.UnreadKeeper)
+			if err := keeper.KeepUnread(func(map[string]json.RawMessage) bool { return true }); err != nil {
+				return table, err
+			}
+			keeper.Unread("REPORT CANCELLED")
 		}
 		if k.gap {
 			return table, &connector.FullReadGap{Message: "REPORT CANCELLED"}
@@ -187,6 +195,7 @@ func TestSyncerMonthlyCoverageWaits(t *testing.T) {
 		after             time.Duration
 		limit             error
 		read, failed, gap bool
+		part              bool
 	}{
 		{read: true},
 		{after: time.Hour},
@@ -197,8 +206,12 @@ func TestSyncerMonthlyCoverageWaits(t *testing.T) {
 		{after: 6 * time.Hour, gap: true},
 		{after: 12 * time.Hour, read: true},
 		{after: time.Hour},
+		{after: 24 * time.Hour, part: true, read: true, gap: true},
+		{after: time.Hour, gap: true},
+		{after: 24 * time.Hour, read: true},
+		{after: time.Hour},
 	} {
-		at, kind.limit, kind.synced, kind.replay = at.Add(step.after), step.limit, nil, time.Time{}
+		at, kind.limit, kind.part, kind.synced, kind.replay = at.Add(step.after), step.limit, step.part, nil, time.Time{}
 		got, err := f.syncer.Run(ctx, newSync(fmt.Sprint("sync-", i+1)))
 		if (err != nil) != step.failed || kind.replay.IsZero() == step.read {
 			t.Fatalf("step %d: replay = %s, err = %v", i, kind.replay, err)

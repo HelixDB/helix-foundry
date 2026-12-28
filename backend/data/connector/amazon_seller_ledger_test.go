@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +190,37 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 				t.Fatalf("%d rows, kept %t %q, %v; want %q", len(sink.rows), sink.unwritten, sink.window, err, tc.window)
 			}
 		})
+	}
+}
+
+// A month without a report excuses its own missing days, not one a read
+// month next to it leaves out.
+func TestAmazonSellerLedgerUnreadMonth(t *testing.T) {
+	amazonNoPace(t)
+	const name = "fba_inventory_ledger"
+	month := amazonMonthOf(time.Now())
+	lost, after := month.AddDate(0, -2, 0), month.AddDate(0, -1, 0)
+	for _, skips := range []bool{false, true} {
+		f := newAmazonFake(t)
+		f.lost = map[string]string{lost.Format(time.DateOnly): "CANCELLED"}
+		days := []time.Time{lost.AddDate(0, 0, -1), after, after.AddDate(0, 0, 1)}
+		if skips {
+			days = slices.Delete(days, 1, 2)
+		}
+		for _, day := range days {
+			f.ledger = append(f.ledger, amazonLedgerRow{day.Format("01/02/2006"), "DE", "SKU-1", 1})
+		}
+		k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
+		src := amazonTestSource(k, t, `,"report_months":4,"extra_tables":["`+name+`"]`)
+		_, err := k.Sync(context.Background(), src, Table{Name: name}, sink)
+		if skips {
+			if err == nil || !strings.Contains(err.Error(), "skips "+after.Format(time.DateOnly)) {
+				t.Fatalf("err = %v", err)
+			}
+			continue
+		}
+		if err != nil || len(sink.gaps) != 1 || len(sink.rows) != len(days) {
+			t.Fatalf("%d rows, gaps = %v, err = %v", len(sink.rows), sink.gaps, err)
+		}
 	}
 }

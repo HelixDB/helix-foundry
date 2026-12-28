@@ -220,7 +220,7 @@ func (r *amazonRead) ledger(ctx context.Context, t amazonTable, floor, now time.
 	first, _ := time.Parse(time.DateOnly, days[0]) // written by stream
 	last, _ := time.Parse(time.DateOnly, days[len(days)-1])
 	for day := first; day.Before(last); day = day.AddDate(0, 0, 1) {
-		unread := slices.ContainsFunc(r.unread, func(s amazonReportSpec) bool { return s.touches(day) })
+		unread := slices.ContainsFunc(r.unread, func(s amazonReportSpec) bool { return s.touches(day) && day.Before(s.End) })
 		if want := day.Format(time.DateOnly); !given[want] && !unread {
 			return tableAlone(ctx, t.name, refused(nil, "Amazon's inventory ledger skips %s, though it gives days before and after; Helix will read it again", want))
 		}
