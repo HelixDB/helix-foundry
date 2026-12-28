@@ -1271,11 +1271,11 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return err
 			}
 		}
-		// A table this sync published, read again, owes this read until it is
-		// published anew: an attempt lost once it knows the table short
-		// leaves that to the next, which else might read only its changes.
+		// A table this sync published owes this read, kept or not, until it is
+		// known: an attempt lost once it finds the table short leaves that to
+		// the next, which else might keep it, or read only its changes.
 		var again []string
-		for _, table := range read {
+		for _, table := range tables {
 			if p := r.previous[table.Name]; p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
 				again = append(again, table.Name)
 			}
@@ -1286,12 +1286,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
-		// The tables this sync published before and now knows short owe first,
-		// since once the last table is published no retry reads the kept ones
-		// again, and one lost before it publishes the rest again would leave
-		// them not owing. In one write, since a retry that read them whole
-		// would drop the rows of a kept one not yet owing.
-		var short []string
+		var kept []*model.ConnectorTable
 		for _, table := range tables {
 			p := r.previous[table.Name]
 			ours := p != nil && p.SyncID == r.sync.ID
@@ -1304,7 +1299,9 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				if w.short == "" && w.uncounted {
 					w.short = uncountedRetry
 				}
-				why = w.short
+				if why = w.short; why == "" && err == nil {
+					kept = append(kept, p)
+				}
 			case *passWriter:
 				if w.short == "" && w.uncounted && retry {
 					w.short = uncountedRetry
@@ -1313,15 +1310,14 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			if why != "" && ours {
 				r.shortTable(table.Name, why)
-				short = append(short, table.Name)
+				p.ReconciledAt = nil // as stored above, for owes
 			}
 		}
-		if len(short) > 0 {
-			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, short, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-				return published(err, "owe tables "+strings.Join(short, ", ")+" a reconcile")
-			}
-			for _, name := range short {
-				r.previous[name].ReconciledAt = nil // as stored, for owes
+		// The kept tables not found short owe nothing again, so a retry that
+		// publishes the rest needn't publish them too.
+		for _, p := range kept {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, []string{p.TableName}, r.sync.ID, p.ReconciledAt, leaseOwner(r.sync)); err != nil {
+				return published(err, "keep table "+p.TableName)
 			}
 		}
 		var over []string

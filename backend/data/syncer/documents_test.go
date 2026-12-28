@@ -1795,8 +1795,9 @@ func TestSyncerPass(t *testing.T) {
 		retry := newSync("sync-1")
 		retry.Attempts = 2
 		_, err := f.syncer.Run(context.Background(), retry)
-		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || !slices.Equal(f.store.reconciles, []string{"people"}) {
-			t.Fatalf("failure = %+v, reconciles = %v", fl, f.store.reconciles)
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || f.store.tables["people"].ReconciledAt != nil ||
+			f.store.tables["notes"].ReconciledAt == nil {
+			t.Fatalf("failure = %+v, tables = %v", fl, f.store.tables)
 		}
 	})
 	// Each attempt ends early once people is published short of a row.
@@ -2195,6 +2196,28 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 			})
 		}
 	}
+	t.Run("after a retry lost while it read a kept table", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		tables := kind.discovery.Tables // calls, people, then notes, which the first attempt leaves
+		tables[0], tables[2] = tables[2], tables[0]
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		f.store.fail = func(step string) error {
+			if step == "stored people" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		if err := attempt(f, sync); err == nil {
+			t.Fatal("a lost attempt succeeded")
+		}
+		f.store.fail, f.store.leaseOwner, kind.short = nil, "worker-1", "table people is incomplete"
+		kind.reading = func() { f.store.leaseOwner = "worker-2" }
+		if err := attempt(f, sync); err == nil {
+			t.Fatal("a lost attempt succeeded")
+		}
+		kind.reading, f.store.leaseOwner = nil, "worker-1"
+		whole(t, f, kind, sync)
+	})
 	// Its retry may read only changes, so what it was finding out is owed.
 	t.Run("after a retry lost while it read a published table in full again", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureCursor)
