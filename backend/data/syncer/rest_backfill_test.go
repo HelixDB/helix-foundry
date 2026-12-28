@@ -147,6 +147,25 @@ func TestRESTBackfillRetriesAPublishOnALaterDay(t *testing.T) {
 	require.Equal(t, day(29)+" "+day(-1), src.slices[2])
 }
 
+// A table that outgrows its limit, by the rows a slice reads or by the stored
+// ones it keeps, stops the backfill for good and is named.
+func TestRESTBackfillNamesATableOverItsLimit(t *testing.T) {
+	today := berlinToday(t)
+	day := func(age int) string { return today.AddDate(0, 0, -age).Format(time.DateOnly) }
+	src := &restReturns{dates: []string{day(1), day(40), day(80)}}
+	f := src.fixture(t, today, 30, 6)
+	f.syncer.MaxRows = 1
+	f.refuses(t, "s1", "table returns has more than 1 rows", true)
+	require.Empty(t, f.store.connectors["conn-1"].ChangeCursor)
+	f.syncer.MaxRows = 2
+	_, err := f.syncer.Run(context.Background(), newSync("s2"))
+	require.NoError(t, err)
+	checkpoint := string(f.store.connectors["conn-1"].ChangeCursor)
+	src.dates[1] = day(200)
+	f.refuses(t, "s3", "table returns has more than 2 rows", true)
+	require.Equal(t, checkpoint, string(f.store.connectors["conn-1"].ChangeCursor))
+}
+
 // A window that ends yesterday has read all its days, so one day after
 // another leaves no gap.
 func TestRESTBackfillOfCompletedDays(t *testing.T) {

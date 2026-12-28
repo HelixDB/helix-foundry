@@ -1258,13 +1258,22 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 			written, err = pass.SyncPass(ctx, src, tables, rows, r.docs)
 		} else {
 			written, retry, cursor, err = resume.ResumePass(ctx, src, tables, rows, r.docs, r.prior)
+			// The cursor is every table's, so one over a limit stops them all.
+			var limit *tableFailure
+			for _, table := range read {
+				if err == nil {
+					err = r.keepRows(ctx, table.Name, writers[table.Name])
+				}
+				if limit == nil {
+					limit = r.limitFailure(table.Name, writers[table.Name].err, tableOverInFull)
+				}
+			}
+			if r.docs.err == nil && (limit != nil || errors.As(err, &limit)) {
+				r.failed = append(r.failed, limit)
+				return nil, r.tablesFailure(true)
+			}
 			if err := r.readFailure(err); err != nil {
 				return nil, err
-			}
-			for _, table := range read {
-				if err := r.keepRows(ctx, table.Name, writers[table.Name]); err != nil {
-					return nil, r.readFailure(err)
-				}
 			}
 		}
 		var over []string
