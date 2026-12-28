@@ -344,8 +344,7 @@ WHERE ontology_id=? AND (format<>? OR JSON_UNQUOTE(JSON_EXTRACT(definition, '$.s
 // move, and writes what it always wrote.
 func (s *mysqlDB) SetCurrentOntologyVersion(ctx context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (
 	move *model.FoundryLoadMove, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err == ErrNotFound {
 			return ErrConflict

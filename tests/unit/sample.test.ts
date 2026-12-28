@@ -28,7 +28,7 @@ import {
   tourFirstAsk,
 } from "@/web/areas/ontology/sample";
 import { askSuggestions } from "@/web/areas/ontology/ask-model";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import { readPdfText } from "../../mock/pdf-text";
 
 // The sample company onboarding links to is what
@@ -122,7 +122,7 @@ describe("the sample company", () => {
 
   it("is the tables acme-db serves and the backend's ready-made draft maps", () => {
     const draft = readFileSync(
-      join(ROOT, "backend", "sample", "acme.json"),
+      join(ROOT, "backend", "onboarding", "sample", "acme.json"),
       "utf8",
     );
     const named = new Set(

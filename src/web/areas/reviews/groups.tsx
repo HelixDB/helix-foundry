@@ -18,7 +18,7 @@ import {
   deleteReviewDecision,
   refusalReason,
   reviewQueries,
-  settleReviews,
+  settleAndRead,
 } from "./api";
 import { createOutbox } from "./outbox";
 import {
@@ -91,12 +91,12 @@ export function ReviewGroups<R extends Review>({
  * page shows, expecting each card open: a claim a teammate decided first
  * keeps their decision, and the result says how many. Offered for two or
  * more: one card has its own Approve. Each approval saved shows on its card
- * at once; one that fails leaves its card as it is, and the result says
- * why. "Undo these N" removes only the approvals this person saved. The
- * backend applies approvals that land together in one job, so the load
- * writes them in one go. Claims of a link that holds one value are left
- * out, as an approval decides what such a link holds, and the dialog says
- * so.
+ * at once, one whose answer never came back too (settleAndRead); one that
+ * fails leaves its card as it is, and the result says why. "Undo these N"
+ * removes only the approvals this person saved. The backend applies
+ * approvals that land together in one job, so the load writes them in one
+ * go. Claims of a link that holds one value are left out, as an approval
+ * decides what such a link holds, and the dialog says so.
  */
 function ApproveAll({
   reviews,
@@ -142,10 +142,10 @@ function ApproveAll({
     announce(`Approving ${plural(cards.length, "claim")}…`);
     const box = createOutbox(
       (items: readonly Extract<Settle, { kind: "release" }>[]) =>
-        settleReviews(ws, o, {
+        settleAndRead(ws, o, user.id, {
           loadId: load.id,
           items: items.map((s) => ({
-            reviewId: s.reviewId,
+            settle: s,
             decision: { release: { statementHash: s.hash } },
           })),
           expectOpen: true,
@@ -161,7 +161,7 @@ function ApproveAll({
             .finally(() =>
               setProgress({ done: (done += 1), total: cards.length }),
             );
-          const decision = r.decision;
+          const decision = "decision" in r ? r.decision : undefined;
           // Its card reads saved, and the count drops, as each one lands.
           if (decision)
             qc.setQueryData<FoundryReviewDecision[]>(
@@ -176,12 +176,14 @@ function ApproveAll({
         }),
       );
       const saved = answers.flatMap((a) =>
-        a.status === "fulfilled" && a.value.decision ? [a.value.decision] : [],
+        a.status === "fulfilled" && "decision" in a.value
+          ? [a.value.decision]
+          : [],
       );
       // Those a teammate decided first: their decision stands.
       const others = answers.flatMap((a) =>
         a.status === "fulfilled" &&
-        !a.value.decision &&
+        "refused" in a.value &&
         refusalReason(a.value.refused) === "DECIDED"
           ? [a.value.refused?.decided?.kind]
           : [],
@@ -189,9 +191,12 @@ function ApproveAll({
       const failed = answers.flatMap((a) =>
         a.status === "rejected"
           ? [errorText(a.reason).replace(/\.$/, "")]
-          : !a.value.decision && refusalReason(a.value.refused) !== "DECIDED"
-            ? [a.value.refused?.message || "refused"]
-            : [],
+          : "lost" in a.value
+            ? [errorText(a.value.lost).replace(/\.$/, "")]
+            : "refused" in a.value &&
+                refusalReason(a.value.refused) !== "DECIDED"
+              ? [a.value.refused?.message || "refused"]
+              : [],
       );
       setMine(saved.filter((d) => d.decidedByUserId === user.id));
       setResult(

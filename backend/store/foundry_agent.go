@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // foundryAgentThreadScans bounds the reads of one page of a restricted
@@ -127,8 +127,7 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		}
 		slackUser, slackPrivate = t.Slack.UserID, t.Slack.Private
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, t.WorkspaceID); err != nil {
 			return err
 		}
@@ -308,8 +307,7 @@ func (s *mysqlDB) AskFoundryAgentQuestions(ctx context.Context, turnID, workerID
 	if err != nil {
 		return fmt.Errorf("encode foundry agent turn %s's questions: %w", turnID, err)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAgentTurn(ctx, turnID, workerID); err != nil {
 			return err
 		}
@@ -456,8 +454,7 @@ WHERE h.runtime IN (?, ?, ?) AND h.status='held' AND h.created_at < ?
 	}
 	var woken int64
 	for _, threadID := range threads {
-		err := s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err := s.withTx(ctx, func(tx *mysqlDB) error {
 			if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
 				return err
 			}
@@ -674,8 +671,7 @@ func (s *mysqlDB) MarkFoundryAgentThreadSlackSearched(ctx context.Context, works
 // restricted member's thread holds, and leaves a whole view's thread as it
 // is. A thread the workspace hasn't is ErrNotFound.
 func (s *mysqlDB) RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		thread, err := scanFoundryAgentThread(tx.db.QueryRowContext(ctx, "SELECT "+foundryAgentThreadColumns+`
 FROM foundry_agent_threads WHERE id=? AND workspace_id=? FOR UPDATE`, id, workspaceID))
 		switch {
@@ -762,8 +758,7 @@ func (s *mysqlDB) DeleteFoundryAgentThread(ctx context.Context, workspaceID stri
 	if err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryAgentThread(ctx, workspaceID, p, id); err != nil {
 			return err
 		}
@@ -862,8 +857,7 @@ func (s *mysqlDB) changeFoundryAgentTurn(ctx context.Context, workspaceID string
 		return nil, err
 	}
 	var out *model.FoundryAgentTurn
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
 			return err
 		}
@@ -909,8 +903,7 @@ ORDER BY next_attempt_at, id LIMIT 1`, string(claim.Runtime)).Scan(&candidate, &
 			return nil, fmt.Errorf("find a due foundry agent turn: %w", err)
 		}
 		var claimed *model.FoundryAgentTurn
-		err = s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err = s.withTx(ctx, func(tx *mysqlDB) error {
 			claimed = nil
 			gone := tx.workspaces.Lock(ctx, tx.db, workspaceID)
 			if gone != nil && !errors.Is(gone, ErrNotFound) {
@@ -1018,8 +1011,7 @@ func (s *mysqlDB) AppendFoundryAgentEvents(ctx context.Context, id, workerID str
 	if len(events) == 0 {
 		return nil
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAgentTurn(ctx, id, workerID); err != nil {
 			return err
 		}
@@ -1034,8 +1026,7 @@ func (s *mysqlDB) AppendFoundryAgentEvents(ctx context.Context, id, workerID str
 // past some of the deltas reads on from the text. ErrNotFound means the
 // lease was lost, and nothing changed.
 func (s *mysqlDB) FinishFoundryAgentText(ctx context.Context, id, workerID string, step int, events []json.RawMessage) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAgentTurn(ctx, id, workerID); err != nil {
 			return err
 		}
@@ -1110,8 +1101,7 @@ func (s *mysqlDB) AppendFoundryAgentMessages(ctx context.Context, turnID, worker
 	if len(messages) == 0 {
 		return nil
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAgentTurn(ctx, turnID, workerID); err != nil {
 			return err
 		}
@@ -1178,8 +1168,7 @@ SET status='queued', lease_owner=NULL, lease_until=NULL, next_attempt_at=?, atte
 	if err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
 			return err
 		}
@@ -1204,8 +1193,7 @@ func (s *mysqlDB) SetFoundryAgentThreadSession(ctx context.Context, turnID, work
 	if err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		// The thread's lock before the turn's, as every path takes them.
 		if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
 			return err
@@ -1249,8 +1237,7 @@ func (s *mysqlDB) EndUnclaimedFoundryAgentTurns(ctx context.Context, runtime mod
 	}
 	var ended int64
 	for _, u := range turns {
-		err := s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err := s.withTx(ctx, func(tx *mysqlDB) error {
 			if err := tx.lockFoundryAgentThreadByID(ctx, u.threadID); err != nil {
 				return err
 			}
@@ -1302,8 +1289,7 @@ func (s *mysqlDB) RecordFoundryAgentAction(ctx context.Context, workerID string,
 		confirmationID, sealed, keyID = c.ConfirmationID, c.TokenSealed, c.KeyID
 	}
 	var out *model.FoundryAgentAction
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAgentTurn(ctx, a.TurnID, workerID); err != nil {
 			return err
 		}
@@ -1441,8 +1427,7 @@ func (s *mysqlDB) claimFoundryAgentAction(ctx context.Context, workspaceID strin
 	}
 	var out *model.FoundryAgentAction
 	expired := false
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		out, expired = nil, false
 		a, err := tx.lockFoundryAgentAction(ctx, workspaceID, principal, threadID, id)
 		if err != nil {
@@ -1511,8 +1496,7 @@ func (s *mysqlDB) FinishFoundryAgentAction(ctx context.Context, id string, end m
 		continuation.ThreadID != threadID || continuation.MaxUSDMicros <= 0) {
 		return fmt.Errorf("finish foundry agent action %s: the continuation is not its result's turn", id)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_agent_threads WHERE id=? FOR UPDATE`, threadID).Scan(&threadID); err != nil {
 			return err
 		}
@@ -1619,8 +1603,7 @@ func (s *mysqlDB) dismissFoundryAgentAction(ctx context.Context, workspaceID str
 		return nil, err
 	}
 	var out *model.FoundryAgentAction
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAgentAction(ctx, workspaceID, principal, threadID, id)
 		switch {
 		case err != nil:
@@ -1659,8 +1642,7 @@ func (s *mysqlDB) RefreshFoundryAgentAction(ctx context.Context, workspaceID, us
 		return nil, err
 	}
 	var out *model.FoundryAgentAction
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAgentAction(ctx, workspaceID, principal, threadID, id)
 		switch {
 		case err != nil:

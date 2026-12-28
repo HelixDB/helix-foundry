@@ -11,7 +11,7 @@ import {
 import { resetState } from "../../mock/state";
 
 // The mock's schedule of the reminders to try Foundry on a computer, held to
-// the backend's (backend/reminder): its golden table, copied into
+// the backend's (backend/onboarding/reminder): its golden table, copied into
 // __fixtures__, and a few cases of its own.
 
 const GOLDENS = new URL(
@@ -37,7 +37,7 @@ const iso = (d: Date) => d.toISOString().replace(".000Z", "Z");
 const same = (a: string) => new Date(a).toISOString().replace(".000Z", "Z");
 
 describe("the backend's golden schedule", () => {
-  it("is copied from backend/reminder/testdata", () => {
+  it("is copied from backend/onboarding/reminder/testdata", () => {
     expect(goldens.first.length).toBeGreaterThan(0);
     expect(goldens.after.length).toBeGreaterThan(0);
   });
@@ -49,7 +49,7 @@ describe("the backend's golden schedule", () => {
   );
 });
 
-// The addresses backend/reminder's Normalize keeps and refuses, copied from
+// The addresses backend/onboarding/reminder's Normalize keeps and refuses, copied from
 // its testdata/addresses.json.
 const ADDRESSES = new URL(
   "./__fixtures__/reminder-addresses.json",
@@ -70,7 +70,7 @@ describe("the backend's addresses", () => {
   );
 });
 
-// backend/reminder's Zone: a zone Go's time.LoadLocation can't load is
+// backend/onboarding/reminder's Zone: a zone Go's time.LoadLocation can't load is
 // UTC, never a refusal. Intl is laxer: case and offsets.
 describe("the zone kept", () => {
   it.each([

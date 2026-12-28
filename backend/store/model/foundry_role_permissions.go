@@ -3,7 +3,7 @@ package model
 import (
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // FoundryRolePermissions are what a workspace's owners set its admins and

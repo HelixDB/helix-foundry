@@ -75,8 +75,8 @@ import { manages, onMemberLeft } from "./workspaces";
 import { roleLevel } from "./roles";
 
 // Automations, as the backend's API, store and foundry-automation-worker
-// run them (backend/api/automations.go, store/foundry_automations.go,
-// workers/foundry-automation-worker), in their shapes (src/shared/wfe.ts
+// run them (backend/server/api/automations.go, store/foundry_automations.go,
+// server/workers/foundry-automation-worker), in their shapes (src/shared/wfe.ts
 // "Automations"): a person's graph of steps, checked by the site's own port
 // of the backend's ParseSpec (src/web/areas/automations/model.ts), which
 // runs only once its owner approved it, and again after every edit of its

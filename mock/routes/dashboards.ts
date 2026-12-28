@@ -44,7 +44,7 @@ import { storedQuestion } from "./questions";
 import { manages, queryReads } from "./workspaces";
 import { roleLevel } from "./roles";
 
-// Dashboards, as the backend serves them (backend/api/dashboards.go, its
+// Dashboards, as the backend serves them (backend/server/api/dashboards.go, its
 // spec backend/dashboard): tiles of typed queries over ontologies' loads,
 // which every member lists and reads, each tile through the load's :read as
 // the viewer (./loads.ts readLoad). A grantee lists and reads only the
@@ -1164,7 +1164,7 @@ export function dashboardRoute(method: MockRoute["method"], suffix: string) {
 
 /**
  * The foundry-events door's GET /v1/shared-dashboards/{token}
- * (services/foundry-events/shared.go), not the WFE's: a dashboard's public
+ * (server/services/foundry-events/shared.go), not the WFE's: a dashboard's public
  * snapshot, for the site's page at its link, with no session, readable by
  * any page and never cached. A link of no snapshot, of one whose ontology
  * was since deleted, one that expired, or with public links off (the

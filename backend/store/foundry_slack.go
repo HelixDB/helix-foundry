@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Helix Foundry for Slack (migrations/20261213000000_foundry_slack.sql):
@@ -282,8 +282,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.WorkspaceID, relayLink, loc
 // Slack-born text is due for PurgeFoundrySlackThreads at once. The call's
 // audit event is staged with it.
 func (s *mysqlDB) RevokeFoundrySlackInstall(ctx context.Context, workspaceID, installID string, uninstalled bool) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_slack_installs SET revoked_at=NOW(6), uninstalled_at=IF(?, NOW(6), NULL)
 WHERE id=? AND workspace_id=? AND revoked_at IS NULL`, uninstalled, installID, workspaceID); err != nil {
 			return err
@@ -304,8 +303,7 @@ WHERE id=? AND workspace_id=? AND revoked_at IS NULL`, uninstalled, installID, w
 // install's uninstall, deleting its token; ErrNotFound when it isn't revoked
 // or Slack knew already.
 func (s *mysqlDB) MarkFoundrySlackUninstalled(ctx context.Context, installID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_slack_installs SET uninstalled_at=NOW(6)
 WHERE id=? AND revoked_at IS NOT NULL AND uninstalled_at IS NULL`, installID); err != nil {
 			return err
@@ -333,8 +331,7 @@ func (s *mysqlDB) UninstallFoundrySlackTeam(ctx context.Context, teamID, intakeI
 		return "", fmt.Errorf("a Slack uninstall is recorded under an intake id and an event's dedupe key")
 	}
 	var outcome model.SlackUninstallOutcome
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		live, err := scanFoundrySlackInstall(tx.db.QueryRowContext(ctx, "SELECT "+foundrySlackInstallColumns+`
 FROM foundry_slack_installs WHERE live_team=? FOR UPDATE`, teamID))
 		if errors.Is(err, ErrNotFound) {
@@ -498,8 +495,7 @@ func (s *mysqlDB) SpendFoundrySlackInstallState(ctx context.Context, stateHash, 
 		return nil, err
 	}
 	var out model.SlackInstallState
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var returnPath, relayLink, localWorkspace, returnTo sql.NullString
 		var stored string
 		err := tx.db.QueryRowContext(ctx, `SELECT state_hash, workspace_id, user_id, purpose, return_path, relay_link_id, relay_workspace_id, return_to,
@@ -567,8 +563,7 @@ func (s *mysqlDB) CreateFoundrySlackLinkToken(ctx context.Context, installID, sl
 	if installID == "" || !model.ValidSlackID(slackUserID) || !model.ValidSHA256Hex(tokenHash) || ttl <= 0 {
 		return fmt.Errorf("a Slack link token names its install and Slack user, a SHA-256 and a lifetime")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var id string
 		err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_slack_installs WHERE id=? AND revoked_at IS NULL FOR UPDATE`, installID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -619,8 +614,7 @@ func (s *mysqlDB) LinkFoundrySlackUser(ctx context.Context, workspaceID, tokenHa
 		return nil, fmt.Errorf("a Slack link names its Foundry user")
 	}
 	var out *model.SlackLink
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var installID, slackUserID string
 		err := tx.db.QueryRowContext(ctx, `SELECT k.install_id, k.slack_user_id
 FROM foundry_slack_link_tokens k JOIN foundry_slack_installs i ON i.id=k.install_id AND i.revoked_at IS NULL AND i.workspace_id=?
@@ -666,8 +660,7 @@ func (s *mysqlDB) AllowFoundrySlackUser(ctx context.Context, installID, slackUse
 		return nil, fmt.Errorf("an allowed Slack user names the install, the Slack user and the owner")
 	}
 	var out *model.SlackLink
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var id string
 		err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_slack_installs WHERE id=? AND revoked_at IS NULL FOR UPDATE`, installID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -723,8 +716,7 @@ func (s *mysqlDB) ConnectFoundrySlackUser(ctx context.Context, workspaceID strin
 		return nil, err
 	}
 	var out *model.SlackUserToken
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var id string
 		err := tx.db.QueryRowContext(ctx, `SELECT id FROM foundry_slack_installs WHERE id=? AND workspace_id=? AND revoked_at IS NULL FOR UPDATE`,
 			t.InstallID, workspaceID).Scan(&id)
@@ -936,8 +928,7 @@ func (s *mysqlDB) CreateFoundrySlackThread(ctx context.Context, m *model.SlackTh
 VALUES (?, ?, ?, ?, ?, ?)`, m.ID, m.InstallID, m.ChannelID, m.ThreadTS, m.SlackUserID, m.AgentThreadID)
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		err := insert(tx)
 		if !isDuplicateKey(err) {
 			return err
@@ -1166,8 +1157,7 @@ ORDER BY i.next_attempt_at, i.id LIMIT 1 FOR UPDATE SKIP LOCKED`,
 func claimFoundrySlack[T any](ctx context.Context, s *mysqlDB, pick, set string, lease time.Duration,
 	read func(tx *mysqlDB, id string) (*T, error)) (*T, error) {
 	var out *T
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		out = nil
 		var id string
 		err := tx.db.QueryRowContext(ctx, pick).Scan(&id)

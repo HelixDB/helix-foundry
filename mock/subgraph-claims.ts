@@ -34,7 +34,7 @@ export type VersionFacts = {
   scope: readonly string[];
 };
 
-/** One subgraph as its grants read it (ontologyagent.SubgraphMember). */
+/** One subgraph as its grants read it (engine.SubgraphMember). */
 export type Member = {
   name: string;
   description: string;

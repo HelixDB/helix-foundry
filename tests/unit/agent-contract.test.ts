@@ -9,7 +9,7 @@ import {
   ENGINE_QUESTIONS,
   ZONE_QUESTIONS,
 } from "../../mock/fixtures/generation-questions";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import {
   ACME_REFUSED,

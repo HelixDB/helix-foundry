@@ -28,7 +28,7 @@ import type {
 
 // Event sources (connectors of kind events, API sources, and clay, Clay
 // sources: rules.takesPieces), as the backend serves them
-// (api/event_sources.go): what was
+// (server/api/event_sources.go): what was
 // sent to each, its send tokens and its table. The connector itself (name,
 // description, syncs and the synced table) is ./data.ts's, which calls
 // syncEventSource when a sync of one ends.

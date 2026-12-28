@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/store/model"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 const foundryQuestionColumns = `id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, scope, status, result, error,
@@ -60,8 +61,7 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 	if err != nil {
 		return fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, q.WorkspaceID); err != nil {
 			return err
 		}
@@ -417,8 +417,7 @@ ORDER BY next_attempt_at, id LIMIT 1`).Scan(&candidate, &workspaceID)
 			return nil, fmt.Errorf("find a due foundry question: %w", err)
 		}
 		var claimed *model.FoundryQuestion
-		err = s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err = s.withTx(ctx, func(tx *mysqlDB) error {
 			claimed = nil
 			gone := tx.workspaces.Lock(ctx, tx.db, workspaceID)
 			if gone != nil && !errors.Is(gone, ErrNotFound) {
@@ -519,8 +518,7 @@ func (s *mysqlDB) AppendFoundryQuestionEvents(ctx context.Context, id, workerID 
 	if len(events) == 0 {
 		return nil
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var last int
 		err := tx.db.QueryRowContext(ctx, `SELECT last_seq FROM foundry_questions`+ownedFoundryQuestion+` FOR UPDATE`, id, workerID).Scan(&last)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -594,8 +592,7 @@ SET status=?, result=?, error=?, lease_owner=NULL, lease_until=NULL, reserved_mi
 // ErrConflict means the question ended otherwise.
 func (s *mysqlDB) CancelFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error) {
 	var out *model.FoundryQuestion
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		q, err := scanFoundryQuestion(tx.db.QueryRowContext(ctx, "SELECT "+foundryQuestionColumns+`
 FROM foundry_questions WHERE id=? AND ontology_id=? FOR UPDATE`, id, ontologyID))
 		switch {
@@ -769,12 +766,4 @@ func nullScope(scope model.QuestionScope) (any, error) {
 		return nil, err
 	}
 	return string(raw), nil
-}
-
-// nullString is s as a nullable column's value: NULL when empty.
-func nullString(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

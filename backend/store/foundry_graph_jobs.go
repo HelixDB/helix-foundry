@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, client_token, lease_owner,
@@ -368,8 +368,7 @@ func (s *mysqlDB) RecordFoundryDocumentExtraction(ctx context.Context, jobID, wo
 		return fmt.Errorf("foundry document extraction %s has status %s with duplicate_of=%t error=%t",
 			e.DocumentID, e.Status, e.DuplicateOf != nil, e.Error != nil)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, workspaceID, loadID, kind string
 		var requestedBy sql.NullString
 		if err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, workspace_id, load_id, kind, requested_by_user_id FROM foundry_load_jobs`+
@@ -576,8 +575,7 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		return "", err
 	}
 	var finish model.FoundryGraphJobFinish
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err

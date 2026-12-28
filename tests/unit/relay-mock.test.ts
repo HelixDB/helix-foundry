@@ -5,8 +5,8 @@ import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { MockReply } from "../../mock/http";
 
 // The mock's Helix Slack relay (mock/routes/relay.ts) and a local API's
-// Slack through it (mock/routes/slack.ts), as the backend's api/relay.go,
-// api/relay_local.go and api/slack.go answer: Helix authorizing, listing and
+// Slack through it (mock/routes/slack.ts), as the backend's server/api/relay.go,
+// server/api/relay_local.go and server/api/slack.go answer: Helix authorizing, listing and
 // revoking a local install's link, the door's redeem and Add to Slack, and,
 // on a local API, linking to Helix through the mock /relay/link, adding the
 // app through it, the owner's own link, and who else may use it.

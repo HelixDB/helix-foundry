@@ -31,7 +31,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 )
 
@@ -41,13 +41,13 @@ const SpecVersion = 1
 const (
 	// MaxTiles is the most tiles a dashboard has: as many as one
 	// ReadFoundryGraph call reads, so the tiles of one load are read at once.
-	MaxTiles = ontologyagent.MaxReads
+	MaxTiles = engine.MaxReads
 	// MaxTilesPerRow is the most tiles side by side.
 	MaxTilesPerRow = 3
 	// MaxTitleChars bounds a tile's title, as an Analyst visual's.
 	MaxTitleChars = 80
 	// MaxQueryBytes bounds one tile's query, written canonically: MaxTiles of
-	// them, each wrapped as a read, fit one call's ontologyagent.MaxReadsBytes.
+	// them, each wrapped as a read, fit one call's engine.MaxReadsBytes.
 	MaxQueryBytes = 3 << 10
 	// MaxSpecBytes bounds a spec as a caller sends it.
 	MaxSpecBytes = 128 << 10

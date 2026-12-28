@@ -35,7 +35,7 @@ import {
 } from "./__fixtures__/review-cards";
 
 // The review cards index's rules have two homes: the backend's
-// (backend/reviewcards) and the mock's (mock/review-cards.ts). The
+// (backend/ontology/reviewcards) and the mock's (mock/review-cards.ts). The
 // backend's own table of cases runs against both, so they can't drift.
 
 type Case = {
@@ -62,7 +62,10 @@ type Case = {
 const read = (name: string) =>
   JSON.parse(
     readFileSync(
-      new URL(`../../backend/reviewcards/testdata/${name}`, import.meta.url),
+      new URL(
+        `../../backend/ontology/reviewcards/testdata/${name}`,
+        import.meta.url,
+      ),
       "utf8",
     ),
   ) as unknown;

@@ -18,7 +18,7 @@ import (
 // read at the newest snapshots, everything else at the snapshots the load
 // holds, pinned as the job is queued, so nothing outside the selection moves.
 // What it reads is worked out from the version's files by the caller
-// (ontologyagent.PlanReload), as the store reads no definition; the store
+// (engine.PlanReload), as the store reads no definition; the store
 // checks the load, the ontology's live work and the snapshots under the
 // ontology's lock.
 
@@ -58,8 +58,7 @@ func (s *mysqlDB) QueueFoundryReload(ctx context.Context, workspaceID, ontologyI
 		return nil, fmt.Errorf("a reload needs a selection")
 	}
 	var queued *model.FoundryGraphJob
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -261,7 +260,7 @@ WHERE workspace_id=? AND connector_id IN (`+idPlaceholders(len(ids))+`)`, append
 
 // ListFoundryLoadSubgraphs says where each subgraph of load, the current
 // load of o, stands (model.SubgraphStatuses), from reads, what each subgraph
-// of the load's version reads (ontologyagent.SubgraphReads). A version that
+// of the load's version reads (engine.SubgraphReads). A version that
 // declares none has no rows. It reads a bounded number of rows, whatever the
 // load's history, and of each job only what a status says
 // (foundrySubgraphJobColumns): the load's newest ended load and apply job,
@@ -550,8 +549,7 @@ func (s *mysqlDB) RecordFoundryReloadRemap(ctx context.Context, jobID, workerID,
 		}
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
 			return err
 		}
