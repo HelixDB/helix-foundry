@@ -2135,6 +2135,28 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 		f.store.fail, f.store.leaseOwner = nil, "worker-1"
 		whole(t, f, kind, sync)
 	})
+	t.Run("after a retry lost before it published a table read again, and found short, once more", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		kind.uncounted = true
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		for _, last := range []string{"stored calls", "stored notes"} { // people is stored between them
+			f.store.leaseOwner = "worker-1"
+			f.store.fail = func(step string) error {
+				if step == last {
+					f.store.leaseOwner = "worker-2"
+				}
+				return nil
+			}
+			if err := attempt(f, sync); err == nil {
+				t.Fatal("a lost attempt succeeded")
+			}
+			kind.short, kind.uncounted = "table people is incomplete", false
+		}
+		f.store.fail, f.store.leaseOwner = nil, "worker-1"
+		kind.short, kind.uncounted = "", true
+		alone(t, attempt(f, sync))
+		whole(t, f, kind, sync)
+	})
 	t.Run("after a retry that could not count it", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f, sync := published(t, kind, kind)

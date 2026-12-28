@@ -1271,19 +1271,32 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
-		// First, since once the last table is published no retry reads these
-		// again, and in one write, since a retry that read them whole would
-		// drop the rows of one not yet owing.
+		// The tables this sync published before and now knows short owe first,
+		// since once the last table is published no retry reads the kept ones
+		// again, and one lost before it publishes the rest again would leave
+		// them not owing. In one write, since a retry that read them whole
+		// would drop the rows of a kept one not yet owing.
 		var short []string
 		for _, table := range tables {
-			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
-				r.shortTable(table.Name, d.short)
+			p := r.previous[table.Name]
+			var why string
+			switch w := rows[table.Name].(type) {
+			case *discard:
+				why = w.short
+			case *passWriter:
+				why = w.short
+			}
+			if why != "" && p != nil && p.SyncID == r.sync.ID {
+				r.shortTable(table.Name, why)
 				short = append(short, table.Name)
 			}
 		}
 		if len(short) > 0 {
 			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, short, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
 				return published(err, "owe tables "+strings.Join(short, ", ")+" a reconcile")
+			}
+			for _, name := range short {
+				r.previous[name].ReconciledAt = nil // as stored, for owes
 			}
 		}
 		var over []string
