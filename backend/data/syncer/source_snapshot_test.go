@@ -116,6 +116,10 @@ func (k *monthlyChangeKind) WithoutFullReadCoverage(raw json.RawMessage, _ []str
 	return raw, nil // this fake has no per-table change cursor
 }
 
+func (k *monthlyChangeKind) WithPriorBounds(raw, _ json.RawMessage, _ []string) (json.RawMessage, error) {
+	return raw, nil
+}
+
 func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
 	if table.Name == "orders" {
 		var err error
@@ -131,7 +135,7 @@ func (k *monthlyChangeKind) Sync(ctx context.Context, src connector.Source, tabl
 			if err := keeper.KeepUnread(func(map[string]json.RawMessage) bool { return true }); err != nil {
 				return table, err
 			}
-			keeper.Unread("REPORT CANCELLED")
+			keeper.Unread(connector.ReadGap{Reason: "REPORT CANCELLED"})
 		}
 		if k.gap {
 			return table, &connector.FullReadGap{Message: "REPORT CANCELLED"}
@@ -155,7 +159,7 @@ func TestSyncerMonthlyCoverage(t *testing.T) {
 			kind.synced = nil
 			if !ledger {
 				kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
-					w.(connector.ChangeGapWriter).ChangeGap("orders", "REPORT CANCELLED")
+					w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "REPORT CANCELLED"})
 					return nil
 				}}
 			}

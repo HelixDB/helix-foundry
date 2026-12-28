@@ -1319,7 +1319,7 @@ func TestSyncerChanges(t *testing.T) {
 		}
 		f.sync.ID += "-next"
 		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
-			w.(connector.ChangeGapWriter).ChangeGap("orders", "REPORT CANCELLED")
+			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "REPORT CANCELLED"})
 			return errors.New("later changes failed")
 		}}
 		got, err := f.syncer.Run(ctx, f.sync)
@@ -1336,8 +1336,8 @@ func TestSyncerChanges(t *testing.T) {
 		}
 		f.sync.ID += "-next"
 		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
-			w.(connector.ChangeGapWriter).ChangeGap("orders", "MAY CANCELLED")
-			w.(connector.ChangeGapWriter).ChangeGap("orders", "JUNE CANCELLED")
+			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "MAY CANCELLED"})
+			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "JUNE CANCELLED"})
 			return w.Upsert("orders", map[string]any{"id": 9})
 		}}
 		got, err := f.syncer.Run(context.Background(), f.sync)

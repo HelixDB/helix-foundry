@@ -1,0 +1,184 @@
+package syncer
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// gapKind follows orders and items; a full read of orders leaves unread out,
+// or, with none, gets no part at all.
+type gapKind struct {
+	*changeKind
+	unread []connector.ReadGap
+	none   bool
+	bounds []string // the tables WithPriorBounds was asked for
+}
+
+func (k *gapKind) FullReadEvery(string) time.Duration { return 0 }
+
+func (k *gapKind) Changes(ctx context.Context, src connector.Source, tables []connector.Table, raw json.RawMessage, w connector.ChangeWriter) (json.RawMessage, error) {
+	_, err := k.changeKind.Changes(ctx, src, tables, raw, w)
+	return json.RawMessage(`{"at":"next"}`), err
+}
+
+func (k *gapKind) WithoutFullReadCoverage(raw json.RawMessage, _ []string) (json.RawMessage, error) {
+	return raw, nil
+}
+
+func (k *gapKind) WithPriorBounds(raw, prior json.RawMessage, tables []string) (json.RawMessage, error) {
+	if len(prior) == 0 {
+		return raw, nil
+	}
+	k.bounds = append(k.bounds, tables...)
+	return prior, nil
+}
+
+func (k *gapKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
+	if table.Name == "orders" {
+		keeper := w.(connector.UnreadKeeper)
+		if err := keeper.KeepUnread(func(map[string]json.RawMessage) bool { return len(k.unread) > 0 }); err != nil {
+			return table, err
+		}
+		for _, gap := range k.unread {
+			keeper.Unread(gap)
+		}
+		if k.none {
+			k.synced = append(k.synced, table.Name)
+			return table, &connector.FullReadGap{Message: "NOTHING READ"}
+		}
+	}
+	return k.fakeKind.Sync(ctx, src, table, w)
+}
+
+func newGapFixture(t *testing.T) (*gapKind, fixture) {
+	kind := &gapKind{changeKind: twoTablesKind()}
+	kind.start = json.RawMessage(`{"at":"start"}`)
+	return kind, newChangeFixture(t, kind, "pro")
+}
+
+func monthGap(month time.Month) connector.ReadGap {
+	start := time.Date(2025, month, 1, 0, 0, 0, 0, time.UTC)
+	return connector.ReadGap{Reason: month.String() + " CANCELLED", Start: start, End: start.AddDate(0, 1, 0)}
+}
+
+// A reconcile that leaves a part unread replaces the changes read in the same
+// sync, so the next change read starts where this one did.
+func TestSyncerPartialReconcileKeepsChangeBounds(t *testing.T) {
+	for _, partial := range []bool{true, false} {
+		kind, f := newGapFixture(t)
+		if _, err := f.syncer.Run(t.Context(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		long := time.Now().Add(-72 * time.Hour)
+		f.store.tables["orders"].ReconciledAt = &long
+		f.sync.ID += "-reconcile"
+		want := "next"
+		if partial {
+			kind.unread, want = []connector.ReadGap{monthGap(time.May)}, "start"
+		}
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.Upsert("orders", map[string]any{"id": 9})
+		}}
+		got, err := f.syncer.Run(t.Context(), f.sync)
+		if err != nil || got.Mode != model.ConnectorSyncChanges || (len(got.Gaps) == 1) != partial {
+			t.Fatalf("partial=%t: result = %+v, err = %v", partial, got, err)
+		}
+		var cursor struct{ At string }
+		if err := json.Unmarshal(f.store.connectors["conn-1"].ChangeCursor, &cursor); err != nil || cursor.At != want {
+			t.Fatalf("partial=%t: cursor = %s, want %s", partial, f.store.connectors["conn-1"].ChangeCursor, want)
+		}
+		if slices.Contains(kind.bounds, "orders") != partial {
+			t.Fatalf("partial=%t: bounds kept of %v", partial, kind.bounds)
+		}
+	}
+}
+
+// Every sync reports a gap until a read covers its period, though none
+// between asks for it.
+func TestSyncerReportsOpenGapsUntilRead(t *testing.T) {
+	kind, f := newGapFixture(t)
+	may, june := monthGap(time.May), monthGap(time.June)
+	kind.unread = []connector.ReadGap{may, june}
+	mayOpen, juneOpen := "table orders: May CANCELLED", "table orders: June CANCELLED"
+	read := func(from time.Time, gaps ...connector.ReadGap) func(connector.ChangeWriter) error {
+		return func(w connector.ChangeWriter) error {
+			w.(connector.ChangeGapWriter).ChangeRead("orders", from)
+			for _, gap := range gaps {
+				w.(connector.ChangeGapWriter).ChangeGap("orders", gap)
+			}
+			return nil
+		}
+	}
+	idle := func(connector.ChangeWriter) error { return nil }
+	for i, step := range []struct {
+		changes func(connector.ChangeWriter) error
+		want    []string
+	}{
+		{nil, []string{mayOpen, juneOpen}}, // the first full read
+		{idle, []string{mayOpen, juneOpen}},
+		{read(june.Start, june), []string{mayOpen, juneOpen}},
+		{read(june.Start), []string{mayOpen}},
+		{idle, []string{mayOpen}},
+		{read(may.Start), nil},
+		{idle, nil},
+	} {
+		if step.changes != nil {
+			kind.changes = []func(connector.ChangeWriter) error{step.changes}
+			kind.synced = nil
+		}
+		got, err := f.syncer.Run(t.Context(), newSync("sync-"+string(rune('1'+i))))
+		if err != nil || !slices.Equal(got.Gaps, step.want) {
+			t.Fatalf("step %d: gaps = %v, err = %v, want %v", i, got.Gaps, err, step.want)
+		}
+		if step.changes != nil && len(kind.synced) > 0 {
+			t.Fatalf("step %d: read %v in full", i, kind.synced)
+		}
+	}
+}
+
+// A first read that gets no part of a table publishes nothing of it, and the
+// table is tried again alone and spaced: the others are followed meanwhile.
+func TestSyncerRetriesUnpublishedTableAlone(t *testing.T) {
+	kind, f := newGapFixture(t)
+	at := time.Now()
+	f.syncer.Now = func() time.Time { return at }
+	kind.unread, kind.none = []connector.ReadGap{monthGap(time.May)}, true
+	for i, step := range []struct {
+		after     time.Duration
+		none      bool
+		read      []string
+		published bool
+	}{
+		{0, true, []string{"orders", "items"}, false},
+		{30 * time.Minute, true, nil, false},
+		{31 * time.Minute, true, []string{"orders"}, false},
+		{2 * time.Hour, true, nil, false}, // the second try in a row waits a day
+		{23 * time.Hour, false, []string{"orders"}, true},
+		{time.Minute, false, nil, true},
+	} {
+		at, kind.synced, kind.none = at.Add(step.after), nil, step.none
+		if !step.none {
+			kind.unread = nil
+		}
+		for _, table := range f.store.tables {
+			fresh := at // the daily reconcile isn't what this tests
+			table.ReconciledAt = &fresh
+		}
+		got, err := f.syncer.Run(t.Context(), newSync("sync-"+string(rune('1'+i))))
+		if err != nil || (len(got.Gaps) == 0) != step.published {
+			t.Fatalf("step %d: result = %+v, err = %v", i, got, err)
+		}
+		if i > 0 && got.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("step %d: mode = %s", i, got.Mode)
+		}
+		if !slices.Equal(kind.synced, step.read) || (f.store.tables["orders"] != nil) != step.published {
+			t.Fatalf("step %d: read %v in full, orders = %+v", i, kind.synced, f.store.tables["orders"])
+		}
+	}
+}

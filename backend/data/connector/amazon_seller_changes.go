@@ -99,6 +99,26 @@ func (k *amazonSellerKind) WithoutFullReadCoverage(raw json.RawMessage, tables [
 	return encodeJSON(cursor), nil
 }
 
+func (k *amazonSellerKind) WithPriorBounds(raw, prior json.RawMessage, tables []string) (json.RawMessage, error) {
+	var cursor, was amazonCursor
+	if err := json.Unmarshal(raw, &cursor); err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(prior, &was) != nil || was.V != cursor.V || !was.sameSettings(cursor) {
+		return raw, nil
+	}
+	for _, table := range tables {
+		if at, ok := was.Tables[table]; ok {
+			cursor.Tables[table] = at
+		}
+	}
+	return encodeJSON(cursor), nil
+}
+
+func (c amazonCursor) sameSettings(o amazonCursor) bool {
+	return c.Target == o.Target && slices.Equal(c.Marketplaces, o.Marketplaces) && c.HistoryStart == o.HistoryStart
+}
+
 // Changes reads what Amazon restated since the cursor (see the kind's doc
 // comment) and upserts it; nothing at Amazon reports deletes. A table the
 // cursor doesn't hold is reset and read in full, as is an order table
@@ -117,7 +137,7 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 		return nil, err
 	}
 	next := r.cursor()
-	if prev.Target != next.Target || !slices.Equal(prev.Marketplaces, next.Marketplaces) || prev.HistoryStart != next.HistoryStart {
+	if !prev.sameSettings(next) {
 		return nil, fmt.Errorf("amazon change cursor of another app, marketplaces or history start: %w", ErrCursorExpired)
 	}
 	next.Settlements = maps.Clone(prev.Settlements)
@@ -175,7 +195,7 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			if gaps, ok := w.(ChangeGapWriter); ok {
 				unread = func(_ amazonReportSpec, reason string) {
 					missed = true
-					gaps.ChangeGap(table.Name, reason)
+					gaps.ChangeGap(table.Name, ReadGap{Reason: reason})
 				}
 			}
 			err := r.client.reports(ctx, []amazonReportSpec{spec}, order, unread)
@@ -222,7 +242,13 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			}
 			r.gap, r.unread = nil, nil
 			if gaps, ok := w.(ChangeGapWriter); ok {
-				r.gap = func(reason string) { gaps.ChangeGap(table.Name, reason) }
+				r.gap = func(gap ReadGap) { gaps.ChangeGap(table.Name, gap) }
+				switch t.source {
+				case amazonFromReport:
+					gaps.ChangeRead(table.Name, since)
+				case amazonFromStream:
+					gaps.ChangeRead(table.Name, amazonMonthOf(since)) // streamSpecs reads whole months
+				}
 			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
 				return nil, err

@@ -45,7 +45,7 @@ func (k *unreadPartKind) Sync(ctx context.Context, src connector.Source, table c
 		return table, err
 	}
 	if k.refused != "" {
-		keeper.Unread("PART CANCELLED")
+		keeper.Unread(connector.ReadGap{Reason: "PART CANCELLED"})
 	}
 	return k.fakeKind.Sync(ctx, src, table, w)
 }

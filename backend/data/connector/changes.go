@@ -94,7 +94,56 @@ type ChangeWriter interface {
 // read did write still merges and the stored rows it left out stay, so the
 // reader's cursor must make a later read ask for the unread changes again.
 type ChangeGapWriter interface {
-	ChangeGap(table, reason string)
+	// ChangeGap reports one. The syncer remembers a gap with a period and
+	// reports it until a read covers it; one without is reported once, so
+	// every change read must ask for it again.
+	ChangeGap(table string, gap ReadGap)
+	// ChangeRead says the read asked again for every period of table from
+	// from on: of those, only the ones it reports as gaps are still open.
+	ChangeRead(table string, from time.Time)
+}
+
+// ReadGap is a part of a table a read could not get, and why: the period
+// from Start to End, or no period in particular.
+type ReadGap struct {
+	Reason string    `json:"reason"`
+	Start  time.Time `json:"start,omitzero"`
+	End    time.Time `json:"end,omitzero"`
+}
+
+// openGaps is the field of a change cursor that holds the gaps no read has
+// filled yet, by table. A kind's own cursor never uses the name.
+const openGaps = "open_gaps"
+
+// OpenGaps are the gaps cursor keeps, by table; empty for one without any.
+func OpenGaps(cursor json.RawMessage) map[string][]ReadGap {
+	var c struct {
+		Gaps map[string][]ReadGap `json:"open_gaps"`
+	}
+	if json.Unmarshal(cursor, &c) != nil || c.Gaps == nil {
+		return map[string][]ReadGap{}
+	}
+	return c.Gaps
+}
+
+// KeepOpenGaps is cursor, a JSON object or none, keeping gaps in place of
+// those it keeps. One left with nothing else is no cursor.
+func KeepOpenGaps(cursor json.RawMessage, gaps map[string][]ReadGap) json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	if len(cursor) > 0 && (json.Unmarshal(cursor, &fields) != nil || fields == nil) {
+		return cursor
+	}
+	_, kept := fields[openGaps]
+	delete(fields, openGaps)
+	switch {
+	case len(gaps) > 0:
+		fields[openGaps] = encodeJSON(gaps)
+	case !kept:
+		return cursor
+	case len(fields) == 0:
+		return nil
+	}
+	return encodeJSON(fields)
 }
 
 // FullReadGap means a source did not verify a table's coverage. The
@@ -111,8 +160,11 @@ type UnreadKeeper interface {
 	// read, beside those an UnwrittenKeeper keeps. unread is called once the
 	// read is over.
 	KeepUnread(unread func(row map[string]json.RawMessage) bool) error
-	// Unread reports such a part on the sync's result.
-	Unread(reason string)
+	// Unread reports such a part on the sync's result, and on those after it
+	// until a read covers it. A read that got no part at all returns a
+	// FullReadGap after them: the stored rows then all stay, and a table
+	// without any isn't published.
+	Unread(gap ReadGap)
 }
 
 // FullReadFloor checkpoints monthly coverage before a connector reads it.
@@ -147,10 +199,15 @@ func KeepFullReadFloors(cursor json.RawMessage, floors map[string]time.Time) jso
 	return encodeJSON(fields)
 }
 
-// FullReadGapCursor drops coverage for tables whose full read was skipped.
-// Their next change read must request a full read before following changes.
+// FullReadGapCursor corrects the cursor for tables a full read left out, all
+// or in part. WithoutFullReadCoverage drops those whose full read was skipped:
+// their next change read must request a full read before following changes.
 type FullReadGapCursor interface {
 	WithoutFullReadCoverage(cursor json.RawMessage, tables []string) (json.RawMessage, error)
+	// WithPriorBounds is cursor with tables' changes starting where prior's
+	// did, if prior follows them under the same settings: a full read that
+	// left a part unread replaced the changes read since.
+	WithPriorBounds(cursor, prior json.RawMessage, tables []string) (json.RawMessage, error)
 }
 
 // VersionedWriter is a ChangeWriter that deletes a row of a table with a
@@ -295,7 +352,8 @@ type FullReadSpacer interface {
 // failed: at what time, and whether the next comes sooner than FullReadEvery.
 // The connector's change cursor keeps it, since a table that never synced
 // has no row of its own to say it was tried, and would be read up to its
-// limit again on every sync.
+// limit again on every sync. A table FullReadEvery doesn't space has one too
+// while its first read got no part of it (FullReadGap).
 type FullReadTry struct {
 	At   time.Time `json:"at"`
 	Soon bool      `json:"soon,omitempty"`

@@ -491,8 +491,10 @@ type amazonRead struct {
 	historyStart time.Time
 	// gap, when set, reports a period Amazon gave no report for, which
 	// joins unread; without it such a period fails the read.
-	gap    func(reason string)
+	gap    func(ReadGap)
 	unread []amazonReportSpec
+	// given says Amazon gave at least one report, whatever it held.
+	given bool
 }
 
 // reports are the client's, noting the periods Amazon gave no report for.
@@ -500,10 +502,13 @@ func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each
 	if r.gap == nil {
 		return r.client.reports(ctx, specs, each, nil)
 	}
-	return r.client.reports(ctx, specs, each, func(spec amazonReportSpec, reason string) {
+	before := len(r.unread)
+	err := r.client.reports(ctx, specs, each, func(spec amazonReportSpec, reason string) {
 		r.unread = append(r.unread, spec)
-		r.gap(reason)
+		r.gap(ReadGap{Reason: reason, Start: spec.Start, End: spec.End})
 	})
+	r.given = r.given || err == nil && len(r.unread)-before < len(specs)
+	return err
 }
 
 // unreadRow says a stored row of t may belong to a period r could not read.
@@ -759,6 +764,9 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 		err = r.catalog(ctx, now, w.Write)
 	case amazonFromKiosk:
 		err = r.kiosk(ctx, t, r.historyStart, now, w.Write)
+	}
+	if err == nil && len(r.unread) > 0 && !r.given {
+		err = &FullReadGap{Message: "Amazon gave no report for any part of the table"}
 	}
 	return table, err
 }

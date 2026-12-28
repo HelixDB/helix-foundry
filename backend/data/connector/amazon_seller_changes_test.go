@@ -49,7 +49,8 @@ type amazonGapChanges struct {
 	gaps map[string]string
 }
 
-func (c *amazonGapChanges) ChangeGap(table, reason string) { c.gaps[table] = reason }
+func (c *amazonGapChanges) ChangeGap(table string, gap ReadGap) { c.gaps[table] = gap.Reason }
+func (c *amazonGapChanges) ChangeRead(string, time.Time)        {}
 
 // amazonTablesNamed are the tables of names, as the syncer hands them.
 func amazonTablesNamed(names ...string) []Table {
@@ -129,6 +130,27 @@ func TestAmazonSellerChanges(t *testing.T) {
 		if err := json.Unmarshal(raw, &next); err != nil || len(next.Tables) != 1 ||
 			!next.Tables["transactions"].At.Equal(now) {
 			t.Fatalf("next = %+v, %v", next, err)
+		}
+	})
+	t.Run("a partly read table keeps its earlier bounds under the same settings", func(t *testing.T) {
+		f := newAmazonFake(t)
+		k := f.kind()
+		src := amazonTestSource(k, t, "")
+		was := now.Add(-time.Hour)
+		at := func(when time.Time) map[string]amazonTableCursor {
+			return map[string]amazonTableCursor{"order_items": {At: when, Read: when}, "transactions": {At: when, Read: when}}
+		}
+		for _, same := range []bool{true, false} {
+			prior, want := amazonCursorOf(t, src, at(was)), was
+			if !same {
+				prior.HistoryStart, want = "2001-01-01", now
+			}
+			raw, err := k.WithPriorBounds(encodeJSON(amazonCursorOf(t, src, at(now))), encodeJSON(prior), []string{"order_items"})
+			var next amazonCursor
+			if err != nil || json.Unmarshal(raw, &next) != nil ||
+				!next.Tables["order_items"].At.Equal(want) || !next.Tables["transactions"].At.Equal(now) {
+				t.Fatalf("same=%t: next = %+v, %v", same, next, err)
+			}
 		}
 	})
 	t.Run("a cursor of other settings, or none at all, has expired", func(t *testing.T) {

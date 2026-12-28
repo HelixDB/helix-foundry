@@ -59,7 +59,7 @@ func (s *unreadSink) KeepUnread(unread func(map[string]json.RawMessage) bool) er
 	return nil
 }
 
-func (s *unreadSink) Unread(reason string) { s.gaps = append(s.gaps, reason) }
+func (s *unreadSink) Unread(gap ReadGap) { s.gaps = append(s.gaps, gap.Reason) }
 
 func (s *rowSink) KeepWhere(column string, value any) error {
 	s.kept = append(s.kept, fmt.Sprint(column, "=", value))

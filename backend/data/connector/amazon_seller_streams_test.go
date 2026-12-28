@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"slices"
 	"strings"
@@ -328,6 +329,21 @@ func TestAmazonSellerStreams(t *testing.T) {
 			}
 		}
 		f.lost = nil
+	})
+	t.Run("a table is unread only without any report, not with empty ones", func(t *testing.T) {
+		held := f.streams[amazonStorageFees]
+		defer func() { f.streams[amazonStorageFees] = held; delete(f.status, amazonStorageFees) }()
+		f.streams[amazonStorageFees] = strings.SplitAfter(held, "\n")[0]
+		for _, status := range []string{"CANCELLED", "DONE"} {
+			f.reports, f.status[amazonStorageFees] = map[string]*amazonFakeReport{}, status
+			k := f.kind()
+			sink := &unreadSink{rowSink: &rowSink{}}
+			_, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "storage_fees"}, sink)
+			var gap *FullReadGap
+			if errors.As(err, &gap) != (status == "CANCELLED") || gap == nil && err != nil || (len(sink.gaps) > 0) != (gap != nil) || len(sink.rows) != 0 {
+				t.Fatalf("%s: err = %v, gaps = %v, rows = %v", status, err, sink.gaps, sink.rows)
+			}
+		}
 	})
 	t.Run("a row without its key fails the read", func(t *testing.T) {
 		f.streams[amazonStorageFees] = "asin\tfnsku\tfulfillment_center\nB0001\t\tLEJ1\n"
