@@ -22,7 +22,7 @@ import {
 // (../explore/model.ts reviewsByKeyRequest), and renders what this returns.
 
 /**
- * A card's id as the index computes it (backend/reviewcards cardID): the
+ * A card's id as the index computes it (backend/ontology/reviewcards cardID): the
  * SHA-256 of its decision's identity, its parts joined by U+001F, in
  * hexadecimal.
  *

@@ -24,12 +24,12 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/helixdb/helix-foundry/backend/ai/detect"
-	"github.com/helixdb/helix-foundry/backend/local"
-	"github.com/helixdb/helix-foundry/backend/local/directory"
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	"github.com/helixdb/helix-foundry/backend/host/local/directory"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai/detect"
 )
 
 // freeAddr is a loopback address no one listens on, for a listener the test

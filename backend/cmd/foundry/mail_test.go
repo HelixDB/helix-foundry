@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helixdb/helix-foundry/backend/local"
-	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
-	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	"github.com/helixdb/helix-foundry/backend/host/local/awssecrets"
+	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
 )
 
 // mailEnvironment is what local/compose.yaml passes from local/.env's

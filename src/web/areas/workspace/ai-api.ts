@@ -1448,7 +1448,7 @@ const AZURE_HOSTS = [
 
 /**
  * Why a URL is no Azure OpenAI resource's endpoint, as the WFE classes it
- * (ai.parseAzure; backend/ai/testdata/azure_endpoints.json is both sides'
+ * (ai.parseAzure; backend/workspace/ai/testdata/azure_endpoints.json is both sides'
  * table): no https URL with a host (a user, a port but 443), an API
  * Management gateway, a serverless model endpoint, Azure Government or
  * China, or another host.

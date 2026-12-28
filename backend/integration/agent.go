@@ -11,8 +11,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
 
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
-	"github.com/helixdb/helix-foundry/backend/ports"
 )
 
 // AgentAudience is the audience of the confirmations Foundry's own agent (the

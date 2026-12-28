@@ -12,11 +12,11 @@ import {
   type DefinitionChanges,
 } from "@/web/areas/ontology/version-changes-model";
 
-// The backend's cases (ontologyagent.VersionDefinitionChanges reads them too),
+// The backend's cases (engine.VersionDefinitionChanges reads them too),
 // so the site and the Helix MCP name the same changes.
 type Stored = { format: "agent_bundle" | "foundry_v1"; definition: unknown };
 const { cases } = JSON.parse(
-  readFileSync("backend/ontologyagent/testdata/version_changes.json", "utf8"),
+  readFileSync("backend/ontology/engine/testdata/version_changes.json", "utf8"),
 ) as {
   cases: {
     name: string;
@@ -124,7 +124,7 @@ describe("unchanged", () => {
   });
 });
 
-// As the backend's ontologyagent.ItemsInWords (TestItemsInWords).
+// As the backend's engine.ItemsInWords (TestItemsInWords).
 describe("itemsInWords", () => {
   const items = [
     { kind: "type" as const, name: "A" },
@@ -154,7 +154,7 @@ describe("itemsInWords", () => {
   });
 });
 
-// As the backend's ontologyagent.DropsDecisions (TestDropsDecisions).
+// As the backend's engine.DropsDecisions (TestDropsDecisions).
 describe("dropsDecisions", () => {
   it("is an agent draft that lacks a type or a property", () => {
     expect(

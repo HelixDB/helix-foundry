@@ -1,7 +1,7 @@
 // When the reminders to try Foundry on a computer go, as Foundry's backend
-// schedules them (backend/reminder): every one at 09:00 on a weekday in the
+// schedules them (backend/onboarding/reminder): every one at 09:00 on a weekday in the
 // address's time zone. tests/unit/__fixtures__/reminder-schedule.json is the
-// backend's golden table (backend/reminder/testdata/schedule.json): copy it
+// backend's golden table (backend/onboarding/reminder/testdata/schedule.json): copy it
 // again when it changes, and tests/unit/reminders-mock.test.ts holds this to
 // it.
 
@@ -58,7 +58,7 @@ const weekend = (day: number) => {
 };
 
 /**
- * The zone a reminder is kept in, as backend/reminder's Zone keeps it: the
+ * The zone a reminder is kept in, as backend/onboarding/reminder's Zone keeps it: the
  * name trimmed, "UTC" for none, "Local", one over 64 bytes or one Go's
  * time.LoadLocation can't load, else the name as given. Go's names are
  * tzdata's files, so case counts and an offset (`+05:30`) is none, though

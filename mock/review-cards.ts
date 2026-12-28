@@ -4,12 +4,12 @@ import { cardId } from "../src/web/areas/reviews/cards";
 import type { ReviewDecision } from "../src/shared/wfe";
 
 // The review cards index's rules, as the backend's reviewcards package has
-// them (backend/reviewcards: build.go Build, draw.go Next, QuoteTarget,
+// them (backend/ontology/reviewcards: build.go Build, draw.go Next, QuoteTarget,
 // QuoteOrder and Rechecked): what each document's reviews make, one card a
 // decision, and how a load's spot checks are drawn. The mock builds a load's
 // cards from its graph on each call (./routes/review-cards.ts) rather than
 // keeping an index, so these rules are the whole of it.
-// backend/reviewcards/testdata/cards.json and names.json run against both
+// backend/ontology/reviewcards/testdata/cards.json and names.json run against both
 // (tests/unit/review-cards.test.ts), so the twins can't drift.
 
 /** A FoundryReview as the graph holds it, nothing of which is trusted (reviewcards.Review). */

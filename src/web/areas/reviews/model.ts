@@ -3,6 +3,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import type {
   DecisionApplied,
   FoundryPropValue,
+  FoundryReviewChoice,
   FoundryReviewDecision,
   ReviewDecision,
 } from "../../../shared/wfe";
@@ -858,6 +859,40 @@ export function matchesReview(d: ReviewDecision, s: Settle) {
       return false;
   }
 }
+
+/** The choice a saved decision made. */
+export const choiceOf = (d: FoundryReviewDecision): FoundryReviewChoice =>
+  d.kind === "release"
+    ? { release: { statementHash: d.statementHash } }
+    : d.kind === "reject" || d.kind === "withdraw"
+      ? { reject: { statementHash: d.statementHash } }
+      : d.kind === "prop"
+        ? { prop: d.value }
+        : d.entityKey
+          ? { resolve: { entityKey: d.entityKey } }
+          : { resolve: { notInData: true } };
+
+/**
+ * The decision `user` saved by making `choice` on review `s`, if any: what
+ * became of a choice whose answer never came back. Not another person's, nor
+ * one of another choice, nor an approval taken back.
+ *
+ * @example
+ * savedChoice([], release, { release: { statementHash: release.hash } }, "usr_ada"); // undefined
+ */
+export const savedChoice = (
+  decisions: readonly FoundryReviewDecision[],
+  s: Settle,
+  choice: FoundryReviewChoice,
+  user: string,
+): FoundryReviewDecision | undefined =>
+  decisions.find(
+    (d) =>
+      d.decidedByUserId === user &&
+      d.kind !== "withdraw" &&
+      (s.kind === "release" ? ofClaim(d, s) : matchesReview(d, s)) &&
+      JSON.stringify(choiceOf(d)) === JSON.stringify(choice),
+  );
 
 /**
  * How a person's saved approvals stand toward a held claim's card. `saved`

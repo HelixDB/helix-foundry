@@ -1,8 +1,8 @@
 // A WebVTT transcript (.vtt), as the WFE reads one: the backend's
-// transcript package (backend/transcript), ported line for line, so the
+// transcript package (backend/data/transcript), ported line for line, so the
 // website shows a transcript as ontologies read it and the mock's loads read
 // it as the WFE's do. Both read the backend's goldens
-// (backend/transcript/testdata, tests/unit/transcript.test.ts): a change
+// (backend/data/transcript/testdata, tests/unit/transcript.test.ts): a change
 // there fails here until this follows.
 
 /** One speaker's words, from when they started saying them. */

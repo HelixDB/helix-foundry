@@ -80,7 +80,7 @@ import { currentVersionOf, ontologyVersion } from "./ontology";
 import { manages } from "./workspaces";
 
 // The workspace's documents and document sets, as the backend's
-// api/documents.go and api/document_sets.go serve them: create (with
+// server/api/documents.go and server/api/document_sets.go serve them: create (with
 // a presigned PUT), the PUT itself (the mock's raw /__uploads/ handler,
 // standing in for S3 with CORS), :complete, list, read with the ontologies
 // it is associated with, :content, :bytes, rename, :move and delete; and

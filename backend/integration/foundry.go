@@ -19,9 +19,9 @@ import (
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
@@ -493,7 +493,7 @@ type FoundryVersionOutput struct {
 }
 
 // FoundryVersionChangesOutput is a version against the current version
-// (ontologyagent.VersionDefinitionChanges), each list in kind order, then by name.
+// (engine.VersionDefinitionChanges), each list in kind order, then by name.
 type FoundryVersionChangesOutput struct {
 	AgainstVersionID string                        `json:"against_version_id" jsonschema:"The current version, which it is compared with."`
 	AgainstVersion   int32                         `json:"against_version" jsonschema:"The current version's number."`
@@ -527,7 +527,7 @@ type FoundryVersionReadsOutput struct {
 }
 
 // FoundryVersionTableOutput is a synced table by the id an agent bundle names it by
-// (ontologyagent.TableSourceID). ConnectorID and Table are what generate_ontology's tables and
+// (engine.TableSourceID). ConnectorID and Table are what generate_ontology's tables and
 // helix_foundry_list_connectors call it.
 type FoundryVersionTableOutput struct {
 	SourceID    string `json:"source_id"`
@@ -1374,7 +1374,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"why a derived fact holds, and rule breaks, read from a load with its version's rules applied. "+
 				"1 to 20 reads in one call; "+toolFoundryReadGuide+" with a kind gives its JSON Schema. "+
 				"An entity is named by its id as reads return it, its key's plain values (such as {\"type\": \"Site\", \"key\": \"app.example.com\"}) or a name.")
-		readGraph.InputSchema = withItems(schemaFor[ReadFoundryGraphInput](), "reads", 1, ontologyagent.MaxReads)
+		readGraph.InputSchema = withItems(schemaFor[ReadFoundryGraphInput](), "reads", 1, engine.MaxReads)
 		addFoundryTool(s, server, identity, readGraph, s.ReadFoundryGraph)
 		no := false
 		addFoundryApps(server)
@@ -1809,11 +1809,11 @@ func (s *Service) GetFoundryVersion(
 }
 
 // tableSourceID is how a left-out entry starts when it is about a synced table: the table's
-// id (ontologyagent.TableSourceID), then the field when it names one.
+// id (engine.TableSourceID), then the field when it names one.
 var tableSourceID = regexp.MustCompile(`^src_[0-9a-f]{16}\b`)
 
 // nameVersionTables names the synced tables of an agent bundle read whole, which its
-// definition knows only by ontologyagent.TableSourceID: a hash no tool returns. The tables are
+// definition knows only by engine.TableSourceID: a hash no tool returns. The tables are
 // those of the version's generation, which a revision copies from its parent's.
 //   - version.Tables lists each with its id.
 //   - A left-out entry that starts with one's id gains its connector_id and table.
@@ -1838,7 +1838,7 @@ func (s *Service) nameVersionTables(ctx context.Context, identity *Identity, inp
 	byID := map[string]FoundryVersionTableOutput{}
 	for _, t := range response.GetGeneration().GetTables() {
 		table := FoundryVersionTableOutput{
-			SourceID: ontologyagent.TableSourceID(t.GetConnectorId(), t.GetTable()), ConnectorID: t.GetConnectorId(), Table: t.GetTable(),
+			SourceID: engine.TableSourceID(t.GetConnectorId(), t.GetTable()), ConnectorID: t.GetConnectorId(), Table: t.GetTable(),
 		}
 		byID[table.SourceID] = table
 		version.Tables = append(version.Tables, table)
@@ -1931,15 +1931,15 @@ func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) F
 func (s *Service) FoundryReadGuide(
 	_ context.Context, _ *Identity, _ *Call, input FoundryReadGuideInput,
 ) (FoundryReadGuideOutput, int, error) {
-	out := FoundryReadGuideOutput{ReadKinds: ontologyagent.ReadKinds, MaxReads: ontologyagent.MaxReads, Notes: readGuideNotes}
+	out := FoundryReadGuideOutput{ReadKinds: engine.ReadKinds, MaxReads: engine.MaxReads, Notes: readGuideNotes}
 	if input.Kind == "" {
 		out.Kinds = readGuide.kinds
-		return out, len(ontologyagent.ReadKinds), nil
+		return out, len(engine.ReadKinds), nil
 	}
 	schema, ok := readGuide.sections[input.Kind]
 	if !ok {
 		return FoundryReadGuideOutput{}, 0, detailedToolError{code: errCodeInvalidArguments, message: fmt.Sprintf(
-			"kind is one of %s", strings.Join(ontologyagent.ReadKinds, ", "))}
+			"kind is one of %s", strings.Join(engine.ReadKinds, ", "))}
 	}
 	out.Kind, out.Schema = input.Kind, schema
 	return out, 1, nil
@@ -1978,7 +1978,7 @@ func (s *Service) ReadFoundryGraph(
 		return ReadFoundryGraphOutput{}, 0, errCodeInvalidArguments
 	}
 	// Checked here too, so a malformed read says what is wrong with it.
-	if _, err := ontologyagent.ParseReads(string(reads)); err != nil {
+	if _, err := engine.ParseReads(string(reads)); err != nil {
 		return ReadFoundryGraphOutput{}, 0, detailedToolError{code: errCodeInvalidArguments, message: err.Error()}
 	}
 	req := &foundryv1.ReadFoundryGraphRequest{
@@ -2778,7 +2778,7 @@ func FoundryJobProgress(p *foundryv1.FoundryGraphJobProgress) *FoundryJobProgres
 // versionChanges is how v differs from its ontology's current version, as the caller reads
 // both: nil for a caller who reads part of a load, when v is current or nothing is, when the
 // caller may not read the ontology or the current version can't be read, and when the two
-// can't be compared (ontologyagent.VersionDefinitionChanges).
+// can't be compared (engine.VersionDefinitionChanges).
 func (s *Service) versionChanges(ctx context.Context, identity *Identity, input GetFoundryVersionInput, v *foundryv1.OntologyVersion) *FoundryVersionChangesOutput {
 	// A grantee reads part of a load and makes no version current: it is told nothing more.
 	if v.GetIsCurrent() || identity.IsGrantee != nil && identity.IsGrantee(ctx) {
@@ -2797,11 +2797,11 @@ func (s *Service) versionChanges(ctx context.Context, identity *Identity, input 
 	if err != nil {
 		return nil
 	}
-	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current.GetVersion()), storedVersion(v))
+	changes, ok := engine.VersionDefinitionChanges(storedVersion(current.GetVersion()), storedVersion(v))
 	if !ok {
 		return nil
 	}
-	items := func(list []ontologyagent.DefinitionItem) []FoundryDefinitionItemOutput {
+	items := func(list []engine.DefinitionItem) []FoundryDefinitionItemOutput {
 		out := make([]FoundryDefinitionItemOutput, 0, len(list))
 		for _, item := range list {
 			out = append(out, FoundryDefinitionItemOutput{Kind: string(item.Kind), Name: item.Name})
@@ -2815,7 +2815,7 @@ func (s *Service) versionChanges(ctx context.Context, identity *Identity, input 
 }
 
 // storedVersion is v as the store holds it, its definition whole, for what reads a stored
-// version (ontologyagent.VersionDefinitionChanges).
+// version (engine.VersionDefinitionChanges).
 func storedVersion(v *foundryv1.OntologyVersion) *foundrymodel.OntologyVersion {
 	out := &foundrymodel.OntologyVersion{ID: v.GetId(), Version: int(v.GetVersion()), Format: foundrymodel.OntologyFormatFoundryV1}
 	if v.GetFormat() == foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE {
@@ -2863,7 +2863,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 		}
 		// Mappings that can't be read don't say which sets are read: nothing is said of it.
 		mappings, _ := definition["mappings_toml"].(string)
-		if routes, err := ontologyagent.ParseDocumentRoutes(mappings); err == nil {
+		if routes, err := engine.ParseDocumentRoutes(mappings); err == nil {
 			reads := &FoundryVersionReadsOutput{ReadSetIDs: []string{}, UnreadSetIDs: []string{}}
 			for _, set := range out.DocumentSetIDs {
 				if routes.Routes(set) {
@@ -2885,7 +2885,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 		stored.GenerationID = new(v.GetGenerationId())
 	}
 	// The backend refuses a definition that doesn't read as an internal error.
-	refusal, err := ontologyagent.LoadRefusal(stored)
+	refusal, err := engine.LoadRefusal(stored)
 	if err != nil {
 		refusal = "Foundry can't read this version's definition"
 	}
@@ -3057,7 +3057,7 @@ func extractionErrorMessage(x *foundryv1.FoundryExtractionError, doc *foundryv1.
 			why = "Foundry couldn't read its text."
 		}
 	case c == foundrymodel.FoundryExtractionModel && x.GetModelFailure() != "":
-		why = cmp.Or(modelFailureMessages[ai.UnreadReason(ontologyagent.ModelFailure(x.GetModelFailure()))], extractionErrorMessages[c])
+		why = cmp.Or(modelFailureMessages[ai.UnreadReason(engine.ModelFailure(x.GetModelFailure()))], extractionErrorMessages[c])
 	default:
 		why = extractionErrorMessages[c]
 	}
@@ -3065,7 +3065,7 @@ func extractionErrorMessage(x *foundryv1.FoundryExtractionError, doc *foundryv1.
 		return why
 	}
 	// A model failure whose class wasn't kept is read again as those Helix reads again on its own.
-	if c == foundrymodel.FoundryExtractionModel && ai.Rereads(ontologyagent.ModelFailure(x.GetModelFailure())) {
+	if c == foundrymodel.FoundryExtractionModel && ai.Rereads(engine.ModelFailure(x.GetModelFailure())) {
 		return why + " Helix tries again on its own."
 	}
 	return why + " The next load tries again."
@@ -3165,7 +3165,7 @@ func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 	if q.GetResultJson() != "" {
 		// A result's outputs are up to 512 KiB of rows for the website's visuals, so a question
 		// stays a few KB of tool output: get_question adds its visuals' outputs only when asked.
-		out.Result = UntrustedJSON(string(ontologyagent.WithoutOutputs(json.RawMessage(q.GetResultJson()))))
+		out.Result = UntrustedJSON(string(engine.WithoutOutputs(json.RawMessage(q.GetResultJson()))))
 	}
 	return out
 }
@@ -3226,7 +3226,7 @@ type ReadGuideSections struct {
 
 // ReadGuide is a read_request.json's ReadItem split by kind: each branch of its oneOf, with
 // every definition the branch uses and none of the request's envelope, so the guide can't
-// drift from what ontologyagent.ParseReads and the agent accept, and no one section holds all
+// drift from what engine.ParseReads and the agent accept, and no one section holds all
 // of them.
 func ReadGuide(requestSchema []byte) (ReadGuideSections, error) {
 	var request struct {
