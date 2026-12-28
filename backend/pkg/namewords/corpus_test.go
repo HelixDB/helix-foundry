@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/pkg/namewords"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +30,7 @@ type entry struct {
 func TestCorpusIsThePinnedContracts(t *testing.T) {
 	copied, err := os.ReadFile("testdata/CONTRACT")
 	require.NoError(t, err)
-	assert.Equal(t, ontologyagent.ContractVersion, strings.TrimSpace(string(copied)),
+	assert.Equal(t, engine.ContractVersion, strings.TrimSpace(string(copied)),
 		"testdata/word_corpus.json is the engine's of another contract: copy it again (testdata/README.md)")
 }
 

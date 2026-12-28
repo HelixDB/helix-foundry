@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/reviewadvice"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewadvice"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 

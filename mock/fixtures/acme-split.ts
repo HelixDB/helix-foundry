@@ -1,7 +1,7 @@
 import type { OntologyPartition } from "../../src/shared/wfe";
 
 /**
- * The sample company's draft (backend/sample/acme.json) in three subgraphs
+ * The sample company's draft (backend/onboarding/sample/acme.json) in three subgraphs
  * with a core: the worked split of the engine contract (3.2). Kept apart
  * from the mock's fixtures, so the stack test imports it without the mock.
  */

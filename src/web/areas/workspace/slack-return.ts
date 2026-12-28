@@ -20,7 +20,7 @@
 // page). Small and free of the area's other modules: the root layout
 // imports it.
 
-/** The app's link tokens: "hx_sl_" and base64url (backend api/slack.go). */
+/** The app's link tokens: "hx_sl_" and base64url (backend server/api/slack.go). */
 export const SLACK_LINK_TOKEN_PREFIX = "hx_sl_";
 /** A kept return is dropped after this: a link token and a state live ten minutes. */
 export const SLACK_RETURN_TTL_MS = 10 * 60_000;

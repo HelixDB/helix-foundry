@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/local"
+	"github.com/helixdb/helix-foundry/backend/host/local"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 

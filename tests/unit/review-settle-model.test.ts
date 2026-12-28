@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { choicesOf } from "@/web/areas/reviews/choices";
 import * as model from "@/web/areas/reviews/model";
 import type { EntityRow } from "@/web/areas/explore/model";
-import type { FoundryPropValue, ReviewDecision } from "@/shared/wfe";
+import type {
+  FoundryPropValue,
+  FoundryReviewChoice,
+  FoundryReviewDecision,
+  ReviewDecision,
+} from "@/shared/wfe";
 
 const customer = (key: string, name: string, dbId = 1): EntityRow => ({
   dbId,
@@ -120,6 +125,31 @@ describe("a held claim", () => {
       expect(model.matchesReview({ ...decided, ...other }, release)).toBe(
         false,
       );
+  });
+  it("finds the choice a person saved on it, and only theirs", () => {
+    const mine = { ...decided, id: "d1", decidedByUserId: "me" },
+      approve = { release: { statementHash: mine.statementHash } };
+    const saved = (d: object, choice: FoundryReviewChoice = approve) =>
+      model.savedChoice([{ ...mine, ...d }], release, choice, "me")?.id;
+    expect(saved({})).toBe("d1");
+    // A rebuild moves keys: what it reads at its place is the claim's too.
+    expect(saved({ claimKey: "b".repeat(64) })).toBe("d1");
+    for (const other of [
+      { decidedByUserId: "them" },
+      { statementHash: "c".repeat(64) },
+      { docId: "other" },
+      { claimStart: 5 },
+      // An approval taken back is no saved choice, nor is a rejection one.
+      { kind: "withdraw" },
+      { kind: "reject" },
+    ])
+      expect(saved(other)).toBeUndefined();
+    expect(
+      saved(
+        { kind: "reject" },
+        { reject: { statementHash: mine.statementHash } },
+      ),
+    ).toBe("d1");
   });
   it("says when reviews at one place state different things", () => {
     const review = (name: string) =>
@@ -799,6 +829,43 @@ describe("review choices", () => {
     expect(model.matchesReview(v, s)).toBe(false);
     expect(model.matchesReview(d, p)).toBe(false);
     expect(model.matchesReview(d, { kind: "stale" })).toBe(false);
+  });
+  it("finds the name's record or the value a person saved, not another choice's", () => {
+    const at = { type: "Customer", decidedByUserId: "me" };
+    const link = {
+      ...at,
+      id: "link",
+      kind: "resolve" as const,
+      docId: "doc",
+      normName: "globexx corporation",
+      entityKey: "scus_GLOBEX01",
+    };
+    const none = { ...link, id: "none", entityKey: undefined };
+    const value = {
+      ...at,
+      id: "value",
+      kind: "prop" as const,
+      entityKey: "scus_GLOBEX01",
+      prop: "currency",
+      value: { integer: "0" },
+    };
+    const saved = (
+      d: FoundryReviewDecision,
+      s: model.Settle,
+      choice: FoundryReviewChoice,
+    ) => model.savedChoice([d], s, choice, "me")?.id;
+    const s = review.settle!,
+      p = conflict.settle!;
+    const linked = { resolve: { entityKey: "scus_GLOBEX01" } },
+      other = { resolve: { entityKey: "scus_GLOBAL02" } },
+      notInData = { resolve: { notInData: true as const } };
+    expect(saved(link, s, linked)).toBe("link");
+    expect(saved(link, s, other)).toBeUndefined();
+    expect(saved(link, s, notInData)).toBeUndefined();
+    expect(saved(none, s, notInData)).toBe("none");
+    expect(saved(value, p, { prop: { integer: "0" } })).toBe("value");
+    expect(saved(value, p, { prop: { boolean: false } })).toBeUndefined();
+    expect(saved(link, p, linked)).toBeUndefined();
   });
 });
 

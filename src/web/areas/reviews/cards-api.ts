@@ -16,8 +16,8 @@ import { api } from "../../api";
 import { useWorkspace } from "../../ui";
 import { APPLY_POLL_MS, waiting } from "./model";
 
-// The review cards index's reads (backend/reviewcards, served by
-// api/review_cards.go): each current load's open count (the summary), the
+// The review cards index's reads (backend/ontology/reviewcards, served by
+// server/api/review_cards.go): each current load's open count (the summary), the
 // walk's cards a page at a time, its spot checks, and the walk's own
 // decisions by id. Counting and ordering are the index's, so no page reads
 // a load's reviews to count them.

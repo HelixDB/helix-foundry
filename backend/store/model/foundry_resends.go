@@ -208,7 +208,7 @@ func (s FoundryReleaseStatus) Waits() bool {
 }
 
 // The reasons the backend gives a refused release; the others are the
-// engine's (ontologyagent.ReleaseOutcome.Reason), stored as they came.
+// engine's (engine.ReleaseOutcome.Reason), stored as they came.
 const (
 	// FoundryReleaseNotReplayed: the engine sent no event for the document
 	// and ended budget_exhausted, so applying the approval would have cost a

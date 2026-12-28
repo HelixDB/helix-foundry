@@ -1612,7 +1612,10 @@ describe("testing and creating", () => {
       call("GET", `${base()}/connectors/${made.id}`),
     );
     // The columns are the backend's (triple_whale.go's Discover).
-    const source = readFileSync("backend/connector/triple_whale.go", "utf8"),
+    const source = readFileSync(
+        "backend/data/connector/triple_whale.go",
+        "utf8",
+      ),
       discover = source.slice(
         source.indexOf("func (k *tripleWhaleKind) Discover"),
         source.indexOf("type tripleWhalePreview struct"),
@@ -1664,7 +1667,7 @@ describe("testing and creating", () => {
     ).connector;
     // Every column the backend's tables declare, and no other.
     const source = ["paypal.go", "paypal_reporting.go"]
-      .map((file) => readFileSync(`backend/connector/${file}`, "utf8"))
+      .map((file) => readFileSync(`backend/data/connector/${file}`, "utf8"))
       .join("\n");
     const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
       (m) => m[1]!,
@@ -1698,7 +1701,10 @@ describe("testing and creating", () => {
     });
     const test = (config: unknown) =>
       call("POST", `${base()}/connectors:test`, { config });
-    const source = readFileSync("backend/connector/microsoft_ads.go", "utf8")
+    const source = readFileSync(
+      "backend/data/connector/microsoft_ads.go",
+      "utf8",
+    )
       // A string Go joins over two lines, as one.
       .replaceAll(/" ?\+\n\s*"/g, "");
     for (const config of [

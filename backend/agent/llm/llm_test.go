@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // local dials anything, as a local install's rules let it: the fake
@@ -234,7 +234,7 @@ func TestNewBindsEveryKind(t *testing.T) {
 		{ai.Bedrock{Region: "us-east-1"}, ai.Roles{Ask: ai.Model{Name: "global.anthropic.claude-sonnet-5-5", Price: ai.PriceTable{}}}, &converseModel{}},
 		{ai.Cohere{}, ai.Roles{Ask: ai.Model{Name: "command-a-03-2025", Price: ai.PriceRates{Input: 2500, Output: 10000}}}, &chatModel{}},
 	} {
-		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: ontologyagent.NewModelKey("k")}, catalog, Pick{})
+		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: engine.NewModelKey("k")}, catalog, Pick{})
 		require.NoError(t, err, "%T", c.provider)
 		assert.IsType(t, c.want, b.Model, "%T", c.provider)
 	}
@@ -291,7 +291,7 @@ func TestNewForBindsTheRolesModel(t *testing.T) {
 	require.NoError(t, err)
 	roles := ai.Roles{Draft: ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}}, Ask: ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}},
 		Extract: ai.Model{Name: "cheap", Price: ai.PriceRates{Input: 100, Output: 400}}, Verify: ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}}}
-	r := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: roles}, Key: ontologyagent.NewModelKey("k")}
+	r := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: roles}, Key: engine.NewModelKey("k")}
 	b, err := NewFor(r, catalog, ai.RoleExtract)
 	require.NoError(t, err)
 	assert.Equal(t, "cheap", b.Model.(*responsesModel).model)
@@ -456,7 +456,7 @@ func TestImagesGoOnlyOnTheWiresThatTakeThem(t *testing.T) {
 		{ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: 4}, free, ""},
 		{ai.Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: 65536}, free, ""},
 	} {
-		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: ontologyagent.NewModelKey("k")}, catalog, Pick{})
+		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: engine.NewModelKey("k")}, catalog, Pick{})
 		require.NoError(t, err, "%T", c.provider)
 		got, err := body(b.Model)
 		assert.Equal(t, c.want != "", TakesImages(c.provider.Kind()), "%T", c.provider)

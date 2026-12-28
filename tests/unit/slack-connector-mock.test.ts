@@ -8,7 +8,7 @@ import { handleSlackPage } from "../../mock/routes/slack";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Slack data connector on Helix's Slack app
-// (mock/routes/data.ts, slack.ts), as the backend's api/slack_connector.go
+// (mock/routes/data.ts, slack.ts), as the backend's server/api/slack_connector.go
 // answers: the Slack kind's setup, binding a connection with its refusals,
 // its status and backfill, a token's staged switch and its flip, Switch
 // now, back to a token, Slack's messages, an install's permissions,

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // FoundryAgentRuntime is who runs a thread's turns. A thread keeps the

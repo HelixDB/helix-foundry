@@ -9,7 +9,7 @@ import * as subgraphs from "./subgraphs";
 // A subgraph plan as the site reads it (contract 4.49.0, wfe.ts "Ontology:
 // subgraphs"): what each entry's lane shows, what a hold says and offers,
 // what the estimate comes to, a version's subgraph's status, a subgraph's
-// hue, and the backend's plan checks (backend/ontologyplan Validate and
+// hue, and the backend's plan checks (backend/ontology/draftplan Validate and
 // Expand) ported word for word so a form shows them before it sends. Pure:
 // nothing here reads the network, storage or the clock, trusts a shape the
 // engine wrote, or throws.
@@ -435,7 +435,7 @@ function waitWords(secs: number) {
 
 /**
  * What a plan is expected to cost and take, in a line, and what the rates
- * came from (the backend's ontologyplan.StepRates): the workspace's own
+ * came from (the backend's draftplan.StepRates): the workspace's own
  * subgraph drafts (`measured`); else its whole drafts (3 or more
  * `samples`), whose spend is scaled up as a subgraph draft spends more a
  * source; else the defaults. Null without an estimate.
@@ -725,7 +725,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
 
 /**
  * Every reason the WFE would refuse `plan` over `base` (CreateOntologyPlan,
- * UpdateOntologyPlan: backend/ontologyplan Validate), in its words, in its
+ * UpdateOntologyPlan: backend/ontology/draftplan Validate), in its words, in its
  * order: the plan's own first, then each entry's, then the tables a run
  * reads, then dependents. The backend answers only the first; a form shows
  * each beside what it is about. Expand a plan first (expandPlan), as the

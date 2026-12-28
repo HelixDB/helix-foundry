@@ -28,8 +28,8 @@ What agents told us through `helix_feedback`, what each report comes down to in 
 By where the fault lives, so each cut can be built, reviewed and rolled back on its own:
 
 1. **What the MCP says** (`backend/integration`): output fields, descriptions and one operation. Additive for agents, no SQL.
-2. **What the API reads** (`backend/api`, the proto): three additive proto fields (`OntologyGeneration.queue_ahead`, `FoundryReview.row` with its `FoundryReviewRow` message, `FoundryReview.not_approvable`). No new RPC, so hosted's authz registry, `access/rules.go` and `local/methods.go` are untouched.
-3. **What the workers and the store record** (`backend/workers`, `backend/store`): shared SQL changes on purpose. Five statements change (`claimLease`'s claim, the question's claim, a generation's retry, its failure and its cancel) and two are new (the lapsed claim's message, the count of generations ahead). No migration. `ReadStore` gains `CountOntologyGenerationsAhead`, which a host's own store type must have unless it embeds `Unimplemented`.
+2. **What the API reads** (`backend/server/api`, the proto): three additive proto fields (`OntologyGeneration.queue_ahead`, `FoundryReview.row` with its `FoundryReviewRow` message, `FoundryReview.not_approvable`). No new RPC, so hosted's authz registry, `workspace/access/rules.go` and `local/methods.go` are untouched.
+3. **What the workers and the store record** (`backend/server/workers`, `backend/store`): shared SQL changes on purpose. Five statements change (`claimLease`'s claim, the question's claim, a generation's retry, its failure and its cancel) and two are new (the lapsed claim's message, the count of generations ahead). No migration. `ReadStore` gains `CountOntologyGenerationsAhead`, which a host's own store type must have unless it embeds `Unimplemented`.
 4. **What agents are told** (the site's prompts, tool descriptions).
 5. **Other repositories**: capacity (helix-hyperscale), the skills (HelixDB/skills), the Analyst's dates, search order and per-statement approvals (the engine).
 
