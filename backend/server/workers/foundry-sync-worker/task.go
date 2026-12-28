@@ -346,7 +346,9 @@ func (t *Task) sweepTemp(ctx context.Context) {
 // drain claims due syncs while a slot is free, each run in a slot of its
 // own, until none is due; the next tick claims again. A workspace runs at
 // most foundry.sync.max_running_per_workspace syncs of a class at once,
-// whichever workers run them (ClaimConnectorSync).
+// whichever workers run them (ClaimConnectorSync). Each claim has a lease
+// owner of its own, so an attempt whose lease ran out is refused every write
+// once the sync is claimed again, by this worker too.
 func (t *Task) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		select {
@@ -354,7 +356,7 @@ func (t *Task) drain(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
-		claimed, err := t.queue.ClaimConnectorSync(ctx, t.workerID, t.cfg.Lease, t.cfg.MaxRunningPerWorkspace)
+		claimed, err := t.queue.ClaimConnectorSync(ctx, id.NewLeaseOwner(t.workerID), t.cfg.Lease, t.cfg.MaxRunningPerWorkspace)
 		if err != nil || claimed == nil {
 			<-t.slots
 			if err != nil {
@@ -371,7 +373,7 @@ func (t *Task) drain(ctx context.Context) {
 }
 
 // process runs one attempt while renewing its lease, then records the outcome.
-// Losing the lease cancels the attempt: another worker owns the sync now.
+// Losing the lease cancels the attempt: another claim owns the sync now.
 //
 // A sync claimed past its last attempt is not run. Only an attempt whose end
 // was never recorded comes back past the last: its lease ran out, most likely
@@ -417,7 +419,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 	} else {
 		runCtx, cancel := context.WithTimeout(ctx, t.cfg.Timeout)
 		defer cancel()
-		stopRenewing := t.renewLease(runCtx, cancel, sync.ID)
+		stopRenewing := t.renewLease(runCtx, cancel, sync)
 		result, err = t.runner.Run(runCtx, sync)
 		if lost := stopRenewing(); lost {
 			// Cancelled (CancelConnectorSync), or another worker holds it
@@ -431,7 +433,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 			// The worker is stopping and cut the attempt short; what it
 			// wrote, a later attempt writes again.
 			if err := t.persist(ctx, func(ctx context.Context) error {
-				return t.queue.RequeueConnectorSync(ctx, sync.ID, t.workerID)
+				return t.queue.RequeueConnectorSync(ctx, sync.ID, *sync.LeaseOwner)
 			}); err != nil {
 				log.From(ctx).Warn("give back a connector sync failed", "sync", sync.ID, "err", err)
 				if errors.Is(err, store.ErrNotFound) {
@@ -447,7 +449,7 @@ func (t *Task) process(ctx context.Context, sync *model.ConnectorSync) {
 	outcome := t.outcome(ctx, sync, result, err)
 	rows := result.Rows
 	if err := t.persist(ctx, func(ctx context.Context) error {
-		return t.queue.FinishConnectorSync(ctx, sync.ID, t.workerID, outcome)
+		return t.queue.FinishConnectorSync(ctx, sync.ID, *sync.LeaseOwner, outcome)
 	}); err != nil {
 		log.From(ctx).Warn("finish connector sync failed", "sync", sync.ID, "err", err)
 		if errors.Is(err, store.ErrNotFound) {
@@ -527,10 +529,10 @@ func (t *Task) persist(ctx context.Context, write func(context.Context) error) e
 	return err
 }
 
-// renewLease renews syncID's lease every third of it until stop, and cancels
+// renewLease renews the claimed sync's lease every third of it until stop, and cancels
 // the attempt once a renewal finds the lease gone: the sync was cancelled, or
-// its lease ran out and another worker took it. stop says whether it did.
-func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID string) (stop func() (lost bool)) {
+// its lease ran out and another claim took it. stop says whether it did.
+func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, claimed *model.ConnectorSync) (stop func() (lost bool)) {
 	done := make(chan struct{})
 	var lost atomic.Bool
 	var wg sync.WaitGroup
@@ -546,15 +548,15 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				err := t.queue.RenewConnectorSyncLease(ctx, syncID, t.workerID, t.cfg.Lease)
+				err := t.queue.RenewConnectorSyncLease(ctx, claimed.ID, *claimed.LeaseOwner, t.cfg.Lease)
 				if errors.Is(err, store.ErrNotFound) {
-					log.From(ctx).Warn("connector sync lease lost", "sync", syncID)
+					log.From(ctx).Warn("connector sync lease lost", "sync", claimed.ID)
 					lost.Store(true)
 					cancel()
 					return
 				}
 				if err != nil {
-					log.From(ctx).Warn("renew connector sync lease failed", "sync", syncID, "err", err)
+					log.From(ctx).Warn("renew connector sync lease failed", "sync", claimed.ID, "err", err)
 				}
 			}
 		}
