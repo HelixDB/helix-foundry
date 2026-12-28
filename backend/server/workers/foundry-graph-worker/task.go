@@ -444,49 +444,18 @@ func (t *Task) finish(ctx context.Context, job *model.FoundryGraphJob, outcome m
 // began just before the attempt.
 func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID string) (stop func()) {
 	held := t.cfg.Lease - time.Duration(t.cfg.HelixTimeoutSecs)*time.Second
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(held / 3)
-		defer ticker.Stop()
-		deadline := time.Now().Add(held)
-		fence := time.NewTimer(held)
-		defer fence.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-fence.C:
-				log.From(ctx).Warn("graph job lease could lapse; stopping the attempt", "job", jobID)
-				cancel()
-				return
-			case <-ticker.C:
-				renewed := time.Now()
-				renewCtx, cancelRenew := context.WithDeadline(ctx, deadline)
-				err := t.queue.RenewFoundryGraphJobLease(renewCtx, jobID, t.workerID, t.cfg.Lease)
-				cancelRenew()
-				switch {
-				case errors.Is(err, foundrystore.ErrNotFound):
-					log.From(ctx).Warn("graph job lease lost", "job", jobID)
-					cancel()
-					return
-				case err != nil:
-					log.From(ctx).Warn("renew graph job lease failed", "job", jobID, "err", err)
-				default:
-					deadline = renewed.Add(held)
-					fence.Reset(time.Until(deadline))
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	renewing := kit.Lease{
+		Every: held / 3, Fence: held,
+		Gone:   foundrystore.ErrNotFound,
+		Lost:   "graph job lease lost",
+		Lapsed: "graph job lease could lapse; stopping the attempt",
+		Failed: "renew graph job lease failed",
+		Attrs:  []any{"job", jobID},
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewFoundryGraphJobLease(ctx, jobID, t.workerID, t.cfg.Lease)
+		},
+	}.Hold(ctx, cancel)
+	return func() { renewing() }
 }
 
 // outcome decides what an attempt leaves behind: success, a budget stop

@@ -340,46 +340,17 @@ func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome
 func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop func()) {
 	held := t.cfg.Lease * 2 / 3
 	every := min(held/3, maxRenewEvery)
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(every)
-		defer ticker.Stop()
-		fence := time.NewTimer(held)
-		defer fence.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-fence.C:
-				log.From(ctx).Warn("agent turn lease could lapse; stopping the attempt", "turn", id)
-				lost()
-				return
-			case <-ticker.C:
-				renewed := time.Now()
-				renewCtx, cancel := context.WithTimeout(ctx, every)
-				err := t.queue.RenewFoundryAgentTurnLease(renewCtx, id, t.workerID, t.cfg.Lease)
-				cancel()
-				switch {
-				case errors.Is(err, foundrystore.ErrNotFound):
-					lost()
-					return
-				case err != nil:
-					log.From(ctx).Warn("renew agent turn lease failed", "turn", id, "err", err)
-				default:
-					fence.Reset(time.Until(renewed.Add(held)))
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	renewing := kit.Lease{
+		Every: every, RenewWithin: every, Fence: held,
+		Gone:   foundrystore.ErrNotFound,
+		Lapsed: "agent turn lease could lapse; stopping the attempt",
+		Failed: "renew agent turn lease failed",
+		Attrs:  []any{"turn", id},
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewFoundryAgentTurnLease(ctx, id, t.workerID, t.cfg.Lease)
+		},
+	}.Hold(ctx, lost)
+	return func() { renewing() }
 }
 
 // lostFlag records that an attempt lost its lease.

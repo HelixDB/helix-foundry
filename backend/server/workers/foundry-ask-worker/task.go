@@ -311,46 +311,17 @@ func (t *Task) settle(ctx context.Context, q *model.FoundryQuestion, outcome mod
 func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop func()) {
 	held := t.cfg.Lease - time.Duration(t.cfg.HelixTimeoutSecs)*time.Second
 	every := min(held/3, maxRenewEvery)
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(every)
-		defer ticker.Stop()
-		fence := time.NewTimer(held)
-		defer fence.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-fence.C:
-				log.From(ctx).Warn("question lease could lapse; stopping the attempt", "question", id)
-				lost()
-				return
-			case <-ticker.C:
-				renewed := time.Now()
-				renewCtx, cancel := context.WithTimeout(ctx, every)
-				err := t.queue.RenewFoundryQuestionLease(renewCtx, id, t.workerID, t.cfg.Lease)
-				cancel()
-				switch {
-				case errors.Is(err, foundrystore.ErrNotFound):
-					lost()
-					return
-				case err != nil:
-					log.From(ctx).Warn("renew question lease failed", "question", id, "err", err)
-				default:
-					fence.Reset(time.Until(renewed.Add(held)))
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	renewing := kit.Lease{
+		Every: every, RenewWithin: every, Fence: held,
+		Gone:   foundrystore.ErrNotFound,
+		Lapsed: "question lease could lapse; stopping the attempt",
+		Failed: "renew question lease failed",
+		Attrs:  []any{"question", id},
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewFoundryQuestionLease(ctx, id, t.workerID, t.cfg.Lease)
+		},
+	}.Hold(ctx, lost)
+	return func() { renewing() }
 }
 
 // outcome decides what an attempt leaves behind: its result, a failure for
