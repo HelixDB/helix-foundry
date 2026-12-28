@@ -922,7 +922,7 @@ const soonAgain = time.Hour
 // failures is tried again soonAgain when it may pass. None waits in a sync
 // asked to read in full, as after the connection's settings change.
 func (r *run) waits(table string) bool {
-	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull {
+	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
 		return false
 	}
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]
@@ -960,7 +960,8 @@ func (r *run) waits(table string) bool {
 //   - a full read that stopped at the limit records that read
 //     (reconciled_at, after the snapshot's synced_at: overLimit), so its
 //     next is a reconcile interval away, and a pushed table, never
-//     reconciled, isn't read in full again;
+//     reconciled, isn't read in full again. One this sync owes a full
+//     read keeps owing it (owes): the next sync's read says the same;
 //   - changes that took the table over the limit owe a reconcile, which
 //     says whether it still is, unless its last full read already stopped
 //     at the limit: its snapshot then waits for that interval, missing
@@ -995,7 +996,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	r.keep(p)
 	var at *time.Time
 	switch {
-	case f.cause == tableOverInFull:
+	case f.cause == tableOverInFull && !r.owes(f.table):
 		now := r.s.now()
 		at = &now
 	case f.cause == tableOverInMerge && overLimit(p):
@@ -1053,15 +1054,27 @@ func (r *run) result(res Result) Result {
 	return res
 }
 
+// owes reports a table an earlier attempt of this sync wrote that still owes
+// a full read, as one published short of its source does (publishFull). No
+// attempt may end the sync as a success over it, so only a full read that
+// finds nothing missing, or the sync's stored end (Result.Settled), clears it,
+// and none of its reads waits (waits).
+// A merge or a failed read may leave a whole table owing too: that costs one
+// full read more.
+func (r *run) owes(table string) bool {
+	p := r.previous[table]
+	return p != nil && p.SyncID == r.sync.ID && p.ReconciledAt == nil
+}
+
 // done reports a table this sync already wrote on an earlier attempt, which
-// is not read again, unless it still owes a full read, as one written short
-// of its source does (publishFull). A followed table is read again, since this
-// attempt's cursor is later than the one the earlier attempt read up to,
-// unless the read resumes at that attempt's cursor (resume). A table of a
-// read at one snapshot of its source is kept too, though it shows the earlier
-// attempt's moment rather than the rest's (readTables).
+// is not read again, unless it still owes a full read (owes). A followed table
+// is read again, since this attempt's cursor is later than the one the
+// earlier attempt read up to, unless the read resumes at that attempt's cursor
+// (resume). A table of a read at one snapshot of its source is kept too,
+// though it shows the earlier attempt's moment rather than the rest's
+// (readTables).
 func (r *run) done(table string, followed bool) bool {
-	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID && p.ReconciledAt != nil {
+	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID && !r.owes(table) {
 		r.keep(p)
 		return true
 	}
@@ -1250,6 +1263,15 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
+		// First, since once the last table is published no retry reads these again.
+		for _, table := range tables {
+			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
+				r.shortTable(table.Name, d.short)
+				if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+					return published(err, "owe table "+table.Name+" a reconcile")
+				}
+			}
+		}
 		var over []string
 		for _, table := range read {
 			// The writer that hit a limit names the table that went over it.
@@ -1285,14 +1307,6 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			done++
 			tablesDone()
 		}
-		for _, table := range tables {
-			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
-				r.shortTable(table.Name, d.short)
-				if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-					return published(err, "owe table "+table.Name+" a reconcile")
-				}
-			}
-		}
 		return nil
 	}
 	return nil
@@ -1325,7 +1339,10 @@ type passWriter struct {
 	table string
 	err   error
 	kept  []snapshot.Where
-	short string
+	// short is what the source counts beyond this read, and uncounted that
+	// its count couldn't be read (connector.Shortfaller).
+	short     string
+	uncounted bool
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -1352,6 +1369,9 @@ type passWriter struct {
 
 // Short keeps what the source counts beyond this read (connector.Shortfaller).
 func (w *passWriter) Short(why string) { w.short = why }
+
+// Uncounted keeps that nothing says whether this read is short.
+func (w *passWriter) Uncounted() { w.uncounted = true }
 
 // FailTable stops this table alone, as a limit does (connector.TableFailer):
 // limitFailure reads err once the pass ends. A writer that already met a
@@ -1465,6 +1485,9 @@ func (d *discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 // Short keeps the shortfall: the earlier attempt's own is gone with it, and
 // what it published may miss the same rows (connector.Shortfaller).
 func (d *discard) Short(why string) { d.short = why }
+
+// Uncounted changes nothing: the table kept owes no full read (run.done).
+func (d *discard) Uncounted() {}
 
 // FailTable drops nothing: the table is already published.
 func (d *discard) FailTable(*connector.TableLimitError) error { return nil }
@@ -1718,6 +1741,9 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		Columns: jsonArray(columns), PrimaryKey: jsonArray(written.PrimaryKey), ForeignKeys: jsonArray(written.ForeignKeys),
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: reconciled, ContentDigest: digest, ReconciledAt: &reconciled,
 		SourceScope: r.scopes[table.Name],
+	}
+	if pw.short == "" && pw.uncounted && r.owes(table.Name) {
+		pw.short = "an earlier attempt read fewer rows than the source counts, and the count could not be read again to check this one"
 	}
 	if pw.short != "" {
 		r.shortTable(table.Name, pw.short)

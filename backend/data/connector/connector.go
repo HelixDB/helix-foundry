@@ -215,6 +215,10 @@ type TableFailer interface {
 // unless this one already did for that.
 type Shortfaller interface {
 	Short(why string)
+	// Uncounted says the source's count could not be read, so nothing says
+	// whether the read is short. It fails only a retry of a sync that already
+	// published the table short.
+	Uncounted()
 }
 
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -2075,6 +2076,7 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 	for name, gone := range map[string]bool{"": false, " and the source can't read it for now": true} {
 		t.Run("after a retry whose failed read has a spaced table wait"+name, func(t *testing.T) {
 			kind := newPassKind(connector.CaptureCursor)
+			kind.start = json.RawMessage(`{"at":"c0"}`) // an object, which keeps the tries
 			f, sync := published(t, kind, spacedPeople{kind})
 			over(t, f, kind, sync)
 			tables := kind.discovery.Tables
