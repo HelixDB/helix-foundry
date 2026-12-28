@@ -190,10 +190,12 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		// A counted table this sync published owes this read, kept or not,
 		// until it is known: an attempt lost once it finds the table short leaves that to
-		// the next, which else might keep it, or read only its changes.
+		// the next, which else might keep it, or read only its changes. One an
+		// attempt could not read (longAgo) already owes a full read, and was
+		// published whole: it owes as short only once found so, below.
 		var again []string
 		for _, table := range tables {
-			if p := r.previous[table.Name]; r.counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
+			if p := r.previous[table.Name]; r.counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) && !p.ReconciledAt.Equal(longAgo) {
 				again = append(again, table.Name)
 			}
 		}
@@ -204,6 +206,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
 		var kept []*model.ConnectorTable
+		var found []string // short, and not yet stored as such
 		for _, table := range tables {
 			p := r.previous[table.Name]
 			ours := p != nil && p.SyncID == r.sync.ID
@@ -227,7 +230,15 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			if why != "" && ours {
 				r.shortTable(table.Name, why)
-				p.ReconciledAt = nil // as stored above, for owes
+				if !slices.Contains(again, table.Name) && !r.owes(table.Name) {
+					found = append(found, table.Name)
+				}
+				p.ReconciledAt = nil // as stored above or below, for owes
+			}
+		}
+		if len(found) > 0 {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, found, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+				return published(err, "owe tables "+strings.Join(found, ", ")+" a reconcile")
 			}
 		}
 		// The kept tables not found short owe nothing again, so a retry that

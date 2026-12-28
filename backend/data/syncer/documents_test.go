@@ -2232,6 +2232,68 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 		kind.reading, f.store.leaseOwner = nil, "worker-1"
 		whole(t, f, kind, sync)
 	})
+	// unread is a sync whose first attempt published calls and people whole, and
+	// whose second could not read people and was lost before it read notes.
+	unread := func(t *testing.T, kind *passKind) (fixture, *model.ConnectorSync) {
+		t.Helper()
+		tables := kind.discovery.Tables // calls, people, then notes, which both leave
+		tables[0], tables[2] = tables[2], tables[0]
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		for _, last := range []string{"stored people", "owed people"} {
+			f.store.leaseOwner = "worker-1"
+			f.store.fail = func(step string) error {
+				if step == last {
+					f.store.leaseOwner = "worker-2"
+				}
+				return nil
+			}
+			if err := attempt(f, sync); err == nil {
+				t.Fatal("a lost attempt succeeded")
+			}
+			kind.discovery.Tables = slices.DeleteFunc(slices.Clone(tables), func(t connector.Table) bool { return t.Name == "people" })
+			kind.discovery.Unavailable = []connector.Unavailable{{Name: "people", Reason: "access denied"}}
+		}
+		kind.discovery.Tables, kind.discovery.Unavailable = tables, nil
+		f.store.fail, f.store.leaseOwner = nil, "worker-1"
+		if at := f.store.tables["people"].ReconciledAt; at == nil || !at.Equal(longAgo) {
+			t.Fatalf("people = %+v", f.store.tables["people"])
+		}
+		return f, sync
+	}
+	t.Run("but not for a retry lost as it read again a table published whole, that another could not read", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f, sync := unread(t, kind)
+		kind.reading = func() { f.store.leaseOwner = "worker-2" }
+		if err := attempt(f, sync); err == nil {
+			t.Fatal("a lost attempt succeeded")
+		}
+		kind.reading, f.store.leaseOwner = nil, "worker-1"
+		if at := f.store.tables["people"].ReconciledAt; at == nil || !at.Equal(longAgo) {
+			t.Fatalf("people = %+v, which no attempt found short", f.store.tables["people"])
+		}
+		// It is kept, so what it has grown to since fails nothing.
+		people := f.store.tables["people"].S3Key
+		kind.rows["people"], f.syncer.MaxRows = []string{`{"id":"p1"}`, late, `{"id":"p3"}`}, 2
+		if err := attempt(f, sync); err != nil || f.store.tables["people"].S3Key != people {
+			t.Fatalf("people = %+v, %v", f.store.tables["people"], err)
+		}
+	})
+	t.Run("after a retry that found short a table another could not read, lost as it published the rest", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f, sync := unread(t, kind)
+		kind.short = "table people is incomplete"
+		f.store.fail = func(step string) error {
+			if step == "stored notes" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		if err := attempt(f, sync); err == nil {
+			t.Fatal("a lost attempt succeeded")
+		}
+		f.store.fail, f.store.leaseOwner = nil, "worker-1"
+		whole(t, f, kind, sync)
+	})
 	// Its retry may read only changes, so what it was finding out is owed.
 	t.Run("after a retry lost while it read a published table in full again", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureCursor)
