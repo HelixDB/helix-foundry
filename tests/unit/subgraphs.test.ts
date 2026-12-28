@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import {
   ACME_REFUSED,
@@ -2479,7 +2479,7 @@ describe("the case table", () => {
     expect(CASES_TEXT).toBe(
       readFileSync(
         new URL(
-          "../../backend/ontologyagent/testdata/subgraph_cases.json",
+          "../../backend/ontology/engine/testdata/subgraph_cases.json",
           import.meta.url,
         ),
         "utf8",

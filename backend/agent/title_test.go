@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
-	"github.com/helixdb/helix-foundry/backend/ai"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 func ExampleCleanTitle() {

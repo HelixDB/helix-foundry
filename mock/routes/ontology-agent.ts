@@ -39,7 +39,7 @@ import { addCrossings } from "./plan-steps";
 // profile fields, with the agent's measure of its clues. Otherwise a
 // left_out entry says why.
 
-/** The agent's id for a synced table, as the backend's ontologyagent names it. */
+/** The agent's id for a synced table, as the backend's engine names it. */
 export const sourceId = (connectorId: string, table: string) =>
   "src_" +
   createHash("sha256")

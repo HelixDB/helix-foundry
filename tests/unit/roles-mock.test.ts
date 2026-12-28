@@ -5,7 +5,7 @@ import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { config, db, resetState } from "../../mock/state";
 
-// The mock's Settings › Roles behaves as the backend's (backend/api/roles.go):
+// The mock's Settings › Roles behaves as the backend's (backend/server/api/roles.go):
 // every member reads every cell, only an owner sets them and never above a
 // role's default, and a set level refuses an admin's or member's call its
 // area's use doesn't admit (contract/role-uses.json), as dashboards' and

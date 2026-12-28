@@ -722,7 +722,7 @@ const ALL_BY = new Set<AskAllBy>(["base", "all"]);
  * contract 4.48.0) as a record, or null when it isn't one: an unknown mode,
  * a key its mode doesn't have or a missing one, a subgraph that isn't a
  * subgraph's name, or a reason that isn't one of its mode's. It reads as the
- * ask worker's decoder does (ontologyagent.DecodeAskScopeRecord), so the
+ * ask worker's decoder does (engine.DecodeAskScopeRecord), so the
  * scope a thread inherits here is the worker's (threadScope); any malformed
  * piece is no record, so no Tags.
  *

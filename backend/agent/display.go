@@ -11,10 +11,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/helixdb/helix-foundry/backend/dashboard"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
-	"github.com/helixdb/helix-foundry/backend/ports"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -103,14 +103,14 @@ type EventSourceDisplay struct {
 // SetCurrentVersionDisplay is set_current_version's: the version made
 // current in place of Current, nil when none is. Removes is what Current
 // defines and the version doesn't, which new loads stop writing
-// (ontologyagent.VersionDefinitionChanges), in kind order, then by name:
+// (engine.VersionDefinitionChanges), in kind order, then by name:
 // none when nothing is current, when either can't be read or the two can't
 // be compared, or when it lacks nothing.
 type SetCurrentVersionDisplay struct {
-	Ontology Ref                            `json:"ontology"`
-	Version  VersionRef                     `json:"version"`
-	Current  *VersionRef                    `json:"current,omitempty"`
-	Removes  []ontologyagent.DefinitionItem `json:"removes,omitempty"`
+	Ontology Ref                     `json:"ontology"`
+	Version  VersionRef              `json:"version"`
+	Current  *VersionRef             `json:"current,omitempty"`
+	Removes  []engine.DefinitionItem `json:"removes,omitempty"`
 }
 
 // CreateLoadDisplay is create_load's: the version loaded, and whether it is
@@ -548,7 +548,7 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if p.ExpectedCurrentVersionID != "" {
 			current, was := read(p.ExpectedCurrentVersionID)
 			out.Current = &current
-			if changes, ok := ontologyagent.VersionDefinitionChanges(was, next); ok {
+			if changes, ok := engine.VersionDefinitionChanges(was, next); ok {
 				out.Removes = changes.Removed
 			}
 		}

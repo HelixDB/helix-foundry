@@ -71,7 +71,7 @@ subgraph = "billing"
 // contract's worked BEFORE.
 func sampleOntologyTOML(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../sample/acme.json")
+	raw, err := os.ReadFile("../../onboarding/sample/acme.json")
 	if err != nil {
 		t.Fatal(err)
 	}

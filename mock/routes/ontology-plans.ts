@@ -74,7 +74,7 @@ import { manages } from "./workspaces";
 // revision: FOUNDRY_SUBGRAPH_PLAN_STALE otherwise) and run (:run, at its
 // revision): confirm, continue, pause and cancel, refused as the backend
 // refuses them. A running plan moves on whenever it is read, as the
-// backend's sweep moves it (nextOf, the backend's ontologyplan.Next): each
+// backend's sweep moves it (nextOf, the backend's draftplan.Next): each
 // entry's step is a generation of its own sources (./ontology.ts
 // queuePlanStep) whose version (./plan-steps.ts) is the next one's base
 // (its head: the newest that finished); it holds for review after its
@@ -204,7 +204,7 @@ function write(p: StoredPlan, change: Partial<OntologyPlan>) {
 
 // ---------------------------------------------------------------- Running
 
-/** What a running plan does next (the backend's ontologyplan.Next). */
+/** What a running plan does next (the backend's draftplan.Next). */
 type Next =
   | { kind: "wait" }
   | {

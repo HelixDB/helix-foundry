@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 func ExampleParseFoundryAgentPrincipal() {

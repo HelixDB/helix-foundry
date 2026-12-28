@@ -37,7 +37,10 @@ import {
 const fixture = <T>(name: string): T =>
   JSON.parse(
     readFileSync(
-      new URL(`../../backend/reviewadvice/testdata/${name}`, import.meta.url),
+      new URL(
+        `../../backend/ontology/reviewadvice/testdata/${name}`,
+        import.meta.url,
+      ),
       "utf8",
     ),
   ) as T;

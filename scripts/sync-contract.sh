@@ -19,7 +19,7 @@
 # - tests/unit/__fixtures__/subgraph-cases.json: the ontology agent's case
 #   table of subgraphs (the engine's crates/agent/tests/fixtures/
 #   subgraph_cases.json), which the site's and the backend's ports of its
-#   homing both run, from backend/ontologyagent/testdata/subgraph_cases.json;
+#   homing both run, from backend/ontology/engine/testdata/subgraph_cases.json;
 #   with ONTOLOGY_REPO, a checkout of the engine, that copy is first taken
 #   from it;
 # - tests/unit/__fixtures__/confined_cases.json: the engine's case table of
@@ -28,10 +28,10 @@
 #   in place), which the site's port in reload-model.ts runs; only with
 #   ONTOLOGY_REPO, else it stays as it is;
 # - contract/audit-actions.json: the audit log's actions, each key with its
-#   area (the golden file of backend/audit, which pins the stored keys), so
+#   area (the golden file of backend/workspace/audit, which pins the stored keys), so
 #   the site's labels are checked against every action, from backend/;
 # - contract/role-uses.json: each role's default level in every area and the
-#   area every method uses (Settings › Roles; backend/access's golden file),
+#   area every method uses (Settings › Roles; backend/workspace/access's golden file),
 #   which the mock enforces, from backend/;
 # - contract/wfe.swagger.json: the hosted Helix WFE's, trimmed by
 #   scripts/trim-wfe-contract.mjs to the Helix routes the hosted site calls
@@ -47,15 +47,15 @@ mkdir -p contract/ontology_agent
 for f in read_request.json read_result.json ask_request.json ask_event.json ask_result.json probe_result.json audit_result.json check_result.json assess_result.json turn_result.json revise_request.json revise_result.json plan_request.json plan_result.json catalog.json VERSION; do
   cp "$schemas/$f" "contract/ontology_agent/$f"
 done
-cp backend/audit/testdata/actions.json contract/audit-actions.json
-cp backend/access/testdata/role-uses.json contract/role-uses.json
+cp backend/workspace/audit/testdata/actions.json contract/audit-actions.json
+cp backend/workspace/access/testdata/role-uses.json contract/role-uses.json
 if [ -n "${ONTOLOGY_REPO:-}" ]; then
-  cp "$ONTOLOGY_REPO/crates/agent/tests/fixtures/subgraph_cases.json" backend/ontologyagent/testdata/subgraph_cases.json
-  echo "backend/ontologyagent/testdata/subgraph_cases.json copied from $ONTOLOGY_REPO"
+  cp "$ONTOLOGY_REPO/crates/agent/tests/fixtures/subgraph_cases.json" backend/ontology/engine/testdata/subgraph_cases.json
+  echo "backend/ontology/engine/testdata/subgraph_cases.json copied from $ONTOLOGY_REPO"
   cp "$ONTOLOGY_REPO/crates/heal/tests/fixtures/confined_cases.json" tests/unit/__fixtures__/confined_cases.json
   echo "tests/unit/__fixtures__/confined_cases.json copied from $ONTOLOGY_REPO"
 fi
-cp backend/ontologyagent/testdata/subgraph_cases.json tests/unit/__fixtures__/subgraph-cases.json
+cp backend/ontology/engine/testdata/subgraph_cases.json tests/unit/__fixtures__/subgraph-cases.json
 echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json, tests/unit/__fixtures__/subgraph-cases.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
 if [ -z "${WFE_REPO:-}" ]; then
   echo "contract/wfe.swagger.json kept: WFE_REPO is not set"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helixdb/helix-foundry/backend/local"
+	"github.com/helixdb/helix-foundry/backend/host/local"
 )
 
 // The command refuses what it can't read before it opens the database.
