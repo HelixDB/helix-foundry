@@ -660,6 +660,12 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			if ad == "" {
 				return nil, tripleWhaleUnread(what, "an ad without its ID")
 			}
+			// The query answers "" for none: anything else unread would be a wrong key.
+			for from, id := range map[string]string{"spend_account": account, "spend_channel": channel, "bid_adset": adset} {
+				if id == "" && input[from] != "" {
+					return nil, tripleWhaleUnread(what, "missing or invalid "+from)
+				}
+			}
 			row["account_id"], row["channel"] = cmp.Or(account, tripleWhaleNone), cmp.Or(channel, tripleWhaleNone)
 			row["adset_id"], row["ad_id"] = cmp.Or(adset, tripleWhaleNone), ad
 			row["ad_bid_amount"], row["adset_bid_amount"] = nil, nil
@@ -709,6 +715,11 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 				list, ok := input[name].([]any)
 				if !ok {
 					return nil, tripleWhaleUnread(what, "a product discount that is not an array")
+				}
+				for _, value := range list {
+					if _, ok := tripleWhaleNumber(value); !ok && value != nil {
+						return nil, tripleWhaleUnread(what, "a product discount that is not a number")
+					}
 				}
 				row[name] = list
 			}
