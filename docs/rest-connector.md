@@ -233,7 +233,8 @@ two parts fails the read. With one bound it is asked once, from
 Where one sync can't read the whole history, set `backfill_from` instead of
 `history_start`. Use a stable date such as creation date, not a modification
 date. Each sync reads the recent window and at most one earlier slice of up
-to `days` days, even if it is empty. All configured tables must be selected.
+to `days` days, even if it is empty. No sync asks for a date before
+`backfill_from`. All configured tables must be selected.
 Size `days` so both windows and their child requests fit in `request_limit`.
 If a single day cannot fit, this definition cannot backfill it. If an outage
 leaves a gap before the recent window, the sync refuses; temporarily raise

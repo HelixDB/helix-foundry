@@ -151,6 +151,74 @@ func TestRESTBackfillRetriesAPublishOnALaterDay(t *testing.T) {
 	}, src.slices)
 }
 
+// Saving the connection drops the cursor, and with it what a half published
+// sync owes. No sync reads before the floor, so the backfill comes past those
+// rows again and gives the parent its child.
+func TestRESTBackfillStartsAgainAfterAHalfPublishedSync(t *testing.T) {
+	today := berlinToday(t)
+	day := func(age int) string { return today.AddDate(0, 0, -age).Format(time.DateOnly) }
+	for name, floor := range map[string]int{"floor in the window": 1, "floor before it": 130} {
+		t.Run(name, func(t *testing.T) {
+			src := &restReturns{dates: []string{day(2), day(1)}}
+			f := src.fixture(t, today, 3, 6)
+			conn := f.store.connectors["conn-1"]
+			conn.Config = []byte(strings.Replace(string(conn.Config), day(130), day(floor), 1))
+			db := &restBackfillStore{memoryStore: f.store, failChild: true}
+			f.syncer.DB = db
+			_, err := f.syncer.Run(context.Background(), newSync("s1"))
+			require.ErrorContains(t, err, "child publish interrupted")
+			require.NotEmpty(t, f.snapshotRows(t, "returns"))
+			db.failChild = false
+
+			// The next window starts after the older return.
+			conn.ChangeCursor = nil
+			conn.Config = []byte(strings.Replace(string(conn.Config), `"days":3`, `"days":2`, 1))
+			for _, id := range []string{"s2", "s3"} {
+				_, err = f.syncer.Run(context.Background(), newSync(id))
+				require.NoError(t, err)
+			}
+			var items []string
+			for _, row := range f.snapshotRows(t, "returns") {
+				var parent struct{ ID int }
+				require.NoError(t, json.Unmarshal([]byte(row), &parent))
+				items = append(items, fmt.Sprintf(`{"id":1,"parent_id":%d}`, parent.ID))
+			}
+			require.ElementsMatch(t, items, f.snapshotRows(t, "items"))
+		})
+	}
+}
+
+// A source that declares no rows for every part of a retry has none; one that
+// declares nothing for a part may hide them.
+func TestRESTBackfillRetriesAnEmptiedSource(t *testing.T) {
+	today := berlinToday(t)
+	src := &restReturns{dates: []string{today.AddDate(0, 0, -1).Format(time.DateOnly)}, totals: true}
+	f := src.fixture(t, today, 30, 6)
+	conn := f.store.connectors["conn-1"]
+	conn.Config = []byte(strings.Replace(string(conn.Config), `"rows":"data"`, `"rows":"data","total_rows":"total"`, 1))
+	_, err := f.syncer.Run(context.Background(), newSync("s1"))
+	require.NoError(t, err)
+	require.Len(t, f.snapshotRows(t, "items"), 1)
+	src.dates = nil
+	db := &restBackfillStore{memoryStore: f.store, failChild: true}
+	f.syncer.DB = db
+	_, err = f.syncer.Run(context.Background(), newSync("s2"))
+	require.ErrorContains(t, err, "child publish interrupted")
+	db.failChild = false
+	moveBackfillBack(t, conn, 2)
+	checkpoint, config := string(conn.ChangeCursor), conn.Config
+
+	conn.Config = []byte(strings.Replace(string(config), `,"total_rows":"total"`, "", 1))
+	f.refuses(t, "s3", "came back with no rows", false)
+	require.Equal(t, checkpoint, string(conn.ChangeCursor))
+	conn.Config = config
+	_, err = f.syncer.Run(context.Background(), newSync("s4"))
+	require.NoError(t, err)
+	require.Zero(t, f.store.tables["returns"].RowCount)
+	require.Zero(t, f.store.tables["items"].RowCount)
+	require.NotContains(t, string(conn.ChangeCursor), "retry")
+}
+
 // A table that outgrows its limit, by the rows a slice reads or by the stored
 // ones it keeps, stops the backfill for good and is named.
 func TestRESTBackfillNamesATableOverItsLimit(t *testing.T) {
@@ -256,6 +324,8 @@ type restReturns struct {
 	slices                 []string
 	// maxDays refuses a longer range, as some APIs do.
 	maxDays int
+	// totals declares how many rows a range has.
+	totals bool
 }
 
 func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int) fixture {
@@ -285,6 +355,10 @@ func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int)
 			if date >= from && date < to {
 				rows = append(rows, fmt.Sprintf(`{"id":%d,"date":%q}`, i+1, date))
 			}
+		}
+		if s.totals {
+			_, _ = fmt.Fprintf(w, `{"data":[%s],"total":%d}`, strings.Join(rows, ","), len(rows))
+			return
 		}
 		_, _ = fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(rows, ","))
 	}, fmt.Sprintf(`{"url":"https://helpdesk.example","auth":"bearer","request_limit":%d,

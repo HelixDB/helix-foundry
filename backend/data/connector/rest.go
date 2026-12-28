@@ -745,8 +745,15 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 		return nil, invalid("REST history needs all of its tables in the sync")
 	}
 	r := k.read(src, s)
-	if state != nil && !state.Retry.IsZero() && state.Retry.Before(r.from) {
-		r.from = state.Retry
+	if state != nil {
+		// Saving the connection drops a retry, so no row may be older than what
+		// a backfill that starts again comes past.
+		if r.from.Before(s.Window.backfill) {
+			r.from = s.Window.backfill
+		}
+		if !state.Retry.IsZero() && state.Retry.Before(r.from) {
+			r.from = state.Retry
+		}
 	}
 	// A read with a history_start holds all there is, so it keeps no older row.
 	if s.Window != nil && s.Window.HistoryStart == "" {
@@ -907,6 +914,8 @@ type restRead struct {
 	budget int
 	// sliced is a read of a history in parts, any of which may hold no rows.
 	sliced bool
+	// unproven is set once a part held no rows without declaring so.
+	unproven bool
 	// testing is a test's read, which judges the definition (misfit).
 	testing bool
 	// fields holds the names the rows of each table of plain objects held
@@ -944,6 +953,7 @@ func restBudgetExhausted() error {
 // none), so an API that hides every row from a credential can't empty the
 // tables.
 func (r *restRead) checkEmpty(total int) error {
+	r.unproven = r.unproven || total != 0
 	if total == 0 || r.sliced || r.settings.AllowEmpty {
 		return nil
 	}
@@ -1090,7 +1100,7 @@ func (r *restRead) walkParts(ctx context.Context, start time.Time, emit func(res
 		return err
 	}
 	r.sliced = false
-	if rows == 0 {
+	if rows == 0 && (r.unproven || s.Window.HistoryStart != "") {
 		return r.checkEmpty(-1)
 	}
 	return nil
