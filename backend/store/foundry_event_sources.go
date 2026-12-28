@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/data/events"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // foundry_event_sources.go stores Foundry's event sources (connector kind

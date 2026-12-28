@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Automations (migrations/20261202000000_foundry_automations.sql): a person's

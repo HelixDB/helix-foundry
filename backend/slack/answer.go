@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -28,9 +28,9 @@ type Question struct {
 }
 
 // visualWhat names what a visual is in Foundry, by its kind.
-var visualWhat = map[ontologyagent.VisualKind]string{
-	ontologyagent.VisualAuto: "the table or chart", ontologyagent.VisualTable: "the table", ontologyagent.VisualBar: "the bar chart",
-	ontologyagent.VisualLine: "the line chart", ontologyagent.VisualFigure: "the figure",
+var visualWhat = map[engine.VisualKind]string{
+	engine.VisualAuto: "the table or chart", engine.VisualTable: "the table", engine.VisualBar: "the bar chart",
+	engine.VisualLine: "the line chart", engine.VisualFigure: "the figure",
 }
 
 // Answer draws a question as its answer: a line naming the ontology and
@@ -65,20 +65,20 @@ func (s Site) Answer(q Question) []Message {
 	case len(q.Result) == 0 && q.Status == model.FoundryQuestionFailed:
 		say(s.Text(failedText(q.Error, "")))
 	default:
-		r, err := ontologyagent.DecodeAskResult(q.Result)
+		r, err := engine.DecodeAskResult(q.Result)
 		if err != nil {
 			unread()
 			break
 		}
 		switch r.Status {
-		case ontologyagent.AskAnswered:
+		case engine.AskAnswered:
 			blocks = append(blocks, s.answerBlocks(q.QuestionPage, r)...)
-		case ontologyagent.AskCannotAnswer:
+		case engine.AskCannotAnswer:
 			say(s.Text("The Analyst can’t answer this from " + name + ": " + strings.TrimSpace(r.Reason)))
 			if gap := strings.TrimSpace(r.Gap); gap != "" {
 				say(s.Text("What it would need: " + gap))
 			}
-		case ontologyagent.AskBudgetExhausted:
+		case engine.AskBudgetExhausted:
 			say(s.Text(budgetStops[r.Limit]))
 		default:
 			say(s.Text(failedText(q.Error, r.Failure)))
@@ -89,17 +89,17 @@ func (s Site) Answer(q Question) []Message {
 
 // budgetStops say which cap ended a budget_exhausted question; a result
 // stored before contract 4.41.0 names none (AskLimitUnnamed).
-var budgetStops = map[ontologyagent.AskLimit]string{
-	ontologyagent.AskLimitUnnamed:  "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
-	ontologyagent.AskLimitSpend:    "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
-	ontologyagent.AskLimitSteps:    "The Analyst used all its steps before it could answer. Ask something narrower.",
-	ontologyagent.AskLimitWallTime: "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
-	ontologyagent.AskLimitContext:  "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
+var budgetStops = map[engine.AskLimit]string{
+	engine.AskLimitUnnamed:  "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
+	engine.AskLimitSpend:    "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
+	engine.AskLimitSteps:    "The Analyst used all its steps before it could answer. Ask something narrower.",
+	engine.AskLimitWallTime: "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+	engine.AskLimitContext:  "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
 }
 
 // failedText says why a question failed: its recorded error, else the
 // agent's reason.
-func failedText(why string, failure ontologyagent.AskFailure) string {
+func failedText(why string, failure engine.AskFailure) string {
 	if why = strings.TrimSpace(why); why == "" {
 		why = strings.ReplaceAll(string(failure), "_", " ")
 	}
@@ -112,8 +112,8 @@ func failedText(why string, failure ontologyagent.AskFailure) string {
 // answerBlocks are an answer's blocks: each paragraph a section, each list
 // its items as "• " lines, with citations linked and numbered by first use,
 // and each visual after the block it follows (after the last without one).
-func (s Site) answerBlocks(p QuestionPage, r ontologyagent.AskResult) []Block {
-	citations := make(map[string]ontologyagent.CitationTarget, len(r.Citations))
+func (s Site) answerBlocks(p QuestionPage, r engine.AskResult) []Block {
+	citations := make(map[string]engine.CitationTarget, len(r.Citations))
 	for _, c := range r.Citations {
 		citations[c.Marker] = c.Target
 	}
@@ -121,7 +121,7 @@ func (s Site) answerBlocks(p QuestionPage, r ontologyagent.AskResult) []Block {
 	for _, q := range r.Queries {
 		outputs[q.EvidenceID] = q.Output
 	}
-	after := make(map[int][]ontologyagent.AskVisual, len(r.Answer.Visuals))
+	after := make(map[int][]engine.AskVisual, len(r.Answer.Visuals))
 	for _, v := range r.Answer.Visuals {
 		at := len(r.Answer.Blocks) - 1
 		if v.After != nil {
@@ -160,17 +160,17 @@ func (s Site) answerBlocks(p QuestionPage, r ontologyagent.AskResult) []Block {
 // visualBlocks draw a visual: a count or an aggregate as its title and its
 // figure (a least or greatest time as written), with what it is over and what was cut in a line under it; any
 // other a line opening the thread in Foundry, where it is drawn.
-func (s Site) visualBlocks(p QuestionPage, v ontologyagent.AskVisual, raw json.RawMessage) []Block {
+func (s Site) visualBlocks(p QuestionPage, v engine.AskVisual, raw json.RawMessage) []Block {
 	title := strings.TrimSpace(v.Title)
-	output, err := ontologyagent.DecodeQueryOutput(raw)
+	output, err := engine.DecodeQueryOutput(raw)
 	var figure, detail, cut string
 	switch o := output.(type) {
-	case ontologyagent.CountOutput:
+	case engine.CountOutput:
 		figure, cut = groupDigits(strconv.FormatUint(o.Count, 10)), o.Cut
 		if title == "" {
 			title = "Count"
 		}
-	case ontologyagent.AggregateOutput:
+	case engine.AggregateOutput:
 		figure, cut = "none", o.Cut
 		if o.Value != nil {
 			figure = formatNumber(*o.Value)

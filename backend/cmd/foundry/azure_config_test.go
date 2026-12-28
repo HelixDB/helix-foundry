@@ -9,7 +9,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 
-	"github.com/helixdb/helix-foundry/backend/local/keyvault"
+	"github.com/helixdb/helix-foundry/backend/host/local/keyvault"
 )
 
 // azureEnvironment is what the team chart passes on Azure: no secrets

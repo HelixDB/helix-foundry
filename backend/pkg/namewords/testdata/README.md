@@ -12,7 +12,7 @@ vendored commit, `UPDATE_WORD_CORPUS=1 cargo test -p extraction --test
 word_corpus` (it writes nothing new unless the engine's words changed), copy
 the file here, set CONTRACT to the new version and run
 `go test ./pkg/namewords/`. TestCorpusIsThePinnedContracts fails while
-CONTRACT is not `ontologyagent.ContractVersion`.
+CONTRACT is not `engine.ContractVersion`.
 
 When the engine's Cargo.lock moves unicode-segmentation, also run
 `node scripts/namewords-tables.mjs <its src/tables.rs> <version>`, which

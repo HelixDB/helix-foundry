@@ -12,7 +12,7 @@ export const REMIND_PATH = "/remind";
 /**
  * The consent the form shows, by version: the backend keeps the version an
  * address agreed to. A change to the words is a new version, which the
- * backend must know first (backend/reminder's Consent).
+ * backend must know first (backend/onboarding/reminder's Consent).
  */
 export const CONSENT = "remind-v1";
 export const CONSENT_TEXT =

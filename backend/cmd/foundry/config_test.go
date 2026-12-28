@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 const siteToken = "site-token-0123456789abcdefghijklmnop"

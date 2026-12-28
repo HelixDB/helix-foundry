@@ -3,7 +3,7 @@ package model
 import (
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // FoundryAccessGrant is one source an owner or admin granted a principal.

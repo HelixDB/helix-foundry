@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -984,14 +984,14 @@ func TestFoundryQuestionResults(t *testing.T) {
 	t.Run("reads a question's visuals and outputs whole", func(t *testing.T) {
 		stored := f.get(t, f.id(2)).Result
 		assert.JSONEq(t, visuals, string(stored))
-		r, err := ontologyagent.DecodeAskResult(stored)
+		r, err := engine.DecodeAskResult(stored)
 		require.NoError(t, err)
 		require.Len(t, r.Answer.Visuals, 2)
 		assert.Equal(t, "Top customers", r.Answer.Visuals[0].Title)
 		assert.JSONEq(t, rows, string(r.Queries[0].Output))
 		assert.JSONEq(t, groups, string(r.Queries[1].Output))
 		assert.Nil(t, r.Queries[2].Output)
-		earlier, err := ontologyagent.DecodeAskResult(f.get(t, f.id(1)).Result)
+		earlier, err := engine.DecodeAskResult(f.get(t, f.id(1)).Result)
 		require.NoError(t, err)
 		assert.Nil(t, earlier.Answer.Visuals)
 		assert.Nil(t, earlier.Queries[0].Output)
@@ -1002,20 +1002,20 @@ func TestFoundryQuestionResults(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page, 3)
 		want := strings.NewReplacer(`,"output":`+rows, "", `,"output":`+groups, "").Replace(visuals)
-		assert.JSONEq(t, want, string(ontologyagent.WithoutOutputs(page[1].Result)))
-		assert.Equal(t, string(page[2].Result), string(ontologyagent.WithoutOutputs(page[2].Result)), "a 3.10.0 result lists as stored")
+		assert.JSONEq(t, want, string(engine.WithoutOutputs(page[1].Result)))
+		assert.Equal(t, string(page[2].Result), string(engine.WithoutOutputs(page[2].Result)), "a 3.10.0 result lists as stored")
 	})
 
 	t.Run("tells a thread's history as text", func(t *testing.T) {
 		history, err := f.db.ListFoundryQuestionHistory(ctx, f.get(t, f.id(3)), 5)
 		require.NoError(t, err)
 		require.Len(t, history, 2)
-		assert.Equal(t, "Two customers [c1].", ontologyagent.AnswerText(history[0].Result))
+		assert.Equal(t, "Two customers [c1].", engine.AnswerText(history[0].Result))
 		// MySQL keeps a JSON document's keys in its own order; the query comes back compact.
 		const stored = `{"start":{"ids":null,"text":null,"type":"Customer","where":[]},"steps":[],"return":{"count":{"distinct_at":0}},"filters":[]}`
 		assert.Equal(t, "Acme leads [c1].\n\n"+
 			`[Shown here, not in the text: a table titled "Top customers", of the result of the query `+stored+"]\n\nBy month:\n\n"+
-			"[Shown here, not in the text: a line chart of the result of the query "+stored+"]", ontologyagent.AnswerText(history[1].Result))
+			"[Shown here, not in the text: a line chart of the result of the query "+stored+"]", engine.AnswerText(history[1].Result))
 	})
 }
 
@@ -1263,9 +1263,9 @@ func TestFoundryQuestionThreadScopes(t *testing.T) {
 		assert.JSONEq(t, route, string(routed.Record))
 		assert.True(t, model.SameQuestionScope(pick, picked.Scope))
 		assert.JSONEq(t, only, string(picked.Record))
-		record, err := ontologyagent.DecodeAskScopeRecord(routed.Record)
+		record, err := engine.DecodeAskScopeRecord(routed.Record)
 		require.NoError(t, err, "the worker reads the record as stored")
-		assert.Equal(t, ontologyagent.AskScopeRoute, record.Mode)
+		assert.Equal(t, engine.AskScopeRoute, record.Mode)
 		assert.Equal(t, id26("FL-TS1-1"), routed.LoadID)
 		assert.Equal(t, id26("FL-TS1-0"), all.LoadID)
 		assert.Equal(t, &seen, auto.Seen, "what its grantee held")

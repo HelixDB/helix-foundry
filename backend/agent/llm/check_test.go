@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 func TestCheckToolsSaysWhatARetryWouldFindAgain(t *testing.T) {

@@ -7,7 +7,7 @@ import { reviewValues } from "../src/web/areas/reviews/model";
 import type { Card, Review } from "./review-cards";
 
 // Founder's model's advice on review cards, as the backend's graph worker
-// stores it (backend/reviewadvice, workers/foundry-graph-worker
+// stores it (backend/ontology/reviewadvice, server/workers/foundry-graph-worker
 // review_advice.go) and the index serves it: deterministic, at no cost, on
 // every open name or value card of the decide lane with two choices or
 // more, whatever the rules say. The site's gate (src/web/areas/reviews/

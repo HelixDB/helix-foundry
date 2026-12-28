@@ -20,7 +20,7 @@ import {
 } from "@/web/areas/ontology/ask-model";
 import { layoutOf } from "@/web/areas/ontology/subgraphs";
 import type * as wfe from "@/shared/wfe";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import {
   Routing,

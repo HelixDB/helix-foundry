@@ -15,8 +15,8 @@ import type {
 } from "../../../shared/wfe";
 import type { QueryClient } from "@tanstack/react-query";
 import { trackEvent } from "../../analytics";
-import { api } from "../../api";
-import { applyPollMs, waiting } from "./model";
+import { api, refusalOf } from "../../api";
+import { applyPollMs, savedChoice, waiting, type Settle } from "./model";
 const enc = encodeURIComponent;
 const base = (ws: string, o: string) =>
   `/v1/workspaces/${enc(ws)}/foundry/ontologies/${enc(o)}`;
@@ -24,8 +24,32 @@ const base = (ws: string, o: string) =>
 // (an approval or a chosen value), since one last began to: what the reads'
 // back-off counts from. Gone once none waits.
 const waitingSince = new Map<string, number>();
+/**
+ * Every decision of the ontology, a page (100) at a time, with the current
+ * load's withdraws (contract 4.16.0), which a client must ask for: one
+ * before them couldn't show one.
+ */
+export const readDecisions = async (
+  ws: string,
+  o: string,
+): Promise<FoundryReviewDecision[]> => {
+  const decisions: FoundryReviewDecision[] = [];
+  const seen = new Set<string>();
+  let token = "";
+  do {
+    const page = await api<ListReviewDecisionsResponse>(
+      `${base(ws, o)}/review-decisions?includeWithdraws=true${token ? `&pageToken=${enc(token)}` : ""}`,
+    );
+    decisions.push(...(page.decisions || []));
+    token = page.nextPageToken || "";
+    // A token is the last id listed, so one never comes back.
+    if (seen.has(token)) throw new Error("Decisions repeated a page.");
+    seen.add(token);
+  } while (token);
+  return decisions;
+};
 export const reviewQueries = {
-  // Every decision of the ontology, a page (100) at a time: the backend lists them
+  // Every decision of the ontology (readDecisions): the backend lists them
   // with no filter. Pages show what is saved; settling never waits for it.
   // While an approval or a chosen value waits for the job that applies it to
   // the current load they are read again, every two seconds at first and
@@ -47,21 +71,7 @@ export const reviewQueries = {
       const before = waiting(
         client.getQueryData<FoundryReviewDecision[]>(key) ?? [],
       );
-      const decisions: FoundryReviewDecision[] = [];
-      const seen = new Set<string>();
-      let token = "";
-      do {
-        // With the current load's withdraws (contract 4.16.0), which a
-        // client must ask for: one before them couldn't show one.
-        const page = await api<ListReviewDecisionsResponse>(
-          `${base(ws, o)}/review-decisions?includeWithdraws=true${token ? `&pageToken=${enc(token)}` : ""}`,
-        );
-        decisions.push(...(page.decisions || []));
-        token = page.nextPageToken || "";
-        // A token is the last id listed, so one never comes back.
-        if (seen.has(token)) throw new Error("Decisions repeated a page.");
-        seen.add(token);
-      } while (token);
+      const decisions = await readDecisions(ws, o);
       const still = new Set(waiting(decisions).map((d) => d.id));
       // One that began to wait since the last read starts the quick reads again.
       const since = `${ws}\u001f${o}`,
@@ -116,6 +126,71 @@ export const settleReviews = async (
       trackEvent("review_settled", { kind: kindOf(body.items[i]!.decision) });
   });
   return results;
+};
+/**
+ * What became of one choice of a settle: saved, refused, or lost (no answer
+ * came back, and the decisions read since don't hold it, or couldn't be
+ * read): it may or may not be saved.
+ */
+export type SettleAnswer =
+  | { decision: FoundryReviewDecision }
+  | { refused?: FoundryReviewSettleRefusal }
+  | { lost: unknown };
+/**
+ * Settles as settleReviews does, and never takes a missing answer for a
+ * choice not saved: when none comes back (the connection dropped, a server's
+ * error), the backend may have saved the batch, so the decisions are read
+ * and each choice `user` made that is among them is saved. So is one refused
+ * as its review reads otherwise or is gone (STALE, NOT_FOUND), which a choice
+ * made again gets once the load has written the first. A batch the API
+ * refuses whole throws.
+ */
+export const settleAndRead = async (
+  ws: string,
+  o: string,
+  user: string,
+  {
+    items,
+    ...body
+  }: Omit<BatchSettleReviewsRequest, "items"> & {
+    items: readonly {
+      settle: Exclude<Settle, { kind: "stale" }>;
+      decision: FoundryReviewChoice;
+    }[];
+  },
+): Promise<SettleAnswer[]> => {
+  const answers = await settleReviews(ws, o, {
+    ...body,
+    items: items.map((it) => ({
+      reviewId: it.settle.reviewId,
+      decision: it.decision,
+    })),
+  }).then(
+    (results) =>
+      results.map(
+        ({ decision, refused }): SettleAnswer =>
+          decision ? { decision } : { refused },
+      ),
+    (lost: unknown) => {
+      if (refusalOf(lost) !== "error") throw lost;
+      return items.map((): SettleAnswer => ({ lost }));
+    },
+  );
+  const unsure = (a: SettleAnswer) =>
+    "lost" in a ||
+    ("refused" in a &&
+      ["STALE", "NOT_FOUND"].includes(refusalReason(a.refused)));
+  if (!answers.some(unsure)) return answers;
+  const decisions = await readDecisions(ws, o).catch(() => []);
+  return answers.map((a, i) => {
+    const { settle, decision: choice } = items[i]!;
+    const decision = unsure(a)
+      ? savedChoice(decisions, settle, choice, user)
+      : undefined;
+    if (!decision) return a;
+    trackEvent("review_settled", { kind: kindOf(choice) });
+    return { decision };
+  });
 };
 /**
  * Why an item of a batch settle was refused, by its reason alone (never its

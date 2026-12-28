@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import { ACME_REFUSED, CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { ApiError } from "@/web/api";

@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // probeTail is how long the start's test of the AI default may outlast its
@@ -42,7 +42,7 @@ func testAIDefault(ctx context.Context, fcfg *foundryconfig.Config, logger *slog
 	}
 	logger = logger.With("provider", d.Default.Settings.Provider.Kind())
 	addr := fcfg.Foundry.Ontology.Agent.Addr
-	client, err := ontologyagent.Dial(addr)
+	client, err := engine.Dial(addr)
 	if err != nil {
 		logger.Warn("ai default: can't reach the ontology agent to test it; it runs untested", "addr", addr, "err", err)
 		return
@@ -54,7 +54,7 @@ func testAIDefault(ctx context.Context, fcfg *foundryconfig.Config, logger *slog
 	switch {
 	case ctx.Err() != nil:
 		return
-	case err != nil || info.GetContractVersion() != ontologyagent.ContractVersion:
+	case err != nil || info.GetContractVersion() != engine.ContractVersion:
 		logger.Warn("ai default: the ontology agent isn't answering, or speaks another contract; the default runs untested", "addr", addr, "err", err)
 		return
 	}

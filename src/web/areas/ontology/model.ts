@@ -1691,7 +1691,7 @@ export function agentGraph(bundle: AgentBundle): Graph {
 /**
  * The agent's id for a synced table: "src_" and the first 8 bytes of
  * SHA-256(connector id, NUL, table), in hex, as the backend's
- * ontologyagent generator names sources.
+ * engine generator names sources.
  */
 export async function agentSourceId(connectorId: string, table: string) {
   const bytes = new TextEncoder().encode(`${connectorId}\0${table}`);
@@ -3287,7 +3287,7 @@ export type WizardDraft = DraftChoices & {
 
 /**
  * Consumer mail providers, as the backend's enrichment gate lists them
- * (backend/enrichment/gate.go freeMailDomains): an address there says
+ * (backend/data/enrichment/gate.go freeMailDomains): an address there says
  * nothing of its owner's company.
  */
 const FREE_MAIL = new Set([
@@ -3369,7 +3369,7 @@ const SECOND_LEVEL = new Set([
 
 /**
  * The part of a host a registrant owns, as the backend's RegistrableDomain
- * reads it (backend/enrichment/gate.go): its suffix plus one label,
+ * reads it (backend/data/enrichment/gate.go): its suffix plus one label,
  * lowercased, without a trailing dot, so a subdomain and www. go. A suffix
  * is one label, or two under a country code (SECOND_LEVEL). "" for a host
  * that isn't dotted, is an IP address or is a suffix alone.
