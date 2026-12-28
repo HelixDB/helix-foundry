@@ -1271,6 +1271,20 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return err
 			}
 		}
+		// A table this sync published, read again, owes this read until it is
+		// published anew: an attempt lost once it knows the table short
+		// leaves that to the next, which else might read only its changes.
+		var again []string
+		for _, table := range read {
+			if p := r.previous[table.Name]; p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
+				again = append(again, table.Name)
+			}
+		}
+		if len(again) > 0 {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, again, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+				return published(err, "owe tables "+strings.Join(again, ", ")+" a reconcile")
+			}
+		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
 		// The tables this sync published before and now knows short owe first,
 		// since once the last table is published no retry reads the kept ones

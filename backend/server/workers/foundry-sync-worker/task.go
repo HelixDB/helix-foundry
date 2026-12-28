@@ -599,7 +599,8 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
 	rows := result.Rows
 	if err == nil {
-		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}
+		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode,
+			Settled: result.Settled}
 		if result.Pushed == nil {
 			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 				Generation: result.AccountGeneration}

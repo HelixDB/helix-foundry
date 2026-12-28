@@ -887,6 +887,15 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			t.Fatalf("schedule = %+v", got.Schedule)
 		}
 	})
+	t.Run("settles the tables of a sync that succeeded", func(t *testing.T) {
+		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
+		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+			return syncer.Result{Plan: planNamed(t, "pro"), Settled: []string{"orders"}}, nil
+		}).drain(context.Background())
+		if got := q.outcomes["s1"]; got.Status != model.ConnectorSyncSucceeded || !slices.Equal(got.Settled, []string{"orders"}) {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
 	// An outage that outlasted the retries is not the owner's to fix; the next interval may succeed.
 	t.Run("keeps the schedule after giving up on an outage", func(t *testing.T) {
 		got := syncOnce(t, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {

@@ -1728,6 +1728,8 @@ type passKind struct {
 	short     string
 	bothShort bool
 	uncounted bool
+	// reading, if set, runs as a pass begins.
+	reading func()
 }
 
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
@@ -1737,6 +1739,9 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 		names = append(names, t.Name)
 	}
 	k.passes = append(k.passes, names)
+	if k.reading != nil {
+		k.reading()
+	}
 	if w, ok := rows["people"].(connector.Shortfaller); ok && k.short != "" {
 		w.Short(k.short)
 		if k.bothShort {
@@ -2190,6 +2195,22 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 			})
 		}
 	}
+	// Its retry may read only changes, so what it was finding out is owed.
+	t.Run("after a retry lost while it read a published table in full again", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		f.store.failPrune = true // before it stores the cursor
+		if err := attempt(f, sync); err == nil {
+			t.Fatal("a lost attempt succeeded")
+		}
+		kind.short = "table people is incomplete"
+		kind.reading = func() { f.store.leaseOwner = "worker-2" }
+		if err := attempt(f, sync); err == nil || f.store.tables["people"].ReconciledAt != nil {
+			t.Fatalf("a lost attempt ended with %v and people = %+v", err, f.store.tables["people"])
+		}
+		kind.reading, f.store.leaseOwner = nil, "worker-1"
+		whole(t, f, kind, sync)
+	})
 	t.Run("nor on a retry that could not count what no attempt published", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		kind.uncounted = true
