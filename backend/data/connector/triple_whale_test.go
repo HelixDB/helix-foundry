@@ -593,7 +593,7 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 
 func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
-	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"orders_with_amount":1,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":[1,1.5]}`
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":[1,1.5]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
 	for _, variant := range []string{"default", "enabled", "bad discount", "missing bids"} {
 		t.Run(variant, func(t *testing.T) {

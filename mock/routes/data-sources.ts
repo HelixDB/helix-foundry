@@ -10923,7 +10923,6 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
             "discount_amount_for_product",
             "fees",
             "handling_fees",
-            "orders_with_amount",
             "products_discount_amount_for_product",
             "products_net_discount_amount_for_product",
           ],

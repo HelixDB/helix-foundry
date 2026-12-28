@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", "orders_with_amount"}
+	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees"}
 	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product"}
 )
 
