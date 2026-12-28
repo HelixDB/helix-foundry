@@ -242,17 +242,19 @@ func (m *memoryStore) TouchConnectorTable(_ context.Context, _, table, syncID st
 	return m.failStep("stored " + table)
 }
 
-func (m *memoryStore) SetConnectorTableReconciled(_ context.Context, _, table, _ string, at *time.Time, workerID string) error {
+func (m *memoryStore) SetConnectorTablesReconciled(_ context.Context, _ string, tables []string, _ string, at *time.Time, workerID string) error {
 	if workerID != m.leaseOwner {
 		return foundrystore.ErrNotFound
 	}
-	m.tables[table].ReconciledAt = at
-	if at == nil {
-		m.reconciles = append(m.reconciles, table)
-	} else {
-		m.stopped = append(m.stopped, table)
+	for _, table := range tables {
+		m.tables[table].ReconciledAt = at
 	}
-	return nil
+	if at == nil {
+		m.reconciles = append(m.reconciles, tables...)
+	} else {
+		m.stopped = append(m.stopped, tables...)
+	}
+	return m.failStep("owed " + tables[0])
 }
 
 func (m *memoryStore) PruneConnectorTables(_ context.Context, _, _ string, keep []string, _, workerID string) ([]string, error) {

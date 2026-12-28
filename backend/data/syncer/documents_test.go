@@ -1721,9 +1721,11 @@ type passKind struct {
 	passes [][]string
 	// failLast ends a pass once every table is read.
 	failLast error
-	// short is told of the table people (connector.Shortfaller); uncounted
-	// says instead that its count could not be read.
+	// short is told of the table people, and of calls too if bothShort
+	// (connector.Shortfaller); uncounted says instead that people's count
+	// could not be read.
 	short     string
+	bothShort bool
 	uncounted bool
 }
 
@@ -1736,6 +1738,9 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 	k.passes = append(k.passes, names)
 	if w, ok := rows["people"].(connector.Shortfaller); ok && k.short != "" {
 		w.Short(k.short)
+		if k.bothShort {
+			rows["calls"].(connector.Shortfaller).Short(k.short)
+		}
 	}
 	if w, ok := rows["people"].(interface{ Uncounted() }); ok && k.uncounted {
 		w.Uncounted()
@@ -2105,6 +2110,27 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 				t.Fatal("a lost attempt succeeded")
 			}
 			kind.short = "table people is incomplete"
+		}
+		f.store.fail, f.store.leaseOwner = nil, "worker-1"
+		whole(t, f, kind, sync)
+	})
+	t.Run("after a retry lost as it stored that two kept tables are short", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		tables := kind.discovery.Tables // calls, people, then notes, which the first attempt leaves
+		tables[0], tables[2] = tables[2], tables[0]
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		for _, last := range []string{"stored people", "owed calls"} {
+			f.store.leaseOwner = "worker-1"
+			f.store.fail = func(step string) error {
+				if step == last {
+					f.store.leaseOwner = "worker-2"
+				}
+				return nil
+			}
+			if err := attempt(f, sync); err == nil {
+				t.Fatal("a lost attempt succeeded")
+			}
+			kind.short, kind.bothShort = "people and calls are incomplete", true
 		}
 		f.store.fail, f.store.leaseOwner = nil, "worker-1"
 		whole(t, f, kind, sync)

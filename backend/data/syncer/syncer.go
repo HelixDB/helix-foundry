@@ -63,7 +63,7 @@ type store interface {
 	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
-	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
+	SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
@@ -1012,7 +1012,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	case p.SyncID == r.sync.ID && p.ReconciledAt != nil && !pushed:
 		at = &longAgo
 	}
-	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, f.table, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
+	if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, []string{f.table}, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil
@@ -1271,13 +1271,19 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 		}
 		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
-		// First, since once the last table is published no retry reads these again.
+		// First, since once the last table is published no retry reads these
+		// again, and in one write, since a retry that read them whole would
+		// drop the rows of one not yet owing.
+		var short []string
 		for _, table := range tables {
 			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
 				r.shortTable(table.Name, d.short)
-				if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-					return published(err, "owe table "+table.Name+" a reconcile")
-				}
+				short = append(short, table.Name)
+			}
+		}
+		if len(short) > 0 {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, short, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+				return published(err, "owe tables "+strings.Join(short, ", ")+" a reconcile")
 			}
 		}
 		var over []string
