@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -118,13 +117,8 @@ func roleRefusal(workspaceID string, role access.Role, use access.Use, levels ac
 	if level == access.LevelView {
 		msg = fmt.Sprintf("%ss of this workspace can only view %s: an owner set it in Settings › Roles", role.Key(), areaNames[area])
 	}
-	st := status.New(codes.PermissionDenied, msg)
-	detail, err := st.WithDetails(&errdetails.ErrorInfo{Reason: roleRefusedReason, Domain: foundryDomain,
-		Metadata: map[string]string{"workspace_id": workspaceID, "role": role.Key(), "area": area.Key(), "level": level.Key()}})
-	if err != nil {
-		return st.Err()
-	}
-	return detail.Err()
+	return refusal(codes.PermissionDenied, foundryDomain, roleRefusedReason, msg,
+		map[string]string{"workspace_id": workspaceID, "role": role.Key(), "area": area.Key(), "level": level.Key()})
 }
 
 var (

@@ -3,6 +3,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"golang.org/x/net/http2"
+	"golang.org/x/time/rate"
 )
 
 // get sends one authenticated GET and returns the status and up to 1 MiB of body.
@@ -389,4 +391,36 @@ func emptySettings(raw json.RawMessage) error {
 		return invalid("this connector takes no settings besides its key")
 	}
 	return nil
+}
+
+// keyPaces holds one limiter per credential, by the credential's hash, for a
+// kind whose provider limits each key or token on its own. A limiter is
+// shared by every read of its credential in this process; a credential used
+// elsewhere at the same time can still spend the limit, and a 429 then
+// refuses the read. A limiter back at its full burst remembers nothing, so
+// the next new credential drops it and only those in use stay.
+type keyPaces struct {
+	mu sync.Mutex
+	by map[[sha256.Size]byte]*rate.Limiter
+}
+
+// of is credential's limiter, made at limit and burst when it has none.
+func (p *keyPaces) of(credential string, limit rate.Limit, burst int) *rate.Limiter {
+	id := sha256.Sum256([]byte(credential))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if l, ok := p.by[id]; ok {
+		return l
+	}
+	for other, l := range p.by {
+		if l.Tokens() >= float64(l.Burst()) {
+			delete(p.by, other)
+		}
+	}
+	if p.by == nil {
+		p.by = map[[sha256.Size]byte]*rate.Limiter{}
+	}
+	l := rate.NewLimiter(limit, burst)
+	p.by[id] = l
+	return l
 }

@@ -52,8 +52,7 @@ func (s *mysqlDB) dropFoundryLoadMove(ctx context.Context, loadID string) error 
 // writes no row while a reload of the load is live (moveCurrentFoundryLoad),
 // so the job's row lock is all it takes, as RecordFoundryLoadMove.
 func (s *mysqlDB) DropFoundryLoadMove(ctx context.Context, jobID, workerID, loadID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var jobLoad string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`,
 			jobID, workerID).Scan(&jobLoad); err != nil {
@@ -173,8 +172,7 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // moves to the remap's version, its foundry_load_moves row goes, and the
 // documents only that version's scope reads join it.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		var workspaceID, ontologyID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_loads WHERE id=?`, loadID).
 			Scan(&workspaceID, &ontologyID); err != nil {
@@ -311,8 +309,7 @@ func (r *FillRefusal) Error() string { return r.Why }
 // when there is no load to move.
 func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspaceID, ontologyID, versionID string, expected *string,
 	fingerprint string, resend *model.FoundryGraphJob) (fill *model.FoundryHealFill, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			if err == ErrNotFound {
@@ -611,8 +608,7 @@ ORDER BY f.to_version_id=l.version_id DESC, f.from_version_id=l.version_id DESC,
 // to the same version, else needs_load (the load moved elsewhere, why
 // load_moved and the version). The move's request ends once no row moves.
 func (s *mysqlDB) RecordFoundryLoadMove(ctx context.Context, jobID, workerID string, fill *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var loadID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&loadID); err != nil {

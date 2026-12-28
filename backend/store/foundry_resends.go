@@ -530,8 +530,7 @@ ORDER BY l.id LIMIT ?`, loadID, string(model.FoundryResendName), limit)
 // throughout. ErrNotFound means the lease was lost or the ontology is gone,
 // and nothing was owed.
 func (s *mysqlDB) OweFoundryAskingResends(ctx context.Context, job *model.FoundryGraphJob, workerID string, aliasIDs, documentIDs []string) (owed bool, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, job.WorkspaceID, job.OntologyID)
 		if err != nil {
 			return err
@@ -794,8 +793,7 @@ func (s *mysqlDB) EndFoundryLoadResend(ctx context.Context, jobID, workerID stri
 	if end.Unsaid && end.Refused == "" {
 		return fmt.Errorf("a document's resend that said nothing of its withdraws needs the reason it gives them")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var loadID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&loadID); err != nil {
@@ -1045,8 +1043,7 @@ func (s *mysqlDB) RecordFoundryReleaseOutcomes(ctx context.Context, jobID, worke
 	if len(outcomes) == 0 && len(names) == 0 {
 		return nil
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, loadID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&ontologyID, &loadID); err != nil {
