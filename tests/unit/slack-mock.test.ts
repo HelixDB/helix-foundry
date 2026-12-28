@@ -7,7 +7,7 @@ import { handleSlackPage, slackLinkToken } from "../../mock/routes/slack";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Helix Foundry for Slack (mock/routes/slack.ts), as the
-// backend's api/slack.go answers: adding the app through the mock Slack's
+// backend's server/api/slack.go answers: adding the app through the mock Slack's
 // code, the install list, who may add, link and unlink, the link tokens'
 // rules, disconnecting, and the knobs.
 

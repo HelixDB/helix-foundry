@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
-	"github.com/helixdb/helix-foundry/backend/sample"
 )
 
 // sampleBackend is a workspace as add_sample_data finds and leaves it: its connectors, sets and

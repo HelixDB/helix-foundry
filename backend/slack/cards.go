@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 )
 
 // cards.go draws an action Founder prepared as a card in the thread, in the
@@ -286,7 +286,7 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 				current = "the current version"
 			}
 			out.caution = "It lacks " + things + " " + current + " defines, and new loads stop writing " + them + ": " +
-				ontologyagent.ItemsInWords(d.Removes, removedOnCard) + "."
+				engine.ItemsInWords(d.Removes, removedOnCard) + "."
 		}
 		return out
 	}),
@@ -612,7 +612,7 @@ func valueText(v map[string]any) string {
 // about it, never its own alone. The site's card says the same
 // (src/web/areas/agent/model.ts linkDoes).
 func linkDoes(reason string) string {
-	if ontologyagent.AsksAboutName(reason) {
+	if engine.AsksAboutName(reason) {
 		return "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads."
 	}
 	return "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name."

@@ -15,7 +15,7 @@ import { roleLevel } from "./roles";
 import { manages } from "./workspaces";
 
 // A workspace's answer settings (GET and PATCH .../foundry/answer-settings),
-// in memory, as the backend serves them (backend/api/answer_settings.go):
+// in memory, as the backend serves them (backend/server/api/answer_settings.go):
 // every member and grantee reads them, only owners and admins change them,
 // a PATCH writes the whole setting, checked in the backend's words
 // (src/shared/answer-style.ts). A workspace that never saved reads as the

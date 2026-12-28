@@ -35,7 +35,7 @@ const DOCUMENTS = [
  * PostgreSQL database, uploads the `documents` into a set named
  * `set.name`, and creates `ontology` toward `goal` on the sample's
  * ready-made draft (GenerateOntologyRequest's `sample`, `id`;
- * backend/sample/acme.json).
+ * backend/onboarding/sample/acme.json).
  */
 export const SAMPLE = {
   id: "acme",

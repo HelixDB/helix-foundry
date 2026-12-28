@@ -26,7 +26,7 @@ import {
 import { isReply, membership, onReset, type Membership } from "../state";
 
 // Settings › Roles (GET and PUT .../foundry/roles) and what it refuses, as
-// the backend serves them (backend/api/roles.go): every member reads every
+// the backend serves them (backend/server/api/roles.go): every member reads every
 // role's level in every area; only an owner, signed in, sets them, never
 // above a role's default. `roled` wraps every Foundry route with the
 // backend's check: an admin's or member's call (a grantee's too) is refused

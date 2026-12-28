@@ -3,7 +3,7 @@ package model
 import (
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 )
 
 // FoundryReviewQuarantine is how many failed reads set a document's owed

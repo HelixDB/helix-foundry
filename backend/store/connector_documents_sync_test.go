@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/syncer"
+	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
-	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
-	"github.com/helixdb/helix-foundry/backend/syncer"
 )
 
 // notesKind is a connector kind whose one table, notes, carries the notes

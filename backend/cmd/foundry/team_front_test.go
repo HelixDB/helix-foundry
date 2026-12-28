@@ -22,8 +22,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/helixdb/helix-foundry/backend/local"
-	"github.com/helixdb/helix-foundry/backend/local/directory"
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	"github.com/helixdb/helix-foundry/backend/host/local/directory"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 

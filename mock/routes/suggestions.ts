@@ -11,7 +11,7 @@ import { currentLoadId, currentLoadVersionId } from "./loads";
 import { isScope, ontologyOf } from "./ontologies";
 
 // Self-healing suggestions, as the backend serves them
-// (api/heal_findings.go): an ontology with a current load has had it
+// (server/api/heal_findings.go): an ontology with a current load has had it
 // audited, and lists its open findings by support (backed by two documents,
 // or by rows), with its latest run; a manager dismisses an open one, which
 // then leaves the list. Each finding's JSON is the engine's Finding

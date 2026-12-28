@@ -271,6 +271,36 @@ test("Approve all keeps a teammate's approval, says so, and Undo takes back only
   expect(releases.map((d) => d.decidedByUserId)).toEqual(["usr_alan"]);
 });
 
+test("Approve all counts approvals saved whose answer was dropped, and Undo takes them back", async ({
+  page,
+}) => {
+  await reviewed(
+    page,
+    "# Hedged deal\n\nGlobex Corporation, Initech, Elstree Media Group and Lockhart Shipping plc may have signed.\n",
+  );
+  const { head } = group(page, HELD);
+  // The backend saves the four, and its answer is lost on the way back.
+  await page.route("**/papi/**/reviews:batchSettle", async (route) => {
+    await route.fetch();
+    await route.abort("failed");
+  });
+  await head.getByRole("button", { name: /^Approve all/ }).click();
+  await page
+    .getByRole("dialog", { name: "Approve 4 claims?" })
+    .getByRole("button", { name: "Approve all" })
+    .click();
+  const said = head
+    .getByRole("status")
+    .filter({ hasText: /approved|Took back/ });
+  await expect(said).toHaveText("4 approved.");
+  await head.getByRole("button", { name: "Undo these 4" }).click();
+  await expect(said).toHaveText("Took back 4 approvals.");
+  const decisions = await page.request.get(
+    "/papi/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts/review-decisions",
+  );
+  expect((await decisions.json()).decisions ?? []).toEqual([]);
+});
+
 // Contract 4.14.0: an approval of a link that holds one value decides what
 // it holds, and a page can't tell what the link holds or who put it there (a
 // person's approval, a table's row, another document), so Approve all leaves

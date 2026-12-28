@@ -1021,7 +1021,7 @@ export const SLACK_APP_HISTORY_DAYS = 90;
 
 // The storage notices an owner or admin accepts to bind a Slack connection
 // to Helix's Slack app, by the version the WFE asks for
-// (SlackConnectorSetup.noticeVersion; backend api/slack_connector.go
+// (SlackConnectorSetup.noticeVersion; backend server/api/slack_connector.go
 // slackFeedNotice): what Helix keeps, for how long, where, and when it is
 // deleted. A new wording takes the next version, here and there.
 const SLACK_NOTICES: Record<number, string> = {

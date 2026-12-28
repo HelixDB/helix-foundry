@@ -13,8 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	gomysql "github.com/go-sql-driver/mysql"
 
-	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
-	"github.com/helixdb/helix-foundry/backend/local/keyvault"
+	"github.com/helixdb/helix-foundry/backend/host/local/awssecrets"
+	"github.com/helixdb/helix-foundry/backend/host/local/keyvault"
 )
 
 // cloudSecretsTimeout bounds reading the install's secrets as it starts.
