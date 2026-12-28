@@ -1203,7 +1203,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	var read []connector.Table
 	for _, table := range tables {
 		if r.done(table.Name, followed[table.Name]) {
-			rows[table.Name] = discard{r.progress}
+			rows[table.Name] = &discard{progress: r.progress}
 			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
 				return err
 			}
@@ -1282,6 +1282,13 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			done++
 			tablesDone()
+		}
+		for _, table := range tables {
+			if d, ok := rows[table.Name].(*discard); ok && d.short != "" {
+				if err := r.shortTable(ctx, table.Name, d.short); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	}
@@ -1446,13 +1453,20 @@ func (w *passWriter) keep(err error) error {
 
 // discard takes the rows of a table a pass reads that an earlier attempt
 // of the sync already published: read from the source all the same.
-type discard struct{ progress *progress }
+type discard struct {
+	progress *progress
+	short    string
+}
 
-func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
-func (d discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
+func (d *discard) Write(map[string]any) error { d.progress.read(); return nil }
+func (d *discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
+
+// Short keeps the shortfall: the earlier attempt's own is gone with it, and
+// what it published may miss the same rows (connector.Shortfaller).
+func (d *discard) Short(why string) { d.short = why }
 
 // FailTable drops nothing: the table is already published.
-func (d discard) FailTable(*connector.TableLimitError) error { return nil }
+func (d *discard) FailTable(*connector.TableLimitError) error { return nil }
 
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or

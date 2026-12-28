@@ -1769,6 +1769,19 @@ func TestSyncerPass(t *testing.T) {
 			t.Fatalf("failure = %+v, tables = %v", fl, f.store.tables)
 		}
 	})
+	t.Run("still fails for a shortfall of a table an earlier attempt published", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		f.store.tables["calls"].SyncID = "sync-0"
+		kind.short = "table people is incomplete"
+		retry := newSync("sync-1")
+		retry.Attempts = 2
+		_, err := f.syncer.Run(context.Background(), retry)
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || !slices.Equal(f.store.reconciles, []string{"people"}) {
+			t.Fatalf("failure = %+v, reconciles = %v", fl, f.store.reconciles)
+		}
+	})
 	t.Run("reads every table in one pass", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f := newNoteFixture(t, kind)

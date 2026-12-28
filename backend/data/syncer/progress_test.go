@@ -149,16 +149,16 @@ func TestSyncProgress(t *testing.T) {
 		at := start
 		f.syncer.Now = func() time.Time { return at }
 		p := &progress{ctx: context.Background(), s: f.syncer, sync: newSync("sync-1")}
-		if err := (discard{p}).WriteJSON([]byte(`{}`)); err != nil {
+		if err := (&discard{progress: p}).WriteJSON([]byte(`{}`)); err != nil {
 			t.Fatal(err)
 		}
 		at = at.Add(progressEvery)
 		f.store.leaseOwner = "worker-2"
-		if err := (discard{p}).Write(map[string]any{}); err != nil {
+		if err := (&discard{progress: p}).Write(map[string]any{}); err != nil {
 			t.Fatal(err)
 		}
 		(*progress)(nil).read()
-		if err := (discard{}).Write(map[string]any{}); err != nil {
+		if err := (&discard{}).Write(map[string]any{}); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(f.store.progress, []string{"sync-1@worker-1"}) {
