@@ -11,6 +11,12 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
+// Counts reports the tables read with the orders, which shortOrders counts.
+func (k *shopifyKind) Counts(table string) bool {
+	op, _ := shopifyOpOf("orders")
+	return slices.Contains(op.tables(), table)
+}
+
 // shortOrders holds the orders a full read that began at began gave, counted
 // by the month of processed_at (YYYY-MM, UTC), against Shopify's own count,
 // and says which months are short, or "", and whether every month was

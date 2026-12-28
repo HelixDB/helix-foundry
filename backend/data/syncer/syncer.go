@@ -1240,6 +1240,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		read = append(read, table)
 	}
+	counter, counts := pass.(connector.Counter)
 	total, done := len(tables), len(tables)-len(read)
 	tablesDone := func() {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.TablesTotal, st.TablesDone = total, done })
@@ -1271,12 +1272,12 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return err
 			}
 		}
-		// A table this sync published owes this read, kept or not, until it is
-		// known: an attempt lost once it finds the table short leaves that to
+		// A counted table this sync published owes this read, kept or not,
+		// until it is known: an attempt lost once it finds the table short leaves that to
 		// the next, which else might keep it, or read only its changes.
 		var again []string
 		for _, table := range tables {
-			if p := r.previous[table.Name]; p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
+			if p := r.previous[table.Name]; counts && counter.Counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
 				again = append(again, table.Name)
 			}
 		}
@@ -1299,7 +1300,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				if w.short == "" && w.uncounted {
 					w.short = uncountedRetry
 				}
-				if why = w.short; why == "" && err == nil {
+				if why = w.short; why == "" && err == nil && slices.Contains(again, table.Name) {
 					kept = append(kept, p)
 				}
 			case *passWriter:

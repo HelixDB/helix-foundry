@@ -1732,6 +1732,8 @@ type passKind struct {
 	reading func()
 }
 
+func (k *passKind) Counts(table string) bool { return table != "notes" }
+
 func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
 	docs connector.DocumentWriter) ([]connector.Table, error) {
 	var names []string
@@ -1795,9 +1797,8 @@ func TestSyncerPass(t *testing.T) {
 		retry := newSync("sync-1")
 		retry.Attempts = 2
 		_, err := f.syncer.Run(context.Background(), retry)
-		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || f.store.tables["people"].ReconciledAt != nil ||
-			f.store.tables["notes"].ReconciledAt == nil {
-			t.Fatalf("failure = %+v, tables = %v", fl, f.store.tables)
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != kind.short || !slices.Equal(f.store.reconciles, []string{"people"}) {
+			t.Fatalf("failure = %+v, reconciles = %v", fl, f.store.reconciles)
 		}
 	})
 	// Each attempt ends early once people is published short of a row.

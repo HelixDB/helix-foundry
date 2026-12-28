@@ -58,6 +58,7 @@ import (
 // start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
+	_ Counter      = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
 
@@ -510,9 +511,8 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	// nothing to count against.
 	months := map[string]int{}
 	var checked []Shortfaller
-	op, _ := shopifyOpOf("orders")
-	for _, t := range op.tables() {
-		if w, ok := rows[t].(Shortfaller); ok {
+	for _, t := range tables {
+		if w, ok := rows[t.Name].(Shortfaller); ok && k.Counts(t.Name) {
 			checked = append(checked, w)
 		}
 	}

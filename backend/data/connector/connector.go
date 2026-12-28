@@ -222,6 +222,12 @@ type Shortfaller interface {
 	Uncounted()
 }
 
+// Counter is a PassKind that holds tables' rows against its source's count,
+// and so may tell their writers Short or Uncounted (Shortfaller).
+type Counter interface {
+	Counts(table string) bool
+}
+
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
 // kind tells that the source shows only some of its rows this time while
 // the rest still stand (a Shopify app without read_all_orders sees the last
