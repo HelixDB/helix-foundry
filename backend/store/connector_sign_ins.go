@@ -52,8 +52,7 @@ const liveSignIn = `status <> 'connected' AND expires_at > NOW(6)`
 func (s *mysqlDB) StartConnectorSignIn(ctx context.Context, start model.ConnectorSignInStart) (*model.ConnectorSignIn, error) {
 	si := start.SignIn
 	var out *model.ConnectorSignIn
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, si.WorkspaceID); err != nil {
 			return err
 		}
@@ -141,8 +140,7 @@ WHERE id=? AND workspace_id=? AND verifier_ciphertext IS NULL`, ciphertext, keyI
 // it is purged, unless a live connector reads with it, and forgotten in the
 // same transaction. ErrNotFound means it may not authorize.
 func (s *mysqlDB) AuthorizeConnectorSignIn(ctx context.Context, workspaceID, id string, ttl, stale time.Duration) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var kind, userID string
 		var accountID sql.NullString
 		err := tx.db.QueryRowContext(ctx, `SELECT kind, account_id, created_by_user_id FROM foundry_connector_sign_ins
@@ -196,8 +194,7 @@ func (s *mysqlDB) FailConnectorSignIn(ctx context.Context, workspaceID, id strin
 	default:
 		return fmt.Errorf("sign-in %s: %q with failure %q is no end of a finish", id, end.Status, end.Failure)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var kind, userID string
 		var accountID sql.NullString
 		err := tx.db.QueryRowContext(ctx, `SELECT kind, account_id, created_by_user_id FROM foundry_connector_sign_ins
@@ -245,8 +242,7 @@ WHERE id=?`, string(end.Status), string(end.Failure), id); err != nil {
 //
 // ErrNotFound also means the sign-in isn't finishing.
 func (s *mysqlDB) ConnectConnectorSignIn(ctx context.Context, c model.ConnectorSignInConnect) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		deleting, err := tx.workspaces.Deleting(ctx, tx.db, c.WorkspaceID)
 		if errors.Is(err, ErrNotFound) || err == nil && deleting {
 			return ErrWorkspaceDeleting
@@ -331,8 +327,7 @@ SELECT ?, ?, ?, ?, ? FROM DUAL WHERE NOT EXISTS (
 // purged, unless a live connector reads with it, in the same transaction.
 func (s *mysqlDB) DeleteEndedConnectorSignIns(ctx context.Context, after time.Duration, limit int) (int, error) {
 	deleted := 0
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		rows, err := tx.db.QueryContext(ctx, `SELECT id, workspace_id, kind, account_id, created_by_user_id, status
 FROM foundry_connector_sign_ins WHERE expires_at < NOW(6) - INTERVAL ? MICROSECOND ORDER BY expires_at, id LIMIT ? FOR UPDATE`,
 			after.Microseconds(), limit)

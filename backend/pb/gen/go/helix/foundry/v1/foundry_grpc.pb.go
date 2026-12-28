@@ -56,10 +56,14 @@ const (
 	FoundryService_MoveFoundryDocument_FullMethodName                   = "/helix.foundry.v1.FoundryService/MoveFoundryDocument"
 	FoundryService_GetFoundryDeepReadQuote_FullMethodName               = "/helix.foundry.v1.FoundryService/GetFoundryDeepReadQuote"
 	FoundryService_StartFoundryDeepRead_FullMethodName                  = "/helix.foundry.v1.FoundryService/StartFoundryDeepRead"
+	FoundryService_ListFoundryOntologyDocuments_FullMethodName          = "/helix.foundry.v1.FoundryService/ListFoundryOntologyDocuments"
+	FoundryService_GetFoundryOntologyDocument_FullMethodName            = "/helix.foundry.v1.FoundryService/GetFoundryOntologyDocument"
 	FoundryService_ListFoundryDocumentSets_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryDocumentSets"
 	FoundryService_CreateFoundryDocumentSet_FullMethodName              = "/helix.foundry.v1.FoundryService/CreateFoundryDocumentSet"
 	FoundryService_UpdateFoundryDocumentSet_FullMethodName              = "/helix.foundry.v1.FoundryService/UpdateFoundryDocumentSet"
 	FoundryService_DeleteFoundryDocumentSet_FullMethodName              = "/helix.foundry.v1.FoundryService/DeleteFoundryDocumentSet"
+	FoundryService_GetFoundryDataLayout_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryDataLayout"
+	FoundryService_PutFoundryDataLayout_FullMethodName                  = "/helix.foundry.v1.FoundryService/PutFoundryDataLayout"
 	FoundryService_CreateFoundryOntologyDocument_FullMethodName         = "/helix.foundry.v1.FoundryService/CreateFoundryOntologyDocument"
 	FoundryService_DeleteFoundryOntologyDocument_FullMethodName         = "/helix.foundry.v1.FoundryService/DeleteFoundryOntologyDocument"
 	FoundryService_CompleteFoundryOntologyDocumentUpload_FullMethodName = "/helix.foundry.v1.FoundryService/CompleteFoundryOntologyDocumentUpload"
@@ -68,16 +72,14 @@ const (
 	FoundryService_CreateFoundryOntologyDocumentSet_FullMethodName      = "/helix.foundry.v1.FoundryService/CreateFoundryOntologyDocumentSet"
 	FoundryService_UpdateFoundryOntologyDocumentSet_FullMethodName      = "/helix.foundry.v1.FoundryService/UpdateFoundryOntologyDocumentSet"
 	FoundryService_DeleteFoundryOntologyDocumentSet_FullMethodName      = "/helix.foundry.v1.FoundryService/DeleteFoundryOntologyDocumentSet"
-	FoundryService_GetFoundryDataLayout_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryDataLayout"
-	FoundryService_PutFoundryDataLayout_FullMethodName                  = "/helix.foundry.v1.FoundryService/PutFoundryDataLayout"
 	FoundryService_CreateFoundryOntology_FullMethodName                 = "/helix.foundry.v1.FoundryService/CreateFoundryOntology"
 	FoundryService_ListFoundryOntologies_FullMethodName                 = "/helix.foundry.v1.FoundryService/ListFoundryOntologies"
 	FoundryService_GetFoundryOntology_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryOntology"
 	FoundryService_DeleteFoundryOntology_FullMethodName                 = "/helix.foundry.v1.FoundryService/DeleteFoundryOntology"
 	FoundryService_UpdateFoundryOntology_FullMethodName                 = "/helix.foundry.v1.FoundryService/UpdateFoundryOntology"
-	FoundryService_GetCurrentOntologyVersion_FullMethodName             = "/helix.foundry.v1.FoundryService/GetCurrentOntologyVersion"
 	FoundryService_ResearchFoundryCompany_FullMethodName                = "/helix.foundry.v1.FoundryService/ResearchFoundryCompany"
 	FoundryService_DraftFoundryGoal_FullMethodName                      = "/helix.foundry.v1.FoundryService/DraftFoundryGoal"
+	FoundryService_GetCurrentOntologyVersion_FullMethodName             = "/helix.foundry.v1.FoundryService/GetCurrentOntologyVersion"
 	FoundryService_ListOntologyVersions_FullMethodName                  = "/helix.foundry.v1.FoundryService/ListOntologyVersions"
 	FoundryService_GetOntologyVersion_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetOntologyVersion"
 	FoundryService_CreateOntologyVersion_FullMethodName                 = "/helix.foundry.v1.FoundryService/CreateOntologyVersion"
@@ -96,6 +98,21 @@ const (
 	FoundryService_RunOntologyPlan_FullMethodName                       = "/helix.foundry.v1.FoundryService/RunOntologyPlan"
 	FoundryService_VerifyOntologySubgraph_FullMethodName                = "/helix.foundry.v1.FoundryService/VerifyOntologySubgraph"
 	FoundryService_AdviseOntologyPlan_FullMethodName                    = "/helix.foundry.v1.FoundryService/AdviseOntologyPlan"
+	FoundryService_CreateFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CreateFoundryLoad"
+	FoundryService_ListFoundryLoads_FullMethodName                      = "/helix.foundry.v1.FoundryService/ListFoundryLoads"
+	FoundryService_GetFoundryLoad_FullMethodName                        = "/helix.foundry.v1.FoundryService/GetFoundryLoad"
+	FoundryService_SetCurrentFoundryLoad_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetCurrentFoundryLoad"
+	FoundryService_DeleteFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/DeleteFoundryLoad"
+	FoundryService_CancelFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CancelFoundryLoad"
+	FoundryService_ReloadFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/ReloadFoundryLoad"
+	FoundryService_StopFoundryLoadEnrichment_FullMethodName             = "/helix.foundry.v1.FoundryService/StopFoundryLoadEnrichment"
+	FoundryService_ReadFoundryGraph_FullMethodName                      = "/helix.foundry.v1.FoundryService/ReadFoundryGraph"
+	FoundryService_AskFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/AskFoundryQuestion"
+	FoundryService_GetFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryQuestion"
+	FoundryService_ListFoundryQuestions_FullMethodName                  = "/helix.foundry.v1.FoundryService/ListFoundryQuestions"
+	FoundryService_ListFoundryQuestionEvents_FullMethodName             = "/helix.foundry.v1.FoundryService/ListFoundryQuestionEvents"
+	FoundryService_CancelFoundryQuestion_FullMethodName                 = "/helix.foundry.v1.FoundryService/CancelFoundryQuestion"
+	FoundryService_RateFoundryQuestion_FullMethodName                   = "/helix.foundry.v1.FoundryService/RateFoundryQuestion"
 	FoundryService_SettleFoundryReview_FullMethodName                   = "/helix.foundry.v1.FoundryService/SettleFoundryReview"
 	FoundryService_BatchSettleFoundryReviews_FullMethodName             = "/helix.foundry.v1.FoundryService/BatchSettleFoundryReviews"
 	FoundryService_ListFoundryReviews_FullMethodName                    = "/helix.foundry.v1.FoundryService/ListFoundryReviews"
@@ -120,23 +137,6 @@ const (
 	FoundryService_FinishFoundryWorkflowRun_FullMethodName              = "/helix.foundry.v1.FoundryService/FinishFoundryWorkflowRun"
 	FoundryService_AssessFoundryWorkflowRun_FullMethodName              = "/helix.foundry.v1.FoundryService/AssessFoundryWorkflowRun"
 	FoundryService_ListFoundryWorkflowRunAccesses_FullMethodName        = "/helix.foundry.v1.FoundryService/ListFoundryWorkflowRunAccesses"
-	FoundryService_ListFoundryOntologyDocuments_FullMethodName          = "/helix.foundry.v1.FoundryService/ListFoundryOntologyDocuments"
-	FoundryService_GetFoundryOntologyDocument_FullMethodName            = "/helix.foundry.v1.FoundryService/GetFoundryOntologyDocument"
-	FoundryService_CreateFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CreateFoundryLoad"
-	FoundryService_ListFoundryLoads_FullMethodName                      = "/helix.foundry.v1.FoundryService/ListFoundryLoads"
-	FoundryService_GetFoundryLoad_FullMethodName                        = "/helix.foundry.v1.FoundryService/GetFoundryLoad"
-	FoundryService_SetCurrentFoundryLoad_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetCurrentFoundryLoad"
-	FoundryService_DeleteFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/DeleteFoundryLoad"
-	FoundryService_CancelFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CancelFoundryLoad"
-	FoundryService_ReloadFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/ReloadFoundryLoad"
-	FoundryService_ReadFoundryGraph_FullMethodName                      = "/helix.foundry.v1.FoundryService/ReadFoundryGraph"
-	FoundryService_AskFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/AskFoundryQuestion"
-	FoundryService_GetFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryQuestion"
-	FoundryService_ListFoundryQuestions_FullMethodName                  = "/helix.foundry.v1.FoundryService/ListFoundryQuestions"
-	FoundryService_ListFoundryQuestionEvents_FullMethodName             = "/helix.foundry.v1.FoundryService/ListFoundryQuestionEvents"
-	FoundryService_CancelFoundryQuestion_FullMethodName                 = "/helix.foundry.v1.FoundryService/CancelFoundryQuestion"
-	FoundryService_RateFoundryQuestion_FullMethodName                   = "/helix.foundry.v1.FoundryService/RateFoundryQuestion"
-	FoundryService_StopFoundryLoadEnrichment_FullMethodName             = "/helix.foundry.v1.FoundryService/StopFoundryLoadEnrichment"
 	FoundryService_SendFoundryAgentMessage_FullMethodName               = "/helix.foundry.v1.FoundryService/SendFoundryAgentMessage"
 	FoundryService_ListFoundryAgentThreads_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryAgentThreads"
 	FoundryService_GetFoundryAgentThread_FullMethodName                 = "/helix.foundry.v1.FoundryService/GetFoundryAgentThread"
@@ -168,10 +168,6 @@ const (
 	FoundryService_UnpublishFoundryDashboard_FullMethodName             = "/helix.foundry.v1.FoundryService/UnpublishFoundryDashboard"
 	FoundryService_GetFoundryDashboardSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/GetFoundryDashboardSettings"
 	FoundryService_UpdateFoundryDashboardSettings_FullMethodName        = "/helix.foundry.v1.FoundryService/UpdateFoundryDashboardSettings"
-	FoundryService_GetFoundryAnswerSettings_FullMethodName              = "/helix.foundry.v1.FoundryService/GetFoundryAnswerSettings"
-	FoundryService_UpdateFoundryAnswerSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/UpdateFoundryAnswerSettings"
-	FoundryService_GetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/GetFoundryRolePermissions"
-	FoundryService_SetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/SetFoundryRolePermissions"
 	FoundryService_ListFoundryAutomations_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAutomations"
 	FoundryService_GetFoundryAutomation_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryAutomation"
 	FoundryService_CreateFoundryAutomation_FullMethodName               = "/helix.foundry.v1.FoundryService/CreateFoundryAutomation"
@@ -185,15 +181,19 @@ const (
 	FoundryService_GetFoundryAutomationRun_FullMethodName               = "/helix.foundry.v1.FoundryService/GetFoundryAutomationRun"
 	FoundryService_CancelFoundryAutomationRun_FullMethodName            = "/helix.foundry.v1.FoundryService/CancelFoundryAutomationRun"
 	FoundryService_ListFoundryAutomationSuggestions_FullMethodName      = "/helix.foundry.v1.FoundryService/ListFoundryAutomationSuggestions"
-	FoundryService_GetFoundryUsage_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryUsage"
-	FoundryService_ListFoundryAuditEvents_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAuditEvents"
-	FoundryService_ExportFoundryAuditEvents_FullMethodName              = "/helix.foundry.v1.FoundryService/ExportFoundryAuditEvents"
+	FoundryService_GetFoundryAnswerSettings_FullMethodName              = "/helix.foundry.v1.FoundryService/GetFoundryAnswerSettings"
+	FoundryService_UpdateFoundryAnswerSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/UpdateFoundryAnswerSettings"
+	FoundryService_GetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/GetFoundryRolePermissions"
+	FoundryService_SetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/SetFoundryRolePermissions"
 	FoundryService_GetFoundryEnrichment_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryEnrichment"
 	FoundryService_UpdateFoundryEnrichment_FullMethodName               = "/helix.foundry.v1.FoundryService/UpdateFoundryEnrichment"
 	FoundryService_GetFoundryAI_FullMethodName                          = "/helix.foundry.v1.FoundryService/GetFoundryAI"
 	FoundryService_UpdateFoundryAI_FullMethodName                       = "/helix.foundry.v1.FoundryService/UpdateFoundryAI"
 	FoundryService_DetectFoundryAIDefault_FullMethodName                = "/helix.foundry.v1.FoundryService/DetectFoundryAIDefault"
 	FoundryService_ListFoundryOllamaModels_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryOllamaModels"
+	FoundryService_GetFoundryUsage_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryUsage"
+	FoundryService_ListFoundryAuditEvents_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAuditEvents"
+	FoundryService_ExportFoundryAuditEvents_FullMethodName              = "/helix.foundry.v1.FoundryService/ExportFoundryAuditEvents"
 	FoundryService_ListFoundryAccess_FullMethodName                     = "/helix.foundry.v1.FoundryService/ListFoundryAccess"
 	FoundryService_SetFoundryAccessGrants_FullMethodName                = "/helix.foundry.v1.FoundryService/SetFoundryAccessGrants"
 	FoundryService_PreviewFoundryAccessChange_FullMethodName            = "/helix.foundry.v1.FoundryService/PreviewFoundryAccessChange"
@@ -306,10 +306,16 @@ type FoundryServiceClient interface {
 	// document reads as its text, as a born-digital PDF does, and the loads
 	// that hold it read it again.
 	StartFoundryDeepRead(ctx context.Context, in *StartFoundryDeepReadRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error)
+	// An ontology's documents, read only: what its current load holds and
+	// what its reading version's scope holds, each with its extraction there.
+	ListFoundryOntologyDocuments(ctx context.Context, in *ListFoundryOntologyDocumentsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentsResponse, error)
+	GetFoundryOntologyDocument(ctx context.Context, in *GetFoundryOntologyDocumentRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error)
 	ListFoundryDocumentSets(ctx context.Context, in *ListFoundryDocumentSetsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentSetsResponse, error)
 	CreateFoundryDocumentSet(ctx context.Context, in *CreateFoundryDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryDocumentSet(ctx context.Context, in *UpdateFoundryDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
 	DeleteFoundryDocumentSet(ctx context.Context, in *DeleteFoundryDocumentSetRequest, opts ...grpc.CallOption) (*DeleteFoundryDocumentSetResponse, error)
+	GetFoundryDataLayout(ctx context.Context, in *GetFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error)
+	PutFoundryDataLayout(ctx context.Context, in *PutFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error)
 	// The ontology-scoped document and set writes, and the set list, from
 	// before documents were the workspace's: aliases of the routes above,
 	// with the same workspace semantics, kept for the website still on them
@@ -322,8 +328,6 @@ type FoundryServiceClient interface {
 	CreateFoundryOntologyDocumentSet(ctx context.Context, in *CreateFoundryOntologyDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryOntologyDocumentSet(ctx context.Context, in *UpdateFoundryOntologyDocumentSetRequest, opts ...grpc.CallOption) (*FoundryDocumentSetResponse, error)
 	DeleteFoundryOntologyDocumentSet(ctx context.Context, in *DeleteFoundryOntologyDocumentSetRequest, opts ...grpc.CallOption) (*DeleteFoundryDocumentSetResponse, error)
-	GetFoundryDataLayout(ctx context.Context, in *GetFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error)
-	PutFoundryDataLayout(ctx context.Context, in *PutFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error)
 	// Helix Foundry ontologies, each bound to one tenant database. Deleting one
 	// leaves its database as it is.
 	CreateFoundryOntology(ctx context.Context, in *CreateFoundryOntologyRequest, opts ...grpc.CallOption) (*FoundryOntologyResponse, error)
@@ -331,7 +335,6 @@ type FoundryServiceClient interface {
 	GetFoundryOntology(ctx context.Context, in *GetFoundryOntologyRequest, opts ...grpc.CallOption) (*FoundryOntologyResponse, error)
 	DeleteFoundryOntology(ctx context.Context, in *DeleteFoundryOntologyRequest, opts ...grpc.CallOption) (*FoundryOntologyResponse, error)
 	UpdateFoundryOntology(ctx context.Context, in *UpdateFoundryOntologyRequest, opts ...grpc.CallOption) (*FoundryOntologyResponse, error)
-	GetCurrentOntologyVersion(ctx context.Context, in *GetCurrentOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error)
 	// Helix Foundry company research, for a new ontology's goal: the wizard
 	// reads the company's website, asks what a website can't answer, then
 	// drafts the goal from the answers and the chosen data. Both answer at
@@ -355,6 +358,7 @@ type FoundryServiceClient interface {
 	// answers and the data chosen. A research the workspace hasn't is
 	// NOT_FOUND; an answer to a question it didn't ask INVALID_ARGUMENT.
 	DraftFoundryGoal(ctx context.Context, in *DraftFoundryGoalRequest, opts ...grpc.CallOption) (*DraftFoundryGoalResponse, error)
+	GetCurrentOntologyVersion(ctx context.Context, in *GetCurrentOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error)
 	ListOntologyVersions(ctx context.Context, in *ListOntologyVersionsRequest, opts ...grpc.CallOption) (*ListOntologyVersionsResponse, error)
 	GetOntologyVersion(ctx context.Context, in *GetOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error)
 	CreateOntologyVersion(ctx context.Context, in *CreateOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error)
@@ -416,6 +420,24 @@ type FoundryServiceClient interface {
 	// model, provider or limit that refuses it answers ONE_DRAFT with no
 	// reason.
 	AdviseOntologyPlan(ctx context.Context, in *AdviseOntologyPlanRequest, opts ...grpc.CallOption) (*AdviseOntologyPlanResponse, error)
+	CreateFoundryLoad(ctx context.Context, in *CreateFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	ListFoundryLoads(ctx context.Context, in *ListFoundryLoadsRequest, opts ...grpc.CallOption) (*ListFoundryLoadsResponse, error)
+	GetFoundryLoad(ctx context.Context, in *GetFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+	// behind foundry.graph.remap_in_place): brings subgraphs of the current
+	// load up to date in place.
+	ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error)
+	AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
+	GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
+	ListFoundryQuestions(ctx context.Context, in *ListFoundryQuestionsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionsResponse, error)
+	ListFoundryQuestionEvents(ctx context.Context, in *ListFoundryQuestionEventsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionEventsResponse, error)
+	CancelFoundryQuestion(ctx context.Context, in *CancelFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
+	RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
 	SettleFoundryReview(ctx context.Context, in *SettleFoundryReviewRequest, opts ...grpc.CallOption) (*FoundryReviewDecisionResponse, error)
 	// Settles up to 100 reviews of the current load in one transaction, each
 	// as SettleFoundryReview settles one: an item refused (it reads differently
@@ -478,28 +500,6 @@ type FoundryServiceClient interface {
 	// Queues a finished run's assessment again (owners and admins).
 	AssessFoundryWorkflowRun(ctx context.Context, in *AssessFoundryWorkflowRunRequest, opts ...grpc.CallOption) (*FoundryWorkflowRunResponse, error)
 	ListFoundryWorkflowRunAccesses(ctx context.Context, in *ListFoundryWorkflowRunAccessesRequest, opts ...grpc.CallOption) (*ListFoundryWorkflowRunAccessesResponse, error)
-	// An ontology's documents, read only: what its current load holds and
-	// what its reading version's scope holds, each with its extraction there.
-	ListFoundryOntologyDocuments(ctx context.Context, in *ListFoundryOntologyDocumentsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentsResponse, error)
-	GetFoundryOntologyDocument(ctx context.Context, in *GetFoundryOntologyDocumentRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error)
-	CreateFoundryLoad(ctx context.Context, in *CreateFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	ListFoundryLoads(ctx context.Context, in *ListFoundryLoadsRequest, opts ...grpc.CallOption) (*ListFoundryLoadsResponse, error)
-	GetFoundryLoad(ctx context.Context, in *GetFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
-	// behind foundry.graph.remap_in_place): brings subgraphs of the current
-	// load up to date in place.
-	ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
-	ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error)
-	AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
-	GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
-	ListFoundryQuestions(ctx context.Context, in *ListFoundryQuestionsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionsResponse, error)
-	ListFoundryQuestionEvents(ctx context.Context, in *ListFoundryQuestionEventsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionEventsResponse, error)
-	CancelFoundryQuestion(ctx context.Context, in *CancelFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
-	RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
-	StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	// The Assistant: a person's conversations with Foundry's own agent, which
 	// reads the workspace with Foundry's tools and prepares actions only that
 	// person runs, with a click. Each thread and its actions are its user's
@@ -560,16 +560,6 @@ type FoundryServiceClient interface {
 	// only an owner changes them.
 	GetFoundryDashboardSettings(ctx context.Context, in *GetFoundryDashboardSettingsRequest, opts ...grpc.CallOption) (*FoundryDashboardSettingsResponse, error)
 	UpdateFoundryDashboardSettings(ctx context.Context, in *UpdateFoundryDashboardSettingsRequest, opts ...grpc.CallOption) (*FoundryDashboardSettingsResponse, error)
-	// How the workspace's answers read (FoundryAnswerSettings): any member,
-	// grantee or key of the workspace reads it, since their answers and
-	// answer cards follow it; only an owner or admin changes it.
-	GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
-	UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
-	// What the workspace's admins and members may do in each area
-	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
-	// site hides what is hidden to them; only an owner sets it.
-	GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
-	SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -613,6 +603,29 @@ type FoundryServiceClient interface {
 	// deployment has none. Any signed-in member may read them (a grantee may
 	// not); an ontology the workspace hasn't is NOT_FOUND.
 	ListFoundryAutomationSuggestions(ctx context.Context, in *ListFoundryAutomationSuggestionsRequest, opts ...grpc.CallOption) (*ListFoundryAutomationSuggestionsResponse, error)
+	// How the workspace's answers read (FoundryAnswerSettings): any member,
+	// grantee or key of the workspace reads it, since their answers and
+	// answer cards follow it; only an owner or admin changes it.
+	GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
+	UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
+	// What the workspace's admins and members may do in each area
+	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+	// site hides what is hidden to them; only an owner sets it.
+	GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
+	SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
+	// Helix Foundry People enrichment
+	GetFoundryEnrichment(ctx context.Context, in *GetFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
+	UpdateFoundryEnrichment(ctx context.Context, in *UpdateFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
+	// Helix Foundry model providers
+	GetFoundryAI(ctx context.Context, in *GetFoundryAIRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
+	UpdateFoundryAI(ctx context.Context, in *UpdateFoundryAIRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
+	// A local install's only (FAILED_PRECONDITION elsewhere): looks again for
+	// the install's default on its machine (FoundryAI.detected), as Settings ›
+	// AI models opens, so a model pulled since is used without a restart.
+	DetectFoundryAIDefault(ctx context.Context, in *DetectFoundryAIDefaultRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
+	// A local install's only (FAILED_PRECONDITION elsewhere): the models an
+	// Ollama server has, for the Ollama card's model choice.
+	ListFoundryOllamaModels(ctx context.Context, in *ListFoundryOllamaModelsRequest, opts ...grpc.CallOption) (*ListFoundryOllamaModelsResponse, error)
 	// Helix Foundry usage: the workspace's AI spend this month, by task
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
@@ -635,19 +648,6 @@ type FoundryServiceClient interface {
 	// so an event whose transaction commits late is in the next export
 	// rather than missing. Its first page is itself recorded.
 	ExportFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error)
-	// Helix Foundry People enrichment
-	GetFoundryEnrichment(ctx context.Context, in *GetFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
-	UpdateFoundryEnrichment(ctx context.Context, in *UpdateFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
-	// Helix Foundry model providers
-	GetFoundryAI(ctx context.Context, in *GetFoundryAIRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
-	UpdateFoundryAI(ctx context.Context, in *UpdateFoundryAIRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
-	// A local install's only (FAILED_PRECONDITION elsewhere): looks again for
-	// the install's default on its machine (FoundryAI.detected), as Settings ›
-	// AI models opens, so a model pulled since is used without a restart.
-	DetectFoundryAIDefault(ctx context.Context, in *DetectFoundryAIDefaultRequest, opts ...grpc.CallOption) (*FoundryAIResponse, error)
-	// A local install's only (FAILED_PRECONDITION elsewhere): the models an
-	// Ollama server has, for the Ollama card's model choice.
-	ListFoundryOllamaModels(ctx context.Context, in *ListFoundryOllamaModelsRequest, opts ...grpc.CallOption) (*ListFoundryOllamaModelsResponse, error)
 	// Helix Foundry source grants. An owner or admin grants a principal (a
 	// user, a team, or a service credential: an agent's key) the workspace's
 	// sources; a principal the front end's own permissions don't admit reads an
@@ -1220,6 +1220,26 @@ func (c *foundryServiceClient) StartFoundryDeepRead(ctx context.Context, in *Sta
 	return out, nil
 }
 
+func (c *foundryServiceClient) ListFoundryOntologyDocuments(ctx context.Context, in *ListFoundryOntologyDocumentsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryDocumentsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryOntologyDocuments_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryOntologyDocument(ctx context.Context, in *GetFoundryOntologyDocumentRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryDocumentResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryOntologyDocument_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) ListFoundryDocumentSets(ctx context.Context, in *ListFoundryDocumentSetsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentSetsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryDocumentSetsResponse)
@@ -1254,6 +1274,26 @@ func (c *foundryServiceClient) DeleteFoundryDocumentSet(ctx context.Context, in 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteFoundryDocumentSetResponse)
 	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundryDocumentSet_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryDataLayout(ctx context.Context, in *GetFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryDataLayoutResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryDataLayout_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) PutFoundryDataLayout(ctx context.Context, in *PutFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryDataLayoutResponse)
+	err := c.cc.Invoke(ctx, FoundryService_PutFoundryDataLayout_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1340,26 +1380,6 @@ func (c *foundryServiceClient) DeleteFoundryOntologyDocumentSet(ctx context.Cont
 	return out, nil
 }
 
-func (c *foundryServiceClient) GetFoundryDataLayout(ctx context.Context, in *GetFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryDataLayoutResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryDataLayout_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) PutFoundryDataLayout(ctx context.Context, in *PutFoundryDataLayoutRequest, opts ...grpc.CallOption) (*FoundryDataLayoutResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryDataLayoutResponse)
-	err := c.cc.Invoke(ctx, FoundryService_PutFoundryDataLayout_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *foundryServiceClient) CreateFoundryOntology(ctx context.Context, in *CreateFoundryOntologyRequest, opts ...grpc.CallOption) (*FoundryOntologyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryOntologyResponse)
@@ -1410,16 +1430,6 @@ func (c *foundryServiceClient) UpdateFoundryOntology(ctx context.Context, in *Up
 	return out, nil
 }
 
-func (c *foundryServiceClient) GetCurrentOntologyVersion(ctx context.Context, in *GetCurrentOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(OntologyVersionResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetCurrentOntologyVersion_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *foundryServiceClient) ResearchFoundryCompany(ctx context.Context, in *ResearchFoundryCompanyRequest, opts ...grpc.CallOption) (*ResearchFoundryCompanyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResearchFoundryCompanyResponse)
@@ -1434,6 +1444,16 @@ func (c *foundryServiceClient) DraftFoundryGoal(ctx context.Context, in *DraftFo
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DraftFoundryGoalResponse)
 	err := c.cc.Invoke(ctx, FoundryService_DraftFoundryGoal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetCurrentOntologyVersion(ctx context.Context, in *GetCurrentOntologyVersionRequest, opts ...grpc.CallOption) (*OntologyVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyVersionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetCurrentOntologyVersion_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1614,6 +1634,156 @@ func (c *foundryServiceClient) AdviseOntologyPlan(ctx context.Context, in *Advis
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AdviseOntologyPlanResponse)
 	err := c.cc.Invoke(ctx, FoundryService_AdviseOntologyPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CreateFoundryLoad(ctx context.Context, in *CreateFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CreateFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryLoads(ctx context.Context, in *ListFoundryLoadsRequest, opts ...grpc.CallOption) (*ListFoundryLoadsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryLoadsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryLoads_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryLoad(ctx context.Context, in *GetFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_SetCurrentFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ReloadFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_StopFoundryLoadEnrichment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadFoundryGraphResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ReadFoundryGraph_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryQuestionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_AskFoundryQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryQuestionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryQuestions(ctx context.Context, in *ListFoundryQuestionsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryQuestionsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryQuestions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryQuestionEvents(ctx context.Context, in *ListFoundryQuestionEventsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryQuestionEventsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryQuestionEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CancelFoundryQuestion(ctx context.Context, in *CancelFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryQuestionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryQuestionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_RateFoundryQuestion_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1854,176 +2024,6 @@ func (c *foundryServiceClient) ListFoundryWorkflowRunAccesses(ctx context.Contex
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryWorkflowRunAccessesResponse)
 	err := c.cc.Invoke(ctx, FoundryService_ListFoundryWorkflowRunAccesses_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ListFoundryOntologyDocuments(ctx context.Context, in *ListFoundryOntologyDocumentsRequest, opts ...grpc.CallOption) (*ListFoundryDocumentsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryDocumentsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ListFoundryOntologyDocuments_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) GetFoundryOntologyDocument(ctx context.Context, in *GetFoundryOntologyDocumentRequest, opts ...grpc.CallOption) (*FoundryDocumentResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryDocumentResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryOntologyDocument_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) CreateFoundryLoad(ctx context.Context, in *CreateFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_CreateFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ListFoundryLoads(ctx context.Context, in *ListFoundryLoadsRequest, opts ...grpc.CallOption) (*ListFoundryLoadsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryLoadsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ListFoundryLoads_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) GetFoundryLoad(ctx context.Context, in *GetFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_SetCurrentFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ReloadFoundryLoad(ctx context.Context, in *ReloadFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ReloadFoundryLoad_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ReadFoundryGraphResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ReadFoundryGraph_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryQuestionResponse)
-	err := c.cc.Invoke(ctx, FoundryService_AskFoundryQuestion_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryQuestionResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryQuestion_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ListFoundryQuestions(ctx context.Context, in *ListFoundryQuestionsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryQuestionsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ListFoundryQuestions_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) ListFoundryQuestionEvents(ctx context.Context, in *ListFoundryQuestionEventsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionEventsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryQuestionEventsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ListFoundryQuestionEvents_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) CancelFoundryQuestion(ctx context.Context, in *CancelFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryQuestionResponse)
-	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryQuestion_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryQuestionResponse)
-	err := c.cc.Invoke(ctx, FoundryService_RateFoundryQuestion_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryLoadResponse)
-	err := c.cc.Invoke(ctx, FoundryService_StopFoundryLoadEnrichment_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2340,46 +2340,6 @@ func (c *foundryServiceClient) UpdateFoundryDashboardSettings(ctx context.Contex
 	return out, nil
 }
 
-func (c *foundryServiceClient) GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryAnswerSettingsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryAnswerSettingsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryRolePermissionsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *foundryServiceClient) SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryRolePermissionsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_SetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *foundryServiceClient) ListFoundryAutomations(ctx context.Context, in *ListFoundryAutomationsRequest, opts ...grpc.CallOption) (*ListFoundryAutomationsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryAutomationsResponse)
@@ -2510,30 +2470,40 @@ func (c *foundryServiceClient) ListFoundryAutomationSuggestions(ctx context.Cont
 	return out, nil
 }
 
-func (c *foundryServiceClient) GetFoundryUsage(ctx context.Context, in *GetFoundryUsageRequest, opts ...grpc.CallOption) (*FoundryUsageResponse, error) {
+func (c *foundryServiceClient) GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FoundryUsageResponse)
-	err := c.cc.Invoke(ctx, FoundryService_GetFoundryUsage_FullMethodName, in, out, cOpts...)
+	out := new(FoundryAnswerSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *foundryServiceClient) ListFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+func (c *foundryServiceClient) UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryAuditEventsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ListFoundryAuditEvents_FullMethodName, in, out, cOpts...)
+	out := new(FoundryAnswerSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *foundryServiceClient) ExportFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+func (c *foundryServiceClient) GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListFoundryAuditEventsResponse)
-	err := c.cc.Invoke(ctx, FoundryService_ExportFoundryAuditEvents_FullMethodName, in, out, cOpts...)
+	out := new(FoundryRolePermissionsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryRolePermissionsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_SetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2594,6 +2564,36 @@ func (c *foundryServiceClient) ListFoundryOllamaModels(ctx context.Context, in *
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryOllamaModelsResponse)
 	err := c.cc.Invoke(ctx, FoundryService_ListFoundryOllamaModels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryUsage(ctx context.Context, in *GetFoundryUsageRequest, opts ...grpc.CallOption) (*FoundryUsageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryUsageResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryAuditEventsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryAuditEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ExportFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryAuditEventsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ExportFoundryAuditEvents_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2989,10 +2989,16 @@ type FoundryServiceServer interface {
 	// document reads as its text, as a born-digital PDF does, and the loads
 	// that hold it read it again.
 	StartFoundryDeepRead(context.Context, *StartFoundryDeepReadRequest) (*FoundryDocumentResponse, error)
+	// An ontology's documents, read only: what its current load holds and
+	// what its reading version's scope holds, each with its extraction there.
+	ListFoundryOntologyDocuments(context.Context, *ListFoundryOntologyDocumentsRequest) (*ListFoundryDocumentsResponse, error)
+	GetFoundryOntologyDocument(context.Context, *GetFoundryOntologyDocumentRequest) (*FoundryDocumentResponse, error)
 	ListFoundryDocumentSets(context.Context, *ListFoundryDocumentSetsRequest) (*ListFoundryDocumentSetsResponse, error)
 	CreateFoundryDocumentSet(context.Context, *CreateFoundryDocumentSetRequest) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryDocumentSet(context.Context, *UpdateFoundryDocumentSetRequest) (*FoundryDocumentSetResponse, error)
 	DeleteFoundryDocumentSet(context.Context, *DeleteFoundryDocumentSetRequest) (*DeleteFoundryDocumentSetResponse, error)
+	GetFoundryDataLayout(context.Context, *GetFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error)
+	PutFoundryDataLayout(context.Context, *PutFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error)
 	// The ontology-scoped document and set writes, and the set list, from
 	// before documents were the workspace's: aliases of the routes above,
 	// with the same workspace semantics, kept for the website still on them
@@ -3005,8 +3011,6 @@ type FoundryServiceServer interface {
 	CreateFoundryOntologyDocumentSet(context.Context, *CreateFoundryOntologyDocumentSetRequest) (*FoundryDocumentSetResponse, error)
 	UpdateFoundryOntologyDocumentSet(context.Context, *UpdateFoundryOntologyDocumentSetRequest) (*FoundryDocumentSetResponse, error)
 	DeleteFoundryOntologyDocumentSet(context.Context, *DeleteFoundryOntologyDocumentSetRequest) (*DeleteFoundryDocumentSetResponse, error)
-	GetFoundryDataLayout(context.Context, *GetFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error)
-	PutFoundryDataLayout(context.Context, *PutFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error)
 	// Helix Foundry ontologies, each bound to one tenant database. Deleting one
 	// leaves its database as it is.
 	CreateFoundryOntology(context.Context, *CreateFoundryOntologyRequest) (*FoundryOntologyResponse, error)
@@ -3014,7 +3018,6 @@ type FoundryServiceServer interface {
 	GetFoundryOntology(context.Context, *GetFoundryOntologyRequest) (*FoundryOntologyResponse, error)
 	DeleteFoundryOntology(context.Context, *DeleteFoundryOntologyRequest) (*FoundryOntologyResponse, error)
 	UpdateFoundryOntology(context.Context, *UpdateFoundryOntologyRequest) (*FoundryOntologyResponse, error)
-	GetCurrentOntologyVersion(context.Context, *GetCurrentOntologyVersionRequest) (*OntologyVersionResponse, error)
 	// Helix Foundry company research, for a new ontology's goal: the wizard
 	// reads the company's website, asks what a website can't answer, then
 	// drafts the goal from the answers and the chosen data. Both answer at
@@ -3038,6 +3041,7 @@ type FoundryServiceServer interface {
 	// answers and the data chosen. A research the workspace hasn't is
 	// NOT_FOUND; an answer to a question it didn't ask INVALID_ARGUMENT.
 	DraftFoundryGoal(context.Context, *DraftFoundryGoalRequest) (*DraftFoundryGoalResponse, error)
+	GetCurrentOntologyVersion(context.Context, *GetCurrentOntologyVersionRequest) (*OntologyVersionResponse, error)
 	ListOntologyVersions(context.Context, *ListOntologyVersionsRequest) (*ListOntologyVersionsResponse, error)
 	GetOntologyVersion(context.Context, *GetOntologyVersionRequest) (*OntologyVersionResponse, error)
 	CreateOntologyVersion(context.Context, *CreateOntologyVersionRequest) (*OntologyVersionResponse, error)
@@ -3099,6 +3103,24 @@ type FoundryServiceServer interface {
 	// model, provider or limit that refuses it answers ONE_DRAFT with no
 	// reason.
 	AdviseOntologyPlan(context.Context, *AdviseOntologyPlanRequest) (*AdviseOntologyPlanResponse, error)
+	CreateFoundryLoad(context.Context, *CreateFoundryLoadRequest) (*FoundryLoadResponse, error)
+	ListFoundryLoads(context.Context, *ListFoundryLoadsRequest) (*ListFoundryLoadsResponse, error)
+	GetFoundryLoad(context.Context, *GetFoundryLoadRequest) (*FoundryLoadResponse, error)
+	SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error)
+	DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error)
+	CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error)
+	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
+	// behind foundry.graph.remap_in_place): brings subgraphs of the current
+	// load up to date in place.
+	ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error)
+	StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error)
+	ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error)
+	AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error)
+	GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error)
+	ListFoundryQuestions(context.Context, *ListFoundryQuestionsRequest) (*ListFoundryQuestionsResponse, error)
+	ListFoundryQuestionEvents(context.Context, *ListFoundryQuestionEventsRequest) (*ListFoundryQuestionEventsResponse, error)
+	CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error)
+	RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error)
 	SettleFoundryReview(context.Context, *SettleFoundryReviewRequest) (*FoundryReviewDecisionResponse, error)
 	// Settles up to 100 reviews of the current load in one transaction, each
 	// as SettleFoundryReview settles one: an item refused (it reads differently
@@ -3161,28 +3183,6 @@ type FoundryServiceServer interface {
 	// Queues a finished run's assessment again (owners and admins).
 	AssessFoundryWorkflowRun(context.Context, *AssessFoundryWorkflowRunRequest) (*FoundryWorkflowRunResponse, error)
 	ListFoundryWorkflowRunAccesses(context.Context, *ListFoundryWorkflowRunAccessesRequest) (*ListFoundryWorkflowRunAccessesResponse, error)
-	// An ontology's documents, read only: what its current load holds and
-	// what its reading version's scope holds, each with its extraction there.
-	ListFoundryOntologyDocuments(context.Context, *ListFoundryOntologyDocumentsRequest) (*ListFoundryDocumentsResponse, error)
-	GetFoundryOntologyDocument(context.Context, *GetFoundryOntologyDocumentRequest) (*FoundryDocumentResponse, error)
-	CreateFoundryLoad(context.Context, *CreateFoundryLoadRequest) (*FoundryLoadResponse, error)
-	ListFoundryLoads(context.Context, *ListFoundryLoadsRequest) (*ListFoundryLoadsResponse, error)
-	GetFoundryLoad(context.Context, *GetFoundryLoadRequest) (*FoundryLoadResponse, error)
-	SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error)
-	DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error)
-	CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error)
-	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
-	// behind foundry.graph.remap_in_place): brings subgraphs of the current
-	// load up to date in place.
-	ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error)
-	ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error)
-	AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error)
-	GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error)
-	ListFoundryQuestions(context.Context, *ListFoundryQuestionsRequest) (*ListFoundryQuestionsResponse, error)
-	ListFoundryQuestionEvents(context.Context, *ListFoundryQuestionEventsRequest) (*ListFoundryQuestionEventsResponse, error)
-	CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error)
-	RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error)
-	StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error)
 	// The Assistant: a person's conversations with Foundry's own agent, which
 	// reads the workspace with Foundry's tools and prepares actions only that
 	// person runs, with a click. Each thread and its actions are its user's
@@ -3243,16 +3243,6 @@ type FoundryServiceServer interface {
 	// only an owner changes them.
 	GetFoundryDashboardSettings(context.Context, *GetFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error)
 	UpdateFoundryDashboardSettings(context.Context, *UpdateFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error)
-	// How the workspace's answers read (FoundryAnswerSettings): any member,
-	// grantee or key of the workspace reads it, since their answers and
-	// answer cards follow it; only an owner or admin changes it.
-	GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
-	UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
-	// What the workspace's admins and members may do in each area
-	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
-	// site hides what is hidden to them; only an owner sets it.
-	GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
-	SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -3296,6 +3286,29 @@ type FoundryServiceServer interface {
 	// deployment has none. Any signed-in member may read them (a grantee may
 	// not); an ontology the workspace hasn't is NOT_FOUND.
 	ListFoundryAutomationSuggestions(context.Context, *ListFoundryAutomationSuggestionsRequest) (*ListFoundryAutomationSuggestionsResponse, error)
+	// How the workspace's answers read (FoundryAnswerSettings): any member,
+	// grantee or key of the workspace reads it, since their answers and
+	// answer cards follow it; only an owner or admin changes it.
+	GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
+	UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
+	// What the workspace's admins and members may do in each area
+	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+	// site hides what is hidden to them; only an owner sets it.
+	GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
+	SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
+	// Helix Foundry People enrichment
+	GetFoundryEnrichment(context.Context, *GetFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
+	UpdateFoundryEnrichment(context.Context, *UpdateFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
+	// Helix Foundry model providers
+	GetFoundryAI(context.Context, *GetFoundryAIRequest) (*FoundryAIResponse, error)
+	UpdateFoundryAI(context.Context, *UpdateFoundryAIRequest) (*FoundryAIResponse, error)
+	// A local install's only (FAILED_PRECONDITION elsewhere): looks again for
+	// the install's default on its machine (FoundryAI.detected), as Settings ›
+	// AI models opens, so a model pulled since is used without a restart.
+	DetectFoundryAIDefault(context.Context, *DetectFoundryAIDefaultRequest) (*FoundryAIResponse, error)
+	// A local install's only (FAILED_PRECONDITION elsewhere): the models an
+	// Ollama server has, for the Ollama card's model choice.
+	ListFoundryOllamaModels(context.Context, *ListFoundryOllamaModelsRequest) (*ListFoundryOllamaModelsResponse, error)
 	// Helix Foundry usage: the workspace's AI spend this month, by task
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
@@ -3318,19 +3331,6 @@ type FoundryServiceServer interface {
 	// so an event whose transaction commits late is in the next export
 	// rather than missing. Its first page is itself recorded.
 	ExportFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error)
-	// Helix Foundry People enrichment
-	GetFoundryEnrichment(context.Context, *GetFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
-	UpdateFoundryEnrichment(context.Context, *UpdateFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
-	// Helix Foundry model providers
-	GetFoundryAI(context.Context, *GetFoundryAIRequest) (*FoundryAIResponse, error)
-	UpdateFoundryAI(context.Context, *UpdateFoundryAIRequest) (*FoundryAIResponse, error)
-	// A local install's only (FAILED_PRECONDITION elsewhere): looks again for
-	// the install's default on its machine (FoundryAI.detected), as Settings ›
-	// AI models opens, so a model pulled since is used without a restart.
-	DetectFoundryAIDefault(context.Context, *DetectFoundryAIDefaultRequest) (*FoundryAIResponse, error)
-	// A local install's only (FAILED_PRECONDITION elsewhere): the models an
-	// Ollama server has, for the Ollama card's model choice.
-	ListFoundryOllamaModels(context.Context, *ListFoundryOllamaModelsRequest) (*ListFoundryOllamaModelsResponse, error)
 	// Helix Foundry source grants. An owner or admin grants a principal (a
 	// user, a team, or a service credential: an agent's key) the workspace's
 	// sources; a principal the front end's own permissions don't admit reads an
@@ -3650,6 +3650,12 @@ func (UnimplementedFoundryServiceServer) GetFoundryDeepReadQuote(context.Context
 func (UnimplementedFoundryServiceServer) StartFoundryDeepRead(context.Context, *StartFoundryDeepReadRequest) (*FoundryDocumentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method StartFoundryDeepRead not implemented")
 }
+func (UnimplementedFoundryServiceServer) ListFoundryOntologyDocuments(context.Context, *ListFoundryOntologyDocumentsRequest) (*ListFoundryDocumentsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryOntologyDocuments not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryOntologyDocument(context.Context, *GetFoundryOntologyDocumentRequest) (*FoundryDocumentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryOntologyDocument not implemented")
+}
 func (UnimplementedFoundryServiceServer) ListFoundryDocumentSets(context.Context, *ListFoundryDocumentSetsRequest) (*ListFoundryDocumentSetsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryDocumentSets not implemented")
 }
@@ -3661,6 +3667,12 @@ func (UnimplementedFoundryServiceServer) UpdateFoundryDocumentSet(context.Contex
 }
 func (UnimplementedFoundryServiceServer) DeleteFoundryDocumentSet(context.Context, *DeleteFoundryDocumentSetRequest) (*DeleteFoundryDocumentSetResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryDocumentSet not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryDataLayout(context.Context, *GetFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryDataLayout not implemented")
+}
+func (UnimplementedFoundryServiceServer) PutFoundryDataLayout(context.Context, *PutFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PutFoundryDataLayout not implemented")
 }
 func (UnimplementedFoundryServiceServer) CreateFoundryOntologyDocument(context.Context, *CreateFoundryOntologyDocumentRequest) (*CreateFoundryOntologyDocumentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryOntologyDocument not implemented")
@@ -3686,12 +3698,6 @@ func (UnimplementedFoundryServiceServer) UpdateFoundryOntologyDocumentSet(contex
 func (UnimplementedFoundryServiceServer) DeleteFoundryOntologyDocumentSet(context.Context, *DeleteFoundryOntologyDocumentSetRequest) (*DeleteFoundryDocumentSetResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryOntologyDocumentSet not implemented")
 }
-func (UnimplementedFoundryServiceServer) GetFoundryDataLayout(context.Context, *GetFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryDataLayout not implemented")
-}
-func (UnimplementedFoundryServiceServer) PutFoundryDataLayout(context.Context, *PutFoundryDataLayoutRequest) (*FoundryDataLayoutResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method PutFoundryDataLayout not implemented")
-}
 func (UnimplementedFoundryServiceServer) CreateFoundryOntology(context.Context, *CreateFoundryOntologyRequest) (*FoundryOntologyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryOntology not implemented")
 }
@@ -3707,14 +3713,14 @@ func (UnimplementedFoundryServiceServer) DeleteFoundryOntology(context.Context, 
 func (UnimplementedFoundryServiceServer) UpdateFoundryOntology(context.Context, *UpdateFoundryOntologyRequest) (*FoundryOntologyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryOntology not implemented")
 }
-func (UnimplementedFoundryServiceServer) GetCurrentOntologyVersion(context.Context, *GetCurrentOntologyVersionRequest) (*OntologyVersionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetCurrentOntologyVersion not implemented")
-}
 func (UnimplementedFoundryServiceServer) ResearchFoundryCompany(context.Context, *ResearchFoundryCompanyRequest) (*ResearchFoundryCompanyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResearchFoundryCompany not implemented")
 }
 func (UnimplementedFoundryServiceServer) DraftFoundryGoal(context.Context, *DraftFoundryGoalRequest) (*DraftFoundryGoalResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DraftFoundryGoal not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetCurrentOntologyVersion(context.Context, *GetCurrentOntologyVersionRequest) (*OntologyVersionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetCurrentOntologyVersion not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListOntologyVersions(context.Context, *ListOntologyVersionsRequest) (*ListOntologyVersionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListOntologyVersions not implemented")
@@ -3769,6 +3775,51 @@ func (UnimplementedFoundryServiceServer) VerifyOntologySubgraph(context.Context,
 }
 func (UnimplementedFoundryServiceServer) AdviseOntologyPlan(context.Context, *AdviseOntologyPlanRequest) (*AdviseOntologyPlanResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AdviseOntologyPlan not implemented")
+}
+func (UnimplementedFoundryServiceServer) CreateFoundryLoad(context.Context, *CreateFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryLoads(context.Context, *ListFoundryLoadsRequest) (*ListFoundryLoadsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryLoads not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryLoad(context.Context, *GetFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetCurrentFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReloadFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StopFoundryLoadEnrichment not implemented")
+}
+func (UnimplementedFoundryServiceServer) ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadFoundryGraph not implemented")
+}
+func (UnimplementedFoundryServiceServer) AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AskFoundryQuestion not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryQuestion not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryQuestions(context.Context, *ListFoundryQuestionsRequest) (*ListFoundryQuestionsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryQuestions not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryQuestionEvents(context.Context, *ListFoundryQuestionEventsRequest) (*ListFoundryQuestionEventsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryQuestionEvents not implemented")
+}
+func (UnimplementedFoundryServiceServer) CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryQuestion not implemented")
+}
+func (UnimplementedFoundryServiceServer) RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RateFoundryQuestion not implemented")
 }
 func (UnimplementedFoundryServiceServer) SettleFoundryReview(context.Context, *SettleFoundryReviewRequest) (*FoundryReviewDecisionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleFoundryReview not implemented")
@@ -3841,57 +3892,6 @@ func (UnimplementedFoundryServiceServer) AssessFoundryWorkflowRun(context.Contex
 }
 func (UnimplementedFoundryServiceServer) ListFoundryWorkflowRunAccesses(context.Context, *ListFoundryWorkflowRunAccessesRequest) (*ListFoundryWorkflowRunAccessesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryWorkflowRunAccesses not implemented")
-}
-func (UnimplementedFoundryServiceServer) ListFoundryOntologyDocuments(context.Context, *ListFoundryOntologyDocumentsRequest) (*ListFoundryDocumentsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryOntologyDocuments not implemented")
-}
-func (UnimplementedFoundryServiceServer) GetFoundryOntologyDocument(context.Context, *GetFoundryOntologyDocumentRequest) (*FoundryDocumentResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryOntologyDocument not implemented")
-}
-func (UnimplementedFoundryServiceServer) CreateFoundryLoad(context.Context, *CreateFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) ListFoundryLoads(context.Context, *ListFoundryLoadsRequest) (*ListFoundryLoadsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryLoads not implemented")
-}
-func (UnimplementedFoundryServiceServer) GetFoundryLoad(context.Context, *GetFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SetCurrentFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReloadFoundryLoad not implemented")
-}
-func (UnimplementedFoundryServiceServer) ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReadFoundryGraph not implemented")
-}
-func (UnimplementedFoundryServiceServer) AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AskFoundryQuestion not implemented")
-}
-func (UnimplementedFoundryServiceServer) GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryQuestion not implemented")
-}
-func (UnimplementedFoundryServiceServer) ListFoundryQuestions(context.Context, *ListFoundryQuestionsRequest) (*ListFoundryQuestionsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryQuestions not implemented")
-}
-func (UnimplementedFoundryServiceServer) ListFoundryQuestionEvents(context.Context, *ListFoundryQuestionEventsRequest) (*ListFoundryQuestionEventsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryQuestionEvents not implemented")
-}
-func (UnimplementedFoundryServiceServer) CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryQuestion not implemented")
-}
-func (UnimplementedFoundryServiceServer) RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RateFoundryQuestion not implemented")
-}
-func (UnimplementedFoundryServiceServer) StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method StopFoundryLoadEnrichment not implemented")
 }
 func (UnimplementedFoundryServiceServer) SendFoundryAgentMessage(context.Context, *SendFoundryAgentMessageRequest) (*FoundryAgentTurnResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendFoundryAgentMessage not implemented")
@@ -3986,18 +3986,6 @@ func (UnimplementedFoundryServiceServer) GetFoundryDashboardSettings(context.Con
 func (UnimplementedFoundryServiceServer) UpdateFoundryDashboardSettings(context.Context, *UpdateFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryDashboardSettings not implemented")
 }
-func (UnimplementedFoundryServiceServer) GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryAnswerSettings not implemented")
-}
-func (UnimplementedFoundryServiceServer) UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAnswerSettings not implemented")
-}
-func (UnimplementedFoundryServiceServer) GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryRolePermissions not implemented")
-}
-func (UnimplementedFoundryServiceServer) SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SetFoundryRolePermissions not implemented")
-}
 func (UnimplementedFoundryServiceServer) ListFoundryAutomations(context.Context, *ListFoundryAutomationsRequest) (*ListFoundryAutomationsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAutomations not implemented")
 }
@@ -4037,14 +4025,17 @@ func (UnimplementedFoundryServiceServer) CancelFoundryAutomationRun(context.Cont
 func (UnimplementedFoundryServiceServer) ListFoundryAutomationSuggestions(context.Context, *ListFoundryAutomationSuggestionsRequest) (*ListFoundryAutomationSuggestionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAutomationSuggestions not implemented")
 }
-func (UnimplementedFoundryServiceServer) GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryUsage not implemented")
+func (UnimplementedFoundryServiceServer) GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryAnswerSettings not implemented")
 }
-func (UnimplementedFoundryServiceServer) ListFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAuditEvents not implemented")
+func (UnimplementedFoundryServiceServer) UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAnswerSettings not implemented")
 }
-func (UnimplementedFoundryServiceServer) ExportFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ExportFoundryAuditEvents not implemented")
+func (UnimplementedFoundryServiceServer) GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryRolePermissions not implemented")
+}
+func (UnimplementedFoundryServiceServer) SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetFoundryRolePermissions not implemented")
 }
 func (UnimplementedFoundryServiceServer) GetFoundryEnrichment(context.Context, *GetFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryEnrichment not implemented")
@@ -4063,6 +4054,15 @@ func (UnimplementedFoundryServiceServer) DetectFoundryAIDefault(context.Context,
 }
 func (UnimplementedFoundryServiceServer) ListFoundryOllamaModels(context.Context, *ListFoundryOllamaModelsRequest) (*ListFoundryOllamaModelsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryOllamaModels not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryUsage not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAuditEvents not implemented")
+}
+func (UnimplementedFoundryServiceServer) ExportFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ExportFoundryAuditEvents not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListFoundryAccess(context.Context, *ListFoundryAccessRequest) (*ListFoundryAccessResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAccess not implemented")
@@ -4825,6 +4825,42 @@ func _FoundryService_StartFoundryDeepRead_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_ListFoundryOntologyDocuments_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryOntologyDocumentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryOntologyDocuments(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryOntologyDocuments_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryOntologyDocuments(ctx, req.(*ListFoundryOntologyDocumentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryOntologyDocument_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryOntologyDocumentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryOntologyDocument(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryOntologyDocument_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryOntologyDocument(ctx, req.(*GetFoundryOntologyDocumentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_ListFoundryDocumentSets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListFoundryDocumentSetsRequest)
 	if err := dec(in); err != nil {
@@ -4893,6 +4929,42 @@ func _FoundryService_DeleteFoundryDocumentSet_Handler(srv interface{}, ctx conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).DeleteFoundryDocumentSet(ctx, req.(*DeleteFoundryDocumentSetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryDataLayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryDataLayoutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryDataLayout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryDataLayout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryDataLayout(ctx, req.(*GetFoundryDataLayoutRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_PutFoundryDataLayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PutFoundryDataLayoutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).PutFoundryDataLayout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_PutFoundryDataLayout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).PutFoundryDataLayout(ctx, req.(*PutFoundryDataLayoutRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5041,42 +5113,6 @@ func _FoundryService_DeleteFoundryOntologyDocumentSet_Handler(srv interface{}, c
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_GetFoundryDataLayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryDataLayoutRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryDataLayout(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryDataLayout_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryDataLayout(ctx, req.(*GetFoundryDataLayoutRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_PutFoundryDataLayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PutFoundryDataLayoutRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).PutFoundryDataLayout(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_PutFoundryDataLayout_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).PutFoundryDataLayout(ctx, req.(*PutFoundryDataLayoutRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _FoundryService_CreateFoundryOntology_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateFoundryOntologyRequest)
 	if err := dec(in); err != nil {
@@ -5167,24 +5203,6 @@ func _FoundryService_UpdateFoundryOntology_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_GetCurrentOntologyVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetCurrentOntologyVersionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetCurrentOntologyVersion(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetCurrentOntologyVersion_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetCurrentOntologyVersion(ctx, req.(*GetCurrentOntologyVersionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _FoundryService_ResearchFoundryCompany_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResearchFoundryCompanyRequest)
 	if err := dec(in); err != nil {
@@ -5217,6 +5235,24 @@ func _FoundryService_DraftFoundryGoal_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).DraftFoundryGoal(ctx, req.(*DraftFoundryGoalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetCurrentOntologyVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCurrentOntologyVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetCurrentOntologyVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetCurrentOntologyVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetCurrentOntologyVersion(ctx, req.(*GetCurrentOntologyVersionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5541,6 +5577,276 @@ func _FoundryService_AdviseOntologyPlan_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).AdviseOntologyPlan(ctx, req.(*AdviseOntologyPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CreateFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CreateFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CreateFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CreateFoundryLoad(ctx, req.(*CreateFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryLoads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryLoadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryLoads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryLoads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryLoads(ctx, req.(*ListFoundryLoadsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryLoad(ctx, req.(*GetFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_SetCurrentFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetCurrentFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).SetCurrentFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_SetCurrentFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).SetCurrentFoundryLoad(ctx, req.(*SetCurrentFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DeleteFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DeleteFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DeleteFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DeleteFoundryLoad(ctx, req.(*DeleteFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CancelFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CancelFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, req.(*CancelFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ReloadFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReloadFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ReloadFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, req.(*ReloadFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_StopFoundryLoadEnrichment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopFoundryLoadEnrichmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).StopFoundryLoadEnrichment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_StopFoundryLoadEnrichment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).StopFoundryLoadEnrichment(ctx, req.(*StopFoundryLoadEnrichmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ReadFoundryGraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadFoundryGraphRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ReadFoundryGraph(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ReadFoundryGraph_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ReadFoundryGraph(ctx, req.(*ReadFoundryGraphRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_AskFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AskFoundryQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).AskFoundryQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_AskFoundryQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).AskFoundryQuestion(ctx, req.(*AskFoundryQuestionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryQuestion(ctx, req.(*GetFoundryQuestionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryQuestions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryQuestionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryQuestions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryQuestions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryQuestions(ctx, req.(*ListFoundryQuestionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryQuestionEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryQuestionEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryQuestionEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryQuestionEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryQuestionEvents(ctx, req.(*ListFoundryQuestionEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CancelFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelFoundryQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CancelFoundryQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CancelFoundryQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CancelFoundryQuestion(ctx, req.(*CancelFoundryQuestionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_RateFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RateFoundryQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_RateFoundryQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, req.(*RateFoundryQuestionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5973,312 +6279,6 @@ func _FoundryService_ListFoundryWorkflowRunAccesses_Handler(srv interface{}, ctx
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).ListFoundryWorkflowRunAccesses(ctx, req.(*ListFoundryWorkflowRunAccessesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ListFoundryOntologyDocuments_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryOntologyDocumentsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ListFoundryOntologyDocuments(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ListFoundryOntologyDocuments_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ListFoundryOntologyDocuments(ctx, req.(*ListFoundryOntologyDocumentsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_GetFoundryOntologyDocument_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryOntologyDocumentRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryOntologyDocument(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryOntologyDocument_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryOntologyDocument(ctx, req.(*GetFoundryOntologyDocumentRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_CreateFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).CreateFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_CreateFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).CreateFoundryLoad(ctx, req.(*CreateFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ListFoundryLoads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryLoadsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ListFoundryLoads(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ListFoundryLoads_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ListFoundryLoads(ctx, req.(*ListFoundryLoadsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_GetFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryLoad(ctx, req.(*GetFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_SetCurrentFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetCurrentFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).SetCurrentFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_SetCurrentFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).SetCurrentFoundryLoad(ctx, req.(*SetCurrentFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_DeleteFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).DeleteFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_DeleteFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).DeleteFoundryLoad(ctx, req.(*DeleteFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_CancelFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CancelFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_CancelFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, req.(*CancelFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ReloadFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReloadFoundryLoadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ReloadFoundryLoad_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ReloadFoundryLoad(ctx, req.(*ReloadFoundryLoadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ReadFoundryGraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReadFoundryGraphRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ReadFoundryGraph(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ReadFoundryGraph_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ReadFoundryGraph(ctx, req.(*ReadFoundryGraphRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_AskFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AskFoundryQuestionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).AskFoundryQuestion(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_AskFoundryQuestion_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).AskFoundryQuestion(ctx, req.(*AskFoundryQuestionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_GetFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryQuestionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryQuestion(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryQuestion_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryQuestion(ctx, req.(*GetFoundryQuestionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ListFoundryQuestions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryQuestionsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ListFoundryQuestions(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ListFoundryQuestions_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ListFoundryQuestions(ctx, req.(*ListFoundryQuestionsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_ListFoundryQuestionEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryQuestionEventsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).ListFoundryQuestionEvents(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_ListFoundryQuestionEvents_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ListFoundryQuestionEvents(ctx, req.(*ListFoundryQuestionEventsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_CancelFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CancelFoundryQuestionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).CancelFoundryQuestion(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_CancelFoundryQuestion_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).CancelFoundryQuestion(ctx, req.(*CancelFoundryQuestionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_RateFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RateFoundryQuestionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_RateFoundryQuestion_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, req.(*RateFoundryQuestionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_StopFoundryLoadEnrichment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(StopFoundryLoadEnrichmentRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).StopFoundryLoadEnrichment(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_StopFoundryLoadEnrichment_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).StopFoundryLoadEnrichment(ctx, req.(*StopFoundryLoadEnrichmentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -6841,78 +6841,6 @@ func _FoundryService_UpdateFoundryDashboardSettings_Handler(srv interface{}, ctx
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_GetFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryAnswerSettingsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryAnswerSettings_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, req.(*GetFoundryAnswerSettingsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_UpdateFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(UpdateFoundryAnswerSettingsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_UpdateFoundryAnswerSettings_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, req.(*UpdateFoundryAnswerSettingsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_GetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryRolePermissionsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_GetFoundryRolePermissions_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, req.(*GetFoundryRolePermissionsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FoundryService_SetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetFoundryRolePermissionsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FoundryService_SetFoundryRolePermissions_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, req.(*SetFoundryRolePermissionsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _FoundryService_ListFoundryAutomations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListFoundryAutomationsRequest)
 	if err := dec(in); err != nil {
@@ -7147,56 +7075,74 @@ func _FoundryService_ListFoundryAutomationSuggestions_Handler(srv interface{}, c
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_GetFoundryUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetFoundryUsageRequest)
+func _FoundryService_GetFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryAnswerSettingsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(FoundryServiceServer).GetFoundryUsage(ctx, in)
+		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: FoundryService_GetFoundryUsage_FullMethodName,
+		FullMethod: FoundryService_GetFoundryAnswerSettings_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).GetFoundryUsage(ctx, req.(*GetFoundryUsageRequest))
+		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, req.(*GetFoundryAnswerSettingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_ListFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryAuditEventsRequest)
+func _FoundryService_UpdateFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryAnswerSettingsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, in)
+		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: FoundryService_ListFoundryAuditEvents_FullMethodName,
+		FullMethod: FoundryService_UpdateFoundryAnswerSettings_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
+		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, req.(*UpdateFoundryAnswerSettingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FoundryService_ExportFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListFoundryAuditEventsRequest)
+func _FoundryService_GetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryRolePermissionsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, in)
+		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: FoundryService_ExportFoundryAuditEvents_FullMethodName,
+		FullMethod: FoundryService_GetFoundryRolePermissions_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
+		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, req.(*GetFoundryRolePermissionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_SetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFoundryRolePermissionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_SetFoundryRolePermissions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, req.(*SetFoundryRolePermissionsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -7305,6 +7251,60 @@ func _FoundryService_ListFoundryOllamaModels_Handler(srv interface{}, ctx contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).ListFoundryOllamaModels(ctx, req.(*ListFoundryOllamaModelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryUsage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryUsage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryUsage(ctx, req.(*GetFoundryUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryAuditEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryAuditEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ExportFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryAuditEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ExportFoundryAuditEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -8019,6 +8019,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_StartFoundryDeepRead_Handler,
 		},
 		{
+			MethodName: "ListFoundryOntologyDocuments",
+			Handler:    _FoundryService_ListFoundryOntologyDocuments_Handler,
+		},
+		{
+			MethodName: "GetFoundryOntologyDocument",
+			Handler:    _FoundryService_GetFoundryOntologyDocument_Handler,
+		},
+		{
 			MethodName: "ListFoundryDocumentSets",
 			Handler:    _FoundryService_ListFoundryDocumentSets_Handler,
 		},
@@ -8033,6 +8041,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteFoundryDocumentSet",
 			Handler:    _FoundryService_DeleteFoundryDocumentSet_Handler,
+		},
+		{
+			MethodName: "GetFoundryDataLayout",
+			Handler:    _FoundryService_GetFoundryDataLayout_Handler,
+		},
+		{
+			MethodName: "PutFoundryDataLayout",
+			Handler:    _FoundryService_PutFoundryDataLayout_Handler,
 		},
 		{
 			MethodName: "CreateFoundryOntologyDocument",
@@ -8067,14 +8083,6 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_DeleteFoundryOntologyDocumentSet_Handler,
 		},
 		{
-			MethodName: "GetFoundryDataLayout",
-			Handler:    _FoundryService_GetFoundryDataLayout_Handler,
-		},
-		{
-			MethodName: "PutFoundryDataLayout",
-			Handler:    _FoundryService_PutFoundryDataLayout_Handler,
-		},
-		{
 			MethodName: "CreateFoundryOntology",
 			Handler:    _FoundryService_CreateFoundryOntology_Handler,
 		},
@@ -8095,16 +8103,16 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_UpdateFoundryOntology_Handler,
 		},
 		{
-			MethodName: "GetCurrentOntologyVersion",
-			Handler:    _FoundryService_GetCurrentOntologyVersion_Handler,
-		},
-		{
 			MethodName: "ResearchFoundryCompany",
 			Handler:    _FoundryService_ResearchFoundryCompany_Handler,
 		},
 		{
 			MethodName: "DraftFoundryGoal",
 			Handler:    _FoundryService_DraftFoundryGoal_Handler,
+		},
+		{
+			MethodName: "GetCurrentOntologyVersion",
+			Handler:    _FoundryService_GetCurrentOntologyVersion_Handler,
 		},
 		{
 			MethodName: "ListOntologyVersions",
@@ -8177,6 +8185,66 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AdviseOntologyPlan",
 			Handler:    _FoundryService_AdviseOntologyPlan_Handler,
+		},
+		{
+			MethodName: "CreateFoundryLoad",
+			Handler:    _FoundryService_CreateFoundryLoad_Handler,
+		},
+		{
+			MethodName: "ListFoundryLoads",
+			Handler:    _FoundryService_ListFoundryLoads_Handler,
+		},
+		{
+			MethodName: "GetFoundryLoad",
+			Handler:    _FoundryService_GetFoundryLoad_Handler,
+		},
+		{
+			MethodName: "SetCurrentFoundryLoad",
+			Handler:    _FoundryService_SetCurrentFoundryLoad_Handler,
+		},
+		{
+			MethodName: "DeleteFoundryLoad",
+			Handler:    _FoundryService_DeleteFoundryLoad_Handler,
+		},
+		{
+			MethodName: "CancelFoundryLoad",
+			Handler:    _FoundryService_CancelFoundryLoad_Handler,
+		},
+		{
+			MethodName: "ReloadFoundryLoad",
+			Handler:    _FoundryService_ReloadFoundryLoad_Handler,
+		},
+		{
+			MethodName: "StopFoundryLoadEnrichment",
+			Handler:    _FoundryService_StopFoundryLoadEnrichment_Handler,
+		},
+		{
+			MethodName: "ReadFoundryGraph",
+			Handler:    _FoundryService_ReadFoundryGraph_Handler,
+		},
+		{
+			MethodName: "AskFoundryQuestion",
+			Handler:    _FoundryService_AskFoundryQuestion_Handler,
+		},
+		{
+			MethodName: "GetFoundryQuestion",
+			Handler:    _FoundryService_GetFoundryQuestion_Handler,
+		},
+		{
+			MethodName: "ListFoundryQuestions",
+			Handler:    _FoundryService_ListFoundryQuestions_Handler,
+		},
+		{
+			MethodName: "ListFoundryQuestionEvents",
+			Handler:    _FoundryService_ListFoundryQuestionEvents_Handler,
+		},
+		{
+			MethodName: "CancelFoundryQuestion",
+			Handler:    _FoundryService_CancelFoundryQuestion_Handler,
+		},
+		{
+			MethodName: "RateFoundryQuestion",
+			Handler:    _FoundryService_RateFoundryQuestion_Handler,
 		},
 		{
 			MethodName: "SettleFoundryReview",
@@ -8273,74 +8341,6 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFoundryWorkflowRunAccesses",
 			Handler:    _FoundryService_ListFoundryWorkflowRunAccesses_Handler,
-		},
-		{
-			MethodName: "ListFoundryOntologyDocuments",
-			Handler:    _FoundryService_ListFoundryOntologyDocuments_Handler,
-		},
-		{
-			MethodName: "GetFoundryOntologyDocument",
-			Handler:    _FoundryService_GetFoundryOntologyDocument_Handler,
-		},
-		{
-			MethodName: "CreateFoundryLoad",
-			Handler:    _FoundryService_CreateFoundryLoad_Handler,
-		},
-		{
-			MethodName: "ListFoundryLoads",
-			Handler:    _FoundryService_ListFoundryLoads_Handler,
-		},
-		{
-			MethodName: "GetFoundryLoad",
-			Handler:    _FoundryService_GetFoundryLoad_Handler,
-		},
-		{
-			MethodName: "SetCurrentFoundryLoad",
-			Handler:    _FoundryService_SetCurrentFoundryLoad_Handler,
-		},
-		{
-			MethodName: "DeleteFoundryLoad",
-			Handler:    _FoundryService_DeleteFoundryLoad_Handler,
-		},
-		{
-			MethodName: "CancelFoundryLoad",
-			Handler:    _FoundryService_CancelFoundryLoad_Handler,
-		},
-		{
-			MethodName: "ReloadFoundryLoad",
-			Handler:    _FoundryService_ReloadFoundryLoad_Handler,
-		},
-		{
-			MethodName: "ReadFoundryGraph",
-			Handler:    _FoundryService_ReadFoundryGraph_Handler,
-		},
-		{
-			MethodName: "AskFoundryQuestion",
-			Handler:    _FoundryService_AskFoundryQuestion_Handler,
-		},
-		{
-			MethodName: "GetFoundryQuestion",
-			Handler:    _FoundryService_GetFoundryQuestion_Handler,
-		},
-		{
-			MethodName: "ListFoundryQuestions",
-			Handler:    _FoundryService_ListFoundryQuestions_Handler,
-		},
-		{
-			MethodName: "ListFoundryQuestionEvents",
-			Handler:    _FoundryService_ListFoundryQuestionEvents_Handler,
-		},
-		{
-			MethodName: "CancelFoundryQuestion",
-			Handler:    _FoundryService_CancelFoundryQuestion_Handler,
-		},
-		{
-			MethodName: "RateFoundryQuestion",
-			Handler:    _FoundryService_RateFoundryQuestion_Handler,
-		},
-		{
-			MethodName: "StopFoundryLoadEnrichment",
-			Handler:    _FoundryService_StopFoundryLoadEnrichment_Handler,
 		},
 		{
 			MethodName: "SendFoundryAgentMessage",
@@ -8467,22 +8467,6 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_UpdateFoundryDashboardSettings_Handler,
 		},
 		{
-			MethodName: "GetFoundryAnswerSettings",
-			Handler:    _FoundryService_GetFoundryAnswerSettings_Handler,
-		},
-		{
-			MethodName: "UpdateFoundryAnswerSettings",
-			Handler:    _FoundryService_UpdateFoundryAnswerSettings_Handler,
-		},
-		{
-			MethodName: "GetFoundryRolePermissions",
-			Handler:    _FoundryService_GetFoundryRolePermissions_Handler,
-		},
-		{
-			MethodName: "SetFoundryRolePermissions",
-			Handler:    _FoundryService_SetFoundryRolePermissions_Handler,
-		},
-		{
 			MethodName: "ListFoundryAutomations",
 			Handler:    _FoundryService_ListFoundryAutomations_Handler,
 		},
@@ -8535,16 +8519,20 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_ListFoundryAutomationSuggestions_Handler,
 		},
 		{
-			MethodName: "GetFoundryUsage",
-			Handler:    _FoundryService_GetFoundryUsage_Handler,
+			MethodName: "GetFoundryAnswerSettings",
+			Handler:    _FoundryService_GetFoundryAnswerSettings_Handler,
 		},
 		{
-			MethodName: "ListFoundryAuditEvents",
-			Handler:    _FoundryService_ListFoundryAuditEvents_Handler,
+			MethodName: "UpdateFoundryAnswerSettings",
+			Handler:    _FoundryService_UpdateFoundryAnswerSettings_Handler,
 		},
 		{
-			MethodName: "ExportFoundryAuditEvents",
-			Handler:    _FoundryService_ExportFoundryAuditEvents_Handler,
+			MethodName: "GetFoundryRolePermissions",
+			Handler:    _FoundryService_GetFoundryRolePermissions_Handler,
+		},
+		{
+			MethodName: "SetFoundryRolePermissions",
+			Handler:    _FoundryService_SetFoundryRolePermissions_Handler,
 		},
 		{
 			MethodName: "GetFoundryEnrichment",
@@ -8569,6 +8557,18 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFoundryOllamaModels",
 			Handler:    _FoundryService_ListFoundryOllamaModels_Handler,
+		},
+		{
+			MethodName: "GetFoundryUsage",
+			Handler:    _FoundryService_GetFoundryUsage_Handler,
+		},
+		{
+			MethodName: "ListFoundryAuditEvents",
+			Handler:    _FoundryService_ListFoundryAuditEvents_Handler,
+		},
+		{
+			MethodName: "ExportFoundryAuditEvents",
+			Handler:    _FoundryService_ExportFoundryAuditEvents_Handler,
 		},
 		{
 			MethodName: "ListFoundryAccess",

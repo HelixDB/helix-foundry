@@ -1390,7 +1390,7 @@ function userTargets(workspaceId: string, userId: string) {
 
 /**
  * The subgraphs of an ontology a user's subgraph grants (their own and
- * their teams') give anything of now (granteeSubgraphs): what a grantee
+ * their teams') give anything of now (granteeVersionSubgraphs): what a grantee
  * holding part of its load is told of.
  */
 function userSubgraphs(

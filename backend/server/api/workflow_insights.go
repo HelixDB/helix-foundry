@@ -114,11 +114,6 @@ func assessedOf(r *foundrymodel.FoundryWorkflowInsightRun) insightAssessed {
 	return readAssessment(a.Assessment)
 }
 
-// assessmentGaps are the gaps a done assessment (the engine's JSON) named.
-func assessmentGaps(assessment json.RawMessage) []insightIssue {
-	return readAssessment(assessment).gaps
-}
-
 // readAssessment reads the engine's assessment without trust: what isn't
 // its JSON reads as nothing.
 func readAssessment(assessment json.RawMessage) insightAssessed {

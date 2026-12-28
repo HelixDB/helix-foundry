@@ -60,8 +60,7 @@ func (s *mysqlDB) CreateFoundryAutomation(ctx context.Context, a *model.FoundryA
 	if a.ID == "" || a.WorkspaceID == "" || a.OwnerUserID == "" || len(a.Spec) == 0 || a.TriggerKind == "" {
 		return fmt.Errorf("foundry automation is incomplete")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, a.WorkspaceID); err != nil {
 			return err
 		}
@@ -300,8 +299,7 @@ func (s *mysqlDB) UpdateFoundryAutomation(ctx context.Context, workspaceID, id, 
 	if u.Name == nil && u.Description == nil && u.Spec == nil {
 		return nil, fmt.Errorf("foundry automation update changes nothing")
 	}
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, id)
 		if err != nil {
 			return err
@@ -377,8 +375,7 @@ const activateFoundryAutomation = `status='active', paused_reason=NULL, paused_b
 // Refusals are those of UpdateFoundryAutomation.
 func (s *mysqlDB) ApproveFoundryAutomation(ctx context.Context, workspaceID, id, ownerUserID string, expected int64, next *time.Time) (
 	*model.FoundryAutomation, error) {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, id)
 		if err != nil {
 			return err
@@ -406,8 +403,7 @@ func (s *mysqlDB) ApproveFoundryAutomation(ctx context.Context, workspaceID, id,
 // otherwise). A paused one is returned as it is; one that waits for approval
 // isn't running (FoundryAutomationNotActive). A live run goes on.
 func (s *mysqlDB) PauseFoundryAutomation(ctx context.Context, workspaceID, id string, by model.FoundryAutomationActor) (*model.FoundryAutomation, error) {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, id)
 		switch {
 		case err != nil:
@@ -435,8 +431,7 @@ WHERE id=?`, by.UserID, id)
 // fires nothing. An active one is returned as it is; one waiting for
 // approval is FoundryAutomationUnapproved.
 func (s *mysqlDB) ResumeFoundryAutomation(ctx context.Context, workspaceID, id, ownerUserID string, next *time.Time) (*model.FoundryAutomation, error) {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, id)
 		switch {
 		case err != nil:
@@ -467,8 +462,7 @@ func (s *mysqlDB) ResumeFoundryAutomation(ctx context.Context, workspaceID, id, 
 // PruneFoundryAutomationRuns deletes them in time. Its workflows stay, with
 // their runs, as history.
 func (s *mysqlDB) DeleteFoundryAutomation(ctx context.Context, workspaceID, id string, by model.FoundryAutomationActor) error {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, id)
 		switch {
 		case err != nil:
@@ -510,8 +504,7 @@ const foundryAutomationRunsBatch = 500
 // write holds; it returns how many it deleted.
 func (s *mysqlDB) deleteFoundryAutomationRuns(ctx context.Context, pick string, arg any) (int, error) {
 	var deleted int
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		rows, err := tx.db.QueryContext(ctx, pick+` FOR UPDATE SKIP LOCKED`, arg, foundryAutomationRunsBatch)
 		if err != nil {
 			return err
@@ -633,8 +626,7 @@ func (s *mysqlDB) RunFoundryAutomationNow(ctx context.Context, run *model.Foundr
 		return nil, fmt.Errorf("foundry automation run is incomplete")
 	}
 	var out *model.FoundryAutomationRun
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		// The workspace's lock first, so its runs of the day are counted one
 		// fire at a time.
 		if err := tx.workspaces.Lock(ctx, tx.db, run.WorkspaceID); err != nil {
@@ -791,8 +783,7 @@ WHERE n.run_id=? ORDER BY n.started_at, n.node_id`, runID)
 // started, unassessed. Cancelling it again returns it; one that ended
 // otherwise is FoundryAutomationRunEnded.
 func (s *mysqlDB) CancelFoundryAutomationRun(ctx context.Context, workspaceID, id string, by model.FoundryAutomationActor) (*model.FoundryAutomationRun, error) {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var automationID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT automation_id FROM foundry_automation_runs WHERE id=? AND workspace_id=?`, id, workspaceID).
 			Scan(&automationID); err != nil {
@@ -1004,8 +995,7 @@ func (s *mysqlDB) FireFoundryAutomation(ctx context.Context, f model.FoundryAuto
 		return "", fmt.Errorf("foundry automation fire skips no run")
 	}
 	var fired model.FoundryAutomationFired
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		// A fire that may queue a run takes the workspace's lock first, as
 		// foundryAutomationRoom's count needs.
 		if f.Run != nil {
@@ -1151,8 +1141,7 @@ func (s *mysqlDB) StartFoundryAutomationNode(ctx context.Context, runID, workerI
 	if status != model.FoundryAutomationNodeRunning && status != model.FoundryAutomationNodeExecuting {
 		return fmt.Errorf("a step starts running or executing, not %q", status)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAutomationRun(ctx, runID, workerID); err != nil {
 			return err
 		}
@@ -1183,8 +1172,7 @@ func (s *mysqlDB) StartFoundryAutomationAssistant(ctx context.Context, runID, wo
 	if !ok || owner.UserID == "" {
 		return fmt.Errorf("foundry automation %s: its turn is its owner's", runID)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAutomationRun(ctx, runID, workerID); err != nil {
 			return err
 		}
@@ -1229,8 +1217,7 @@ func (s *mysqlDB) EndFoundryAutomationNode(ctx context.Context, runID, workerID,
 	if err := end.Validate(); err != nil {
 		return fmt.Errorf("end foundry automation step %s/%s: %w", runID, nodeID, err)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAutomationRun(ctx, runID, workerID); err != nil {
 			return err
 		}
@@ -1272,8 +1259,7 @@ SET status=?, output=?, error=NULLIF(?, ''), notification_id=?, usd_micros=?, fi
 // as started by the run (MarkFoundryAutomationCause), in one write. A step
 // that isn't executing is ErrConflict.
 func (s *mysqlDB) AwaitFoundryAutomationJob(ctx context.Context, runID, workerID, nodeID string, job model.FoundryAutomationJob, output json.RawMessage) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.ownFoundryAutomationRun(ctx, runID, workerID); err != nil {
 			return err
 		}
@@ -1350,8 +1336,7 @@ func (s *mysqlDB) FinishFoundryAutomationRun(ctx context.Context, id, workerID s
 		}
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		// The automation's lock first, as every write to it takes, then the run's.
 		a, err := tx.lockFoundryAutomation(ctx, workspaceID, automationID)
 		if err != nil {

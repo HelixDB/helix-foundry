@@ -950,6 +950,13 @@ func InTx(tx Executor, workspaces Workspaces) Store {
 
 var _ Store = (*mysqlDB)(nil)
 
+// withTx is WithTx for the store's own methods: fn gets the transaction's
+// *mysqlDB, so it reaches the unexported helpers. Like WithTx, it is refused
+// inside a host's transaction; inTx joins one.
+func (s *mysqlDB) withTx(ctx context.Context, fn func(tx *mysqlDB) error) error {
+	return s.WithTx(ctx, func(txDB Store) error { return fn(txDB.(*mysqlDB)) })
+}
+
 // WithTx runs fn against a tx-scoped Store, committing on success and rolling
 // back on error or panic. Nested transactions are not supported.
 func (s *mysqlDB) WithTx(ctx context.Context, fn func(Store) error) (err error) {

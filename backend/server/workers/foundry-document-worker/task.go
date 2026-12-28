@@ -17,7 +17,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -334,36 +333,14 @@ func (t *Task) clean(ctx context.Context, doc *model.FoundryDocument) {
 }
 
 func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, r *model.FoundryFileRead) (stop func()) {
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(t.cfg.Lease / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				err := t.queue.RenewFoundryFileReadLease(ctx, r.DocumentID, r.Mode, *r.ClaimToken, t.cfg.Lease)
-				if errors.Is(err, store.ErrNotFound) {
-					log.From(ctx).Warn("foundry document read claim lost", "document", r.DocumentID)
-					cancel()
-					return
-				}
-				if err != nil {
-					log.From(ctx).Warn("renew foundry document read claim failed", "document", r.DocumentID, "err", err)
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	held := kit.Lease{
+		Every: t.cfg.Lease / 3, Gone: store.ErrNotFound,
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewFoundryFileReadLease(ctx, r.DocumentID, r.Mode, *r.ClaimToken, t.cfg.Lease)
+		},
+		Lost: "foundry document read claim lost", Failed: "renew foundry document read claim failed", Attrs: []any{"document", r.DocumentID},
+	}.Hold(ctx, cancel)
+	return func() { held() }
 }
 
 // outcomeLabel names what a read gave, for metrics.

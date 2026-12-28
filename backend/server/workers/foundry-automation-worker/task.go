@@ -231,10 +231,6 @@ func (t *Task) prune(ctx context.Context) {
 	}
 }
 
-func (t *Task) limits() model.FoundryAutomationLimits {
-	return model.FoundryAutomationLimits{RunsPerDay: t.cfg.RunsPerDay}
-}
-
 // fireSchedules fires every schedule that came due: one run each, however
 // long it was due (a worker that was down fires once, not once a missed
 // time), its next time the first after now.
@@ -257,7 +253,12 @@ func (t *Task) fireSchedules(ctx context.Context) {
 		}
 		at := a.NextFireAt.UTC()
 		output := automation.Output{Summary: "Its schedule fired at " + at.In(schedule.Zone).Format("Mon 2 Jan 15:04") + " (" + schedule.ZoneName + ")."}
-		t.fire(ctx, a, spec, model.FoundryScheduleAdvance{Due: *a.NextFireAt, Next: schedule.Next(maxTime(t.now(), at))},
+		// The next fire is after now, or after this one when the clock is behind it.
+		after := t.now()
+		if at.After(after) {
+			after = at
+		}
+		t.fire(ctx, a, spec, model.FoundryScheduleAdvance{Due: *a.NextFireAt, Next: schedule.Next(after)},
 			"schedule:"+at.Format(time.RFC3339Nano), model.FoundryAutomationEvent{Kind: string(automation.TriggerSchedule), At: at}, &output, "")
 	}
 }
@@ -476,19 +477,12 @@ func (t *Task) fire(ctx context.Context, a *model.FoundryAutomation, spec automa
 			TriggerKey: key, TriggerEvent: rawEvent}
 		f.TriggerNodeID, f.TriggerOutput = spec.TriggerID(), rawOutput
 	}
-	fired, err := t.db.FireFoundryAutomation(ctx, f, t.limits())
+	fired, err := t.db.FireFoundryAutomation(ctx, f, model.FoundryAutomationLimits{RunsPerDay: t.cfg.RunsPerDay})
 	if err != nil {
 		log.From(ctx).Error("fire an automation failed", "automation", a.ID, "err", err)
 		return
 	}
 	fires.WithLabelValues(a.TriggerKind, string(fired)).Inc()
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
-	}
-	return b
 }
 
 // runState is an attempt of a run: its spec, its steps' states, the
