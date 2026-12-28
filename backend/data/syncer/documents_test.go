@@ -2197,6 +2197,19 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 			})
 		}
 	}
+	t.Run("but a table no source counts, over a limit, waits its interval", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureCursor)
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		if err := attempt(f, sync); err != nil {
+			t.Fatal(err)
+		}
+		f.store.tables["notes"].ReconciledAt = nil // as a merge leaves one that owed a reconcile
+		f.syncer.MaxRows = 1
+		alone(t, attempt(f, sync))
+		if f.store.tables["notes"].ReconciledAt == nil {
+			t.Fatal("the next sync reads it in full again")
+		}
+	})
 	t.Run("after a retry lost while it read a kept table", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		tables := kind.discovery.Tables // calls, people, then notes, which the first attempt leaves

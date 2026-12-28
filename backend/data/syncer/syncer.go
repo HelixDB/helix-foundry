@@ -1070,9 +1070,15 @@ func (r *run) result(res Result) Result {
 // attempt may end the sync as a success over it, so only a full read that
 // finds nothing missing, or the sync's stored end (Result.Settled), clears it,
 // and none of its reads waits (waits).
+// A table its kind doesn't count is never known short (connector.Counter).
 func (r *run) owes(table string) bool {
 	p := r.previous[table]
-	return p != nil && p.SyncID == r.sync.ID && p.ReconciledAt == nil
+	return r.counts(table) && p != nil && p.SyncID == r.sync.ID && p.ReconciledAt == nil
+}
+
+func (r *run) counts(table string) bool {
+	counter, ok := r.kind.(connector.Counter)
+	return ok && counter.Counts(table)
 }
 
 // done reports a table this sync already wrote on an earlier attempt, which
@@ -1240,7 +1246,6 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		read = append(read, table)
 	}
-	counter, counts := pass.(connector.Counter)
 	total, done := len(tables), len(tables)-len(read)
 	tablesDone := func() {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.TablesTotal, st.TablesDone = total, done })
@@ -1277,7 +1282,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		// the next, which else might keep it, or read only its changes.
 		var again []string
 		for _, table := range tables {
-			if p := r.previous[table.Name]; counts && counter.Counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
+			if p := r.previous[table.Name]; r.counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) {
 				again = append(again, table.Name)
 			}
 		}
