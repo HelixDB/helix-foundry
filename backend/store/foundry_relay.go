@@ -86,8 +86,7 @@ func (s *mysqlDB) RedeemFoundryRelayCode(ctx context.Context, codeHash, verifier
 		return nil, fmt.Errorf("a relay link has an id")
 	}
 	var out *model.RelayLink
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var c model.RelayCode
 		err := tx.db.QueryRowContext(ctx, `SELECT code_hash, workspace_id, user_id, code_challenge, redirect_uri, name FROM foundry_relay_codes
 WHERE code_hash=? AND used_at IS NULL AND expires_at > NOW(6) FOR UPDATE`, codeHash).
@@ -162,8 +161,7 @@ WHERE id=? AND revoked_at IS NULL AND (last_seen_at IS NULL OR last_seen_at < NO
 // may name are deleted, and the installs the link started and hasn't
 // finished are forgotten. The call's audit event is staged with it.
 func (s *mysqlDB) RevokeFoundryRelayLink(ctx context.Context, workspaceID, linkID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_relay_links SET revoked_at=NOW(6) WHERE id=? AND workspace_id=? AND revoked_at IS NULL`,
 			linkID, workspaceID); err != nil {
 			return err
@@ -211,8 +209,7 @@ FROM foundry_slack_installs WHERE relay_link_id=? AND relay_workspace_id=? AND r
 // with its follow-ups off too, everything. The caller turns either on only
 // while hosted's own flags allow it.
 func (s *mysqlDB) SetFoundryRelayFeeds(ctx context.Context, linkID string, feeds []model.RelayFeedOn) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		for _, f := range feeds {
 			var installID string
 			var on, follow bool
@@ -261,8 +258,7 @@ func (s *mysqlDB) QueueFoundryRelayDelivery(ctx context.Context, d *model.RelayD
 	if ttl <= 0 {
 		return fmt.Errorf("a relay delivery has a lifetime")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		// The install is read under a shared lock: a revoke either comes
 		// first, or waits for the delivery and expires it.
 		var linkID, localWorkspaceID string
@@ -324,8 +320,7 @@ func (s *mysqlDB) LeaseFoundryRelay(ctx context.Context, linkID string, lease ti
 		return model.RelayClaim{}, fmt.Errorf("a relay claim has a lease")
 	}
 	var out model.RelayClaim
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		out = model.RelayClaim{}
 		rows, err := tx.db.QueryContext(ctx, `SELECT id FROM foundry_relay_deliveries
 WHERE link_id=? AND (status='queued' OR (status='leased' AND lease_until < NOW(6))) AND expires_at > NOW(6)
@@ -412,8 +407,7 @@ func (s *mysqlDB) AckFoundryRelay(ctx context.Context, linkID string, ids []stri
 		return 0, fmt.Errorf("a relay claim acks at most %d ids", maxRelayAcks)
 	}
 	acked := 0
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		acked = 0
 		in, args := idPlaceholders(len(ids)), toAnySlice(ids)
 		res, err := tx.db.ExecContext(ctx, `UPDATE foundry_relay_deliveries
@@ -505,8 +499,7 @@ ORDER BY d.created_at, d.id LIMIT ? FOR UPDATE SKIP LOCKED`, []any{offline.Micro
 // of each conversation (each click its own), in one transaction.
 func (s *mysqlDB) takeFoundryRelayDeliveries(ctx context.Context, pick string, args []any, set string) ([]*model.RelayDelivery, error) {
 	var out []*model.RelayDelivery
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		out = nil
 		rows, err := tx.db.QueryContext(ctx, pick, args...)
 		if err != nil {
@@ -559,8 +552,7 @@ func (s *mysqlDB) AppendFoundryRelayFeed(ctx context.Context, installID string, 
 		return model.RelayFeedAppended{}, fmt.Errorf("a relay feed append has a lifetime and a cap")
 	}
 	var out model.RelayFeedAppended
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		out = model.RelayFeedAppended{Outcome: model.SlackAppendUnbound}
 		in, err := tx.lockFoundryRelayFeedInstall(ctx, installID)
 		if errors.Is(err, ErrNotFound) {
@@ -777,8 +769,7 @@ WHERE kind IN (`+foundryRelayMessageKinds+`) AND expires_at < NOW(6) LIMIT ?`, l
 		if expired >= limit {
 			break
 		}
-		err := s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err := s.withTx(ctx, func(tx *mysqlDB) error {
 			var in foundryRelayFeedInstall
 			err := tx.db.QueryRowContext(ctx, `SELECT relay_link_id, relay_workspace_id, relay_feed_rows FROM foundry_slack_installs WHERE id=? FOR UPDATE`,
 				installID).Scan(&in.linkID, &in.localWorkspaceID, &in.rows)
@@ -969,8 +960,7 @@ func (s *mysqlDB) MirrorFoundrySlackInstalls(ctx context.Context, installs []*mo
 		}
 		listed = append(listed, in.ID)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		gone := `SELECT id FROM foundry_slack_installs WHERE revoked_at IS NULL`
 		var args []any
 		if len(listed) > 0 {

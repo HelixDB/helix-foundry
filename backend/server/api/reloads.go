@@ -41,8 +41,8 @@ import (
 //     rest under the ontology's lock and queues it (store.QueueFoundryReload).
 func (s *Service) ReloadFoundryLoad(ctx context.Context, req *foundryv1.ReloadFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	token := req.GetClientToken()
-	if token == "" || len(token) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(token) {
+		return nil, errClientToken
 	}
 	if _, err := foundrymodel.NewFoundryReload(req.GetSubgraphs(), nil); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())

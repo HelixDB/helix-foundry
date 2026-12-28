@@ -1,0 +1,1081 @@
+# Every setting this module reads, at the key a deployment sets it under,
+# with its default. A setting with no default is shown empty ("", 0, false,
+# [] or {}): set it where the feature it belongs to is used.
+#
+# These are the settings every deployment has. A standalone or team install
+# has more of its own (its database, its site, sign-in, mail, storage) and a
+# few defaults that differ: cmd/foundry/reference.yaml lists all of its.
+#
+# This file is written from the config package's types and Defaults():
+#
+#   go test ./config -run TestReference -update
+#
+# TestReference fails while it differs, so it is never out of date. It is a
+# reference, not a file to deploy: a deployment sets only what it changes.
+#
+# A duration is written as Go writes one ("2m0s"). An environment variable
+# overrides a key: HELIX_ and the key in capitals, its dots as two
+# underscores (foundry.sync.lease is HELIX_FOUNDRY__SYNC__LEASE).
+foundry:
+  connectors:
+    current_key_id: ""
+    current_key: ""
+    previous_key_id: ""
+    previous_key: ""
+    # AllowPrivateHosts lets database connectors dial loopback and private
+    # addresses. Local installs only: hosted, it would open the host's own network to customers.
+    allow_private_hosts: false
+    # S3RoleARN is the foundry-connector role customers' S3 roles trust; the
+    # backend and sync worker chain through it. Empty turns IAM role access
+    # off, leaving access keys.
+    s3_role_arn: ""
+    # SignInReturnTo are the site callbacks a connector sign-in may return
+    # to, such as https://foundry.helix-db.com/connect/callback; each must
+    # also be a redirect URI the broker (WorkOS) lists. Empty refuses every
+    # sign-in.
+    sign_in_return_to: []
+    # GitHubAppInstallURL installs the GitHub App that signed-in GitHub
+    # connectors read through, on an account or organization, for its private
+    # repositories.
+    github_app_install_url: ""
+
+  sync:
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8097"
+    # DataBucket holds the snapshots.
+    data_bucket: ""
+    poll_interval: 5s
+    # Lease is how long a claimed sync stays owned without a renewal.
+    lease: 2m0s
+    # Timeout bounds one attempt.
+    timeout: 2h0m0s
+    # Concurrency is how many syncs one worker runs at once; its scratch
+    # volume holds that many syncs' downloads and snapshot files.
+    concurrency: 1
+    # MaxRunningPerWorkspace is how many syncs of one workspace run at once
+    # across the workers, in each of two classes (event sources' syncs, and
+    # the rest), so a workspace with many connectors can't hold every worker.
+    max_running_per_workspace: 1
+    max_attempts: 3
+    max_rows_per_table: 2000000
+    # MaxTableBytes caps one table's snapshot, uncompressed, for every kind.
+    # At most MaxSnapshotBytes, so its gzip stays under S3's 5 GiB single PUT.
+    max_table_bytes: 2147483648
+    # MaxSourceBytes caps the stored bytes of one file source table, which a
+    # sync downloads to the worker's scratch volume.
+    max_source_bytes: 2147483648
+    # MaxConnectorBytes caps the stored bytes of the tables one file source
+    # sync reads, which bounds its time; at least MaxSourceBytes.
+    max_connector_bytes: 21474836480
+    # SchedulePoll is how often due connectors are queued, at most ScheduleBatch a tick.
+    schedule_poll: 30s
+    schedule_batch: 100
+    # ReplacedSnapshotGrace is how long a replaced snapshot outlives its
+    # replacement before the sweep may delete it: it covers a load that
+    # resolved the table but has not pinned it yet.
+    replaced_snapshot_grace: 1h0m0s
+    # ChangeRetention is how long change batches are kept.
+    change_retention: 720h0m0s
+    # RefreshPoll is how often owed graph refreshes are queued.
+    refresh_poll: 30s
+
+  ontology:
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8098"
+    poll_interval: 5s
+    # Lease is how long a claimed generation stays owned without a renewal.
+    lease: 2m0s
+    # Timeout bounds one attempt: the downloads and the agent's turn.
+    timeout: 15m0s
+    # MaxAttempts caps a generation's attempts at a failure a retry may fix;
+    # the agent's internal error (INTERNAL) gets at most
+    # engine.InternalAttempts.
+    max_attempts: 3
+    # MaxTables caps the tables, synced and table files, one generation reads.
+    max_tables: 200
+    # PerHour caps the generations a workspace may start in an hour; the
+    # backend checks it when one is requested.
+    per_hour: 10
+    # AnswerDays is how long a generation waits for answers to the agent's
+    # questions: after it, the worker answers each with the agent's default
+    # and carries on, so an ontology is never held by questions no one
+    # answers. The API says when (answers_due_at).
+    answer_days: 7
+    # MaxQuestionRounds caps the rounds of questions one generation may
+    # ask: each answer pays for another turn, which counts toward no hourly
+    # cap, so a turn that asks once the generation has had this many fails
+    # it.
+    max_question_rounds: 3
+    # Concurrency is the drafts one worker runs at once, each holding one
+    # of the agent's turns (its --max-concurrent-turns, which must be at
+    # least this plus the graph worker's jobs at once plus two, for a
+    # revision and an enrichment measure). The drafts share one snapshot
+    # cache, which keeps every file an attempt reads until it ends.
+    concurrency: 1
+    # RevisionLane runs revisions (an edit's preview or save) in a lane of
+    # their own, one at a time beside the drafts, so an edit never waits
+    # behind a draft; the agent then needs a turn for it. Off, drafts and
+    # revisions share the Concurrency slots, the one due longest first, as a
+    # hosted replica sized for one attempt at a time runs them.
+    revision_lane: false
+    agent:
+      # Addr is the sidecar's gRPC address.
+      addr: "127.0.0.1:50051"
+      # WorkDir is the volume the worker shares with the sidecar, which serves
+      # it as --files-root.
+      work_dir: "/work"
+      limits:
+        max_usd: 10
+        max_steps: 200
+        max_wall_secs: 600
+      # MaxWorkBytes caps the snapshots one generation unpacks into WorkDir;
+      # it stays below the volume's size.
+      max_work_bytes: 6442450944
+      # CacheKeepBytes is what the worker's snapshot cache keeps of files no
+      # generation uses (engine.SnapshotCache.KeepBytes).
+      cache_keep_bytes: 6442450944
+    # SplitSubgraphs lets :revise take a partition, which splits a version
+    # into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS), a question
+    # pick the subgraphs it reads (its scope's pick; auto and all are taken
+    # either way), and subgraph drafting run: plans, their proposals, a
+    # version's split proposal, plan advice and verifying a subgraph
+    # (server/api/ontology_plans.go); off by default. It gates nothing else: a
+    # split or plan step already queued still runs, split versions still
+    # read and load, and making a version current still moves the load
+    # between versions that differ in subgraphs alone.
+    split_subgraphs: false
+    # PlanAdvice bounds plan advice (AdviseOntologyPlan), which only runs
+    # while SplitSubgraphs is on: plan_advice.per_user_per_hour is one
+    # person's calls an hour (30; HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__PER_USER_PER_HOUR)
+    # and plan_advice.monthly_usd a workspace's month of them (1.0;
+    # HELIX_FOUNDRY__ONTOLOGY__PLAN_ADVICE__MONTHLY_USD). They count the
+    # rows of kind plan_advice in company research's ledger, apart from its
+    # research and goals, which never count advice. A call past either
+    # answers one draft with no reason, as any failure of advice does.
+    plan_advice:
+      # PerUserPerHour is how many calls one person makes in an hour:
+      # research and goals together, or advice alone.
+      per_user_per_hour: 30
+      # MonthlyUSD is a workspace's monthly budget for them, apart from every
+      # other: a call is made only while what the month spent plus the
+      # call's worst case fits it.
+      monthly_usd: 1
+
+  ai:
+    # Default is the deployment's provider. Hosted it is Helix's Claude and
+    # required; locally it is the install's own, and none while Provider is
+    # empty, so model work is refused until an owner chooses one.
+    default:
+      provider: ""
+      api_key: ""
+      base_url: ""
+      endpoint: ""
+      region: ""
+      api: ""
+      context_tokens: 0
+      models:
+        draft: ""
+        ask: ""
+        extract: ""
+        verify: ""
+    # Extra are providers beside Default, keyed by kind (anthropic or
+    # openai, never Default's own), each with the deployment's key for it:
+    # a Founder turn of a workspace on Default may run on any of their
+    # catalog models too, on that provider and key, priced by the catalog.
+    # Every other model call, and a workspace on its own provider, keeps
+    # to its one provider. Hosted, Helix's OpenAI key beside its Claude is
+    # foundry.ai.extra.openai.api_key, HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY
+    # in the environment. None is none.
+    extra: {}
+    # Kinds are the provider kinds owners may choose: the rollout gate. A kind
+    # is added once the ontology-agent image implements it.
+    kinds: ["anthropic"]
+    # AllowPrivateHosts lets endpoints be http and private addresses; local
+    # mode only.
+    allow_private_hosts: false
+    # CallTimeout bounds one JSON or text call attempt.
+    call_timeout: 10m0s
+    probe:
+      poll_interval: 2s
+      timeout: 2m0s
+      lease: 5m0s
+      per_hour: 10
+      max_attempts: 3
+
+  documents:
+    # MaxBytes caps one text document (Markdown, MDX, plain text),
+    # MaxTableBytes one table file and MaxPDFBytes one PDF (MaxBytesFor),
+    # checked when it is created and again against the object S3 holds;
+    # :content and :bytes return a document whole up to its cap. Extraction
+    # reads at most MaxBytes of text. Each is at most MaxDocumentBytes.
+    max_bytes: 1048576
+    max_table_bytes: 3145728
+    max_pdf_bytes: 3145728
+    # MediaTypes are the Content-Types accepted, of those Foundry stores
+    # (model.FoundryMediaType); every one by default.
+    media_types: ["text/markdown", "text/mdx", "text/plain", "application/json", "text/csv", "text/tab-separated-values", "application/x-ndjson", "application/vnd.apache.parquet", "application/pdf", "text/vtt"]
+    # MaxPerWorkspace caps a workspace's uploads: those uploaded, and those
+    # waiting for their bytes for less than UploadTTL (an older one was
+    # abandoned). A connector's documents take no place in it.
+    max_per_workspace: 200
+    # MaxPerStream caps the documents a connector keeps of one stream: a
+    # full read keeps the newest MaxPerStream at the source, 1 to
+    # MaxDocumentsPerStream.
+    max_per_stream: 1000
+    # UploadTTL is how long a presigned PUT stays valid.
+    upload_ttl: 15m0s
+    worker:
+      poll_interval: 5s
+      # Lease is how long a claimed read stays the worker's without a
+      # renewal; a read whose claims lapse three times in a row fails.
+      lease: 5m0s
+      # Timeout bounds one read.
+      timeout: 5m0s
+      # MaxPages is the most pages a PDF may have to be read; a longer one
+      # fails as too_large before any page is read.
+      max_pages: 150
+      # RetryBackoff is the least a read waits after a failure that is not the
+      # file's, such as storage's; it waits as long as it has existed, up to
+      # six hours.
+      retry_backoff: 1m0s
+    deep_read:
+      enabled: false
+      # MonthlyUSD is a workspace's monthly budget for deep reads, apart from
+      # every other task's: a read is queued only while what the month's
+      # reads spent, what the live ones hold back and its own worst case fit
+      # it.
+      monthly_usd: 10
+      # Concurrency is how many pages of one read are read at once.
+      concurrency: 4
+      # MaxPageOutputTokens is the most a page's call may write, and the
+      # worst case a page reserves.
+      max_page_output_tokens: 4096
+      # Timeout bounds one deep read, in place of worker.timeout.
+      timeout: 30m0s
+
+  graph:
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8099"
+    poll_interval: 5s
+    # Lease is how long a claimed job stays owned without a renewal. An
+    # attempt with no renewal for Lease less HelixTimeoutSecs stops writing,
+    # so it must be at least twice HelixTimeoutSecs.
+    lease: 2m0s
+    # Concurrency is how many jobs one worker runs at once, of different
+    # ontologies; its sidecar's --max-concurrent-turns leaves room for them
+    # beside the drafts, and its work volume holds Concurrency times
+    # Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
+    # runs more jobs with more replicas.
+    concurrency: 1
+    # Timeout bounds one attempt: downloads, Ingest and Extract.
+    timeout: 2h0m0s
+    # MaxAttempts caps a job's attempts at a failure a retry may fix; the
+    # agent's internal error (INTERNAL) gets at most
+    # engine.InternalAttempts. An attempt that reaches Timeout after
+    # writing a new chunk doesn't count.
+    max_attempts: 5
+    # RetryBackoff is the first retry's wait, doubling after. It must exceed
+    # twice the agent's Helix timeout, so a write that timed out has settled.
+    retry_backoff: 2m0s
+    # ShutdownDrain is how long a stopping worker lets the agent's stream end
+    # by itself before cancelling it; it must fit the pod's grace period.
+    shutdown_drain: 1m30s
+    # Agent is the sidecar: its gRPC address and the volume it reads.
+    agent:
+      addr: "127.0.0.1:50051"
+      # WorkDir is the volume the worker shares with the sidecar, which serves
+      # it read-only as --files-root.
+      work_dir: "/work"
+      # MaxWorkBytes caps the snapshots one load unpacks into WorkDir; the
+      # volume holds Concurrency times it.
+      max_work_bytes: 6442450944
+      # CacheKeepBytes is what the worker's snapshot cache keeps of files no
+      # load uses, for the next loads (engine.SnapshotCache.KeepBytes):
+      # every sync replaces its snapshots, so the old ones go past it.
+      cache_keep_bytes: 6442450944
+    # HelixTimeoutSecs is how long the agent waits for one Helix request.
+    helix_timeout_secs: 60
+    # ChunkRows is the most rows one Ingest write holds.
+    chunk_rows: 1000
+    # DocumentsInFlight is how many documents Extract works on at once.
+    documents_in_flight: 4
+    # MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
+    # calendar month, across its ontologies, checked before work is queued
+    # and when it runs (MonthBudget). Work no person started stops MaxJobUSD
+    # short of MonthlyUSD, which must be above it.
+    max_job_usd: 20
+    monthly_usd: 100
+    # Apply makes a refresh bring the current load up to date in place,
+    # writing only what changed; off, every refresh builds a new load.
+    apply: true
+    # RemapInPlace lets a subgraph reload (ReloadFoundryLoad with a
+    # version_id) move the current load in place to the ontology's current
+    # version, when that differs from the load's only inside the subgraphs
+    # reloaded (engine contract 4.50.0's remap;
+    # HELIX_FOUNDRY__GRAPH__REMAP_IN_PLACE). Off by default: a person loads
+    # the new version in full. It needs foundry.ontology.split_subgraphs,
+    # which every subgraph reload does.
+    remap_in_place: false
+    # RebuildEvery is how long a load is applied to before an apply that
+    # brings it up to date queues a full load of the same snapshots, which is
+    # compared with it: drift is what applies left unlike a fresh load.
+    rebuild_every: 168h0m0s
+    # RetainLoads is how many loads an ontology keeps: the current one; when
+    # it is at least 2, one ready or partial load to roll back to that holds
+    # no purged People enrichment profiles (at the end of the job that made a
+    # new load current, the one it replaced; at any other job's end, the
+    # newest); and the newest ready, partial or failed others. Older ones are
+    # deleted.
+    retain_loads: 5
+    # DeleteBatch is the most nodes or edges one request of a load's delete
+    # removes, 1 to 5,000.
+    delete_batch: 1000
+    # LoadRateLimit is the gateway rate limit an ontology's database gets
+    # while an attempt writes it, where its plan's is lower. Zero turns it off.
+    load_rate_limit:
+      requests_per_second: 0
+      burst: 0
+
+  read:
+    grpc:
+      # Listen is the bind address (e.g. ":50061").
+      listen: ":50068"
+      # MaxRecvMsgMB caps incoming message size.
+      max_recv_msg_mb: 16
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8100"
+    # AgentAddr is the sidecar's loopback gRPC address.
+    agent_addr: "127.0.0.1:50051"
+
+  ask:
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8100"
+    poll_interval: 1s
+    # Lease is how long a claimed question stays owned without a renewal.
+    lease: 3m0s
+    # Concurrency is how many questions one worker runs at once; the
+    # sidecar's --max-concurrent-asks matches it.
+    concurrency: 4
+    # MaxAttempts caps a question's attempts at a failure a retry may fix;
+    # the agent's internal error (INTERNAL) gets at most
+    # engine.InternalAttempts.
+    max_attempts: 2
+    # RetryBackoff is the wait before a failed attempt's retry.
+    retry_backoff: 10s
+    # Defer is how long a question held back by its workspace's running
+    # questions or their reservations waits before it is tried again.
+    defer: 15s
+    # Agent is the sidecar's gRPC address.
+    agent:
+      addr: "127.0.0.1:50051"
+    # HelixTimeoutSecs is how long the agent waits for one Helix request
+    # (the agent's helix.timeout_secs). A read of the graph may make several.
+    helix_timeout_secs: 30
+    # MaxUSD, MaxSteps and MaxWallSecs cap one question.
+    max_usd: 0.5
+    max_steps: 20
+    max_wall_secs: 240
+    # MaxReads caps the reads of the graph one question makes (the agent's
+    # limits.max_reads, contract 4.39.0): each call of a tool that reads the
+    # graph counts one (find_entities, get_entity, query, helix_query and the
+    # others; search_sections and read_section don't count), so a question
+    # answers in a few reads rather than reading around it.
+    max_reads: 12
+    # ReadWallMS and ReadScanEntities cap each read of the graph a question
+    # makes (the agent's limits.read: wall_ms and scan_entities), and each
+    # read foundry-read serves (ReadFoundryGraph: the MCP's read_graph,
+    # dashboards, the site; its budget's wall_ms and scan_entities): its wall
+    # time, in milliseconds, at most MaxWallSecs; and the matches a query may
+    # read into memory before it is too broad. A read stopped at one fails
+    # its step with an error naming the field and its value, and the agent
+    # reads narrower or says it can't answer. The defaults are the agent's
+    # own, 5,000 ms and 20,000 matches. Each Helix request of a read still
+    # ends at HelixTimeoutSecs, so a wall time past it helps only reads of
+    # several requests. A helix_query read runs inside Helix, past both: only
+    # HelixTimeoutSecs and MaxWallSecs bound it.
+    read_wall_ms: 5000
+    read_scan_entities: 20000
+    # MonthlyUSD is a workspace's monthly budget for questions, separate
+    # from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
+    # questions at once and asked in an hour.
+    monthly_usd: 30
+    max_running: 2
+    per_hour: 30
+    # GranteeMonthlyUSD and GranteePerHour bound one grantee of a workspace's
+    # source grants (a member, or an agent's key) within those, so one of them
+    # can't spend the workspace's questions.
+    grantee_monthly_usd: 10
+    grantee_per_hour: 10
+
+  enrichment:
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8100"
+    # Enabled is the deployment's switch, not the users': off, loads make
+    # no calls and apply the profiles earlier loads found. A deployment sets
+    # it only where it runs the worker.
+    enabled: false
+    provider: "fake"
+    # BaseURL is context.dev's API root; APIKey its key, which only the
+    # worker's process should hold.
+    base_url: "https://api.context.dev/v1"
+    api_key: ""
+    # MinScore is the least match score the accept gate takes.
+    min_score: 90
+    # Concurrency is the calls a replica makes at once before any 429.
+    concurrency: 48
+    # MaxRunning is how many steps run at once, at most one per workspace.
+    max_running: 3
+    # ClaimWait is how long a queued step waits for a worker; LoadWait how
+    # long a claimed one calls; Grace how long past LoadWait the load waits
+    # for it to publish.
+    claim_wait: 5m0s
+    load_wait: 1h0m0s
+    grace: 2m0s
+    # MonthlyCreditsMax is the most an owner may set as a workspace's
+    # monthly cap; GlobalMonthlyCredits Helix's across workspaces.
+    monthly_credits_max: 100000
+    global_monthly_credits: 300000
+    # RawRetentionDays keeps the raw calls; NotFoundDays is how long a
+    # person not found is not looked up again.
+    raw_retention_days: 90
+    not_found_days: 90
+    # PollInterval is how often the worker claims and sweeps; Lease how long
+    # a claimed step stays its own without a renewal.
+    poll_interval: 5s
+    lease: 2m0s
+    # MaxPeople is the most people the graph worker plans for one load's
+    # step: it holds enrichment.PersonBytes (49) of memory per person, so
+    # 2,000,000 people take about 90 MB live (220 MB peak RSS measured) of
+    # its container's 512Mi. A load with more fails its step and goes on
+    # with the newest profiles.
+    max_people: 2000000
+
+  events:
+    # Endpoint is the foundry-events role, the HTTP door to event sources
+    # beside the MCP's send tool.
+    endpoint:
+      # GRPC and HTTP are the role's listeners; HTTP takes the pieces.
+      grpc:
+        # Listen is the bind address (e.g. ":50061").
+        listen: ":50069"
+        # MaxRecvMsgMB caps incoming message size.
+        max_recv_msg_mb: 0
+      http:
+        # Listen is the bind address (e.g. ":8081").
+        listen: ":8101"
+      # Backend is the backend the door forwards each send to.
+      backend:
+        # Address is its gRPC address (e.g. "localhost:50063").
+        address: "localhost:50063"
+      # PublicURL is the door's origin, such as https://ingest.helix-db.com,
+      # which the MCP gives senders. Empty means the deployment has no HTTP door.
+      public_url: ""
+      # MaxBodyBytes caps a request's body on the wire. Its data may be
+      # pretty-printed, so it is above max_send_bytes, which the door checks on
+      # the data compacted.
+      max_body_bytes: 2097152
+      # AddressRequestsPerSecond and AddressBurstRequests bound each client's
+      # requests on a pod: for the sends, an address and the API source it
+      # sends to, so the senders sharing an address (Clay's customers) never
+      # spend each other's; an address has ten times them across its sources.
+      # They sit above one workspace's send rate, so they never bind a single
+      # source.
+      address_requests_per_second: 50
+      address_burst_requests: 100
+      # AddressMaxInFlight is how many requests one client (for the sends, an
+      # address and its source) may have in flight on a pod, its bodies' bytes
+      # included, held until each is answered; an address has twice it across
+      # its sources, within the bounds below. It stays below MaxInFlight, and
+      # its bodies at most MaxBodyBytes each below MaxBytesInFlight, so one
+      # address, slow bodies and all, never holds all of a pod's room.
+      address_max_in_flight: 8
+      # RequestsPerSecond and BurstRequests bound a pod's requests.
+      requests_per_second: 200
+      burst_requests: 400
+      # MaxInFlight is how many requests a pod serves at once, and
+      # MaxBytesInFlight how many bytes of their bodies it holds, a body of
+      # unknown length weighing MaxBodyBytes. A request past either is refused,
+      # never queued.
+      max_in_flight: 32
+      max_bytes_in_flight: 33554432
+      # ValidatedFor is how long a pod admits a send token it found live
+      # without looking it up again. The backend reads the token again on every
+      # send, so a revoked token's sends are refused at once all the same.
+      validated_for: 30s
+      # Slack is the gate of Slack's routes, its bodies capped at
+      # SlackEventsBodyBytes and SlackInteractivityBodyBytes. Slack sends from
+      # few addresses, so its address bounds are wide.
+      slack:
+        # AddressRequestsPerSecond and AddressBurstRequests bound each client
+        # address's requests on a pod.
+        address_requests_per_second: 100
+        address_burst_requests: 200
+        # AddressMaxInFlight is how many requests one client address may have
+        # in flight on a pod, held until each is answered: below MaxInFlight,
+        # and that many of the largest bodies below MaxBytesInFlight, so one
+        # address never holds all of a pod's room.
+        address_max_in_flight: 32
+        # RequestsPerSecond and BurstRequests bound a pod's requests.
+        requests_per_second: 200
+        burst_requests: 400
+        # MaxInFlight is how many requests a pod serves at once, and
+        # MaxBytesInFlight how many bytes of their bodies it holds, a body of
+        # unknown length weighing the largest a body may be.
+        max_in_flight: 64
+        max_bytes_in_flight: 67108864
+      # SlackFeed and SlackReply are the gates of Slack's channel messages
+      # (slack.ClassFeed) and of replies in threads (slack.ClassReply), each
+      # held until the backend answers, so a flood of a channel's messages
+      # never refuses a mention, a click or a reply to the bot. Only events
+      # are sorted into them, so their bodies are capped at
+      # SlackEventsBodyBytes.
+      slack_feed:
+        # AddressRequestsPerSecond and AddressBurstRequests bound each client
+        # address's requests on a pod.
+        address_requests_per_second: 200
+        address_burst_requests: 400
+        # AddressMaxInFlight is how many requests one client address may have
+        # in flight on a pod, held until each is answered: below MaxInFlight,
+        # and that many of the largest bodies below MaxBytesInFlight, so one
+        # address never holds all of a pod's room.
+        address_max_in_flight: 8
+        # RequestsPerSecond and BurstRequests bound a pod's requests.
+        requests_per_second: 400
+        burst_requests: 800
+        # MaxInFlight is how many requests a pod serves at once, and
+        # MaxBytesInFlight how many bytes of their bodies it holds, a body of
+        # unknown length weighing the largest a body may be.
+        max_in_flight: 16
+        max_bytes_in_flight: 33554432
+      slack_reply:
+        # AddressRequestsPerSecond and AddressBurstRequests bound each client
+        # address's requests on a pod.
+        address_requests_per_second: 50
+        address_burst_requests: 100
+        # AddressMaxInFlight is how many requests one client address may have
+        # in flight on a pod, held until each is answered: below MaxInFlight,
+        # and that many of the largest bodies below MaxBytesInFlight, so one
+        # address never holds all of a pod's room.
+        address_max_in_flight: 4
+        # RequestsPerSecond and BurstRequests bound a pod's requests.
+        requests_per_second: 100
+        burst_requests: 200
+        # MaxInFlight is how many requests a pod serves at once, and
+        # MaxBytesInFlight how many bytes of their bodies it holds, a body of
+        # unknown length weighing the largest a body may be.
+        max_in_flight: 8
+        max_bytes_in_flight: 4194304
+      # Relay is the gate of the Slack relay's calls from linked installs
+      # (foundry.slack.relay), apart from Slack's and the sends', its bodies
+      # capped at MaxSlackRelayCallBytes. A claim, which waits up to
+      # claim_wait, holds one of RelayMaxWaiting places instead, and a link
+      # has one claim waiting per pod.
+      relay:
+        # AddressRequestsPerSecond and AddressBurstRequests bound each client
+        # address's requests on a pod.
+        address_requests_per_second: 10
+        address_burst_requests: 20
+        # AddressMaxInFlight is how many requests one client address may have
+        # in flight on a pod, held until each is answered: below MaxInFlight,
+        # and that many of the largest bodies below MaxBytesInFlight, so one
+        # address never holds all of a pod's room.
+        address_max_in_flight: 4
+        # RequestsPerSecond and BurstRequests bound a pod's requests.
+        requests_per_second: 200
+        burst_requests: 400
+        # MaxInFlight is how many requests a pod serves at once, and
+        # MaxBytesInFlight how many bytes of their bodies it holds, a body of
+        # unknown length weighing the largest a body may be.
+        max_in_flight: 64
+        max_bytes_in_flight: 16777216
+      relay_max_waiting: 512
+    # MaxSourcesPerWorkspace is how many live event sources a workspace may
+    # have, and MaxTokensPerSource how many live send tokens a source may.
+    max_sources_per_workspace: 20
+    max_tokens_per_source: 10
+    # MaxPiecesPerSend, MaxSendBytes and MaxPieceBytes bound one send: its
+    # pieces, the compacted data of them all, and that of one.
+    max_pieces_per_send: 500
+    max_send_bytes: 1048576
+    max_piece_bytes: 262144
+    # MaxFields is how many top-level fields a source's pieces may carry.
+    max_fields: 200
+    # The send rates, a sustained rate and a burst, per source and per
+    # workspace.
+    source_sends_per_second: 5
+    source_sends_burst: 20
+    workspace_sends_per_second: 20
+    workspace_sends_burst: 50
+    # WorkspacePiecesPerDay and WorkspaceBytesPerDay cap what a workspace
+    # sends in a UTC day: its pieces, and their compacted data.
+    workspace_pieces_per_day: 200000
+    workspace_bytes_per_day: 1073741824
+    # SendConcurrency is how many send transactions the backend runs at
+    # once, across the deployment: each holds one of the pool's connections.
+    send_concurrency: 8
+    # MaxSendsInProgress is how many sends the backend checks, encodes and
+    # stores at once, across the deployment, before their transactions: each holds its
+    # pieces several times over in memory meanwhile, and a send past it waits.
+    max_sends_in_progress: 16
+    # SyncAfter is how long after a send its source syncs, and the least
+    # time between two of its syncs; SyncAfterPerMillionRows adds this much
+    # per million rows of its table, since every merge rewrites it.
+    sync_after: 1m0s
+    sync_after_per_million_rows: 10m0s
+    # MaxBatchesPerSync, MaxPiecesPerSync and MaxBytesPerSync bound one
+    # sync's read of a source (events.ReadBudget). The bytes are estimated:
+    # a batch's, plus each piece's padding and parsed fields.
+    max_batches_per_sync: 1000
+    max_pieces_per_sync: 50000
+    max_bytes_per_sync: 134217728
+    # MaxExtracted is how many pieces a source's own document set holds, the
+    # newest received, at every commit; at most
+    # foundry.documents.max_per_stream.
+    max_extracted: 500
+    # MaxSystemUSDPerSourceMonth is what work no person started may spend
+    # extracting one source's pieces in a UTC month, and
+    # MaxSystemUSDPerWorkspaceMonth what it may spend on all of a
+    # workspace's sources together (Foundry.SetAllowances).
+    max_system_usd_per_source_month: 5
+    max_system_usd_per_workspace_month: 20
+
+  notify:
+    # SiteURL is the Foundry site's origin, such as
+    # https://foundry.helix-db.com, which the emails link into.
+    site_url: ""
+    # PollInterval is how often the worker looks for emails to send, then
+    # sends those due.
+    poll_interval: 30s
+    # FollowUpAfter is how long after the sample's run its follow-up goes.
+    # FollowUpWindow is how long after it the follow-up still may: a run
+    # that ended longer ago gets none, so a first deploy emails no one about
+    # old runs. It bounds, as well, how long a first draft's email waits for
+    # its load to end.
+    follow_up_after: 24h0m0s
+    follow_up_window: 72h0m0s
+    # MaxAttempts is how many times an email is tried before it fails.
+    max_attempts: 5
+
+  reminders:
+    # SecretSHA256 is the lowercase hex SHA-256 of the secret the site sends
+    # the door as its bearer (the site's FOUNDRY_REMINDERS_SECRET), so no
+    # part of Foundry holds the secret itself. Empty, Foundry takes no new
+    # reminder (FAILED_PRECONDITION, the door's 404); those already
+    # scheduled are still sent.
+    secret_sha256: ""
+    # MaxNewPerHour is about how many addresses may start a schedule in an
+    # hour, across the deployment: past it a request is refused
+    # RESOURCE_EXHAUSTED. It bounds what a flood past the site's bot check
+    # could send. Asking again while a schedule runs counts nothing.
+    max_new_per_hour: 300
+    # MaxNewPerClientPerHour is how many schedules one client (the site's
+    # key for a visitor's network address) may start in an hour: past it
+    # its request is refused RESOURCE_EXHAUSTED, so one visitor can't spend
+    # the hour's cap. It counts the addresses that client started or
+    # started again within the hour.
+    max_new_per_client_per_hour: 5
+    # GapDays are the days from each reminder to the next: the schedule
+    # sends len(GapDays)+1 reminders in all, the first at the next weekday
+    # 09:00 in the person's zone, each later one at the first weekday 09:00
+    # on or after its gap (reminder.After).
+    gap_days: [7, 14, 28]
+    # MinGapDays is the least time, in days, from an address's last
+    # reminder to the first of a new schedule it asks for once one ended or
+    # stopped: however often it asks, an address gets at most one reminder
+    # in that many days.
+    min_gap_days: 7
+
+  heal:
+    # Enabled is the deployment's switch, off by default: off, no audit
+    # runs and no finding is stored, even where the worker is a task.
+    enabled: false
+    # AddInPlace lets a finding's "Add this link" move the current load in
+    # place to the version that adds the link (contract 4.33.0's fold), off
+    # by default and only with Enabled. Off, the binary is its rollback
+    # floor: no move is pressed, findings carry no state and the card drafts
+    # with the agent, while moves already made stay as they are and are read.
+    add_in_place: false
+    # PollInterval is how often the worker looks for loads due an audit.
+    poll_interval: 1m0s
+    # Every is how long after a load's last complete audit started it is
+    # audited again (nightly); a load is audited as it becomes current, too.
+    every: 24h0m0s
+    # RetryAfter is how long after an incomplete or failed audit, or one
+    # whose worker's lease ran out, the load is audited again.
+    retry_after: 15m0s
+    # Lease is how long a run holds its ontology without a renewal: a
+    # worker that dies holds it no longer.
+    lease: 2m0s
+
+  workflows:
+    assess:
+      # Enabled queues a finished run's assessment; off, none is queued and
+      # none can be asked for.
+      enabled: true
+      # MonthlyUSD is a workspace's monthly budget for assessments, apart
+      # from its questions' and loads'. An assessment is skipped once what
+      # the month's charged plus MaxUSD would pass it; several workers may
+      # each start one at that edge, so it can pass by MaxUSD a worker.
+      monthly_usd: 20
+      # MaxUSD is what one attempt is expected to spend at most: the agent
+      # fits the run to the model's context, about 100,000 tokens at most.
+      max_usd: 1
+      # PollInterval is how often the worker looks for one due; Lease how
+      # long a claimed one stays owned without a renewal.
+      poll_interval: 5s
+      lease: 2m0s
+      # MaxAttempts caps the attempts at a failure a retry may fix, each
+      # RetryBackoff after the last.
+      max_attempts: 3
+      retry_backoff: 1m0s
+
+  reviews:
+    advise:
+      enabled: false
+      # MonthlyUSD is a workspace's monthly budget for advice, apart from
+      # Founder's, questions' and loads'. A batch is sent only while what the
+      # month spent plus the batch's worst case fits it; replicas advising
+      # loads of one workspace at once can each pass that check, so a month
+      # may pass it by a batch's worst case a replica.
+      monthly_usd: 10
+      # MaxPerLoad is how many cards one claim of a load sends at most; a
+      # load owed again (made current, or new cards indexed) may send more.
+      max_per_load: 200
+      # CardsPerCall is how many cards one call is sent, 1 to 10.
+      cards_per_call: 5
+
+  agent:
+    enabled: false
+    # HTTP is the worker's health listener.
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8102"
+    poll_interval: 1s
+    # Lease is how long a claimed turn stays owned without a renewal.
+    lease: 1m0s
+    # Concurrency is how many turns one worker runs at once.
+    concurrency: 4
+    # MaxAttempts caps a turn's attempts; a turn that stopped resumes from
+    # what its transcript committed.
+    max_attempts: 3
+    retry_backoff: 10s
+    # Defer is how long a turn held back by its workspace's running turns or
+    # their reservations waits before it is tried again.
+    defer: 15s
+    # MaxUSD, MaxSteps and MaxWallSecs cap one turn: its spend, model calls
+    # and time.
+    max_usd: 0.5
+    max_steps: 20
+    max_wall_secs: 240
+    # PerHour is how many messages one user may send in an hour;
+    # MonthlyUSD a workspace's monthly budget, reserved as each turn is
+    # claimed; MaxRunning its turns at once.
+    per_hour: 30
+    monthly_usd: 30
+    max_running: 2
+    # ContextTokens is about how much of the transcript a call sends: the
+    # oldest turns past it are left out (the first message stays).
+    context_tokens: 100000
+    # MaxPendingActions is how many prepared actions a thread may wait on
+    # its person for at once.
+    max_pending_actions: 3
+
+  dashboards:
+    # PublicEnabled lets owners and admins publish a dashboard's snapshot at a
+    # public link, served by the foundry-events door. Off, publishing is
+    # refused and every link answers not found at once. A standalone install
+    # never publishes, whatever it says (PublicDashboards).
+    public_enabled: true
+
+  automations:
+    enabled: false
+    # HTTP is the worker's health listener.
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8103"
+    # PollInterval is how often the worker fires schedules due, looks for
+    # ended work, and walks runs.
+    poll_interval: 5s
+    # Lease is how long a claimed run stays owned without a renewal, renewed
+    # before each step: at least MinAutomationLease, so it outlasts the
+    # longest action a step runs.
+    lease: 5m0s
+    # MaxAttempts caps the attempts of one run that fail in a row, with none
+    # between them that got as far as waiting on a step; RetryBackoff is the
+    # wait before the next, doubling.
+    max_attempts: 3
+    retry_backoff: 30s
+    # Settle is how long after work ended an event trigger counts it: every
+    # transaction that ended work before it has committed by then.
+    settle: 2m0s
+    # WatchEvery is how often one event trigger looks for ended work;
+    # WatchBatch how many look in one tick.
+    watch_every: 30s
+    watch_batch: 200
+    # MaxPerWorkspace is how many automations a workspace keeps.
+    max_per_workspace: 50
+    # RunsPerDay is how many runs a workspace's automations start in any 24
+    # hours; past it a trigger's run is recorded skipped, and Run now refused.
+    runs_per_day: 200
+    # MonthlyUSD is a workspace's monthly budget for its automations'
+    # Assistant steps, reserved as each turn is claimed; MaxUSD caps one
+    # step's turn; MaxRunning is how many of those turns run at once.
+    monthly_usd: 20
+    max_usd: 0.5
+    max_running: 2
+    # PauseAfterFailures pauses an automation whose runs failed that many
+    # times in a row, and emails its owner; FailureBackoff is how long a
+    # failed run holds back its automation's next, doubling with each
+    # failure in a row, up to a day.
+    pause_after_failures: 3
+    failure_backoff: 5m0s
+    # StepWait is how long a run waits for an Assistant step's turn before
+    # it reads it again.
+    step_wait: 5s
+
+  slack:
+    enabled: false
+    # InstallAllowlist is the Foundry workspaces that may add the app, until
+    # Slack authorizes its commercial distribution; empty lets every
+    # workspace (InstallAllowed).
+    install_allowlist: []
+    # ClientID and AppID name the stamp's Slack app; they are not secret.
+    client_id: ""
+    app_id: ""
+    # ClientSecret exchanges an install's code for its bot token and
+    # uninstalls it; SigningSecret verifies Slack's requests. Both are
+    # secrets (HELIX_FOUNDRY__SLACK__CLIENT_SECRET,
+    # HELIX_FOUNDRY__SLACK__SIGNING_SECRET), held by a hosted deployment
+    # only: a standalone install reaches Slack through Helix's relay.
+    client_secret: ""
+    signing_secret: ""
+    # SiteURL is the Foundry site's origin, such as
+    # https://foundry.helix-db.com: Slack returns an install to its
+    # /slack/installed, link prompts open its /slack/link, and only links
+    # under it show as links in Slack.
+    site_url: ""
+    # HTTP is the worker's health listener.
+    http:
+      # Listen is the bind address (e.g. ":8081").
+      listen: ":8104"
+    # PollInterval is how often the worker claims Slack's messages and
+    # reads the turns it follows.
+    poll_interval: 1s
+    # Lease is how long a claimed message or followed turn stays the
+    # worker's without a renewal; a follow renews it on every read, a
+    # message's claim never: at least MinSlackLease.
+    lease: 3m0s
+    # Concurrency is how many messages and follows one worker handles at
+    # once.
+    concurrency: 16
+    # MaxAttempts caps a message's attempts to start its turn;
+    # RetryBackoff is the wait before the next, doubling.
+    max_attempts: 5
+    retry_backoff: 10s
+    # APIShare is the share of each of Slack's rate limits (per app, Slack
+    # workspace and method) one worker uses: 1 over the worker's replicas.
+    api_share: 0.5
+    # BusyWait is how long a message waits on a thread whose turn is still
+    # running before it is turned away: at least a turn's attempt
+    # (AssistantConfig.AttemptTimeout).
+    busy_wait: 15m0s
+    # Retention is how long Slack's data stays.
+    retention:
+      # Threads is how long after its last message an Assistant thread
+      # started from Slack keeps its text: at most MaxSlackThreadRetention.
+      threads: 720h0m0s
+      # Intake is how long a handled message's row stays, so Slack's retries
+      # of it are known: at least MinSlackIntakeRetention.
+      intake: 168h0m0s
+      # Replies is how long a reply's row stays after its turn ended.
+      replies: 168h0m0s
+    # Feed is the Slack data connector on the app's install, and Follow the
+    # bot's answers to replies that don't mention it. Either one makes the
+    # app read channel messages (ReadsHistory). Both are off on hosted until
+    # Slack confirms in writing that the app may keep copies of them.
+    feed:
+      enabled: false
+      # Spacing is how long after a buffer's first waiting row its connector
+      # syncs, so a burst syncs once.
+      spacing: 2m0s
+      # ReadBudget bounds one fold of the buffer; past it the connector syncs
+      # again at once.
+      read_budget:
+        rows: 50000
+        bytes: 67108864
+      # MaxBufferedRows is how many rows may wait to be folded per connector;
+      # past it a batch is recorded as a gap, for the backfill to read again.
+      max_buffered_rows: 200000
+      # BackendInFlight is how many channel messages one API replica takes
+      # at once; past it it refuses at once rather than wait, so mentions and
+      # clicks keep their database connections: at most
+      # MaxSlackFeedBackendInFlight.
+      backend_in_flight: 8
+      # DirectoryEvery is how often a sync lists the team's users, channels
+      # and members again: at least 5 minutes.
+      directory_every: 1h0m0s
+      # RedocumentEvery is how often a closed day that keeps changing (its
+      # threads' replies) offers its document again: at least an hour.
+      redocument_every: 24h0m0s
+      # CloseAt is how long after midnight UTC yesterday's days close: at
+      # least MinSlackFeedCloseAt, past Slack's last retry of an event.
+      close_at: 10m0s
+      # GapThreadLookback is how long before a gap a thread's latest reply
+      # may be for the backfill to read its replies again too.
+      gap_thread_lookback: 24h0m0s
+      # OrphanRetention is how long a feed whose install is gone keeps its
+      # data before it is deleted.
+      orphan_retention: 168h0m0s
+    follow:
+      enabled: false
+      # Window is how long after the bot's last post in a thread a reply
+      # reaches it unmentioned: at most foundry.slack.retention.threads.
+      window: 24h0m0s
+    # Backfill paces the worker's reads of a feed's history from Slack.
+    backfill:
+      # HistoryPerMinute and RepliesPerMinute are each method's calls a
+      # minute per Slack workspace: 1 to 50.
+      history_per_minute: 1
+      replies_per_minute: 1
+      # PageLimit is the messages a call asks for: 1 to 999.
+      page_limit: 15
+      # RepliesDays is how many of the newest days have their threads'
+      # replies read: 1 to MaxSlackAppHistoryDays.
+      replies_days: 30
+      # GapCallsPerDay caps the calls a connector spends repairing gaps a day;
+      # past it a gap's days are published as missing messages. 0 repairs none.
+      gap_calls_per_day: 60
+      # MaxAttempts caps a read's attempts after errors; RetryBackoff is the
+      # wait before the next, doubling.
+      max_attempts: 5
+      retry_backoff: 1m0s
+      # PollInterval is how often the worker looks for reads due.
+      poll_interval: 5s
+    # Relay bounds what hosted holds of a relayed install's feed until the
+    # install takes it.
+    relay:
+      enabled: false
+      # ClaimWait is the longest a claim waits for something to arrive: at
+      # most MaxSlackRelayClaimWait, within the door's call. ClaimPoll is how
+      # often it looks meanwhile, a plain indexed read: at most ClaimWait.
+      claim_wait: 20s
+      claim_poll: 2s
+      # DeliveryTTL is how long a bot's request (a mention, a message, a
+      # click) waits for its install before it expires unanswered.
+      delivery_ttl: 10m0s
+      # CallsPerMinute caps one link's calls to Slack on one API replica, an
+      # abuse cap beside Slack's own limits; MaxCallBytes caps one call's
+      # body: from MinSlackRelayCallBytes to MaxSlackRelayCallBytes.
+      calls_per_minute: 60
+      max_call_bytes: 65536
+      # What follows bounds the channel messages hosted holds for a relayed
+      # install until it claims them.
+      # FeedTTL is how long a row waits to be claimed before it is deleted
+      # and recorded as a gap.
+      feed_ttl: 24h0m0s
+      # FeedBatch and FeedBatchBytes bound one claim's rows: FeedBatchBytes
+      # is at least SlackEventsBodyBytes, so the largest row always fits.
+      feed_batch: 500
+      feed_batch_bytes: 4194304
+      # FeedMaxRows is how many rows may wait per install; past it a row is
+      # recorded as a gap instead.
+      feed_max_rows: 100000
+    # Bot bounds an install's shared bot (bot mode).
+    bot:
+      # PerHour is how many messages the bot may send Founder in an hour, in
+      # place of foundry.agent.per_hour, which bounds one person.
+      per_hour: 120
+      # PerUserPerHour is how many of them one Slack user may ask in an hour.
+      per_user_per_hour: 20
+      # ProposalTTL is how long an action the bot proposes waits for an owner
+      # or admin to run it: at most MaxSlackThreadRetention, the longest its
+      # thread is kept.
+      proposal_ttl: 24h0m0s
+    # UserSearch lets each workspace member connect their own Slack account
+    # to the install so Founder can search Slack as them, live, in their own
+    # threads (foundry.slack.user_search), and names the Slack method it
+    # searches with (slack.SearchAPI): off by default; a hosted
+    # deployment's only: a standalone install's Slack is Helix's relay.
+    user_search: ""
+
+  onboarding:
+    research:
+      # PerUserPerHour is how many calls one person makes in an hour:
+      # research and goals together, or advice alone.
+      per_user_per_hour: 20
+      # MonthlyUSD is a workspace's monthly budget for them, apart from every
+      # other: a call is made only while what the month spent plus the
+      # call's worst case fits it.
+      monthly_usd: 2
+
+  audit:
+    # Retention is how long an event is kept; 0 keeps every one. Otherwise
+    # at least MinAuditRetention.
+    retention: 8760h0m0s
+
+billing:
+  autumn:
+    foundry:
+      # Plans in rank order. The first is Free, which no Autumn plan grants. The
+      # sold plans must share one Autumn group of their own, so attaching one
+      # replaces another; a plan in helix_base's group (no group) replaces
+      # helix_base and takes the helix_credits balance with it.
+      plans:
+        - code: "free"
+          display_name: "Free"
+          autumn_plan_id: ""
+          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"]
+          sync:
+            # Every is the interval a connector gets unless its owner picks a longer one.
+            every: 24h0m0s
+            # Shortest is the shortest interval an owner may pick.
+            shortest: 24h0m0s
+            # Capture lists the methods allowed: full, cursor, events, log.
+            capture: ["full"]
+            # ReconcileEvery is how often a table that takes changes is read in full; 0 when every sync is full.
+            reconcile_every: 0s
+            # RefreshEvery is the least time between two refreshes of one ontology.
+            refresh_every: 24h0m0s
+        - code: "pro"
+          display_name: "Pro"
+          autumn_plan_id: ""
+          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
+          sync:
+            # Every is the interval a connector gets unless its owner picks a longer one.
+            every: 1h0m0s
+            # Shortest is the shortest interval an owner may pick.
+            shortest: 1h0m0s
+            # Capture lists the methods allowed: full, cursor, events, log.
+            capture: ["full", "cursor", "events"]
+            # ReconcileEvery is how often a table that takes changes is read in full; 0 when every sync is full.
+            reconcile_every: 24h0m0s
+            # RefreshEvery is the least time between two refreshes of one ontology.
+            refresh_every: 1h0m0s
+        - code: "max"
+          display_name: "Max"
+          autumn_plan_id: ""
+          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
+          sync:
+            # Every is the interval a connector gets unless its owner picks a longer one.
+            every: 15m0s
+            # Shortest is the shortest interval an owner may pick.
+            shortest: 15m0s
+            # Capture lists the methods allowed: full, cursor, events, log.
+            capture: ["full", "cursor", "events", "log"]
+            # ReconcileEvery is how often a table that takes changes is read in full; 0 when every sync is full.
+            reconcile_every: 24h0m0s
+            # RefreshEvery is the least time between two refreshes of one ontology.
+            refresh_every: 15m0s
+      # ReturnURL is the Foundry page Stripe Checkout sends the customer back to.
+      return_url: ""
+
+backend:
+  foundry_read:
+    # Address is its gRPC address (e.g. "foundry-read:50068").
+    address: ""

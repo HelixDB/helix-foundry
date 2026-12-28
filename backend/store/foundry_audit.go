@@ -414,7 +414,8 @@ WHERE w.id IN (`+idPlaceholders(len(workspaces))+`) AND w.deleted_at IS NULL AND
 		}
 		purged := 0
 		for _, ws := range workspaces {
-			if containsFold(live, ws) {
+			// As the workspace columns' case-insensitive collation compares them.
+			if slices.ContainsFunc(live, func(id string) bool { return strings.EqualFold(id, ws) }) {
 				continue
 			}
 			n, err := s.deleteAuditEvents(ctx, ws, "", batch)
@@ -425,17 +426,6 @@ WHERE w.id IN (`+idPlaceholders(len(workspaces))+`) AND w.deleted_at IS NULL AND
 		}
 		return purged, nil
 	})
-}
-
-// containsFold reports whether ids holds ws, as the workspace columns'
-// case-insensitive collation compares them.
-func containsFold(ids []string, ws string) bool {
-	for _, v := range ids {
-		if strings.EqualFold(v, ws) {
-			return true
-		}
-	}
-	return false
 }
 
 // auditNextWorkspaceSQL reads the first workspace with events after an id:
