@@ -2,7 +2,6 @@ package connector
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -81,9 +79,8 @@ type calcomKind struct {
 	base string
 	http *http.Client
 
-	mu sync.Mutex
-	// paces holds the limiter of each key in use, by the key's hash.
-	paces map[[sha256.Size]byte]*rate.Limiter
+	// paces holds the limiter of each key in use.
+	paces keyPaces
 }
 
 func (k *calcomKind) Name() string        { return "calcom" }
@@ -449,28 +446,10 @@ func (k *calcomKind) get(ctx context.Context, key, path, version string, query u
 	return status, body, nil
 }
 
-// pace is key's limiter, shared by every read of the key in this process; a
-// key used elsewhere at the same time can still spend the limit, and a 429
-// then refuses the read. A limiter back at its full burst remembers nothing,
-// so the next new key drops it and only keys in use stay.
+// pace is key's limiter, shared by every read of the key in this
+// process (keyPaces).
 func (k *calcomKind) pace(key string) *rate.Limiter {
-	id := sha256.Sum256([]byte(key))
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if l, ok := k.paces[id]; ok {
-		return l
-	}
-	for other, l := range k.paces {
-		if l.Tokens() >= float64(l.Burst()) {
-			delete(k.paces, other)
-		}
-	}
-	if k.paces == nil {
-		k.paces = map[[sha256.Size]byte]*rate.Limiter{}
-	}
-	l := rate.NewLimiter(rate.Every(calcomEvery), calcomBurst)
-	k.paces[id] = l
-	return l
+	return k.paces.of(key, rate.Every(calcomEvery), calcomBurst)
 }
 
 // calcomBookingRows is what a booking holds in table: itself, or its
