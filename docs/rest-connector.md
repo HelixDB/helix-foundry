@@ -242,8 +242,9 @@ without `completed_days` `days` must be at least 2.
 
 The cursor advances only after both tables publish. A failed read leaves both
 unchanged. If publication fails after one table, that table can show newer
-rows than the other until the next sync that succeeds, which reads the same
-dates again, also on a later day. After the
+rows than the other until a later sync succeeds. That sync reads the same
+recent dates again, also on a later day and in requests of at most `days` days;
+the older slice follows with the sync after it. After the
 floor is reached, only the recent window is read. Updates and deletions to
 older rows are not seen. The child's request can't hold window bounds.
 Saving changed settings or a new credential starts the backfill again from the

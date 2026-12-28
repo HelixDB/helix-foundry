@@ -127,24 +127,28 @@ func TestRESTBackfillRetriesAPublishOnALaterDay(t *testing.T) {
 	conn := f.store.connectors["conn-1"]
 	_, err := f.syncer.Run(context.Background(), newSync("s1"))
 	require.NoError(t, err)
-	moveBackfillBack(t, conn, 29)
-	src.dates = append(src.dates, day(30))
-	config := conn.Config
-	conn.Config = []byte(strings.Replace(string(config), `"days":30`, `"days":31`, 1))
+	src.dates = append(src.dates, day(29), day(31))
 	db := &restBackfillStore{memoryStore: f.store, failChild: true}
 	f.syncer.DB = db
 	_, err = f.syncer.Run(context.Background(), newSync("s2"))
 	require.ErrorContains(t, err, "child publish interrupted")
-	db.failChild, conn.Config = false, config
-	src.slices = nil
+	db.failChild = false
+
+	// Two days later the source still takes no more than 30 days at once.
+	moveBackfillBack(t, conn, 2)
+	src.maxDays, src.slices = 30, nil
 	for _, id := range []string{"s3", "s4"} {
 		_, err = f.syncer.Run(context.Background(), newSync(id))
 		require.NoError(t, err)
-		require.Len(t, f.snapshotRows(t, "returns"), 2)
-		require.ElementsMatch(t, []string{`{"id":1,"parent_id":1}`, `{"id":1,"parent_id":2}`}, f.snapshotRows(t, "items"))
+		require.Len(t, f.snapshotRows(t, "returns"), 3)
+		require.ElementsMatch(t, []string{`{"id":1,"parent_id":1}`, `{"id":1,"parent_id":2}`, `{"id":1,"parent_id":3}`},
+			f.snapshotRows(t, "items"))
 	}
-	require.Equal(t, day(30)+" "+day(-1), src.slices[0])
-	require.Equal(t, day(29)+" "+day(-1), src.slices[2])
+	require.Equal(t, []string{
+		day(31) + " " + day(1), day(1) + " " + day(-1),
+		// The older slice waits for the sync after.
+		day(29) + " " + day(-1), day(91) + " " + day(61),
+	}, src.slices)
 }
 
 // A table that outgrows its limit, by the rows a slice reads or by the stored
@@ -224,7 +228,10 @@ func moveBackfillBack(t *testing.T, conn *model.Connector, days int) {
 	t.Helper()
 	var cursor map[string]any
 	require.NoError(t, json.Unmarshal(conn.ChangeCursor, &cursor))
-	for _, bound := range []string{"lower", "upper"} {
+	for _, bound := range []string{"lower", "upper", "retry"} {
+		if cursor[bound] == nil {
+			continue
+		}
 		at, err := time.Parse(time.RFC3339, cursor[bound].(string))
 		require.NoError(t, err)
 		cursor[bound] = at.AddDate(0, 0, -days)
@@ -247,6 +254,8 @@ type restReturns struct {
 	dates                  []string
 	fail, emptyRecentChild bool
 	slices                 []string
+	// maxDays refuses a longer range, as some APIs do.
+	maxDays int
 }
 
 func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int) fixture {
@@ -266,6 +275,11 @@ func (s *restReturns) fixture(t *testing.T, today time.Time, days, requests int)
 		}
 		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 		s.slices = append(s.slices, from+" "+to)
+		start, _ := time.Parse(time.DateOnly, from)
+		if end, _ := time.Parse(time.DateOnly, to); s.maxDays > 0 && end.After(start.AddDate(0, 0, s.maxDays)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		var rows []string
 		for i, date := range s.dates {
 			if date >= from && date < to {

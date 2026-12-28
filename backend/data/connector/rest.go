@@ -841,7 +841,7 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 			})
 		}
 		if sliced {
-			err = r.parts(end, walk)
+			err = r.parts(s.Window.history, end, walk)
 		} else {
 			err = walk()
 		}
@@ -1041,10 +1041,17 @@ func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit
 		if !state.Upper.IsZero() && from.After(state.Upper) {
 			return invalid("REST recent window no longer overlaps its last sync; raise window.days to cover the gap")
 		}
-		if err := r.walk(ctx, s.Root, s.Root.Path, emit); err != nil {
+		// A retry's window is longer than the API may take at once, and the
+		// older slice waits for the next sync to leave it the requests.
+		again := from.Before(to.AddDate(0, 0, -w.Days))
+		if again {
+			if err := r.walkParts(ctx, from, emit); err != nil {
+				return err
+			}
+		} else if err := r.walk(ctx, s.Root, s.Root.Path, emit); err != nil {
 			return err
 		}
-		if lower.After(w.backfill) {
+		if !again && lower.After(w.backfill) {
 			r.from, r.to = lower.AddDate(0, 0, -w.Days), lower
 			if r.from.Before(w.backfill) {
 				r.from = w.backfill
@@ -1067,9 +1074,14 @@ func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit
 	if s.Window == nil || s.Window.HistoryStart == "" {
 		return r.walk(ctx, s.Root, s.Root.Path, emit)
 	}
-	rows, end := 0, r.to
+	return r.walkParts(ctx, s.Window.history, emit)
+}
+
+// walkParts reads the root from start on in parts, which may not all be empty.
+func (r *restRead) walkParts(ctx context.Context, start time.Time, emit func(restRow) error) error {
+	s, rows := r.settings, 0
 	r.sliced = true
-	if err := r.parts(end, func() error {
+	if err := r.parts(start, r.to, func() error {
 		return r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
 			rows++
 			return emit(row)
@@ -1084,11 +1096,11 @@ func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit
 	return nil
 }
 
-// parts calls read for each span of at most window.days days from
-// history_start up to end.
-func (r *restRead) parts(end time.Time, read func() error) error {
+// parts calls read for each span of at most window.days days from start up
+// to end.
+func (r *restRead) parts(start, end time.Time, read func() error) error {
 	w := r.settings.Window
-	for start := w.history; start.Before(end); start = r.to {
+	for ; start.Before(end); start = r.to {
 		r.from, r.to = start, start.AddDate(0, 0, w.Days)
 		if r.to.After(end) {
 			r.to = end
