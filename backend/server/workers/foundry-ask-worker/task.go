@@ -223,27 +223,13 @@ func (t *Task) claim() model.FoundryQuestionClaim {
 
 // drain claims due questions while a slot is free, each run on its own goroutine.
 func (t *Task) drain(ctx context.Context) {
-	for ctx.Err() == nil {
-		select {
-		case t.slots <- struct{}{}:
-		default:
-			return
-		}
+	kit.Drain(ctx, t.slots, &t.running, "claim question failed", func(ctx context.Context) (func(context.Context), error) {
 		q, err := t.queue.ClaimFoundryQuestion(ctx, t.workerID, t.claim())
 		if err != nil || q == nil {
-			<-t.slots
-			if err != nil {
-				log.From(ctx).Error("claim question failed", "err", err)
-			}
-			return
+			return nil, err
 		}
-		t.running.Add(1)
-		go func() {
-			defer t.running.Done()
-			defer func() { <-t.slots }()
-			t.process(ctx, q)
-		}()
-	}
+		return func(ctx context.Context) { t.process(ctx, q) }, nil
+	})
 }
 
 // process runs one attempt while renewing its lease, then settles it. A

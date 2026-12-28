@@ -219,27 +219,13 @@ func (t *Task) wakeHeld(ctx context.Context) {
 
 // drain claims due turns while a slot is free, each run on its own goroutine.
 func (t *Task) drain(ctx context.Context) {
-	for ctx.Err() == nil {
-		select {
-		case t.slots <- struct{}{}:
-		default:
-			return
-		}
+	kit.Drain(ctx, t.slots, &t.running, "claim agent turn failed", func(ctx context.Context) (func(context.Context), error) {
 		turn, err := t.queue.ClaimFoundryAgentTurn(ctx, t.workerID, t.claim())
 		if err != nil || turn == nil {
-			<-t.slots
-			if err != nil {
-				log.From(ctx).Error("claim agent turn failed", "err", err)
-			}
-			return
+			return nil, err
 		}
-		t.running.Add(1)
-		go func() {
-			defer t.running.Done()
-			defer func() { <-t.slots }()
-			t.process(ctx, turn)
-		}()
-	}
+		return func(ctx context.Context) { t.process(ctx, turn) }, nil
+	})
 }
 
 // process runs one attempt while renewing its lease, then settles it. A turn
