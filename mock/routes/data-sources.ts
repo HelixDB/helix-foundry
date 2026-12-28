@@ -12151,6 +12151,12 @@ function restTablesError(d: RestDefinition) {
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
   if (!restBackfillFromOk(d))
     return "set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child";
+  if (
+    d.window?.backfill_from &&
+    d.window.days === 1 &&
+    !d.window.completed_days
+  )
+    return "window.backfill_from needs window.days of at least 2, or completed_days";
 }
 
 // rest.go's checks of empty_keys; a child is keyed by its parent's key too.

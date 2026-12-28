@@ -1000,3 +1000,39 @@ func TestRESTRefusesHalfAPaginationMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRESTBackfillSettings(t *testing.T) {
+	definition := func(window, child string) json.RawMessage {
+		return json.RawMessage(`{"url":"https://helpdesk.example","auth":"bearer",
+		  "root":{"name":"returns","path":"/returns","rows":"data","key":["date"],"query":{"from":"{from}","to":"{to}"}},
+		  "child":{"name":"items","path":"/returns/{date}/items","rows":"data","key":["id"]` + child + `},
+		  "window":{"column":"date",` + window + `}}`)
+	}
+	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	for name, c := range map[string]struct{ window, child, want string }{
+		"two days":               {`"days":2,"backfill_from":"2024-01-01"`, "", ""},
+		"one completed day":      {`"days":1,"completed_days":true,"backfill_from":"2024-01-01"`, "", ""},
+		"only today":             {`"days":1,"backfill_from":"2024-01-01"`, "", "at least 2"},
+		"a date to come":         {`"days":30,"backfill_from":"` + tomorrow + `"`, "", "past date"},
+		"no date":                {`"days":30,"backfill_from":"2024"`, "", "past date"},
+		"with a history":         {`"days":30,"backfill_from":"2024-01-01","history_start":"2024-01-01"`, "", "without history_start"},
+		"a child with one bound": {`"days":30,"backfill_from":"2024-01-01"`, `,"query":{"since":"{from}"}`, "past date"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseRESTSettings(definition(c.window, c.child))
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+	oneBound := strings.Replace(string(definition(`"days":30,"backfill_from":"2024-01-01"`, "")), `,"to":"{to}"`, "", 1)
+	if _, err := parseRESTSettings(json.RawMessage(oneBound)); err == nil || !strings.Contains(err.Error(), "needs {from} and {to}") {
+		t.Fatalf("a root with one bound: %v", err)
+	}
+	tables := []Table{{Name: "returns"}}
+	_, _, err := (&restKind{}).ResumePass(context.Background(), Source{Settings: definition(`"days":2,"backfill_from":"2024-01-01"`, "")},
+		tables, map[string]RowWriter{"returns": &rowSink{}}, noDocuments{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "all of its tables") {
+		t.Fatalf("a backfill without its child table: %v", err)
+	}
+}

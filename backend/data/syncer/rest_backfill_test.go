@@ -97,33 +97,18 @@ func TestRESTBackfillRollsOver(t *testing.T) {
 		_, err := f.syncer.Run(context.Background(), newSync(id))
 		require.NoError(t, err)
 	}
-	// pass makes the last sync one of days ago.
-	pass := func(days int) {
-		t.Helper()
-		var cursor map[string]any
-		require.NoError(t, json.Unmarshal(conn.ChangeCursor, &cursor))
-		for _, bound := range []string{"lower", "upper"} {
-			at, err := time.Parse(time.RFC3339, cursor[bound].(string))
-			require.NoError(t, err)
-			cursor[bound] = at.AddDate(0, 0, -days)
-		}
-		moved, err := json.Marshal(cursor)
-		require.NoError(t, err)
-		conn.ChangeCursor = moved
-	}
-
 	sync("s1")
 	require.Equal(t, []string{day(29) + " " + day(-1), day(59) + " " + day(29)}, src.slices)
 
 	// 29 days later the window still holds the day of the last sync.
 	src.slices = nil
-	pass(29)
+	moveBackfillBack(t, conn, 29)
 	sync("s2")
 	require.Equal(t, []string{day(29) + " " + day(-1), day(118) + " " + day(88)}, src.slices)
 
 	// 30 days later it starts the day after, and that day got a row since.
 	src.dates = append(src.dates, day(30))
-	pass(30)
+	moveBackfillBack(t, conn, 30)
 	checkpoint := string(conn.ChangeCursor)
 	f.refuses(t, "s3", "no longer overlaps its last sync", true)
 	require.Equal(t, checkpoint, string(conn.ChangeCursor))
@@ -131,6 +116,23 @@ func TestRESTBackfillRollsOver(t *testing.T) {
 	sync("s4")
 	require.Contains(t, f.snapshotRows(t, "returns"), fmt.Sprintf(`{"date":%q,"id":4}`, day(30)))
 	require.Contains(t, f.snapshotRows(t, "items"), `{"id":1,"parent_id":4}`)
+}
+
+// A window that ends yesterday has read all its days, so one day after
+// another leaves no gap.
+func TestRESTBackfillOfCompletedDays(t *testing.T) {
+	today := berlinToday(t)
+	src := &restReturns{dates: []string{today.AddDate(0, 0, -1).Format(time.DateOnly)}}
+	f := src.fixture(t, today, 30, 6)
+	conn := f.store.connectors["conn-1"]
+	conn.Config = []byte(strings.Replace(string(conn.Config), `"days":30`, `"days":1,"completed_days":true`, 1))
+	_, err := f.syncer.Run(context.Background(), newSync("s1"))
+	require.NoError(t, err)
+	moveBackfillBack(t, conn, 1)
+	_, err = f.syncer.Run(context.Background(), newSync("s2"))
+	require.NoError(t, err)
+	moveBackfillBack(t, conn, 2)
+	f.refuses(t, "s3", "no longer overlaps its last sync", true)
 }
 
 // A row stored before the backfill was set says nothing about the dates
@@ -167,6 +169,21 @@ func TestRESTBackfillIgnoresAnOlderStoredRow(t *testing.T) {
 	// The slice that reaches the row replaces it.
 	sync("s4", "1", "2", "3", "4")
 	require.Equal(t, day(119)+" "+day(89), src.slices[5])
+}
+
+// moveBackfillBack makes the last sync one of days before.
+func moveBackfillBack(t *testing.T, conn *model.Connector, days int) {
+	t.Helper()
+	var cursor map[string]any
+	require.NoError(t, json.Unmarshal(conn.ChangeCursor, &cursor))
+	for _, bound := range []string{"lower", "upper"} {
+		at, err := time.Parse(time.RFC3339, cursor[bound].(string))
+		require.NoError(t, err)
+		cursor[bound] = at.AddDate(0, 0, -days)
+	}
+	moved, err := json.Marshal(cursor)
+	require.NoError(t, err)
+	conn.ChangeCursor = moved
 }
 
 func berlinToday(t *testing.T) time.Time {

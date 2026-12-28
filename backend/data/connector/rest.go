@@ -144,8 +144,8 @@ type restWindow struct {
 	CompletedDays bool   `json:"completed_days,omitempty"`
 	// HistoryStart makes every sync read from this date on, days at a time.
 	HistoryStart string `json:"history_start,omitempty"`
-	// BackfillFrom makes each sync also read the next days older than the
-	// stored rows, down to this date, and keep what earlier syncs read.
+	// BackfillFrom makes each sync also read the days before those the cursor
+	// says were read, down to this date, and keep what earlier syncs read.
 	BackfillFrom string `json:"backfill_from,omitempty"`
 	history      time.Time
 	backfill     time.Time
@@ -282,6 +282,10 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			}
 			if err != nil || !w.backfill.Before(w.today()) || w.HistoryStart != "" || child.foundFrom || child.foundTo {
 				return s, invalid("set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child")
+			}
+			// Today is read again tomorrow, which a window of today alone can't.
+			if w.Days == 1 && !w.CompletedDays {
+				return s, invalid("window.backfill_from needs window.days of at least 2, or completed_days")
 			}
 		}
 	}
