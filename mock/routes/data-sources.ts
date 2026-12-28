@@ -8458,6 +8458,7 @@ const klaviyoObjects = [
     ["id", "coupon_id", "unique_code", "status", "expires_at", "profile_id"],
     1320,
   ),
+  object("templates", "id", ["id", "html", "text"], 2),
 ];
 const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
   list_members: [
@@ -8473,12 +8474,18 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
     fk("campaign_id", "campaigns", "id"),
     fk("audience_id", "campaign_audiences", "id"),
   ],
-  campaign_variations: [fk("message_id", "campaign_messages", "id")],
+  campaign_variations: [
+    fk("message_id", "campaign_messages", "id"),
+    fk("template_id", "templates", "id"),
+  ],
   campaign_message_stats: [
     fk("campaign_message_id", "campaign_messages", "id"),
   ],
   flow_actions: [fk("flow_id", "flows", "id")],
-  flow_messages: [fk("flow_action_id", "flow_actions", "id")],
+  flow_messages: [
+    fk("flow_action_id", "flow_actions", "id"),
+    fk("template_id", "templates", "id"),
+  ],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
   flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [
@@ -8598,6 +8605,9 @@ function discoverKlaviyo(
   };
   const noProfiles = secret.includes("noprofiles");
   const reasons: Record<string, string> = {
+    ...(secret.includes("notemplates")
+      ? { templates: "the key lacks Read access to Templates (templates:read)" }
+      : {}),
     ...(noProfiles
       ? {
           profiles: "the key lacks Read access to Profiles (profiles:read)",

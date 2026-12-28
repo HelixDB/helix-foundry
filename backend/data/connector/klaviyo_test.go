@@ -99,7 +99,7 @@ func newKlaviyoFake(t *testing.T) *klaviyoFake {
 		"contact_information": map[string]any{"organization_name": "Acme Shop"}, "timezone": "America/New_York",
 		"preferred_currency": "USD", "industry": "Apparel", "locale": "en-US", "test_account": false}, nil)}
 	for _, path := range []string{"/api/profiles", "/api/lists", "/api/segments", "/api/campaigns", "/api/campaign-messages",
-		"/api/flows", "/api/metrics", "/api/events", "/api/coupons", "/api/coupon-codes"} {
+		"/api/flows", "/api/metrics", "/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates"} {
 		f.listings[path] = []klaviyoResource{}
 	}
 	return f
@@ -417,7 +417,7 @@ func TestKlaviyoDiscover(t *testing.T) {
 		want := []string{"account", "profiles", "lists", "list_members", "segments", "campaigns", "campaign_audiences", "campaign_messages",
 			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "flow_message_monthly",
 			"metrics",
-			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes"}
+			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes", "templates"}
 		if got := tableNames(d); !slices.Equal(got, want) {
 			t.Fatalf("tables = %v", got)
 		}
@@ -572,8 +572,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 		"a conversion metric it lacks": {`{"conversion_metric_id":"NOPE"}`, nil, "Klaviyo has no metric NOPE; choose metrics this account has"},
 		"a segment it lacks":           {`{"segment_ids":["NOPE"]}`, nil, "Klaviyo has no segment NOPE; choose segments this account has"},
 		"a key that reads nothing": {`{}`, []string{"/api/profiles", "/api/lists", "/api/segments", "/api/campaigns", "/api/flows", "/api/metrics",
-			"/api/events", "/api/coupons", "/api/coupon-codes"},
-			"this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events or coupons; create a Read-Only private API key"},
+			"/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates"},
+			"this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events, coupons or templates; create a Read-Only private API key"},
 		"a key that can't read the account": {`{}`, []string{"/api/accounts"},
 			"this Klaviyo key can't read the account; create a Read-Only key, or give a Custom key Read access to Accounts"},
 	} {
@@ -1498,11 +1498,64 @@ func TestKlaviyoErrors(t *testing.T) {
 	})
 }
 
+func TestKlaviyoTemplates(t *testing.T) {
+	ctx := context.Background()
+	src := klaviyoSource(`{}`)
+	t.Run("pages and replays template content", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.listings["/api/templates"] = []klaviyoResource{
+			klaviyoRes("template", "T1", map[string]any{"text": "Hello", "html": "<p>Hello</p>"}, nil),
+			klaviyoRes("template", "T2", map[string]any{"text": "", "html": nil}, nil),
+		}
+		saved := klaviyoPageCap
+		klaviyoPageCap = 1
+		t.Cleanup(func() { klaviyoPageCap = saved })
+		for range 2 {
+			sink := &rowSink{}
+			if _, err := f.kind().Sync(ctx, src, Table{Name: "templates"}, sink); err != nil {
+				t.Fatal(err)
+			}
+			want := `[{"html":"<p>Hello</p>","id":"T1","text":"Hello"},{"html":null,"id":"T2","text":""}]`
+			var expected any
+			if err := json.Unmarshal([]byte(want), &expected); err != nil {
+				t.Fatal(err)
+			}
+			if string(encodeJSON(sink.rows)) != string(encodeJSON(expected)) {
+				t.Fatalf("rows: %s", encodeJSON(sink.rows))
+			}
+		}
+		if len(f.gets) != 4 || !strings.Contains(f.gets[1], "page%5Bcursor%5D=1") ||
+			!strings.Contains(f.gets[0], "fields%5Btemplate%5D=html%2Ctext") {
+			t.Fatalf("requests: %v", f.gets)
+		}
+	})
+	t.Run("an empty template list writes no rows", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		sink := &rowSink{}
+		if _, err := f.kind().Sync(ctx, src, Table{Name: "templates"}, sink); err != nil || len(sink.rows) != 0 {
+			t.Fatalf("rows: %v, err: %v", sink.rows, err)
+		}
+	})
+	t.Run("missing scope leaves other tables available", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.denied = []string{"/api/templates"}
+		d, err := f.kind().Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
+			return u.Name == "templates" && strings.Contains(u.Reason, "templates:read")
+		}) || !slices.ContainsFunc(d.Tables, func(table Table) bool { return table.Name == "lists" }) {
+			t.Fatalf("unavailable: %v", d.Unavailable)
+		}
+	})
+}
+
 func TestKlaviyoRoutes(t *testing.T) {
 	for _, path := range []string{"/api/accounts", "/api/profiles", "/api/lists", "/api/lists/L1/profiles", "/api/segments",
 		"/api/segments/S1/profiles", "/api/segment-series-reports", "/api/campaigns", "/api/campaign-messages",
 		"/api/campaign-values-reports", "/api/flows", "/api/flow-actions/FA1/flow-messages", "/api/flow-messages/FM1", "/api/flow-series-reports",
-		"/api/metrics", "/api/metric-aggregates", "/api/events", "/api/coupons", "/api/coupons/SPRING/coupon-codes", "/api/coupon-codes"} {
+		"/api/metrics", "/api/metric-aggregates", "/api/events", "/api/coupons", "/api/coupons/SPRING/coupon-codes", "/api/coupon-codes", "/api/templates"} {
 		if scopes, family := klaviyoRoute(path); len(scopes) == 0 || family >= klaviyoFamilies || klaviyoPaces[family] <= 0 {
 			t.Errorf("%s: scopes %v, family %d", path, scopes, family)
 		}
@@ -1512,7 +1565,7 @@ func TestKlaviyoRoutes(t *testing.T) {
 			t.Fatal("an unknown path has a route")
 		}
 	}()
-	klaviyoRoute("/api/templates")
+	klaviyoRoute("/api/unknown")
 }
 
 func TestKlaviyoCouponRoutes(t *testing.T) {

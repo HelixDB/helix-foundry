@@ -132,6 +132,7 @@ const (
 	klaviyoFlows
 	klaviyoMetrics
 	klaviyoEvents
+	klaviyoTemplates
 	klaviyoCoupons
 	klaviyoCouponCodes
 )
@@ -147,6 +148,7 @@ var klaviyoScopes = [...]struct{ name, scope string }{
 	klaviyoFlows:     {"Flows", "flows:read"},
 	klaviyoMetrics:   {"Metrics", "metrics:read"},
 	klaviyoEvents:    {"Events", "events:read"},
+	klaviyoTemplates: {"Templates", "templates:read"},
 	klaviyoCoupons:   {"Coupons", "coupons:read"},
 	// Klaviyo's key settings call it Coupon Codes.
 	klaviyoCouponCodes: {"Coupon Codes", "coupon-codes:read"},
@@ -240,6 +242,8 @@ func klaviyoRoute(path string) ([]klaviyoScope, klaviyoFamily) {
 		return []klaviyoScope{klaviyoMetrics}, klaviyoAggregateCalls
 	case "events":
 		return []klaviyoScope{klaviyoEvents}, klaviyoEventCalls
+	case "templates":
+		return []klaviyoScope{klaviyoTemplates}, klaviyoObjectCalls
 	case "coupons":
 		if len(parts) == 3 && parts[2] == "coupon-codes" {
 			return []klaviyoScope{klaviyoCouponCodes}, klaviyoCouponCalls
@@ -339,7 +343,7 @@ var klaviyoTables = func() []klaviyoTable {
 			[]ForeignKey{foreignKey("campaign_id", "campaigns", "id"), foreignKey("audience_id", "campaign_audiences", "id")}},
 		{"campaign_variations", id, klaviyoColumns(id, "message_id", "name", "channel", "subject", "preview_text", "from_email",
 			"from_label", "template_id", "body", "created", "updated"), needs(klaviyoCampaigns),
-			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id")}},
+			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id"), foreignKey("template_id", "templates", "id")}},
 		{"campaign_message_stats", []string{"campaign_message_id", "send_channel"},
 			klaviyoColumns([]string{"campaign_message_id", "send_channel"}, append([]string{"campaign_id"}, stats...)...),
 			needs(klaviyoCampaigns), []ForeignKey{foreignKey("campaign_message_id", "campaign_messages", "id")}},
@@ -349,7 +353,7 @@ var klaviyoTables = func() []klaviyoTable {
 			needs(klaviyoFlows), []ForeignKey{foreignKey("flow_id", "flows", "id")}},
 		{"flow_messages", id, klaviyoColumns(id, "flow_action_id", "flow_id", "name", "channel", "subject", "preview_text",
 			"from_email", "from_label", "template_id", "created", "updated"), needs(klaviyoFlows),
-			[]ForeignKey{foreignKey("flow_action_id", "flow_actions", "id")}},
+			[]ForeignKey{foreignKey("flow_action_id", "flow_actions", "id"), foreignKey("template_id", "templates", "id")}},
 		{"flow_message_daily", []string{"flow_message_id", "send_channel", "date"},
 			klaviyoColumns([]string{"flow_message_id", "send_channel", "date"}, append([]string{"flow_id"},
 				klaviyoNumbers(klaviyoStatistics)...)...), needs(klaviyoFlows),
@@ -395,6 +399,7 @@ var klaviyoTables = func() []klaviyoTable {
 		{"coupon_codes", id, klaviyoColumns(id, "coupon_id", "unique_code", "status", "expires_at", "profile_id"),
 			needs(klaviyoCoupons, klaviyoCouponCodes),
 			[]ForeignKey{foreignKey("coupon_id", "coupons", "id"), foreignKey("profile_id", "profiles", "id")}},
+		{"templates", id, klaviyoColumns(id, "html", "text"), needs(klaviyoTemplates), nil},
 	}
 }()
 
@@ -523,7 +528,12 @@ type klaviyoAccount struct {
 
 // klaviyoProbes are the listings Discover asks for a page of, by the scope
 // each proves.
+const klaviyoTemplatePath = "/api/templates"
+
+var klaviyoTemplateFields = url.Values{"fields[template]": {"html,text"}}
+
 var klaviyoProbes = map[klaviyoScope]string{
+	klaviyoTemplates: klaviyoTemplatePath + "?" + klaviyoTemplateFields.Encode(),
 	klaviyoProfiles:  "/api/profiles",
 	klaviyoLists:     "/api/lists",
 	klaviyoSegments:  "/api/segments",
@@ -551,6 +561,7 @@ var klaviyoPreviewOf = map[klaviyoScope]struct {
 	klaviyoFlows:     {"flows", klaviyoFlowRow},
 	klaviyoMetrics:   {"metrics", klaviyoMetricRow},
 	klaviyoCoupons:   {"coupons", klaviyoCouponRow},
+	klaviyoTemplates: {"templates", klaviyoTemplateRow},
 }
 
 // Discover proves the key with the account it reads, then asks each
@@ -602,7 +613,7 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			defer mu.Unlock()
 			if err != nil {
 				why, alone := oneTables(gctx, err)
-				if scope != klaviyoCoupons && scope != klaviyoCouponCodes || !alone {
+				if scope != klaviyoCoupons && scope != klaviyoCouponCodes && scope != klaviyoTemplates || !alone {
 					return err
 				}
 				failed[scope] = why
@@ -616,7 +627,7 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		return Discovery{}, err
 	}
 	if !slices.ContainsFunc(slices.Collect(maps.Keys(klaviyoProbes)), func(s klaviyoScope) bool { return readable[s] }) {
-		return Discovery{}, refused(nil, "this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events or coupons; create a Read-Only private API key")
+		return Discovery{}, refused(nil, "this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events, coupons or templates; create a Read-Only private API key")
 	}
 	chosen := s
 	if readable[klaviyoMetrics] {
@@ -804,6 +815,7 @@ var klaviyoExtras = []klaviyoExtra{
 	{"flow_message_monthly", 24 * time.Hour, 100},
 	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
+	{"templates", klaviyoReportEvery, 1000},
 }
 
 func klaviyoExtraOf(table string) (klaviyoExtra, bool) {
@@ -993,6 +1005,8 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 		return r.coupons(ctx, func(c klaviyoResource) error { return r.put("coupons", klaviyoCouponRow(c)) })
 	case "coupon_codes":
 		return r.couponCodes(ctx)
+	case "templates":
+		return r.templates(ctx)
 	case "campaign_message_stats":
 		return r.campaignStats(ctx, r.s.start())
 	case "flow_message_daily":
@@ -1006,6 +1020,25 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 // listMembers writes every list's members who joined after since (zero:
 // all of them). A list deleted while it is read is skipped: its rows
 // leave with the read.
+func (r klaviyoRead) templates(ctx context.Context) error {
+	query := url.Values{"fields[template]": klaviyoTemplateFields["fields[template]"], "page[size]": {fmt.Sprint(min(10, klaviyoPageCap))}}
+	return r.c.list(ctx, klaviyoTemplatePath, query, func(p klaviyoPage) error {
+		if err := r.allowance.spend(); err != nil {
+			return err
+		}
+		for _, template := range p.Data {
+			if err := r.put("templates", klaviyoTemplateRow(template)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func klaviyoTemplateRow(r klaviyoResource) map[string]any {
+	return map[string]any{"id": r.ID, "html": r.Attributes["html"], "text": r.Attributes["text"]}
+}
+
 func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
 	var lists []string
 	err := r.c.list(ctx, "/api/lists", nil, func(p klaviyoPage) error {

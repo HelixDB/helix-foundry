@@ -27,10 +27,11 @@ import (
 // an event this week, the paths it refuses, and what it was asked for by
 // path: reports, coupons' codes, and what it refused.
 type klaviyoAccount struct {
-	mu       sync.Mutex
-	profiles map[string]klaviyoProfile
-	refused  map[string]bool
-	reports  map[string]int
+	mu               sync.Mutex
+	profiles         map[string]klaviyoProfile
+	refused          map[string]bool
+	reports          map[string]int
+	failTemplatePage bool
 }
 
 type klaviyoProfile struct {
@@ -98,7 +99,11 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 					"created": p.created.Format(time.RFC3339), "updated": p.updated.Format(time.RFC3339)}, nil})
 			}
 		case "/api/lists":
-			data = []resource{{"list", "L1", map[string]any{"name": "Newsletter"}, nil}}
+			name := "Newsletter"
+			if a.failTemplatePage {
+				name = "Updated newsletter"
+			}
+			data = []resource{{"list", "L1", map[string]any{"name": name}, nil}}
 		case "/api/lists/L1/profiles":
 			data = []resource{{"profile", "P1", map[string]any{"joined_group_at": "2024-01-01T00:00:00+00:00"}, nil}}
 		case "/api/metrics":
@@ -108,6 +113,20 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			data = []resource{{"event", "E1", map[string]any{"datetime": recent, "metric_id": "MSHOP", "event_properties": map[string]any{"$value": 12.5}},
 				map[string]any{"metric": map[string]any{"data": map[string]string{"type": "metric", "id": "MSHOP"}},
 					"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
+		case "/api/templates":
+			if r.URL.Query().Get("page[cursor]") == "next" {
+				if a.failTemplatePage {
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				data = []resource{{"template", "T2", map[string]any{"html": "<p>Second</p>", "text": "Second"}, nil}}
+				break
+			}
+			if a.failTemplatePage {
+				_, _ = w.Write([]byte(fmt.Sprintf(`{"data":[{"type":"template","id":"T1","attributes":{"text":"Incomplete"}}],"links":{"next":"http://%s/api/templates?page%%5Bcursor%%5D=next"}}`, r.Host)))
+				return
+			}
+			data = []resource{{"template", "T1", map[string]any{"html": "<p>First</p>", "text": "First"}, nil}}
 		case "/api/coupons":
 			data = []resource{{"coupon", "SPRING", map[string]any{"external_id": "SPRING"}, nil}}
 		case "/api/coupons/SPRING/coupon-codes":
@@ -162,7 +181,7 @@ func klaviyoFixture(t *testing.T, code string, account *klaviyoAccount) fixture 
 // without chosen segments: segment_members waits for them.
 var klaviyoTableNames = []string{"account", "campaign_audiences", "campaign_message_stats", "campaign_messages", "campaign_variations",
 	"campaigns", "coupon_codes", "coupons", "events", "flow_actions", "flow_message_daily", "flow_message_monthly", "flow_messages", "flows", "list_members", "lists",
-	"metric_channel_daily", "metric_daily", "metric_message_monthly", "metrics", "profiles", "segment_daily", "segments"}
+	"metric_channel_daily", "metric_daily", "metric_message_monthly", "metrics", "profiles", "segment_daily", "segments", "templates"}
 
 // TestKlaviyoSyncs runs Klaviyo through the syncer on each plan. Free reads
 // every table in full on every sync. Pro reads every table in full first,
@@ -239,7 +258,32 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 	})
 
-	extras := []string{"metric_channel_daily", "metric_message_monthly", "flow_message_monthly", "coupons", "coupon_codes"}
+	t.Run("later template page failure leaves the published template rows intact", func(t *testing.T) {
+		a := account()
+		f := klaviyoFixture(t, "free", a)
+		f.store.connectors["conn-1"].ExcludedTables = slices.DeleteFunc(append([]string{"segment_members"}, klaviyoTableNames...),
+			func(name string) bool { return name == "lists" || name == "templates" })
+		f.run(t, "sync-1")
+		before := f.snapshotRows(t, "templates")
+		if len(before) != 1 || !strings.Contains(before[0], `"text":"First"`) {
+			t.Fatalf("templates: %v", before)
+		}
+		a.mu.Lock()
+		a.failTemplatePage = true
+		a.mu.Unlock()
+		_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "table templates") {
+			t.Fatalf("failure: %+v", fl)
+		}
+		if got := f.snapshotRows(t, "templates"); !slices.Equal(before, got) {
+			t.Fatalf("templates after partial read: %v", got)
+		}
+		if got := f.snapshotRows(t, "lists"); len(got) != 1 || !strings.Contains(got[0], `"name":"Updated newsletter"`) {
+			t.Fatalf("lists: %v", got)
+		}
+	})
+
+	extras := []string{"metric_channel_daily", "metric_message_monthly", "flow_message_monthly", "coupons", "coupon_codes", "templates"}
 	const codes = "/api/coupons/SPRING/coupon-codes"
 	reporting := []string{"/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports"}
 	// before is a Pro connection that synced before Foundry read the extras.
