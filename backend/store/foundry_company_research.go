@@ -59,8 +59,7 @@ func (s *mysqlDB) StartFoundryCompanyResearch(ctx context.Context, r *model.Foun
 	case limits.PerUserPerHour < 1 || limits.MonthlyMicros < 1 || limits.WorstUSDMicros < 0:
 		return fmt.Errorf("company research's limits must be positive")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, r.WorkspaceID); err != nil {
 			return err
 		}

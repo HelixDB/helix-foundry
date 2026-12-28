@@ -150,7 +150,7 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 // load's sources may see: its two files as the agent projects them, with its
 // format and status and nothing else, the draft and questions and the sets it
 // reads saying what the rest of its sources are. Its subgraphs are those its
-// subgraph grants give anything of (granteeSubgraphs), as the ontology's
+// subgraph grants give anything of (granteeVersionSubgraphs), as the ontology's
 // answer tells them, less any the projected ontology.toml doesn't declare, so
 // none it holds nothing of is named. That file is the agent's, told of those
 // (Visibility.Subgraphs), so it names no other: of the version whole while it

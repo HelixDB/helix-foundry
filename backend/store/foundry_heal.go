@@ -58,8 +58,7 @@ WHERE ontology_id=? AND fingerprint=?`, ontologyID, fingerprint))
 // (model.FoundryFillDismissed), ending what it owes, and one waiting to
 // start never does.
 func (s *mysqlDB) DismissFoundryHealFinding(ctx context.Context, ontologyID, fingerprint, userID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		// Under the ontology's lock, as a fill starts (StartFoundryFill): one
 		// starting now is seen, and stopped, here.
 		var workspaceID string

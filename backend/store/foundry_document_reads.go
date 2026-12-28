@@ -215,8 +215,7 @@ func (s *mysqlDB) failLapsedFoundryFileRead(ctx context.Context, spent *lapsedFi
 	pdf := doc.MediaType.ReadKind() == model.FoundryReadPDF
 	message := fmt.Sprintf("Helix could not finish reading this file in %d tries: it stopped the reader or ran past its time; "+
 		"check the file, then upload it again or change it at its source", spent.attempts)
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologies []*model.FoundryOntology
 		if pdf {
 			var err error
@@ -356,8 +355,7 @@ SET status='queued', attempts=GREATEST(attempts-1, 0), next_attempt_at=NOW(6), `
 	if s.root == nil || wake.NewJobID == nil {
 		return fmt.Errorf("finishing a PDF's read requires a root database connection and a whole wake")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		ontologies, err := tx.lockLiveFoundryOntologies(ctx, workspaceID)
 		if err != nil {
 			return err
@@ -521,8 +519,7 @@ WHERE d.workspace_id=? AND d.id IN (`+idPlaceholders(len(ids))+`) AND`+foundryDo
 func (s *mysqlDB) RequestFoundryDeepRead(ctx context.Context, workspaceID, documentID, userID string,
 	budget model.FoundryDeepReadBudget) (*model.FoundryDocument, error) {
 	var out *model.FoundryDocument
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}

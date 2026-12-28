@@ -90,8 +90,7 @@ func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.Onto
 	if gen.Input.Plan != nil {
 		return fmt.Errorf("a plan step is queued by AdvanceOntologyPlan")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if gen.Input.Revise == nil {
 			if err := tx.workspaces.Lock(ctx, tx.db, gen.WorkspaceID); err != nil {
 				return err
@@ -673,8 +672,7 @@ func (s *mysqlDB) checkProposalOutcome(ctx context.Context, id string, outcome m
 // running or holding, or a proposal with no requester to own the plan,
 // fails it for good in its place (f).
 func (s *mysqlDB) finishDraftProposal(ctx context.Context, id, workerID string, outcome model.OntologyGenerationOutcome, f generationFailure) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var workspaceID, ontologyID, raw string
 		var requester sql.NullString
 		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id, input, requested_by_user_id FROM foundry_ontology_generations

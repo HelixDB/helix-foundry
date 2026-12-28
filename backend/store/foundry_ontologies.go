@@ -99,8 +99,7 @@ func (s *mysqlDB) DeleteFoundryOntology(ctx context.Context, workspaceID, id, de
 	if err := s.purgeFoundryWorkflowAccesses(ctx, "ontology_id", id, "workspace_id", workspaceID); err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, id)
 		if err != nil {
 			return err
@@ -181,8 +180,7 @@ WHERE id=?`, id); err != nil {
 // ontology does, which is how the user retries. ErrNotFound means the
 // workspace has no deleted ontology with this id.
 func (s *mysqlDB) ResumeFoundryOntologyDrain(ctx context.Context, workspaceID, id, deleteJobID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, id)
 		if err != nil {
 			return err

@@ -165,8 +165,7 @@ func (s *mysqlDB) QueueFoundryReread(ctx context.Context, workspaceID, ontologyI
 		return false, nil
 	}
 	queued := false
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil || o.CurrentLoadID == nil {
 			return err
