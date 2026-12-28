@@ -593,7 +593,7 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 
 func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
-	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":[1,1.5]}`
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
 	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "missing bids", "invalid bid", "absent bid", "no bid",
 		"no account in bid", "no channel in bid", "null ad set in bid", "empty account"} {
@@ -685,7 +685,8 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				if costs.why == nil || len(costs.whaleRows) != 0 {
 					t.Fatalf("invalid discount published: %+v", costs)
 				}
-			} else if costs.why != nil || len(costs.whaleRows) != 1 || costs.whaleRows[0]["discount_amount"] != json.Number("2.5") {
+			} else if costs.why != nil || len(costs.whaleRows) != 1 || costs.whaleRows[0]["discount_amount"] != json.Number("2.5") ||
+				!reflect.DeepEqual(costs.whaleRows[0]["products_net_discount_amount_for_product"], []any{json.Number("1"), json.Number("1.5"), nil}) {
 				t.Fatalf("costs not published: %+v", costs)
 			}
 			if strings.HasSuffix(variant, " bid") || variant == "missing bids" {
@@ -694,6 +695,41 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				}
 			} else if bids.why != nil || len(bids.whaleRows) != 1 || bids.whaleRows[0]["ad_bid_amount"] != "15" {
 				t.Fatalf("bids not published: %+v", bids)
+			}
+		})
+	}
+}
+
+// An order's costs are one row, so an order in two months, or more orders than
+// a table may hold, fails order_costs alone.
+func TestTripleWhaleOrderCostsRefused(t *testing.T) {
+	cost := func(day, order string) string {
+		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]}`, day, order)
+	}
+	for _, tc := range []struct {
+		name, second string
+		maxRows      int64
+		passing      bool
+	}{
+		{"an order in two months", "o1", 0, true},
+		{"over the table's limit", "o2", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{
+				"First Click": {whaleTouch("2026-01-31", "o1", "a", "10", "1")},
+				"order_costs": {cost("2026-01-31", "o1"), cost("2026-02-01", tc.second)},
+			}}
+			src := whaleSource("2026-01-31")
+			src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
+			src.Limits.MaxRows = tc.maxRows
+			var attribution whaleRows
+			var costs failedWhaleRows
+			if err := f.kind(t).read(context.Background(), src, time.Date(2026, 2, 1, 16, 0, 0, 0, time.UTC), 0,
+				map[string]RowWriter{"order_attribution": &attribution, "order_costs": &costs}); err != nil {
+				t.Fatal(err)
+			}
+			if len(attribution) != 1 || costs.why == nil || costs.why.Passing != tc.passing || len(costs.whaleRows) != 0 {
+				t.Fatalf("%d attribution rows, costs %+v", len(attribution), costs)
 			}
 		})
 	}

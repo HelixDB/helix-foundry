@@ -324,9 +324,12 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 			return
 		}
 		amount := 1 + code
-		if row == nil && strings.Contains(req.Query, "pixel_joined_tvf") {
+		// The report still read answers other figures at every sync.
+		row = json.RawMessage(strings.NewReplacer(`"discount_amount":2`, fmt.Sprintf(`"discount_amount":%d`, amount),
+			`"ad_bid":"15"`, fmt.Sprintf(`"ad_bid":"%d"`, amount)).Replace(string(row)))
+		if len(row) == 0 && strings.Contains(req.Query, "pixel_joined_tvf") {
 			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","amount":%d}`, day, amount))
-		} else if row == nil {
+		} else if len(row) == 0 {
 			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":"o","channel":"search","order_revenue":%d,"orders_quantity":1,"order_currency":"JPY"}`, day, amount))
 		}
 		if strings.Contains(req.Query, "row_count") {
@@ -367,8 +370,9 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 			if fl := failure(t, err); !fl.TablesFailed || f.store.tables[failureCase.failed].S3Key != prior || len(f.snapshotRows(t, failureCase.kept)) != 1 {
 				t.Fatalf("%s HTTP %d: %+v", failureCase.failed, code, fl)
 			}
-			for table, column := range map[string]string{"daily_spend": "amount", "order_attribution": "full_order_revenue"} {
-				if got := strings.Join(f.snapshotRows(t, table), " "); !strings.Contains(got, fmt.Sprintf(`"%s":%d`, column, 1+code)) {
+			for table, value := range map[string]string{"daily_spend": `"amount":%d`, "order_attribution": `"full_order_revenue":%d`,
+				failureCase.kept: map[bool]string{false: `"ad_bid_amount":"%d"`, true: `"discount_amount":%d`}[failureCase.bids]} {
+				if got := strings.Join(f.snapshotRows(t, table), " "); !strings.Contains(got, fmt.Sprintf(value, 1+code)) {
 					t.Fatalf("%s HTTP %d: %s did not publish new rows: %s", failureCase.failed, code, table, got)
 				}
 			}

@@ -716,10 +716,15 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 				if !ok {
 					return nil, tripleWhaleUnread(what, "a product discount that is not an array")
 				}
-				for _, value := range list {
-					if _, ok := tripleWhaleNumber(value); !ok && value != nil {
+				for i, value := range list {
+					if value == nil {
+						continue
+					}
+					amount, ok := tripleWhaleNumber(value)
+					if !ok {
 						return nil, tripleWhaleUnread(what, "a product discount that is not a number")
 					}
+					list[i] = amount
 				}
 				row[name] = list
 			}
