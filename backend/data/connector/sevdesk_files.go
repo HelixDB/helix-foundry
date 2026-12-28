@@ -89,7 +89,8 @@ func (f *sevdeskFiles) add(row map[string]any) {
 		// getPdf can mark an invoice as sent, so it is asked for none without
 		// a send date: a status doesn't prove one, as a cancellation is
 		// settled unsent. A draft (100) has no final PDF even if sent before.
-		if str("send_date") == "" || str("status") == "100" {
+		sent, err := time.Parse(time.RFC3339, str("send_date"))
+		if err != nil || sent.Before(sevdeskEpoch) || str("status") == "100" {
 			f.unsent++
 			f.gone(file.id)
 			return
@@ -127,6 +128,10 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 	if f.unsent > 0 {
 		slog.InfoContext(ctx, "sevdesk invoices without a PDF, as drafts or never sent", "stream", f.stream, "unsent", f.unsent)
 	}
+	// An invoice may be a draft again by the time a wait is over, so getPdf
+	// is asked again only by a sync that read the row again.
+	files := *c
+	files.once = f.stream == sevdeskInvoiceFiles.Name
 	failed, missed, skipped := 0, 0, 0
 	defer func() {
 		if missed+skipped > 0 {
@@ -161,7 +166,7 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			skipped++
 			continue
 		}
-		status, body, err := c.get(ctx, file.path, file.query)
+		status, body, err := files.get(ctx, file.path, file.query)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

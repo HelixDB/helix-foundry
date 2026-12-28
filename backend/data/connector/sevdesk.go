@@ -528,6 +528,7 @@ type sevdeskClient struct {
 	pace      *rate.Limiter
 	// serverRetries is how often it asks a server error again.
 	serverRetries int
+	once          bool // get repeats nothing, whatever the answer
 	noPDF         *sync.Map
 }
 
@@ -539,8 +540,8 @@ var errSevdeskLimited = errors.New("sevdesk limits the token's requests")
 // is waited out (all of its Retry-After, else retryBackoff's doubling) up to
 // maxRetries times unless longWait says it asks too long, and then refused
 // with when it lifts; a server error is asked again serverRetries times,
-// since sevdesk may block a token for the errors it causes. Any
-// other answer comes back as it is.
+// since sevdesk may block a token for the errors it causes. A client of
+// once does neither. Any other answer comes back as it is.
 func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -574,11 +575,11 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 		case status == http.StatusUnauthorized:
 			return 0, nil, rejectedCredential("sevdesk", nil, "sevdesk rejected the API token; copy the current one from Erweiterungen › API")
 		case status == http.StatusTooManyRequests:
-			if attempt >= maxRetries || longWait(ctx, retryAfter) {
+			if c.once || attempt >= maxRetries || longWait(ctx, retryAfter) {
 				return 0, nil, refused(errors.Join(errSevdeskLimited, rateLimitOf(res.Header)), "sevdesk is limiting requests; Helix will try again when it allows more")
 			}
 		case status >= 500:
-			if attempt >= c.serverRetries {
+			if c.once || attempt >= c.serverRetries {
 				return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk failed to answer; Helix will retry")
 			}
 			retryAfter = ""

@@ -160,6 +160,9 @@ func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
 		{"reminder", "200", "MA", sent, true},
 		{"open, never sent", "200", "RE", "", false},
 		{"settled cancellation, never sent", "1000", "SR", "", false},
+		{"blank send date", "200", "RE", " ", false},
+		{"zero send date", "200", "RE", "0001-01-01T00:00:00+00:00", false},
+		{"unreadable send date", "200", "RE", "0000-00-00 00:00:00", false},
 		{"draft", "100", "RE", "", false},
 		{"draft again after sending", "100", "RE", sent, false},
 		{"deactivated recurring", "50", "WKR", "", false},
@@ -187,6 +190,28 @@ func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
 			}
 			if got := strings.Contains(logs.String(), "unsent=1"); got == tc.asked {
 				t.Errorf("counted as unsent: %v; log %s", got, logs.String())
+			}
+		})
+	}
+}
+
+// getPdf is never repeated on its own: by the time a wait is over, the
+// invoice may be a draft again. The next sync reads its row first.
+func TestSevdeskInvoiceFileAskedOnce(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			a := newSevdeskAccount(t)
+			a.put("/Invoice", sevdeskDoc("Invoice", 2, 1_700_000_000, 1_700_000_000,
+				map[string]any{"status": "200", "sendDate": sevdeskAt(1_700_000_000)}))
+			a.status["/Invoice/2/getPdf"] = status
+			docs := &sevdeskDocs{held: map[string]string{"2": "old"}}
+			src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+			_, err := sevdeskTestKind(t, a.serve()).SyncDocuments(context.Background(), src, Table{Name: "invoices"}, &sevdeskRows{}, docs)
+			if limited := status == http.StatusTooManyRequests; errors.Is(err, errSevdeskLimited) != limited || !limited && err != nil {
+				t.Errorf("error %v", err)
+			}
+			if n := a.requests("/Invoice/2/getPdf"); n != 1 || len(docs.dropped) != 0 {
+				t.Errorf("asked %d times, want once; dropped %v", n, docs.dropped)
 			}
 		})
 	}
