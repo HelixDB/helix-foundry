@@ -86,11 +86,7 @@ func (f *sevdeskFiles) add(row map[string]any) {
 		file.version, file.path = doc, "/Document/"+url.PathEscape(doc)+"/download"
 		file.title, day = str("description"), str("voucher_date")
 	case sevdeskInvoiceFiles.Name:
-		// getPdf can mark an invoice as sent, so it is asked for none without
-		// a send date: a status doesn't prove one, as a cancellation is
-		// settled unsent. A draft (100) has no final PDF even if sent before.
-		sent, err := time.Parse(time.RFC3339, str("send_date"))
-		if err != nil || sent.Before(sevdeskEpoch) || str("status") == "100" {
+		if !sevdeskSent(row) {
 			f.unsent++
 			f.gone(file.id)
 			return
@@ -116,6 +112,34 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	f.files = append(f.files, file)
 }
 
+// sevdeskSent says an invoice's row shows it as sent. getPdf can mark an
+// invoice as sent, so it is asked for none without a send date: a status
+// doesn't prove one, as a cancellation is settled unsent. A draft (100) has
+// no final PDF even if sent before.
+func sevdeskSent(row map[string]any) bool {
+	sent, err := time.Parse(time.RFC3339, fmt.Sprint(row["send_date"]))
+	return err == nil && !sent.Before(sevdeskEpoch) && fmt.Sprint(row["status"]) != "100"
+}
+
+// stillSent reads invoice id again: its row may be minutes old by the time
+// its PDF's turn comes.
+func (c *sevdeskClient) stillSent(ctx context.Context, id string) (bool, error) {
+	invoices, _ := sevdeskTableNamed("invoices")
+	path := invoices.path + "/" + url.PathEscape(id)
+	status, body, err := c.get(ctx, path, nil)
+	if err != nil {
+		return false, err
+	}
+	rows, _, err := sevdeskAnswer(invoices, nil, status, body)
+	if err != nil {
+		return false, err
+	}
+	if len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != id {
+		return false, fmt.Errorf("sevdesk %s: another answer than the invoice", path)
+	}
+	return sevdeskSent(sevdeskRow(rows[0])), nil
+}
+
 // gone notes a row that names no file.
 func (f *sevdeskFiles) gone(id string) {
 	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
@@ -125,15 +149,16 @@ func (f *sevdeskFiles) gone(id string) {
 // copy. Even after downloads stop, Want marks the rest for retention.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
-	if f.unsent > 0 {
-		slog.InfoContext(ctx, "sevdesk invoices without a PDF, as drafts or never sent", "stream", f.stream, "unsent", f.unsent)
-	}
 	// An invoice may be a draft again by the time a wait is over, so getPdf
-	// is asked again only by a sync that read the row again.
+	// is never repeated without reading the invoice again.
+	invoices := f.stream == sevdeskInvoiceFiles.Name
 	files := *c
-	files.once = f.stream == sevdeskInvoiceFiles.Name
+	files.once = invoices
 	failed, missed, skipped := 0, 0, 0
 	defer func() {
+		if f.unsent > 0 {
+			slog.InfoContext(ctx, "sevdesk invoices without a PDF, as drafts or never sent", "stream", f.stream, "unsent", f.unsent)
+		}
 		if missed+skipped > 0 {
 			slog.WarnContext(ctx, "sevdesk files not downloaded", "stream", f.stream, "failed", missed, "skipped", skipped)
 		}
@@ -166,7 +191,18 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 			skipped++
 			continue
 		}
-		status, body, err := files.get(ctx, file.path, file.query)
+		var (
+			status int
+			body   []byte
+			err    error
+		)
+		sent := true
+		if invoices {
+			sent, err = c.stillSent(ctx, file.id)
+		}
+		if err == nil && sent {
+			status, body, err = files.get(ctx, file.path, file.query)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -174,7 +210,14 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		if errors.As(err, &rejected) || errors.Is(err, errSevdeskLimited) {
 			return err
 		}
-		silent := err != nil // no connection or HTTP 5xx
+		if err == nil && !sent {
+			f.unsent++
+			if err := docs.Drop(f.stream, file.id); err != nil {
+				return err
+			}
+			continue
+		}
+		silent := err != nil // no connection, HTTP 5xx or an unread invoice
 		var pdf []byte
 		if err == nil {
 			pdf, err = sevdeskPDF(status, body, file.path)

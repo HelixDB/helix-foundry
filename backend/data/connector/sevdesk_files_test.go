@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -62,6 +63,9 @@ func TestSevdeskFiles(t *testing.T) {
 			return
 		case "/Document/17/download":
 			w.WriteHeader(http.StatusBadGateway)
+			return
+		case "/Invoice/4":
+			_, _ = w.Write([]byte(`{"objects":[{"id":"4","status":"200","sendDate":"2026-01-02T10:00:00+01:00"}]}`))
 			return
 		case "/Invoice/4/getPdf":
 			_, _ = w.Write([]byte(`{"filename":"RE-4.pdf","base64encoded":true,"content":"JVBERi0xLjQ="}`))
@@ -142,7 +146,7 @@ func TestSevdeskFiles(t *testing.T) {
 	if err := c.offer(context.Background(), invoices, docs); err != nil || len(docs.put) != 1 {
 		t.Fatalf("invoice: put %v, %v", docs.put, err)
 	}
-	if !slices.Equal(asked, []string{"/Invoice/4/getPdf?download=true&preventSendBy=true"}) {
+	if !slices.Equal(asked, []string{"/Invoice/4", "/Invoice/4/getPdf?download=true&preventSendBy=true"}) {
 		t.Fatalf("asked %v", asked)
 	}
 }
@@ -212,6 +216,68 @@ func TestSevdeskInvoiceFileAskedOnce(t *testing.T) {
 			}
 			if n := a.requests("/Invoice/2/getPdf"); n != 1 || len(docs.dropped) != 0 {
 				t.Errorf("asked %d times, want once; dropped %v", n, docs.dropped)
+			}
+		})
+	}
+}
+
+// Each invoice is read again right before its getPdf, which is asked only
+// when that answer still shows it as sent.
+func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   map[string]any // the invoice's fields once its list was read
+		status   int            // what the check answers instead
+		rows     int            // invoices the check answers
+		counted  string
+		dropped  []string
+		asked    int
+		limited  bool
+		rejected bool
+	}{
+		{name: "still sent", rows: 1, asked: 1},
+		{name: "a draft again", change: map[string]any{"status": "100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
+		{name: "no send date now", change: map[string]any{"sendDate": nil}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
+		{name: "another invoice answered", change: map[string]any{"id": "3"}, rows: 1, counted: "failed=1"},
+		{name: "refused", status: http.StatusForbidden, counted: "failed=1"},
+		{name: "deleted", status: http.StatusNotFound, counted: "failed=1"},
+		{name: "server error", status: http.StatusBadGateway, counted: "failed=1"},
+		{name: "no invoice answered", counted: "failed=1"},
+		{name: "rate limited", status: http.StatusTooManyRequests, limited: true},
+		{name: "token rejected", status: http.StatusUnauthorized, rejected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newSevdeskAccount(t)
+			a.put("/Invoice", sevdeskDoc("Invoice", 2, 1_700_000_000, 1_700_000_000,
+				map[string]any{"status": "200", "sendDate": sevdeskAt(1_700_000_000)}))
+			a.files = map[string]string{"/Invoice/2/getPdf": "%PDF-1.7"}
+			now := maps.Clone(a.lists["/Invoice"][0])
+			maps.Copy(now, tc.change)
+			check := http.StatusOK
+			if tc.status != 0 {
+				check = tc.status
+			}
+			answered := []any{}
+			for range tc.rows {
+				answered = append(answered, now)
+			}
+			a.answers = map[string]sevdeskAnswered{"/Invoice/2": {check, map[string]any{"objects": answered}}}
+			var logs bytes.Buffer
+			before := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(before)
+			docs := &sevdeskDocs{held: map[string]string{"2": "old"}}
+			src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+			_, err := sevdeskTestKind(t, a.serve()).SyncDocuments(context.Background(), src, Table{Name: "invoices"}, &sevdeskRows{}, docs)
+			var rejected *AuthError
+			if errors.Is(err, errSevdeskLimited) != tc.limited || errors.As(err, &rejected) != tc.rejected || err != nil && !tc.limited && !tc.rejected {
+				t.Errorf("error %v", err)
+			}
+			if n := a.requests("/Invoice/2/getPdf"); n != tc.asked || len(docs.put) != tc.asked {
+				t.Errorf("asked for the PDF %d times, put %v, want %d", n, docs.put, tc.asked)
+			}
+			if !slices.Equal(docs.dropped, tc.dropped) || !strings.Contains(logs.String(), tc.counted) {
+				t.Errorf("dropped %v, want %v; log %s, want %q", docs.dropped, tc.dropped, logs.String(), tc.counted)
 			}
 		})
 	}
