@@ -149,3 +149,60 @@ func decodeTimeIDCursor(token string) (timeIDCursor, error) {
 	}
 	return cursor, nil
 }
+
+// inTx runs fn in a transaction of its own, or, inside a host's (InTx), in
+// that one.
+func (s *mysqlDB) inTx(ctx context.Context, fn func(*mysqlDB) error) error {
+	if s.root == nil {
+		return fn(s)
+	}
+	return s.WithTx(ctx, func(txDB Store) error { return fn(txDB.(*mysqlDB)) })
+}
+
+func stringPtr(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	return &v.String
+}
+
+func timePtr(v sql.NullTime) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Time
+}
+
+// scanStrings reads one string column of every row and closes rows.
+func scanStrings(rows *sql.Rows) ([]string, error) {
+	return scanAll(rows, func(row rowScanner) (v string, err error) {
+		err = row.Scan(&v)
+		return v, err
+	})
+}
+
+// nullString is s as a nullable column's value: NULL when empty.
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// marshalOrNil is v's JSON as a query argument, nil for a nil v.
+func marshalOrNil[T any](v *T) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(*v)
+	if err != nil {
+		return nil, err
+	}
+	return string(raw), nil
+}
+
+// placeholderRows is n rows of width placeholders: "(?, ?), (?, ?)".
+func placeholderRows(n, width int) string {
+	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", width), ", ") + ")"
+	return strings.TrimSuffix(strings.Repeat(row+", ", n), ", ")
+}

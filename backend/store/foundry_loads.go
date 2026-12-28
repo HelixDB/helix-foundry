@@ -72,8 +72,7 @@ func (s *mysqlDB) CreateFoundryLoad(ctx context.Context, job *model.FoundryGraph
 	if job.Kind != model.FoundryGraphJobLoad || job.Phase != model.FoundryGraphJobProvisioning || job.LoadID != job.ID {
 		return errors.New("a load job starts at provisioning and creates the load with its own id")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockLiveFoundryOntology(ctx, job.WorkspaceID, job.OntologyID); err != nil {
 			return err
 		}
@@ -186,8 +185,7 @@ func (s *mysqlDB) isFoundryRefreshJob(ctx context.Context, job *model.FoundryGra
 // or load) and the load it writes.
 func (s *mysqlDB) QueueFoundryRefresh(ctx context.Context, workspaceID, ontologyID string, job *model.FoundryGraphJob) (bool, error) {
 	queued := false
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -315,8 +313,7 @@ const MaxFoundryRebuilds = 3
 func (s *mysqlDB) QueueFoundryRebuild(ctx context.Context, workspaceID, ontologyID string, before time.Time,
 	job *model.FoundryGraphJob) (FoundryRebuild, error) {
 	var done FoundryRebuild
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -688,8 +685,7 @@ WHERE m.load_id=? GROUP BY m.set_id ORDER BY m.set_id`, loadID)
 // ontology is not live or has no such load not yet deleted.
 func (s *mysqlDB) SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 	budget model.FoundryGraphBudget) (queued bool, err error) {
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -762,8 +758,7 @@ FROM foundry_load_enrichments WHERE load_id=?`, loadID).Scan(&purged); {
 // deleted is left as it is. ErrNotFound means the ontology is not live or
 // has no such load not yet deleted.
 func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -817,8 +812,7 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 // FoundryLoadNotWriting. ErrNotFound means the ontology is not live or has
 // no such load not yet deleted.
 func (s *mysqlDB) CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err

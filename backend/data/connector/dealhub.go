@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -71,9 +70,8 @@ type dealhubKind struct {
 	base string
 	http *http.Client
 
-	mu sync.Mutex
-	// paces holds the limiter of each token in use, by the token's hash.
-	paces map[[sha256.Size]byte]*rate.Limiter
+	// paces holds the limiter of each token in use.
+	paces keyPaces
 }
 
 var (
@@ -457,26 +455,9 @@ func (k *dealhubKind) client(src Source) (*dealhubClient, error) {
 }
 
 // pace is token's limiter, shared by every read of the token in this
-// process, as sevdeskKind's: a limiter back at its full burst remembers
-// nothing, so the next new token drops it and only tokens in use stay.
+// process (keyPaces).
 func (k *dealhubKind) pace(token string) *rate.Limiter {
-	id := sha256.Sum256([]byte(token))
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if l, ok := k.paces[id]; ok {
-		return l
-	}
-	for other, l := range k.paces {
-		if l.Tokens() >= float64(l.Burst()) {
-			delete(k.paces, other)
-		}
-	}
-	if k.paces == nil {
-		k.paces = map[[sha256.Size]byte]*rate.Limiter{}
-	}
-	l := rate.NewLimiter(rate.Every(dealhubEvery), 1)
-	k.paces[id] = l
-	return l
+	return k.paces.of(token, rate.Every(dealhubEvery), 1)
 }
 
 // dealhubClient sends one token's requests to one host.

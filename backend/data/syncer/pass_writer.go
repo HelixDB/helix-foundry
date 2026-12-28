@@ -1,0 +1,262 @@
+package syncer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/snapshot"
+)
+
+// passWriter is a table's snapshot in a full read, keeping the error that
+// stopped it, so a limit names its table, and what of its stored rows the
+// kind keeps (connector.RowKeeper, connector.UnwrittenKeeper), which
+// publishFull copies in.
+type passWriter struct {
+	*snapshot.Writer
+	table string
+	err   error
+	kept  []snapshot.Where
+	short string
+	// key is the table's key. written, set once the kind keeps the stored
+	// rows its read leaves out, holds the keys of the rows it wrote.
+	key     []string
+	written map[[16]byte]struct{}
+	// before and its columns keep only the unwritten rows one of whose
+	// columns holds a time before it (KeepUnwrittenBefore); parent and its
+	// column only those whose column holds the key of a row parent kept
+	// (KeepUnwrittenOf).
+	before        time.Time
+	beforeColumns []string
+	parent        *passWriter
+	parentColumn  string
+	// keptKeys are the keys of the stored rows keepRows kept, once it ran
+	// (keptDone, with its error keptErr): the rows a child table keeps by.
+	keptKeys map[[16]byte]struct{}
+	keptDone bool
+	keptErr  error
+	// keptColumns are the columns of those rows, for a table whose columns
+	// are known only from its rows (connector.Table.Learned); nil for others.
+	keptColumns map[string]bool
+	// progress notes each row the source gave (run.progress).
+	progress *progress
+}
+
+// Short keeps what the source counts beyond this read (connector.Shortfaller).
+func (w *passWriter) Short(why string) { w.short = why }
+
+// FailTable stops this table alone, as a limit does (connector.TableFailer):
+// limitFailure reads err once the pass ends. A writer that already met a
+// limit fails by that one; one that failed otherwise, such as on a full
+// disk, fails the pass.
+func (w *passWriter) FailTable(why *connector.TableLimitError) error {
+	if w.err == nil {
+		w.err = why
+	}
+	var limit *connector.TableLimitError
+	if errors.As(w.err, &limit) || errors.Is(w.err, snapshot.ErrRowLimit) || errors.Is(w.err, snapshot.ErrByteLimit) {
+		return nil
+	}
+	return w.err
+}
+
+func (w *passWriter) KeepWhere(column string, value any) error {
+	w.kept = append(w.kept, snapshot.Where{Column: column, Value: value})
+	return nil
+}
+
+// KeepUnwritten is asked for before the read writes a row of a keyed
+// table: the keys of every row it writes are noted from then on.
+func (w *passWriter) KeepUnwritten() error {
+	switch {
+	case len(w.key) == 0:
+		return errors.New("syncer: only a keyed table keeps the stored rows its read leaves out")
+	case w.Rows() > 0 && w.written == nil:
+		return errors.New("syncer: a read keeps the stored rows it leaves out before it writes a row")
+	case w.written == nil:
+		w.written = map[[16]byte]struct{}{}
+	}
+	return nil
+}
+
+// KeepUnwrittenBefore keeps the stored rows the read leaves out whose
+// columns hold a time before at: those of a window the source no longer
+// shows.
+func (w *passWriter) KeepUnwrittenBefore(at time.Time, columns ...string) error {
+	if len(columns) == 0 || at.IsZero() {
+		return errors.New("syncer: a window to keep the stored rows before needs a time and a column")
+	}
+	if err := w.KeepUnwritten(); err != nil {
+		return err
+	}
+	w.before, w.beforeColumns = at, columns
+	return nil
+}
+
+// KeepUnwrittenOf keeps the stored rows the read leaves out whose column
+// holds the key of a row parent keeps; with no parent of this pass, every
+// row the read leaves out, as KeepUnwritten.
+func (w *passWriter) KeepUnwrittenOf(parent connector.RowWriter, column string) error {
+	if err := w.KeepUnwritten(); err != nil {
+		return err
+	}
+	p, ok := parent.(*passWriter)
+	switch {
+	case !ok || p == nil:
+		return nil
+	case len(p.key) != 1:
+		return fmt.Errorf("syncer: %s keeps its rows by %s, whose key isn't one column", w.table, p.table)
+	case p.written == nil:
+		return fmt.Errorf("syncer: %s keeps its rows by %s, which keeps none of its own", w.table, p.table)
+	}
+	w.parent, w.parentColumn = p, column
+	return nil
+}
+
+func (w *passWriter) Write(row map[string]any) error {
+	w.progress.read()
+	if w.written != nil {
+		k, err := snapshot.KeyHash(w.key, row)
+		if err != nil {
+			return w.keep(err)
+		}
+		w.written[k] = struct{}{}
+	}
+	return w.keep(w.Writer.Write(row))
+}
+
+func (w *passWriter) WriteJSON(row []byte) error {
+	w.progress.read()
+	if w.written != nil {
+		k, err := snapshot.LineKey(row, w.key)
+		if err != nil {
+			return w.keep(err)
+		}
+		w.written[k] = struct{}{}
+	}
+	return w.keep(w.Writer.WriteJSON(row))
+}
+
+func (w *passWriter) keep(err error) error {
+	if w.err == nil {
+		w.err = err
+	}
+	return err
+}
+
+// discard takes the rows of a table a pass reads that an earlier attempt
+// of the sync already published: read from the source all the same.
+type discard struct{ progress *progress }
+
+func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
+
+func (d discard) WriteJSON([]byte) error { d.progress.read(); return nil }
+
+// FailTable drops nothing: the table is already published.
+func (d discard) FailTable(*connector.TableLimitError) error { return nil }
+
+// keepRows copies into pw the rows of table's last snapshot that its read
+// kept (connector.RowKeeper), or every one it didn't write
+// (connector.UnwrittenKeeper), byte for byte, and keeps the documents those
+// rows carry (documents.keep). A table with no snapshot, or one stored
+// under another key, keeps none.
+func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error {
+	if !pw.keptDone {
+		pw.keptDone, pw.keptErr = true, r.keepStored(ctx, table, pw)
+	}
+	return pw.keptErr
+}
+
+// keepStored is keepRows' work, done once per writer. A table that keeps
+// its rows by a parent's keeps the parent's first, and fails with it.
+func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) error {
+	if pw.parent != nil {
+		err := r.keepRows(ctx, pw.parent.table, pw.parent)
+		if limit := (*tableFailure)(nil); errors.As(err, &limit) {
+			if own := r.limitFailure(table, limit.err, tableOverInFull); own != nil {
+				return own
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	prev := r.previous[table]
+	if len(pw.kept) == 0 && pw.written == nil || prev == nil || prev.S3Key == "" ||
+		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
+		return nil
+	}
+	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
+	if err != nil {
+		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
+	}
+	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
+	kept := func(fields map[string]json.RawMessage) {
+		r.docs.keep(table, fields)
+		if pw.keptColumns != nil {
+			for name := range fields {
+				pw.keptColumns[name] = true
+			}
+		}
+	}
+	if pw.written != nil {
+		pw.keptKeys = map[[16]byte]struct{}{}
+		err = snapshot.KeepIf(prevPath, pw.key, pw.Writer, func(k [16]byte, fields map[string]json.RawMessage) (bool, error) {
+			if _, ok := pw.written[k]; ok {
+				return false, nil
+			}
+			keep, err := pw.unseen(fields)
+			if keep {
+				pw.keptKeys[k] = struct{}{}
+			}
+			return keep, err
+		}, kept)
+	} else {
+		err = snapshot.Keep(prevPath, pw.kept, pw.Writer, kept)
+	}
+	if limit := r.limitFailure(table, err, tableOverInFull); limit != nil {
+		return limit
+	}
+	if err != nil {
+		return retryable(fmt.Errorf("keep the stored rows of %s: %w", table, err))
+	}
+	return nil
+}
+
+// unseen says a stored row the read left out is one its source no longer
+// shows, so it stays: one of its columns holds a time (RFC 3339, or a date
+// as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
+// kept (KeepUnwrittenOf); with neither, every one.
+func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
+	switch {
+	case !w.before.IsZero():
+		for _, column := range w.beforeColumns {
+			var text string
+			if json.Unmarshal(fields[column], &text) != nil {
+				continue
+			}
+			at, err := connector.ParseRowTime(text)
+			if err != nil {
+				// A date is that day in the window's timezone, which before carries.
+				at, err = time.ParseInLocation(time.DateOnly, text, w.before.Location())
+			}
+			if err == nil && at.Before(w.before) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case w.parent != nil:
+		k, err := snapshot.KeyHash(w.parent.key, map[string]any{w.parent.key[0]: fields[w.parentColumn]})
+		if err != nil {
+			return false, err
+		}
+		_, ok := w.parent.keptKeys[k]
+		return ok, nil
+	}
+	return true, nil
+}

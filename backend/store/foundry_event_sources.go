@@ -88,8 +88,7 @@ func (s *mysqlDB) CreateEventSource(ctx context.Context, c *model.Connector, max
 	if !model.TakesPieces(c.Kind) {
 		return fmt.Errorf("create event source: kind is %q", c.Kind)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, c.WorkspaceID); err != nil {
 			return err
 		}
@@ -355,8 +354,7 @@ func (s *mysqlDB) SendFoundryEvents(ctx context.Context, send model.FoundryEvent
 		return model.FoundryEventsSent{}, fmt.Errorf("send foundry events: no TableBytes")
 	}
 	var sent model.FoundryEventsSent
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		state, err := tx.eventSourceState(ctx, send.WorkspaceID, send.ConnectorID, true)
 		if err != nil {
 			return err
@@ -434,8 +432,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, batch.ID, batch.WorkspaceID, batch.Co
 // ErrNotEventSource one of another kind.
 func (s *mysqlDB) ListFoundryEventBatches(ctx context.Context, workspaceID, connectorID string, limit int) (model.FoundryEventBatchList, error) {
 	var list model.FoundryEventBatchList
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var err error
 		if list.State, err = tx.eventSourceState(ctx, workspaceID, connectorID, false); err != nil {
 			return err
@@ -489,8 +486,7 @@ func (s *mysqlDB) EventBacklog(ctx context.Context, connectorID string, after in
 func (s *mysqlDB) eventBatchesAbove(ctx context.Context, connectorID string, after int64, limit int) (events.Schema, []events.Batch, error) {
 	var schema events.Schema
 	var waiting []events.Batch
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var err error
 		if schema, _, err = tx.eventSourceSchema(ctx, connectorID); err != nil {
 			return err
@@ -544,8 +540,7 @@ func (s *mysqlDB) EventTable(ctx context.Context, connectorID string) (events.Sc
 	var schema events.Schema
 	var cursor int64
 	var key string
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var err error
 		if schema, cursor, err = tx.eventSourceSchema(ctx, connectorID); err != nil {
 			return err
@@ -571,8 +566,7 @@ func (s *mysqlDB) EventTable(ctx context.Context, connectorID string) (events.Sc
 // workspace, ErrNotEventSource one of another kind, and ErrConflict a hash
 // already stored.
 func (s *mysqlDB) CreateFoundryEventSourceToken(ctx context.Context, t *model.FoundryEventSourceToken, maxLive int) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var kind string
 		err := tx.db.QueryRowContext(ctx, `SELECT kind FROM connectors WHERE id=? AND workspace_id=? AND deleted_at IS NULL FOR UPDATE`,
 			t.ConnectorID, t.WorkspaceID).Scan(&kind)

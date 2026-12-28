@@ -47,7 +47,7 @@ func skipSpace(br *budgetReader) (first byte, r io.Reader, base int64, err error
 	buf := make([]byte, spaceChunk)
 	for {
 		n, err := br.Read(buf)
-		if i := slices.IndexFunc(buf[:n], func(c byte) bool { return !isSpace(c) }); i >= 0 {
+		if i := slices.IndexFunc(buf[:n], func(c byte) bool { return c != ' ' && c != '\t' && c != '\n' && c != '\r' }); i >= 0 {
 			return buf[i], io.MultiReader(bytes.NewReader(buf[i:n]), br), br.read - int64(n-i), nil
 		}
 		if errors.Is(err, io.EOF) {
@@ -58,8 +58,6 @@ func skipSpace(br *budgetReader) (first byte, r io.Reader, base int64, err error
 		}
 	}
 }
-
-func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
 // jsonRecords streams the records of one JSON text.
 type jsonRecords struct {

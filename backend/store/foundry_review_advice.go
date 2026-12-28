@@ -222,8 +222,8 @@ func (s *mysqlDB) StoreFoundryReviewAdvice(ctx context.Context, workerID string,
 				if err != nil {
 					return err
 				}
-				args = append(args, claim.LoadID, r.CardID[:], string(r.Outcome), offered, choice, nullIfEmpty(r.Rationale), cites,
-					nullIfEmpty(r.Model), nullIfEmpty(r.PromptVersion))
+				args = append(args, claim.LoadID, r.CardID[:], string(r.Outcome), offered, choice, nullString(r.Rationale), cites,
+					nullString(r.Model), nullString(r.PromptVersion))
 			}
 			if _, err := tx.db.ExecContext(ctx, query+` ON DUPLICATE KEY UPDATE load_id=load_id`, args...); err != nil {
 				return err
@@ -259,13 +259,6 @@ func adviceJSON(r model.FoundryReviewAdviceRow) (offered, choice, cites any, err
 		}
 	}
 	return offered, choice, cites, nil
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // adviceMonth is the first of the month of at, in UTC: a spend's month.

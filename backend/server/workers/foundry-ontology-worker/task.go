@@ -536,36 +536,14 @@ func (t *Task) again(ctx context.Context, gen *model.OntologyGeneration) error {
 }
 
 func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, genID string) (stop func()) {
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(t.cfg.Lease / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				err := t.queue.RenewOntologyGenerationLease(ctx, genID, t.workerID, t.cfg.Lease)
-				if errors.Is(err, store.ErrNotFound) {
-					log.From(ctx).Warn("ontology generation lease lost", "generation", genID)
-					cancel()
-					return
-				}
-				if err != nil {
-					log.From(ctx).Warn("renew ontology generation lease failed", "generation", genID, "err", err)
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	held := kit.Lease{
+		Every: t.cfg.Lease / 3, Gone: store.ErrNotFound,
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewOntologyGenerationLease(ctx, genID, t.workerID, t.cfg.Lease)
+		},
+		Lost: "ontology generation lease lost", Failed: "renew ontology generation lease failed", Attrs: []any{"generation", genID},
+	}.Hold(ctx, cancel)
+	return func() { held() }
 }
 
 // sampleDraft is a sample generation's result, with no model called: the
