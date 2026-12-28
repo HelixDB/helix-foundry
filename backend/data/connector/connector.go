@@ -216,8 +216,9 @@ type TableFailer interface {
 type Shortfaller interface {
 	Short(why string)
 	// Uncounted says the source's count could not be read, so nothing says
-	// whether the read is short. It fails only a retry of a sync that already
-	// published the table short.
+	// whether the read is short. It fails a retry, since an earlier attempt
+	// may have found the table short and been lost before it said so, but
+	// never a sync's first attempt.
 	Uncounted()
 }
 

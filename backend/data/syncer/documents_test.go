@@ -2157,6 +2157,41 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 		alone(t, attempt(f, sync))
 		whole(t, f, kind, sync)
 	})
+	for _, capture := range []connector.Capture{connector.CaptureFull, connector.CaptureCursor} {
+		t.Run(fmt.Sprintf("after a retry lost before it stored what it found short, captured by %s", capture), func(t *testing.T) {
+			kind := newPassKind(capture)
+			tables := kind.discovery.Tables // calls, people, then notes, which the first attempt leaves
+			tables[0], tables[2] = tables[2], tables[0]
+			kind.uncounted = true
+			f, sync := newNoteFixture(t, kind), newSync("sync-1")
+			f.store.fail = func(step string) error {
+				if step == "stored people" {
+					f.store.leaseOwner = "worker-2"
+				}
+				return nil
+			}
+			if err := attempt(f, sync); err == nil {
+				t.Fatal("a lost attempt succeeded")
+			}
+			kind.short, kind.uncounted = "table people is incomplete", false
+			if err := attempt(f, sync); err == nil || f.store.tables["people"].ReconciledAt == nil {
+				t.Fatalf("a lost attempt ended with %v and people = %+v", err, f.store.tables["people"])
+			}
+			f.store.fail, f.store.leaseOwner = nil, "worker-1"
+			kind.short, kind.uncounted = "", true
+			sync.Attempts = 1 // as after a worker that stopped gave its attempt back
+			alone(t, attempt(f, sync))
+			whole(t, f, kind, sync)
+		})
+	}
+	t.Run("nor on a retry that could not count what no attempt published", func(t *testing.T) {
+		kind := newPassKind(connector.CaptureFull)
+		kind.uncounted = true
+		f, sync := newNoteFixture(t, kind), newSync("sync-1")
+		sync.Attempts = 2
+		alone(t, attempt(f, sync))
+		whole(t, f, kind, sync)
+	})
 	t.Run("after a retry that could not count it", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
 		f, sync := published(t, kind, kind)
@@ -2184,7 +2219,8 @@ func TestSyncerShortUntilReadWhole(t *testing.T) {
 			if !f.syncer.reconcileDue("conn-1", due, connector.CaptureLog, 365*24*time.Hour, false) {
 				t.Fatalf("people = %+v, which owes no full read", due)
 			}
-			kind.uncounted = true
+			// Only a table read again needs a count.
+			kind.uncounted = capture == connector.CaptureFull
 			if err := attempt(f, sync); err != nil {
 				t.Fatalf("no attempt found people short: %v", err)
 			}

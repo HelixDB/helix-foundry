@@ -1279,14 +1279,26 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		var short []string
 		for _, table := range tables {
 			p := r.previous[table.Name]
+			ours := p != nil && p.SyncID == r.sync.ID
+			// An attempt lost before it stored a shortfall left no trace of
+			// it, so no retry succeeds on a read nothing was held against. A
+			// worker that stops gives its attempt back, so the count of
+			// attempts alone doesn't tell a retry.
+			retry := ours || r.sync.Attempts > 1
 			var why string
 			switch w := rows[table.Name].(type) {
 			case *discard:
+				if w.short == "" && w.uncounted {
+					w.short = uncountedRetry
+				}
 				why = w.short
 			case *passWriter:
+				if w.short == "" && w.uncounted && retry {
+					w.short = uncountedRetry
+				}
 				why = w.short
 			}
-			if why != "" && p != nil && p.SyncID == r.sync.ID {
+			if why != "" && ours {
 				r.shortTable(table.Name, why)
 				short = append(short, table.Name)
 			}
@@ -1356,6 +1368,10 @@ func (r *run) shortTable(table, why string) {
 		r.settle = append(r.settle, table)
 	}
 }
+
+// uncountedRetry fails a retry whose source couldn't be counted
+// (connector.Shortfaller).
+const uncountedRetry = "the source's count of its rows could not be read, and an earlier attempt of this sync may have found rows missing"
 
 // passWriter is a table's snapshot in a full read, keeping the error that
 // stopped it, so a limit names its table, and what of its stored rows the
@@ -1502,8 +1518,9 @@ func (w *passWriter) keep(err error) error {
 // discard takes the rows of a table a pass reads that an earlier attempt
 // of the sync already published: read from the source all the same.
 type discard struct {
-	progress *progress
-	short    string
+	progress  *progress
+	short     string
+	uncounted bool
 }
 
 func (d *discard) Write(map[string]any) error { d.progress.read(); return nil }
@@ -1513,8 +1530,8 @@ func (d *discard) WriteJSON([]byte) error     { d.progress.read(); return nil }
 // what it published may miss the same rows (connector.Shortfaller).
 func (d *discard) Short(why string) { d.short = why }
 
-// Uncounted changes nothing: the table kept owes no full read (run.done).
-func (d *discard) Uncounted() {}
+// Uncounted keeps that nothing says whether what was published is short.
+func (d *discard) Uncounted() { d.uncounted = true }
 
 // FailTable drops nothing: the table is already published.
 func (d *discard) FailTable(*connector.TableLimitError) error { return nil }
@@ -1768,9 +1785,6 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		Columns: jsonArray(columns), PrimaryKey: jsonArray(written.PrimaryKey), ForeignKeys: jsonArray(written.ForeignKeys),
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: reconciled, ContentDigest: digest, ReconciledAt: &reconciled,
 		SourceScope: r.scopes[table.Name],
-	}
-	if pw.short == "" && pw.uncounted && r.owes(table.Name) {
-		pw.short = "an earlier attempt read fewer rows than the source counts, and the count could not be read again to check this one"
 	}
 	if pw.short != "" {
 		r.shortTable(table.Name, pw.short)
