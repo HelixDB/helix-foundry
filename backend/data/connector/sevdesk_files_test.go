@@ -1,14 +1,17 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,6 +144,102 @@ func TestSevdeskFiles(t *testing.T) {
 	}
 	if !slices.Equal(asked, []string{"/Invoice/4/getPdf?download=true&preventSendBy=true"}) {
 		t.Fatalf("asked %v", asked)
+	}
+}
+
+// getPdf is asked only for invoices already sent; the others are counted.
+func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
+	const sent = "2024-04-11T00:00:00+02:00"
+	for _, tc := range []struct {
+		name, status, kind, sendDate string
+		asked                        bool
+	}{
+		{"open", "200", "RE", "", true},
+		{"partially paid", "750", "RE", "", true},
+		{"paid", "1000", "RE", sent, true},
+		{"reminder", "200", "MA", sent, true},
+		{"draft", "100", "RE", "", false},
+		{"draft again after sending", "100", "RE", sent, false},
+		{"deactivated recurring", "50", "WKR", "", false},
+		{"active recurring", "200", "WKR", "", false},
+		{"unknown status", "300", "RE", "", false},
+		{"no status", "", "RE", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newSevdeskAccount(t)
+			row := map[string]any{"invoiceDate": sevdeskAt(1_700_000_000), "status": tc.status, "invoiceType": tc.kind}
+			if tc.sendDate != "" {
+				row["sendDate"] = tc.sendDate
+			}
+			a.put("/Invoice", sevdeskDoc("Invoice", 2, 1_700_000_000, 1_700_000_000, row))
+			a.files = map[string]string{"/Invoice/2/getPdf": "%PDF-1.7"}
+			var logs bytes.Buffer
+			before := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(before)
+			docs := &sevdeskDocs{held: map[string]string{}}
+			src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+			if _, err := sevdeskTestKind(t, a.serve()).SyncDocuments(context.Background(), src, Table{Name: "invoices"}, &sevdeskRows{}, docs); err != nil {
+				t.Fatal(err)
+			}
+			if got := a.requests("/Invoice/2/getPdf") > 0; got != tc.asked {
+				t.Errorf("asked for the PDF: %v, want %v", got, tc.asked)
+			}
+			if got := strings.Contains(logs.String(), "unsent=1"); got == tc.asked {
+				t.Errorf("counted as unsent: %v; log %s", got, logs.String())
+			}
+		})
+	}
+}
+
+// Unsent invoices count neither as failed downloads nor toward the change
+// cap; a held PDF of one is offered to Want and taken back.
+func TestSevdeskUnsentInvoicesLimits(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	invoice := func(id int, status string) map[string]any {
+		return sevdeskDoc("Invoice", id, now.Unix(), now.Unix(), map[string]any{"status": status, "invoiceType": "RE"})
+	}
+	src := Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"files":true}`)}
+	read := func(t *testing.T, held map[string]string, rows ...map[string]any) (*sevdeskAccount, *sevdeskChangeDocs) {
+		a := newSevdeskAccount(t)
+		a.put("/Invoice", rows...)
+		a.put("/Contact", sevdeskDoc("Contact", 1, now.Unix(), now.Unix(), nil))
+		docs := &sevdeskChangeDocs{sevdeskDocs: sevdeskDocs{held: held}}
+		cursor := sevdeskCursorJSON(t, "77", now.Add(-time.Hour), "invoices")
+		a.files = map[string]string{"/Invoice/2000/getPdf": "%PDF-1.7"}
+		for i := range sevdeskFileFailures + 1 {
+			a.status["/Invoice/"+strconv.Itoa(10+2*i)+"/getPdf"] = http.StatusForbidden
+		}
+		if _, err := sevdeskTestKind(t, a.serve()).Changes(ctx, src, sevdeskTablesNamed("invoices"), cursor, docs); err != nil {
+			t.Fatal(err)
+		}
+		return a, docs
+	}
+
+	rows := []map[string]any{invoice(2000, "200")}
+	for i := range 1001 {
+		rows = append(rows, invoice(i+1, "100"))
+	}
+	a, docs := read(t, map[string]string{"7": "old"}, rows...)
+	if len(docs.resets) != 0 || a.requests("/Invoice/2000/getPdf") != 1 || !slices.Equal(docs.put, []string{"2000"}) {
+		t.Errorf("1,001 drafts: resets %v, put %v", docs.resets, docs.put)
+	}
+	if !slices.Equal(docs.wanted, []string{"2000", "7"}) || !slices.Equal(docs.dropped, []string{"7"}) {
+		t.Errorf("held draft: wanted %v, dropped %v", docs.wanted, docs.dropped)
+	}
+
+	// Drafts between refused downloads neither add to the row nor end it.
+	rows = nil
+	for i := range sevdeskFileFailures + 1 {
+		rows = append(rows, invoice(10+2*i, "200"), invoice(11+2*i, "100"))
+	}
+	a, docs = read(t, map[string]string{}, rows...)
+	asked := 0
+	for i := range sevdeskFileFailures + 1 {
+		asked += a.requests("/Invoice/" + strconv.Itoa(10+2*i) + "/getPdf")
+	}
+	if asked != sevdeskFileFailures || len(docs.wanted) != sevdeskFileFailures+1 {
+		t.Errorf("asked for %d refused files, wanted %v", asked, docs.wanted)
 	}
 }
 

@@ -987,9 +987,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         With receipt and invoice files on, Foundry keeps up to the newest 1,000
-        voucher PDFs and the newest 1,000 non-draft invoice PDFs. Each is read
-        as a document once, and again only when it changes. Receipts stored as
-        images are left out.
+        voucher PDFs and the newest 1,000 PDFs of invoices already sent. Each is
+        read as a document once, and again only when it changes. Drafts, other
+        unsent invoices and receipts stored as images are left out.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

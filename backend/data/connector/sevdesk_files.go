@@ -23,7 +23,7 @@ var (
 	sevdeskVoucherFiles = Stream{Name: "voucher_files", Table: "vouchers", Title: "Voucher receipts", Format: PDF,
 		Description: "The PDF receipt attached to each voucher, under the voucher's id; a receipt that is an image is left out."}
 	sevdeskInvoiceFiles = Stream{Name: "invoice_files", Table: "invoices", Title: "Invoice PDFs", Format: PDF,
-		Description: "The PDF of each invoice that is no draft, under the invoice's id, as sevdesk renders it."}
+		Description: "The PDF of each invoice already sent, under the invoice's id, as sevdesk renders it."}
 )
 
 // sevdeskFileFailures failed downloads in a row stop requests for the stream.
@@ -55,6 +55,7 @@ type sevdeskFile struct {
 type sevdeskFiles struct {
 	stream string
 	files  []sevdeskFile
+	unsent int // invoices left out because they were never sent
 }
 
 func sevdeskFilesOf(table string) *sevdeskFiles {
@@ -85,8 +86,8 @@ func (f *sevdeskFiles) add(row map[string]any) {
 		file.version, file.path = doc, "/Document/"+url.PathEscape(doc)+"/download"
 		file.title, day = str("description"), str("voucher_date")
 	case sevdeskInvoiceFiles.Name:
-		// A draft (100) has no final PDF.
-		if str("status") == "100" {
+		if !sevdeskSent(str("status"), str("invoice_type"), str("send_date")) {
+			f.unsent++
 			f.gone(file.id)
 			return
 		}
@@ -111,6 +112,18 @@ func (f *sevdeskFiles) add(row map[string]any) {
 	f.files = append(f.files, file)
 }
 
+// sevdeskSent reports whether an invoice was already sent. getPdf can mark
+// an invoice as sent, so it is asked for no other: not for drafts (100),
+// deactivated recurring invoices (50) or a status sevdesk adds later. An
+// active recurring invoice (WKR) is only the template of those it sends.
+func sevdeskSent(status, kind, sendDate string) bool {
+	switch status {
+	case "200", "750", "1000":
+		return kind != "WKR" || sendDate != ""
+	}
+	return false
+}
+
 // gone notes a row that names no file.
 func (f *sevdeskFiles) gone(id string) {
 	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
@@ -120,6 +133,9 @@ func (f *sevdeskFiles) gone(id string) {
 // copy. Even after downloads stop, Want marks the rest for retention.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
+	if f.unsent > 0 {
+		slog.InfoContext(ctx, "sevdesk invoices without a PDF, as never sent", "stream", f.stream, "unsent", f.unsent)
+	}
 	failed, missed, skipped := 0, 0, 0
 	defer func() {
 		if missed+skipped > 0 {
