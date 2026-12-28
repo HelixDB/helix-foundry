@@ -146,8 +146,7 @@ WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, args...); err != nil {
 // deleted (expireFoundryLoads), as the app's days leaving the window do.
 // ErrNotFound means the workspace has no such live connector.
 func (s *mysqlDB) DeleteConnector(ctx context.Context, workspaceID, id string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		ontologies, err := tx.lockLiveFoundryOntologies(ctx, workspaceID)
 		if err != nil {
 			return err
@@ -214,8 +213,7 @@ WHERE set_id IN (`+idPlaceholders(len(sets))+`) AND status='deleted' AND source_
 // retries once it ends. None starts reading again: a sync of a workspace
 // being deleted fails at its start (syncer.Run).
 func (s *mysqlDB) DeleteWorkspaceConnectors(ctx context.Context, workspaceID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var live bool
 		if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connectors c
   JOIN connector_syncs s ON s.connector_id = c.id AND s.active_key IS NOT NULL WHERE c.workspace_id=?)`, workspaceID).Scan(&live); err != nil {

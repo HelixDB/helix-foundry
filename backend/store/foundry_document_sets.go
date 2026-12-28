@@ -62,8 +62,7 @@ const foundryLiveDocumentSetIDs = `SELECT s.id FROM foundry_document_sets s WHER
 // collation, which ignores case and accents); ErrNotFound means the
 // workspace is gone.
 func (s *mysqlDB) CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max int) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, set.WorkspaceID); err != nil {
 			return err
 		}
@@ -141,8 +140,7 @@ func (s *mysqlDB) ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID
 // means another of its live sets has the new name; ErrConnectorOwned means
 // a connector owns the set.
 func (s *mysqlDB) UpdateFoundryDocumentSet(ctx context.Context, workspaceID, id string, update model.FoundryDocumentSetUpdate) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if update.Name != nil {
 			if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 				return err
@@ -186,8 +184,7 @@ WHERE id=?`, update.Name, update.Description, id)
 // no live set with this id; ErrConnectorOwned means a connector owns it, and
 // it lives as long as the connector.
 func (s *mysqlDB) DeleteFoundryDocumentSet(ctx context.Context, workspaceID, id string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryDocumentSet(ctx, workspaceID, id); err != nil {
 			return err
 		}
