@@ -12,13 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/ports"
-	"github.com/helixdb/helix-foundry/backend/sample"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
+	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-notify-worker"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
-	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/workers/foundry-notify-worker"
 )
 
 // notificationID hands out FN-1, FN-2, …, across the tests, as id.New

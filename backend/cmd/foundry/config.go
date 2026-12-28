@@ -16,10 +16,10 @@ import (
 	"github.com/knadh/koanf/providers/structs"
 	"github.com/knadh/koanf/v2"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/local"
-	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // Config is a standalone install's configuration: Foundry's own, under the

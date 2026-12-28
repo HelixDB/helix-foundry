@@ -13,7 +13,7 @@ import { handleSharedDashboard } from "../../mock/routes/dashboards";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { config, db, resetState } from "../../mock/state";
 
-// The mock's dashboards behave as the backend's (backend/api/dashboards.go,
+// The mock's dashboards behave as the backend's (backend/server/api/dashboards.go,
 // backend/dashboard): every member sees them, a member changes only their
 // own unpinned ones, owners and admins pin and publish, edits name the
 // revision read, tiles are read through the load's :read as the caller, and

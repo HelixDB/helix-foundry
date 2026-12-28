@@ -122,7 +122,7 @@ VALUES (?, ?, ?, ?, NOW(6) - INTERVAL 2 HOUR)`, id26("RP-"+old), f.ontology.Work
 }
 
 // plan is a reload of the load's version FV-<tag> selecting subs, as
-// ontologyagent.PlanReload makes one of reloadTOML's reading: a table a
+// engine.PlanReload makes one of reloadTOML's reading: a table a
 // selected subgraph reads is read fresh, one only others read is held, and
 // refunds, which no mapping reads, carried.
 func (f reloadFixture) plan(t *testing.T, subs ...string) *model.FoundryReloadPlan {

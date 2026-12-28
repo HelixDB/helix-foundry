@@ -3,7 +3,7 @@ package llm
 import (
 	"fmt"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // Pricer prices a model's calls, in nano-USD per token, as Settings › AI

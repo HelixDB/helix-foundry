@@ -6,10 +6,10 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/sourceaccess"
+	"github.com/helixdb/helix-foundry/backend/data/sourceaccess"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 const (

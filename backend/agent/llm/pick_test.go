@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/helixdb/helix-foundry/backend/ai"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/workspace/ai"
 )
 
 // offered is offers by name, each with its efforts and whether it is the default.
@@ -90,7 +90,7 @@ func TestOffers(t *testing.T) {
 	// Helix's Claude with Helix's OpenAI beside it: OpenAI's rows follow,
 	// each on OpenAI, at its row's efforts whatever the default's probe
 	// found.
-	key := ontologyagent.NewModelKey("sk-helix")
+	key := engine.NewModelKey("sk-helix")
 	extra := claude
 	extra.Extras = []ai.Extra{{Provider: ai.OpenAI{}, Key: key}}
 	withExtra := Offers(extra, catalog)
@@ -167,7 +167,7 @@ func TestOffered(t *testing.T) {
 func TestNewSendsThePick(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
-	key := ontologyagent.NewModelKey("k")
+	key := engine.NewModelKey("k")
 	claude := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: every(ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}})}, Key: key}
 
 	plain, err := New(claude, catalog, Pick{})
@@ -277,7 +277,7 @@ func TestNewOnAnExtra(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
 	claude := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: every(ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}})},
-		Key: ontologyagent.NewModelKey("sk-ant"), Extras: []ai.Extra{{Provider: ai.OpenAI{}, Key: ontologyagent.NewModelKey("sk-openai")}}}
+		Key: engine.NewModelKey("sk-ant"), Extras: []ai.Extra{{Provider: ai.OpenAI{}, Key: engine.NewModelKey("sk-openai")}}}
 	b, err := New(claude, catalog, Pick{Model: "gpt-6-luna"})
 	require.NoError(t, err)
 	rm := b.Model.(*responsesModel)
@@ -298,7 +298,7 @@ func TestNewOnAnExtra(t *testing.T) {
 	// Claude beside an OpenAI default: Opus 5.5 always thinks, so no pick is
 	// its least, in Low's room.
 	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})},
-		Extras: []ai.Extra{{Provider: ai.Anthropic{}, Key: ontologyagent.NewModelKey("sk-ant")}}}
+		Extras: []ai.Extra{{Provider: ai.Anthropic{}, Key: engine.NewModelKey("sk-ant")}}}
 	b, err = New(openai, catalog, Pick{Model: "claude-opus-5-5"})
 	require.NoError(t, err)
 	am := b.Model.(*anthropicModel)

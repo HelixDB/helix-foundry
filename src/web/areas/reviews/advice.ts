@@ -52,7 +52,7 @@ import {
 // from the quotes): it shows only while the card offers exactly the
 // choices the model was offered, as "model", unmeasured and never batched.
 // This is the only gate on what model advice shows; the backend's port of
-// these abstentions (backend/reviewadvice Why) decides only what it pays
+// these abstentions (backend/ontology/reviewadvice Why) decides only what it pays
 // for, so whatever it sends anywhere else is ignored.
 
 /** A card a person decides in the walkthrough. */

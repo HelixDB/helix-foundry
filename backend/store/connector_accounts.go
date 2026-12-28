@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // accountBrokenSync is the error a sync queued for a connector whose account
