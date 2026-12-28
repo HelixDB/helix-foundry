@@ -43,8 +43,7 @@ const ontologyPlanColumns = `id, workspace_id, ontology_id, state, revision, pla
 // (ProposedPlanTTL from now). ErrNotFound means the ontology is gone.
 // Validating the plan itself is package draftplan's.
 func (s *mysqlDB) CreateOntologyPlan(ctx context.Context, p *model.OntologyPlan) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockLiveFoundryOntology(ctx, p.WorkspaceID, p.OntologyID); err != nil {
 			return err
 		}
@@ -418,8 +417,7 @@ func (s *mysqlDB) AdvanceOntologyPlan(ctx context.Context, args model.AdvanceArg
 		return nil, err
 	}
 	var out *model.OntologyPlan
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -677,18 +675,6 @@ func scanOntologyPlan(scanner rowScanner) (*model.OntologyPlan, error) {
 		p.ExpiresAt = &expiresAt.Time
 	}
 	return &p, nil
-}
-
-// marshalOrNil is v's JSON as a query argument, nil for a nil v.
-func marshalOrNil[T any](v *T) (any, error) {
-	if v == nil {
-		return nil, nil
-	}
-	raw, err := json.Marshal(*v)
-	if err != nil {
-		return nil, err
-	}
-	return string(raw), nil
 }
 
 // deref is *p as a query argument; nil for a nil p.

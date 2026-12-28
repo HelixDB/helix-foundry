@@ -63,7 +63,7 @@ export type MockGrantee = {
   visibility: (ontologyId: string) => Visibility;
   // The subgraphs of an ontology its subgraph grants (its own and its
   // teams') give anything of now: those it is told of while it holds part
-  // of the ontology's load (granteeSubgraphs).
+  // of the ontology's load (granteeVersionSubgraphs).
   subgraphs: (ontologyId: string) => string[];
   // The part of the admitted ontology's load it holds, to keep with a
   // question; whether its grants still hold such a part.

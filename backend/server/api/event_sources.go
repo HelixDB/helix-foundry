@@ -772,12 +772,7 @@ func eventSourceError(op, connectorID string, err error) error {
 // eventPrecondition is a FAILED_PRECONDITION with the reason front ends tell
 // it apart by.
 func eventPrecondition(reason, msg string) error {
-	st := status.New(codes.FailedPrecondition, msg)
-	detail, err := st.WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: eventErrorDomain})
-	if err != nil {
-		return st.Err()
-	}
-	return detail.Err()
+	return refusal(codes.FailedPrecondition, eventErrorDomain, reason, msg, nil)
 }
 
 // eventLimited is a RESOURCE_EXHAUSTED saying, in its RetryInfo, when to send again.

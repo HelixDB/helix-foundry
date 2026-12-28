@@ -250,7 +250,7 @@ func csvType(v string) Type {
 	switch {
 	case strings.EqualFold(v, "true"), strings.EqualFold(v, "false"):
 		return TypeBoolean
-	case isIntText(v):
+	case isNatural(strings.TrimPrefix(v, "-")): // -?(0|[1-9][0-9]*)
 		if _, err := strconv.ParseInt(v, 10, 64); err == nil {
 			return TypeInteger
 		}
@@ -261,9 +261,6 @@ func csvType(v string) Type {
 	}
 	return TypeString
 }
-
-// isIntText matches -?(0|[1-9][0-9]*).
-func isIntText(v string) bool { return isNatural(strings.TrimPrefix(v, "-")) }
 
 // isNatural matches 0|[1-9][0-9]*.
 func isNatural(v string) bool { return v != "" && (v[0] != '0' || len(v) == 1) && allDigits(v) }

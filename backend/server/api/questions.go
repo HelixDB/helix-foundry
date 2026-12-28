@@ -86,8 +86,8 @@ func (s *Service) AskFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoundryQuestionRequest) (*foundryv1.FoundryQuestionResponse, error) {
 	question := strings.TrimSpace(req.GetQuestion())
 	switch {
-	case req.GetClientToken() == "" || len(req.GetClientToken()) > maxClientTokenLength:
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	case !clientTokenTaken(req.GetClientToken()):
+		return nil, errClientToken
 	case question == "" || !utf8.ValidString(question) || utf8.RuneCountInString(question) > maxQuestionChars:
 		return nil, status.Errorf(codes.InvalidArgument, "question is required, at most %d characters", maxQuestionChars)
 	}
@@ -258,7 +258,7 @@ func questionScopeOf(sent *foundryv1.FoundryQuestionScope) (foundrymodel.Questio
 // version versionID can't be asked with, in this order:
 //   - where choosing subgraphs is off (foundry.ontology.split_subgraphs);
 //   - to a grantee holding part of the load (partial) that its subgraph
-//     grants tell no subgraph of (granteeSubgraphs), in one answer whatever
+//     grants tell no subgraph of (granteeVersionSubgraphs), in one answer whatever
 //     it names, so a pick never probes for the names of subgraphs of what
 //     it doesn't hold: it asks with auto or all;
 //   - on a version without subgraphs;

@@ -58,8 +58,7 @@ func (s *mysqlDB) QueueFoundryReload(ctx context.Context, workspaceID, ontologyI
 		return nil, fmt.Errorf("a reload needs a selection")
 	}
 	var queued *model.FoundryGraphJob
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -550,8 +549,7 @@ func (s *mysqlDB) RecordFoundryReloadRemap(ctx context.Context, jobID, workerID,
 		}
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
 			return err
 		}

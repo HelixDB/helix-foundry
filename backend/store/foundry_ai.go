@@ -66,8 +66,7 @@ func (s *mysqlDB) CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIC
 	if c.Secret != nil {
 		ciphertext, keyID = c.Secret.Ciphertext, c.Secret.KeyID
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryAIWorkspace(ctx, c.WorkspaceID); err != nil {
 			return err
 		}
@@ -144,8 +143,7 @@ func (s *mysqlDB) ClaimFoundryAIProbe(ctx context.Context, owner string, lease t
 		return nil, fmt.Errorf("invalid foundry ai probe claim")
 	}
 	var claimed *model.FoundryAIConfig
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ai_configs SET probe_state='failed', probe_failure='unavailable',
   probe_detail='none', probe_owner=NULL, probe_until=NULL, probed_at=NOW(6), `+dropFoundryAISecret+`
 WHERE probe_state='running' AND probe_until < NOW(6) AND probe_attempts >= ?`, maxAttempts); err != nil {
@@ -211,8 +209,7 @@ func (s *mysqlDB) FinishFoundryAIProbe(ctx context.Context, configID, owner stri
 		report = string(outcome.Report)
 	}
 	var state model.FoundryAIProbeState
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var workspaceID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id FROM foundry_ai_configs
 WHERE id=? AND probe_state='running' AND probe_owner=?`, configID, owner).Scan(&workspaceID); err != nil {
@@ -284,8 +281,7 @@ func (s *mysqlDB) ActivateFoundryAIDefault(ctx context.Context, workspaceID, use
 	if workspaceID == "" || userID == "" {
 		return fmt.Errorf("invalid foundry ai default activation")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryAIWorkspace(ctx, workspaceID); err != nil {
 			return err
 		}
