@@ -232,6 +232,7 @@ func TestMollieSettlementRead(t *testing.T) {
 	}
 }
 
+// Fields the source inventory excludes stay in the fixtures and must not appear.
 func TestMollieProjectsNestedFields(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := func(key, row string) {
@@ -278,13 +279,12 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"payments": `{"id":"tr_a","profile_id":"pfl_a","authorized_at":"2026-01-02T03:04:05+00:00","due_date":"2026-01-09","country_code":"DE",` +
-			`"metadata":{"k":"v"},"lines":[{"sku":"x"}],"status_reason_code":"c","status_reason_message":"m","billing_address":{"city":"Berlin"},` +
-			`"details_due_date":"2026-01-09","details_failure_reason":"r","details_vouchers":[{"issuer":"i"}],"details_shipping_address":{"country":"DE"}}`,
-		"balances": `{"id":"bal_a","transfer_frequency":"daily","transfer_destination_type":"bank-account","transfer_destination_bank_account":"DE00",` +
+			`"status_reason_code":"c","details_due_date":"2026-01-09","details_failure_reason":"r"}`,
+		"balances": `{"id":"bal_a","transfer_frequency":"daily","transfer_destination_type":"bank-account",` +
 			`"transfer_threshold_value":5.00,"transfer_threshold_currency":"EUR"}`,
-		"invoices":             `{"id":"inv_a","lines":[{"count":1}]}`,
-		"refunds":              `{"id":"re_a","profile_id":"pfl_a","metadata":"m","external_reference_id":"x1","external_reference_type":"acquirer-reference"}`,
-		"captures":             `{"id":"cpt_a","payment_id":"tr_a","shipment_id":"shp_a","metadata":"m"}`,
+		"invoices":             `{"id":"inv_a"}`,
+		"refunds":              `{"id":"re_a","profile_id":"pfl_a","external_reference_id":"x1","external_reference_type":"acquirer-reference"}`,
+		"captures":             `{"id":"cpt_a","payment_id":"tr_a","shipment_id":"shp_a"}`,
 		"balance_transactions": `{"id":"baltr_a","balance_id":"bal_a","context_fee_id":"fee_a","context_fee_type":"payment-fee"}`,
 	} {
 		var expected map[string]any
