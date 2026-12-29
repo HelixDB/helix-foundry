@@ -219,8 +219,9 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 	})
 	t.Run("the sales report is read before the reads made apart", func(t *testing.T) {
 		s := shopifyFullStore(t)
-		sinks := map[string]RowWriter{shopifySales: &failingSink{}, shopifyShipmentLines: &failingSink{}}
-		_, err := shopifyTestKind(t, s).SyncPass(t.Context(), shopifySalesSource(s), []Table{shopifySessionsTable(),
+		s.scopes = append(slices.Clone(shopifyAllScopes), "read_reports")
+		sinks := map[string]RowWriter{shopifySessions: &failingSink{}, shopifyShipmentLines: &failingSink{}}
+		_, err := shopifyTestKind(t, s).SyncPass(t.Context(), shopifySource(s), []Table{shopifySessionsTable(),
 			shopifyTableNamed(shopifyShipmentLines).table()}, sinks, noDocuments{})
 		if err != nil {
 			t.Fatal(err)
