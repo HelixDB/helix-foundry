@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/server/workers/kit"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/ai"
@@ -91,27 +92,17 @@ func (a *assessor) run(ctx context.Context, claimed *model.FoundryWorkflowAssess
 	logger := log.From(ctx).With("run", claimed.RunID, "workspace", claimed.WorkspaceID, "attempt", claimed.Attempts)
 	attemptCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	renewed := make(chan struct{})
-	go func() {
-		defer close(renewed)
-		ticker := time.NewTicker(a.cfg.Lease / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-attemptCtx.Done():
-				return
-			case <-ticker.C:
-				if err := a.db.RenewFoundryWorkflowRunAssessment(attemptCtx, claimed.RunID, a.owner, a.cfg.Lease); errors.Is(err, foundrystore.ErrNotFound) {
-					// Its run went, or another worker took it.
-					cancel()
-					return
-				}
-			}
-		}
-	}()
+	// Gone: its run went, or another worker took it.
+	stopRenewing := kit.Lease{
+		Every: a.cfg.Lease / 3,
+		Gone:  foundrystore.ErrNotFound,
+		Renew: func(ctx context.Context) error {
+			return a.db.RenewFoundryWorkflowRunAssessment(ctx, claimed.RunID, a.owner, a.cfg.Lease)
+		},
+	}.Hold(attemptCtx, cancel)
 	outcome := a.attempt(attemptCtx, claimed)
 	cancel()
-	<-renewed
+	stopRenewing()
 	finishCtx, done := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer done()
 	switch err := a.db.FinishFoundryWorkflowRunAssessment(finishCtx, claimed.RunID, a.owner, outcome); {

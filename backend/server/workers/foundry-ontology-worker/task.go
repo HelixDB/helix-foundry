@@ -261,30 +261,13 @@ func (t *Task) drain(ctx context.Context) bool {
 // own goroutine, which frees the slot as it ends; it reports whether it
 // claimed any.
 func (t *Task) fill(ctx context.Context, l lane) bool {
-	claimed := false
-	for ctx.Err() == nil {
-		select {
-		case l.slots <- struct{}{}:
-		default:
-			return claimed
-		}
+	return kit.Drain(ctx, l.slots, &t.running, "claim ontology generation failed", func(ctx context.Context) (func(context.Context), error) {
 		gen, err := t.queue.ClaimOntologyGeneration(ctx, t.workerID, t.cfg.Lease, l.kind)
 		if err != nil || gen == nil {
-			<-l.slots
-			if err != nil {
-				log.From(ctx).Error("claim ontology generation failed", "err", err)
-			}
-			return claimed
+			return nil, err
 		}
-		claimed = true
-		t.running.Add(1)
-		go func() {
-			defer t.running.Done()
-			defer func() { <-l.slots }()
-			t.process(ctx, gen)
-		}()
-	}
-	return claimed
+		return func(ctx context.Context) { t.process(ctx, gen) }, nil
+	})
 }
 
 // answerOverdue answers, with the agent's defaults
