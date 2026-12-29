@@ -1734,13 +1734,18 @@ type passKind struct {
 
 func (k *passKind) Counts(table string) bool { return table != "notes" }
 
-func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
+func (k *passKind) SyncPass(ctx context.Context, src connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
 	docs connector.DocumentWriter) ([]connector.Table, error) {
 	var names []string
 	for _, t := range tables {
 		names = append(names, t.Name)
 	}
 	k.passes = append(k.passes, names)
+	if src.BeforeCount != nil {
+		if err := src.BeforeCount(); err != nil {
+			return nil, err
+		}
+	}
 	if k.reading != nil {
 		k.reading()
 	}

@@ -199,12 +199,25 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				again = append(again, table.Name)
 			}
 		}
+		var markErr error
+		marked := false
+		passSource := src
 		if len(again) > 0 {
-			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, again, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-				return published(err, "owe tables "+strings.Join(again, ", ")+" a reconcile")
+			passSource.BeforeCount = func() error {
+				marked = true
+				if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, again, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+					markErr = published(err, "owe tables "+strings.Join(again, ", ")+" a reconcile")
+				}
+				return markErr
 			}
 		}
-		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
+		written, err := pass.SyncPass(ctx, passSource, tables, rows, r.docs)
+		if markErr != nil {
+			return markErr
+		}
+		if !marked {
+			again = nil
+		}
 		var kept []*model.ConnectorTable
 		var found []string // short, and not yet stored as such
 		for _, table := range tables {

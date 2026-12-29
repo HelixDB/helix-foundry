@@ -519,6 +519,11 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	canCount := c.granted("read_all_orders")
 	counted := len(checked) > 0 && canCount
 	if counted {
+		if src.BeforeCount != nil {
+			if err := src.BeforeCount(); err != nil {
+				return tables, err
+			}
+		}
 		plain := write
 		write = func(table string, row map[string]any) error {
 			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {

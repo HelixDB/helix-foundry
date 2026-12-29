@@ -69,7 +69,7 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 	if pw.short != "" {
 		r.shortTable(table.Name, pw.short)
 		row.ReconciledAt = nil
-	} else if pw.uncounted {
+	} else if pw.uncounted && !pw.countUnavailable {
 		// Nothing says it is whole, so a retry reads it again rather than
 		// keep it; the sync's end settles it.
 		r.settle = append(r.settle, table.Name)

@@ -777,6 +777,39 @@ func TestShopifyShortOrders(t *testing.T) {
 		}
 	})
 
+	t.Run("a reclaimed published read without read_all_orders owes no count", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "stored orders" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || f.store.tables["orders"] == nil {
+			t.Fatalf("first attempt: err = %v, orders = %v", err, f.store.tables["orders"])
+		}
+		if f.store.tables["orders"].ReconciledAt == nil {
+			t.Error("publishing a read without count access left count debt")
+		}
+		f.store.fail = func(step string) error {
+			if strings.HasPrefix(step, "owed ") {
+				t.Errorf("retry without count access marked debt: %s", step)
+				return fmt.Errorf("attempt stopped after marking debt")
+			}
+			return nil
+		}
+		f.store.leaseOwner, sync.Attempts, sync.Reclaimed = "worker-1", 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
 	// The retry reads the same rows, which only Shopify's count can clear.
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"fails": func(s *shopifyFakeStore) {
