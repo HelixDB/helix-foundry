@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -281,8 +282,9 @@ func mollieValue(data json.RawMessage, typ string) (value any, ok bool) {
 		var b bool
 		return data, json.Unmarshal(data, &b) == nil
 	case "array":
-		var list []string
-		return data, json.Unmarshal(data, &list) == nil
+		var list []*string
+		err := json.Unmarshal(data, &list)
+		return data, err == nil && !slices.Contains(list, nil)
 	}
 	var s string
 	if json.Unmarshal(data, &s) != nil {
@@ -292,8 +294,11 @@ func mollieValue(data json.RawMessage, typ string) (value any, ok bool) {
 		return nil, true
 	}
 	if typ == "number" {
-		var n float64
-		return json.Number(s), json.Unmarshal([]byte(s), &n) == nil && s != "null"
+		// The writer encodes the literal as it is, so it must be a JSON number
+		// without padding, and a finite one.
+		_, encodeErr := json.Marshal(json.Number(s))
+		_, rangeErr := strconv.ParseFloat(s, 64)
+		return json.Number(s), encodeErr == nil && rangeErr == nil
 	}
 	return s, true
 }

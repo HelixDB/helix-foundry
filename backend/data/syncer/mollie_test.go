@@ -307,6 +307,9 @@ func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"_embedded":{"disputes":[%s]},"_links":%s}`, rows, links)
 	}
+	transfers := func(ids string) string {
+		return `{"_embedded":{"unmatched-credit-transfers":[{"id":"row_a","paymentIds":` + ids + `}]},"_links":{}}`
+	}
 	for name, bad := range map[string]struct{ first, second string }{
 		"invalid id on the second page":   {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"../x"}`, "")},
 		"invalid link on the second page": {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"row_b"}`, "https://other.example/v2/disputes?from=row_c")},
@@ -317,8 +320,17 @@ func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
 		"amount value not numeric":        {page(`{"id":"row_a","amount":{"value":"x","currency":"EUR"}}`, ""), ""},
 		"reason as text":                  {page(`{"id":"row_a","reason":"x"}`, ""), ""},
 		"status as an object":             {page(`{"id":"row_a","status":{}}`, ""), ""},
+		"amount value padded":             {page(`{"id":"row_a","amount":{"value":" 15 ","currency":"EUR"}}`, ""), ""},
+		"amount value null as text":       {page(`{"id":"row_a","amount":{"value":"null","currency":"EUR"}}`, ""), ""},
+		"amount value not finite":         {page(`{"id":"row_a","amount":{"value":"1e999","currency":"EUR"}}`, ""), ""},
+		"null payment id":                 {transfers(`[null]`), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			table, path := "disputes", "/v2/disputes"
+			good := page(`{"id":"row_a","amount":{"value":"9.00","currency":"EUR"}}`, "")
+			if name == "null payment id" {
+				table, path, good = "unmatched_credit_transfers", "/v2/unmatched-credit-transfers", transfers(`["tr_a"]`)
+			}
 			var later atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				value := "9.00"
@@ -327,16 +339,20 @@ func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/v2/permissions":
-					fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true}]},"_links":{}}`)
-				case "/v2/disputes":
+					fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
+				case path:
 					switch {
 					case !later.Load():
-						fmt.Fprint(w, page(`{"id":"row_a","amount":{"value":"9.00","currency":"EUR"}}`, ""))
+						fmt.Fprint(w, good)
 					case r.URL.Query().Get("from") == "":
 						fmt.Fprint(w, bad.first)
 					default:
 						fmt.Fprint(w, bad.second)
 					}
+				case "/v2/disputes":
+					fmt.Fprint(w, page("", ""))
+				case "/v2/unmatched-credit-transfers":
+					fmt.Fprint(w, `{"_embedded":{"unmatched-credit-transfers":[]},"_links":{}}`)
 				case "/v2/payouts":
 					fmt.Fprintf(w, `{"_embedded":{"payouts":[{"id":"row_a","amount":{"value":%q,"currency":"EUR"}}]},"_links":{}}`, value)
 				default:
@@ -350,16 +366,22 @@ func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
 			endpoints.Mollie = server.URL + "/v2"
 			f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
 			f.run(t, "mollie-1")
-			before := f.snapshotRows(t, "disputes")
+			before := f.snapshotRows(t, table)
 			later.Store(true)
 			if _, err := f.syncer.Run(context.Background(), newSync("mollie-2")); err == nil {
 				t.Fatal("the unreadable list was not reported")
 			}
-			if got := f.snapshotRows(t, "disputes"); !reflect.DeepEqual(got, before) {
-				t.Errorf("disputes lost its published rows: %v", got)
+			if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s lost its published rows: %v", table, got)
 			}
 			if got := f.snapshotRows(t, "payouts"); len(got) != 1 || !strings.Contains(got[0], `"amount_value":15`) || !strings.Contains(got[0], `"amount_currency":"EUR"`) {
 				t.Errorf("payouts did not publish: %v", got)
+			}
+			// Once the list is readable again, the next sync publishes it.
+			later.Store(false)
+			f.run(t, "mollie-3")
+			if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s did not publish again: %v", table, got)
 			}
 		})
 	}

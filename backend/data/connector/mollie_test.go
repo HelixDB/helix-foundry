@@ -437,3 +437,13 @@ func TestMollieHonoursRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestMollieValueKeepsRealNulls(t *testing.T) {
+	for _, typ := range []string{"string", "number", "boolean", "array"} {
+		for _, data := range []string{"", "null"} {
+			if value, ok := mollieValue(json.RawMessage(data), typ); value != nil || !ok {
+				t.Errorf("%s %q = %v, %v", typ, data, value, ok)
+			}
+		}
+	}
+}
