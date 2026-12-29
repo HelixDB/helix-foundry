@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -203,14 +204,14 @@ func metaAccountObjects(f *metaFake) {
 // pixelWindowSink captures the hour as well as rowSink's date and columns.
 type pixelWindowSink struct {
 	rowSink
-	before time.Time
-	scope  string
-	pixels []string
+	column  string
+	scope   string
+	cutoffs map[string]time.Time
 }
 
-func (s *pixelWindowSink) KeepUnwrittenBeforeFor(at time.Time, column, scope string, pixels []string) error {
-	s.before, s.scope, s.pixels = at, scope, pixels
-	return s.rowSink.KeepUnwrittenBefore(at, column)
+func (s *pixelWindowSink) KeepUnwrittenBeforeFor(column, scope string, cutoffs map[string]time.Time) error {
+	s.column, s.scope, s.cutoffs = column, scope, cutoffs
+	return nil
 }
 
 // TestMetaAdsAccountObjects: each account's images, videos, pixels and
@@ -316,14 +317,46 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !old.Before(next.before) || !boundary.Equal(next.before) || next.window != "before 2026-12-14 start_time" {
-			t.Fatalf("keep before %v (%s), want %v on start_time", next.before, next.window, boundary)
+		if before := next.cutoffs["px7"]; !old.Before(before) || !boundary.Equal(before) || next.column != "start_time" {
+			t.Fatalf("keep before %v (%s), want %v on start_time", before, next.column, boundary)
 		}
-		if next.scope != "pixel_id" || len(next.pixels) != 1 || next.pixels[0] != "px7" {
-			t.Fatalf("retention scope = %s %v", next.scope, next.pixels)
+		if next.scope != "pixel_id" || len(next.cutoffs) != 1 {
+			t.Fatalf("retention scope = %s %v", next.scope, next.cutoffs)
 		}
 		if len(next.rows) != 1 || next.rows[0]["start_time"] != first.rows[2]["start_time"] || next.rows[0]["count"] != 91.0 {
 			t.Fatalf("refreshed stats = %v", next.rows)
+		}
+	})
+	t.Run("a stats cursor page crossing the rolling boundary cannot replace an old hour", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		metaAccountObjects(f)
+		f.pageSize = 1
+		cross := metaTestNow.AddDate(0, 0, 7).Add(-time.Hour)
+		var crossed atomic.Bool
+		metaAdsNow = func() time.Time {
+			if crossed.Load() {
+				return cross.Add(5 * time.Second)
+			}
+			return cross.Add(-10 * time.Second)
+		}
+		f.stats["px7"] = []map[string]any{
+			{"start_time": "2026-12-14T12:00:00+0000"},
+			{"start_time": "2026-12-14T11:00:00+0000", "data": []any{
+				map[string]any{"value": "PageView", "count": json.Number("3595")}}},
+		}
+		f.statsPage = func(q url.Values) {
+			if q.Get("after") != "" {
+				crossed.Store(true)
+			}
+		}
+		var sink pixelWindowSink
+		if _, err := f.serve().Sync(ctx, metaSource(settings), Table{Name: "ads_pixel_stats"}, &sink); err != nil {
+			t.Fatal(err)
+		}
+		want := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		if len(sink.rows) != 0 || !sink.cutoffs["px7"].Equal(want) {
+			t.Fatalf("rows = %v, cutoff = %v; want no partial row and cutoff %v", sink.rows, sink.cutoffs, want)
 		}
 	})
 	t.Run("a stats hour without its start fails the table", func(t *testing.T) {
