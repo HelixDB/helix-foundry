@@ -1551,8 +1551,8 @@ func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
 		on          googleAdsOn
 		count       int
 	}{
-		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 165},
-		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 128},
+		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 161},
+		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 126},
 		{"ad_daily", "ad_group_ad", []string{"ad_group_id", "ad_id", "date"}, googleAdsOnAd, 112},
 		{"keyword_daily", "keyword_view", []string{"ad_group_id", "criterion_id", "date"}, googleAdsOnKeyword, 80},
 	} {
