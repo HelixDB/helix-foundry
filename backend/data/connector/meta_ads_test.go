@@ -529,7 +529,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 	ctx := context.Background()
 	f := newMetaFake(t)
 	f.objects["1/campaigns"] = []map[string]any{
-		{"id": "c1", "account_id": "1", "name": "Spring", "daily_budget": "5000", "special_ad_categories": []any{}, "effective_status": "ACTIVE"},
+		{"id": "c1", "account_id": "1", "name": "Spring", "is_budget_schedule_enabled": false, "daily_budget": "5000", "special_ad_categories": []any{}, "effective_status": "ACTIVE"},
 		{"id": "c2", "account_id": "1", "name": "Winter", "effective_status": "ARCHIVED"},
 		{"id": "c3", "account_id": "1", "name": "Summer", "lifetime_budget": "100000"}}
 	f.objects["2/campaigns"] = []map[string]any{{"id": "c4", "account_id": "2", "name": "Launch"}}
@@ -578,7 +578,8 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 			ids = append(ids, row["campaign_id"].(string))
 		}
 		if !slices.Equal(ids, []string{"c1", "c2", "c3", "c4"}) || sink.rows[0]["daily_budget"] != 50.0 ||
-			sink.rows[2]["daily_budget"] != nil || sink.rows[1]["effective_status"] != "ARCHIVED" {
+			sink.rows[2]["daily_budget"] != nil || sink.rows[1]["effective_status"] != "ARCHIVED" ||
+			sink.rows[0]["is_budget_schedule_enabled"] != false || sink.rows[1]["is_budget_schedule_enabled"] != nil {
 			t.Fatalf("rows = %v", sink.rows)
 		}
 		f.mu.Lock()
@@ -587,6 +588,9 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		for _, call := range f.calls {
 			if strings.HasPrefix(call, "GET /act_1/campaigns?") {
 				q, _ := url.ParseQuery(strings.SplitN(call, "?", 2)[1])
+				if !slices.Contains(strings.Split(q.Get("fields"), ","), "is_budget_schedule_enabled") {
+					t.Fatal("campaign projection was not requested")
+				}
 				listed = append(listed, q.Get("after")+"|"+q.Get("effective_status"))
 			}
 		}
