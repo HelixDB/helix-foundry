@@ -28,7 +28,7 @@ func (c *shopifyClient) apartAccess(ctx context.Context, why map[string]string) 
 			continue
 		}
 		reason, alone := oneTables(ctx, err)
-		if !alone {
+		if !alone || shopifyRefusesAll(err) {
 			return err
 		}
 		for _, t := range op.tables() {
@@ -36,6 +36,16 @@ func (c *shopifyClient) apartAccess(ctx context.Context, why map[string]string) 
 		}
 	}
 	return nil
+}
+
+// shopifyRefusesAll says err is the endpoint refusing every read, not one
+// table's: an HTTP status (a refusal without a cause) or the rate limit.
+func shopifyRefusesAll(err error) bool {
+	var (
+		refusal *RefusedError
+		limit   *RateLimitError
+	)
+	return errors.As(err, &limit) || errors.As(err, &refusal) && refusal.Err == nil
 }
 
 // readApart makes the reads made apart whose tables are asked for, each in

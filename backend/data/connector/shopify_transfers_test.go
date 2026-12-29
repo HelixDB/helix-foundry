@@ -137,6 +137,21 @@ func TestShopifyTransferItemsScope(t *testing.T) {
 
 // A read of transfers that fails, or takes too long, fails its own tables:
 // the orders and the other read's tables are written.
+func TestShopifyTransfersProbeRefusedForAll(t *testing.T) {
+	for _, status := range []int{402, 403, 404, 423, 429} {
+		s := shopifyFullStore(t)
+		s.transferStatus = map[string]int{shopifyShipmentLines: status}
+		src := shopifySource(s)
+		src.ForSync = true
+		d, err := shopifyTestKind(t, s).Discover(t.Context(), src)
+		var refusal *RefusedError
+		var limit *RateLimitError
+		if !errors.As(err, &refusal) || errors.As(err, &limit) != (status == 429) {
+			t.Errorf("HTTP %d on the last probe: %v, %v, want the refusal", status, d.Unavailable, err)
+		}
+	}
+}
+
 func TestShopifyTransfersFailAlone(t *testing.T) {
 	sync := func(t *testing.T, ctx context.Context, s *shopifyStore) (map[string]*failingSink, error) {
 		names := append([]string{"orders"}, shopifyTransferTables...)

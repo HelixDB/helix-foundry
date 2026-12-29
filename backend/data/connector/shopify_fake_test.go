@@ -93,6 +93,8 @@ type shopifyStore struct {
 	deniedTransfers string
 	// brokenTransfers answers that read with what is no JSON.
 	brokenTransfers string
+	// transferStatus answers these paged reads with an HTTP status.
+	transferStatus map[string]int
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -216,8 +218,11 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, errs := s.answer(q, body.Variables)
-	if errs == "502" {
-		w.WriteHeader(http.StatusBadGateway)
+	if status, err := strconv.Atoi(errs); err == nil {
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "180")
+		}
+		w.WriteHeader(status)
 		return
 	}
 	answer := map[string]any{"data": json.RawMessage(data)}
@@ -415,6 +420,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		name := shopifyFakeName(q)
 		if filter, ok := shopifyFakeFilter(q); ok {
 			s.filters = append(s.filters, name+" "+filter)
+		}
+		if status := s.transferStatus[name]; status != 0 {
+			return "", strconv.Itoa(status)
 		}
 		if s.brokenTransfers == name {
 			return "{", ""
