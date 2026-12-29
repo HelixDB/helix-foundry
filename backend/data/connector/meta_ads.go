@@ -1004,10 +1004,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		// Meta's lookback starts at the request time, not the hour. Leave
 		// the oldest hour untouched rather than replacing it with a partial count.
 		from := to.AddDate(0, 0, -metaAdsPixelStatsDays).Add(time.Hour)
-		if err := keepUnwrittenBefore(w, from, "start_time"); err != nil {
-			return table, err
-		}
-		return table, c.pixelStats(ctx, accounts, from, to, w.Write)
+		return table, c.pixelStats(ctx, accounts, from, to, w)
 	case o.name == "product_catalogs":
 		catalogs, err := c.catalogs(ctx, s)
 		for _, raw := range catalogs {
@@ -1095,9 +1092,9 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 	}
 }
 
-// pixelStats writes each pixel's events by hour over the last
-// metaAdsPixelStatsDays, each pixel once however many accounts list it.
-func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, from, to time.Time, write func(map[string]any) error) error {
+// pixelStats refreshes the requested hours for each visible pixel once,
+// and retains older hours only for those same pixels.
+func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, from, to time.Time, w RowWriter) error {
 	o := metaAdsObjectOf("ads_pixels")
 	seen := map[string]bool{}
 	var pixels []string
@@ -1112,6 +1109,13 @@ func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccoun
 			return c.accountRefusal(err, a.id, "the ads pixels of ")
 		}
 	}
+	if keeper, ok := w.(interface {
+		KeepUnwrittenBeforeFor(time.Time, string, string, []string) error
+	}); ok {
+		if err := keeper.KeepUnwrittenBeforeFor(from, "start_time", "pixel_id", pixels); err != nil {
+			return err
+		}
+	}
 	query := metaAdsStatsQuery(from, to)
 	for _, pixel := range pixels {
 		err := c.list(ctx, "/"+url.PathEscape(pixel)+"/stats", query, func(raw map[string]any) error {
@@ -1124,7 +1128,7 @@ func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccoun
 				m := metaAdsMap(e)
 				row := map[string]any{"pixel_id": pixel, "aggregation": cmp.Or(aggregation, "event"), "start_time": start,
 					"value": metaAdsText(m["value"]), "count": metaAdsNumber(m["count"])}
-				if err := write(row); err != nil {
+				if err := w.Write(row); err != nil {
 					return err
 				}
 			}

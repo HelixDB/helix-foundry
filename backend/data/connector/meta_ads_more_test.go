@@ -204,11 +204,13 @@ func metaAccountObjects(f *metaFake) {
 type pixelWindowSink struct {
 	rowSink
 	before time.Time
+	scope  string
+	pixels []string
 }
 
-func (s *pixelWindowSink) KeepUnwrittenBefore(at time.Time, columns ...string) error {
-	s.before = at
-	return s.rowSink.KeepUnwrittenBefore(at, columns...)
+func (s *pixelWindowSink) KeepUnwrittenBeforeFor(at time.Time, column, scope string, pixels []string) error {
+	s.before, s.scope, s.pixels = at, scope, pixels
+	return s.rowSink.KeepUnwrittenBefore(at, column)
 }
 
 // TestMetaAdsAccountObjects: each account's images, videos, pixels and
@@ -316,6 +318,9 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		}
 		if !old.Before(next.before) || !boundary.Equal(next.before) || next.window != "before 2026-12-14 start_time" {
 			t.Fatalf("keep before %v (%s), want %v on start_time", next.before, next.window, boundary)
+		}
+		if next.scope != "pixel_id" || len(next.pixels) != 1 || next.pixels[0] != "px7" {
+			t.Fatalf("retention scope = %s %v", next.scope, next.pixels)
 		}
 		if len(next.rows) != 1 || next.rows[0]["start_time"] != first.rows[2]["start_time"] || next.rows[0]["count"] != 91.0 {
 			t.Fatalf("refreshed stats = %v", next.rows)

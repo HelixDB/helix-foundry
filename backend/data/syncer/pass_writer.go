@@ -33,6 +33,8 @@ type passWriter struct {
 	// (KeepUnwrittenOf).
 	before        time.Time
 	beforeColumns []string
+	beforeScope   string
+	beforeValues  map[string]struct{}
 	parent        *passWriter
 	parentColumn  string
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
@@ -95,6 +97,20 @@ func (w *passWriter) KeepUnwrittenBefore(at time.Time, columns ...string) error 
 		return err
 	}
 	w.before, w.beforeColumns = at, columns
+	return nil
+}
+
+// KeepUnwrittenBeforeFor restricts the old window to rows whose scope
+// column contains one of the string values seen in this read.
+func (w *passWriter) KeepUnwrittenBeforeFor(at time.Time, column, scope string, values []string) error {
+	if err := w.KeepUnwrittenBefore(at, column); err != nil {
+		return err
+	}
+	w.beforeScope = scope
+	w.beforeValues = make(map[string]struct{}, len(values))
+	for _, value := range values {
+		w.beforeValues[value] = struct{}{}
+	}
 	return nil
 }
 
@@ -235,6 +251,15 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	switch {
 	case !w.before.IsZero():
+		if w.beforeValues != nil {
+			var value string
+			if err := json.Unmarshal(fields[w.beforeScope], &value); err != nil {
+				return false, nil
+			}
+			if _, ok := w.beforeValues[value]; !ok {
+				return false, nil
+			}
+		}
 		for _, column := range w.beforeColumns {
 			var text string
 			if json.Unmarshal(fields[column], &text) != nil {
