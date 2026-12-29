@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,5 +195,100 @@ func TestMollieFailedPageKeepsLastSnapshot(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, "settlements"); !reflect.DeepEqual(got, before) {
 		t.Fatalf("published partial snapshot: %v", got)
+	}
+}
+
+// A refused, limited or unavailable read of one optional list leaves its
+// published rows. A missing scope fails that table alone; an HTTP failure ends
+// the run, so only the tables read before it publish and later ones keep theirs.
+func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
+	lists := []struct{ table, path, embedded string }{
+		{"disputes", "/v2/disputes", "disputes"},
+		{"payouts", "/v2/payouts", "payouts"},
+		{"sales_invoices", "/v2/sales-invoices", "invoices"},
+		{"unmatched_credit_transfers", "/v2/unmatched-credit-transfers", "unmatched-credit-transfers"},
+	}
+	for _, failing := range lists {
+		// status 0 stands for a read scope taken from the token.
+		for _, status := range []int{0, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusInternalServerError} {
+			t.Run(fmt.Sprintf("%s/%d", failing.table, status), func(t *testing.T) {
+				var later atomic.Bool
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					value := "1"
+					if later.Load() {
+						value = "2"
+					}
+					if r.URL.Path == "/v2/permissions" {
+						scopes := `{"id":"balances.read","granted":true}`
+						for _, l := range lists {
+							if later.Load() && status == 0 && l == failing {
+								continue
+							}
+							scopes += fmt.Sprintf(`,{"id":"%s.read","granted":true}`, strings.TrimPrefix(l.path, "/v2/"))
+						}
+						fmt.Fprintf(w, `{"_embedded":{"permissions":[%s]},"_links":{}}`, scopes)
+						return
+					}
+					if r.URL.Path == "/v2/balances" {
+						fmt.Fprintf(w, `{"_embedded":{"balances":[{"id":"bal_a","status":%q}]},"_links":{}}`, value)
+						return
+					}
+					if r.URL.Path == "/v2/balances/bal_a/transactions" {
+						fmt.Fprint(w, `{"_embedded":{"balance_transactions":[]},"_links":{}}`)
+						return
+					}
+					for _, l := range lists {
+						if r.URL.Path != l.path {
+							continue
+						}
+						if later.Load() && l == failing && status != 0 {
+							// Longer than a sync waits, so the read is refused at once.
+							w.Header().Set("Retry-After", "3600")
+							w.WriteHeader(status)
+							fmt.Fprint(w, `{"error":"synthetic"}`)
+							return
+						}
+						fmt.Fprintf(w, `{"_embedded":{%q:[{"id":"row_a","status":%q}]},"_links":{}}`, l.embedded, value)
+						return
+					}
+					t.Errorf("unexpected Mollie path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}))
+				defer server.Close()
+				f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+				endpoints := connector.DefaultEndpoints()
+				endpoints.Mollie = server.URL + "/v2"
+				f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+				f.run(t, "mollie-1")
+				before := f.snapshotRows(t, failing.table)
+				if len(before) != 1 {
+					t.Fatalf("first snapshot: %v", before)
+				}
+				later.Store(true)
+				if _, err := f.syncer.Run(context.Background(), newSync("mollie-2")); err == nil {
+					t.Fatal("the failed read was not reported")
+				}
+				if got := f.snapshotRows(t, failing.table); !reflect.DeepEqual(got, before) {
+					t.Fatalf("%s lost its published rows: %v", failing.table, got)
+				}
+				want := map[string]string{"balances": "2"}
+				after := false
+				for _, l := range lists {
+					switch {
+					case l == failing:
+						after = true
+					case after && status != 0:
+						want[l.table] = "1"
+					default:
+						want[l.table] = "2"
+					}
+				}
+				for table, value := range want {
+					if got := f.snapshotRows(t, table); len(got) != 1 || !strings.Contains(got[0], `"status":"`+value+`"`) {
+						t.Errorf("%s: want status %s, published %v", table, value, got)
+					}
+				}
+			})
+		}
 	}
 }
