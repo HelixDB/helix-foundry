@@ -278,10 +278,10 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				write(`{"error":{"code":404,"message":"Shared drive not found","errors":[{"reason":"notFound"}]}}`)
 				return
 			}
-			// A presentation in My Drive is a row and never a document.
+			// A drawing in My Drive is a row and never a document.
 			var files []string
 			if drive == "" {
-				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-10-01T09:00:00Z"}`)
+				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.drawing","modifiedTime":"2026-10-01T09:00:00Z"}`)
 			}
 			for _, id := range slices.Sorted(maps.Keys(w.docs)) {
 				if doc := w.docs[id]; doc.drive == drive && (!doc.trashed || q.Get("q") != "trashed=false") {
@@ -516,7 +516,7 @@ func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
 	doc1 := f.liveID("docs", "doc1")
 
 	conn := f.store.connectors["conn-1"]
-	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":1,`), nil, 1)
+	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":2,`), nil, 1)
 	drive.mu.Lock()
 	drive.docs["terms"] = googleTestDoc{modified: "2026-10-02T10:00:00Z", text: book.String(), owner: "ada@acme.com",
 		mimeType: "application/vnd.google-apps.spreadsheet"}
@@ -529,7 +529,7 @@ func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
 	if held := f.held(t, "office"); len(held) != 1 || !strings.Contains(held["terms"], "14 days") || f.liveID("docs", "doc1") != doc1 {
 		t.Fatalf("office = %q, doc1 = %s, was %s", held, f.liveID("docs", "doc1"), doc1)
 	}
-	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":1,`)) {
+	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":2,`)) {
 		t.Fatalf("cursor = %s", f.store.connectors["conn-1"].ChangeCursor)
 	}
 }

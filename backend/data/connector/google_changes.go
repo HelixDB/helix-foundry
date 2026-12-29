@@ -22,7 +22,7 @@ var _ ChangeReader = (*googleKind)(nil)
 // drive's own change is of.
 const googleChangeFields = "nextPageToken,newStartPageToken,changes(changeType,removed,fileId,driveId,file(" + googleFileFieldList + ",trashed))"
 
-const googleCursorVersion = 1
+const googleCursorVersion = 2
 
 // googleCursor is where each followed API's next change read begins, and
 // the settings it was taken under: another user's feeds, another window of
@@ -309,7 +309,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		if doc != nil {
 			docs = append(docs, *doc)
 		}
-		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name, googleOfficeStream.Name} {
+		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name, googleOfficeStream.Name, googleTextStream.Name} {
 			if _, held := w.Held(stream, id); held && (doc == nil || doc.stream != stream) {
 				docs = append(docs, googleDoc{stream: stream, id: id, version: googleNotOfStream, withheld: true})
 			}

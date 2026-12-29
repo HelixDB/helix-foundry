@@ -310,7 +310,7 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 
 // Streams are the Docs, the transcripts, the PDFs and the office files, always.
 func (k *googleKind) Streams(Source) []Stream {
-	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream, googleOfficeStream}
+	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream, googleOfficeStream, googleTextStream}
 }
 
 // Discover exchanges the key for each API's token and lists one item of
@@ -993,6 +993,8 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 		doc.stream = googleTranscriptsStream.Name
 	case googleOffice(f):
 		doc.stream = googleOfficeStream.Name
+	case googleTextTypes[fmt.Sprint(f["mimeType"])]:
+		doc.stream = googleTextStream.Name
 	default:
 		return row, nil, nil
 	}
@@ -1025,7 +1027,7 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	modified, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
 		what := map[string]string{googleDocsStream.Name: "Doc", googleTranscriptsStream.Name: "transcript", googlePDFsStream.Name: "PDF",
-			googleOfficeStream.Name: "file"}[doc.stream]
+			googleOfficeStream.Name: "file", googleTextStream.Name: "file"}[doc.stream]
 		return row, nil, fmt.Errorf("google /drive/v3/files: %s %s is listed without its modifiedTime", what, id)
 	}
 	doc.modified = modified
@@ -1262,6 +1264,8 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 		read = e.transcriptText
 	case googleOfficeStream.Name:
 		read = e.officeText
+	case googleTextStream.Name:
+		read = e.textText
 	case googlePDFsStream.Name:
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }

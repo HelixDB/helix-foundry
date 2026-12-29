@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -68,6 +69,50 @@ var googleOfficeStream = Stream{Name: "office", Table: "files", Title: "Sheets a
 		"footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
 		"content was not read."}
 
+const googleSlidesType = "application/vnd.google-apps.presentation"
+
+// googleTextTypes are the types of the text stream. It is a stream of its
+// own so that its files never take the places of Sheets and Office files
+// under the syncer's cap.
+var googleTextTypes = map[string]bool{googleSlidesType: true, "text/plain": true, "text/csv": true,
+	"text/xml": true, "application/xml": true}
+
+var googleTextStream = Stream{Name: "text", Table: "files", Title: "Slides and text files", Format: Markdown,
+	Description: "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
+		"download in Drive, as text; a CSV or XML file is its text as written, not typed rows. A file over 10 MiB or " +
+		"not in UTF-8 says that its content was not read."}
+
+// textText is a Slides or text file's document.
+func (e *googleExporter) textText(ctx context.Context, doc googleDoc) ([]byte, error) {
+	content, err := e.textContent(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	return googleFileText(doc, content), nil
+}
+
+func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string, error) {
+	if doc.mimeType == googleSlidesType {
+		text, err := e.c.export(ctx, doc.id, "text/plain")
+		if errors.Is(err, errExportTooLarge) {
+			return "Content not read: the presentation is over Drive's 10 MB export limit.", nil
+		}
+		return strings.TrimSpace(text), err
+	}
+	if doc.size > googleOfficeMaxBytes {
+		return "Content not read: the file is over 10 MiB.", nil
+	}
+	body, err := e.c.download(ctx, doc.id)
+	if err != nil {
+		return "", err
+	}
+	// shortcut: UTF-8 only; decode UTF-16 and Windows-1252 when such files turn up.
+	if !utf8.Valid(body) {
+		return "Content not read: the file is not UTF-8 text.", nil
+	}
+	return strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff")), nil
+}
+
 // officeText is a Sheet's, Excel or Word file's document.
 func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte, error) {
 	content, skipped, err := e.officeContent(ctx, doc)
@@ -77,13 +122,18 @@ func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte,
 	if skipped != "" {
 		content = "Content not read: " + skipped + "."
 	}
+	return googleFileText(doc, content), nil
+}
+
+// googleFileText is content under its file's name, owner, last modified time and id.
+func googleFileText(doc googleDoc, content string) []byte {
 	var text strings.Builder
 	fmt.Fprintf(&text, "# %s\n\n", strings.Join(strings.Fields(doc.name), " "))
 	if doc.owner != "" {
 		fmt.Fprintf(&text, "Owner: %s\n", doc.owner)
 	}
 	fmt.Fprintf(&text, "Last modified: %s\nFile id: %s\n\n%s\n", doc.modified.UTC().Format("2006-01-02 15:04 UTC"), doc.id, content)
-	return []byte(text.String()), nil
+	return []byte(text.String())
 }
 
 // officeContent is the file's text, or why it has none.
