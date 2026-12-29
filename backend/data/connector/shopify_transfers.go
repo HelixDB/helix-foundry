@@ -17,7 +17,7 @@ var shopifyTransferItem = shopifyColumn{name: "inventory_item_id", typ: "string"
 
 // apartAccess adds to why what Shopify says of each read made apart
 // (shopifyOp.apart) whose tables the app has the scopes for: it asks for one
-// node with everything the read selects. An outage passes, and comes back.
+// node with everything the read selects. A probe that fails for these tables' sake alone (oneTables) makes them unavailable.
 func (c *shopifyClient) apartAccess(ctx context.Context, why map[string]string) error {
 	for _, op := range shopifyOps {
 		if !op.apart || why[op.tables()[0]] != "" {

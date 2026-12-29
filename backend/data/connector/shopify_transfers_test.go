@@ -217,6 +217,21 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 			map[string]RowWriter{shopifyShipmentLines: sink}, noDocuments{})
 		check(t, map[string]*failingSink{shopifyShipmentLines: sink}, err)
 	})
+	t.Run("the sales report is read before the reads made apart", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		sinks := map[string]RowWriter{shopifySales: &failingSink{}, shopifyShipmentLines: &failingSink{}}
+		_, err := shopifyTestKind(t, s).SyncPass(t.Context(), shopifySalesSource(s), []Table{shopifySessionsTable(),
+			shopifyTableNamed(shopifyShipmentLines).table()}, sinks, noDocuments{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := func(part string) int {
+			return slices.IndexFunc(s.queries, func(q string) bool { return strings.Contains(q, part) })
+		}
+		if report, apart := at("shopifyqlQuery"), at("bulkOperationRunQuery"); report < 0 || apart < report {
+			t.Errorf("report asked at %d, the read made apart at %d: the report would get what that read leaves", report, apart)
+		}
+	})
 	t.Run("a row Foundry can't store is no failure of Shopify's", func(t *testing.T) {
 		s, full := shopifyFullStore(t), errors.New("the store is full")
 		c, err := shopifyTestKind(t, s).client(shopifySource(s))

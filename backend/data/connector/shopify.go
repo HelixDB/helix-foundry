@@ -567,9 +567,6 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	if err := c.readApart(ctx, asked, rows, write); err != nil {
-		return tables, err
-	}
 	if asked[shopifySessions] {
 		now := time.Now().UTC()
 		first, err := c.s.sessionsStart(now)
@@ -587,6 +584,10 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		if err != nil {
 			return tables, err
 		}
+	}
+	// After every other table, as the last of them takes most of the time left.
+	if err := c.readApart(ctx, asked, rows, write); err != nil {
+		return tables, err
 	}
 	// Last, so a slow count takes no table's time.
 	if len(checked) > 0 {
