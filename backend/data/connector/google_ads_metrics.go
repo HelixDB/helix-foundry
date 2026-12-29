@@ -11,6 +11,7 @@ const (
 	googleAdsOnKeyword
 )
 
+// Limit each daily SELECT to combinations accepted by the v26 API.
 var googleAdsExtraMetrics = []struct {
 	name string
 	kind googleAdsValue
@@ -44,7 +45,7 @@ var googleAdsExtraMetrics = []struct {
 	{"all_conversions_from_click_to_call", googleAdsNumber, googleAdsOnCampaign},
 	{"all_conversions_from_directions", googleAdsNumber, googleAdsOnCampaign},
 	{"all_conversions_from_interactions_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"all_conversions_from_interactions_value_per_interaction", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
+	{"all_conversions_from_interactions_value_per_interaction", googleAdsNumber, googleAdsOnKeyword},
 	{"all_conversions_from_location_asset_click_to_call", googleAdsNumber, googleAdsOnCampaign},
 	{"all_conversions_from_location_asset_directions", googleAdsNumber, googleAdsOnCampaign},
 	{"all_conversions_from_location_asset_menu", googleAdsNumber, googleAdsOnCampaign},
@@ -82,11 +83,11 @@ var googleAdsExtraMetrics = []struct {
 	{"average_target_roas", googleAdsNumber, googleAdsOnCampaign},
 	{"average_time_on_site", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"average_video_watch_time_duration_millis", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
-	{"benchmark_average_max_cpc", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup},
+
 	{"bounce_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"clicks_unique_query_clusters", googleAdsInteger, googleAdsOnCampaign},
 	{"conversions_from_interactions_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"conversions_from_interactions_value_per_interaction", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
+
 	{"conversions_unique_query_clusters", googleAdsInteger, googleAdsOnCampaign},
 	{"conversions_value_by_conversion_date", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"cost_converted_currency_per_platform_comparable_conversion", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
@@ -102,10 +103,10 @@ var googleAdsExtraMetrics = []struct {
 	{"cross_sell_revenue_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"cross_sell_units_sold", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"current_model_attributed_conversions", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"current_model_attributed_conversions_from_interactions_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"current_model_attributed_conversions_from_interactions_value_per_interaction", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
+	{"current_model_attributed_conversions_from_interactions_rate", googleAdsNumber, googleAdsOnCampaign},
+	{"current_model_attributed_conversions_from_interactions_value_per_interaction", googleAdsNumber, googleAdsOnCampaign},
 	{"current_model_attributed_conversions_value", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"current_model_attributed_conversions_value_per_cost", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
+	{"current_model_attributed_conversions_value_per_cost", googleAdsNumber, googleAdsOnCampaign},
 	{"eligible_impressions_from_location_asset_store_reach", googleAdsInteger, googleAdsOnCampaign},
 	{"engagement_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"engagements", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
@@ -113,7 +114,7 @@ var googleAdsExtraMetrics = []struct {
 	{"general_invalid_clicks", googleAdsInteger, googleAdsOnCampaign},
 	{"gross_profit_margin", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"gross_profit_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"historical_quality_score", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
+	{"historical_quality_score", googleAdsInteger, googleAdsOnKeyword},
 	{"impressions_unique_query_clusters", googleAdsInteger, googleAdsOnCampaign},
 	{"invalid_click_rate", googleAdsNumber, googleAdsOnCampaign},
 	{"invalid_clicks", googleAdsInteger, googleAdsOnCampaign},
@@ -121,14 +122,14 @@ var googleAdsExtraMetrics = []struct {
 	{"lead_gross_profit_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"lead_revenue_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"lead_units_sold", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"mobile_friendly_clicks_percentage", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup},
+
 	{"new_customer_lifetime_value", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
 	{"orders", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"original_conversion_value", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
 	{"percent_new_visitors", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"phone_calls", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"phone_impressions", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
-	{"phone_through_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
+	{"phone_calls", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
+	{"phone_impressions", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup},
+	{"phone_through_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup},
 	{"platform_comparable_conversions", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
 	{"platform_comparable_conversions_by_conversion_date", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
 	{"platform_comparable_conversions_from_interactions_rate", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd},
@@ -143,15 +144,15 @@ var googleAdsExtraMetrics = []struct {
 	{"revenue_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"search_budget_lost_absolute_top_impression_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
 	{"search_budget_lost_top_impression_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
-	{"search_click_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
+	{"search_click_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnKeyword},
 	{"search_exact_match_impression_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
 	{"search_rank_lost_absolute_top_impression_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
 	{"search_rank_lost_top_impression_share", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnKeyword},
-	{"speed_score", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup},
+
 	{"top_impression_percentage", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"trueview_average_cpv", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"units_sold", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"valid_accelerated_mobile_pages_clicks_percentage", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup},
+
 	{"value_per_all_conversions_by_conversion_date", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"value_per_conversions_by_conversion_date", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"value_per_current_model_attributed_conversion", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},

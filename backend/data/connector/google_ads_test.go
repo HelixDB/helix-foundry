@@ -1577,11 +1577,45 @@ func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
 		keys        []string
 		on          googleAdsOn
 		count       int
+		rejected    []string
 	}{
-		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 161},
-		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 126},
-		{"ad_daily", "ad_group_ad", []string{"ad_group_id", "ad_id", "date"}, googleAdsOnAd, 112},
-		{"keyword_daily", "keyword_view", []string{"ad_group_id", "criterion_id", "date"}, googleAdsOnKeyword, 80},
+		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 154, []string{
+			"all_conversions_from_interactions_value_per_interaction",
+			"benchmark_average_max_cpc",
+			"conversions_from_interactions_value_per_interaction",
+			"historical_quality_score",
+			"mobile_friendly_clicks_percentage",
+			"speed_score",
+			"valid_accelerated_mobile_pages_clicks_percentage",
+		}},
+		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 115, []string{
+			"all_conversions_from_interactions_value_per_interaction",
+			"benchmark_average_max_cpc",
+			"conversions_from_interactions_value_per_interaction",
+			"historical_quality_score",
+			"mobile_friendly_clicks_percentage",
+			"speed_score",
+			"valid_accelerated_mobile_pages_clicks_percentage",
+			"current_model_attributed_conversions_from_interactions_rate",
+			"current_model_attributed_conversions_from_interactions_value_per_interaction",
+			"current_model_attributed_conversions_value_per_cost",
+			"search_click_share",
+		}},
+		{"ad_daily", "ad_group_ad", []string{"ad_group_id", "ad_id", "date"}, googleAdsOnAd, 104, []string{
+			"all_conversions_from_interactions_value_per_interaction",
+			"conversions_from_interactions_value_per_interaction",
+			"current_model_attributed_conversions_from_interactions_rate",
+			"current_model_attributed_conversions_from_interactions_value_per_interaction",
+			"current_model_attributed_conversions_value_per_cost",
+			"phone_calls",
+			"phone_impressions",
+			"phone_through_rate",
+		}},
+		{"keyword_daily", "keyword_view", []string{"ad_group_id", "criterion_id", "date"}, googleAdsOnKeyword, 77, []string{
+			"current_model_attributed_conversions_from_interactions_rate",
+			"current_model_attributed_conversions_from_interactions_value_per_interaction",
+			"current_model_attributed_conversions_value_per_cost",
+		}},
 	} {
 		table, _ := googleAdsTableOf(tc.table)
 		extra := googleAdsExtraMetricsOn(tc.on)
@@ -1589,6 +1623,12 @@ func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
 			t.Fatalf("%s: from %s, keys %v, %d added", tc.table, table.from, table.key, len(extra))
 		}
 		selects, _, _ := strings.Cut(table.query(time.Time{}, time.Time{}, 0), " FROM ")
+		fields := strings.Split(strings.TrimPrefix(selects, "SELECT "), ", ")
+		for _, metric := range tc.rejected {
+			if slices.Contains(fields, "metrics."+metric) {
+				t.Errorf("%s: selects metric Google rejects: %s", tc.table, metric)
+			}
+		}
 		if strings.Count(selects, "segments.") != 1 {
 			t.Errorf("%s: a segment besides the date: %s", tc.table, selects)
 		}
