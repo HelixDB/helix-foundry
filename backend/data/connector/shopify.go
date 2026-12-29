@@ -321,6 +321,7 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	refusal, now := "", time.Now()
 	for _, report := range shopifyReportDefs() {
 		reason, passing := why[report.Name], false
+		report.ForeignKeys = slices.DeleteFunc(report.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
 		if reason == "" {
 			zone, err := shopifyZone(shop)
 			if err == nil {

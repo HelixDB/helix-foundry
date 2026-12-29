@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -172,6 +173,18 @@ func TestShopifyReports(t *testing.T) {
 		}
 		if got := findTable(t, d, "daily_sales"); len(got.Preview) != 1 || !slices.Equal(got.PrimaryKey, []string{"day", "sales_channel", "shipping_country_code"}) {
 			t.Fatalf("daily_sales = %+v", got)
+		}
+		link := []ForeignKey{foreignKey("inventory_item_id", "inventory_items", "id")}
+		if got := findTable(t, d, "monthly_inventory").ForeignKeys; !reflect.DeepEqual(got, link) {
+			t.Fatalf("monthly_inventory links = %+v", got)
+		}
+		// A link to an unreadable table is left out.
+		s.scopes = []string{"read_reports"}
+		if d, err = shopifyTestKind(t, s).Discover(context.Background(), shopifySource(s)); err != nil {
+			t.Fatal(err)
+		}
+		if got := findTable(t, d, "monthly_inventory").ForeignKeys; len(got) != 0 {
+			t.Fatalf("monthly_inventory links without inventory_items = %+v", got)
 		}
 	})
 }

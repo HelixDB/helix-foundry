@@ -7956,12 +7956,15 @@ function discoverShopify(
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables().filter((t) => t.name !== "sales" || s.sales),
-    Object.fromEntries(
-      shopifyObjects.map(([name, , links]) => [
-        name,
-        links.map(([column, table]) => fk(column, table, "id")),
-      ]),
-    ),
+    {
+      ...Object.fromEntries(
+        shopifyObjects.map(([name, , links]) => [
+          name,
+          links.map(([column, table]) => fk(column, table, "id")),
+        ]),
+      ),
+      monthly_inventory: [fk("inventory_item_id", "inventory_items", "id")],
+    },
     (name) => !why.has(name),
     (name) => why.get(name) || "",
   );

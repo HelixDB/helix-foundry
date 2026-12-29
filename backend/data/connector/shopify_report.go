@@ -69,6 +69,9 @@ func (r shopifyReport) table() Table {
 		Columns: []Column{{Name: r.period, Type: "date"}}}
 	for _, name := range r.dims {
 		t.Columns = append(t.Columns, Column{Name: name, Type: "string"})
+		if name == "inventory_item_id" {
+			t.ForeignKeys = []ForeignKey{foreignKey(name, "inventory_items", "id")}
+		}
 	}
 	for _, name := range r.counts {
 		t.Columns = append(t.Columns, Column{Name: name, Type: "integer", Nullable: true})

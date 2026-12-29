@@ -2593,6 +2593,16 @@ describe("testing and creating", () => {
       "daily_sales_taxes",
       "monthly_inventory",
     ]);
+    expect(
+      tested(app("withreports"))
+        .discovery.tables.find(
+          (t: { name: string }) => t.name === "monthly_inventory",
+        )
+        .foreignKeys.map(
+          (f: { column: string; referencedTable: string }) =>
+            `${f.column}>${f.referencedTable}`,
+        ),
+    ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
