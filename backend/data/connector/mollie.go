@@ -50,6 +50,10 @@ var mollieTables = []mollieTable{
 	{name: "balances", path: "/balances", embedded: "balances", scopes: "balances.read", query: "limit=100"},
 	{name: "balance_transactions", path: "/balances/%s/transactions", embedded: "balance_transactions", scopes: "balances.read", parent: "balances", parentKey: "balance_id", query: "limit=100"},
 	{name: "invoices", path: "/invoices", embedded: "invoices", scopes: "invoices.read", query: "limit=100"},
+	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100"},
+	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100"},
+	{name: "sales_invoices", path: "/sales-invoices", embedded: "invoices", scopes: "sales-invoices.read", query: "limit=100"},
+	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100"},
 }
 
 // Not a table: profile-scoped collections are read once per profile.
@@ -81,6 +85,13 @@ var mollieExtras = []struct{ column, path, typ string }{
 	{"transfer_frequency", "transferFrequency", "string"}, {"transfer_reference", "transferReference", "string"},
 	{"transfer_threshold_value", "transferThreshold.value", "number"},
 	{"transfer_threshold_currency", "transferThreshold.currency", "string"},
+	{"response_due_before", "responseDueBefore", "timestamp"}, {"updated_at", "updatedAt", "timestamp"},
+	{"initiated_at", "initiatedAt", "timestamp"}, {"completed_at", "completedAt", "timestamp"},
+	{"invoice_number", "invoiceNumber", "string"}, {"is_e_invoice", "isEInvoice", "boolean"},
+	{"e_invoice_status", "eInvoiceStatus", "string"}, {"payment_term", "paymentTerm", "string"},
+	{"vat_mode", "vatMode", "string"}, {"vat_scheme", "vatScheme", "string"},
+	{"discount_type", "discount.type", "string"}, {"discount_value", "discount.value", "number"},
+	{"source_format", "source.format", "string"}, {"payment_ids", "paymentIds", "array"},
 }
 
 // The columns beside id; a name containing "amount" stands for its value and currency.
@@ -98,6 +109,11 @@ var mollieColumnNames = map[string]string{
 	"balances":               "mode status description currency created_at available_amount pending_amount transfer_destination_type transfer_frequency transfer_reference transfer_threshold_value transfer_threshold_currency",
 	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_id context_fee_type",
 	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
+	"disputes":               "mode status amount payment_id created_at updated_at response_due_before reason_code reason_description",
+	"payouts":                "mode status amount balance_id created_at initiated_at completed_at canceled_at status_reason_code",
+	"sales_invoices": "mode status profile_id invoice_number created_at issued_at due_at paid_at payment_term vat_mode vat_scheme is_e_invoice e_invoice_status " +
+		"discount_type discount_value amount_due subtotal_amount discounted_subtotal_amount total_amount total_vat_amount",
+	"unmatched_credit_transfers": "status profile_id amount created_at expires_at source_format payment_ids",
 }
 
 func mollieColumns(t mollieTable) []Column {
@@ -154,6 +170,8 @@ var mollieAmounts = []struct{ field, prefix string }{
 	{"netAmount", "net_amount"}, {"vatAmount", "vat_amount"}, {"grossAmount", "gross_amount"},
 	{"amountRefunded", "amount_refunded"}, {"amountRemaining", "amount_remaining"},
 	{"amountCaptured", "amount_captured"}, {"amountChargedBack", "amount_charged_back"},
+	{"amountDue", "amount_due"}, {"subtotalAmount", "subtotal_amount"}, {"discountedSubtotalAmount", "discounted_subtotal_amount"},
+	{"totalAmount", "total_amount"}, {"totalVatAmount", "total_vat_amount"},
 }
 
 var mollieReferences = []struct{ column, table string }{
@@ -267,6 +285,12 @@ func mollieRow(o mollieObject) map[string]any {
 			var object mollieObject
 			_ = json.Unmarshal(o[parent], &object)
 			data = object[field]
+		}
+		if extra.typ == "boolean" || extra.typ == "array" {
+			if len(data) > 0 && string(data) != "null" {
+				row[extra.column] = data
+			}
+			continue
 		}
 		var s string
 		if json.Unmarshal(data, &s) != nil || s == "" {

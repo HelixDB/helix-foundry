@@ -232,6 +232,55 @@ func TestMollieSettlementRead(t *testing.T) {
 	}
 }
 
+func TestMollieReadsOwnScopeStreams(t *testing.T) {
+	ctx := context.Background()
+	rows := map[string][2]string{
+		"/v2/disputes":                   {"disputes", `{"id":"dsp_a","paymentId":"tr_a","responseDueBefore":"2026-01-09T00:00:00Z","reason":{"code":"4855"}}`},
+		"/v2/payouts":                    {"payouts", `{"id":"payout_a","balanceId":"bal_a","completedAt":"2026-01-09T00:00:00Z","description":"x"}`},
+		"/v2/sales-invoices":             {"invoices", `{"id":"invoice_a","isEInvoice":false,"totalAmount":{"value":"1.20","currency":"EUR"},"recipient":{"email":"x"}}`},
+		"/v2/unmatched-credit-transfers": {"unmatched-credit-transfers", `{"id":"uct_a","paymentIds":["tr_a"],"source":{"format":"iban","iban":"x"}}`},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permissions" {
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"sales-invoices.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
+			return
+		}
+		row, ok := rows[r.URL.Path]
+		if !ok {
+			t.Errorf("unexpected Mollie path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{"next":null}}`, row[0], row[1])
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Secret: "synthetic"}
+	d, err := k.Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]any{}
+	for _, table := range d.Tables {
+		w := new(mollieTestRows)
+		if _, err := k.Sync(ctx, src, table, w); err != nil {
+			t.Fatal(err)
+		}
+		got[table.Name] = w.rows[0]
+	}
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+	want := map[string]map[string]any{
+		"disputes": {"id": "dsp_a", "payment_id": "tr_a", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855"},
+		"payouts":  {"id": "payout_a", "balance_id": "bal_a", "completed_at": "2026-01-09T00:00:00Z"},
+		"sales_invoices": {"id": "invoice_a", "is_e_invoice": raw("false"),
+			"total_amount_value": json.Number("1.20"), "total_amount_currency": "EUR"},
+		"unmatched_credit_transfers": {"id": "uct_a", "payment_ids": raw(`["tr_a"]`), "source_format": "iban"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows: %#v", got)
+	}
+}
+
 // Fields the source inventory excludes stay in the fixtures and must not appear.
 func TestMollieProjectsNestedFields(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
