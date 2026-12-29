@@ -259,6 +259,32 @@ CREATE PUBLICATION %s FOR TABLE profiles;`, publication))
 			t.Fatalf("second read resets = %v, upserts = %v", again.resets, again.upserts)
 		}
 	})
+	// A column named like the alias its row is read under (t, or k for a
+	// key's own values) must not be read in the row's place.
+	t.Run("reads a table with columns named t and k", func(t *testing.T) {
+		schema, publication, connectorID := postgresCDCFixture(t, "")
+		seedPostgres(t, schema, `CREATE TABLE readings (k INT PRIMARY KEY, t TIMESTAMP);
+INSERT INTO readings VALUES (1, '2026-01-01'), (2, '2026-01-02'); CREATE PUBLICATION `+publication+` FOR TABLE readings`)
+		src, discovered := postgresTestSource(t, postgresCDCSettings(schema, publication), "helix", connectorID)
+		tables := postgresFollowed(src, discovered, CaptureLog)
+		if got, want := postgresFullRead(t, src, "readings"),
+			[]string{`{"k":1,"t":"2026-01-01T00:00:00"}`, `{"k":2,"t":"2026-01-02T00:00:00"}`}; !slices.Equal(got, want) {
+			t.Fatalf("full read = %v, want %v", got, want)
+		}
+		start, err := k.Start(ctx, src, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.Close()
+		seedPostgres(t, schema, "INSERT INTO readings VALUES (3, NULL); DELETE FROM readings WHERE k = 2")
+		log := newPostgresChangeLog()
+		if _, err := k.Changes(ctx, src, tables, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(log.upserts["readings"], []string{`{"k":3,"t":null}`}) || !slices.Equal(log.deletes["readings"], []string{`{"k":2}`}) {
+			t.Fatalf("upserts = %v, deletes = %v", log.upserts["readings"], log.deletes["readings"])
+		}
+	})
 	// The position is confirmed only once the syncer committed the cursor, so
 	// a sync that dies after reading reads the same changes again.
 	t.Run("reads a batch the syncer did not commit again", func(t *testing.T) {
