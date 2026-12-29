@@ -15,7 +15,7 @@ func TestGoogleTextBounds(t *testing.T) {
 		return func(*http.Request) (int, string) { return status, body }
 	}
 	const tooLarge = "Content not read: the file is over 10 MiB."
-	xml := "  <?xml version=\"1.0\"?>\n<list>\n\t<item price=\"49\">Starter</item>\n</list>\n"
+	xml := "<?xml version=\"1.0\"?>\n<list>\n\t<item price=\"49\">Starter</item>\n</list>\n"
 	over := strings.Repeat("a", googleOfficeMaxBytes+1)
 	files := `{"files":[` + strings.Join([]string{
 		googleChangeFile("deck", googleSlidesType, "2026-10-29T08:00:00Z", "1", ""),

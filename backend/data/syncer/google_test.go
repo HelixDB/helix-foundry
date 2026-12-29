@@ -289,6 +289,10 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				}
 			}
 			write(`{"files":[%s]}`, strings.Join(files, ","))
+		case strings.HasPrefix(path, "/drive/v3/files/") && q.Get("alt") == "media":
+			id := strings.TrimPrefix(path, "/drive/v3/files/")
+			w.asked["download "+id]++
+			write("%s", w.docs[id].text)
 		case strings.HasPrefix(path, "/drive/v3/files/") && strings.HasSuffix(path, "/export"):
 			id := strings.TrimSuffix(strings.TrimPrefix(path, "/drive/v3/files/"), "/export")
 			w.asked["export "+id]++
@@ -531,6 +535,42 @@ func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
 	}
 	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":2,`)) {
 		t.Fatalf("cursor = %s", f.store.connectors["conn-1"].ChangeCursor)
+	}
+}
+
+// TestGoogleSyncText syncs a connection whose cursor is of version 1, from
+// before text files were read: the sync reads files in full once, which
+// publishes the text file, and removing the file then takes its document.
+func TestGoogleSyncText(t *testing.T) {
+	drive := newGoogleTestWorkspace(map[string]googleTestDoc{}, map[string]googleTestEvent{})
+	f := googleFixture(t, "pro", drive)
+	f.run(t, "sync-1")
+
+	conn := f.store.connectors["conn-1"]
+	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":2,`), []byte(`"version":1,`), 1)
+	// Put in no feed, so only a full read finds it.
+	drive.mu.Lock()
+	drive.docs["list"] = googleTestDoc{modified: "2026-10-02T10:00:00Z", owner: "ada@acme.com", mimeType: "text/xml",
+		text: `<?xml version="1.0"?><list><item>Starter</item></list>`}
+	drive.mu.Unlock()
+	drive.took()
+	f.run(t, "sync-2")
+	if asked := drive.took(); asked["files"] == 0 || asked["download list"] != 1 {
+		t.Fatalf("asked = %v", asked)
+	}
+	if held := f.held(t, "text"); len(held) != 1 || !strings.Contains(held["list"], "<item>Starter</item>") {
+		t.Fatalf("text = %q", held)
+	}
+
+	drive.edit("list", googleTestDoc{})
+	if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if asked := drive.took(); asked["files"] != 0 || asked["changes"] != 1 {
+		t.Fatalf("asked = %v", asked)
+	}
+	if held := f.held(t, "text"); len(held) != 0 {
+		t.Fatalf("text = %q", held)
 	}
 }
 
