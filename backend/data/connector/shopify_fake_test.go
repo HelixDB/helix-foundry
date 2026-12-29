@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -551,6 +552,12 @@ func (s *shopifyStore) file(op *shopifyFakeOp) string {
 	body := s.bulk[op.name]
 	if op.filtered {
 		body = s.changed[op.name]
+	}
+	// Shopify gives no field the read didn't ask for.
+	for _, field := range []string{"acceptedQuantity", "rejectedQuantity"} {
+		if !strings.Contains(op.query, field) {
+			body = regexp.MustCompile(`"`+field+`":\d+,`).ReplaceAllString(body, "")
+		}
 	}
 	if slices.Contains(s.scopes, "read_all_orders") || op.name != "orders" && op.name != "adjustments" {
 		return body

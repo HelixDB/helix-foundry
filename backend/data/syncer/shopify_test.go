@@ -1438,6 +1438,8 @@ func TestShopifyShipmentLinesFailAlone(t *testing.T) {
 	const received = `{"__typename":"InventoryShipmentLineItem","id":"gid://shopify/InventoryShipmentLineItem/1",` +
 		`"quantity":10,"acceptedQuantity":4,"__parentId":"gid://shopify/InventoryShipment/1"}`
 	unread := strings.Replace(received, "InventoryShipment/1", "InventoryShipment/2", 1)
+	// A line the failing reads write first, told apart from the held one.
+	changed := strings.NewReplacer("LineItem/1", "LineItem/2", `"acceptedQuantity":4`, `"acceptedQuantity":7`).Replace(received)
 	for _, code := range []string{"free", "pro"} {
 		t.Run(code, func(t *testing.T) {
 			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, shipmentLines: unread}
@@ -1472,19 +1474,19 @@ func TestShopifyShipmentLinesFailAlone(t *testing.T) {
 			if res := f.run(t, "sync-3"); slices.Contains(res.Changed, table) {
 				t.Fatalf("the same lines changed %v", res.Changed)
 			}
-			set(unread, 3)
+			set(changed+"\n"+unread, 3)
 			alone("sync-4", 3)
 			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
 				t.Fatalf("%s = %v, want %v kept", table, got, held)
 			}
-			// The transfer and shipment are in the file, but not the line.
-			set(" ", 4)
+			// One line is in the file, and one more Shopify counts is not.
+			set(changed, 4)
 			s.mu.Lock()
 			s.lostShipmentLines = 1
 			s.mu.Unlock()
 			alone("sync-5", 4)
 			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
-				t.Fatalf("%s = %v, want %v kept from a file without them", table, got, held)
+				t.Fatalf("%s = %v, want %v kept from a file short of one", table, got, held)
 			}
 		})
 	}
