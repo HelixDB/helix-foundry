@@ -281,6 +281,26 @@ func TestMollieReadsOwnScopeStreams(t *testing.T) {
 	}
 }
 
+func TestMollieOffersEachStreamByItsOwnScope(t *testing.T) {
+	for scope, table := range map[string]string{
+		"disputes.read": "disputes", "payouts.read": "payouts", "sales-invoices.read": "sales_invoices",
+		"unmatched-credit-transfers.read": "unmatched_credit_transfers",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"_embedded":{"permissions":[{"id":%q,"granted":true}]},"_links":{}}`, scope)
+		}))
+		k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+		d, err := k.Discover(context.Background(), Source{Secret: "synthetic"})
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tables) != 1 || d.Tables[0].Name != table {
+			t.Fatalf("%s offers %#v", scope, d.Tables)
+		}
+	}
+}
+
 // Fields the source inventory excludes stay in the fixtures and must not appear.
 func TestMollieProjectsNestedFields(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -74,7 +74,7 @@ const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at
 var mollieExtras = []struct{ column, path, typ string }{
 	{"authorized_at", "authorizedAt", "timestamp"}, {"capture_before", "captureBefore", "timestamp"},
 	{"expired_at", "expiredAt", "timestamp"}, {"expires_at", "expiresAt", "timestamp"}, {"failed_at", "failedAt", "timestamp"},
-	{"country_code", "countryCode", "string"}, {"due_date", "dueDate", "string"}, {"locale", "locale", "string"},
+	{"country_code", "countryCode", "string"}, {"due_date", "dueDate", "date"}, {"locale", "locale", "string"},
 	{"order_id", "orderId", "string"}, {"status_reason_code", "statusReason.code", "string"},
 	{"details_due_date", "details.dueDate", "date"}, {"details_failure_reason", "details.failureReason", "string"},
 	{"details_transfer_reference", "details.transferReference", "string"},
