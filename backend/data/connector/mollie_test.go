@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -297,6 +298,40 @@ func TestMollieOffersEachStreamByItsOwnScope(t *testing.T) {
 		}
 		if len(d.Tables) != 1 || d.Tables[0].Name != table {
 			t.Fatalf("%s offers %#v", scope, d.Tables)
+		}
+	}
+}
+
+func TestMollieLeavesOutSalesInvoicesWithoutInvoicing(t *testing.T) {
+	const inactive = "You must activate Mollie Invoicing in the Mollie Dashboard before you can use the Sales Invoices API."
+	for _, c := range []struct {
+		status    int
+		body      string
+		available bool
+	}{
+		{422, `{"error":"` + inactive + `"}`, false},
+		{422, `{"status":422,"title":"Unprocessable Entity","detail":"Invalid limit"}`, true},
+		{500, `{"error":"` + inactive + `"}`, true},
+		{200, `{"_embedded":{"invoices":[]},"_links":{}}`, true},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v2/permissions" {
+				fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"sales-invoices.read","granted":true},{"id":"payouts.read","granted":true}]},"_links":{}}`)
+				return
+			}
+			w.WriteHeader(c.status)
+			fmt.Fprint(w, c.body)
+		}))
+		k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+		d, err := k.Discover(t.Context(), Source{Secret: "synthetic"})
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		offered := slices.ContainsFunc(d.Tables, func(t Table) bool { return t.Name == "sales_invoices" })
+		out := slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == "sales_invoices" && u.Reason != "" })
+		if offered != c.available || out == c.available {
+			t.Fatalf("HTTP %d %s: offered %v, unavailable %v", c.status, c.body, offered, out)
 		}
 	}
 }

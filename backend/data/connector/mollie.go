@@ -203,6 +203,8 @@ func mollieTableOf(name string) mollieTable {
 	return mollieTable{}
 }
 
+const mollieInvoicingInactive = "You must activate Mollie Invoicing in the Mollie Dashboard before you can use the Sales Invoices API."
+
 func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	granted := map[string]bool{}
 	if err := k.list(ctx, src, mollieTable{name: "permissions", path: "/permissions", embedded: "permissions"}, "/permissions", func(o mollieObject) error {
@@ -230,6 +232,16 @@ func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error
 			continue
 		}
 		readable[t.name] = true
+	}
+	// The read scope is granted before Mollie Invoicing is activated. Only that
+	// answer leaves the table out; every other one is for the sync to report.
+	if readable["sales_invoices"] {
+		status, body, err := k.get(ctx, src, k.base+mollieTableOf("sales_invoices").path+"?limit=1")
+		var answer struct{ Error string }
+		if err == nil && status == http.StatusUnprocessableEntity && json.Unmarshal(body, &answer) == nil && answer.Error == mollieInvoicingInactive {
+			delete(readable, "sales_invoices")
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: "sales_invoices", Reason: "activate Mollie Invoicing in the Mollie Dashboard"})
+		}
 	}
 	for _, t := range mollieTables {
 		if !readable[t.name] {
