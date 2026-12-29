@@ -27,9 +27,6 @@ func (c *shopifyClient) apartAccess(ctx context.Context, why map[string]string) 
 		if err == nil {
 			continue
 		}
-		if qe := (*shopifyQueryError)(nil); !errors.As(err, &qe) {
-			return err
-		}
 		reason, alone := oneTables(ctx, err)
 		if !alone {
 			return err

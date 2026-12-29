@@ -70,11 +70,12 @@ func TestShopifyTransfersUnavailable(t *testing.T) {
 		want   []string
 		reason string
 	}{
-		"no transfers scope":          {without("read_inventory_transfers"), shopifyTransferTables, shopifyLacks("read_inventory_transfers")},
-		"no shipments scope":          {without("read_inventory_shipments"), shopifyTransferTables[2:], shopifyLacks("read_inventory_shipments")},
-		"Shopify denies transfers":    {denied("inventory_transfers"), shopifyTransferTables[:2], ""},
-		"Shopify denies shipments":    {denied(shopifyShipmentLines), shopifyTransferTables[2:], ""},
-		"every scope, nothing denied": {func(*shopifyStore) {}, nil, ""},
+		"no transfers scope":               {without("read_inventory_transfers"), shopifyTransferTables, shopifyLacks("read_inventory_transfers")},
+		"no shipments scope":               {without("read_inventory_shipments"), shopifyTransferTables[2:], shopifyLacks("read_inventory_shipments")},
+		"Shopify denies transfers":         {denied("inventory_transfers"), shopifyTransferTables[:2], ""},
+		"Shopify denies shipments":         {denied(shopifyShipmentLines), shopifyTransferTables[2:], ""},
+		"no readable answer for shipments": {func(s *shopifyStore) { s.brokenTransfers = shopifyShipmentLines }, shopifyTransferTables[2:], ""},
+		"every scope, nothing denied":      {func(*shopifyStore) {}, nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shopifyFullStore(t)

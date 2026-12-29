@@ -91,6 +91,8 @@ type shopifyStore struct {
 	deniedGiftCards bool
 	// deniedTransfers refuses the paged read of this name (a test's probe).
 	deniedTransfers string
+	// brokenTransfers answers that read with what is no JSON.
+	brokenTransfers string
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -413,6 +415,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		name := shopifyFakeName(q)
 		if filter, ok := shopifyFakeFilter(q); ok {
 			s.filters = append(s.filters, name+" "+filter)
+		}
+		if s.brokenTransfers == name {
+			return "{", ""
 		}
 		if s.deniedTransfers == name {
 			return `null`, `[{"message":"Access denied for inventoryTransfers field.","extensions":{"code":"ACCESS_DENIED"}}]`
