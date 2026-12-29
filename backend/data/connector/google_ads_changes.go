@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -99,15 +100,20 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		}
 		if t.observed {
 			// Today's day as the entities are now; earlier days stay.
-			if err := c.observeChanges(ctx, t, s, today, w); err != nil {
-				return nil, err
-			}
+			err = c.observeChanges(ctx, t, s, today, w)
+		} else {
+			since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
+			first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
+			from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
+			err = c.replace(ctx, t, s, from, to, w)
+		}
+		// A refused query is read in full instead, which fails the table alone.
+		var refusedQuery *TableLimitError
+		if errors.As(googleAdsQueryRefused(t.name, err), &refusedQuery) {
+			w.Reset(table.Name, refusedQuery.Message)
 			continue
 		}
-		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
-		first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
-		from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
-		if err := c.replace(ctx, t, s, from, to, w); err != nil {
+		if err != nil {
 			return nil, err
 		}
 	}

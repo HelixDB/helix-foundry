@@ -1408,6 +1408,8 @@ type GoogleAdsError struct {
 	// RetryInfo: a 429 with neither, and no ErrorInfo reason in Codes, is
 	// an answer over Google's 64 MB.
 	Ads, Retry bool
+	// Query is whether every error of the GoogleAdsFailure is a queryError.
+	Query bool
 }
 
 func (e *GoogleAdsError) Error() string {
@@ -1451,7 +1453,11 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 		switch {
 		case strings.HasSuffix(d.Type, "GoogleAdsFailure"):
 			e.Ads = true
+			e.Query = len(d.Errors) > 0
 			for _, ae := range d.Errors {
+				if _, ok := ae.ErrorCode["queryError"]; !ok {
+					e.Query = false
+				}
 				for _, code := range ae.ErrorCode {
 					e.Codes = append(e.Codes, googleAdsString(code))
 				}
@@ -1476,10 +1482,17 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 // googleAdsFailureOf reads an answer that failed; one that isn't JSON is
 // said by its first 200 bytes.
 func googleAdsFailureOf(status int, body []byte) *GoogleAdsError {
-	var answer struct {
+	type wrapper struct {
 		Error googleAdsStatus `json:"error"`
 	}
-	if err := json.Unmarshal(body, &answer); err != nil || answer.Error.Code == 0 && answer.Error.Message == "" {
+	var answer wrapper
+	// searchStream wraps its error in an array, as it does its batches.
+	var stream []wrapper
+	err := json.Unmarshal(body, &answer)
+	if json.Unmarshal(body, &stream) == nil && len(stream) > 0 {
+		answer, err = stream[0], nil
+	}
+	if err != nil || answer.Error.Code == 0 && answer.Error.Message == "" {
 		return &GoogleAdsError{Status: status, Message: strings.TrimSpace(string(body[:min(len(body), 200)]))}
 	}
 	return answer.Error.failure(status)
@@ -1935,7 +1948,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 		return table, invalid("this connection names no Google Ads account; test it again to choose them")
 	}
 	if t.daily {
-		return table, c.read(ctx, t, s, start, w)
+		return table, googleAdsQueryRefused(t.name, c.read(ctx, t, s, start, w))
 	}
 	customers := s.CustomerIDs
 	if t.name == "customers" && s.LoginCustomerID != "" && !slices.Contains(customers, s.LoginCustomerID) {
@@ -1953,10 +1966,22 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 			return w.Write(row)
 		})
 		if err != nil {
-			return table, err
+			return table, googleAdsQueryRefused(t.name, err)
 		}
 	}
 	return table, nil
+}
+
+// googleAdsQueryRefused makes a query Google rejects (a queryError, such as
+// a field it won't select) table's alone: the same query fails every time,
+// and the other tables' queries don't hold that field. Credential, quota,
+// date and canceled failures come back as they are.
+func googleAdsQueryRefused(table string, err error) error {
+	var e *GoogleAdsError
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest || !e.Query {
+		return err
+	}
+	return tableLimit(err, "table %s keeps what it held: Google Ads refused its query (%s)", table, e.Message)
 }
 
 // read reads a daily table in full: every account's days from the later

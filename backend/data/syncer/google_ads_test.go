@@ -37,6 +37,8 @@ type googleAdsAccount struct {
 	shopping []string
 	// spans are the date ranges of the queries asked.
 	spans []string
+	// refused is a selected field Google rejects in the campaign report.
+	refused string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -74,7 +76,15 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		if days != nil {
 			a.spans = append(a.spans, days[1]+".."+days[2])
 		}
-		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
+		from := body.Query[strings.Index(body.Query, " FROM ")+6:]
+		if a.refused != "" && strings.HasPrefix(from, "campaign WHERE") && strings.Contains(body.Query, a.refused) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `[{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Request contains an invalid argument.",`+
+				`"details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",`+
+				`"errors":[{"errorCode":{"queryError":"UNRECOGNIZED_FIELD"},"message":"Unrecognized field in the query."}]}]}}]`)
+			return
+		}
+		switch {
 		case strings.HasPrefix(from, "customer"):
 			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
 		case strings.HasPrefix(from, "campaign WHERE") && strings.Contains(body.Query, "metrics.view_through_conversions"):
@@ -84,7 +94,7 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 			}
 			for _, day := range slices.Sorted(maps.Keys(a.clicks)) {
 				if day >= days[1] && day <= days[2] {
-					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q,"device":"DESKTOP"},"metrics":{"clicks":"%d"}}`, day, a.clicks[day]))
+					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q,"device":"DESKTOP"},"metrics":{"clicks":"%d","activeViewAudibleImpressions":"%d"}}`, day, a.clicks[day], 10*a.clicks[day]))
 				}
 			}
 		case strings.HasPrefix(from, "shopping_performance_view"):
@@ -98,7 +108,7 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 				}
 			}
 		case from == "campaign":
-			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED"}}`, a.name)}
+			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED","brandGuidelinesEnabled":true}}`, a.name)}
 		case strings.HasPrefix(from, "keyword_view") && a.keywords:
 			if a.keywordFirst == "" || days[1] < a.keywordFirst {
 				a.keywordFirst = days[1]
@@ -141,6 +151,52 @@ var googleAdsTableNames = []string{"ad_daily", "ad_group_daily", "ad_group_label
 
 // googleAdsDay is the UTC day n days before today.
 func googleAdsDay(n int) string { return time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly) }
+
+// TestGoogleAdsRefusedFieldFailsItsTableAlone rejects one field of
+// campaign_daily after a sync that stored it: that table keeps its rows and
+// the others publish, on a full read and on a change read.
+func TestGoogleAdsRefusedFieldFailsItsTableAlone(t *testing.T) {
+	for _, plan := range []string{"free", "pro"} {
+		t.Run(plan, func(t *testing.T) {
+			day := googleAdsDay(3)
+			account := &googleAdsAccount{name: "Brand", clicks: map[string]int{day: 4}}
+			f := googleAdsFixture(t, plan, account)
+			f.run(t, "sync-1")
+			held := f.snapshotRows(t, "campaign_daily")
+			if len(held) != 1 || !strings.Contains(held[0], `"active_view_audible_impressions":40`) {
+				t.Fatalf("campaign_daily = %v", held)
+			}
+
+			account.mu.Lock()
+			account.name, account.clicks = "Brand 2026", map[string]int{day: 6}
+			account.refused = "metrics.active_view_audible_impressions"
+			account.mu.Unlock()
+			_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+			fl := failure(t, err)
+			if !fl.TablesFailed || !strings.Contains(fl.Message, "table campaign_daily keeps what it held") {
+				t.Fatalf("failure = %+v", fl)
+			}
+			if f.store.tables["campaign_daily"].SyncID != "sync-1" || !slices.Equal(f.snapshotRows(t, "campaign_daily"), held) {
+				t.Fatalf("campaign_daily changed: %v", f.snapshotRows(t, "campaign_daily"))
+			}
+			if rows := f.snapshotRows(t, "campaigns"); f.store.tables["campaigns"].SyncID != "sync-2" || !strings.Contains(rows[0], `"name":"Brand 2026"`) ||
+				!strings.Contains(rows[0], `"brand_guidelines_enabled":true`) {
+				t.Fatalf("campaigns = %v", rows)
+			}
+			if f.store.tables["campaign_device_daily"].SyncID != "sync-2" {
+				t.Fatal("a later table was not read")
+			}
+
+			account.mu.Lock()
+			account.refused = ""
+			account.mu.Unlock()
+			f.run(t, "sync-3")
+			if rows := f.snapshotRows(t, "campaign_daily"); len(rows) != 1 || !strings.Contains(rows[0], `"active_view_audible_impressions":60`) {
+				t.Fatalf("campaign_daily after recovery = %v", rows)
+			}
+		})
+	}
+}
 
 // TestGoogleAdsSyncs runs Google Ads through the syncer. Free includes the
 // kind and reads every table in full on every sync. Pro reads in full,

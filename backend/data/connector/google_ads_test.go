@@ -568,6 +568,33 @@ func TestGoogleAdsConfigurationProjectionKeepsResourceGrain(t *testing.T) {
 	}
 }
 
+func TestGoogleAdsOnlyQueryErrorsFailOneTable(t *testing.T) {
+	query := googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "UNRECOGNIZED_FIELD", "x")
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		alone  bool
+	}{
+		"a refused field":          {400, query, true},
+		"a refused field streamed": {400, "[" + query + "]", true},
+		"a refused date":           {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "x"), false},
+		"an account":               {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "authenticationError", "CUSTOMER_NOT_FOUND", "x"), false},
+		"a credential":             {401, googleAdsFailureBody(401, "UNAUTHENTICATED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), false},
+		"a quota":                  {429, googleAdsFailureBody(429, "RESOURCE_EXHAUSTED", "quotaError", "RESOURCE_EXHAUSTED", "x"), false},
+		"a query and an account": {400, strings.Replace(query, `"errors":[`,
+			`"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}},`, 1), false},
+	} {
+		err := (&googleAdsClient{}).googleAdsRefusal(googleAdsFailureOf(tc.status, []byte(tc.body)), "2222222222")
+		var limit *TableLimitError
+		if got := errors.As(googleAdsQueryRefused("campaigns", err), &limit); got != tc.alone {
+			t.Errorf("%s: alone = %v", name, got)
+		}
+	}
+	if err := googleAdsQueryRefused("campaigns", context.Canceled); err != context.Canceled {
+		t.Errorf("canceled = %v", err)
+	}
+}
+
 func TestGoogleAdsSync(t *testing.T) {
 	googleAdsPin(t)
 	noBackoff(t)
