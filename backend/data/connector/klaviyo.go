@@ -326,11 +326,12 @@ var klaviyoTextStatistics = []string{"text_message_spend", "text_message_credit_
 // klaviyoSegmentStatistics are segment_daily's statistics.
 var klaviyoSegmentStatistics = []string{"members_added", "members_removed", "net_members_changed", "total_members"}
 
-// klaviyoMeasurements are metric_daily's measurements.
+// klaviyoFormStatistics are form_daily's statistics, in its columns.
 var klaviyoFormStatistics = []string{"viewed_form", "viewed_form_uniques", "viewed_form_step", "viewed_form_step_uniques",
 	"submitted_form_step", "submitted_form_step_uniques", "submits", "submit_rate", "qualified_form", "qualified_form_uniques",
 	"closed_form", "closed_form_uniques"}
 
+// klaviyoMeasurements are metric_daily's measurements.
 var klaviyoMeasurements = []string{"count", "sum_value", "unique"}
 
 // klaviyoNumbers are names as number columns.
@@ -1081,7 +1082,7 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 	case "custom_metrics":
 		return r.listing(ctx, table, "/api/custom-metrics", nil, klaviyoCustomMetricRow)
 	case "mapped_metrics":
-		return r.listing(ctx, table, "/api/mapped-metrics", nil, klaviyoMappedMetricRow)
+		return r.listing(ctx, table, "/api/mapped-metrics", url.Values{"include": {"custom-metric,metric"}}, klaviyoMappedMetricRow)
 	case "tracking_settings":
 		return r.listing(ctx, table, "/api/tracking-settings", nil, klaviyoTrackingRow)
 	case "campaign_message_stats":
