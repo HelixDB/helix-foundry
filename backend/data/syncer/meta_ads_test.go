@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -31,9 +32,12 @@ type metaAdsBusiness struct {
 	// products is how many catalog products an ad's day has, 2 when 0.
 	products int
 	// fail is the breakdowns of the reports that fail to start, "" none.
-	fail    string
-	runs    []url.Values
-	reports []string // "<breakdowns>|<since>..<until>", as started
+	fail              string
+	denyAccountFields bool
+	badAccountToken   bool
+	campaignName      string
+	runs              []url.Values
+	reports           []string // "<breakdowns>|<since>..<until>", as started
 }
 
 func (b *metaAdsBusiness) serve(t *testing.T) string {
@@ -52,12 +56,20 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			_, _ = w.Write([]byte(`{"id":"42","name":"Foundry reader"}`))
 		case path == "/me/permissions":
 			list(`{"permission":"ads_read","status":"granted"}`)
+		case path == "/act_1" && b.badAccountToken && strings.Contains(r.Form.Get("fields"), "age"):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":190,"message":"Expired token"}}`))
+		case (path == "/me/adaccounts" || path == "/act_1") && b.denyAccountFields && strings.Contains(r.Form.Get("fields"), "age"):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":100,"message":"Tried accessing nonexisting field (age) on node type (AdAccount)"}}`))
+		case path == "/act_1":
+			_, _ = w.Write([]byte(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR","age":5}`))
 		case path == "/me/adaccounts":
 			list(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`)
 		case path == "/act_1/insights" && r.Method == http.MethodGet:
 			list()
 		case path == "/act_1/campaigns":
-			list(`{"id":"c1","account_id":"1","name":"Spring","effective_status":"ACTIVE"}`)
+			list(fmt.Sprintf(`{"id":"c1","account_id":"1","name":%q,"effective_status":"ACTIVE"}`, cmp.Or(b.campaignName, "Spring")))
 		case path == "/act_1/adsets":
 			list(`{"id":"s1","campaign_id":"c1","account_id":"1","name":"Women"}`)
 		case path == "/act_1/ads":
@@ -228,6 +240,47 @@ func TestMetaAdsSyncs(t *testing.T) {
 			t.Fatalf("country rows = %v", rows)
 		}
 	})
+}
+
+func TestMetaAdsAccountProjectionFailureKeepsSnapshot(t *testing.T) {
+	day := metaAdsDay(-1)
+	b := &metaAdsBusiness{spend: map[string]string{day: "1.50"}}
+	f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
+	f.run(t, "sync-1")
+	old := f.store.tables["ad_accounts"].S3Key
+	if rows := f.snapshotRows(t, "ad_accounts"); len(rows) != 1 || !strings.Contains(rows[0], `"age":5`) {
+		t.Fatalf("extended account projection missing: %v", rows)
+	}
+	b.mu.Lock()
+	b.denyAccountFields, b.campaignName, b.spend[day] = true, "Updated", "2.25"
+	b.mu.Unlock()
+	_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+	if fl := failure(t, err); !fl.TablesFailed {
+		t.Fatalf("wanted table-only failure, got %+v", fl)
+	}
+	if a := f.store.tables["ad_accounts"]; a.S3Key != old || a.SyncID != "sync-1" {
+		t.Fatalf("account snapshot replaced: %+v", a)
+	}
+	for table, want := range map[string]string{"campaigns": `"name":"Updated"`, "ad_insights_daily": `"spend":2.25`} {
+		if f.store.tables[table].SyncID != "sync-2" || !strings.Contains(strings.Join(f.snapshotRows(t, table), "\n"), want) {
+			t.Fatalf("%s did not publish fresh rows", table)
+		}
+	}
+	campaigns := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
+	campaigns.store.connectors["conn-1"].ExcludedTables = slices.DeleteFunc(slices.Clone(metaAdsTableNames), func(name string) bool { return name == "campaigns" })
+	campaigns.run(t, "campaigns-only")
+	if len(campaigns.store.tables) != 1 || campaigns.store.tables["campaigns"].SyncID != "campaigns-only" {
+		t.Fatal("campaigns-only run did not publish its selected table")
+	}
+
+	b.mu.Lock()
+	b.badAccountToken = true
+	b.mu.Unlock()
+	_, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+	var auth *connector.AuthError
+	if !errors.As(err, &auth) || failure(t, err).TablesFailed {
+		t.Fatalf("expected a typed connector-wide auth error: %v", err)
+	}
 }
 
 // TestMetaAdsBreakdownSyncs runs a connector that chose the region

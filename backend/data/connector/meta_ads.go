@@ -221,8 +221,11 @@ func (o metaAdsObject) primaryKey() []string {
 	return []string{o.columns[0].name}
 }
 
+// metaAdsAccountFields are the stable account fields shared by discovery and dependent tables.
+const metaAdsAccountFields = "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget"
+
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget,age,brand_safety_content_filter_levels,business_city,business_country_code,business_state,business_street,business_street2,business_zip,default_dsa_beneficiary,default_dsa_payor,existing_customers,failed_delivery_checks,fb_entity,is_attribution_spec_system_default,is_personal,is_prepay_account,is_tax_id_required,min_campaign_group_spend_cap,offsite_clo_signal_status,opportunity_score,opportunity_score_weight,tax_id_status,tax_id_type",
+	{name: "ad_accounts", fields: metaAdsAccountFields + ",age,brand_safety_content_filter_levels,business_city,business_country_code,business_state,business_street,business_street2,business_zip,default_dsa_beneficiary,default_dsa_payor,existing_customers,failed_delivery_checks,fb_entity,is_attribution_spec_system_default,is_personal,is_prepay_account,is_tax_id_required,min_campaign_group_spend_cap,offsite_clo_signal_status,opportunity_score,opportunity_score_weight,tax_id_status,tax_id_type",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
@@ -756,7 +759,7 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}) {
 		return Discovery{}, refused(nil, "this access token lacks the ads_read permission; generate a new system user token with ads_read")
 	}
-	accounts, err := c.accounts(ctx, s)
+	accounts, err := c.accounts(ctx, s, metaAdsAccountFields)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -1030,8 +1033,23 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, err
 	}
 	c := k.client(src)
-	accounts, err := c.accounts(ctx, s)
+	fields := metaAdsAccountFields
+	if table.Name == "ad_accounts" {
+		fields = metaAdsObjectOf(table.Name).fields
+	}
+	accounts, err := c.accounts(ctx, s, fields)
 	if err != nil {
+		var graph *metaAdsError
+		if fields != metaAdsAccountFields && errors.As(err, &graph) &&
+			(graph.Status == http.StatusBadRequest || graph.Status == http.StatusForbidden) && !graph.tooLarge() &&
+			(graph.Code == 100 && graph.Subcode == 0 || graph.denied()) {
+			// A successful control read isolates the refusal to the projection.
+			// Never publish a base-only account row over the existing snapshot.
+			if _, baseErr := c.accounts(ctx, s, metaAdsAccountFields); baseErr != nil {
+				return table, baseErr
+			}
+			return table, &TableLimitError{Err: err, Message: "Meta refused the extended ad account projection"}
+		}
 		return table, err
 	}
 	if r, ok := metaAdsReportOf(table.Name); ok {
@@ -1301,8 +1319,7 @@ type metaAdsAccount struct {
 // which must answer (reading the others alone would publish its rows as
 // gone), else every account the system user is assigned, of which there
 // must be one.
-func (c *metaAdsClient) accounts(ctx context.Context, s MetaAdsSettings) ([]metaAdsAccount, error) {
-	fields := metaAdsObjectOf("ad_accounts").fields
+func (c *metaAdsClient) accounts(ctx context.Context, s MetaAdsSettings, fields string) ([]metaAdsAccount, error) {
 	var out []metaAdsAccount
 	add := func(raw map[string]any) error {
 		id := metaAdsText(raw["account_id"])
