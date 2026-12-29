@@ -122,13 +122,17 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Revision") != klaviyoRevision || r.Header.Get("X-Klaviyo-Revision-Fall-Forward-Opt-Out") != "1" {
 		t.Errorf("%s: revision %q, opt-out %q", r.URL.Path, r.Header.Get("Revision"), r.Header.Get("X-Klaviyo-Revision-Fall-Forward-Opt-Out"))
 	}
+	status := 0
 	if statuses := f.statuses[r.URL.Path]; len(statuses) > 0 {
-		f.statuses[r.URL.Path] = statuses[1:]
+		status, f.statuses[r.URL.Path] = statuses[0], statuses[1:]
+	}
+	// A queued 0 answers that request as usual.
+	if status != 0 {
 		for k, v := range f.headers[r.URL.Path] {
 			w.Header()[k] = v
 		}
-		w.WriteHeader(statuses[0])
-		_, _ = w.Write([]byte(`{"errors":[{"status":` + strconv.Itoa(statuses[0]) + `,"code":"x","title":"Refused","detail":"the test refused it"}]}`))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"errors":[{"status":` + strconv.Itoa(status) + `,"code":"x","title":"Refused","detail":"the test refused it"}]}`))
 		return
 	}
 	if slices.ContainsFunc(f.denied, func(p string) bool { return strings.HasPrefix(r.URL.Path, p) }) {
@@ -1577,11 +1581,15 @@ func TestKlaviyoFormsAndDefinitions(t *testing.T) {
 	f.listings["/api/custom-metrics"] = []klaviyoResource{klaviyoRes("custom-metric", "C1", map[string]any{"name": "Revenue",
 		"definition": map[string]any{"aggregation_method": "value", "metric_groups": []any{}}}, nil)}
 	f.listings["/api/mapped-metrics"] = []klaviyoResource{klaviyoRes("mapped-metric", "revenue", map[string]any{},
-		map[string]any{"custom-metric": "C1"})}
+		map[string]any{"custom-metric": "C1", "metric": "M9"})}
 	f.listings["/api/tracking-settings"] = []klaviyoResource{klaviyoRes("tracking-setting", "S", map[string]any{"auto_add_parameters": true}, nil)}
 	f.reports["/api/form-series-reports"] = func(attributes map[string]any) any {
 		start := attributes["timeframe"].(map[string]any)["start"].(string)[:10]
 		results := []any{}
+		if start == "2025-03-01" { // the second window of 59 days
+			results = []any{map[string]any{"groupings": map[string]any{"form_id": "F1", "form_version_id": "7"},
+				"statistics": map[string]any{"viewed_form": []any{9, 0}}}}
+		}
 		if start == "2025-01-01" {
 			results = []any{map[string]any{"groupings": map[string]any{"form_id": "F1", "form_version_id": "7"},
 				"statistics": map[string]any{"viewed_form": []any{3, 0}, "submit_rate": []any{0.5, 0}}}}
@@ -1599,9 +1607,9 @@ func TestKlaviyoFormsAndDefinitions(t *testing.T) {
 	for table, want := range map[string][]string{
 		"forms":             {`"id":"F1"`, `"status":"live"`, `"ab_test":false`},
 		"form_versions":     {`"form_id":"F1"`, `"ab_test_variation_name":"B"`, `"form_type":"popup"`},
-		"form_daily":        {`"date":"2025-01-01"`, `"form_version_id":"7"`, `"submit_rate":0.5`, `"viewed_form":3`},
+		"form_daily":        {`"date":"2025-01-01"`, `"form_version_id":"7"`, `"submit_rate":0.5`, `"viewed_form":3`, `"date":"2025-03-01"`, `"viewed_form":9`},
 		"custom_metrics":    {`"aggregation_method":"value"`, `"metric_groups":[]`},
-		"mapped_metrics":    {`"custom_metric_id":"C1"`, `"metric_id":null`},
+		"mapped_metrics":    {`"custom_metric_id":"C1"`, `"metric_id":"M9"`},
 		"tracking_settings": {`"auto_add_parameters":true`},
 	} {
 		got := read(table)
@@ -1613,6 +1621,20 @@ func TestKlaviyoFormsAndDefinitions(t *testing.T) {
 		if table == "form_daily" && strings.Contains(got, "2025-01-02") {
 			t.Errorf("a day of nothing is kept: %s", got)
 		}
+	}
+	if !slices.Contains(f.gets, "/api/mapped-metrics?include=custom-metric%2Cmetric") {
+		t.Errorf("mapped metrics asked without their linkage: %v", f.gets)
+	}
+	// A 404 on a form's first page is a form gone (GONE above); one on a later
+	// page fails the table rather than keep part of a form's versions.
+	many := []klaviyoResource{}
+	for i := range 101 {
+		many = append(many, klaviyoRes("form-version", strconv.Itoa(1000+i), map[string]any{}, nil))
+	}
+	f.listings["/api/forms/F1/form-versions"] = many
+	f.statuses["/api/forms/F1/form-versions"] = []int{0, http.StatusNotFound}
+	if _, err := f.kind().Sync(ctx, src, Table{Name: "form_versions"}, &rowSink{}); err == nil {
+		t.Error("form_versions: a later page's 404 passed as a whole read")
 	}
 	f.denied = []string{"/api/forms", "/api/tracking-settings"}
 	d, err := f.kind().Discover(ctx, src)

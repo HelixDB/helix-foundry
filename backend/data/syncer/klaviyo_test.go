@@ -32,6 +32,7 @@ type klaviyoAccount struct {
 	refused          map[string]bool
 	reports          map[string]int
 	failTemplatePage bool
+	failVersionPage  bool
 }
 
 type klaviyoProfile struct {
@@ -133,8 +134,20 @@ func (a *klaviyoAccount) serve(t *testing.T) string {
 			a.reports[r.URL.Path]++
 			data = []resource{{"coupon-code", "ABC-SPRING", map[string]any{"unique_code": "ABC", "status": "USED"},
 				map[string]any{"profile": map[string]any{"data": map[string]string{"type": "profile", "id": "P1"}}}}}
+		case "/api/forms":
+			data = []resource{{"form", "F1", map[string]any{"name": "Popup"}, nil}}
+		case "/api/forms/F1/form-versions":
+			if r.URL.Query().Get("page[cursor]") == "next" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if a.failVersionPage {
+				_, _ = w.Write([]byte(fmt.Sprintf(`{"data":[{"type":"form-version","id":"V2","attributes":{}}],"links":{"next":"http://%s/api/forms/F1/form-versions?page%%5Bcursor%%5D=next"}}`, r.Host)))
+				return
+			}
+			data = []resource{{"form-version", "V1", map[string]any{"form_type": "popup"}, nil}}
 		case "/api/segments", "/api/campaigns", "/api/campaign-messages", "/api/flows", "/api/coupon-codes",
-			"/api/forms", "/api/custom-metrics", "/api/mapped-metrics", "/api/tracking-settings":
+			"/api/custom-metrics", "/api/mapped-metrics", "/api/tracking-settings":
 		case "/api/metric-aggregates", "/api/flow-series-reports", "/api/campaign-values-reports", "/api/segment-series-reports", "/api/flow-values-reports",
 			"/api/form-series-reports":
 			a.reports[r.URL.Path]++
@@ -260,6 +273,28 @@ func TestKlaviyoSyncs(t *testing.T) {
 		}
 		if rows := f.snapshotRows(t, "events"); len(rows) != 1 {
 			t.Fatalf("events = %v", rows)
+		}
+	})
+
+	t.Run("a later form version page's 404 leaves the published versions intact", func(t *testing.T) {
+		a := account()
+		f := klaviyoFixture(t, "free", a)
+		f.store.connectors["conn-1"].ExcludedTables = slices.DeleteFunc(append([]string{"segment_members"}, klaviyoTableNames...),
+			func(name string) bool { return name == "form_versions" })
+		f.run(t, "sync-1")
+		before := f.snapshotRows(t, "form_versions")
+		if len(before) != 1 || !strings.Contains(before[0], `"id":"V1"`) {
+			t.Fatalf("form versions: %v", before)
+		}
+		a.mu.Lock()
+		a.failVersionPage = true
+		a.mu.Unlock()
+		_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "table form_versions") {
+			t.Fatalf("failure: %+v", fl)
+		}
+		if got := f.snapshotRows(t, "form_versions"); !slices.Equal(before, got) {
+			t.Fatalf("form versions after partial read: %v", got)
 		}
 	})
 

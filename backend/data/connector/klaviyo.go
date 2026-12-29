@@ -1134,8 +1134,8 @@ func (r klaviyoRead) listing(ctx context.Context, table, path string, query url.
 	})
 }
 
-// formVersions writes every form's versions; a form deleted while they are
-// read is skipped.
+// formVersions writes every form's versions; a form gone at its first page
+// is skipped, one gone at a later page fails the table.
 func (r klaviyoRead) formVersions(ctx context.Context) error {
 	var forms []string
 	err := r.c.list(ctx, "/api/forms", url.Values{"page[size]": {"100"}}, func(p klaviyoPage) error {
@@ -1148,14 +1148,30 @@ func (r klaviyoRead) formVersions(ctx context.Context) error {
 		return err
 	}
 	for _, id := range forms {
-		err := r.listing(ctx, "form_versions", "/api/forms/"+url.PathEscape(id)+"/form-versions", url.Values{"page[size]": {"100"}},
-			func(v klaviyoResource) map[string]any {
+		pages := 0
+		err := r.c.list(ctx, "/api/forms/"+url.PathEscape(id)+"/form-versions", url.Values{"page[size]": {"100"}}, func(p klaviyoPage) error {
+			pages++
+			if err := r.allowance.spend(); err != nil {
+				return err
+			}
+			for _, v := range p.Data {
 				a := v.Attributes
-				return map[string]any{"id": v.ID, "form_id": id, "form_type": a["form_type"], "variation_name": a["variation_name"],
-					"status": a["status"], "ab_test_variation_name": klaviyoValue(a, "ab_test", "variation_name"),
-					"created_at": a["created_at"], "updated_at": a["updated_at"]}
-			})
-		if err != nil && !errors.Is(err, errKlaviyoNotFound) {
+				if err := r.put("form_versions", map[string]any{"id": v.ID, "form_id": id, "form_type": a["form_type"],
+					"variation_name": a["variation_name"], "status": a["status"],
+					"ab_test_variation_name": klaviyoValue(a, "ab_test", "variation_name"),
+					"created_at":             a["created_at"], "updated_at": a["updated_at"]}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, errKlaviyoNotFound) {
+			if pages == 0 {
+				continue
+			}
+			return refused(nil, "Klaviyo stopped listing the versions of form %s partway; Helix will read them again", id)
+		}
+		if err != nil {
 			return err
 		}
 	}
