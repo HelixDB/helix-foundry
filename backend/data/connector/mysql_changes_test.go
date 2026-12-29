@@ -235,6 +235,43 @@ func TestMySQLBehind(t *testing.T) {
 	}
 }
 
+// MySQL writes a BIT into JSON as base64 of its bytes, so the reader asks for
+// its value: true or false for a BIT(1), a number for a wider one.
+func TestMySQLBitColumns(t *testing.T) {
+	ctx := context.Background()
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql")
+	reader := kind.(ChangeReader)
+	database := mysqlFixture(t)
+	seedMySQL(t, database, `CREATE TABLE users (id INT PRIMARY KEY, active BIT(1), plain BIT, flags BIT(8), wide BIT(64), updated_at DATETIME(6) NOT NULL);
+CREATE TABLE keyless (id INT, active BIT(1));
+INSERT INTO users VALUES (1, b'1', b'1', b'101', ~0, '2026-01-01'), (2, b'0', b'0', b'0', 0, '2026-01-01'), (3, NULL, NULL, NULL, NULL, '2026-01-01');
+INSERT INTO keyless VALUES (1, b'1'), (2, b'0');`)
+	src := mysqlSource(t, kind, map[string]any{"database": database, "cursor_columns": map[string]string{"users": "updated_at"}}, "")
+	users := Table{Name: "users", PrimaryKey: []string{"id"}}
+	start, err := reader.Start(ctx, src, []Table{users})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []string{"active", "plain", "flags", "wide"}
+	for key, want := range map[string]string{"[1]": "[true,true,5,18446744073709551615]", "[2]": "[false,false,0,0]", "[3]": "[null,null,null,null]"} {
+		if got := mysqlKeyOf(t, []byte(mysqlFullRead(t, kind, src, "users", "id")[key]), values); got != want {
+			t.Errorf("users %s = %s, want %s", key, got, want)
+		}
+	}
+	keyless := slices.Sorted(maps.Keys(mysqlFullRead(t, kind, src, "keyless", "id", "active")))
+	if want := []string{"[1,true]", "[2,false]"}; !slices.Equal(keyless, want) {
+		t.Errorf("keyless = %v, want %v", keyless, want)
+	}
+	seedMySQL(t, database, `UPDATE users SET active = b'0', updated_at = NOW(6) WHERE id = 1`)
+	log := &mysqlChangeLog{}
+	if _, err := reader.Changes(ctx, src, []Table{users}, start.Cursor, log); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := log.upserts(t, "users", "id")["[1]"], mysqlFullRead(t, kind, src, "users", "id")["[1]"]; got != want {
+		t.Errorf("changed row = %s, full read has %s", got, want)
+	}
+}
+
 func TestMySQLCursorColumns(t *testing.T) {
 	ctx := context.Background()
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql")

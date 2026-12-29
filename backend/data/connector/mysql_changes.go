@@ -230,7 +230,7 @@ func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string,
 		where += " > ?"
 	}
 	upsert := func(row []byte) error { return w.UpsertJSON(table, row) }
-	err := sqlRows(ctx, q, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
+	err := sqlRows(ctx, q, mysqlRowSelect(table, columns)+" WHERE "+where, args, func(r *sql.Rows) error {
 		var row []byte
 		if err := r.Scan(&row); err != nil {
 			return err
@@ -244,7 +244,7 @@ func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string,
 			return connectFailure(keyErr)
 		case key != nil:
 			by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
-			err = mysqlPages(ctx, q, table, mysqlColumnNames(columns), by, where, args, upsert)
+			err = mysqlPages(ctx, q, table, columns, by, where, args, upsert)
 		}
 	}
 	if err != nil {
@@ -301,6 +301,8 @@ type mysqlColumn struct {
 	Charset  string
 	// Octets is a character or binary column's length in bytes; MySQL pads a BINARY value to it.
 	Octets int64
+	// Bool is a BIT(1), a column that holds true or false.
+	Bool bool
 }
 
 // mysqlColumnsOf reads the columns of tables, each in ordinal order.
@@ -327,6 +329,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION`, args, func(r *sql.Rows) error {
 		c.DataType = strings.ToLower(c.DataType)
 		c.Unsigned = strings.Contains(strings.ToLower(columnType), "unsigned")
 		c.Charset, c.Octets = charset.String, octets.Int64
+		c.Bool = strings.EqualFold(columnType, "bit(1)")
 		out[table] = append(out[table], c)
 		return nil
 	})

@@ -709,7 +709,6 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 	if f.reset || len(f.pending) == 0 {
 		return nil
 	}
-	names := mysqlColumnNames(f.columns)
 	keyNames := make([]string, len(f.key))
 	for i, c := range f.key {
 		keyNames[i] = mysqlIdentifier(c.Name)
@@ -731,7 +730,7 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 			where = " WHERE (" + strings.Join(keyNames, ",") + ")"
 		}
 		found := map[string]bool{}
-		err := sqlRows(ctx, r.db, mysqlRowSelect(f.name, names)+where+" IN ("+strings.Join(tuples, ",")+")", args, func(rows *sql.Rows) error {
+		err := sqlRows(ctx, r.db, mysqlRowSelect(f.name, f.columns)+where+" IN ("+strings.Join(tuples, ",")+")", args, func(rows *sql.Rows) error {
 			var row []byte
 			if err := rows.Scan(&row); err != nil {
 				return err
