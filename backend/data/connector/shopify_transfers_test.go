@@ -221,13 +221,32 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 			t.Fatalf("why = %v, want one that passes", why)
 		}
 	})
-	t.Run("a shipment line without its shipment", func(t *testing.T) {
-		s := shopifyFullStore(t)
-		s.bulk[shopifyShipmentLines] = strings.ReplaceAll(s.bulk[shopifyShipmentLines],
-			`"__parentId":"gid://shopify/InventoryShipment/921"`, `"__parentId":"gid://shopify/InventoryShipment/922"`)
-		sinks, err := sync(t, t.Context(), s)
-		check(t, sinks, err, shopifyShipmentLines)
-	})
+	// A line under anything but its own kind of parent would be a row without
+	// its transfer, or with another object as one.
+	for name, c := range map[string]struct{ read, from, to string }{
+		"a shipment line without its shipment": {shopifyShipmentLines, "InventoryShipment/921", "InventoryShipment/922"},
+		"a shipment line under a transfer":     {shopifyShipmentLines, "InventoryShipment/921", "InventoryTransfer/901"},
+		"a shipment line without a parent":     {shopifyShipmentLines, "InventoryShipment/921", ""},
+		"a transfer line under a line":         {"inventory_transfers", "InventoryTransfer/901", "InventoryTransferLineItem/911"},
+		"a transfer line without a parent":     {"inventory_transfers", "InventoryTransfer/901", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := shopifyFullStore(t)
+			from, to := `"__parentId":"gid://shopify/`+c.from+`"`, `"__parentId":""`
+			if c.to != "" {
+				to = `"__parentId":"gid://shopify/` + c.to + `"`
+			}
+			// The last one: a shipment names its transfer the same way.
+			at := strings.LastIndex(s.bulk[c.read], from)
+			s.bulk[c.read] = s.bulk[c.read][:at] + to + s.bulk[c.read][at+len(from):]
+			sinks, err := sync(t, t.Context(), s)
+			failed := shopifyTransferTables[:2]
+			if c.read == shopifyShipmentLines {
+				failed = shopifyTransferTables[2:]
+			}
+			check(t, sinks, err, failed...)
+		})
+	}
 	t.Run("too slow", func(t *testing.T) {
 		s := shopifyFullStore(t)
 		s.ends[shopifyShipmentLines] = []string{"RUNNING"}

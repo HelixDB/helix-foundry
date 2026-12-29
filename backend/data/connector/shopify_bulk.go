@@ -443,8 +443,10 @@ type shopifyRouter struct {
 	op     shopifyOp
 	write  func(table string, row map[string]any) error
 	byType map[string]*shopifyLevel
-	nodes  int64
-	roots  int64
+	// under is how the id of a node's parent starts, by the node's typename.
+	under map[string]string
+	nodes int64
+	roots int64
 	// order is the order whose adjustments follow, with its agreements
 	// (by id) and returns.
 	order      string
@@ -459,13 +461,14 @@ type shopifyRouter struct {
 }
 
 func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any) error) *shopifyRouter {
-	r := &shopifyRouter{op: op, write: write, byType: map[string]*shopifyLevel{}}
+	r := &shopifyRouter{op: op, write: write, byType: map[string]*shopifyLevel{}, under: map[string]string{}}
 	var walk func(l *shopifyLevel)
 	walk = func(l *shopifyLevel) {
 		if l.typename != "" {
 			r.byType[l.typename] = l
 		}
 		for _, c := range l.children {
+			r.under[c.typename] = "gid://shopify/" + l.typename + "/"
 			walk(c)
 		}
 	}
@@ -491,6 +494,11 @@ func (r *shopifyRouter) route(n shopifyNode) error {
 		return nil
 	case !ok:
 		return refused(nil, "Shopify's read of the store's %s held a %q, which Helix doesn't read", r.op.name, typename)
+	}
+	// Only of the reads that check their whole file: their parents are one
+	// type each.
+	if r.op.whole && strings.TrimRight(parent, "0123456789") != r.under[typename] {
+		return refused(nil, "Shopify's read of the store's %s held a %s under the wrong parent; Helix will retry", r.op.name, typename)
 	}
 	if r.op.root.table == "" {
 		if parent == "" {
