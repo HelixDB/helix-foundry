@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
@@ -175,7 +176,8 @@ func changeFiles(ctx context.Context, db changeLog, files snapshot.Store, workDi
 func withoutChanges(sources []engine.Source, positions []engine.StoredPosition) ([]engine.Source, error) {
 	out := slices.Clone(sources)
 	for _, p := range positions {
-		id, _, _ := cutStream(p.Stream)
+		// A stream is its source, U+001F, then its mapping.
+		id, _, _ := strings.Cut(p.Stream, "\x1f")
 		i := slices.IndexFunc(sources, func(s engine.Source) bool { return s.ID == id })
 		if i < 0 || sources[i].Changes == nil {
 			return nil, fmt.Errorf("the agent's stream %q is no change file Helix sent", p.Stream)
@@ -183,14 +185,4 @@ func withoutChanges(sources []engine.Source, positions []engine.StoredPosition) 
 		out[i].Changes = nil
 	}
 	return out, nil
-}
-
-// cutStream splits a stream into its source and mapping (U+001F between).
-func cutStream(stream string) (source, mapping string, ok bool) {
-	for i := range len(stream) {
-		if stream[i] == 0x1f {
-			return stream[:i], stream[i+1:], true
-		}
-	}
-	return stream, "", false
 }

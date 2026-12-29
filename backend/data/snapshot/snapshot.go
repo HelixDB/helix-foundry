@@ -1,3 +1,8 @@
+// Package snapshot is how a synced table is kept: its rows as one immutable
+// object in the data bucket, gzipped NDJSON, written through a Writer and
+// read back with Head, Tail and Download. changes.go compares a new read with
+// the stored snapshot by each row's key and content (Pair, Digest), which is
+// how a sync tells what changed, and writes the batch of changes beside it.
 package snapshot
 
 import (

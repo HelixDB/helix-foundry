@@ -261,30 +261,13 @@ func (t *Task) drain(ctx context.Context) bool {
 // own goroutine, which frees the slot as it ends; it reports whether it
 // claimed any.
 func (t *Task) fill(ctx context.Context, l lane) bool {
-	claimed := false
-	for ctx.Err() == nil {
-		select {
-		case l.slots <- struct{}{}:
-		default:
-			return claimed
-		}
+	return kit.Drain(ctx, l.slots, &t.running, "claim ontology generation failed", func(ctx context.Context) (func(context.Context), error) {
 		gen, err := t.queue.ClaimOntologyGeneration(ctx, t.workerID, t.cfg.Lease, l.kind)
 		if err != nil || gen == nil {
-			<-l.slots
-			if err != nil {
-				log.From(ctx).Error("claim ontology generation failed", "err", err)
-			}
-			return claimed
+			return nil, err
 		}
-		claimed = true
-		t.running.Add(1)
-		go func() {
-			defer t.running.Done()
-			defer func() { <-l.slots }()
-			t.process(ctx, gen)
-		}()
-	}
-	return claimed
+		return func(ctx context.Context) { t.process(ctx, gen) }, nil
+	})
 }
 
 // answerOverdue answers, with the agent's defaults
@@ -536,36 +519,14 @@ func (t *Task) again(ctx context.Context, gen *model.OntologyGeneration) error {
 }
 
 func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, genID string) (stop func()) {
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(t.cfg.Lease / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				err := t.queue.RenewOntologyGenerationLease(ctx, genID, t.workerID, t.cfg.Lease)
-				if errors.Is(err, store.ErrNotFound) {
-					log.From(ctx).Warn("ontology generation lease lost", "generation", genID)
-					cancel()
-					return
-				}
-				if err != nil {
-					log.From(ctx).Warn("renew ontology generation lease failed", "generation", genID, "err", err)
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		wg.Wait()
-	}
+	held := kit.Lease{
+		Every: t.cfg.Lease / 3, Gone: store.ErrNotFound,
+		Renew: func(ctx context.Context) error {
+			return t.queue.RenewOntologyGenerationLease(ctx, genID, t.workerID, t.cfg.Lease)
+		},
+		Lost: "ontology generation lease lost", Failed: "renew ontology generation lease failed", Attrs: []any{"generation", genID},
+	}.Hold(ctx, cancel)
+	return func() { held() }
 }
 
 // sampleDraft is a sample generation's result, with no model called: the

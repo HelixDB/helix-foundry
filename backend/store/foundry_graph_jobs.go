@@ -368,8 +368,7 @@ func (s *mysqlDB) RecordFoundryDocumentExtraction(ctx context.Context, jobID, wo
 		return fmt.Errorf("foundry document extraction %s has status %s with duplicate_of=%t error=%t",
 			e.DocumentID, e.Status, e.DuplicateOf != nil, e.Error != nil)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, workspaceID, loadID, kind string
 		var requestedBy sql.NullString
 		if err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, workspace_id, load_id, kind, requested_by_user_id FROM foundry_load_jobs`+
@@ -576,8 +575,7 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		return "", err
 	}
 	var finish model.FoundryGraphJobFinish
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID)
 		if err != nil {
 			return err
@@ -1105,4 +1103,59 @@ FROM foundry_load_sources WHERE load_id IN (`+idPlaceholders(len(loadIDs))+`) OR
 		out[loadID] = append(out[loadID], src)
 	}
 	return out, rows.Err()
+}
+
+// wakeFoundryGraphJob makes a job parked on its enrichment step due now. A
+// job that is not parked (running, or past provisioning) is left alone: an
+// attempt running it parks after reading the step whole. The caller holds
+// the ontology's lock.
+func (s *mysqlDB) wakeFoundryGraphJob(ctx context.Context, jobID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET next_attempt_at=NOW(6)
+WHERE id=? AND status='queued' AND phase='provisioning'`, jobID)
+	return err
+}
+
+// ParkFoundryGraphJob ends workerID's attempt of a load job waiting for its
+// enrichment step as an uncounted retry at until, at provisioning. A park is
+// no failure, so an earlier attempt's error goes with it. Under the
+// ontology's lock, which the step's end takes to wake the job, it reads the
+// step: one that ended meanwhile makes the job due now (due), so no wake is
+// lost. ErrNotFound means the attempt lost its lease.
+func (s *mysqlDB) ParkFoundryGraphJob(ctx context.Context, jobID, workerID string, until time.Time) (due bool, err error) {
+	var workspaceID, ontologyID string
+	if err := s.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_load_jobs WHERE id=?`, jobID).
+		Scan(&workspaceID, &ontologyID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
+		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
+			return err
+		}
+		job, err := scanFoundryGraphJob(tx.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+
+			" FROM foundry_load_jobs"+ownedFoundryGraphJob+" FOR UPDATE", jobID, workerID))
+		if err != nil {
+			return err
+		}
+		if job.Kind != model.FoundryGraphJobLoad || job.Phase != model.FoundryGraphJobProvisioning {
+			return fmt.Errorf("foundry graph job %s is a %s at %s; only a load at provisioning parks", jobID, job.Kind, job.Phase)
+		}
+		var status string
+		if err := tx.db.QueryRowContext(ctx, `SELECT status FROM foundry_load_enrichments WHERE load_id=? FOR UPDATE`, job.LoadID).
+			Scan(&status); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("foundry graph job %s has no enrichment step to wait for", jobID)
+			}
+			return err
+		}
+		due = model.FoundryEnrichmentStatus(status).Ended()
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs
+SET status='queued', next_attempt_at=IF(?, NOW(6), ?), attempts=GREATEST(attempts-1, 0), error=NULL, lease_owner=NULL,
+  lease_until=NULL
+WHERE id=?`, due, until.UTC(), jobID)
+		return err
+	})
+	return due, err
 }

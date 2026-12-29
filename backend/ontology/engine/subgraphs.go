@@ -206,7 +206,7 @@ func (m *SubgraphMembers) MappedSources() []string { return slices.Clone(m.mappe
 // subgraph is returned as it is; one that doesn't parse is an error.
 //
 // A reader holding part of a load whose subgraph grants tell it of none of
-// the version's subgraphs (the API's granteeSubgraphs) is given the version
+// the version's subgraphs (the API's granteeVersionSubgraphs) is given the version
 // so, by the API's reads and by the ask worker, so that nothing the engine
 // shows it names one.
 //

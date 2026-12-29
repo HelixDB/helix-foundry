@@ -13,7 +13,6 @@ import (
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -35,21 +34,6 @@ import (
 // stays until the test passes; going back to the default is immediate.
 // Hosted, bringing a key needs Foundry Pro or Max; a local install sells no
 // plan and has no Helix key, so there it is always allowed.
-
-// foundryDomain names the refusals Foundry's site routes by reason.
-const foundryDomain = "foundry.helix-db.com"
-
-// foundryPrecondition is a refusal the owner can act on, named by reason.
-func foundryPrecondition(workspaceID, reason, msg string) error {
-	st := status.New(codes.FailedPrecondition, msg)
-	detail, err := st.WithDetails(&errdetails.ErrorInfo{
-		Reason: reason, Domain: foundryDomain, Metadata: map[string]string{"workspace_id": workspaceID},
-	})
-	if err != nil {
-		return st.Err()
-	}
-	return detail.Err()
-}
 
 // requireAI refuses model work the workers would refuse: no provider (only a
 // local install without a default), or a hosted workspace's own provider off

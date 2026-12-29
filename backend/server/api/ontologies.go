@@ -18,6 +18,16 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// errClientToken refuses a request whose client_token clientTokenTaken
+// doesn't take.
+var errClientToken = status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+
+// clientTokenTaken reports whether token may name a create for its retries:
+// set, and at most maxClientTokenLength bytes.
+func clientTokenTaken(token string) bool {
+	return token != "" && len(token) <= maxClientTokenLength
+}
+
 const (
 	maxFoundryOntologyNameChars = 120
 	foundryPageSize             = 50
@@ -47,8 +57,8 @@ func (s *Service) CreateFoundryOntology(ctx context.Context, req *foundryv1.Crea
 		return nil, status.Error(codes.InvalidArgument, "workspace_id and tenant_id are required")
 	case name == "" || utf8.RuneCountInString(name) > maxFoundryOntologyNameChars:
 		return nil, status.Errorf(codes.InvalidArgument, "name must be 1 to %d characters", maxFoundryOntologyNameChars)
-	case req.GetClientToken() == "" || len(req.GetClientToken()) > maxClientTokenLength:
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	case !clientTokenTaken(req.GetClientToken()):
+		return nil, errClientToken
 	}
 	existing, err := s.deps.DB.GetFoundryOntologyByClientToken(ctx, ws, req.GetClientToken())
 	switch {
@@ -192,7 +202,7 @@ func (s *Service) granteeFoundryOntologies(ctx context.Context, g access.Grantee
 // the load its grants cover, without its database, versions, jobs or
 // counts. One who holds the whole load also gets the subgraphs of the
 // version it is read at; one who holds part of it gets only those its
-// subgraph grants give anything of (granteeSubgraphs), since a subgraph's
+// subgraph grants give anything of (granteeVersionSubgraphs), since a subgraph's
 // name and description may be of what is withheld: none with source grants
 // alone.
 func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.FoundryOntology,

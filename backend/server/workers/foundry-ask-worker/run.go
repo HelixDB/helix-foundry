@@ -460,7 +460,7 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 		split[i] = s.Name
 	}
 	// One holding part of the load whose subgraph grants give none of them
-	// is told of no subgraph (the API's granteeSubgraphs: a subgraph's name
+	// is told of no subgraph (the API's granteeVersionSubgraphs: a subgraph's name
 	// and description may be of what is withheld), so it asks the version
 	// whole, as the API reads it for it: then no route, scope record, event
 	// or prompt of the engine names one, nor the answer that reads them.

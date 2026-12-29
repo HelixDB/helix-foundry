@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/BurntSushi/toml"
-	"golang.org/x/text/unicode/norm"
 	"math"
 	"slices"
 	"strconv"
@@ -15,6 +13,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/BurntSushi/toml"
+	"golang.org/x/text/unicode/norm"
 )
 
 // FoundryReviewDecisionKind selects one of the decision shapes.

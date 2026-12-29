@@ -120,16 +120,6 @@ func (s *Service) checkNewSubgraphRefs(ctx context.Context, workspaceID string, 
 	return nil
 }
 
-// subgraphGrantsOf are principal's subgraph grants in workspaceID as they
-// read now.
-func (s *Service) subgraphGrantsOf(ctx context.Context, workspaceID string, principal access.Principal) ([]*foundryv1.FoundrySubgraphGrant, error) {
-	snap, err := sourceaccess.ReadSnapshot(ctx, s.deps.DB, workspaceID, []access.Principal{principal})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
-	}
-	return subgraphGrantsToProto(snap.States()), nil
-}
-
 // ontologySubgraphAccess fills out, an ontology's current load as grants
 // see it, with its subgraphs as a grant of each reads them at the load's
 // version (none for a version that declares none, or whose subgraphs can't
@@ -193,22 +183,13 @@ func versionSubgraphAccess(v sourceaccess.Version) []*foundryv1.FoundryOntologyS
 	return out
 }
 
-// granteeSubgraphs are those of subgraphs, the subgraphs of the version
-// ontologyID's current load is read at, that states, a grantee's own and
-// its teams' subgraph grants, give anything of: the subgraphs a grantee
-// holding part of a load is told of. A grantee with no subgraph grant of
-// the ontology is told of none, since a subgraph's name and description
-// may be of what is withheld. A grant of billing alone, active, of a
-// version declaring billing and core tells billing alone.
-func granteeSubgraphs(ontologyID string, subgraphs []foundrymodel.OntologyVersionSubgraph,
-	states []sourceaccess.SubgraphGrantState) []foundrymodel.OntologyVersionSubgraph {
-	held := sourceaccess.HeldSubgraphs(ontologyID, states)
-	return slices.DeleteFunc(slices.Clone(subgraphs), func(sg foundrymodel.OntologyVersionSubgraph) bool { return !held.Has(sg.Name) })
-}
-
-// granteeVersionSubgraphs are the subgraphs of versionID, the version of
-// ontologyID's current load, that the call's grantee is told of
-// (granteeSubgraphs).
+// granteeVersionSubgraphs are those of subgraphs, the subgraphs of the
+// version ontologyID's current load is read at, that the call's grantee is
+// told of: the ones its own and its teams' subgraph grants give anything
+// of. A grantee with no subgraph grant of the ontology is told of none,
+// since a subgraph's name and description may be of what is withheld. A
+// grant of billing alone, active, of a version declaring billing and core
+// tells billing alone.
 func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string,
 	subgraphs []foundrymodel.OntologyVersionSubgraph) ([]foundrymodel.OntologyVersionSubgraph, error) {
 	g, ok := access.GranteeFrom(ctx)
@@ -219,7 +200,8 @@ func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
-	return granteeSubgraphs(ontologyID, subgraphs, states), nil
+	held := sourceaccess.HeldSubgraphs(ontologyID, states)
+	return slices.DeleteFunc(slices.Clone(subgraphs), func(sg foundrymodel.OntologyVersionSubgraph) bool { return !held.Has(sg.Name) }), nil
 }
 
 // granteeOntologyTOML is ontologyTOML, of v, the version of the current load
