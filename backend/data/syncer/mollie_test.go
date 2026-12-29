@@ -199,8 +199,8 @@ func TestMollieFailedPageKeepsLastSnapshot(t *testing.T) {
 }
 
 // A refused, limited or unavailable read of one optional list leaves its
-// published rows. A missing scope or a refusal fails that table alone; a rate
-// limit or an outage ends the run, so later tables keep their rows too.
+// published rows. A missing scope or a refusal fails that table alone; a bad
+// key, a rate limit or an outage ends the run, so later tables keep their rows too.
 func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 	lists := []struct{ table, path, embedded string }{
 		{"disputes", "/v2/disputes", "disputes"},
@@ -209,8 +209,12 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 		{"unmatched_credit_transfers", "/v2/unmatched-credit-transfers", "unmatched-credit-transfers"},
 	}
 	for _, failing := range lists {
-		// status 0 stands for a read scope taken from the token.
-		for _, status := range []int{0, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		// status 0 stands for a read scope taken from the token, -1 for a dropped connection.
+		for _, status := range []int{-1, 0, http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusInternalServerError} {
+			// The client's retries make a drop slow and it is not list-specific.
+			if status < 0 && failing.table != "payouts" {
+				continue
+			}
 			t.Run(fmt.Sprintf("%s/%d", failing.table, status), func(t *testing.T) {
 				var later atomic.Bool
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +246,9 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 							continue
 						}
 						if later.Load() && l == failing && status != 0 {
+							if status < 0 {
+								panic(http.ErrAbortHandler)
+							}
 							// Longer than a sync waits, so the read is refused at once.
 							w.Header().Set("Retry-After", "3600")
 							w.WriteHeader(status)
@@ -274,7 +281,7 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 				if got := f.snapshotRows(t, failing.table); !reflect.DeepEqual(got, before) {
 					t.Fatalf("%s lost its published rows: %v", failing.table, got)
 				}
-				endsRun := status == http.StatusTooManyRequests || status == http.StatusInternalServerError
+				endsRun := status < 0 || status == http.StatusUnauthorized || status == http.StatusTooManyRequests || status == http.StatusInternalServerError
 				want := map[string]string{"balances": "2"}
 				after := false
 				for _, l := range lists {
