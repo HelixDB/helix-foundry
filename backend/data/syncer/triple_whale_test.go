@@ -295,7 +295,7 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 func tripleWhaleFinanceFixture(query, day string) json.RawMessage {
 	switch {
 	case strings.Contains(query, "products_info."):
-		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2]}`, day, "order-"+day))
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"cost_of_goods":0,"payment_gateway_costs":0,"additional_revenue":0,"currency_rate":0,"custom_expenses":0,"custom_gross_profit":0,"custom_gross_sales":0,"custom_net_revenue":0,"custom_orders_quantity":0,"custom_total_items_quantity":0,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2],"products_single_product_cost":[2]}`, day, "order-"+day))
 	case strings.Contains(query, "ad_bid_amount"):
 		return json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","bid_adset":"s","bid_ad":"ad","ad_bid":"15","adset_bid":null}`, day))
 	}

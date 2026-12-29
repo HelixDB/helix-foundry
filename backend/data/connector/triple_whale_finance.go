@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees"}
-	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product"}
+	tripleWhaleOrderFields = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees",
+		"cost_of_goods", "payment_gateway_costs", "additional_revenue", "currency_rate", "custom_expenses",
+		"custom_gross_profit", "custom_gross_sales", "custom_net_revenue", "custom_orders_quantity", "custom_total_items_quantity"}
+	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product", "single_product_cost"}
 )
 
 const tripleWhaleBids = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +

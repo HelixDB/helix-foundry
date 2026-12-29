@@ -714,7 +714,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 				name := "products_" + field
 				list, ok := input[name].([]any)
 				if !ok {
-					return nil, tripleWhaleUnread(what, "a product discount that is not an array")
+					return nil, tripleWhaleUnread(what, "a product amount that is not an array")
 				}
 				for i, value := range list {
 					if value == nil {
@@ -722,7 +722,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					}
 					amount, ok := tripleWhaleNumber(value)
 					if !ok {
-						return nil, tripleWhaleUnread(what, "a product discount that is not a number")
+						return nil, tripleWhaleUnread(what, "a product amount that is not a number")
 					}
 					list[i] = amount
 				}

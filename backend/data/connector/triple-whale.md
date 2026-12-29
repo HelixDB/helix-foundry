@@ -8,7 +8,7 @@ The connector reads one shop through Triple Whale's read-only [SQL API](https://
 
 Two independent options, off by default, add full-history reports after the base reports. Each uses one count and one initial page per nonempty month, with extra requests for day splits, paging and retries. Failure of either optional report keeps that table's last snapshot.
 
-- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees and per-product discount arrays, without touch dimensions.
+- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees, cost of goods, payment gateway costs, additional revenue, currency rate and `custom_*` values, with per-product discount and unit cost arrays, without touch dimensions. Cost of goods is set at attribution time and is before refunds.
 - `ad_bids`: one row per shop, account, channel, day, ad set and ad with a bid. `ad_bid_amount` and `adset_bid_amount` are each the day's highest, so where a bid changed within the day they need not have applied together. Bids are in the smallest unit of the ad account's currency, such as cents, and Triple Whale does not convert them to `currency` as it does spend.
 
 - `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
