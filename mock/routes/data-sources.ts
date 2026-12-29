@@ -1984,6 +1984,21 @@ const googleOfficeFiles = [
   driveVersion: String(2 + i),
 }));
 
+// The Slides and text files in Drive, as google.go writes their text.
+const googleTextFiles = [
+  { name: "Kickoff deck", content: "Globex kickoff\nStart in January." },
+  { name: "Price list.csv", content: "product,price\nStarter,49" },
+].map((f, i) => ({
+  ...f,
+  id: `1mockText${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-03T09:00:00.000Z") - i * 37 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -2167,6 +2182,16 @@ const googleOfficeStream: MockStream = {
     "in Drive, as text: every sheet's cells row by row, or the document's paragraphs and table rows, without headers, " +
     "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
     "content was not read.",
+  mediaType: "text/markdown",
+};
+const googleTextStream: MockStream = {
+  name: "text",
+  table: "files",
+  title: "Slides and text files",
+  description:
+    "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
+    "download in Drive, as text; a CSV or XML file is its text as written, not typed rows. A file over 10 MiB or " +
+    "not in UTF-8 says that its content was not read.",
   mediaType: "text/markdown",
 };
 
@@ -3945,32 +3970,33 @@ function googleFileStreams(
   keeps: ReturnType<typeof googleKeeps>,
   syncedAt: string,
 ) {
+  // Office files, and Slides and text files, read the same way.
+  const asText = (files: typeof googleOfficeFiles) =>
+    files
+      .filter((f) => keeps(f.folder))
+      .map((f) => {
+        const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+        return {
+          externalId: f.id,
+          version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+          at: f.modifiedAt,
+          title: f.name,
+          url,
+          text: [
+            `# ${f.name}`,
+            "",
+            `Owner: ${f.owner}`,
+            `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+            `File id: ${f.id}`,
+            "",
+            f.content,
+            "",
+          ].join("\n"),
+        };
+      });
   return [
-    {
-      stream: googleOfficeStream,
-      documents: googleOfficeFiles
-        .filter((f) => keeps(f.folder))
-        .map((f) => {
-          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
-          return {
-            externalId: f.id,
-            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
-            at: f.modifiedAt,
-            title: f.name,
-            url,
-            text: [
-              `# ${f.name}`,
-              "",
-              `Owner: ${f.owner}`,
-              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-              `File id: ${f.id}`,
-              "",
-              f.content,
-              "",
-            ].join("\n"),
-          };
-        }),
-    },
+    { stream: googleOfficeStream, documents: asText(googleOfficeFiles) },
+    { stream: googleTextStream, documents: asText(googleTextFiles) },
     {
       stream: googlePdfStream,
       documents: googlePdfs
