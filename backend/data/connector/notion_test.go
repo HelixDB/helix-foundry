@@ -593,9 +593,20 @@ func TestNotionNaming(t *testing.T) {
 		d := discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema))
 		want := "[{page_id string false []} {url string true []} {created_at string false []} {last_edited_at string false []} " +
 			"{due string true []} {due_end__2e7d2c03 string true []} {due_end__18ac3e73 string true []} {page_id__ca978112 string true []} " +
-			"{url__3e23e816 string true []} {unicode_name array true []} {property__cd0aa985 number true []} {property__252f10c8 boolean true []}]"
+			"{url__3e23e816 string true []} {unicode_name array true []} {property__cd0aa985 number true []} {property__252f10c8 boolean true []} " +
+			"{due_end__18ac3e73_hrefs array true []} {due_end__18ac3e73_mentions array true []} {page_id__ca978112_hrefs array true []} " +
+			"{page_id__ca978112_mentions array true []} {place object true []} {verify object true []}]"
 		if got := fmt.Sprint(findTable(t, d, "projects").Columns); got != want {
 			t.Fatalf("columns = %s\nwant %s", got, want)
+		}
+	})
+	t.Run("keeps a property named like a new projection", func(t *testing.T) {
+		schema := `{"Notes":{"id":"txt","type":"rich_text"},"Notes Hrefs":{"id":"old","type":"number"}}`
+		d := discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema))
+		col := findTable(t, d, "projects").Columns[4:]
+		if len(col) != 4 || col[0].Name != "notes" || col[1].Name != "notes_hrefs" ||
+			col[1].Type != "number" || !strings.HasPrefix(col[2].Name, "notes_hrefs__") || col[2].Type != "array" {
+			t.Fatalf("columns = %v", col)
 		}
 	})
 	// Adding "Due Date" beside "Due date" leaves due_date to neither.
@@ -604,7 +615,7 @@ func TestNotionNaming(t *testing.T) {
 		two := `{"Due date":{"id":"c","type":"date"},"Due Date":{"id":"d","type":"rich_text"}}`
 		for schema, want := range map[string]string{
 			one: "[due_date due_date_end]",
-			two: "[due_date__18ac3e73 due_date__2e7d2c03 due_date_end]",
+			two: "[due_date__18ac3e73 due_date__2e7d2c03 due_date_end due_date__18ac3e73_hrefs due_date__18ac3e73_mentions]",
 		} {
 			var names []string
 			for _, c := range findTable(t, discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema)), "projects").Columns[4:] {
@@ -655,7 +666,11 @@ const notionEverySchema = `{
 func TestNotionValues(t *testing.T) {
 	full := `{
 		"Name":{"id":"title","type":"title","title":[{"plain_text":"Acme "},{"plain_text":"Corp"}]},
-		"Notes":{"id":"nt","type":"rich_text","rich_text":[{"plain_text":"Renews in March"}]},
+		"Notes":{"id":"nt","type":"rich_text","rich_text":[
+			{"type":"text","plain_text":"Renews","href":"https://example.test/evidence"},
+			{"type":"mention","plain_text":" in March","href":null,"mention":{"type":"page","page":{"id":"pg"}}},
+			{"type":"mention","plain_text":"","mention":{"type":"user","user":{"id":"usr","name":"Not projected"}}},
+			{"type":"mention","plain_text":"","mention":{"type":"date","date":{"start":"2026-03-01"}}}]},
 		"Amount":{"id":"am","type":"number","number":1200.5},
 		"Active":{"id":"ac","type":"checkbox","checkbox":true},
 		"Tier":{"id":"ti","type":"select","select":{"id":"x","name":"Gold","color":"yellow"}},
@@ -670,10 +685,10 @@ func TestNotionValues(t *testing.T) {
 		"Score":{"id":"sc","type":"formula","formula":{"type":"number","number":16}},
 		"Label":{"id":"lb","type":"formula","formula":{"type":"string","string":"Ready"}},
 		"Flag":{"id":"fl","type":"formula","formula":{"type":"boolean","boolean":false}},
-		"When":{"id":"wh","type":"formula","formula":{"type":"date","date":{"start":"2026-09-15T09:00:00.000+02:00","end":null}}},
+		"When":{"id":"wh","type":"formula","formula":{"type":"date","date":{"start":"2026-09-15T09:00:00.000+02:00","end":"2026-09-16T09:00:00.000+02:00"}}},
 		"Broken":{"id":"br","type":"formula","formula":{"type":"unsupported","unsupported":{}}},
 		"Total":{"id":"to","type":"rollup","rollup":{"type":"number","number":8,"function":"sum"}},
-		"First":{"id":"fi","type":"rollup","rollup":{"type":"date","date":{"start":"2026-01-02","end":null},"function":"earliest_date"}},
+		"First":{"id":"fi","type":"rollup","rollup":{"type":"date","date":{"start":"2026-01-02","end":"2026-01-03"},"function":"earliest_date"}},
 		"Names":{"id":"na","type":"rollup","rollup":{"type":"array","function":"show_original","array":[
 			{"type":"title","title":[{"plain_text":"Alpha"}]},{"type":"multi_select","multi_select":[{"name":"x"},{"name":"y"}]},
 			{"type":"number","number":null},{"type":"rich_text","rich_text":[]},"not a value"]}},
@@ -686,8 +701,9 @@ func TestNotionValues(t *testing.T) {
 		"Seq":{"id":"sq","type":"unique_id","unique_id":{"prefix":null,"number":7}},
 		"Docs":{"id":"dc","type":"files","files":[{"name":"Brief.pdf","type":"external","external":{"url":"https://x"}},{"name":"","type":"file"}]},
 		"Send":{"id":"bt","type":"button","button":{}},
-		"Check":{"id":"vf","type":"verification","verification":{"state":"verified"}},
-		"Where":{"id":"pl","type":"place","place":{"lat":1,"lon":2}}}`
+		"Check":{"id":"vf","type":"verification","verification":{"state":"verified","date":{"start":"2026-01-02T00:00:00Z","end":null},
+			"verified_by":{"id":"usr","name":"Not projected"}}},
+		"Where":{"id":"pl","type":"place","place":{"lat":0,"lon":2,"name":"Example","address":null,"aws_place_id":null,"google_place_id":"example-id"}}}`
 	empty := `{
 		"Name":{"id":"title","type":"title","title":[]},
 		"Amount":{"id":"am","type":"number","number":null},
@@ -720,7 +736,10 @@ func TestNotionValues(t *testing.T) {
 		"{edited string true []} {editor string true []} {email string true []} {first  true []} {flag  true []} {label  true []} {name string true []} " +
 		"{names  true []} {notes string true []} {owners array true []} {pending  true []} {phone string true []} {projects array true []} " +
 		"{renewal string true []} {renewal_end string true []} {score  true []} {seq  true []} {site string true []} {stage string true []} " +
-		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []}]"
+		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []} " +
+		"{broken_end string true []} {first_end string true []} {flag_end string true []} {label_end string true []} {names_end string true []} " +
+		"{notes_hrefs array true []} {notes_mentions array true []} {pending_end string true []} {score_end string true []} {total_end string true []} " +
+		"{when_end string true []} {check object true []} {where object true []}]"
 	if fmt.Sprint(written.Columns) != columns || !written.Dense || !slices.Equal(written.PrimaryKey, []string{"page_id"}) {
 		t.Fatalf("table = %+v\nwant columns %s", written, columns)
 	}
@@ -735,13 +754,19 @@ func TestNotionValues(t *testing.T) {
 		"score": 16, "label": "Ready", "flag": false, "when": "2026-09-15T09:00:00.000+02:00", "broken": nil, "total": 8,
 		"first": "2026-01-02", "names": []any{"Alpha", "x", "y"}, "pending": nil, "creator": "usr_ada", "editor": "usr_bot",
 		"created": "2026-01-05T09:00:00Z", "edited": "2026-01-06T09:30:00Z", "ticket": "TASK-42", "seq": 7, "docs": []any{"Brief.pdf"},
+		"broken_end": nil, "first_end": "2026-01-03", "flag_end": nil, "label_end": nil, "names_end": nil,
+		"notes_hrefs":    []any{"https://example.test/evidence"},
+		"notes_mentions": []any{map[string]any{"type": "page", "id": "pg"}, map[string]any{"type": "user", "id": "usr"}},
+		"pending_end":    nil, "score_end": nil, "total_end": nil, "when_end": "2026-09-16T09:00:00.000+02:00",
+		"check": map[string]any{"state": "verified", "date": map[string]any{"start": "2026-01-02T00:00:00Z", "end": nil}, "verified_by_id": "usr"},
+		"where": map[string]any{"lat": 0, "lon": 2, "name": "Example", "address": nil, "aws_place_id": nil, "google_place_id": "example-id"},
 	}
 	if fmt.Sprint(sink.rows[0]) != fmt.Sprint(want) {
 		t.Errorf("full row = %v\nwant %v", sink.rows[0], want)
 	}
 	// Every column is on every row, null where the page has no value.
 	for _, row := range sink.rows[1:] {
-		if len(row) != 34 {
+		if len(row) != len(written.Columns) {
 			t.Errorf("row %v has %d columns", row["page_id"], len(row))
 		}
 		for column, value := range row {

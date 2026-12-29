@@ -127,7 +127,8 @@ var (
 // notionTypes are the property types a data source's table has a column
 // for, and the JSON type of its values; a formula's and a rollup's follow
 // their result, and a unique id's its prefix, so they have none.
-// Verification, button, place and any type Notion adds later have no column.
+// Place and verification are projected separately after the existing columns.
+// Buttons and unknown types have no column.
 var notionTypes = map[string]string{
 	"title": "string", "rich_text": "string", "number": "number", "checkbox": "boolean",
 	"select": "string", "status": "string", "multi_select": "array", "date": "string",
@@ -1183,7 +1184,7 @@ type notionSource struct {
 // notionColumn is a property's column: rows give its value under the
 // property's id, and a date's end goes to a column of its own.
 type notionColumn struct {
-	id, name, end string
+	id, name, end, hrefs, mentions string
 }
 
 func (s notionSource) path() string { return "/v1/data_sources/" + url.PathEscape(s.id) + "/query" }
@@ -1318,13 +1319,17 @@ func notionSources(listed []notionListed) []notionSource {
 			id, kind, name string
 			computed       any // a formula's, rollup's or unique id's settings
 		}
-		var properties []property
+		var properties, objects []property
 		claims := map[string]int{}
 		for _, name := range slices.Sorted(maps.Keys(l.properties)) {
 			schema, _ := l.properties[name].(map[string]any)
 			p := property{name: cmp.Or(notionSlug(name), "property")}
 			p.kind, _ = schema["type"].(string)
 			p.id, _ = schema["id"].(string)
+			if p.kind == "place" || p.kind == "verification" {
+				objects = append(objects, p)
+				continue
+			}
 			if _, ok := notionTypes[p.kind]; !ok {
 				continue
 			}
@@ -1356,6 +1361,34 @@ func notionSources(listed []notionListed) []notionSource {
 			s.columns = append(s.columns, col)
 			computed, _ := json.Marshal(p.computed) // decoded JSON always encodes
 			fmt.Fprintf(schema, "%q %q %q %q %s\n", p.id, p.kind, col.name, col.end, computed)
+		}
+		// Allocate additions after the old names so a projection cannot rename
+		// an existing column, including a user property named e.g. Notes Hrefs.
+		add := func(base, suffix, id, typ string) string {
+			name := strings.TrimRight(base[:min(len(base), maxNotionName-len(suffix))], "_") + suffix
+			if columns[name] {
+				name = notionSuffixed(columns, name, id+suffix)
+			} else {
+				columns[name] = true
+			}
+			s.table.Columns = append(s.table.Columns, Column{Name: name, Type: typ, Nullable: true})
+			fmt.Fprintf(schema, "projection %q %q %q\n", id, name, typ)
+			return name
+		}
+		for i, p := range properties {
+			col := &s.columns[i]
+			switch p.kind {
+			case "rich_text":
+				col.hrefs = add(col.name, "_hrefs", p.id, "array")
+				col.mentions = add(col.name, "_mentions", p.id, "array")
+			case "formula", "rollup":
+				col.end = add(col.name, "_end", p.id, "string")
+			}
+		}
+		for _, p := range objects {
+			// Include the vendor kind in the fingerprint: both use object columns.
+			fmt.Fprintf(schema, "object %q %q\n", p.id, p.kind)
+			s.columns = append(s.columns, notionColumn{id: p.id, name: add(p.name, "", p.id, "object")})
 		}
 		s.schema = hex.EncodeToString(schema.Sum(nil)[:8])
 		sources[i] = s
@@ -1467,6 +1500,9 @@ func (s notionSource) row(p notionPage, item map[string]any) (row map[string]any
 		if col.end != "" {
 			row[col.end] = end
 		}
+		if col.hrefs != "" {
+			row[col.hrefs], row[col.mentions] = notionRichTextLinks(v["rich_text"])
+		}
 		if shown, _ := v["people"].([]any); v["has_more"] == true || v["type"] == "people" && len(shown) >= notionShownReferences {
 			more = append(more, col)
 		}
@@ -1557,6 +1593,18 @@ func notionValue(v map[string]any) (value, end any) {
 			return nil, nil
 		}
 		return t.UTC().Format(time.RFC3339), nil
+	case "place":
+		place, _ := inner.(map[string]any)
+		if place != nil {
+			return map[string]any{"lat": place["lat"], "lon": place["lon"], "name": place["name"],
+				"address": place["address"], "aws_place_id": place["aws_place_id"], "google_place_id": place["google_place_id"]}, nil
+		}
+	case "verification":
+		verification, _ := inner.(map[string]any)
+		if verification != nil {
+			user, _ := verification["verified_by"].(map[string]any)
+			return map[string]any{"state": verification["state"], "date": verification["date"], "verified_by_id": user["id"]}, nil
+		}
 	case "unique_id":
 		id, _ := inner.(map[string]any)
 		n, ok := id["number"].(float64)
@@ -1570,8 +1618,7 @@ func notionValue(v map[string]any) (value, end any) {
 	case "formula", "rollup":
 		result, _ := inner.(map[string]any)
 		if result["type"] != "array" {
-			value, _ := notionValue(result)
-			return value, nil
+			return notionValue(result)
 		}
 		// A rollup that shows its pages' values: each one's plain value, lists flattened.
 		items, _ := result["array"].([]any)
@@ -1592,6 +1639,29 @@ func notionValue(v map[string]any) (value, end any) {
 		return values, nil
 	}
 	return nil, nil
+}
+
+// notionRichTextLinks preserves links and typed page/user references without
+// replacing the property's plain text or copying a mentioned user's profile.
+func notionRichTextLinks(value any) (hrefs, mentions any) {
+	items, _ := value.([]any)
+	var refs []any
+	for _, item := range items {
+		text, _ := item.(map[string]any)
+		mention, _ := text["mention"].(map[string]any)
+		kind, _ := mention["type"].(string)
+		if text["type"] != "mention" || (kind != "page" && kind != "user") {
+			continue
+		}
+		ref, _ := mention[kind].(map[string]any)
+		if id, _ := ref["id"].(string); id != "" {
+			refs = append(refs, map[string]any{"type": kind, "id": id})
+		}
+	}
+	if len(refs) != 0 {
+		mentions = refs
+	}
+	return notionField(value, "href"), mentions
 }
 
 // notionField is each listed object's field, or null when none has it.
