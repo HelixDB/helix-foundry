@@ -13,6 +13,74 @@ import (
 	"time"
 )
 
+func TestPayPalOptionalReporting(t *testing.T) {
+	for _, details := range []bool{false, true} {
+		t.Run(fmt.Sprint(details), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/reporting/transactions":
+					if got := r.URL.Query().Get("fields"); got != "transaction_info,cart_info" {
+						t.Errorf("fields = %q", got)
+					}
+					extra, cart := "", ""
+					if details {
+						extra = `,"discount_amount":{"value":".25","currency_code":"USD"}`
+						cart = `,"cart_info":{"item_details":[{"item_code":"A","item_quantity":"2","item_name":"omit-name"},{"item_code":"B","item_quantity":"1","invoice_number":"omit-invoice"}]}`
+					}
+					_, _ = fmt.Fprintf(w, `{"page":1,"total_pages":1,"total_items":1,"transaction_details":[{"transaction_info":{"transaction_id":"TX","transaction_event_code":"T0000","transaction_updated_date":"2026-01-03T00:00:00Z","transaction_amount":{"value":"8.50","currency_code":"USD"}%s}%s,"payer_info":{"email_address":"omit-email","account_id":"omit-buyer"}}]}`, extra, cart)
+				case paypalDisputePath + "/TEST":
+					extra := ""
+					if details {
+						extra = `,"seller_response_due_date":"2026-01-09T01:00:00+01:00","fund_movements":[{"party":"SELLER","amount":{"value":"8.50","currency_code":"USD"},"initiated_time":"2026-01-04T00:00:00Z","type":"HOLD","reason":"DISPUTE"},{"party":"SELLER","type":"RELEASE"}]`
+					}
+					_, _ = fmt.Fprintf(w, `{"dispute_id":"TEST","create_time":"2026-01-04T00:00:00Z","update_time":"2026-01-04T00:00:00Z","status":"OPEN","reason":"OTHER","disputed_transactions":[{"seller_transaction_id":"TX","buyer_transaction_id":"omit-buyer","buyer":{"email":"omit-email","payer_id":"omit-payer"}}]%s}`, extra)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			k := &paypalKind{base: server.URL, http: server.Client()}
+			auth := &paypalAuth{}
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			var previous []byte
+			for range 2 {
+				var transactions []map[string]any
+				err := k.transactionWindow(t.Context(), PayPalSettings{StartDate: start.Format(time.RFC3339), EndDate: start.AddDate(0, 0, 7).Format(time.RFC3339)}, auth, func(row map[string]any) error {
+					transactions = append(transactions, row)
+					return nil
+				}, nil, make(map[[2]string]string))
+				if err != nil || len(transactions) != 1 || transactions[0]["amount"] != json.Number("8.50") {
+					t.Fatalf("expected one unchanged transaction total: %v, %v", transactions, err)
+				}
+				dispute, err := k.dispute(t.Context(), auth, "TEST")
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := json.Marshal([]map[string]any{transactions[0], dispute})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if previous != nil && string(previous) != string(encoded) {
+					t.Fatalf("replay changed rows: %s", encoded)
+				}
+				previous = encoded
+				if strings.Contains(string(encoded), "omit-") {
+					t.Fatalf("projected data outside the allowlist: %s", encoded)
+				}
+				want := []string{`"discount_amount":null`, `"cart_items":null`, `"seller_response_due_date":null`, `"fund_movements":null`}
+				if details {
+					want = []string{`"discount_amount":0.25`, `"discount_currency_code":"USD"`, `"cart_items":[{"item_code":"A","item_quantity":"2"},{"item_code":"B","item_quantity":"1"}]`, `"seller_response_due_date":"2026-01-09T00:00:00Z"`, `"fund_movements":[{"amount":8.50,"currency_code":"USD","initiated_time":"2026-01-04T00:00:00Z","party":"SELLER","reason":"DISPUTE","type":"HOLD"},{"party":"SELLER","type":"RELEASE"}]`}
+				}
+				for _, field := range want {
+					if !strings.Contains(string(encoded), field) {
+						t.Errorf("missing %s in %s", field, encoded)
+					}
+				}
+			}
+		})
+	}
+}
+
 // PayPal's summary endpoints require a locale.
 func TestPayPalSummariesSendLocale(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

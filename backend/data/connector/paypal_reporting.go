@@ -64,6 +64,8 @@ func paypalTables() []Table {
 			{Name: "asset_quantity", Type: "number", Nullable: true}, {Name: "seller_transaction_ids", Type: "array"},
 			{Name: "outcome_code", Type: "string", Nullable: true}, {Name: "amount_refunded", Type: "number", Nullable: true},
 			{Name: "refund_currency_code", Type: "string", Nullable: true},
+			{Name: "seller_response_due_date", Type: "timestamp", Nullable: true},
+			{Name: "fund_movements", Type: "array", Nullable: true},
 		}},
 		{Name: paypalBalanceSummary, PrimaryKey: []string{"from_date", "to_date"}, Columns: []Column{
 			{Name: "from_date", Type: "date"}, {Name: "to_date", Type: "date"}, {Name: "last_refresh_date", Type: "date", Nullable: true},
@@ -408,6 +410,14 @@ func (k *paypalKind) dispute(ctx context.Context, auth *paypalAuth, id string) (
 		Transactions []struct {
 			ID string `json:"seller_transaction_id"`
 		} `json:"disputed_transactions"`
+		SellerDue string `json:"seller_response_due_date"`
+		Movements []struct {
+			Party  string       `json:"party"`
+			Amount *paypalMoney `json:"amount"`
+			Time   string       `json:"initiated_time"`
+			Type   string       `json:"type"`
+			Reason string       `json:"reason"`
+		} `json:"fund_movements"`
 		Outcome struct {
 			Code   string       `json:"outcome_code"`
 			Refund *paypalMoney `json:"amount_refunded"`
@@ -441,6 +451,28 @@ func (k *paypalKind) dispute(ctx context.Context, auth *paypalAuth, id string) (
 			return nil, fmt.Errorf("PayPal returned an invalid dispute refund")
 		}
 		row["amount_refunded"], row["refund_currency_code"] = json.Number(out.Outcome.Refund.Value), out.Outcome.Refund.Currency
+	}
+	row["seller_response_due_date"] = paypalOptional(paypalTime(out.SellerDue))
+	row["fund_movements"] = nil
+	if out.Movements != nil {
+		movements := make([]map[string]any, 0, len(out.Movements))
+		for _, movement := range out.Movements {
+			fields := map[string]string{
+				"party": movement.Party, "initiated_time": paypalTime(movement.Time),
+				"type": movement.Type, "reason": movement.Reason,
+			}
+			entry := make(map[string]any)
+			for key, value := range fields {
+				if value != "" {
+					entry[key] = value
+				}
+			}
+			if movement.Amount != nil && movement.Amount.valid() {
+				entry["amount"], entry["currency_code"] = json.Number(movement.Amount.Value), movement.Amount.Currency
+			}
+			movements = append(movements, entry)
+		}
+		row["fund_movements"] = movements
 	}
 	if out.Asset != nil {
 		if out.Asset.Symbol == "" || !paypalNumber.MatchString(out.Asset.Quantity) {

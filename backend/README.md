@@ -125,7 +125,12 @@ There is no merchant-wide list for Checkout Orders v2, Payments v2 payment
 details, or payout batches/items. Invoicing, Subscriptions and other product
 APIs have separate app grants and are not merchant reporting tables. PayPal
 payment subjects, notes, payer identities, addresses and dispute messages and
-evidence are not stored. There are no payment, payout or dispute writes.
+evidence are not stored. Transactions include optional discount amount and currency,
+and cart item codes and quantities only. Disputes include the optional seller
+response deadline and a nested list of fund movements (party, type, reason,
+initiation time and fiat amount). Neither list adds rows to the parent table.
+These are reporting fields, not separate ledger entries. There are no payment,
+payout or dispute writes.
 
 ## Run it
 
