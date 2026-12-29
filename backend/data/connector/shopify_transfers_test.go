@@ -42,6 +42,24 @@ func TestShopifyTransfers(t *testing.T) {
 			t.Errorf("inventory_transfers has a column %s", column)
 		}
 	}
+	// The whole selection: a field left out of it would be null in every row,
+	// which the fake's rows don't show.
+	const head, tail = "{ inventoryTransfers { edges { node { __typename id ", " } } } }"
+	asked := map[string]string{
+		"inventory_transfers": head + "createdAt dateCreated destination { location { id } name } name " +
+			"origin { location { id } name } referenceName status tags totalQuantity " +
+			"lineItems { edges { node { __typename id createdAt inventoryItem { id } pickedForShipmentQuantity " +
+			"processableQuantity shippableQuantity shippedQuantity title totalQuantity } } }" + tail,
+		shopifyShipmentLines: head + "shipments { edges { node { __typename id " +
+			"name status dateShipped dateReceived tracking { arrivesAt } " +
+			"lineItems { edges { node { __typename id acceptedQuantity canceledQuantity createdAt inventoryItem { id } " +
+			"quantity rejectedQuantity unreceivedQuantity } } } } } }" + tail,
+	}
+	for _, op := range s.started {
+		if op.query != asked[op.name] {
+			t.Errorf("%s asks\n%s\nwant\n%s", op.name, op.query, asked[op.name])
+		}
+	}
 	for _, op := range s.started {
 		if strings.Contains(op.query, "note") {
 			t.Errorf("%s asks for a note: %s", op.name, op.query)
