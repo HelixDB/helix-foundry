@@ -353,7 +353,7 @@ var klaviyoTables = func() []klaviyoTable {
 			"test_account:boolean"), needs(klaviyoAccounts), nil},
 		{"profiles", id, klaviyoColumns(id, "email", "phone_number", "external_id", "first_name", "last_name", "organization",
 			"title", "locale", "created", "updated", "last_event_date", "city", "region", "country", "zip", "timezone",
-			"email_consent", "email_consent_timestamp", "can_receive_email_marketing:boolean", "email_suppression_reason",
+			"email_consent", "email_consent_timestamp", "email_double_optin:boolean", "can_receive_email_marketing:boolean", "email_suppression_reason",
 			"email_suppression_timestamp", "sms_consent", "sms_consent_timestamp", "can_receive_sms_marketing:boolean",
 			"properties:", "historic_clv:number", "predicted_clv:number", "total_clv:number", "historic_number_of_orders:number",
 			"predicted_number_of_orders:number", "average_order_value:number", "average_days_between_orders:number",
@@ -2717,6 +2717,9 @@ func klaviyoProfileRow(r klaviyoResource) map[string]any {
 		"sms_consent": klaviyoValue(a, "subscriptions", "sms", "marketing", "consent"), "properties": a["properties"],
 		"sms_consent_timestamp":     klaviyoValue(a, "subscriptions", "sms", "marketing", "consent_timestamp"),
 		"can_receive_sms_marketing": klaviyoValue(a, "subscriptions", "sms", "marketing", "can_receive_sms_marketing")}
+	if doubleOptin, ok := emailMarketing["double_optin"].(bool); ok {
+		row["email_double_optin"] = doubleOptin
+	}
 	for _, name := range []string{"historic_clv", "predicted_clv", "total_clv", "historic_number_of_orders", "predicted_number_of_orders",
 		"average_order_value", "average_days_between_orders", "churn_probability", "expected_date_of_next_order"} {
 		row[name] = klaviyoValue(a, "predictive_analytics", name)

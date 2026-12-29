@@ -8168,6 +8168,7 @@ const klaviyoObjects = [
       "timezone",
       "email_consent",
       "email_consent_timestamp",
+      "email_double_optin",
       "can_receive_email_marketing",
       "email_suppression_reason",
       "email_suppression_timestamp",

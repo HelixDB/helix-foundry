@@ -291,12 +291,13 @@ func (f *klaviyoFake) seed() {
 			"updated": "2024-02-01T00:00:00+00:00", "location": map[string]any{"city": "London", "country": "GB"},
 			"properties": map[string]any{"vip": true},
 			"subscriptions": map[string]any{"email": map[string]any{"marketing": map[string]any{"consent": "SUBSCRIBED",
-				"can_receive_email_marketing": true, "suppression": []any{map[string]any{"reason": "HARD_BOUNCE", "timestamp": "2024-03-01T00:00:00+00:00"}}}},
+				"can_receive_email_marketing": true, "double_optin": true, "suppression": []any{map[string]any{"reason": "HARD_BOUNCE", "timestamp": "2024-03-01T00:00:00+00:00"}}}},
 				"sms": map[string]any{"marketing": map[string]any{"consent": "NEVER_SUBSCRIBED", "can_receive_sms_marketing": false}}}}, nil),
 		klaviyoRes("profile", "P2", map[string]any{"email": "grace@example.com", "created": "2025-06-01T10:00:00+00:00",
 			"updated": "2025-06-02T00:00:00+00:00"}, nil),
 		klaviyoRes("profile", "P3", map[string]any{"email": "alan@example.com", "created": "2026-01-01T10:00:00+00:00",
-			"updated": "2026-01-02T00:00:00+00:00"}, nil),
+			"updated":       "2026-01-02T00:00:00+00:00",
+			"subscriptions": map[string]any{"email": map[string]any{"marketing": map[string]any{"double_optin": false}}}}, nil),
 	}
 	f.listings["/api/lists"] = []klaviyoResource{klaviyoRes("list", "L1", map[string]any{"name": "Newsletter", "opt_in_process": "double_opt_in",
 		"created": "2023-01-01T00:00:00+00:00", "updated": "2024-01-01T00:00:00+00:00"}, nil)}
@@ -768,6 +769,15 @@ func TestKlaviyoSync(t *testing.T) {
 			ada["email_suppression_reason"] != "HARD_BOUNCE" || ada["sms_consent"] != "NEVER_SUBSCRIBED" ||
 			fmt.Sprint(ada["properties"]) != "map[vip:true]" || ada["total_clv"] != nil {
 			t.Fatalf("Ada = %v", ada)
+		}
+		for _, row := range rows {
+			want := map[any]any{"P1": true, "P2": nil, "P3": false}[row["id"]]
+			if row["email_double_optin"] != want {
+				t.Errorf("profile %v: double opt-in = %v, want %v", row["id"], row["email_double_optin"], want)
+			}
+			if _, ok := row["subscriptions"]; ok {
+				t.Error("profile row should not contain raw subscriptions")
+			}
 		}
 		var ranged int
 		for _, get := range f.gets {
