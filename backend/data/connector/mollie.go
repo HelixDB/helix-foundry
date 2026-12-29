@@ -34,7 +34,12 @@ type mollieTable struct {
 	parent, parentKey string
 	query             string
 	profileScoped     bool
+	alone             bool // a list the connection can do without
 }
+
+// errMollieList marks a list Mollie refuses or answers unreadably, which is that
+// list's failure; a rate limit or an outage is the whole sync's.
+var errMollieList = errors.New("mollie list unreadable")
 
 var mollieTables = []mollieTable{
 	{name: "settlements", path: "/settlements", embedded: "settlements", scopes: "settlements.read", query: "limit=100"},
@@ -50,10 +55,10 @@ var mollieTables = []mollieTable{
 	{name: "balances", path: "/balances", embedded: "balances", scopes: "balances.read", query: "limit=100"},
 	{name: "balance_transactions", path: "/balances/%s/transactions", embedded: "balance_transactions", scopes: "balances.read", parent: "balances", parentKey: "balance_id", query: "limit=100"},
 	{name: "invoices", path: "/invoices", embedded: "invoices", scopes: "invoices.read", query: "limit=100"},
-	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100"},
-	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100"},
-	{name: "sales_invoices", path: "/sales-invoices", embedded: "invoices", scopes: "sales-invoices.read", query: "limit=100"},
-	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100"},
+	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100", alone: true},
+	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100", alone: true},
+	{name: "sales_invoices", path: "/sales-invoices", embedded: "invoices", scopes: "sales-invoices.read", query: "limit=100", alone: true},
+	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100", alone: true},
 }
 
 // Not a table: profile-scoped collections are read once per profile.
@@ -318,7 +323,12 @@ func mollieRow(o mollieObject) map[string]any {
 }
 
 func (k *mollieKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
-	return table, k.syncRows(ctx, src, mollieTableOf(table.Name), time.Time{}, w.Write)
+	t := mollieTableOf(table.Name)
+	err := k.syncRows(ctx, src, t, time.Time{}, w.Write)
+	if t.alone && errors.Is(err, errMollieList) {
+		err = tableAlone(ctx, t.name, err)
+	}
+	return table, err
 }
 
 func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, since time.Time, write func(map[string]any) error) error {
@@ -507,7 +517,7 @@ func (k *mollieKind) get(ctx context.Context, src Source, target string) (int, [
 	case status == http.StatusUnauthorized:
 		return 0, nil, rejectedCredential("Mollie", nil, "Mollie rejected this access token")
 	case status == http.StatusForbidden:
-		return 0, nil, refused(nil, "Mollie refused this read; check the token scopes and account access")
+		return 0, nil, refused(errMollieList, "Mollie refused this read; check the token scopes and account access")
 	case status == http.StatusTooManyRequests:
 		return 0, nil, refused(rateLimitOf(answered), "Mollie is limiting this token's requests; Helix will retry when the limit lifts")
 	}
@@ -592,7 +602,11 @@ func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path s
 			return err
 		}
 		if status != http.StatusOK {
-			return refused(nil, "Mollie returned HTTP %d for %s", status, t.name)
+			var why error
+			if status < http.StatusInternalServerError {
+				why = errMollieList
+			}
+			return refused(why, "Mollie returned HTTP %d for %s", status, t.name)
 		}
 		var page struct {
 			Embedded map[string][]mollieObject `json:"_embedded"`
@@ -601,7 +615,7 @@ func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path s
 			} `json:"_links"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil || page.Embedded[t.embedded] == nil || page.Links == nil {
-			return refused(nil, "Mollie returned a malformed %s page", t.name)
+			return refused(errMollieList, "Mollie returned a malformed %s page", t.name)
 		}
 		for _, row := range page.Embedded[t.embedded] {
 			if id := row.text("id"); id == "" || (t.name != "permissions" && !mollieID(id)) {

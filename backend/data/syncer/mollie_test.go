@@ -199,8 +199,8 @@ func TestMollieFailedPageKeepsLastSnapshot(t *testing.T) {
 }
 
 // A refused, limited or unavailable read of one optional list leaves its
-// published rows. A missing scope fails that table alone; an HTTP failure ends
-// the run, so only the tables read before it publish and later ones keep theirs.
+// published rows. A missing scope or a refusal fails that table alone; a rate
+// limit or an outage ends the run, so later tables keep their rows too.
 func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 	lists := []struct{ table, path, embedded string }{
 		{"disputes", "/v2/disputes", "disputes"},
@@ -260,6 +260,9 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 				endpoints.Mollie = server.URL + "/v2"
 				f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
 				f.run(t, "mollie-1")
+				if res := f.run(t, "mollie-unchanged"); len(res.Changed) != 0 {
+					t.Fatalf("unchanged data changed %v", res.Changed)
+				}
 				before := f.snapshotRows(t, failing.table)
 				if len(before) != 1 {
 					t.Fatalf("first snapshot: %v", before)
@@ -271,13 +274,14 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 				if got := f.snapshotRows(t, failing.table); !reflect.DeepEqual(got, before) {
 					t.Fatalf("%s lost its published rows: %v", failing.table, got)
 				}
+				endsRun := status == http.StatusTooManyRequests || status == http.StatusInternalServerError
 				want := map[string]string{"balances": "2"}
 				after := false
 				for _, l := range lists {
 					switch {
 					case l == failing:
 						after = true
-					case after && status != 0:
+					case after && endsRun:
 						want[l.table] = "1"
 					default:
 						want[l.table] = "2"

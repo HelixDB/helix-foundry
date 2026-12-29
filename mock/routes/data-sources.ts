@@ -451,6 +451,10 @@ const mollieScopes = new Map([
   ["balances", "balances.read"],
   ["balance_transactions", "balances.read"],
   ["invoices", "invoices.read"],
+  ["disputes", "disputes.read"],
+  ["payouts", "payouts.read"],
+  ["sales_invoices", "sales-invoices.read"],
+  ["unmatched_credit_transfers", "unmatched-credit-transfers.read"],
 ]);
 const mollieLinks: Record<string, string[]> = {
   settlements: ["balance_id", "invoice_id"],
@@ -463,6 +467,8 @@ const mollieLinks: Record<string, string[]> = {
   refunds: ["payment_id", "settlement_id"],
   chargebacks: ["payment_id", "settlement_id"],
   balance_transactions: ["balance_id"],
+  disputes: ["payment_id"],
+  payouts: ["balance_id"],
 };
 const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
   name,
