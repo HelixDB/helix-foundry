@@ -206,6 +206,17 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 			t.Fatalf("why = %v", why)
 		}
 	})
+	t.Run("the last read may use more than half the time left", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		k := shopifyTestKind(t, s)
+		shopifyPollFast = 1300 * time.Millisecond // two waits: over half of 4s, under nine tenths
+		sink := &failingSink{}
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		_, err := k.SyncPass(ctx, shopifySource(s), []Table{shopifyTableNamed(shopifyShipmentLines).table()},
+			map[string]RowWriter{shopifyShipmentLines: sink}, noDocuments{})
+		check(t, map[string]*failingSink{shopifyShipmentLines: sink}, err)
+	})
 	t.Run("a row Foundry can't store is no failure of Shopify's", func(t *testing.T) {
 		s, full := shopifyFullStore(t), errors.New("the store is full")
 		c, err := shopifyTestKind(t, s).client(shopifySource(s))

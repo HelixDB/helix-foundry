@@ -39,16 +39,24 @@ func (c *shopifyClient) apartAccess(ctx context.Context, why map[string]string) 
 }
 
 // readApart makes the reads made apart whose tables are asked for, each in
-// at most half the time left. One that fails, fails its own tables alone.
+// at most half the time left and the last in nine tenths of it, the rest to
+// publish. One that fails, fails its own tables alone.
 func (c *shopifyClient) readApart(ctx context.Context, asked map[string]bool, rows map[string]RowWriter,
 	write func(table string, row map[string]any) error) error {
+	var ops []shopifyOp
 	for _, op := range shopifyOps {
+		if op.apart && slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
+			ops = append(ops, op)
+		}
+	}
+	for i, op := range ops {
 		tables := slices.DeleteFunc(op.tables(), func(t string) bool { return !asked[t] })
-		if !op.apart || len(tables) == 0 {
-			continue
+		share := 0.5
+		if i == len(ops)-1 {
+			share = 0.9
 		}
 		var unwritten error // Foundry's own, not Shopify's
-		late, err := c.readInHalf(ctx, op, func(table string, row map[string]any) error {
+		late, err := c.readWithin(ctx, share, op, func(table string, row map[string]any) error {
 			unwritten = write(table, row)
 			return unwritten
 		})
@@ -72,12 +80,12 @@ func (c *shopifyClient) readApart(ctx context.Context, asked map[string]bool, ro
 	return nil
 }
 
-// readInHalf reads op in full in at most half the time left; late says it
-// ran out of that half while the sync's own time still runs.
-func (c *shopifyClient) readInHalf(ctx context.Context, op shopifyOp, write func(string, map[string]any) error) (late bool, err error) {
+// readWithin reads op in full in at most share of the time left; late says
+// it ran out of that share while the sync's own time still runs.
+func (c *shopifyClient) readWithin(ctx context.Context, share float64, op shopifyOp, write func(string, map[string]any) error) (late bool, err error) {
 	spare, cancel := ctx, func() {}
 	if end, ok := ctx.Deadline(); ok {
-		spare, cancel = context.WithTimeout(ctx, time.Until(end)/2)
+		spare, cancel = context.WithTimeout(ctx, time.Duration(share*float64(time.Until(end))))
 	}
 	defer cancel()
 	_, err = c.read(spare, []shopifyRead{{op: op}}, false, write, nil)
