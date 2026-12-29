@@ -47,99 +47,132 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		}
 		return operation, nil
 	}
-	writeGrant := QueryWrite
 	switch input.Operation {
 	case "create_ontology":
-		var payload CreateOntologyPayload
-		malformed := invalid("create_ontology takes target tenant:<id> and payload {name}, or target workspace:<workspace_id> and payload " +
-			"{name, database: {name, slug, project_id or project_name}}: names of 1 to 120 characters, a slug of lowercase letters, digits and single dashes, at most 63")
-		if decodeStrict(raw, &payload) != nil || !ValidFoundryName(payload.Name) {
-			return nil, malformed
-		}
-		if workspaceID, ok := cutTarget(input.Target, "workspace"); ok {
-			database := payload.Database
-			if database == nil || !ValidFoundryName(database.Name) || len(database.Slug) > maxFoundrySlugChars || !foundrySlugPattern.MatchString(database.Slug) ||
-				(database.ProjectID == "") == (database.ProjectName == "") || !ValidIDs(nil, database.ProjectID) ||
-				(database.ProjectName != "" && !ValidFoundryName(database.ProjectName)) {
-				return nil, malformed
-			}
-			// As foundryUserOnly on tenant:<id>. Its other calls are the directory's, which the
-			// host checks; this holds whatever the host's check reads.
-			if !identity.User || identity.ServiceKey || identity.Agent || !identity.HasPermission(PermissionWorkspaceOntologyManage) {
-				return nil, errCodeNotFound
-			}
-			if err := s.Directory.AuthorizeCreate(ctx, workspaceID, database.ProjectID); err != nil {
-				return nil, err
-			}
-			return NewDatabaseOntologyOperation{workspaceID: workspaceID, payload: payload}, nil
-		}
-		tenantID, ok := cutTarget(input.Target, "tenant")
-		if !ok || payload.Database != nil {
-			return nil, malformed
-		}
-		workspaceID, err := s.Directory.TenantWorkspace(ctx, tenantID)
-		if status.Code(err) == codes.NotFound {
-			return nil, errCodeNotFound
-		}
-		if err != nil {
-			// Not not_found: an agent told the database doesn't exist may make another.
-			if s.Logger != nil {
-				s.Logger.Error("Foundry database lookup failed", "error_code", "tenant_lookup_failed", "error", err)
-			}
-			return nil, errCodeBackendUnavailable
-		}
-		req := &foundryv1.CreateFoundryOntologyRequest{WorkspaceId: workspaceID, TenantId: tenantID, Name: payload.Name}
-		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "CreateFoundryOntology"); err != nil {
-			return nil, err
-		}
-		return CreateOntologyOperation{payload: payload, req: req}, nil
+		return s.validateCreateOntology(ctx, identity, input, raw)
 	case "create_event_source":
-		if !s.Events {
-			return nil, status.Error(codes.FailedPrecondition, "API sources are not available in local mode")
-		}
-		var payload CreateEventSourcePayload
-		workspaceID, ok := cutTarget(input.Target, "workspace")
-		// The backend counts a connector's name in bytes.
-		if !ok || decodeStrict(raw, &payload) != nil || !ValidFoundryName(payload.Name) || len(strings.TrimSpace(payload.Name)) > maxFoundryNameChars ||
-			!ValidSetDescription(payload.Description) {
-			return nil, invalid("create_event_source takes target workspace:<workspace_id> and payload {name, description, text_field}: " +
-				"a name of 1 to 120 characters, a description of at most 1000, and optionally the name of the field holding each piece's text")
-		}
-		// A name no piece could carry is refused here as the backend would; any other is locked
-		// as a string on the new source, which has no field yet to conflict with it.
-		if payload.TextField != nil {
-			if err := events.ValidFieldName(*payload.TextField); err != nil {
-				return nil, invalid("text_field: " + err.Error())
-			}
-		}
-		// events-only: create_event_source makes an API source. A Clay source is made through its
-		// form, which gives the steps to take in Clay (helix_foundry_connect links it).
-		req := &foundryv1.CreateConnectorRequest{WorkspaceId: workspaceID, Name: payload.Name, Config: &foundryv1.ConnectorConfig{
-			Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{Description: proto.String(payload.Description), TextField: payload.TextField}},
-		}}
-		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "CreateConnector"); err != nil {
-			return nil, err
-		}
-		return CreateEventSourceOperation{payload: payload, req: req}, nil
+		return s.validateCreateEventSource(ctx, identity, input, raw)
 	case "create_dashboard", "update_dashboard", "delete_dashboard", "pin_dashboard", "publish_dashboard", "unpublish_dashboard":
 		return s.validateDashboardOperation(ctx, identity, input, raw)
 	case "create_workflow", "update_workflow", "pause_workflow", "resume_workflow", "delete_workflow", "run_workflow":
 		return s.validateAutomationOperation(ctx, identity, input, raw)
 	case "sync_connector":
-		workspaceID, connectorID, ok := CutFoundryTarget(input.Target, "connector")
-		if !ok || len(input.Payload) != 0 {
-			return nil, invalid("sync_connector takes target connector:<workspace_id>/<connector_id> and an empty payload")
-		}
-		req := &foundryv1.SyncConnectorRequest{WorkspaceId: workspaceID, Id: connectorID}
-		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "SyncConnector"); err != nil {
-			return nil, err
-		}
-		return SyncConnectorOperation{req: req}, nil
+		return s.validateSyncConnector(ctx, identity, input, raw)
 	}
 	workspaceID, ontologyID, ok := CutFoundryTarget(input.Target, "ontology")
 	if !ok {
 		return nil, invalid(input.Operation + " takes target ontology:<workspace_id>/<ontology_id>")
 	}
+	switch input.Operation {
+	case "add_sample_data", "generate_ontology", "answer_generation_questions", "set_current_version", "revise_version":
+		return s.validateVersionOperation(ctx, identity, input, raw, workspaceID, ontologyID)
+	case "create_load", "set_current_load", "cancel_load", "reload_subgraphs", "delete_load":
+		return s.validateLoadOperation(ctx, identity, input, raw, workspaceID, ontologyID)
+	case "upload_document", "create_document_set", "update_document_set", "move_document":
+		return s.validateDocumentOperation(ctx, identity, input, raw, workspaceID, ontologyID)
+	case "settle_review", "remove_review_decision":
+		return s.validateReviewOperation(ctx, identity, input, raw, workspaceID, ontologyID)
+	}
+	return nil, invalid("unsupported Foundry operation")
+}
+
+// validateCreateOntology parses and authorizes a create_ontology: on an existing database (target tenant:<id>), or on a new one (target workspace:<workspace_id>), which is authorized for every call the wizard makes.
+func (s *Service) validateCreateOntology(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	var payload CreateOntologyPayload
+	malformed := invalid("create_ontology takes target tenant:<id> and payload {name}, or target workspace:<workspace_id> and payload " +
+		"{name, database: {name, slug, project_id or project_name}}: names of 1 to 120 characters, a slug of lowercase letters, digits and single dashes, at most 63")
+	if decodeStrict(raw, &payload) != nil || !ValidFoundryName(payload.Name) {
+		return nil, malformed
+	}
+	if workspaceID, ok := cutTarget(input.Target, "workspace"); ok {
+		database := payload.Database
+		if database == nil || !ValidFoundryName(database.Name) || len(database.Slug) > maxFoundrySlugChars || !foundrySlugPattern.MatchString(database.Slug) ||
+			(database.ProjectID == "") == (database.ProjectName == "") || !ValidIDs(nil, database.ProjectID) ||
+			(database.ProjectName != "" && !ValidFoundryName(database.ProjectName)) {
+			return nil, malformed
+		}
+		// As foundryUserOnly on tenant:<id>. Its other calls are the directory's, which the
+		// host checks; this holds whatever the host's check reads.
+		if !identity.User || identity.ServiceKey || identity.Agent || !identity.HasPermission(PermissionWorkspaceOntologyManage) {
+			return nil, errCodeNotFound
+		}
+		if err := s.Directory.AuthorizeCreate(ctx, workspaceID, database.ProjectID); err != nil {
+			return nil, err
+		}
+		return NewDatabaseOntologyOperation{workspaceID: workspaceID, payload: payload}, nil
+	}
+	tenantID, ok := cutTarget(input.Target, "tenant")
+	if !ok || payload.Database != nil {
+		return nil, malformed
+	}
+	workspaceID, err := s.Directory.TenantWorkspace(ctx, tenantID)
+	if status.Code(err) == codes.NotFound {
+		return nil, errCodeNotFound
+	}
+	if err != nil {
+		// Not not_found: an agent told the database doesn't exist may make another.
+		if s.Logger != nil {
+			s.Logger.Error("Foundry database lookup failed", "error_code", "tenant_lookup_failed", "error", err)
+		}
+		return nil, errCodeBackendUnavailable
+	}
+	req := &foundryv1.CreateFoundryOntologyRequest{WorkspaceId: workspaceID, TenantId: tenantID, Name: payload.Name}
+	if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "CreateFoundryOntology"); err != nil {
+		return nil, err
+	}
+	return CreateOntologyOperation{payload: payload, req: req}, nil
+}
+
+// validateCreateEventSource parses and authorizes a create_event_source, the one connector an agent may make.
+func (s *Service) validateCreateEventSource(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	if !s.Events {
+		return nil, status.Error(codes.FailedPrecondition, "API sources are not available in local mode")
+	}
+	var payload CreateEventSourcePayload
+	workspaceID, ok := cutTarget(input.Target, "workspace")
+	// The backend counts a connector's name in bytes.
+	if !ok || decodeStrict(raw, &payload) != nil || !ValidFoundryName(payload.Name) || len(strings.TrimSpace(payload.Name)) > maxFoundryNameChars ||
+		!ValidSetDescription(payload.Description) {
+		return nil, invalid("create_event_source takes target workspace:<workspace_id> and payload {name, description, text_field}: " +
+			"a name of 1 to 120 characters, a description of at most 1000, and optionally the name of the field holding each piece's text")
+	}
+	// A name no piece could carry is refused here as the backend would; any other is locked
+	// as a string on the new source, which has no field yet to conflict with it.
+	if payload.TextField != nil {
+		if err := events.ValidFieldName(*payload.TextField); err != nil {
+			return nil, invalid("text_field: " + err.Error())
+		}
+	}
+	// events-only: create_event_source makes an API source. A Clay source is made through its
+	// form, which gives the steps to take in Clay (helix_foundry_connect links it).
+	req := &foundryv1.CreateConnectorRequest{WorkspaceId: workspaceID, Name: payload.Name, Config: &foundryv1.ConnectorConfig{
+		Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{Description: proto.String(payload.Description), TextField: payload.TextField}},
+	}}
+	if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "CreateConnector"); err != nil {
+		return nil, err
+	}
+	return CreateEventSourceOperation{payload: payload, req: req}, nil
+}
+
+// validateSyncConnector parses and authorizes a sync_connector.
+func (s *Service) validateSyncConnector(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	workspaceID, connectorID, ok := CutFoundryTarget(input.Target, "connector")
+	if !ok || len(input.Payload) != 0 {
+		return nil, invalid("sync_connector takes target connector:<workspace_id>/<connector_id> and an empty payload")
+	}
+	req := &foundryv1.SyncConnectorRequest{WorkspaceId: workspaceID, Id: connectorID}
+	if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "SyncConnector"); err != nil {
+		return nil, err
+	}
+	return SyncConnectorOperation{req: req}, nil
+}
+
+// validateVersionOperation parses and authorizes the operations on an ontology's drafts and versions, on the ontology the target named.
+func (s *Service) validateVersionOperation(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte, workspaceID, ontologyID string) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
 	switch input.Operation {
 	case "add_sample_data":
 		if s.SampleDatabase == nil {
@@ -157,7 +190,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			"ListFoundryDocumentSets"); err != nil {
 			return nil, err
 		}
-		if err := s.AuthorizeFoundry(ctx, identity, &foundryv1.CreateFoundryOntologyDocumentRequest{WorkspaceId: workspaceID, OntologyId: ontologyID}, writeGrant,
+		if err := s.AuthorizeFoundry(ctx, identity, &foundryv1.CreateFoundryOntologyDocumentRequest{WorkspaceId: workspaceID, OntologyId: ontologyID}, QueryWrite,
 			"CreateFoundryOntologyDocumentSet", "CreateFoundryOntologyDocument", "CompleteFoundryOntologyDocumentUpload"); err != nil {
 			return nil, err
 		}
@@ -238,17 +271,50 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		req := &foundryv1.SetCurrentOntologyVersionRequest{
 			WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, ExpectedCurrentVersionId: payload.ExpectedCurrentVersionID,
 		}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "SetCurrentOntologyVersion"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "SetCurrentOntologyVersion"); err != nil {
 			return nil, err
 		}
 		return SetCurrentVersionOperation{payload: payload, req: req}, nil
+	case "revise_version":
+		var payload ReviseVersionPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) || (payload.Partition != nil) == (len(payload.Edits) > 0) {
+			return nil, invalid("revise_version takes payload {version_id, edits | partition, dry_run}")
+		}
+		req := &foundryv1.ReviseOntologyVersionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, DryRun: payload.DryRun}
+		// A partition's shape, its size and whether the stamp splits are the backend's to check.
+		if p := payload.Partition; p != nil {
+			req.Partition = &foundryv1.OntologyPartition{Subgraphs: map[string]*foundryv1.OntologySubgraphPlan{}, Homes: &foundryv1.OntologyHomes{
+				Types: p.Homes.Types, Relations: p.Homes.Relations, Rules: p.Homes.Rules, Constraints: p.Homes.Constraints,
+			}}
+			for name, sg := range p.Subgraphs {
+				req.Partition.Subgraphs[name] = &foundryv1.OntologySubgraphPlan{Description: sg.Description, Uses: sg.Uses, Exports: sg.Exports}
+			}
+		} else {
+			edits, err := OntologyEdits(payload.Edits)
+			if err != nil {
+				return nil, invalid(err.Error())
+			}
+			req.Edits = edits
+		}
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "ReviseOntologyVersion"); err != nil {
+			return nil, err
+		}
+		return ReviseVersionOperation{payload: payload, req: req}, nil
+	}
+	return nil, invalid("unsupported Foundry operation")
+}
+
+// validateLoadOperation parses and authorizes the operations on an ontology's loads, on the ontology the target named.
+func (s *Service) validateLoadOperation(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte, workspaceID, ontologyID string) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	switch input.Operation {
 	case "create_load":
 		var payload CreateLoadPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
 			return nil, invalid("create_load takes payload {version_id, staged}")
 		}
 		req := &foundryv1.CreateFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, Staged: payload.Staged}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CreateFoundryLoad"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "CreateFoundryLoad"); err != nil {
 			return nil, err
 		}
 		return CreateLoadOperation{payload: payload, req: req}, nil
@@ -258,7 +324,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, invalid("set_current_load takes payload {load_id}")
 		}
 		req := &foundryv1.SetCurrentFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "SetCurrentFoundryLoad"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "SetCurrentFoundryLoad"); err != nil {
 			return nil, err
 		}
 		return SetCurrentLoadOperation{payload: payload, req: req}, nil
@@ -268,7 +334,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, invalid("cancel_load takes payload {load_id}")
 		}
 		req := &foundryv1.CancelFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CancelFoundryLoad"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "CancelFoundryLoad"); err != nil {
 			return nil, err
 		}
 		return CancelLoadOperation{payload: payload, req: req}, nil
@@ -302,35 +368,18 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, invalid("delete_load takes payload {load_id}")
 		}
 		req := &foundryv1.DeleteFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "DeleteFoundryLoad"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "DeleteFoundryLoad"); err != nil {
 			return nil, err
 		}
 		return DeleteLoadOperation{payload: payload, req: req}, nil
-	case "revise_version":
-		var payload ReviseVersionPayload
-		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) || (payload.Partition != nil) == (len(payload.Edits) > 0) {
-			return nil, invalid("revise_version takes payload {version_id, edits | partition, dry_run}")
-		}
-		req := &foundryv1.ReviseOntologyVersionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, DryRun: payload.DryRun}
-		// A partition's shape, its size and whether the stamp splits are the backend's to check.
-		if p := payload.Partition; p != nil {
-			req.Partition = &foundryv1.OntologyPartition{Subgraphs: map[string]*foundryv1.OntologySubgraphPlan{}, Homes: &foundryv1.OntologyHomes{
-				Types: p.Homes.Types, Relations: p.Homes.Relations, Rules: p.Homes.Rules, Constraints: p.Homes.Constraints,
-			}}
-			for name, sg := range p.Subgraphs {
-				req.Partition.Subgraphs[name] = &foundryv1.OntologySubgraphPlan{Description: sg.Description, Uses: sg.Uses, Exports: sg.Exports}
-			}
-		} else {
-			edits, err := OntologyEdits(payload.Edits)
-			if err != nil {
-				return nil, invalid(err.Error())
-			}
-			req.Edits = edits
-		}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "ReviseOntologyVersion"); err != nil {
-			return nil, err
-		}
-		return ReviseVersionOperation{payload: payload, req: req}, nil
+	}
+	return nil, invalid("unsupported Foundry operation")
+}
+
+// validateDocumentOperation parses and authorizes the operations on documents and their sets, on the ontology the target named.
+func (s *Service) validateDocumentOperation(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte, workspaceID, ontologyID string) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	switch input.Operation {
 	case "upload_document":
 		var payload UploadDocumentPayload
 		err := decodeStrict(raw, &payload)
@@ -346,7 +395,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			WorkspaceId: workspaceID, OntologyId: ontologyID, SetId: payload.SetID, Name: payload.Name, MediaType: string(mediaType),
 			SizeBytes: payload.SizeBytes, Sha256: payload.SHA256,
 		}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CreateFoundryOntologyDocument"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "CreateFoundryOntologyDocument"); err != nil {
 			return nil, err
 		}
 		return UploadDocumentOperation{payload: payload, Req: req}, nil
@@ -356,7 +405,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, invalid("create_document_set takes payload {name, description}: a name of 1 to 120 characters and a description of at most 1000")
 		}
 		req := &foundryv1.CreateFoundryOntologyDocumentSetRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Name: payload.Name, Description: payload.Description}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CreateFoundryOntologyDocumentSet"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "CreateFoundryOntologyDocumentSet"); err != nil {
 			return nil, err
 		}
 		return CreateDocumentSetOperation{payload: payload, req: req}, nil
@@ -369,7 +418,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		req := &foundryv1.UpdateFoundryOntologyDocumentSetRequest{
 			WorkspaceId: workspaceID, OntologyId: ontologyID, SetId: payload.SetID, Name: payload.Name, Description: payload.Description,
 		}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "UpdateFoundryOntologyDocumentSet"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "UpdateFoundryOntologyDocumentSet"); err != nil {
 			return nil, err
 		}
 		return UpdateDocumentSetOperation{payload: payload, req: req}, nil
@@ -379,10 +428,18 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, invalid("move_document takes payload {document_id, set_id}")
 		}
 		req := &foundryv1.MoveFoundryOntologyDocumentRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.DocumentID, SetId: payload.SetID}
-		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "MoveFoundryOntologyDocument"); err != nil {
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "MoveFoundryOntologyDocument"); err != nil {
 			return nil, err
 		}
 		return MoveDocumentOperation{payload: payload, req: req, workspaceID: workspaceID}, nil
+	}
+	return nil, invalid("unsupported Foundry operation")
+}
+
+// validateReviewOperation parses and authorizes the operations on review decisions, on the ontology the target named.
+func (s *Service) validateReviewOperation(ctx context.Context, identity *Identity, input FoundryOperationInput, raw []byte, workspaceID, ontologyID string) (FoundryOperation, error) {
+	invalid := func(message string) error { return detailedToolError{code: errCodeInvalidArguments, message: message} }
+	switch input.Operation {
 	case "settle_review":
 		var payload SettleReviewPayload
 		if decodeStrict(raw, &payload) != nil || payload.ReviewID == "" || len(payload.ReviewID) > maxFoundryReviewIDBytes ||
