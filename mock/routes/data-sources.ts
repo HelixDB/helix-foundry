@@ -453,7 +453,6 @@ const mollieScopes = new Map([
   ["invoices", "invoices.read"],
   ["disputes", "disputes.read"],
   ["payouts", "payouts.read"],
-  ["sales_invoices", "sales-invoices.read"],
   ["unmatched_credit_transfers", "unmatched-credit-transfers.read"],
 ]);
 const mollieLinks: Record<string, string[]> = {

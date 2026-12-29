@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 )
@@ -238,12 +237,11 @@ func TestMollieReadsOwnScopeStreams(t *testing.T) {
 	rows := map[string][2]string{
 		"/v2/disputes":                   {"disputes", `{"id":"dsp_a","paymentId":"tr_a","responseDueBefore":"2026-01-09T00:00:00Z","reason":{"code":"4855"}}`},
 		"/v2/payouts":                    {"payouts", `{"id":"payout_a","balanceId":"bal_a","completedAt":"2026-01-09T00:00:00Z","description":"x"}`},
-		"/v2/sales-invoices":             {"invoices", `{"id":"invoice_a","isEInvoice":false,"totalAmount":{"value":"1.20","currency":"EUR"},"recipient":{"email":"x"}}`},
 		"/v2/unmatched-credit-transfers": {"unmatched-credit-transfers", `{"id":"uct_a","paymentIds":["tr_a"],"source":{"format":"iban","iban":"x"}}`},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v2/permissions" {
-			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"sales-invoices.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
 			return
 		}
 		row, ok := rows[r.URL.Path]
@@ -271,10 +269,8 @@ func TestMollieReadsOwnScopeStreams(t *testing.T) {
 	}
 	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
 	want := map[string]map[string]any{
-		"disputes": {"id": "dsp_a", "payment_id": "tr_a", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855"},
-		"payouts":  {"id": "payout_a", "balance_id": "bal_a", "completed_at": "2026-01-09T00:00:00Z"},
-		"sales_invoices": {"id": "invoice_a", "is_e_invoice": raw("false"),
-			"total_amount_value": json.Number("1.20"), "total_amount_currency": "EUR"},
+		"disputes":                   {"id": "dsp_a", "payment_id": "tr_a", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855"},
+		"payouts":                    {"id": "payout_a", "balance_id": "bal_a", "completed_at": "2026-01-09T00:00:00Z"},
 		"unmatched_credit_transfers": {"id": "uct_a", "payment_ids": raw(`["tr_a"]`), "source_format": "iban"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -284,7 +280,7 @@ func TestMollieReadsOwnScopeStreams(t *testing.T) {
 
 func TestMollieOffersEachStreamByItsOwnScope(t *testing.T) {
 	for scope, table := range map[string]string{
-		"disputes.read": "disputes", "payouts.read": "payouts", "sales-invoices.read": "sales_invoices",
+		"disputes.read": "disputes", "payouts.read": "payouts",
 		"unmatched-credit-transfers.read": "unmatched_credit_transfers",
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -298,40 +294,6 @@ func TestMollieOffersEachStreamByItsOwnScope(t *testing.T) {
 		}
 		if len(d.Tables) != 1 || d.Tables[0].Name != table {
 			t.Fatalf("%s offers %#v", scope, d.Tables)
-		}
-	}
-}
-
-func TestMollieLeavesOutSalesInvoicesWithoutInvoicing(t *testing.T) {
-	const inactive = "You must activate Mollie Invoicing in the Mollie Dashboard before you can use the Sales Invoices API."
-	for _, c := range []struct {
-		status    int
-		body      string
-		available bool
-	}{
-		{422, `{"error":"` + inactive + `"}`, false},
-		{422, `{"status":422,"title":"Unprocessable Entity","detail":"Invalid limit"}`, true},
-		{500, `{"error":"` + inactive + `"}`, true},
-		{200, `{"_embedded":{"invoices":[]},"_links":{}}`, true},
-	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/v2/permissions" {
-				fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"sales-invoices.read","granted":true},{"id":"payouts.read","granted":true}]},"_links":{}}`)
-				return
-			}
-			w.WriteHeader(c.status)
-			fmt.Fprint(w, c.body)
-		}))
-		k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
-		d, err := k.Discover(t.Context(), Source{Secret: "synthetic"})
-		server.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		offered := slices.ContainsFunc(d.Tables, func(t Table) bool { return t.Name == "sales_invoices" })
-		out := slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == "sales_invoices" && u.Reason != "" })
-		if offered != c.available || out == c.available {
-			t.Fatalf("HTTP %d %s: offered %v, unavailable %v", c.status, c.body, offered, out)
 		}
 	}
 }

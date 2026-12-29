@@ -205,7 +205,6 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 	lists := []struct{ table, path, embedded string }{
 		{"disputes", "/v2/disputes", "disputes"},
 		{"payouts", "/v2/payouts", "payouts"},
-		{"sales_invoices", "/v2/sales-invoices", "invoices"},
 		{"unmatched_credit_transfers", "/v2/unmatched-credit-transfers", "unmatched-credit-transfers"},
 	}
 	for _, failing := range lists {

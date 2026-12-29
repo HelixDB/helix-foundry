@@ -58,7 +58,6 @@ var mollieTables = []mollieTable{
 	{name: "invoices", path: "/invoices", embedded: "invoices", scopes: "invoices.read", query: "limit=100"},
 	{name: "disputes", path: "/disputes", embedded: "disputes", scopes: "disputes.read", query: "limit=100", alone: true},
 	{name: "payouts", path: "/payouts", embedded: "payouts", scopes: "payouts.read", query: "limit=100", alone: true},
-	{name: "sales_invoices", path: "/sales-invoices", embedded: "invoices", scopes: "sales-invoices.read", query: "limit=100", alone: true},
 	{name: "unmatched_credit_transfers", path: "/unmatched-credit-transfers", embedded: "unmatched-credit-transfers", scopes: "unmatched-credit-transfers.read", query: "limit=100", alone: true},
 }
 
@@ -93,10 +92,6 @@ var mollieExtras = []struct{ column, path, typ string }{
 	{"transfer_threshold_currency", "transferThreshold.currency", "string"},
 	{"response_due_before", "responseDueBefore", "timestamp"}, {"updated_at", "updatedAt", "timestamp"},
 	{"initiated_at", "initiatedAt", "timestamp"}, {"completed_at", "completedAt", "timestamp"},
-	{"invoice_number", "invoiceNumber", "string"}, {"is_e_invoice", "isEInvoice", "boolean"},
-	{"e_invoice_status", "eInvoiceStatus", "string"}, {"payment_term", "paymentTerm", "string"},
-	{"vat_mode", "vatMode", "string"}, {"vat_scheme", "vatScheme", "string"},
-	{"discount_type", "discount.type", "string"}, {"discount_value", "discount.value", "number"},
 	{"source_format", "source.format", "string"}, {"payment_ids", "paymentIds", "array"},
 }
 
@@ -117,8 +112,7 @@ var mollieColumnNames = map[string]string{
 	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
 	"disputes":               "mode status amount payment_id created_at updated_at response_due_before reason_code reason_description",
 	"payouts":                "mode status amount balance_id created_at initiated_at completed_at canceled_at status_reason_code",
-	"sales_invoices": "mode status profile_id invoice_number created_at issued_at due_at paid_at payment_term vat_mode vat_scheme is_e_invoice e_invoice_status " +
-		"discount_type discount_value amount_due subtotal_amount discounted_subtotal_amount total_amount total_vat_amount",
+
 	"unmatched_credit_transfers": "status profile_id amount created_at expires_at source_format payment_ids",
 }
 
@@ -176,8 +170,6 @@ var mollieAmounts = []struct{ field, prefix string }{
 	{"netAmount", "net_amount"}, {"vatAmount", "vat_amount"}, {"grossAmount", "gross_amount"},
 	{"amountRefunded", "amount_refunded"}, {"amountRemaining", "amount_remaining"},
 	{"amountCaptured", "amount_captured"}, {"amountChargedBack", "amount_charged_back"},
-	{"amountDue", "amount_due"}, {"subtotalAmount", "subtotal_amount"}, {"discountedSubtotalAmount", "discounted_subtotal_amount"},
-	{"totalAmount", "total_amount"}, {"totalVatAmount", "total_vat_amount"},
 }
 
 var mollieReferences = []struct{ column, table string }{
@@ -209,8 +201,6 @@ func mollieTableOf(name string) mollieTable {
 	return mollieTable{}
 }
 
-const mollieInvoicingInactive = "You must activate Mollie Invoicing in the Mollie Dashboard before you can use the Sales Invoices API."
-
 func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	granted := map[string]bool{}
 	if err := k.list(ctx, src, mollieTable{name: "permissions", path: "/permissions", embedded: "permissions"}, "/permissions", func(o mollieObject) error {
@@ -238,16 +228,6 @@ func (k *mollieKind) Discover(ctx context.Context, src Source) (Discovery, error
 			continue
 		}
 		readable[t.name] = true
-	}
-	// The read scope is granted before Mollie Invoicing is activated. Only that
-	// answer leaves the table out; every other one is for the sync to report.
-	if readable["sales_invoices"] {
-		status, body, err := k.get(ctx, src, k.base+mollieTableOf("sales_invoices").path+"?limit=1")
-		var answer struct{ Error string }
-		if err == nil && status == http.StatusUnprocessableEntity && json.Unmarshal(body, &answer) == nil && answer.Error == mollieInvoicingInactive {
-			delete(readable, "sales_invoices")
-			d.Unavailable = append(d.Unavailable, Unavailable{Name: "sales_invoices", Reason: "activate Mollie Invoicing in the Mollie Dashboard"})
-		}
 	}
 	for _, t := range mollieTables {
 		if !readable[t.name] {
@@ -278,9 +258,6 @@ func mollieValue(data json.RawMessage, typ string) (value any, ok bool) {
 		return nil, true
 	}
 	switch typ {
-	case "boolean":
-		var b bool
-		return data, json.Unmarshal(data, &b) == nil
 	case "array":
 		var list []*string
 		err := json.Unmarshal(data, &list)
@@ -345,7 +322,7 @@ func mollieRow(o mollieObject, t mollieTable) (map[string]any, error) {
 			data = nested(parent, extra.column)[field]
 		}
 		typ := extra.typ
-		if typ != "number" && typ != "boolean" && typ != "array" {
+		if typ != "number" && typ != "array" {
 			typ = "string"
 		}
 		set(data, extra.column, typ)
