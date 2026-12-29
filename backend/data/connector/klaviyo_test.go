@@ -99,7 +99,8 @@ func newKlaviyoFake(t *testing.T) *klaviyoFake {
 		"contact_information": map[string]any{"organization_name": "Acme Shop"}, "timezone": "America/New_York",
 		"preferred_currency": "USD", "industry": "Apparel", "locale": "en-US", "test_account": false}, nil)}
 	for _, path := range []string{"/api/profiles", "/api/lists", "/api/segments", "/api/campaigns", "/api/campaign-messages",
-		"/api/flows", "/api/metrics", "/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates"} {
+		"/api/flows", "/api/metrics", "/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates",
+		"/api/forms", "/api/custom-metrics", "/api/mapped-metrics", "/api/tracking-settings"} {
 		f.listings[path] = []klaviyoResource{}
 	}
 	return f
@@ -420,7 +421,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 		want := []string{"account", "profiles", "lists", "list_members", "segments", "campaigns", "campaign_audiences", "campaign_messages",
 			"campaign_variations", "campaign_message_stats", "flows", "flow_actions", "flow_messages", "flow_message_daily", "flow_message_monthly",
 			"metrics",
-			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes", "templates"}
+			"events", "metric_daily", "metric_channel_daily", "metric_message_monthly", "segment_daily", "coupons", "coupon_codes", "templates",
+			"forms", "form_versions", "form_daily", "custom_metrics", "mapped_metrics", "tracking_settings"}
 		if got := tableNames(d); !slices.Equal(got, want) {
 			t.Fatalf("tables = %v", got)
 		}
@@ -496,6 +498,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 			"metric_daily":           "the key lacks Read access to Metrics (metrics:read)",
 			"metric_channel_daily":   "the key lacks Read access to Metrics (metrics:read)",
 			"metric_message_monthly": "the key lacks Read access to Metrics (metrics:read)",
+			"custom_metrics":         "the key lacks Read access to Metrics (metrics:read)",
+			"mapped_metrics":         "the key lacks Read access to Metrics (metrics:read)",
 		}
 		got := map[string]string{}
 		for _, u := range d.Unavailable {
@@ -575,8 +579,8 @@ func TestKlaviyoDiscover(t *testing.T) {
 		"a conversion metric it lacks": {`{"conversion_metric_id":"NOPE"}`, nil, "Klaviyo has no metric NOPE; choose metrics this account has"},
 		"a segment it lacks":           {`{"segment_ids":["NOPE"]}`, nil, "Klaviyo has no segment NOPE; choose segments this account has"},
 		"a key that reads nothing": {`{}`, []string{"/api/profiles", "/api/lists", "/api/segments", "/api/campaigns", "/api/flows", "/api/metrics",
-			"/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates"},
-			"this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events, coupons or templates; create a Read-Only private API key"},
+			"/api/events", "/api/coupons", "/api/coupon-codes", "/api/templates", "/api/forms", "/api/tracking-settings"},
+			"this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events, coupons, templates, forms or tracking settings; create a Read-Only private API key"},
 		"a key that can't read the account": {`{}`, []string{"/api/accounts"},
 			"this Klaviyo key can't read the account; create a Read-Only key, or give a Custom key Read access to Accounts"},
 	} {
@@ -1559,11 +1563,76 @@ func TestKlaviyoTemplates(t *testing.T) {
 	})
 }
 
+func TestKlaviyoFormsAndDefinitions(t *testing.T) {
+	ctx := context.Background()
+	src := klaviyoSource(`{"history_start":"2025-01-01"}`)
+	f := newKlaviyoFake(t)
+	f.listings["/api/forms"] = []klaviyoResource{
+		klaviyoRes("form", "F1", map[string]any{"name": "Popup", "status": "live", "ab_test": false}, nil),
+		klaviyoRes("form", "GONE", map[string]any{}, nil),
+	}
+	f.listings["/api/forms/F1/form-versions"] = []klaviyoResource{
+		klaviyoRes("form-version", "7", map[string]any{"form_type": "popup", "ab_test": map[string]any{"variation_name": "B"}}, nil),
+	}
+	f.listings["/api/custom-metrics"] = []klaviyoResource{klaviyoRes("custom-metric", "C1", map[string]any{"name": "Revenue",
+		"definition": map[string]any{"aggregation_method": "value", "metric_groups": []any{}}}, nil)}
+	f.listings["/api/mapped-metrics"] = []klaviyoResource{klaviyoRes("mapped-metric", "revenue", map[string]any{},
+		map[string]any{"custom-metric": "C1"})}
+	f.listings["/api/tracking-settings"] = []klaviyoResource{klaviyoRes("tracking-setting", "S", map[string]any{"auto_add_parameters": true}, nil)}
+	f.reports["/api/form-series-reports"] = func(attributes map[string]any) any {
+		start := attributes["timeframe"].(map[string]any)["start"].(string)[:10]
+		results := []any{}
+		if start == "2025-01-01" {
+			results = []any{map[string]any{"groupings": map[string]any{"form_id": "F1", "form_version_id": "7"},
+				"statistics": map[string]any{"viewed_form": []any{3, 0}, "submit_rate": []any{0.5, 0}}}}
+		}
+		return map[string]any{"data": map[string]any{"attributes": map[string]any{
+			"date_times": []string{start + "T00:00:00+00:00", "2025-01-02T00:00:00+00:00"}, "results": results}}}
+	}
+	read := func(table string) string {
+		sink := &rowSink{}
+		if _, err := f.kind().Sync(ctx, src, Table{Name: table}, sink); err != nil {
+			t.Fatal(table, err)
+		}
+		return string(encodeJSON(sink.rows))
+	}
+	for table, want := range map[string][]string{
+		"forms":             {`"id":"F1"`, `"status":"live"`, `"ab_test":false`},
+		"form_versions":     {`"form_id":"F1"`, `"ab_test_variation_name":"B"`, `"form_type":"popup"`},
+		"form_daily":        {`"date":"2025-01-01"`, `"form_version_id":"7"`, `"submit_rate":0.5`, `"viewed_form":3`},
+		"custom_metrics":    {`"aggregation_method":"value"`, `"metric_groups":[]`},
+		"mapped_metrics":    {`"custom_metric_id":"C1"`, `"metric_id":null`},
+		"tracking_settings": {`"auto_add_parameters":true`},
+	} {
+		got := read(table)
+		for _, part := range want {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s: no %s in %s", table, part, got)
+			}
+		}
+		if table == "form_daily" && strings.Contains(got, "2025-01-02") {
+			t.Errorf("a day of nothing is kept: %s", got)
+		}
+	}
+	f.denied = []string{"/api/forms", "/api/tracking-settings"}
+	d, err := f.kind().Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, scope := range map[string]string{"forms": "forms:read", "form_daily": "forms:read", "tracking_settings": "tracking-settings:read"} {
+		if !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == table && strings.Contains(u.Reason, scope) }) {
+			t.Errorf("%s: %v", table, d.Unavailable)
+		}
+	}
+}
+
 func TestKlaviyoRoutes(t *testing.T) {
 	for _, path := range []string{"/api/accounts", "/api/profiles", "/api/lists", "/api/lists/L1/profiles", "/api/segments",
 		"/api/segments/S1/profiles", "/api/segment-series-reports", "/api/campaigns", "/api/campaign-messages",
 		"/api/campaign-values-reports", "/api/flows", "/api/flow-actions/FA1/flow-messages", "/api/flow-messages/FM1", "/api/flow-series-reports",
-		"/api/metrics", "/api/metric-aggregates", "/api/events", "/api/coupons", "/api/coupons/SPRING/coupon-codes", "/api/coupon-codes", "/api/templates"} {
+		"/api/metrics", "/api/metric-aggregates", "/api/events", "/api/coupons", "/api/coupons/SPRING/coupon-codes", "/api/coupon-codes", "/api/templates",
+		"/api/forms", "/api/forms/F1/form-versions", "/api/form-series-reports", "/api/custom-metrics", "/api/mapped-metrics",
+		"/api/tracking-settings"} {
 		if scopes, family := klaviyoRoute(path); len(scopes) == 0 || family >= klaviyoFamilies || klaviyoPaces[family] <= 0 {
 			t.Errorf("%s: scopes %v, family %d", path, scopes, family)
 		}

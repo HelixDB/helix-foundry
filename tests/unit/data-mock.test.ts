@@ -1459,6 +1459,12 @@ describe("testing and creating", () => {
       coupons: "id",
       coupon_codes: "id",
       templates: "id",
+      forms: "id",
+      form_versions: "id",
+      form_daily: "date+form_id+form_version_id",
+      custom_metrics: "id",
+      mapped_metrics: "id",
+      tracking_settings: "id",
     });
     expect(links(all, "campaign_variations")).toContain(
       "template_id>templates.id",
