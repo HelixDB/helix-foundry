@@ -72,6 +72,57 @@ func TestLeaseHold(t *testing.T) {
 			t.Fatal("a cancelled attempt reads as a lost lease")
 		}
 	})
+
+	t.Run("a fence stops the work once no renewal has held for it", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := Lease{Every: time.Millisecond, Fence: 20 * time.Millisecond, Gone: errGone, Lapsed: "lapsed", Renew: func(context.Context) error {
+			return errors.New("database away")
+		}}.Hold(ctx, cancel)
+		<-ctx.Done()
+		if lost := stop(); !lost {
+			t.Fatal("a lease past its fence reads as kept")
+		}
+	})
+
+	t.Run("each renewal that holds moves the fence on", func(t *testing.T) {
+		var calls atomic.Int32
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := Lease{Every: time.Millisecond, Fence: 50 * time.Millisecond, Gone: errGone, Renew: func(context.Context) error {
+			calls.Add(1)
+			return nil
+		}}.Hold(ctx, cancel)
+		time.Sleep(150 * time.Millisecond)
+		if lost := stop(); lost || ctx.Err() != nil {
+			t.Fatalf("a lease renewed %d times in three fences was fenced", calls.Load())
+		}
+	})
+
+	t.Run("a renewal is bounded by RenewWithin, else by the fence", func(t *testing.T) {
+		for name, l := range map[string]Lease{
+			"within": {Every: time.Millisecond, RenewWithin: time.Minute},
+			"fence":  {Every: time.Millisecond, Fence: time.Minute},
+		} {
+			bounded := make(chan bool, 1)
+			l.Gone = errGone
+			l.Renew = func(ctx context.Context) error {
+				_, ok := ctx.Deadline()
+				select {
+				case bounded <- ok:
+				default:
+				}
+				return nil
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			stop := l.Hold(ctx, cancel)
+			if !<-bounded {
+				t.Errorf("%s: the renewal ran with no deadline", name)
+			}
+			stop()
+			cancel()
+		}
+	})
 }
 
 func waitFor(t *testing.T, ok func() bool) {

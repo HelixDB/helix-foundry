@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -332,57 +331,13 @@ func (c *m365Client) send(ctx context.Context, method, target string, payload []
 	case !strings.HasPrefix(target, c.k.graph+"/"):
 		return 0, nil, nil, fmt.Errorf("microsoft365: Graph gave a link outside its root: %q", target)
 	}
-	rejected := ""
-	for attempt := 0; ; attempt++ {
-		if err := c.pace.Wait(ctx); err != nil {
-			return 0, nil, nil, err
-		}
-		token, err := c.tokenFor(ctx, rejected)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req.Header = extra.Clone()
-		if req.Header == nil {
-			req.Header = http.Header{}
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Accept", "application/json")
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		status, header, body, err := func() (int, http.Header, []byte, error) {
-			res, err := c.k.http.Do(req)
-			if err != nil {
-				return 0, nil, nil, err
-			}
-			defer res.Body.Close()
-			body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
-			return res.StatusCode, res.Header, body, err
-		}()
-		switch {
-		case ctx.Err() != nil:
-			return 0, nil, nil, ctx.Err()
-		case err != nil:
-			return 0, nil, nil, refused(fmt.Errorf("%w: %w", errM365Unreachable, err), "could not reach Microsoft Graph; try again")
-		case status == http.StatusUnauthorized && rejected == "" && attempt < maxRetries:
-			rejected = token
-			continue
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
-			select {
-			case <-ctx.Done():
-				return 0, nil, nil, ctx.Err()
-			case <-time.After(retryBackoff(attempt, header.Get("Retry-After"))):
-			}
-			continue
-		case status == http.StatusTooManyRequests:
-			return 0, nil, nil, m365Throttled(header.Get("Retry-After"))
-		}
-		return status, header, body, nil
-	}
+	return entraCall{
+		http: c.k.http, app: c.app, pace: c.pace, extra: extra,
+		unreachable: func(err error) error {
+			return refused(fmt.Errorf("%w: %w", errM365Unreachable, err), "could not reach Microsoft Graph; try again")
+		},
+		throttled: func(header http.Header) error { return m365Throttled(header.Get("Retry-After")) },
+	}.send(ctx, method, target, payload)
 }
 
 // m365Throttled is a rate limit that outlasted the retries, refused with

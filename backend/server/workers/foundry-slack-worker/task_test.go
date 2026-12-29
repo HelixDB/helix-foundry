@@ -15,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/server/workers/kit"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -104,20 +105,20 @@ func (b *fakeBot) Backfill(context.Context) { b.backfill.Add(1) }
 func TestDrainHoldsASlotPerJob(t *testing.T) {
 	b := &fakeBot{intake: 5, release: make(chan struct{})}
 	task := &Task{bot: b, intake: make(chan struct{}, 2)}
-	task.drain(context.Background(), task.intake, b.NextIntake, "claim")
+	kit.Drain(context.Background(), task.intake, &task.running, "claim failed", b.NextIntake)
 	assert.Eventually(t, func() bool { return b.ran.Load() == 2 }, time.Second, time.Millisecond)
 	assert.EqualValues(t, 2, b.claims.Load(), "full slots claim nothing more")
 	close(b.release)
 	task.running.Wait()
 	for b.ran.Load() < 5 {
-		task.drain(context.Background(), task.intake, b.NextIntake, "claim")
+		kit.Drain(context.Background(), task.intake, &task.running, "claim failed", b.NextIntake)
 		task.running.Wait()
 	}
 	assert.EqualValues(t, 5, b.ran.Load())
 	assert.Len(t, task.intake, 0, "every slot given back")
 
 	b.claimErr = errors.New("down")
-	task.drain(context.Background(), task.intake, b.NextIntake, "claim")
+	kit.Drain(context.Background(), task.intake, &task.running, "claim failed", b.NextIntake)
 	assert.Len(t, task.intake, 0)
 }
 

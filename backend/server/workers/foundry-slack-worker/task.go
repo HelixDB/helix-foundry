@@ -32,7 +32,6 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/internal/objectstore"
-	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	"github.com/helixdb/helix-foundry/backend/server/workers/kit"
 	"github.com/helixdb/helix-foundry/backend/slack"
@@ -173,10 +172,14 @@ func (t *Task) Start(ctx context.Context) error {
 		}
 		var loops sync.WaitGroup
 		loops.Go(func() {
-			kit.Tick(ctx, t.cfg.PollInterval, func(ctx context.Context) { t.drain(ctx, t.intake, t.bot.NextIntake, "claim a Slack message") })
+			kit.Tick(ctx, t.cfg.PollInterval, func(ctx context.Context) {
+				kit.Drain(ctx, t.intake, &t.running, "claim a Slack message failed", t.bot.NextIntake)
+			})
 		})
 		loops.Go(func() {
-			kit.Tick(ctx, t.cfg.PollInterval, func(ctx context.Context) { t.drain(ctx, t.follows, t.bot.NextFollow, "claim a Slack reply") })
+			kit.Tick(ctx, t.cfg.PollInterval, func(ctx context.Context) {
+				kit.Drain(ctx, t.follows, &t.running, "claim a Slack reply failed", t.bot.NextFollow)
+			})
 		})
 		if t.cfg.Feed.Enabled && t.cfg.Backfill.PollInterval > 0 {
 			loops.Go(func() { kit.Tick(ctx, t.cfg.Backfill.PollInterval, t.bot.Backfill) })
@@ -194,30 +197,4 @@ func (t *Task) Stop(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopWait)
 	defer cancel()
 	return t.worker.Stop(waitCtx)
-}
-
-// drain claims with next while a slot of slots is free and it finds work,
-// and runs what it claimed on a goroutine of its own, holding the slot.
-func (t *Task) drain(ctx context.Context, slots chan struct{}, next func(context.Context) (func(context.Context), error), what string) {
-	for ctx.Err() == nil {
-		select {
-		case slots <- struct{}{}:
-		default:
-			return
-		}
-		run, err := next(ctx)
-		if err != nil || run == nil {
-			<-slots
-			if err != nil {
-				log.From(ctx).Error(what+" failed", "err", err)
-			}
-			return
-		}
-		t.running.Add(1)
-		go func() {
-			defer t.running.Done()
-			defer func() { <-slots }()
-			run(ctx)
-		}()
-	}
 }
