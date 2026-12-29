@@ -280,7 +280,7 @@ func TestKlaviyoSyncs(t *testing.T) {
 		a := account()
 		f := klaviyoFixture(t, "free", a)
 		f.store.connectors["conn-1"].ExcludedTables = slices.DeleteFunc(append([]string{"segment_members"}, klaviyoTableNames...),
-			func(name string) bool { return name == "form_versions" })
+			func(name string) bool { return name == "lists" || name == "form_versions" })
 		f.run(t, "sync-1")
 		before := f.snapshotRows(t, "form_versions")
 		if len(before) != 1 || !strings.Contains(before[0], `"id":"V1"`) {
