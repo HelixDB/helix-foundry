@@ -55,7 +55,7 @@ func paypalTables() []Table {
 			{Name: "total_balance", Type: "number"}, {Name: "available_balance", Type: "number", Nullable: true},
 			{Name: "withheld_balance", Type: "number", Nullable: true},
 		}},
-		{Name: paypalDisputes, PrimaryKey: []string{"dispute_id"}, Columns: []Column{
+		{Name: paypalDisputes, PrimaryKey: []string{"dispute_id"}, Columns: append([]Column{
 			{Name: "dispute_id", Type: "string"}, {Name: "create_time", Type: "timestamp"},
 			{Name: "update_time", Type: "timestamp"}, {Name: "status", Type: "string"}, {Name: "reason", Type: "string"},
 			{Name: "dispute_state", Type: "string", Nullable: true}, {Name: "lifecycle_stage", Type: "string", Nullable: true},
@@ -66,7 +66,7 @@ func paypalTables() []Table {
 			{Name: "refund_currency_code", Type: "string", Nullable: true},
 			{Name: "seller_response_due_date", Type: "timestamp", Nullable: true},
 			{Name: "fund_movements", Type: "array", Nullable: true},
-		}},
+		}, paypalDisputeExtraColumns()...)},
 		{Name: paypalBalanceSummary, PrimaryKey: []string{"from_date", "to_date"}, Columns: []Column{
 			{Name: "from_date", Type: "date"}, {Name: "to_date", Type: "date"}, {Name: "last_refresh_date", Type: "date", Nullable: true},
 			{Name: "reconciliation_passed", Type: "boolean", Nullable: true}, {Name: "balance_summary", Type: "object"},
@@ -423,8 +423,13 @@ func (k *paypalKind) dispute(ctx context.Context, auth *paypalAuth, id string) (
 			Refund *paypalMoney `json:"amount_refunded"`
 		} `json:"dispute_outcome"`
 	}
-	if err := k.get(ctx, auth, paypalDisputePath+"/"+id, "seller disputes", nil, &out); err != nil {
+	var body json.RawMessage
+	if err := k.get(ctx, auth, paypalDisputePath+"/"+id, "seller disputes", nil, &body); err != nil {
 		return nil, err
+	}
+	var detail map[string]any
+	if json.Unmarshal(body, &out) != nil || paypalDecode(body, &detail) != nil {
+		return nil, fmt.Errorf("PayPal returned an invalid seller disputes response")
 	}
 	created, updated := paypalTime(out.Created), paypalTime(out.Updated)
 	if out.ID != id || created == "" || updated == "" || out.Status == "" || out.Reason == "" {
@@ -452,6 +457,7 @@ func (k *paypalKind) dispute(ctx context.Context, auth *paypalAuth, id string) (
 		}
 		row["amount_refunded"], row["refund_currency_code"] = json.Number(out.Outcome.Refund.Value), out.Outcome.Refund.Currency
 	}
+	paypalDisputeExtra(detail, row)
 	row["seller_response_due_date"] = paypalOptional(paypalTime(out.SellerDue))
 	row["fund_movements"] = nil
 	if out.Movements != nil {
