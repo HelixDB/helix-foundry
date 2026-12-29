@@ -241,11 +241,17 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 		case "/v2/profiles":
 			page("profiles", `{"id":"pfl_a"}`)
 		case "/v2/payments":
-			page("payments", `{"id":"tr_a","authorizedAt":"2026-01-02T03:04:05+00:00","dueDate":"2026-01-09","countryCode":"DE",`+
+			page("payments", `{"id":"tr_a","captureMode":"manual","authorizedAt":"2026-01-02T03:04:05+00:00","dueDate":"2026-01-09","countryCode":"DE",`+
 				`"metadata":{"k":"v"},"lines":[{"sku":"x"}],"statusReason":{"code":"c","message":"m"},"billingAddress":{"city":"Berlin"},`+
 				`"details":{"dueDate":"2026-01-09","failureReason":"r","vouchers":[{"issuer":"i"}],"shippingAddress":{"country":"DE"},"cardSecurity":"3ds"}}`)
 		case "/v2/balances":
 			page("balances", `{"id":"bal_a","transferFrequency":"daily","transferDestination":{"type":"bank-account","bankAccount":"DE00"},"transferThreshold":{"value":"5.00","currency":"EUR"}}`)
+		case "/v2/refunds":
+			page("refunds", `{"id":"re_a","externalReference":{"type":"acquirer-reference","id":"x1"},"metadata":"m"}`)
+		case "/v2/payments/tr_a/captures":
+			page("captures", `{"id":"cpt_a","shipmentId":"shp_a","metadata":"m"}`)
+		case "/v2/balances/bal_a/transactions":
+			page("balance_transactions", `{"id":"baltr_a","context":{"feeId":"fee_a","feeType":"payment-fee"}}`)
 		case "/v2/invoices":
 			page("invoices", `{"id":"inv_a","lines":[{"count":1}]}`)
 		default:
@@ -276,7 +282,10 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 			`"details_due_date":"2026-01-09","details_failure_reason":"r","details_vouchers":[{"issuer":"i"}],"details_shipping_address":{"country":"DE"}}`,
 		"balances": `{"id":"bal_a","transfer_frequency":"daily","transfer_destination_type":"bank-account","transfer_destination_bank_account":"DE00",` +
 			`"transfer_threshold_value":5.00,"transfer_threshold_currency":"EUR"}`,
-		"invoices": `{"id":"inv_a","lines":[{"count":1}]}`,
+		"invoices":             `{"id":"inv_a","lines":[{"count":1}]}`,
+		"refunds":              `{"id":"re_a","profile_id":"pfl_a","metadata":"m","external_reference_id":"x1","external_reference_type":"acquirer-reference"}`,
+		"captures":             `{"id":"cpt_a","payment_id":"tr_a","shipment_id":"shp_a","metadata":"m"}`,
+		"balance_transactions": `{"id":"baltr_a","balance_id":"bal_a","context_fee_id":"fee_a","context_fee_type":"payment-fee"}`,
 	} {
 		var expected map[string]any
 		if err := json.Unmarshal([]byte(want), &expected); err != nil {
