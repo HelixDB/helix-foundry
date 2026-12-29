@@ -235,7 +235,7 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"8"}},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"40","clicks":"1","costMicros":"430000"}}`},
 			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
 			"keyword_view":       {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"100","clicks":"3","costMicros":"1230000","viewThroughConversions":"2"}}`},
-			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
+			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5},"includeInConversionsMetric":false,"attributionModelSettings":{"attributionModel":"GOOGLE_ADS_LAST_CLICK"},"viewThroughLookbackWindowDays":"7"}}`},
 			"asset_group": {`{"campaign":{"id":"9002"},"assetGroup":{"id":"6001","name":"Shoes, all","status":"ENABLED","primaryStatus":"ELIGIBLE","adStrength":"GOOD","finalUrls":["https://acme.example/shoes"]}}`,
 				`{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"PAUSED"}}`},
 			"shopping_performance_view": {
@@ -261,7 +261,7 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 				`{"campaign":{"id":"9001"},"geographicView":{"countryCriterionId":"2826","locationType":"LOCATION_OF_PRESENCE"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"30","clicks":"1","costMicros":"400000"}}`,
 			},
 			"recommendation":  {`{"recommendation":{"resourceName":"customers/2222222222/recommendations/4091","type":"KEYWORD","campaign":"customers/2222222222/campaigns/9001","impact":{"baseMetrics":{"clicks":10,"costMicros":"1000000"},"potentialMetrics":{"clicks":14,"costMicros":"1500000"}}}}`},
-			"campaign_budget": {`{"campaignBudget":{"id":"77","name":"Brand","amountMicros":"5000000","deliveryMethod":"STANDARD","period":"DAILY","status":"ENABLED","referenceCount":"1"}}`},
+			"campaign_budget": {`{"campaignBudget":{"id":"77","name":"Brand","amountMicros":"5000000","deliveryMethod":"STANDARD","period":"DAILY","status":"ENABLED","referenceCount":"1","hasRecommendedBudget":true,"recommendedBudgetAmountMicros":"9000000","recommendedBudgetEstimatedChangeWeeklyClicks":"-3"}}`},
 			"click_view":      {`{"campaign":{"id":"9001"},"adGroup":{"resourceName":"customers/2222222222/adGroups/501"},"clickView":{"gclid":"fake-gclid-1","adGroupAd":"customers/2222222222/adGroupAds/501~7","keyword":"customers/2222222222/adGroupCriteria/501~88"},"segments":{"date":"2026-12-01"},"metrics":{"clicks":"1"}}`},
 			"change_event":    {`{"changeEvent":{"resourceName":"customers/2222222222/changeEvents/1764583200000000~0~0","changeDateTime":"2026-12-01 10:00:00.000000","changeResourceType":"CAMPAIGN_BUDGET","changeResourceName":"customers/2222222222/campaignBudgets/77","resourceChangeOperation":"UPDATE","clientType":"GOOGLE_ADS_WEB_CLIENT","campaign":"customers/2222222222/campaigns/9001","changedFields":"amountMicros, deliveryMethod","userEmail":"someone@acme.example","oldResource":{"campaignBudget":{"amountMicros":"4000000"}},"newResource":{"campaignBudget":{"amountMicros":"5000000"}}}}`},
 			"search_term_view": {
@@ -541,6 +541,33 @@ func googleAdsFailureBody(code int, status, family, value, message string) strin
 		code, status, family, value, message)
 }
 
+func TestGoogleAdsConfigurationProjectionKeepsResourceGrain(t *testing.T) {
+	for _, tc := range []struct {
+		table, resource string
+		keys, added     []string
+	}{
+		{"conversion_actions", "conversion_action", []string{"conversion_action_id"},
+			[]string{"include_in_conversions_metric", "attribution_model_settings.attribution_model", "view_through_lookback_window_days"}},
+		{"campaign_budgets", "campaign_budget", []string{"budget_id", "date"},
+			[]string{"has_recommended_budget", "recommended_budget_amount_micros", "recommended_budget_estimated_change_weekly_clicks", "recommended_budget_estimated_change_weekly_cost_micros"}},
+	} {
+		table, ok := googleAdsTableOf(tc.table)
+		if !ok || !slices.Equal(table.key, tc.keys) {
+			t.Fatalf("%s: missing table or changed keys: %v", tc.table, table.key)
+		}
+		query := table.query(time.Time{}, time.Time{}, 0)
+		selects, source, _ := strings.Cut(strings.TrimPrefix(query, "SELECT "), " FROM ")
+		if source != tc.resource || strings.Contains(selects, "segments.") {
+			t.Fatalf("%s: unexpected resource or segmentation: %s", tc.table, query)
+		}
+		for _, field := range tc.added {
+			if !slices.Contains(strings.Split(selects, ", "), tc.resource+"."+field) {
+				t.Errorf("%s: missing SELECT field %s", tc.table, field)
+			}
+		}
+	}
+}
+
 func TestGoogleAdsSync(t *testing.T) {
 	googleAdsPin(t)
 	noBackoff(t)
@@ -578,7 +605,7 @@ func TestGoogleAdsSync(t *testing.T) {
 			t.Fatalf("keywords = %v, %v", rowsOf(sink), err)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "conversion_actions")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"name":"Purchase","primary_for_goal":true,"status":null,"type":null}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"attribution_model":"GOOGLE_ADS_LAST_CLICK","category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"include_in_conversions_metric":false,"name":"Purchase","primary_for_goal":true,"status":null,"type":null,"view_through_lookback_window_days":7}`}) {
 			t.Fatalf("conversion actions = %v, %v", rowsOf(sink), err)
 		}
 	})
@@ -943,7 +970,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"month":"2026-12","name":"Brand","period":"DAILY","reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
+		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"has_recommended_budget":true,"month":"2026-12","name":"Brand","period":"DAILY","recommended_budget_amount_micros":9000000,"recommended_budget_estimated_change_weekly_clicks":-3,"recommended_budget_estimated_change_weekly_cost_micros":null,"reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
 		if got := rowsOf(sink); !slices.Equal(got, []string{want}) {
 			t.Fatalf("budgets = %v", got)
 		}

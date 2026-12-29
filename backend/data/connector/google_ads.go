@@ -583,6 +583,9 @@ var googleAdsTables = []googleAdsTable{
 		{"counting_type", "conversion_action.counting_type", googleAdsText},
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
+		{"include_in_conversions_metric", "conversion_action.include_in_conversions_metric", googleAdsFlag},
+		{"attribution_model", "conversion_action.attribution_model_settings.attribution_model", googleAdsText},
+		{"view_through_lookback_window_days", "conversion_action.view_through_lookback_window_days", googleAdsInteger},
 	}},
 	// The account's labels, then the campaigns, ad groups, ads and keywords
 	// each tags, the label named by its resource (a manager's label the
@@ -668,6 +671,10 @@ var googleAdsTables = []googleAdsTable{
 			{"explicitly_shared", "campaign_budget.explicitly_shared", googleAdsBoolean},
 			{"status", "campaign_budget.status", googleAdsText}, {"type", "campaign_budget.type", googleAdsText},
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
+			{"has_recommended_budget", "campaign_budget.has_recommended_budget", googleAdsFlag},
+			{"recommended_budget_amount_micros", "campaign_budget.recommended_budget_amount_micros", googleAdsInteger},
+			{"recommended_budget_estimated_change_weekly_clicks", "campaign_budget.recommended_budget_estimated_change_weekly_clicks", googleAdsInteger},
+			{"recommended_budget_estimated_change_weekly_cost_micros", "campaign_budget.recommended_budget_estimated_change_weekly_cost_micros", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
 		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
