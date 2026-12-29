@@ -887,7 +887,7 @@ var googleAdsTables = []googleAdsTable{
 			{"recommended_budget_estimated_change_weekly_views", "campaign_budget.recommended_budget_estimated_change_weekly_views", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
-		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
+		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics, googleAdsExtraMetricsOn(googleAdsOnCampaign))},
 	// A campaign's days by device: a day's devices add up to the campaign's
 	// day.
 	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,
@@ -910,17 +910,17 @@ var googleAdsTables = []googleAdsTable{
 			{"criterion_id", "campaign_audience_view.resource_name", googleAdsResourceID}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			googleAdsMetrics...)},
+			slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnAdGroup))...)},
 	// An ad's days, by the ad group it serves in (an ad shared by two ad
 	// groups is two ads): an ad group's ads add up to its day.
 	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
-			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
+			{"campaign_id", "campaign.id", googleAdsKey}}, slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnAd))...)},
 	// A keyword's days; negative keywords serve nothing, so have none.
 	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
 			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			googleAdsMetrics...)},
+			slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnKeyword))...)},
 	// Search, Shopping and other keyword campaigns' search terms, by the
 	// keyword that matched (none for a dynamic ad's).
 	{name: "search_terms_daily", from: "search_term_view",

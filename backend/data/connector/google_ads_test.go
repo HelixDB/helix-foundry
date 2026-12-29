@@ -633,11 +633,11 @@ func TestGoogleAdsSync(t *testing.T) {
 			`{"ad_group_id":"501","ad_id":"7","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":2,"conversions":1,"conversions_value":0,"cost_micros":800000,"customer_id":"2222222222","date":"2026-12-01","impressions":60,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
 			`{"ad_group_id":"501","ad_id":"8","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":1,"conversions":0,"conversions_value":0,"cost_micros":430000,"customer_id":"2222222222","date":"2026-12-01","impressions":40,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
 		}
-		if got := rowsOf(sink); !slices.Equal(got, want) {
+		if got := googleAdsWithoutExtras(rowsOf(sink)); !slices.Equal(got, want) {
 			t.Fatalf("ad days = %v", got)
 		}
 		sink, err = sync(t, f, "keyword_daily")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":0,"conversions_value":0,"cost_micros":1230000,"criterion_id":"88","customer_id":"2222222222","date":"2026-12-01","impressions":100,"interactions":0,"month":"2026-12","view_through_conversions":2}`}) {
+		if err != nil || !slices.Equal(googleAdsWithoutExtras(rowsOf(sink)), []string{`{"ad_group_id":"501","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":0,"conversions_value":0,"cost_micros":1230000,"criterion_id":"88","customer_id":"2222222222","date":"2026-12-01","impressions":100,"interactions":0,"month":"2026-12","view_through_conversions":2}`}) {
 			t.Fatalf("keyword days = %v, %v", rowsOf(sink), err)
 		}
 		var queries []string
@@ -649,10 +649,10 @@ func TestGoogleAdsSync(t *testing.T) {
 		want = []string{
 			"SELECT segments.date, ad_group.id, ad_group_ad.ad.id, campaign.id, metrics.impressions, metrics.clicks, metrics.interactions, " +
 				"metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, metrics.all_conversions_value, " +
-				"metrics.view_through_conversions FROM ad_group_ad WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+				"metrics.view_through_conversions" + googleAdsExtraSelect(googleAdsOnAd) + " FROM ad_group_ad WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
 			"SELECT segments.date, ad_group.id, ad_group_criterion.criterion_id, campaign.id, metrics.impressions, metrics.clicks, " +
 				"metrics.interactions, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, " +
-				"metrics.all_conversions_value, metrics.view_through_conversions FROM keyword_view WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+				"metrics.all_conversions_value, metrics.view_through_conversions" + googleAdsExtraSelect(googleAdsOnKeyword) + " FROM keyword_view WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
 		}
 		if !slices.Equal(queries, want) {
 			t.Fatalf("queries = %q", queries)
@@ -1007,7 +1007,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := rowsOf(sink); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"content_budget_lost_impression_share":null,"content_impression_share":null,"content_rank_lost_impression_share":null,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","search_absolute_top_impression_share":null,"search_budget_lost_impression_share":null,"search_impression_share":null,"search_rank_lost_impression_share":null,"search_top_impression_share":null,"view_through_conversions":0}` {
+		if got := googleAdsWithoutExtras(rowsOf(sink)); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"content_budget_lost_impression_share":null,"content_impression_share":null,"content_rank_lost_impression_share":null,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","search_absolute_top_impression_share":null,"search_budget_lost_impression_share":null,"search_impression_share":null,"search_rank_lost_impression_share":null,"search_top_impression_share":null,"view_through_conversions":0}` {
 			t.Fatalf("days = %v", got)
 		}
 		var spans []string
@@ -1514,4 +1514,56 @@ func TestGoogleAdsEdges(t *testing.T) {
 			}
 		}
 	})
+}
+
+// googleAdsWithoutExtras drops the added metrics the fake doesn't report.
+func googleAdsWithoutExtras(rows []string) []string {
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(row), &values); err != nil {
+			out[i] = err.Error()
+			continue
+		}
+		for _, m := range googleAdsExtraMetrics {
+			if string(values[m.name]) == "null" {
+				delete(values, m.name)
+			}
+		}
+		kept, _ := json.Marshal(values)
+		out[i] = string(kept)
+	}
+	return out
+}
+
+func googleAdsExtraSelect(resource googleAdsOn) string {
+	var fields strings.Builder
+	for _, c := range googleAdsExtraMetricsOn(resource) {
+		fields.WriteString(", " + c.field)
+	}
+	return fields.String()
+}
+
+func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
+	for _, tc := range []struct {
+		table, from string
+		keys        []string
+		on          googleAdsOn
+		count       int
+	}{
+		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 165},
+		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 128},
+		{"ad_daily", "ad_group_ad", []string{"ad_group_id", "ad_id", "date"}, googleAdsOnAd, 112},
+		{"keyword_daily", "keyword_view", []string{"ad_group_id", "criterion_id", "date"}, googleAdsOnKeyword, 80},
+	} {
+		table, _ := googleAdsTableOf(tc.table)
+		extra := googleAdsExtraMetricsOn(tc.on)
+		if table.from != tc.from || !slices.Equal(table.key, tc.keys) || len(extra) != tc.count {
+			t.Fatalf("%s: from %s, keys %v, %d added", tc.table, table.from, table.key, len(extra))
+		}
+		selects, _, _ := strings.Cut(table.query(time.Time{}, time.Time{}, 0), " FROM ")
+		if strings.Count(selects, "segments.") != 1 {
+			t.Errorf("%s: a segment besides the date: %s", tc.table, selects)
+		}
+	}
 }
