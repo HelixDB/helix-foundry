@@ -227,6 +227,7 @@ func TestShopifyTransfersFailAlone(t *testing.T) {
 		"a shipment line without its shipment": {shopifyShipmentLines, "InventoryShipment/921", "InventoryShipment/922"},
 		"a shipment line under a transfer":     {shopifyShipmentLines, "InventoryShipment/921", "InventoryTransfer/901"},
 		"a shipment line without a parent":     {shopifyShipmentLines, "InventoryShipment/921", ""},
+		"a transfer line without its transfer": {"inventory_transfers", "InventoryTransfer/901", "InventoryTransfer/999"},
 		"a transfer line under a line":         {"inventory_transfers", "InventoryTransfer/901", "InventoryTransferLineItem/911"},
 		"a transfer line without a parent":     {"inventory_transfers", "InventoryTransfer/901", ""},
 	} {
