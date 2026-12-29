@@ -57,25 +57,65 @@ var mollieProfiles = mollieTable{name: "profiles", path: "/profiles", embedded: 
 
 const molliePaymentColumns = "mode status description method profile_id customer_id settlement_id subscription_id mandate_id payment_link_id created_at paid_at canceled_at " +
 	"amount settlement_amount amount_refunded amount_remaining amount_captured amount_charged_back"
+const molliePaymentExtras = "authorized_at capture_before expired_at expires_at failed_at country_code due_date locale order_id metadata lines " +
+	"status_reason_code status_reason_message billing_address shipping_address details_bank_account details_bank_bic details_bank_name " +
+	"details_bank_reason details_bank_reason_code details_card_bin details_card_expiry_date details_card_fingerprint details_card_holder " +
+	"details_card_masked_number details_card_number details_consumer_account details_consumer_bic details_consumer_name " +
+	"details_customer_reference details_due_date details_failure_message details_failure_reason details_giftcards details_masked_number " +
+	"details_paypal_payer_id details_shipping_address details_transfer_reference details_voucher_number details_vouchers"
+const mollieCaptureExtras = "metadata shipment_id"
+const mollieRefundExtras = "metadata external_reference_id external_reference_type"
 const mollieSettlementColumns = "status reference balance_id invoice_id created_at settled_at amount periods"
 const mollieMoveColumns = "mode status description payment_id settlement_id created_at amount settlement_amount"
 const mollieChargebackColumns = "payment_id settlement_id created_at reversed_at reason_code reason_description amount settlement_amount"
+
+// Columns read from a nested path. Every row is offered all of them; the
+// table's column list decides which it keeps.
+var mollieExtras = []struct{ column, path, typ string }{
+	{"authorized_at", "authorizedAt", "timestamp"}, {"capture_before", "captureBefore", "timestamp"},
+	{"expired_at", "expiredAt", "timestamp"}, {"expires_at", "expiresAt", "timestamp"}, {"failed_at", "failedAt", "timestamp"},
+	{"country_code", "countryCode", "string"}, {"due_date", "dueDate", "string"}, {"locale", "locale", "string"},
+	{"order_id", "orderId", "string"}, {"metadata", "metadata", "any"}, {"lines", "lines", "array"},
+	{"status_reason_code", "statusReason.code", "string"}, {"status_reason_message", "statusReason.message", "string"},
+	{"billing_address", "billingAddress", "object"}, {"shipping_address", "shippingAddress", "object"},
+	{"details_bank_account", "details.bankAccount", "string"}, {"details_bank_bic", "details.bankBic", "string"},
+	{"details_bank_name", "details.bankName", "string"}, {"details_bank_reason", "details.bankReason", "string"},
+	{"details_bank_reason_code", "details.bankReasonCode", "string"}, {"details_card_bin", "details.cardBin", "string"},
+	{"details_card_expiry_date", "details.cardExpiryDate", "string"}, {"details_card_fingerprint", "details.cardFingerprint", "string"},
+	{"details_card_holder", "details.cardHolder", "string"}, {"details_card_masked_number", "details.cardMaskedNumber", "string"},
+	{"details_card_number", "details.cardNumber", "string"}, {"details_consumer_account", "details.consumerAccount", "string"},
+	{"details_consumer_bic", "details.consumerBic", "string"}, {"details_consumer_name", "details.consumerName", "string"},
+	{"details_customer_reference", "details.customerReference", "string"}, {"details_due_date", "details.dueDate", "date"},
+	{"details_failure_message", "details.failureMessage", "string"}, {"details_failure_reason", "details.failureReason", "string"},
+	{"details_giftcards", "details.giftcards", "array"}, {"details_masked_number", "details.maskedNumber", "string"},
+	{"details_paypal_payer_id", "details.paypalPayerId", "string"}, {"details_shipping_address", "details.shippingAddress", "object"},
+	{"details_transfer_reference", "details.transferReference", "string"}, {"details_voucher_number", "details.voucherNumber", "string"},
+	{"details_vouchers", "details.vouchers", "array"},
+	{"external_reference_id", "externalReference.id", "string"}, {"external_reference_type", "externalReference.type", "string"},
+	{"shipment_id", "shipmentId", "string"},
+	{"context_fee_id", "context.feeId", "string"}, {"context_fee_type", "context.feeType", "string"},
+	{"transfer_destination_bank_account", "transferDestination.bankAccount", "string"},
+	{"transfer_destination_type", "transferDestination.type", "string"},
+	{"transfer_frequency", "transferFrequency", "string"}, {"transfer_reference", "transferReference", "string"},
+	{"transfer_threshold_value", "transferThreshold.value", "number"},
+	{"transfer_threshold_currency", "transferThreshold.currency", "string"},
+}
 
 // The columns beside id; a name containing "amount" stands for its value and currency.
 var mollieColumnNames = map[string]string{
 	"settlements":            mollieSettlementColumns,
 	"current_settlements":    mollieSettlementColumns + " observation",
-	"payments":               molliePaymentColumns,
-	"settlement_payments":    molliePaymentColumns + " payment_id",
-	"captures":               mollieMoveColumns,
-	"settlement_captures":    mollieMoveColumns + " method",
-	"refunds":                mollieMoveColumns + " profile_id",
-	"settlement_refunds":     mollieMoveColumns,
+	"payments":               molliePaymentColumns + " " + molliePaymentExtras,
+	"settlement_payments":    molliePaymentColumns + " " + molliePaymentExtras + " payment_id",
+	"captures":               mollieMoveColumns + " " + mollieCaptureExtras,
+	"settlement_captures":    mollieMoveColumns + " " + mollieCaptureExtras + " method",
+	"refunds":                mollieMoveColumns + " " + mollieRefundExtras + " profile_id",
+	"settlement_refunds":     mollieMoveColumns + " " + mollieRefundExtras,
 	"chargebacks":            mollieChargebackColumns + " profile_id",
 	"settlement_chargebacks": mollieChargebackColumns,
-	"balances":               "mode status description currency created_at available_amount pending_amount",
-	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details",
-	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
+	"balances":               "mode status description currency created_at available_amount pending_amount transfer_destination_bank_account transfer_destination_type transfer_frequency transfer_reference transfer_threshold_value transfer_threshold_currency",
+	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_id context_fee_type",
+	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount lines",
 }
 
 func mollieColumns(t mollieTable) []Column {
@@ -100,7 +140,13 @@ func mollieColumns(t mollieTable) []Column {
 		case name == "periods" || name == "deduction_details":
 			add(name, "object")
 		default:
-			add(name, "string")
+			typ := "string"
+			for _, extra := range mollieExtras {
+				if extra.column == name {
+					typ = extra.typ
+				}
+			}
+			add(name, typ)
 		}
 	}
 	return columns
@@ -230,6 +276,31 @@ func mollieRow(o mollieObject) map[string]any {
 			}
 			if v := amount.text("currency"); v != "" {
 				row[a.prefix+"_currency"] = v
+			}
+		}
+	}
+	for _, extra := range mollieExtras {
+		data := o[extra.path]
+		if parent, field, nested := strings.Cut(extra.path, "."); nested {
+			var object mollieObject
+			_ = json.Unmarshal(o[parent], &object)
+			data = object[field]
+		}
+		if len(data) == 0 || string(data) == "null" {
+			continue
+		}
+		switch extra.typ {
+		case "object", "array", "any":
+			row[extra.column] = data
+		default:
+			var s string
+			if json.Unmarshal(data, &s) != nil || s == "" {
+				continue
+			}
+			if extra.typ == "number" {
+				row[extra.column] = json.Number(s)
+			} else {
+				row[extra.column] = s
 			}
 		}
 	}

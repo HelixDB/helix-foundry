@@ -232,6 +232,62 @@ func TestMollieSettlementRead(t *testing.T) {
 	}
 }
 
+func TestMollieProjectsNestedFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := func(key, row string) {
+			fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{"next":null}}`, key, row)
+		}
+		switch r.URL.Path {
+		case "/v2/profiles":
+			page("profiles", `{"id":"pfl_a"}`)
+		case "/v2/payments":
+			page("payments", `{"id":"tr_a","authorizedAt":"2026-01-02T03:04:05+00:00","dueDate":"2026-01-09","countryCode":"DE",`+
+				`"metadata":{"k":"v"},"lines":[{"sku":"x"}],"statusReason":{"code":"c","message":"m"},"billingAddress":{"city":"Berlin"},`+
+				`"details":{"dueDate":"2026-01-09","failureReason":"r","vouchers":[{"issuer":"i"}],"shippingAddress":{"country":"DE"},"cardSecurity":"3ds"}}`)
+		case "/v2/balances":
+			page("balances", `{"id":"bal_a","transferFrequency":"daily","transferDestination":{"type":"bank-account","bankAccount":"DE00"},"transferThreshold":{"value":"5.00","currency":"EUR"}}`)
+		case "/v2/invoices":
+			page("invoices", `{"id":"inv_a","lines":[{"count":1}]}`)
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	read := func(name string) map[string]any {
+		t.Helper()
+		w := new(mollieTestRows)
+		if _, err := k.Sync(t.Context(), Source{Secret: "synthetic"}, Table{Name: name}, w); err != nil || len(w.rows) != 1 {
+			t.Fatalf("%s: %v, %v", name, w.rows, err)
+		}
+		got, err := json.Marshal(w.rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row map[string]any
+		if err := json.Unmarshal(got, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	for name, want := range map[string]string{
+		"payments": `{"id":"tr_a","profile_id":"pfl_a","authorized_at":"2026-01-02T03:04:05+00:00","due_date":"2026-01-09","country_code":"DE",` +
+			`"metadata":{"k":"v"},"lines":[{"sku":"x"}],"status_reason_code":"c","status_reason_message":"m","billing_address":{"city":"Berlin"},` +
+			`"details_due_date":"2026-01-09","details_failure_reason":"r","details_vouchers":[{"issuer":"i"}],"details_shipping_address":{"country":"DE"}}`,
+		"balances": `{"id":"bal_a","transfer_frequency":"daily","transfer_destination_type":"bank-account","transfer_destination_bank_account":"DE00",` +
+			`"transfer_threshold_value":5.00,"transfer_threshold_currency":"EUR"}`,
+		"invoices": `{"id":"inv_a","lines":[{"count":1}]}`,
+	} {
+		var expected map[string]any
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if row := read(name); !reflect.DeepEqual(row, expected) {
+			t.Errorf("%s: %#v", name, row)
+		}
+	}
+}
+
 // A short Retry-After is waited out; one longer than a retry sleeps goes to
 // the sync worker, which tries again once the limit lifts.
 func TestMollieHonoursRetryAfter(t *testing.T) {
