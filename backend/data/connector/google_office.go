@@ -99,18 +99,23 @@ func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string
 		}
 		return strings.TrimSpace(text), err
 	}
+	const tooLarge = "Content not read: the file is over 10 MiB."
 	if doc.size > googleOfficeMaxBytes {
-		return "Content not read: the file is over 10 MiB.", nil
+		return tooLarge, nil
 	}
-	body, err := e.c.download(ctx, doc.id)
+	// One byte more than is kept: the listed size may be missing or stale.
+	body, err := e.c.downloadUpTo(ctx, doc.id, googleOfficeMaxBytes+1)
 	if err != nil {
 		return "", err
+	}
+	if len(body) > googleOfficeMaxBytes {
+		return tooLarge, nil
 	}
 	// shortcut: UTF-8 only; decode UTF-16 and Windows-1252 when such files turn up.
 	if !utf8.Valid(body) {
 		return "Content not read: the file is not UTF-8 text.", nil
 	}
-	return strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff")), nil
+	return strings.TrimPrefix(string(body), "\ufeff"), nil
 }
 
 // officeText is a Sheet's, Excel or Word file's document.

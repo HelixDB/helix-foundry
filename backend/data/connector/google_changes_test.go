@@ -590,6 +590,22 @@ func TestGoogleChanges(t *testing.T) {
 			t.Fatalf("downloads = %v", asked)
 		}
 	})
+	t.Run("drops a text document whose file changed type, or is gone", func(t *testing.T) {
+		routes := unchanged()
+		zipped := googleChangeFile("zipped", "application/zip", "2026-11-05T10:00:00Z", "4", "")
+		pdf := googleChangeFile("printed", "application/pdf", "2026-11-04T10:00:00Z", "3", `,"size":"12"`)
+		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
+			"": {"100": `{"changes":[{"fileId":"zipped","file":` + zipped + `},{"fileId":"printed","file":` + pdf +
+				`},{"fileId":"gone","removed":true}],"newStartPageToken":"101"}`},
+			"drv1": {"200": `{"newStartPageToken":"201"}`}})
+		routes["/drive/v3/files/printed"] = func(*http.Request) (int, string) { return http.StatusOK, "%PDF-1.7\n\xff" }
+		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor,
+			map[string]string{"text zipped": "1|old", "text printed": "1|old", "text gone": "1|old"})
+		if fmt.Sprint(got.log) != "[upsert files zipped upsert files printed delete files gone]" ||
+			fmt.Sprint(got.drops) != "[printed zipped]" || len(got.puts) != 1 || got.puts[0].ExternalID != "printed" {
+			t.Fatalf("log = %v, drops = %v, puts = %+v", got.log, got.drops, got.puts)
+		}
+	})
 	t.Run("moves a file that changed kind from the stream that held it", func(t *testing.T) {
 		routes := unchanged()
 		// pdf1 was a PDF and is a transcript now; call1 was a transcript and is a PDF now.

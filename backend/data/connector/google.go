@@ -651,11 +651,12 @@ func (c *googleClient) tokenRefusal(api googleAPI, answer *oauth2.RetrieveError)
 // failing for good; a request Google gave no answer to is refused as
 // errUnreachable.
 func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, target string) (int, []byte, error) {
-	return c.getRetrying(ctx, hc, api, target, maxRetries)
+	return c.getRetrying(ctx, hc, api, target, maxRetries, maxPageBytes)
 }
 
-// getRetrying is get, trying a 5xx again at most serverRetries times.
-func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int) (int, []byte, error) {
+// getRetrying is get, trying a 5xx again at most serverRetries times and
+// reading at most limit bytes of the answer.
+func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int, limit int64) (int, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -676,7 +677,7 @@ func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api goo
 				return 0, nil, nil, err
 			}
 			defer res.Body.Close()
-			body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+			body, err := io.ReadAll(io.LimitReader(res.Body, limit))
 			return res.StatusCode, res.Header, body, err
 		}()
 		switch {
@@ -1342,8 +1343,13 @@ func (e *googleExporter) transcriptText(ctx context.Context, doc googleDoc) ([]b
 // listing), and errUnreachable when Drive gave no answer, or a server error
 // after the retries; any other fails the read.
 func (c *googleClient) download(ctx context.Context, id string) ([]byte, error) {
+	return c.downloadUpTo(ctx, id, maxPageBytes)
+}
+
+// downloadUpTo is download, reading at most limit bytes of the file.
+func (c *googleClient) downloadUpTo(ctx context.Context, id string, limit int64) ([]byte, error) {
 	target := "/drive/v3/files/" + url.PathEscape(id) + "?" + url.Values{"alt": {"media"}, "supportsAllDrives": {"true"}}.Encode()
-	status, body, err := c.get(ctx, c.exports, googleDrive, target)
+	status, body, err := c.getRetrying(ctx, c.exports, googleDrive, target, maxRetries, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1353,8 +1359,9 @@ func (c *googleClient) download(ctx context.Context, id string) ([]byte, error) 
 	return body, nil
 }
 
-// errExportTooLarge is a Sheet whose export is over Drive's limit.
-var errExportTooLarge = errors.New("google: the export is over Drive's limit")
+// errExportTooLarge is a file whose export is over Drive's limit. It wraps
+// errNoAccess, so a Doc's document is dropped.
+var errExportTooLarge = fmt.Errorf("google: the export is over Drive's limit: %w", errNoAccess)
 
 // exportSheet is Sheet id as an Excel file, every sheet of it. hurried asks
 // once and briefly.
@@ -1366,7 +1373,7 @@ func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool)
 		hc, retries = &brief, 0
 	}
 	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {googleExcelType}}.Encode()
-	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries)
+	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries, maxPageBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -1381,8 +1388,9 @@ func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool)
 // writes into it as data URIs, keeping their alt text; or plain text, which
 // has none, when the Markdown with its images is over Drive's 10 MB limit.
 // err wraps errNoAccess when Drive won't export the Doc to the user (its
-// owner keeps viewers from downloading it, it is over the limit as plain
-// text too, or it is gone or unshared since the listing), and
+// owner keeps viewers from downloading it, or it is gone or unshared since
+// the listing); it is errExportTooLarge, which wraps errNoAccess, when the
+// file is over the limit as plain text too; and
 // errUnreachable when Drive gave no answer, or a server error after the
 // retries; any other fails the read: a refused token, a disabled API, a
 // rate limit that outlasted the retries.
@@ -1392,9 +1400,11 @@ func (c *googleClient) export(ctx context.Context, id, mediaType string) (string
 	if err != nil {
 		return "", err
 	}
-	if reasons, _ := googleError(body); status == http.StatusForbidden && mediaType == "text/markdown" &&
-		slices.Contains(reasons, "exportSizeLimitExceeded") {
-		return c.export(ctx, id, "text/plain")
+	if reasons, _ := googleError(body); status == http.StatusForbidden && slices.Contains(reasons, "exportSizeLimitExceeded") {
+		if mediaType == "text/markdown" {
+			return c.export(ctx, id, "text/plain")
+		}
+		return "", errExportTooLarge
 	}
 	if err := c.status(status, body, googleDrive, target); err != nil {
 		return "", err
