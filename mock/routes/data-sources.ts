@@ -10988,6 +10988,47 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
         ),
       ]
     : []),
+  // triple_whale_reports.go's tables, with their keys only.
+  ...(s.reports
+    ? (
+        [
+          ["creatives", ["channel", "ad_id", "asset_id"]],
+          ["keywords", ["channel", "account_id", "adset_id", "keyword_id"]],
+          ["search_terms", ["channel", "account_id", "keyword_id", "query"]],
+          [
+            "custom_spend",
+            [
+              "channel",
+              "category",
+              "title",
+              "campaign_id",
+              "metric",
+              "rate",
+              "is_ad_spend",
+              "is_recurring",
+            ],
+          ],
+          ["web_analytics", ["landing_page", "device", "country"]],
+          ["summary_metrics", ["platform"]],
+          ["product_analytics", ["entity", "id"]],
+          [
+            "pixel_keywords",
+            [
+              "channel",
+              "account_id",
+              "campaign_id",
+              "adset_id",
+              "keyword_id",
+              "country",
+              "ms_country",
+            ],
+          ],
+        ] as [string, string[]][]
+      ).map(([name, keys]) => {
+        const key = ["shop_id", "day", ...keys];
+        return object(name, key, [...key, "currency", "timezone"], 2460);
+      })
+    : []),
 ];
 
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
@@ -11051,6 +11092,7 @@ function prepareTripleWhale(
         ...(raw.campaigns && { campaigns: true }),
         ...(raw.orderCosts && { orderCosts: true }),
         ...(raw.adBids && { adBids: true }),
+        ...(raw.reports && { reports: true }),
       },
     },
     secret,

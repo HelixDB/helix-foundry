@@ -14,6 +14,19 @@ Two independent options, off by default, add full-history reports after the base
 - `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
 - `order_attribution`: one row per touch an order is attributed to, by shop, day, order and model, from [Pixel Orders](https://triplewhale.readme.io/docs/pixel-orders-table) with the lifetime window. Keyed by `shop_id`, `day`, `order_id`, `model` and `touch_key`. No buyer field is read.
 
+With `reports` set, these tables are read too, one row per shop and:
+
+- `creatives`: day, channel, ad_id, asset_id.
+- `keywords`: day, channel, account_id, adset_id, keyword_id.
+- `search_terms`: day, channel, account_id, keyword_id, query.
+- `custom_spend`: day, channel, category, title, campaign_id, metric, rate, is_ad_spend, is_recurring.
+- `web_analytics`: day, landing_page, device, country.
+- `summary_metrics`: day, platform.
+- `product_analytics`: day, entity, id.
+- `pixel_keywords`: day, channel, account_id, campaign_id, adset_id, keyword_id, country, ms_country.
+
+`custom_spend` and `web_analytics` add their numbers up to that grain. The others are read as they are: rows that repeat a key fail that table alone, and the other tables go on. `creatives` and `pixel_keywords` are Triple Attribution with the lifetime window. A report's own `currency` is `source_currency`. The columns are those Triple Whale's data dictionary documents; none was verified against a live account.
+
 `currency` is the currency of every amount but the bids in `ad_bids`, which are in the ad account's; `order_currency` only names the one the order was paid in.
 
 ## What the revenue columns mean

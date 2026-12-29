@@ -100,6 +100,8 @@ type TripleWhaleSettings struct {
 	Campaigns  bool `json:"campaigns,omitempty"`
 	OrderCosts bool `json:"order_costs,omitempty"`
 	AdBids     bool `json:"ad_bids,omitempty"`
+	// Reports adds the tables of tripleWhaleExtras.
+	Reports bool `json:"reports,omitempty"`
 }
 
 type tripleWhaleKind struct {
@@ -272,6 +274,9 @@ func (r tripleWhaleReport) page(offset int) string {
 	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
 	}
+	if e, ok := tripleWhaleExtraOf(r.table); ok {
+		columns = 1 + len(strings.Fields(e.keys)) + len(e.fields())
+	}
 	order := make([]string, columns)
 	for i := range order {
 		order[i] = strconv.Itoa(i + 1)
@@ -392,7 +397,7 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 	}
 	for name, stage := range staged {
-		if name == "order_costs" || name == "ad_bids" {
+		if _, extra := tripleWhaleExtraOf(name); extra || name == "order_costs" || name == "ad_bids" {
 			if err := keepUnwrittenBefore(writers[name], first, "day"); err != nil {
 				return err
 			}
@@ -688,6 +693,14 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			}
 			key, _ := json.Marshal([]any{day, row["account_id"], row["channel"], row["adset_id"], ad}) // strings always encode
 			rows = append(rows, stored{key: string(key), row: row})
+			continue
+		}
+		if e, ok := tripleWhaleExtraOf(r.table); ok {
+			key, err := e.row(what, input, row)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, stored{key: key, row: row})
 			continue
 		}
 		if r.table == "order_costs" {

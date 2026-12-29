@@ -2424,6 +2424,7 @@ export type ConnectionForm =
       campaigns: boolean;
       orderCosts: boolean;
       adBids: boolean;
+      reports: boolean;
     }
   | {
       kind: "granola";
@@ -2883,6 +2884,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         campaigns: false,
         orderCosts: false,
         adBids: false,
+        reports: false,
       };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -3305,6 +3307,7 @@ export function formFromConfig(
         campaigns: !!tw.campaigns,
         orderCosts: !!tw.orderCosts,
         adBids: !!tw.adBids,
+        reports: !!tw.reports,
       };
     }
     case "klaviyo": {
@@ -4203,6 +4206,7 @@ export function toConfig(
           ...(form.campaigns ? { campaigns: true } : {}),
           ...(form.orderCosts ? { orderCosts: true } : {}),
           ...(form.adBids ? { adBids: true } : {}),
+          ...(form.reports ? { reports: true } : {}),
         },
       };
     case "sevdesk":

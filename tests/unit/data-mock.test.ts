@@ -1604,14 +1604,18 @@ describe("testing and creating", () => {
       ),
     ).toEqual(["1460", "9840", undefined, undefined]);
 
-    const finance = tested(tw({ orderCosts: true, adBids: true }));
+    const finance = tested(
+      tw({ orderCosts: true, adBids: true, reports: true }),
+    );
     expect(finance.config.tripleWhale).toMatchObject({
       orderCosts: true,
       adBids: true,
+      reports: true,
     });
     expect(keys(finance)).toMatchObject({
       order_costs: "shop_id+order_id",
       ad_bids: "shop_id+account_id+channel+day+adset_id+ad_id",
+      keywords: "shop_id+day+channel+account_id+adset_id+keyword_id",
     });
 
     const made = create(tw(), "Example (Triple Whale)");

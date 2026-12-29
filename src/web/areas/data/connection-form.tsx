@@ -1465,6 +1465,7 @@ export function ConnectionForm({
                 [
                   ["orderCosts", "Order discounts and fees"],
                   ["adBids", "Ad and ad set bids"],
+                  ["reports", "Marketing and sales reports"],
                 ] as const
               ).map(([key, label]) => (
                 <label className="checkbox" key={key}>

@@ -642,6 +642,10 @@ function details(
         value: tw.orderCosts ? "Read" : "Not read",
       },
       { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },
+      {
+        label: "Marketing and sales reports",
+        value: tw.reports ? "Read" : "Not read",
+      },
     );
   }
   if (config && "klaviyo" in config) {

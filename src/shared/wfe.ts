@@ -1372,6 +1372,7 @@ export type TripleWhaleConnectorConfig = {
   campaigns?: boolean;
   orderCosts?: boolean;
   adBids?: boolean;
+  reports?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an

@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,11 @@ func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_cou
 
 // report is the attribution model the query reads, or "" for spend.
 func (r whaleRequest) report() string {
+	for _, e := range tripleWhaleExtras {
+		if strings.Contains(r.Query, e.report().query) {
+			return e.name
+		}
+	}
 	if strings.Contains(r.Query, "products_info.") {
 		return "order_costs"
 	}
@@ -758,6 +764,72 @@ func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 				t.Fatalf("%d attribution rows, costs %+v", len(attribution), costs)
 			}
 		})
+	}
+}
+
+// whaleExtraRow is a reply row of an extra report, every value null but set.
+func whaleExtraRow(t *testing.T, name, set string) string {
+	t.Helper()
+	e, ok := tripleWhaleExtraOf(name)
+	if !ok {
+		t.Fatalf("no report %s", name)
+	}
+	row := map[string]any{"day": "2026-01-31"}
+	for _, key := range strings.Fields(e.keys) {
+		row["key_"+key] = ""
+	}
+	for _, field := range e.fields() {
+		if e.summed {
+			row["sum_"+field] = nil
+		} else {
+			row[tripleWhaleColumn(field)] = nil
+		}
+	}
+	if err := json.Unmarshal([]byte(set), &row); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestTripleWhaleExtraReports(t *testing.T) {
+	f := &fakeWhale{rows: map[string][]string{}}
+	set := map[string]string{
+		"keywords":        `{"key_keyword_id":"k1","source_currency":"USD","clicks":"3"}`,
+		"custom_spend":    `{"key_title":"Rent","sum_amount":12.5}`,
+		"summary_metrics": `{"key_platform":"shopify","is_new_customer":1}`,
+	}
+	for _, e := range tripleWhaleExtras {
+		f.rows[e.name] = []string{whaleExtraRow(t, e.name, cmp.Or(set[e.name], "{}"))}
+	}
+	// A report finer than its key fails alone.
+	f.rows["creatives"] = append(f.rows["creatives"], whaleExtraRow(t, "creatives", `{"clicks":1}`))
+	src := whaleSource("2026-01-31")
+	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"reports":true}`...)
+	writers, got := map[string]RowWriter{}, map[string]*failedWhaleRows{}
+	for _, table := range tripleWhaleFinanceTables(TripleWhaleSettings{Reports: true}) {
+		got[table.Name] = &failedWhaleRows{}
+		writers[table.Name] = got[table.Name]
+	}
+	if err := f.kind(t).read(context.Background(), src, time.Date(2026, 2, 1, 16, 0, 0, 0, time.UTC), 0, writers); err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range got {
+		if name == "creatives" {
+			if rows.why == nil || len(rows.whaleRows) != 0 {
+				t.Fatalf("creatives: %+v", rows)
+			}
+		} else if rows.why != nil || len(rows.whaleRows) != 1 {
+			t.Fatalf("%s: %+v", name, rows)
+		}
+	}
+	keyword, spend, summary := got["keywords"].whaleRows[0], got["custom_spend"].whaleRows[0], got["summary_metrics"].whaleRows[0]
+	if keyword["source_currency"] != "USD" || keyword["currency"] != "JPY" || keyword["clicks"] != json.Number("3") || keyword["adset_id"] != tripleWhaleNone ||
+		spend["title"] != "Rent" || spend["amount"] != json.Number("12.5") || summary["is_new_customer"] != true {
+		t.Fatalf("keyword %v, spend %v, summary %v", keyword, spend, summary)
 	}
 }
 

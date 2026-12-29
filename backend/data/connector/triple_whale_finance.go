@@ -39,6 +39,11 @@ func tripleWhaleFinanceTables(s TripleWhaleSettings) []Table {
 			Columns: []Column{{Name: "timezone", Type: "string"},
 				{Name: "ad_bid_amount", Type: "string", Nullable: true}, {Name: "adset_bid_amount", Type: "string", Nullable: true}}})
 	}
+	if s.Reports {
+		for _, e := range tripleWhaleExtras {
+			tables = append(tables, e.table())
+		}
+	}
 	return tables
 }
 
@@ -67,8 +72,20 @@ var tripleWhaleAdBids = tripleWhaleReport{"ad_bids", "",
 
 func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.Time,
 	write func(string, map[string]any) error, wanted func(string) bool) error {
-	for _, r := range []tripleWhaleReport{tripleWhaleOrderCosts(), tripleWhaleAdBids} {
-		if !wanted(r.table) || (r.table == "order_costs" && !c.s.OrderCosts) || (r.table == "ad_bids" && !c.s.AdBids) {
+	var reports []tripleWhaleReport
+	if c.s.OrderCosts {
+		reports = append(reports, tripleWhaleOrderCosts())
+	}
+	if c.s.AdBids {
+		reports = append(reports, tripleWhaleAdBids)
+	}
+	if c.s.Reports {
+		for _, e := range tripleWhaleExtras {
+			reports = append(reports, e.report())
+		}
+	}
+	for _, r := range reports {
+		if !wanted(r.table) {
 			continue
 		}
 		reading := ctx
