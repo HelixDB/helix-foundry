@@ -754,6 +754,29 @@ func TestShopifyShortOrders(t *testing.T) {
 		}
 	})
 
+	t.Run("a reclaimed first read without read_all_orders succeeds", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "table" {
+				return fmt.Errorf("attempt stopped before publication")
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || len(f.store.tables) != 0 {
+			t.Fatalf("first attempt: err = %v, published %d tables", err, len(f.store.tables))
+		}
+		f.store.fail, sync.Attempts, sync.Reclaimed = nil, 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
 	// The retry reads the same rows, which only Shopify's count can clear.
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"fails": func(s *shopifyFakeStore) {

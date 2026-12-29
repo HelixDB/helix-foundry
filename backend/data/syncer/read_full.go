@@ -216,14 +216,14 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			var why string
 			switch w := rows[table.Name].(type) {
 			case *discard:
-				if w.short == "" && w.uncounted {
+				if w.short == "" && w.uncounted && (!w.countUnavailable || r.owes(table.Name)) {
 					w.short = uncountedRetry
 				}
 				if why = w.short; why == "" && err == nil && slices.Contains(again, table.Name) {
 					kept = append(kept, p)
 				}
 			case *passWriter:
-				if w.short == "" && w.uncounted && retry {
+				if w.short == "" && w.uncounted && (r.owes(table.Name) || retry && !w.countUnavailable) {
 					w.short = uncountedRetry
 				}
 				why = w.short

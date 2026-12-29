@@ -13,7 +13,7 @@ type shortSink struct {
 }
 
 func (s *shortSink) Short(why string) { s.why = why }
-func (s *shortSink) Uncounted()       { s.uncounted = true }
+func (s *shortSink) Uncounted(bool)   { s.uncounted = true }
 
 // A full read of orders is held against Shopify's count, month by month.
 func TestShopifyOrdersCount(t *testing.T) {

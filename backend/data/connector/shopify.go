@@ -516,7 +516,8 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			checked = append(checked, w)
 		}
 	}
-	counted := len(checked) > 0 && c.granted("read_all_orders")
+	canCount := c.granted("read_all_orders")
+	counted := len(checked) > 0 && canCount
 	if counted {
 		plain := write
 		write = func(table string, row map[string]any) error {
@@ -592,7 +593,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		case why != "":
 			w.Short(why)
 		case !counted:
-			w.Uncounted()
+			w.Uncounted(!canCount)
 		}
 	}
 	return tables, nil

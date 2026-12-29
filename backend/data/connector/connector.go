@@ -218,8 +218,9 @@ type Shortfaller interface {
 	// Uncounted says the source's count could not be read, so nothing says
 	// whether the read is short. It fails a retry, since an earlier attempt
 	// may have found the table short and been lost before it said so, but
-	// never a sync's first attempt.
-	Uncounted()
+	// never a sync's first attempt. If the count is unavailable by design
+	// (for example, without a scope), only a known shortfall needs it.
+	Uncounted(unavailable bool)
 }
 
 // Counter is a PassKind that holds tables' rows against its source's count,

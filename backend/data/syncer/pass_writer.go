@@ -24,8 +24,9 @@ type passWriter struct {
 	kept  []snapshot.Where
 	// short is what the source counts beyond this read, and uncounted that
 	// its count couldn't be read (connector.Shortfaller).
-	short     string
-	uncounted bool
+	short            string
+	uncounted        bool
+	countUnavailable bool
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -54,7 +55,7 @@ type passWriter struct {
 func (w *passWriter) Short(why string) { w.short = why }
 
 // Uncounted keeps that nothing says whether this read is short.
-func (w *passWriter) Uncounted() { w.uncounted = true }
+func (w *passWriter) Uncounted(unavailable bool) { w.uncounted, w.countUnavailable = true, unavailable }
 
 // FailTable stops this table alone, as a limit does (connector.TableFailer):
 // limitFailure reads err once the pass ends. A writer that already met a
@@ -158,9 +159,10 @@ func (w *passWriter) keep(err error) error {
 // discard takes the rows of a table a pass reads that an earlier attempt
 // of the sync already published: read from the source all the same.
 type discard struct {
-	progress  *progress
-	short     string
-	uncounted bool
+	progress         *progress
+	short            string
+	uncounted        bool
+	countUnavailable bool
 }
 
 func (d *discard) Write(map[string]any) error { d.progress.read(); return nil }
@@ -172,7 +174,7 @@ func (d *discard) WriteJSON([]byte) error { d.progress.read(); return nil }
 func (d *discard) Short(why string) { d.short = why }
 
 // Uncounted keeps that nothing says whether what was published is short.
-func (d *discard) Uncounted() { d.uncounted = true }
+func (d *discard) Uncounted(unavailable bool) { d.uncounted, d.countUnavailable = true, unavailable }
 
 // FailTable drops nothing: the table is already published.
 func (d *discard) FailTable(*connector.TableLimitError) error { return nil }

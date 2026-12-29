@@ -1750,8 +1750,8 @@ func (k *passKind) SyncPass(ctx context.Context, _ connector.Source, tables []co
 			rows["calls"].(connector.Shortfaller).Short(k.short)
 		}
 	}
-	if w, ok := rows["people"].(interface{ Uncounted() }); ok && k.uncounted {
-		w.Uncounted()
+	if w, ok := rows["people"].(interface{ Uncounted(bool) }); ok && k.uncounted {
+		w.Uncounted(false)
 	}
 	for _, t := range tables {
 		if notes, ok := k.notes[t.Name]; ok {
