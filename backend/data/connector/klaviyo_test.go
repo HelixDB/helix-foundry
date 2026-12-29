@@ -685,6 +685,30 @@ func klaviyoIDsOf(rows []map[string]any, columns ...string) []string {
 	return out
 }
 
+func TestKlaviyoProfileDoubleOptin(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		marketing map[string]any
+		want      any
+	}{
+		{"true", map[string]any{"double_optin": true}, true},
+		{"false", map[string]any{"double_optin": false}, false},
+		{"missing", map[string]any{}, nil},
+		{"null", map[string]any{"double_optin": nil}, nil},
+		{"wrong type", map[string]any{"double_optin": "true"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := klaviyoProfileRow(klaviyoRes("profile", "P1", map[string]any{
+				"subscriptions": map[string]any{"email": map[string]any{"marketing": tc.marketing}},
+			}, nil))
+			got, exists := row["email_double_optin"]
+			if !exists || got != tc.want {
+				t.Errorf("email_double_optin = %v (present: %t), want %v (present)", got, exists, tc.want)
+			}
+		})
+	}
+}
+
 func TestKlaviyoSync(t *testing.T) {
 	settings := `{"history_start":"2025-01-01","event_metric_ids":["MSHOP"],"segment_ids":["S1"],"conversion_metric_id":"MSHOP"}`
 	t.Run("a pass pages each listing once, however many of its tables it reads", func(t *testing.T) {

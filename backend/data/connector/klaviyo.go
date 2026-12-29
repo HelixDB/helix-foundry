@@ -2717,6 +2717,8 @@ func klaviyoProfileRow(r klaviyoResource) map[string]any {
 		"sms_consent": klaviyoValue(a, "subscriptions", "sms", "marketing", "consent"), "properties": a["properties"],
 		"sms_consent_timestamp":     klaviyoValue(a, "subscriptions", "sms", "marketing", "consent_timestamp"),
 		"can_receive_sms_marketing": klaviyoValue(a, "subscriptions", "sms", "marketing", "can_receive_sms_marketing")}
+	// Keep the column visible in dense rows even when the provider omits it.
+	row["email_double_optin"] = nil
 	if doubleOptin, ok := emailMarketing["double_optin"].(bool); ok {
 		row["email_double_optin"] = doubleOptin
 	}
