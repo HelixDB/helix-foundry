@@ -304,19 +304,22 @@ func (f *klaviyoFake) seed() {
 	f.listings["/api/segments/S1/profiles"] = []klaviyoResource{
 		klaviyoRes("profile", "P1", map[string]any{"joined_group_at": "2024-05-01T00:00:00+00:00"}, nil)}
 	f.listings["/api/campaigns"] = []klaviyoResource{klaviyoRes("campaign", "C1", map[string]any{"created_at": "2025-01-01T00:00:00+00:00",
-		"updated_at": "2025-01-02T00:00:00+00:00", "definition": map[string]any{"name": "Spring sale", "builder": "omnichannel",
+		"updated_at": "2025-01-02T00:00:00+00:00", "definition": map[string]any{"name": "Spring sale", "builder": "omnichannel", "description": "Seasonal",
 			"archived": false, "send_settings": map[string]any{"send_strategy": "simple", "send_timezone": "UTC"}}},
 		map[string]any{"campaign-audiences": []string{"A1"}})}
 	f.included["/api/campaigns"] = []klaviyoResource{klaviyoRes("campaign-audience", "A1", map[string]any{"created": "2025-01-01T00:00:00+00:00",
 		"definition": map[string]any{"name": "Everyone", "included": []any{"L1"}, "excluded": []any{}, "priority": 1}}, nil)}
 	f.listings["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-message", "M1", map[string]any{
 		"created": "2025-01-01T00:00:00+00:00", "updated": "2025-01-02T00:00:00+00:00", "definition": map[string]any{"name": "Spring email",
-			"status": "sent", "send_options": map[string]any{"send_time": "2025-03-01T15:00:00+00:00", "send_strategy": "static"},
-			"tracking_options": map[string]any{"is_tracking_opens": true, "is_tracking_clicks": true, "is_add_utm": false}}},
+			"status": "sent", "send_options": map[string]any{"send_time": "2025-03-01T15:00:00+00:00", "send_strategy": "static",
+				"recipient_percentage": 80, "send_times": map[string]any{"a": "b"}, "is_ignoring_unsubscribes": false},
+			"ab_test":          map[string]any{"winner_metric": "open_rate", "winner_percentage": 20, "winner_wait_hours": 4},
+			"tracking_options": map[string]any{"is_tracking_opens": true, "is_tracking_clicks": true, "is_add_utm": false, "tracking_params": []any{}}}},
 		map[string]any{"campaign": "C1", "campaign-audience": "A1", "campaign-variations": []string{"V1"}})}
 	f.included["/api/campaign-messages"] = []klaviyoResource{klaviyoRes("campaign-variation", "V1", map[string]any{
 		"created": "2025-01-01T00:00:00+00:00", "definition": map[string]any{"name": "A", "details": map[string]any{"channel": "email",
-			"subject": "Spring is here", "from_email": "shop@example.com", "template_id": "T1"}}}, nil)}
+			"subject": "Spring is here", "from_email": "shop@example.com", "template_id": "T1", "reply_to_email": "reply@example.com",
+			"cost": 0.5, "shorten_links": false, "action_buttons": []any{map[string]any{"label": "Buy"}}}}}, nil)}
 	f.listings["/api/flows"] = []klaviyoResource{klaviyoRes("flow", "F1", map[string]any{"name": "Welcome", "status": "live",
 		"archived": false, "trigger_type": "Added to List", "created": "2024-01-01T00:00:00+00:00", "updated": "2024-02-01T00:00:00+00:00"},
 		map[string]any{"flow-actions": []string{"FA1", "FA2"}})}
@@ -712,10 +715,10 @@ func TestKlaviyoSync(t *testing.T) {
 			"lists":               `{"created":"2023-01-01T00:00:00+00:00","id":"L1","name":"Newsletter","opt_in_process":"double_opt_in","updated":"2024-01-01T00:00:00+00:00"}`,
 			"list_members":        `{"joined_group_at":"2024-01-03T00:00:00+00:00","list_id":"L1","profile_id":"P1"}`,
 			"segment_members":     `{"joined_group_at":"2024-05-01T00:00:00+00:00","profile_id":"P1","segment_id":"S1"}`,
-			"campaigns":           `{"archived":false,"builder":"omnichannel","created_at":"2025-01-01T00:00:00+00:00","exit_condition_conversion_metric_id":null,"exit_condition_enabled":null,"id":"C1","name":"Spring sale","send_strategy":"simple","send_timezone":"UTC","updated_at":"2025-01-02T00:00:00+00:00"}`,
+			"campaigns":           `{"archived":false,"builder":"omnichannel","created_at":"2025-01-01T00:00:00+00:00","description":"Seasonal","exit_condition_conversion_metric_id":null,"exit_condition_enabled":null,"id":"C1","name":"Spring sale","send_strategy":"simple","send_timezone":"UTC","updated_at":"2025-01-02T00:00:00+00:00"}`,
 			"campaign_audiences":  `{"campaign_id":"C1","created":"2025-01-01T00:00:00+00:00","excluded":[],"id":"A1","included":["L1"],"name":"Everyone","priority":1,"updated":null}`,
-			"campaign_messages":   `{"audience_id":"A1","campaign_id":"C1","created":"2025-01-01T00:00:00+00:00","id":"M1","is_add_utm":false,"is_tracking_clicks":true,"is_tracking_opens":true,"name":"Spring email","send_strategy":"static","send_time":"2025-03-01T15:00:00+00:00","status":"sent","updated":"2025-01-02T00:00:00+00:00"}`,
-			"campaign_variations": `{"body":null,"channel":"email","created":"2025-01-01T00:00:00+00:00","from_email":"shop@example.com","from_label":null,"id":"V1","message_id":"M1","name":"A","preview_text":null,"subject":"Spring is here","template_id":"T1","updated":null}`,
+			"campaign_messages":   `{"ab_test_winner_metric":"open_rate","ab_test_winner_percentage":20,"ab_test_winner_wait_hours":4,"audience_id":"A1","campaign_id":"C1","created":"2025-01-01T00:00:00+00:00","id":"M1","is_add_utm":false,"is_ignoring_unsubscribes":false,"is_tracking_clicks":true,"is_tracking_opens":true,"name":"Spring email","recipient_percentage":80,"send_strategy":"static","send_time":"2025-03-01T15:00:00+00:00","send_times":{"a":"b"},"status":"sent","tracking_params":[],"updated":"2025-01-02T00:00:00+00:00"}`,
+			"campaign_variations": `{"action_buttons":[{"label":"Buy"}],"add_info_link":null,"add_opt_out_language":null,"add_org_prefix":null,"android_deep_link":null,"badge":null,"badge_config":null,"badge_value":null,"bcc_email":null,"body":null,"carousel_cards":null,"cc_email":null,"channel":"email","content_available":null,"cost":0.5,"created":"2025-01-01T00:00:00+00:00","dynamic_media_template":null,"fallback_body":null,"fallback_title":null,"from_email":"shop@example.com","from_label":null,"id":"V1","inbox_ttl_seconds":null,"include_contact_card":null,"ios_deep_link":null,"kv_pairs":null,"message_hierarchy":null,"message_id":"M1","mms_dynamic_image_template":null,"mms_static_image_asset_id":null,"mms_static_media_asset_id":null,"mutable_content":null,"name":"A","open_action":null,"preview_text":null,"push_platform_target":null,"push_type":null,"reply_to_email":"reply@example.com","send_to_inbox":null,"send_to_primary":null,"shorten_links":false,"sound":null,"sound_file_name":null,"static_asset_id":null,"static_media_asset_id":null,"subject":"Spring is here","template_id":"T1","text_message_type":null,"title":null,"updated":null,"use_personalized_content":null,"video_asset_id":null,"web_url":null}`,
 			"flows":               `{"archived":false,"created":"2024-01-01T00:00:00+00:00","id":"F1","name":"Welcome","status":"live","trigger_type":"Added to List","updated":"2024-02-01T00:00:00+00:00"}`,
 			"flow_messages":       `{"channel":"email","created":"2024-01-01T00:00:00+00:00","flow_action_id":"FA1","flow_id":"F1","from_email":"shop@example.com","from_label":null,"id":"FM1","name":"Welcome 1","preview_text":null,"subject":"Welcome!","template_id":null,"updated":null}`,
 		} {
@@ -996,7 +999,8 @@ func TestKlaviyoSync(t *testing.T) {
 			for _, id := range []string{"M1", "M2", "M3"} {
 				if strings.Contains(filter, `"`+id+`"`) {
 					results = append(results, map[string]any{"groupings": map[string]any{"campaign_id": id, "campaign_message_id": id,
-						"send_channel": "email"}, "statistics": map[string]any{"recipients": 100.0, "opens": 40.0, "open_rate": 0.4}})
+						"send_channel": "email"}, "statistics": map[string]any{"recipients": 100.0, "opens": 40.0, "open_rate": 0.4,
+						"unsubscribe_uniques": 2.0, "unsubscribe_rate": 0.02, "message_segment_count_sum": 0.0}})
 				}
 			}
 			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": results}}}
@@ -1010,6 +1014,10 @@ func TestKlaviyoSync(t *testing.T) {
 			t.Fatalf("rows = %v", got)
 		}
 		if rows[0]["recipients"] != 100.0 || rows[0]["campaign_id"] != "C1" || rows[0]["clicks"] != nil {
+			t.Fatalf("row = %v", rows[0])
+		}
+		if rows[0]["unsubscribe_uniques"] != 2.0 || rows[0]["unsubscribe_rate"] != 0.02 || rows[0]["message_segment_count_sum"] != 0.0 ||
+			!strings.Contains(fmt.Sprint(f.posts["/api/campaign-values-reports"][0]["statistics"]), "unsubscribe_uniques unsubscribe_rate message_segment_count_sum") {
 			t.Fatalf("row = %v", rows[0])
 		}
 		if rows[1]["campaign_id"] != nil {
@@ -1504,7 +1512,7 @@ func TestKlaviyoTemplates(t *testing.T) {
 	t.Run("pages and replays template content", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.listings["/api/templates"] = []klaviyoResource{
-			klaviyoRes("template", "T1", map[string]any{"text": "Hello", "html": "<p>Hello</p>"}, nil),
+			klaviyoRes("template", "T1", map[string]any{"text": "Hello", "html": "<p>Hello</p>", "name": "Promo", "created": "2025-01-01T00:00:00+00:00", "updated": "2025-01-02T00:00:00+00:00"}, nil),
 			klaviyoRes("template", "T2", map[string]any{"text": "", "html": nil}, nil),
 		}
 		saved := klaviyoPageCap
@@ -1515,7 +1523,7 @@ func TestKlaviyoTemplates(t *testing.T) {
 			if _, err := f.kind().Sync(ctx, src, Table{Name: "templates"}, sink); err != nil {
 				t.Fatal(err)
 			}
-			want := `[{"html":"<p>Hello</p>","id":"T1","text":"Hello"},{"html":null,"id":"T2","text":""}]`
+			want := `[{"created":"2025-01-01T00:00:00+00:00","html":"<p>Hello</p>","id":"T1","name":"Promo","text":"Hello","updated":"2025-01-02T00:00:00+00:00"},{"created":null,"html":null,"id":"T2","name":null,"text":"","updated":null}]`
 			var expected any
 			if err := json.Unmarshal([]byte(want), &expected); err != nil {
 				t.Fatal(err)
@@ -1525,7 +1533,7 @@ func TestKlaviyoTemplates(t *testing.T) {
 			}
 		}
 		if len(f.gets) != 4 || !strings.Contains(f.gets[1], "page%5Bcursor%5D=1") ||
-			!strings.Contains(f.gets[0], "fields%5Btemplate%5D=html%2Ctext") {
+			!strings.Contains(f.gets[0], "fields%5Btemplate%5D=html%2Ctext%2Cname%2Ccreated%2Cupdated") {
 			t.Fatalf("requests: %v", f.gets)
 		}
 	})

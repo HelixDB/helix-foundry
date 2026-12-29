@@ -287,7 +287,20 @@ func klaviyoColumns(key []string, rest ...string) []Column {
 // their tables' columns; every rate is a fraction from 0 to 1.
 var klaviyoStatistics = []string{"recipients", "delivered", "bounced", "failed", "opens", "opens_unique", "clicks", "clicks_unique",
 	"conversions", "conversion_uniques", "conversion_value", "unsubscribes", "spam_complaints", "open_rate", "click_rate",
-	"conversion_rate", "revenue_per_recipient", "average_order_value"}
+	"conversion_rate", "revenue_per_recipient", "average_order_value",
+	"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}
+
+// klaviyoVariationDetails are the definition details campaign_variations
+// holds as columns of the same name ("name:type", empty type for JSON).
+var klaviyoVariationDetails = []string{"reply_to_email", "cc_email", "bcc_email", "cost:number",
+	"add_info_link:boolean", "add_opt_out_language:boolean", "add_org_prefix:boolean", "include_contact_card:boolean",
+	"shorten_links:boolean", "send_to_inbox:boolean", "send_to_primary:boolean", "content_available:boolean",
+	"mutable_content:boolean", "use_personalized_content:boolean", "badge:boolean", "sound:boolean",
+	"badge_config", "badge_value", "sound_file_name", "title", "text_message_type", "push_type",
+	"push_platform_target:number", "open_action:number", "inbox_ttl_seconds:number", "android_deep_link", "ios_deep_link",
+	"web_url", "fallback_title", "fallback_body", "dynamic_media_template", "mms_dynamic_image_template",
+	"mms_static_image_asset_id:number", "mms_static_media_asset_id", "static_asset_id:number", "static_media_asset_id",
+	"video_asset_id", "action_buttons:", "carousel_cards:", "message_hierarchy:", "kv_pairs:"}
 
 // klaviyoTextStatistics are the campaign report's text message costs;
 // Klaviyo has them only from 2025-10-01.
@@ -333,16 +346,17 @@ var klaviyoTables = func() []klaviyoTable {
 			klaviyoColumns([]string{"segment_id", "profile_id"}, "joined_group_at"), needs(klaviyoSegments, klaviyoProfiles),
 			[]ForeignKey{foreignKey("segment_id", "segments", "id"), foreignKey("profile_id", "profiles", "id")}},
 		{"campaigns", id, klaviyoColumns(id, "name", "builder", "archived:boolean", "send_strategy", "send_timezone",
-			"exit_condition_enabled:boolean", "exit_condition_conversion_metric_id", "created_at", "updated_at"),
+			"exit_condition_enabled:boolean", "exit_condition_conversion_metric_id", "created_at", "updated_at", "description"),
 			needs(klaviyoCampaigns), nil},
 		{"campaign_audiences", id, klaviyoColumns(id, "campaign_id", "name", "priority:number", "included:", "excluded:",
 			"created", "updated"), needs(klaviyoCampaigns), []ForeignKey{foreignKey("campaign_id", "campaigns", "id")}},
 		{"campaign_messages", id, klaviyoColumns(id, "campaign_id", "audience_id", "name", "status", "send_time",
-			"send_strategy", "is_tracking_opens:boolean", "is_tracking_clicks:boolean", "is_add_utm:boolean", "created", "updated"),
+			"send_strategy", "is_tracking_opens:boolean", "is_tracking_clicks:boolean", "is_add_utm:boolean", "created", "updated", "recipient_percentage:number", "send_times:", "is_ignoring_unsubscribes:boolean",
+			"tracking_params:", "ab_test_winner_metric", "ab_test_winner_percentage:number", "ab_test_winner_wait_hours:number"),
 			needs(klaviyoCampaigns),
 			[]ForeignKey{foreignKey("campaign_id", "campaigns", "id"), foreignKey("audience_id", "campaign_audiences", "id")}},
-		{"campaign_variations", id, klaviyoColumns(id, "message_id", "name", "channel", "subject", "preview_text", "from_email",
-			"from_label", "template_id", "body", "created", "updated"), needs(klaviyoCampaigns),
+		{"campaign_variations", id, klaviyoColumns(id, append([]string{"message_id", "name", "channel", "subject", "preview_text",
+			"from_email", "from_label", "template_id", "body", "created", "updated"}, klaviyoVariationDetails...)...), needs(klaviyoCampaigns),
 			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id"), foreignKey("template_id", "templates", "id")}},
 		{"campaign_message_stats", []string{"campaign_message_id", "send_channel"},
 			klaviyoColumns([]string{"campaign_message_id", "send_channel"}, append([]string{"campaign_id"}, stats...)...),
@@ -399,7 +413,7 @@ var klaviyoTables = func() []klaviyoTable {
 		{"coupon_codes", id, klaviyoColumns(id, "coupon_id", "unique_code", "status", "expires_at", "profile_id"),
 			needs(klaviyoCoupons, klaviyoCouponCodes),
 			[]ForeignKey{foreignKey("coupon_id", "coupons", "id"), foreignKey("profile_id", "profiles", "id")}},
-		{"templates", id, klaviyoColumns(id, "html", "text"), needs(klaviyoTemplates), nil},
+		{"templates", id, klaviyoColumns(id, "html", "text", "name", "created", "updated"), needs(klaviyoTemplates), nil},
 	}
 }()
 
@@ -530,7 +544,7 @@ type klaviyoAccount struct {
 // each proves.
 const klaviyoTemplatePath = "/api/templates"
 
-var klaviyoTemplateFields = url.Values{"fields[template]": {"html,text"}}
+var klaviyoTemplateFields = url.Values{"fields[template]": {"html,text,name,created,updated"}}
 
 var klaviyoProbes = map[klaviyoScope]string{
 	klaviyoTemplates: klaviyoTemplatePath + "?" + klaviyoTemplateFields.Encode(),
@@ -1036,7 +1050,8 @@ func (r klaviyoRead) templates(ctx context.Context) error {
 }
 
 func klaviyoTemplateRow(r klaviyoResource) map[string]any {
-	return map[string]any{"id": r.ID, "html": r.Attributes["html"], "text": r.Attributes["text"]}
+	a := r.Attributes
+	return map[string]any{"id": r.ID, "html": a["html"], "text": a["text"], "name": a["name"], "created": a["created"], "updated": a["updated"]}
 }
 
 func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
@@ -2563,7 +2578,8 @@ func klaviyoCampaignRow(r klaviyoResource) map[string]any {
 		"send_timezone":                       klaviyoValue(a, "definition", "send_settings", "send_timezone"),
 		"exit_condition_enabled":              klaviyoValue(a, "definition", "send_settings", "exit_condition_enabled"),
 		"exit_condition_conversion_metric_id": klaviyoValue(a, "definition", "send_settings", "exit_condition_conversion_metric_id"),
-		"created_at":                          a["created_at"], "updated_at": a["updated_at"]}
+		"created_at":                          a["created_at"], "updated_at": a["updated_at"],
+		"description": klaviyoValue(a, "definition", "description")}
 }
 
 func klaviyoAudienceRow(campaign string, r klaviyoResource) map[string]any {
@@ -2582,16 +2598,28 @@ func klaviyoMessageRow(r klaviyoResource) map[string]any {
 		"is_tracking_opens":  klaviyoValue(a, "definition", "tracking_options", "is_tracking_opens"),
 		"is_tracking_clicks": klaviyoValue(a, "definition", "tracking_options", "is_tracking_clicks"),
 		"is_add_utm":         klaviyoValue(a, "definition", "tracking_options", "is_add_utm"),
-		"created":            a["created"], "updated": a["updated"]}
+		"created":            a["created"], "updated": a["updated"],
+		"recipient_percentage":      klaviyoValue(a, "definition", "send_options", "recipient_percentage"),
+		"send_times":                klaviyoValue(a, "definition", "send_options", "send_times"),
+		"is_ignoring_unsubscribes":  klaviyoValue(a, "definition", "send_options", "is_ignoring_unsubscribes"),
+		"tracking_params":           klaviyoValue(a, "definition", "tracking_options", "tracking_params"),
+		"ab_test_winner_metric":     klaviyoValue(a, "definition", "ab_test", "winner_metric"),
+		"ab_test_winner_percentage": klaviyoValue(a, "definition", "ab_test", "winner_percentage"),
+		"ab_test_winner_wait_hours": klaviyoValue(a, "definition", "ab_test", "winner_wait_hours")}
 }
 
 func klaviyoVariationRow(message string, r klaviyoResource) map[string]any {
 	a := r.Attributes
 	detail := func(name string) any { return klaviyoValue(a, "definition", "details", name) }
-	return map[string]any{"id": r.ID, "message_id": message, "name": klaviyoValue(a, "definition", "name"), "channel": detail("channel"),
+	row := map[string]any{"id": r.ID, "message_id": message, "name": klaviyoValue(a, "definition", "name"), "channel": detail("channel"),
 		"subject": detail("subject"), "preview_text": detail("preview_text"), "from_email": detail("from_email"),
 		"from_label": detail("from_label"), "template_id": detail("template_id"), "body": detail("body"),
 		"created": a["created"], "updated": a["updated"]}
+	for _, spec := range klaviyoVariationDetails {
+		name, _, _ := strings.Cut(spec, ":")
+		row[name] = detail(name)
+	}
+	return row
 }
 
 func klaviyoFlowRow(r klaviyoResource) map[string]any {
