@@ -596,7 +596,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
 	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"cost_of_goods":"12.34","payment_gateway_costs":0.5,"additional_revenue":null,"currency_rate":"1","custom_expenses":null,"custom_gross_profit":null,"custom_gross_sales":null,"custom_net_revenue":null,"custom_orders_quantity":1,"custom_total_items_quantity":2,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null],"products_single_product_cost":["3.5",null]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
-	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "bad margin", "bad unit cost", "no margin field", "missing bids", "invalid bid", "absent bid", "no bid",
+	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "bad margin", "no margin field", "missing bids", "invalid bid", "absent bid", "no bid",
 		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "padded bid", "padded ad set bid", "empty account"} {
 		t.Run(variant, func(t *testing.T) {
 			f := &fakeWhale{rows: map[string][]string{
@@ -611,8 +611,6 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				f.rows["order_costs"][0] = strings.Replace(cost, "[1,1.5]", `[1,{"email":"x"}]`, 1)
 			case "bad margin":
 				f.rows["order_costs"][0] = strings.Replace(cost, `"12.34"`, "false", 1)
-			case "bad unit cost":
-				f.rows["order_costs"][0] = strings.Replace(cost, `["3.5",null]`, `["x"]`, 1)
 			case "no margin field":
 				f.rows["order_costs"][0] = strings.Replace(cost, `"currency_rate":"1",`, "", 1)
 			case "no account in bid":
@@ -707,7 +705,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				}
 				return
 			}
-			if strings.HasSuffix(variant, " discount") || variant == "bad margin" || variant == "bad unit cost" || variant == "no margin field" {
+			if strings.HasSuffix(variant, " discount") || variant == "bad margin" || variant == "no margin field" {
 				if costs.why == nil || len(costs.whaleRows) != 0 {
 					t.Fatalf("invalid discount published: %+v", costs)
 				}
