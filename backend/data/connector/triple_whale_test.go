@@ -805,8 +805,8 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 	for _, e := range tripleWhaleExtras {
 		f.rows[e.name] = []string{whaleExtraRow(t, e.name, cmp.Or(set[e.name], "{}"))}
 	}
-	// A report finer than its key fails alone.
-	f.rows["creatives"] = append(f.rows["creatives"], whaleExtraRow(t, "creatives", `{"clicks":1}`))
+	// A report finer than its key fails alone, identical rows too.
+	f.rows["creatives"] = append(f.rows["creatives"], f.rows["creatives"][0])
 	src := whaleSource("2026-01-31")
 	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"reports":true}`...)
 	writers, got := map[string]RowWriter{}, map[string]*failedWhaleRows{}
@@ -824,6 +824,19 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 			}
 		} else if rows.why != nil || len(rows.whaleRows) != 1 {
 			t.Fatalf("%s: %+v", name, rows)
+		}
+	}
+	for name, want := range map[string][]string{
+		"creatives":      {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
+		"pixel_keywords": {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
+		"custom_spend":   {"SUM(amount) AS sum_amount", " GROUP BY event_date, COALESCE(toString(channel), ''), "},
+		"keywords":       {"SELECT event_date AS day, ", "currency AS source_currency"},
+	} {
+		e, _ := tripleWhaleExtraOf(name)
+		for _, part := range want {
+			if query := e.report().query; !strings.Contains(query, part) || strings.Contains(query, "DISTINCT") {
+				t.Errorf("%s: no %q in %s", name, part, query)
+			}
 		}
 	}
 	keyword, spend, summary := got["keywords"].whaleRows[0], got["custom_spend"].whaleRows[0], got["summary_metrics"].whaleRows[0]

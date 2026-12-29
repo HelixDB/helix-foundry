@@ -55,11 +55,8 @@ func (e tripleWhaleExtra) report() tripleWhaleReport {
 			selected = append(selected, field)
 		}
 	}
-	query := "SELECT "
-	if !e.summed {
-		query += "DISTINCT "
-	}
-	query += strings.Join(selected, ", ") + " FROM " + e.from + " WHERE " + tripleWhaleDateFilter + e.filter
+	// No DISTINCT: identical rows of a finer grain must repeat the key too.
+	query := "SELECT " + strings.Join(selected, ", ") + " FROM " + e.from + " WHERE " + tripleWhaleDateFilter + e.filter
 	if e.summed {
 		query += " GROUP BY " + strings.Join(groups, ", ")
 	}
