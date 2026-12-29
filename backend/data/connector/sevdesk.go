@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -80,9 +78,8 @@ type sevdeskKind struct {
 	base string
 	http *http.Client
 
-	mu sync.Mutex
-	// paces holds the limiter of each token in use, by the token's hash.
-	paces map[[sha256.Size]byte]*rate.Limiter
+	// paces holds the limiter of each token in use.
+	paces keyPaces
 }
 
 var (
@@ -478,27 +475,10 @@ func (k *sevdeskKind) client(src Source) *sevdeskClient {
 	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries}
 }
 
-// pace is key's limiter, shared by every read of the key in this process
-// (as calcomKind's). A limiter back at its full burst remembers nothing, so
-// the next new key drops it and only keys in use stay.
+// pace is key's limiter, shared by every read of the key in this
+// process (keyPaces).
 func (k *sevdeskKind) pace(key string) *rate.Limiter {
-	id := sha256.Sum256([]byte(key))
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if l, ok := k.paces[id]; ok {
-		return l
-	}
-	for other, l := range k.paces {
-		if l.Tokens() >= float64(l.Burst()) {
-			delete(k.paces, other)
-		}
-	}
-	if k.paces == nil {
-		k.paces = map[[sha256.Size]byte]*rate.Limiter{}
-	}
-	l := rate.NewLimiter(rate.Every(sevdeskEvery), 1)
-	k.paces[id] = l
-	return l
+	return k.paces.of(key, rate.Every(sevdeskEvery), 1)
 }
 
 // sevdeskClient sends one token's requests.

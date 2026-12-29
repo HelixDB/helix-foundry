@@ -50,8 +50,7 @@ func (s *mysqlDB) SetFoundrySlackMode(ctx context.Context, workspaceID, installI
 		return nil, fmt.Errorf("unknown Slack identity mode %T", mode)
 	}
 	var was model.SlackIdentityMode
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		// The workspace's lock first, as a send takes it before its thread's.
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err

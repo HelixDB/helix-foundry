@@ -391,7 +391,8 @@ func automationOntologiesToProto(ontologies []foundrymodel.FoundryAutomationOnto
 				p.LastRunAt = timestamppb.New(*w.LastRunAt)
 			}
 			if a := latest[w.ID]; a != nil {
-				gaps := assessmentGaps(a.Assessment)
+				// The gaps a done assessment (the engine's JSON) named.
+				gaps := readAssessment(a.Assessment).gaps
 				for _, g := range gaps[:min(len(gaps), automationGapsShown)] {
 					p.Gaps = append(p.Gaps, g.text)
 				}
@@ -411,8 +412,8 @@ func (s *Service) CreateFoundryAutomation(ctx context.Context, req *foundryv1.Cr
 		return nil, err
 	}
 	token := req.GetClientToken()
-	if token == "" || len(token) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(token) {
+		return nil, errClientToken
 	}
 	name, description, err := nameAndDescription(req.GetName(), req.GetDescription())
 	if err != nil {
@@ -630,8 +631,8 @@ func (s *Service) RunFoundryAutomation(ctx context.Context, req *foundryv1.RunFo
 		return nil, err
 	}
 	token := req.GetClientToken()
-	if token == "" || len(token) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(token) {
+		return nil, errClientToken
 	}
 	a, err := s.automationOf(ctx, ws, req.GetId())
 	if err != nil {

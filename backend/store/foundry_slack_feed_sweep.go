@@ -53,8 +53,7 @@ func (s *mysqlDB) CloseFoundrySlackDays(ctx context.Context, feedID string, befo
 		return 0, fmt.Errorf("a Slack feed's days close before a UTC midnight, with a spacing")
 	}
 	kept, connectorID := 0, ""
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		kept = 0
 		feed, err := tx.lockLiveFoundrySlackFeed(ctx, feedID)
 		if err != nil {
@@ -125,8 +124,7 @@ func (s *mysqlDB) FlipSlackAppConnector(ctx context.Context, workspaceID, connec
 	if !json.Valid(staged) || !json.Valid(flipped) {
 		return fmt.Errorf("a Slack connector's flip names its settings before and after, as JSON")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}

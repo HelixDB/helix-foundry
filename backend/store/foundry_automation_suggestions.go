@@ -73,8 +73,7 @@ func (s *mysqlDB) QueueFoundryAutomationSuggestions(ctx context.Context, workspa
 		return nil, err
 	}
 	var out *model.FoundryAutomationSuggestions
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -128,8 +127,7 @@ func (s *mysqlDB) ClaimFoundryAutomationSuggestions(ctx context.Context, workerI
 		return nil, fmt.Errorf("invalid automation suggestions claim")
 	}
 	var out *model.FoundryAutomationSuggestions
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, versionID string
 		err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, version_id FROM foundry_automation_suggestions
 WHERE `+dueFoundryAutomationSuggestions+` ORDER BY requested_at, ontology_id, version_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&ontologyID, &versionID)

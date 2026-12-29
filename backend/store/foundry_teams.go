@@ -66,8 +66,7 @@ func (s *mysqlDB) ListFoundryRestrictedMembers(ctx context.Context, workspaceID 
 // event, which names the team. ErrConflict means the workspace has a team
 // of its name.
 func (s *mysqlDB) CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_teams (id, workspace_id, name, created_by_user_id) VALUES (?, ?, ?, ?)`,
 			team.ID, team.WorkspaceID, team.Name, team.CreatedByUserID); err != nil {
 			if isDuplicateKey(err) {
@@ -86,8 +85,7 @@ func (s *mysqlDB) CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam
 // call's audit event. ErrNotFound means the workspace has no such team,
 // ErrConflict that another has the name.
 func (s *mysqlDB) UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}

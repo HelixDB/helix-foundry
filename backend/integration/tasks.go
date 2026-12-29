@@ -131,18 +131,13 @@ type taskOffer struct {
 
 type taskOfferKey struct{}
 
-func offerOf(ctx context.Context) *taskOffer {
-	offer, _ := ctx.Value(taskOfferKey{}).(*taskOffer)
-	return offer
-}
-
 // waitOrTask is waitWhile (for duration), except that a call whose client takes tasks doesn't wait: while live
 // holds of current, it hands task to the call's offer and returns current as it is.
 func waitOrTask[T interface{ GetCreatedAt() *timestamppb.Timestamp }](
 	ctx context.Context, s *Service, started time.Time, bound time.Duration, current T, live func(T) bool, get func(context.Context) (T, error),
 	task foundryTask, message func(T) string,
 ) (T, error) {
-	offer := offerOf(ctx)
+	offer, _ := ctx.Value(taskOfferKey{}).(*taskOffer)
 	if offer == nil || len(task.ID()) > maxTaskID {
 		return waitWhile(ctx, s, started, bound, current, live, get, message)
 	}

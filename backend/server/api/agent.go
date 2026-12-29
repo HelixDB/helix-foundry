@@ -177,8 +177,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		page.TimeZone = req.GetPageContext().GetTimeZone()
 	}
 	switch {
-	case token == "" || len(token) > maxClientTokenLength:
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	case !clientTokenTaken(token):
+		return nil, errClientToken
 	case req.GetThreadId() != "" && !agentIDPattern.MatchString(req.GetThreadId()):
 		return nil, status.Error(codes.InvalidArgument, "thread_id is malformed")
 	case page.OntologyID != "" && !agentIDPattern.MatchString(page.OntologyID), page.LoadID != "" && !agentIDPattern.MatchString(page.LoadID),
@@ -341,9 +341,11 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		// each of its turns adds what they hold when it runs, and the
 		// channels of what its calls read (Founder's worker records them).
 		if grantee {
-			targets, err := s.targetsOf(ctx, ws, g.Principals())
+			// What their grants give: their source grants, and what their
+			// subgraph grants give at each ontology's current load.
+			targets, _, err := s.sourceReads(ctx).Targets(ctx, ws, g.Principals())
 			if err != nil {
-				return nil, err
+				return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 			}
 			thread.Granted = &foundrymodel.FoundryAgentThreadGrants{Targets: targets}
 		}

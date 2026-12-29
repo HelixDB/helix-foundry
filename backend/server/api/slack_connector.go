@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -147,11 +146,7 @@ func (s *Service) slackFeedRefused(ctx context.Context, workspaceID string, r mo
 	if ours != "" {
 		metadata["connector_id"] = r.ConnectorID
 	}
-	st, err := status.New(codes.FailedPrecondition, msg).WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: foundryDomain, Metadata: metadata})
-	if err != nil {
-		return status.Error(codes.FailedPrecondition, msg)
-	}
-	return st.Err()
+	return refusal(codes.FailedPrecondition, foundryDomain, reason, msg, metadata)
 }
 
 // slackAppInstall is the workspace's live install a Slack connection binds

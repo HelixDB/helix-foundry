@@ -364,8 +364,8 @@ func (s *Service) CreateFoundryDashboard(ctx context.Context, req *foundryv1.Cre
 		return nil, err
 	}
 	token := req.GetClientToken()
-	if token == "" || len(token) > maxClientTokenLength {
-		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
+	if !clientTokenTaken(token) {
+		return nil, errClientToken
 	}
 	name, description, err := nameAndDescription(req.GetName(), req.GetDescription())
 	if err != nil {

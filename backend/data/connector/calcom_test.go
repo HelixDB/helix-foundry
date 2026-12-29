@@ -604,9 +604,9 @@ func TestCalcomSync(t *testing.T) {
 			t.Fatal("a key's reads do not share its limiter")
 		}
 		k.pace("cal_new")
-		_, idle := k.paces[sha256.Sum256([]byte("cal_idle"))]
-		if len(k.paces) != 2 || idle || k.paces[sha256.Sum256([]byte("cal_busy"))] != busy {
-			t.Fatalf("limiters = %d, idle kept = %v", len(k.paces), idle)
+		_, idle := k.paces.by[sha256.Sum256([]byte("cal_idle"))]
+		if len(k.paces.by) != 2 || idle || k.paces.by[sha256.Sum256([]byte("cal_busy"))] != busy {
+			t.Fatalf("limiters = %d, idle kept = %v", len(k.paces.by), idle)
 		}
 	})
 }
