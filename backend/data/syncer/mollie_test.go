@@ -296,3 +296,71 @@ func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
 		}
 	}
 }
+
+// An optional list with a bad row id, page link or field shape fails alone:
+// it keeps its published rows and the lists read after it publish.
+func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
+	page := func(rows, next string) string {
+		links := "{}"
+		if next != "" {
+			links = fmt.Sprintf(`{"next":{"href":%q}}`, next)
+		}
+		return fmt.Sprintf(`{"_embedded":{"disputes":[%s]},"_links":%s}`, rows, links)
+	}
+	for name, bad := range map[string]struct{ first, second string }{
+		"invalid id on the second page":   {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"../x"}`, "")},
+		"invalid link on the second page": {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"row_b"}`, "https://other.example/v2/disputes?from=row_c")},
+		"link without a cursor":           {page(`{"id":"row_a"}`, "?limit=1"), ""},
+		"repeated page":                   {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"row_b"}`, "?from=row_b")},
+		"amount as text":                  {page(`{"id":"row_a","amount":"15.00"}`, ""), ""},
+		"amount value as a number":        {page(`{"id":"row_a","amount":{"value":15,"currency":"EUR"}}`, ""), ""},
+		"amount value not numeric":        {page(`{"id":"row_a","amount":{"value":"x","currency":"EUR"}}`, ""), ""},
+		"reason as text":                  {page(`{"id":"row_a","reason":"x"}`, ""), ""},
+		"status as an object":             {page(`{"id":"row_a","status":{}}`, ""), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var later atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				value := "9.00"
+				if later.Load() {
+					value = "15.00"
+				}
+				switch r.URL.Path {
+				case "/v2/permissions":
+					fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true}]},"_links":{}}`)
+				case "/v2/disputes":
+					switch {
+					case !later.Load():
+						fmt.Fprint(w, page(`{"id":"row_a","amount":{"value":"9.00","currency":"EUR"}}`, ""))
+					case r.URL.Query().Get("from") == "":
+						fmt.Fprint(w, bad.first)
+					default:
+						fmt.Fprint(w, bad.second)
+					}
+				case "/v2/payouts":
+					fmt.Fprintf(w, `{"_embedded":{"payouts":[{"id":"row_a","amount":{"value":%q,"currency":"EUR"}}]},"_links":{}}`, value)
+				default:
+					t.Errorf("unexpected Mollie path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+			endpoints := connector.DefaultEndpoints()
+			endpoints.Mollie = server.URL + "/v2"
+			f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+			f.run(t, "mollie-1")
+			before := f.snapshotRows(t, "disputes")
+			later.Store(true)
+			if _, err := f.syncer.Run(context.Background(), newSync("mollie-2")); err == nil {
+				t.Fatal("the unreadable list was not reported")
+			}
+			if got := f.snapshotRows(t, "disputes"); !reflect.DeepEqual(got, before) {
+				t.Errorf("disputes lost its published rows: %v", got)
+			}
+			if got := f.snapshotRows(t, "payouts"); len(got) != 1 || !strings.Contains(got[0], `"amount_value":15`) || !strings.Contains(got[0], `"amount_currency":"EUR"`) {
+				t.Errorf("payouts did not publish: %v", got)
+			}
+		})
+	}
+}

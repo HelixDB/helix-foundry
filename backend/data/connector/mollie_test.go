@@ -356,7 +356,7 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 		case "/v2/payments/tr_a/captures":
 			page("captures", `{"id":"cpt_a","shipmentId":"shp_a","metadata":"m"}`)
 		case "/v2/balances/bal_a/transactions":
-			page("balance_transactions", `{"id":"baltr_a","context":{"feeId":"fee_a","feeType":"payment-fee"}}`)
+			page("balance_transactions", `{"id":"baltr_a","context":{"feeType":"payment-fee"}}`)
 		case "/v2/invoices":
 			page("invoices", `{"id":"inv_a","lines":[{"count":1}]}`)
 		default:
@@ -389,7 +389,7 @@ func TestMollieProjectsNestedFields(t *testing.T) {
 		"invoices":             `{"id":"inv_a"}`,
 		"refunds":              `{"id":"re_a","profile_id":"pfl_a","external_reference_id":"x1","external_reference_type":"acquirer-reference"}`,
 		"captures":             `{"id":"cpt_a","payment_id":"tr_a","shipment_id":"shp_a"}`,
-		"balance_transactions": `{"id":"baltr_a","balance_id":"bal_a","context_fee_id":"fee_a","context_fee_type":"payment-fee"}`,
+		"balance_transactions": `{"id":"baltr_a","balance_id":"bal_a","context_fee_type":"payment-fee"}`,
 	} {
 		var expected map[string]any
 		if err := json.Unmarshal([]byte(want), &expected); err != nil {

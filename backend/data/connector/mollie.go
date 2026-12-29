@@ -85,7 +85,7 @@ var mollieExtras = []struct{ column, path, typ string }{
 	{"details_transfer_reference", "details.transferReference", "string"},
 	{"external_reference_id", "externalReference.id", "string"}, {"external_reference_type", "externalReference.type", "string"},
 	{"shipment_id", "shipmentId", "string"},
-	{"context_fee_id", "context.feeId", "string"}, {"context_fee_type", "context.feeType", "string"},
+	{"context_fee_type", "context.feeType", "string"},
 	{"transfer_destination_type", "transferDestination.type", "string"},
 	{"transfer_frequency", "transferFrequency", "string"}, {"transfer_reference", "transferReference", "string"},
 	{"transfer_threshold_value", "transferThreshold.value", "number"},
@@ -112,7 +112,7 @@ var mollieColumnNames = map[string]string{
 	"chargebacks":            mollieChargebackColumns + " profile_id",
 	"settlement_chargebacks": mollieChargebackColumns,
 	"balances":               "mode status description currency created_at available_amount pending_amount transfer_destination_type transfer_frequency transfer_reference transfer_threshold_value transfer_threshold_currency",
-	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_id context_fee_type",
+	"balance_transactions":   "type created_at balance_id payment_id capture_id refund_id chargeback_id settlement_id invoice_id transfer_id initial_amount result_amount deductions_amount deduction_details context_fee_type",
 	"invoices":               "reference status issued_at due_at paid_at net_amount vat_amount gross_amount",
 	"disputes":               "mode status amount payment_id created_at updated_at response_due_before reason_code reason_description",
 	"payouts":                "mode status amount balance_id created_at initiated_at completed_at canceled_at status_reason_code",
@@ -270,56 +270,82 @@ func mollieHasColumn(t Table, name string) bool {
 	return slices.ContainsFunc(t.Columns, func(c Column) bool { return c.Name == name })
 }
 
-func mollieRow(o mollieObject) map[string]any {
+// mollieValue reads a vendor value of a column's type. Absent, null and ""
+// are no value; anything of another shape is not ok.
+func mollieValue(data json.RawMessage, typ string) (value any, ok bool) {
+	if len(data) == 0 || string(data) == "null" {
+		return nil, true
+	}
+	switch typ {
+	case "boolean":
+		var b bool
+		return data, json.Unmarshal(data, &b) == nil
+	case "array":
+		var list []string
+		return data, json.Unmarshal(data, &list) == nil
+	}
+	var s string
+	if json.Unmarshal(data, &s) != nil {
+		return nil, false
+	}
+	if s == "" {
+		return nil, true
+	}
+	if typ == "number" {
+		var n float64
+		return json.Number(s), json.Unmarshal([]byte(s), &n) == nil && s != "null"
+	}
+	return s, true
+}
+
+// mollieRow reads t's columns out of o. A field of another shape is the list's
+// failure, never a silently empty column.
+func mollieRow(o mollieObject, t mollieTable) (map[string]any, error) {
+	table := Table{Columns: mollieColumns(t)}
 	row := map[string]any{"id": o.text("id")}
+	var unreadable error
+	set := func(data json.RawMessage, column, typ string) {
+		if !mollieHasColumn(table, column) {
+			return
+		}
+		value, ok := mollieValue(data, typ)
+		if !ok {
+			unreadable = refused(errMollieList, "Mollie returned a %s row with an unreadable %s", t.name, column)
+		} else if value != nil {
+			row[column] = value
+		}
+	}
+	nested := func(parent string, columns ...string) mollieObject {
+		var object mollieObject
+		if data := o[parent]; len(data) > 0 && json.Unmarshal(data, &object) != nil &&
+			slices.ContainsFunc(columns, func(c string) bool { return mollieHasColumn(table, c) }) {
+			unreadable = refused(errMollieList, "Mollie returned a %s row with an unreadable %s", t.name, parent)
+		}
+		return object
+	}
 	for _, f := range mollieFields {
-		if s := o.text(f.field); s != "" {
-			row[f.column] = s
-		}
+		set(o[f.field], f.column, "string")
 	}
-	var reason mollieObject
-	if json.Unmarshal(o["reason"], &reason) == nil {
-		for _, field := range []string{"code", "description"} {
-			if value := reason.text(field); value != "" {
-				row["reason_"+field] = value
-			}
-		}
-	}
+	reason := nested("reason", "reason_code", "reason_description")
+	set(reason["code"], "reason_code", "string")
+	set(reason["description"], "reason_description", "string")
 	for _, a := range mollieAmounts {
-		var amount mollieObject
-		if json.Unmarshal(o[a.field], &amount) == nil && amount != nil {
-			if v := amount.text("value"); v != "" {
-				row[a.prefix+"_value"] = json.Number(v)
-			}
-			if v := amount.text("currency"); v != "" {
-				row[a.prefix+"_currency"] = v
-			}
-		}
+		amount := nested(a.field, a.prefix+"_value", a.prefix+"_currency")
+		set(amount["value"], a.prefix+"_value", "number")
+		set(amount["currency"], a.prefix+"_currency", "string")
 	}
 	for _, extra := range mollieExtras {
 		data := o[extra.path]
-		if parent, field, nested := strings.Cut(extra.path, "."); nested {
-			var object mollieObject
-			_ = json.Unmarshal(o[parent], &object)
-			data = object[field]
+		if parent, field, ok := strings.Cut(extra.path, "."); ok {
+			data = nested(parent, extra.column)[field]
 		}
-		if extra.typ == "boolean" || extra.typ == "array" {
-			if len(data) > 0 && string(data) != "null" {
-				row[extra.column] = data
-			}
-			continue
+		typ := extra.typ
+		if typ != "number" && typ != "boolean" && typ != "array" {
+			typ = "string"
 		}
-		var s string
-		if json.Unmarshal(data, &s) != nil || s == "" {
-			continue
-		}
-		if extra.typ == "number" {
-			row[extra.column] = json.Number(s)
-		} else {
-			row[extra.column] = s
-		}
+		set(data, extra.column, typ)
 	}
-	return row
+	return row, unreadable
 }
 
 func (k *mollieKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
@@ -349,7 +375,10 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 			if mollieBefore(o, "createdAt", since) {
 				return errMollieOlder
 			}
-			row := mollieRow(o)
+			row, err := mollieRow(o, t)
+			if err != nil {
+				return err
+			}
 			if t.name == "settlements" {
 				if err := mollieSettlementRow(o, row); err != nil {
 					return err
@@ -381,7 +410,10 @@ func (k *mollieKind) syncRows(ctx context.Context, src Source, t mollieTable, si
 			if t.name == "balance_transactions" && mollieBefore(o, "createdAt", since) {
 				return errMollieOlder
 			}
-			row := mollieRow(o)
+			row, err := mollieRow(o, t)
+			if err != nil {
+				return err
+			}
 			if reported := row[t.parentKey]; reported != nil && reported != id {
 				return refused(nil, "Mollie returned a %s row linked to a different parent", t.name)
 			}
@@ -479,7 +511,10 @@ func (k *mollieKind) current(ctx context.Context, src Source, write func(map[str
 			continue
 		}
 		id := o.text("id")
-		row := mollieRow(o)
+		row, err := mollieRow(o, mollieTableOf("current_settlements"))
+		if err != nil {
+			return err
+		}
 		if err := mollieSettlementRow(o, row); err != nil {
 			return err
 		}
@@ -594,7 +629,7 @@ func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path s
 	visited := map[string]bool{}
 	for range maxMolliePages {
 		if visited[target.String()] {
-			return refused(nil, "Mollie repeated a %s page", t.name)
+			return refused(errMollieList, "Mollie repeated a %s page", t.name)
 		}
 		visited[target.String()] = true
 		status, body, err := k.get(ctx, src, target.String())
@@ -619,7 +654,7 @@ func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path s
 		}
 		for _, row := range page.Embedded[t.embedded] {
 			if id := row.text("id"); id == "" || (t.name != "permissions" && !mollieID(id)) {
-				return refused(nil, "Mollie returned a %s row without a valid id", t.name)
+				return refused(errMollieList, "Mollie returned a %s row without a valid id", t.name)
 			}
 			if err := write(row); err != nil {
 				if errors.Is(err, errMollieOlder) {
@@ -635,12 +670,12 @@ func (k *mollieKind) list(ctx context.Context, src Source, t mollieTable, path s
 		if err != nil || next.Scheme != origin.Scheme || next.Host != origin.Host ||
 			next.EscapedPath() != origin.EscapedPath() || next.User != nil ||
 			next.Fragment != "" || next.Query().Get("from") == "" {
-			return refused(nil, "Mollie returned an invalid %s page link", t.name)
+			return refused(errMollieList, "Mollie returned an invalid %s page link", t.name)
 		}
 		// Copy the cursor, never provider-supplied filters or credential targets.
 		query := target.Query()
 		query.Set("from", next.Query().Get("from"))
 		target.RawQuery = query.Encode()
 	}
-	return refused(nil, "Mollie %s exceeded %d pages", t.name, maxMolliePages)
+	return refused(errMollieList, "Mollie %s exceeded %d pages", t.name, maxMolliePages)
 }
