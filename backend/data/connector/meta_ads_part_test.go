@@ -35,6 +35,9 @@ type partSink struct {
 	stored, before, rows []string
 	left, note           json.RawMessage
 	most                 int // the rows it takes, any number when 0
+	// fresh are the rows written outside a Replay of noted: Meta's own.
+	noted *notedRows
+	fresh int
 }
 
 func (s *partSink) Write(row map[string]any) error {
@@ -50,6 +53,9 @@ func (s *partSink) WriteJSON(row []byte) error {
 		return errors.New("full")
 	}
 	s.rows = append(s.rows, string(row))
+	if s.noted == nil || !s.noted.replaying {
+		s.fresh++
+	}
 	return nil
 }
 
@@ -129,7 +135,8 @@ func TestMetaAdsReadGoesOn(t *testing.T) {
 	}
 	read := func(t *testing.T, k Kind, settings, table string, w *partSink) error {
 		t.Helper()
-		_, err := k.Sync(ctx, metaSource(settings), Table{Name: table}, w)
+		w.noted = &notedRows{}
+		_, err := k.Sync(WithStaging(ctx, w.noted), metaSource(settings), Table{Name: table}, w)
 		return err
 	}
 	forget := func(f *metaFake) { f.mu.Lock(); f.runs = nil; f.mu.Unlock() }
@@ -161,6 +168,10 @@ func TestMetaAdsReadGoesOn(t *testing.T) {
 		}
 		if !slices.Equal(second.sorted(), whole.sorted()) {
 			t.Fatalf("rows = %v, want %v", second.days(t), whole.days(t))
+		}
+		// The first attempt's five rows of one account and three of the other aren't read again.
+		if whole.fresh != 16 || second.fresh != 8 {
+			t.Fatalf("Meta gave %d rows in one go and %d in the second attempt, want 16 and 8", whole.fresh, second.fresh)
 		}
 	})
 	t.Run("over three attempts", func(t *testing.T) {
@@ -437,8 +448,8 @@ func TestMetaAdsDaysWithoutDelivery(t *testing.T) {
 	ctx := context.Background()
 	read := func(t *testing.T, f *metaFake, settings, table string, stored ...string) *partSink {
 		t.Helper()
-		w := &partSink{stored: stored}
-		if _, err := f.serve().Sync(ctx, metaSource(settings), Table{Name: table}, w); err != nil {
+		w := &partSink{stored: stored, noted: &notedRows{}}
+		if _, err := f.serve().Sync(WithStaging(ctx, w.noted), metaSource(settings), Table{Name: table}, w); err != nil {
 			t.Fatal(err)
 		}
 		return w
@@ -499,6 +510,9 @@ func TestMetaAdsDaysWithoutDelivery(t *testing.T) {
 		}
 		if !slices.Contains(w.rows, kept) {
 			t.Fatalf("the kept row changed: %v", w.rows)
+		}
+		if w.fresh != 2 {
+			t.Fatalf("%d rows count as Meta's, want 2", w.fresh)
 		}
 	})
 	t.Run("keeps it once over two attempts", func(t *testing.T) {

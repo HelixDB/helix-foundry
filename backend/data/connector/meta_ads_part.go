@@ -225,7 +225,9 @@ func metaAdsGoOn(ctx context.Context, w RowWriter, read string, accounts []metaA
 		return !slices.ContainsFunc(accounts, func(a metaAdsAccount) bool { return a.id == account })
 	})
 	part.Rows = 0
-	if err := each(func(row []byte) error { part.Rows++; return w.WriteJSON(row) }); err != nil {
+	if err := stagingOf(ctx).Replay(func() error {
+		return each(func(row []byte) error { part.Rows++; return w.WriteJSON(row) })
+	}); err != nil {
 		return nil, err
 	}
 	keeper.NotePart(encodeJSON(part))
@@ -265,7 +267,7 @@ func (c *metaAdsClient) readReport(ctx context.Context, accounts []metaAdsAccoun
 				first, last := from.Format(time.DateOnly), to.Format(time.DateOnly)
 				for _, key := range slices.Sorted(maps.Keys(undelivered)) {
 					if u := undelivered[key]; u.account == a.id && first <= u.date && u.date <= last {
-						if err := w.WriteJSON(u.row); err != nil {
+						if err := stagingOf(ctx).Replay(func() error { return w.WriteJSON(u.row) }); err != nil {
 							return err
 						}
 						rows++

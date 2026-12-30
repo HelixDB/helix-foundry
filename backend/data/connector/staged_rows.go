@@ -9,8 +9,8 @@ type Staging interface {
 	// becomes of it: one it later drops, merges into a newer revision or
 	// leaves out with its table was read from the source all the same.
 	Staged()
-	// Replay runs write, which writes rows already noted, so that they
-	// aren't noted again, and returns its error.
+	// Replay runs write, which writes rows already noted, or ones an earlier
+	// read stored, so that they aren't noted now, and returns its error.
 	Replay(write func() error) error
 }
 
