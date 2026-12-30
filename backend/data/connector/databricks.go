@@ -662,7 +662,7 @@ func databricksRefusal(status int, body []byte, token bool) error {
 			"and check the workspace's IP access list", says)
 	case status == http.StatusNotFound && notJSON:
 		return refused(nil, "no Databricks workspace answers at this URL; check the workspace URL")
-	case (status == http.StatusNotFound || status == http.StatusBadRequest) && warehouse:
+	case status == http.StatusBadRequest && warehouse:
 		return refused(nil, "Databricks: %s; check the warehouse ID (SQL Warehouses › the warehouse › Connection details)", says)
 	case status == http.StatusBadRequest || status == http.StatusNotFound:
 		return refused(nil, "Databricks refused the request: %s", says)
@@ -804,6 +804,12 @@ func (c *databricksClient) query(ctx context.Context, statement string, params [
 		c.inline = true
 		c.mu.Unlock()
 		return c.query(ctx, statement, params, databricksInline, each)
+	}
+	if status == http.StatusNotFound && databricksMessage(out) != "" {
+		// A new statement names one resource, its warehouse, though Databricks
+		// may only say "The resource you are trying to access was not found".
+		return refused(nil, "Databricks: %s; check the warehouse ID (SQL Warehouses › the warehouse › Connection details)",
+			databricksSays(databricksMessage(out), out))
 	}
 	if status != http.StatusOK {
 		err := databricksRefusal(status, out, c.settings.ClientID == "")

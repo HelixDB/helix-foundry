@@ -794,6 +794,9 @@ func TestDatabricksDiscover(t *testing.T) {
 		}},
 		"a token refused twice": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: dbxSecret,
 			says: "service principal's token", rejected: true, prepare: func(f *dbxFake) { f.expireTokens = 2 }},
+		"a warehouse not found, unnamed": {settings: dbxSettings + `}`, secret: dbxToken, says: "check the warehouse ID", prepare: func(f *dbxFake) {
+			f.status, f.body = http.StatusNotFound, `{"error_code":"NOT_FOUND","message":"The resource you are trying to access was not found."}`
+		}},
 		"a warehouse that doesn't exist": {settings: `{"host":"dbc-1.cloud.databricks.com","warehouse_id":"fedcba9876543210","catalogs":["main"]}`,
 			secret: dbxToken, says: "check the warehouse ID"},
 		"a warehouse the principal can't use": {settings: dbxSettings + `}`, secret: dbxToken, says: "Can use on it", prepare: func(f *dbxFake) {
