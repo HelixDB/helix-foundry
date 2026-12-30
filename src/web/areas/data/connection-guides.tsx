@@ -755,16 +755,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         attribution (and, with <strong>Sales</strong> ticked below, every sale
         by the day it happened); customers; products, variants and inventory;
         purchase orders; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance transactions and disputes. The
-        payments_balances table shows the current balance per currency; each
-        sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
-        complete days in the store’s time zone, starting at Reports history
-        start (two years back if blank), and counts human sessions with browser
-        activity (Shopify tells bots apart only from 7 October 2025, so earlier
-        days may include them); every sync reads that whole history again. From
-        the same day, <code>daily_sales</code> holds Shopify’s own sales figures
-        by day, channel and shipping country (a refund or edit counts on the day
-        it happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
+        transactions; locations; and Shopify Payments payouts, balance
+        transactions and disputes. The payments_balances table shows the current
+        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete days in the store’s
+        time zone, starting at Reports history start (two years back if blank),
+        and counts human sessions with browser activity (Shopify tells bots
+        apart only from 7 October 2025, so earlier days may include them); every
+        sync reads that whole history again. From the same day,{" "}
+        <code>daily_sales</code> holds Shopify’s own sales figures by day,
+        channel and shipping country (a refund or edit counts on the day it
+        happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
         <code>monthly_inventory</code> each item’s stock, value, units sold and
         days out of stock over all locations for each complete month. Shopify
         requires <code>read_reports</code> and Level 2 protected customer data
