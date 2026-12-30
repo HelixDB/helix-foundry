@@ -1,4 +1,8 @@
-import { QueryClient } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryObserver,
+  environmentManager,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Data area's WFE calls: the paths they reach through /papi, their
@@ -211,8 +215,8 @@ describe("data api", () => {
         }),
       });
       expect(
-        [0, 30, 60, 100, 200, 3600].map((s) => d.syncPollMs(live(s))),
-      ).toEqual([1500, 1500, 3000, 5000, 10_000, 10_000]);
+        [0, 44, 45, 179, 180, 599, 600, 3600].map((s) => d.syncPollMs(live(s))),
+      ).toEqual([1500, 1500, 3000, 3000, 5000, 5000, 10_000, 10_000]);
       // Queued, from when it was; no time of its own, or one ahead of this
       // browser's clock, asks as for a new one.
       expect(d.syncPollMs(live(60, false))).toBe(3000);
@@ -238,6 +242,42 @@ describe("data api", () => {
       expect(list(false, 3600, 60)).toBe(3000);
       expect(list(true, 3600)).toBe(d.EVENT_POLL_MS);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps asking about a sync while its page renders again and again", async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T00:01:00Z") });
+    // It sets no timer on a server, which it takes this test for.
+    environmentManager.setIsServer(() => false);
+    try {
+      const d = await load();
+      const sync = {
+        id: "s",
+        status: "CONNECTOR_SYNC_STATUS_RUNNING" as const,
+        createdAt: "2026-01-01T00:00:00Z",
+      };
+      let reads = 0;
+      // A render gives the observer its options again, as useQuery does.
+      const options = () => ({
+        ...d.connectorSyncQuery("ws_1", "s"),
+        queryFn: () => {
+          reads++;
+          return Promise.resolve({ sync });
+        },
+      });
+      const page = new QueryObserver(new QueryClient(), options());
+      const leave = page.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toBe(1);
+      for (let i = 0; i < 70; i++) {
+        await vi.advanceTimersByTimeAsync(100);
+        page.setOptions(options());
+      }
+      leave();
+      expect(reads).toBe(3);
+    } finally {
+      environmentManager.setIsServer(() => true);
       vi.useRealTimers();
     }
   });

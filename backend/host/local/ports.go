@@ -48,7 +48,7 @@ func (d Databases) Get(ctx context.Context, tenantID string) (ports.Database, er
 // queryLimit is the rate an install gives every database's readers. No
 // gateway stands before its HelixDB, and the directory's reads have no limit
 // of their own, so this only keeps one open page from asking of the machine
-// more than it can read at once: the rate of the largest hosted plan.
+// more than it can read at once.
 var queryLimit = ports.QueryLimit{RequestsPerSecond: 20, Burst: 40}
 
 func (d Databases) List(ctx context.Context, tenantIDs []string) (map[string]ports.Database, error) {

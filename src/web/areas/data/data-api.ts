@@ -48,22 +48,27 @@ const foundry = (workspaceId: string) =>
 const connectorPath = (workspaceId: string, connectorId: string) =>
   `${foundry(workspaceId)}/connectors/${enc(connectorId)}`;
 
-// While a sync is queued or running its page polls this often at first, then
-// less often as the sync runs on: a wait of a twentieth of its age so far,
-// at most MAX_SYNC_POLL_MS. A sync of 30 seconds shows its end at once, and
-// one of an hour isn't asked about every other second.
+// While a sync is queued or running its page polls this often at first.
 export const SYNC_POLL_MS = 1500;
-export const MAX_SYNC_POLL_MS = 10_000;
+
+// How often a sync that has run at least this long is asked about, the
+// longest first: one of 30 seconds shows its end at once, and one of an hour
+// isn't asked about every other second. Steps, never a wait that grows with
+// the clock: a query's timer starts over whenever a render finds another
+// wait, so a page that renders often would never ask.
+const SLOWER_SYNC_POLLS = [
+  { afterMs: 10 * 60_000, pollMs: 10_000 },
+  { afterMs: 3 * 60_000, pollMs: 5000 },
+  { afterMs: 45_000, pollMs: 3000 },
+];
 
 /** How long to wait before asking about a live sync again. */
 export function syncPollMs(sync: ConnectorSync | null | undefined) {
-  const since = Date.parse(sync?.startedAt || sync?.createdAt || "");
-  return Number.isNaN(since)
-    ? SYNC_POLL_MS
-    : Math.min(
-        MAX_SYNC_POLL_MS,
-        Math.max(SYNC_POLL_MS, (Date.now() - since) / 20),
-      );
+  const age = Date.now() - Date.parse(sync?.startedAt || sync?.createdAt || "");
+  return (
+    SLOWER_SYNC_POLLS.find((step) => age >= step.afterMs)?.pollMs ??
+    SYNC_POLL_MS
+  );
 }
 
 // While an API source shown waits for its pieces (model.ts's
@@ -77,9 +82,10 @@ const KINDS_STALE_MS = 5 * 60_000;
 
 /**
  * The kinds the WFE's catalog offers. They sit under the connectors' key, so
- * making, changing or deleting a connector refreshes them. A local build offers no API source: its
- * senders reach one only through the Helix MCP, which a local install doesn't
- * run, and the local API refuses its send tokens.
+ * making, changing or deleting a connector refreshes them. A local build
+ * offers no API source: its senders reach one only through the Helix MCP,
+ * which a local install doesn't run, and the local API refuses its send
+ * tokens.
  */
 export const connectorKindsQuery = (workspaceId: string) => ({
   queryKey: [workspaceId, "connectors", "kinds"],
