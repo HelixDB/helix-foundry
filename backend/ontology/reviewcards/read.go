@@ -11,7 +11,7 @@ import (
 // reviewFields are what a review is read with: as the site's document view
 // reads it (explore/model.ts REVIEW_FIELDS), less what no card keeps.
 var reviewFields = []string{"$id", "review_key", "reason", "type", "doc_id", "norm_name", "candidates", "entity_key", "prop", "values",
-	"suggested_link", "statement", "claim_key", "claim", "section", "start", "end", "confidence"}
+	"value", "suggested_link", "statement", "claim_key", "claim", "section", "start", "end", "confidence"}
 
 // Read is what one read of a load's documents (ReadQuery) found of each.
 type Read struct {
@@ -148,7 +148,7 @@ func parseReviews(reviews []map[string]json.RawMessage, concerns []edge, concern
 		seen[id] = true
 		r := &Review{
 			Key: text(item["review_key"]), Reason: text(item["reason"]), Type: text(item["type"]), DocID: text(item["doc_id"]),
-			NormName: text(item["norm_name"]), EntityKey: text(item["entity_key"]), Prop: text(item["prop"]), Values: text(item["values"]),
+			NormName: text(item["norm_name"]), EntityKey: text(item["entity_key"]), Prop: text(item["prop"]), Values: text(item["values"]), Value: item["value"],
 			SuggestedLink: text(item["suggested_link"]), Statement: text(item["statement"]), ClaimKey: text(item["claim_key"]),
 			Claim: text(item["claim"]), Section: offset(item["section"]), Start: offset(item["start"]), End: offset(item["end"]),
 			Confidence: confidence(item["confidence"]), Quote: text(item["quote"]), Concerned: concerned[id],

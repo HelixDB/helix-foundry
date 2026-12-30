@@ -379,7 +379,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,
 			"List the reviews a Foundry ontology's current load holds, or a staged load's (load_id): what its documents state that it didn't write as it stands. "+
 				"A name it matched to no one record (settle resolve, with its candidates), a property its documents state differently (prop, with each value and its quote), "+
-				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; no decision settles it, and values holds the value read), "+
+				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; prop, with the value read), "+
 				"or a statement it held back (release: approve or reject it by its statement_hash), each with the entities it concerns by name. "+
 				"A review of a table row (row) is listed too: no decision settles it, and left_for_review doesn't count it. "+
 				"50 a page of one load, or the ones review_keys names. "+

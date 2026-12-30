@@ -114,7 +114,7 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "settle_review",
 		doc: "{review_id, decision}: the review_key of a review the current load holds (" + toolFoundryListReviews + "), and the decision its settle names: " +
 			"resolve {resolve: {entity_key}} with one of its candidates or {resolve: {not_in_data: true}}; " +
-			"prop {prop: {text|integer|number|boolean: value}} (an integer as a string of digits) or {prop: {null: true}} to remove the property; " +
+			"prop {prop: {text|integer|number|boolean: value}} (an integer as a string of digits) or {prop: {null: true}} to remove the property, a value held back (attribute_low_confidence) with the value read, once you have checked its quote names entity_key, or another; " +
 			"release {release: {statement_hash}} to approve the statement it holds back or {reject: {statement_hash}} to say it is wrong, with its statement_hash. " +
 			"A release of a review whose not_approvable is set is refused: with two_readings, a reject rejects every statement of its claim at its place, and none can be approved in this load. " +
 			"No decision settles a table row's review (row). " +

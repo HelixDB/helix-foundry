@@ -36,6 +36,8 @@ export const NO_ADVICE: Record<NoAdvice, string> = {
     "Needs you: no random checks have measured claims scored like this yet.",
   mostly_wrong:
     "Needs you: random checks found most claims scored like this wrong.",
+  held_value:
+    "Needs you: the checker wasn’t sure of this value, so read the quote.",
   values_split: "Needs you: the documents split on the value.",
   few_quotes: "Needs you: too few quotes state a value to go by.",
 };

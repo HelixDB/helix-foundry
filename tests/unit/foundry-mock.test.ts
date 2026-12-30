@@ -5272,6 +5272,121 @@ describe("review decisions", () => {
     expect(contract.props.term_months).toBe(36);
   });
 
+  it("settles held values together: applied at once, kept by a new load, taken back when removed", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months. Globex Corporation is probably billed in GBP.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const held = (prop: string, of = g) =>
+      reviews(of).find(
+        (n) =>
+          n.props.reason === "attribute_low_confidence" &&
+          n.props.prop === prop,
+      )!;
+    const contract = (of = g) =>
+      of.find("Contract", "norm_name", "unsure deal")!;
+    expect(held("term_months").props).toMatchObject({
+      type: "Contract",
+      entity_key: "unsure deal",
+      value: 36,
+    });
+    expect(contract().props.term_months).toBeUndefined();
+    const cards = async () =>
+      (
+        await call("GET", `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_DECIDE`)
+      ).body.cards.map(
+        (c: { value?: { reviewKey: string } }) => c.value?.reviewKey,
+      );
+    const fyi = async () =>
+      (
+        await call("GET", `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_FYI`)
+      ).body.cards.map(
+        (c: { value?: { reviewKey: string } }) => c.value?.reviewKey,
+      );
+    expect(await cards()).toContain(held("term_months").props.review_key);
+    // The table gives the customer a currency already.
+    expect(await fyi()).toContain(held("currency").props.review_key);
+    const loadId = (await call("GET", O)).body.ontology.currentLoad.id;
+    const batch = await call("POST", `${O}/reviews:batchSettle`, {
+      loadId,
+      expectOpen: true,
+      items: [
+        {
+          reviewId: held("term_months").props.review_key,
+          decision: { prop: { integer: "36" } },
+        },
+        {
+          reviewId: held("currency").props.review_key,
+          decision: { prop: { text: "EUR" } },
+        },
+      ],
+    });
+    expect(batch.status).toBe(200);
+    const [term, currency] = batch.body.results.map(
+      (r: { decision: unknown }) => r.decision,
+    );
+    expect(term).toMatchObject({
+      kind: "prop",
+      type: "Contract",
+      entityKey: "unsure deal",
+      prop: "term_months",
+      value: { integer: "36" },
+    });
+    expect(currency).toMatchObject({ kind: "prop", value: { text: "EUR" } });
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/review-decisions`);
+    expect(contract().props.term_months).toBe(36);
+    // The load keeps the review; its card is settled.
+    expect(held("term_months")).toBeDefined();
+    expect(await cards()).not.toContain(held("term_months").props.review_key);
+    expect(await fyi()).not.toContain(held("currency").props.review_key);
+    // A new load keeps the value, and asks no one again.
+    const second = await loaded("second");
+    expect(contract(second).props.term_months).toBe(36);
+    expect(await cards()).not.toContain(
+      held("term_months", second).props.review_key,
+    );
+    // Taken back: the value goes, and the card is open again.
+    await call("DELETE", `${O}/review-decisions/${term.id}`);
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/review-decisions`);
+    expect(contract(second).props.term_months).toBeUndefined();
+    expect(await cards()).toContain(
+      held("term_months", second).props.review_key,
+    );
+  });
+
+  it("refuses a held value's settle that isn't a value of its property, or whose review doesn't name it", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const rv = reviews(g).find(
+      (n) => n.props.reason === "attribute_low_confidence",
+    )!;
+    const settle = (decision: unknown) =>
+      call("POST", `${O}/reviews/${rv.props.review_key}:settle`, { decision });
+    expect(refusal(await settle({ prop: { text: "three years" } }))).toEqual([
+      400,
+      "the chosen value does not match the property's type",
+    ]);
+    expect(refusal(await settle({ resolve: { notInData: true } }))).toEqual([
+      400,
+      "this review requires a prop decision",
+    ]);
+    delete rv.props.claim_key;
+    expect((await settle({ prop: { integer: "36" } })).status).toBe(400);
+    expect((await call("GET", `${O}/review-decisions`)).body.decisions).toEqual(
+      [],
+    );
+  });
+
   it("carries a value chosen while a load is written to that load", async () => {
     await uploaded("contract.md", CONTRACT);
     await uploaded(

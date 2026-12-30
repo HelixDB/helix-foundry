@@ -16923,7 +16923,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why it is held: unresolved, ambiguous, collision, identifier_conflict,\nadjudicated, legal_form, part_name or own_name (a name to resolve);\nprop_conflict (documents state a property differently); low_confidence,\nunverified or conflict (a statement held back); or another of the\nengine's. A table row's review (row) starts row_: row_dangling (its fact\nnames an entity the load doesn't hold), row_missing_entity (the entity\nits row only adds to is not in the load), row_prop_conflict (its row\ngives a property another value than the load holds), row_ and the reason\nits fact was held (row_conflict), or row_unreadable."
+          "description": "Why it is held: unresolved, ambiguous, collision, identifier_conflict,\nadjudicated, legal_form, part_name or own_name (a name to resolve);\nprop_conflict (documents state a property differently);\nattribute_low_confidence (a property's value held back); low_confidence,\nunverified or conflict (a statement held back); or another of the\nengine's. A table row's review (row) starts row_: row_dangling (its fact\nnames an entity the load doesn't hold), row_missing_entity (the entity\nits row only adds to is not in the load), row_prop_conflict (its row\ngives a property another value than the load holds), row_ and the reason\nits fact was held (row_conflict), or row_unreadable."
         },
         "settle": {
           "$ref": "#/definitions/v1FoundryReviewSettle"
@@ -16954,7 +16954,7 @@
         },
         "entityKey": {
           "type": "string",
-          "description": "The entity and property of a prop_conflict or an\nattribute_low_confidence review, and the values its documents state:\neach that disputes the property, or the one value held back for a person\n(scored under the bar, or its passage doesn't name whose it is), which\nno decision settles."
+          "description": "The entity and property of a prop_conflict or an\nattribute_low_confidence review, and the values its documents state:\neach that disputes the property, or the one value held back for a person\n(scored under the bar, or its passage doesn't name whose it is)."
         },
         "prop": {
           "type": "string"
@@ -17052,7 +17052,7 @@
         },
         "prop": {
           "$ref": "#/definitions/v1FoundryPropValue",
-          "description": "A value a person chose for a property documents state differently. It\napplies to the current load at once: a job sends the load its value\ndecisions, at no model cost, and the engine holds the value as a\nstatement of the property from when it was decided, which a document\ndated later still beats (FoundryReviewDecision.applied). Later loads\nread it too."
+          "description": "A value a person chose for a property documents state differently, or\none a value of which is held back. It applies to the current load at\nonce: a job sends the load its value decisions, at no model cost, and\nthe engine holds the value as a statement of the property from when it\nwas decided, which a document dated later still beats\n(FoundryReviewDecision.applied). Later loads read it too."
         },
         "release": {
           "$ref": "#/definitions/v1FoundryReleaseChoice",
@@ -17522,7 +17522,7 @@
         "FOUNDRY_REVIEW_SETTLE_STALE"
       ],
       "default": "FOUNDRY_REVIEW_SETTLE_UNSPECIFIED",
-      "description": "What settles a review (SettleFoundryReview's decision).\n\n - FOUNDRY_REVIEW_SETTLE_UNSPECIFIED: No decision settles it: a conflict on a link that holds many values, a\nreview of a table row (FoundryReview.row), or a reason the backend\ndoesn't settle.\n - FOUNDRY_REVIEW_SETTLE_RESOLVE: resolve: link its name to one of its candidates, or say it is not in\nthe data.\n - FOUNDRY_REVIEW_SETTLE_PROP: prop: choose the property's value, or remove it.\n - FOUNDRY_REVIEW_SETTLE_RELEASE: release or reject the statement it holds back, by its statement_hash.\n - FOUNDRY_REVIEW_SETTLE_STALE: A reason a decision settles, on a review missing what the backend reads\nof it (a load from before decisions): a new load writes it again."
+      "description": "What settles a review (SettleFoundryReview's decision).\n\n - FOUNDRY_REVIEW_SETTLE_UNSPECIFIED: No decision settles it: a conflict on a link that holds many values, a\nreview of a table row (FoundryReview.row), or a reason the backend\ndoesn't settle.\n - FOUNDRY_REVIEW_SETTLE_RESOLVE: resolve: link its name to one of its candidates, or say it is not in\nthe data.\n - FOUNDRY_REVIEW_SETTLE_PROP: prop: choose the property's value, or remove it. Of a value held back,\nchoose the value read, or another.\n - FOUNDRY_REVIEW_SETTLE_RELEASE: release or reject the statement it holds back, by its statement_hash.\n - FOUNDRY_REVIEW_SETTLE_STALE: A reason a decision settles, on a review missing what the backend reads\nof it (a load from before decisions): a new load writes it again."
     },
     "v1FoundryReviewSettleItem": {
       "type": "object",

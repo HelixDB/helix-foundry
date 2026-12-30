@@ -54,7 +54,7 @@ func workspaceHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 		{ReviewKey: "r6", Reason: "low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE, DocId: "doc1", Link: "promised_to",
 			StatementJson: `{"subject":{"type":"Commitment","name":"support"}}`, StatementHash: statementHash, NotApprovable: "two_readings"},
 		{ReviewKey: "r7", Reason: "row_dangling", Row: &foundryv1.FoundryReviewRow{Kind: "fact", SourceId: "src_orders", Mapping: "orders", RowKey: "7"}},
-		{ReviewKey: "r8", Reason: "attribute_low_confidence", Type: "Customer", DocId: "doc1", EntityKey: "scus_1", Prop: "founded",
+		{ReviewKey: "r8", Reason: "attribute_low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP, Type: "Customer", DocId: "doc1", EntityKey: "scus_1", Prop: "founded",
 			Values: []*foundryv1.FoundryReviewValue{{ValueJson: `"2019"`, DocId: "doc1", Quote: "founded in 2019"}}},
 	}
 	return h
@@ -257,6 +257,7 @@ func TestSettleReviewCards(t *testing.T) {
 		{"a link to another entity", `{"review_id":"r1","decision":{"resolve":{"entity_key":"scus_9"}}}`, `{"kind":"link","entity_key":"scus_9"}`},
 		{"no one", `{"review_id":"r1","decision":{"resolve":{"not_in_data":true}}}`, `{"kind":"not_in_data"}`},
 		{"a value", `{"review_id":"r2","decision":{"prop":{"text":"GBP"}}}`, `{"kind":"set_value","value":{"text":"GBP"}}`},
+		{"the value held back", `{"review_id":"r8","decision":{"prop":{"text":"2019"}}}`, `{"kind":"set_value","value":{"text":"2019"}}`},
 		{"an integer", `{"review_id":"r2","decision":{"prop":{"integer":"12"}}}`, `{"kind":"set_value","value":{"integer":"12"}}`},
 		{"a number", `{"review_id":"r2","decision":{"prop":{"number":1.5}}}`, `{"kind":"set_value","value":{"number":1.5}}`},
 		{"a boolean", `{"review_id":"r2","decision":{"prop":{"boolean":false}}}`, `{"kind":"set_value","value":{"boolean":false}}`},
@@ -450,8 +451,7 @@ func TestSettleReviewRefusals(t *testing.T) {
 		{"an approval of one of two readings", `{"review_id":"r6","decision":{"release":{"statement_hash":"` + statementHash + `"}}}`,
 			"can't be approved: another held statement shares its claim and place in the document, so none of them can be approved in this load. A reject rejects every statement", nil},
 		{"a table row's review", `{"review_id":"r7","decision":{"resolve":{"not_in_data":true}}}`, "no decision settles a table row's review", nil},
-		// A value held back lists the value it read, which no decision takes.
-		{"a value held back", `{"review_id":"r8","decision":{"prop":{"text":"2019"}}}`, "no decision settles this review", nil},
+		{"a value held back, by its document's name", `{"review_id":"r8","decision":{"resolve":{"not_in_data":true}}}`, "this review takes a prop decision", nil},
 		{"no load", `{"review_id":"r1","decision":{"resolve":{"not_in_data":true}}}`, "load the ontology",
 			status.Error(codes.FailedPrecondition, "load the ontology before reading its reviews")},
 	} {

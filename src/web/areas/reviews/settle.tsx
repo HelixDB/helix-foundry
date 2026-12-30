@@ -19,6 +19,7 @@ import { spanAnchor } from "../documents/model";
 import { valueText } from "../explore/model";
 import { deleteReviewDecision, reviewQueries, settleReview } from "./api";
 import { aType, choicesOf, notInDataText } from "./choices";
+import { EnterValue } from "./enter-value";
 import type { Naming } from "../explore/naming";
 import {
   approvalOf,
@@ -210,7 +211,9 @@ export type HeldDecisions = {
  * its card promises the first load after that, and offers no approval a
  * load is sure to refuse once one is saved. A chosen value goes the same way: the job
  * sends the load its decisions, the card says so, and the value shows
- * wherever the page reads it, with no reload. A held claim can be rejected
+ * wherever the page reads it, with no reload. A value held back as unsure is
+ * a value like any other: approved as read, or another typed in its place. A
+ * held claim can be rejected
  * instead: that only saves the person's word, and the page that lists the
  * card leaves it out from then on (`unrejected`). On the review queue each
  * decision says how its card was drawn (`drawn`), and the queue hears of it
@@ -286,19 +289,19 @@ export function SettleReview({
       </>
     );
   const isProp = s.kind === "prop",
-    isRelease = s.kind === "release";
+    isRelease = s.kind === "release",
+    unsure = isProp ? s.held : undefined;
   // A value this load holds by a decision is no table's: its card offers
   // another choice, and says nothing of a table.
+  const propType =
+    isProp &&
+    naming.types.get(s.type)?.props.find((p) => p.name === s.prop)?.type;
   const decided = query.data?.find((d) => matchesReview(d, s)),
     holds =
       isProp &&
       editable &&
       decided?.kind === "prop" &&
-      holdsDecided(
-        decided.value,
-        s.table,
-        naming.types.get(s.type)?.props.find((p) => p.name === s.prop)?.type,
-      );
+      holdsDecided(decided.value, s.table, propType || undefined);
   const table = isProp && s.table !== undefined && !holds;
   const field = !isProp
     ? "Link this name to"
@@ -308,7 +311,8 @@ export function SettleReview({
         ? "Replace the table’s value with"
         : "Keep value";
   const choices = choicesOf(review, (c) => c.entity?.name ?? c.key);
-  // What a card's own buttons send: Approve and Reject of a held claim.
+  // What a card's own buttons send: Approve and Reject of a held claim, and
+  // Approve of a held value.
   const approval = choices.find((c) => c.kind === "approve"),
     rejection = choices.find((c) => c.kind === "reject");
   // The choice picked in the form, of a name or a value.
@@ -436,13 +440,31 @@ export function SettleReview({
           <span className="on-muted"> · for the name “{s.normName}”</span>
         </p>
       )}
-      {isProp && table && (
+      {isProp && unsure && (
+        <p>
+          {decided ? "The document gives" : "Approving sets"}{" "}
+          <code>{s.prop}</code> of{" "}
+          <Link to={link(paths.entity(o, unsure.entity.id))}>
+            {unsure.entity.name}
+          </Link>
+          {decided ? " as " : " to "}
+          <strong>{propValueText(s.values[0]!.value)}</strong>.
+          {table && (
+            <>
+              {" "}
+              The graph holds <strong>{valueText(s.table)}</strong> now
+              {decided ? "" : ", which it replaces"}.
+            </>
+          )}
+        </p>
+      )}
+      {isProp && !unsure && table && (
         <p>
           The table’s value, <strong>{valueText(s.table)}</strong>, is kept.
           Documents state another:
         </p>
       )}
-      {isProp && (
+      {isProp && !unsure && (
         <ul className="ex-evidence-list" aria-label="Conflicting values">
           {s.values.map((v, i) => (
             <li key={i}>
@@ -565,7 +587,35 @@ export function SettleReview({
           )}
         </div>
       )}
-      {canManage(role) && editable && !isRelease && (
+      {canManage(role) && editable && isProp && unsure && query.data && (
+        <div className="on-stack">
+          <p className="on-muted">
+            Your value goes to this load at once, and later loads read it too. A
+            document dated after your decision still wins.
+          </p>
+          {error && (
+            <p role="alert" className="hf-form-error">
+              {error}
+            </p>
+          )}
+          <div className="hf-form-actions">
+            <Button
+              size="sm"
+              disabled={pending}
+              pending={pending}
+              onClick={() => void (approval && save(approval.decision))}
+            >
+              Approve
+            </Button>
+          </div>
+          <EnterValue
+            type={propType || undefined}
+            disabled={pending}
+            onEnter={(value) => void save({ prop: value })}
+          />
+        </div>
+      )}
+      {canManage(role) && editable && !isRelease && !unsure && (
         <form
           className="on-stack"
           onSubmit={async (e) => {
@@ -727,12 +777,15 @@ const approvedLine = (
  */
 export function SavedDecisions({
   documentId,
+  heldValues,
   quoteOf,
   statusOf,
   entity,
 }:
   | {
       documentId: string;
+      /** The document's reviews of held values, whose decisions it lists. */
+      heldValues?: readonly Settle[];
       /** The text a release decision's place holds, if the page has it. */
       quoteOf?: (
         section: number,
@@ -748,6 +801,7 @@ export function SavedDecisions({
   | {
       entity: { type: string; key: string };
       documentId?: never;
+      heldValues?: never;
       quoteOf?: never;
       statusOf?: never;
     }) {
@@ -760,7 +814,9 @@ export function SavedDecisions({
   const [error, setError] = useState("");
   const relevant = (d: ReviewDecision) =>
     documentId
-      ? d.kind !== "prop" && d.docId === documentId
+      ? d.kind === "prop"
+        ? !!heldValues?.some((s) => matchesReview(d, s))
+        : d.docId === documentId
       : entity &&
         (d.kind === "resolve" || d.kind === "prop") &&
         d.type === entity.type &&

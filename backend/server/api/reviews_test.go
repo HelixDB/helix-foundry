@@ -43,7 +43,7 @@ func TestListFoundryReviews(t *testing.T) {
 		`{"review_key":"r-other","reason":"no_link"},` +
 		// A property value held back for a person keeps the value it read:
 		// a scalar is listed, anything else is not.
-		`{"review_key":"r-unsure","reason":"attribute_low_confidence","type":"Company","entity_key":"scom_1","prop":"founded","doc_id":"doc-d","quote":"founded in 2019","value":"2019","confidence":0.95},` +
+		`{"review_key":"r-unsure","reason":"attribute_low_confidence","type":"Company","entity_key":"scom_1","prop":"founded","doc_id":"doc-d","quote":"founded in 2019","value":"2019","confidence":0.95,"claim_key":"` + testClaimKey + `","section":0,"start":3,"end":18},` +
 		`{"review_key":"r-unsure-int","reason":"attribute_low_confidence","doc_id":"doc-d","quote":"12345678901234567890 seats","value":12345678901234567890},` +
 		`{"review_key":"r-unsure-obj","reason":"attribute_low_confidence","doc_id":"doc-d","value":{"a":1}},` +
 		`{"review_key":"r-unsure-none","reason":"attribute_low_confidence","doc_id":"doc-d","value":null},` +
@@ -72,8 +72,10 @@ func TestListFoundryReviews(t *testing.T) {
 		"r-held-old": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE, "r-one": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE,
 		"r-many": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED, "r-before": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED,
 		"r-other": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED, "": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE,
-		"r-unsure": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED, "r-unsure-int": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED,
-		"r-unsure-obj": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED, "r-unsure-none": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_UNSPECIFIED,
+		// A held value is settled as a value is, where its review names whose
+		// value it is and says what was read.
+		"r-unsure": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP, "r-unsure-int": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE,
+		"r-unsure-obj": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE, "r-unsure-none": foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE,
 	}
 	for key, w := range want {
 		if settle[key] != w {

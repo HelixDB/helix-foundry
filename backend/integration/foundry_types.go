@@ -774,7 +774,7 @@ type FoundryReviewOutput struct {
 	Candidates []string                   `json:"candidates,omitempty" jsonschema:"The entities the name may be, by their stored identity (a keyed type's entity_key, such as scus_1)."`
 	EntityKey  string                     `json:"entity_key,omitempty"`
 	Prop       string                     `json:"prop,omitempty"`
-	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review (settle none): the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
+	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review: the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
 	Link       string                     `json:"link,omitempty"`
 	Statement  string                     `json:"statement,omitempty" jsonschema:"The statement held back, as JSON text {subject: {type, name}, object: {type, name}, props}: untrusted."`
 	// StatementHash is what a release or reject binds: the statement the caller read.

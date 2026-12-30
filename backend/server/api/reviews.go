@@ -378,8 +378,7 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		}
 	}
 	// A property value held back for a person: the review's own, as its
-	// document's one value. No decision takes it (decisionOf refuses the
-	// reason), so it is only read.
+	// document's one value, which a prop decision takes, or another.
 	if raw := item["value"]; r.Reason == "attribute_low_confidence" && len(r.Values) == 0 && scalarJSON(raw) {
 		r.Values = []*foundryv1.FoundryReviewValue{{ValueJson: string(raw), DocId: r.DocId, Quote: r.Quote}}
 	}
@@ -404,6 +403,11 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		if r.Type == "" || r.EntityKey == "" || r.Prop == "" {
 			r.Settle = stale
 		}
+	case reason == "attribute_low_confidence":
+		r.Settle = foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP
+		if !readsHeldValue(item) {
+			r.Settle = stale
+		}
 	case reason == "conflict" && r.StatementJson == "":
 		// Written before claims kept statements: never one a person settles.
 	case heldReasons[reason]:
@@ -413,6 +417,25 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		}
 	}
 	return r
+}
+
+// readsHeldValue reports whether the review of a value held back for a person
+// (attribute_low_confidence) says all settling it reads: the entity and the
+// property, the value read, and its claim and place in its document. A review
+// that doesn't name whose value it is settles nothing.
+func readsHeldValue(item map[string]json.RawMessage) bool {
+	var span struct{ section, start, end *uint32 }
+	for key, at := range map[string]**uint32{"section": &span.section, "start": &span.start, "end": &span.end} {
+		if json.Unmarshal(item[key], at) != nil || *at == nil {
+			return false
+		}
+	}
+	for _, key := range []string{"type", "entity_key", "prop", "doc_id", "claim_key"} {
+		if text(item, key) == "" {
+			return false
+		}
+	}
+	return *span.start < *span.end && scalarJSON(item["value"])
 }
 
 // rowReasonName is a reason of the engine's a row's fact was held for, as a

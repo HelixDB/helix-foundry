@@ -306,6 +306,13 @@ func heldStatement(reason, claimKey, statement string) string {
 	return `{"items":[{"reason":"` + reason + `","doc_id":"doc-a","claim_key":"` + claimKey + `","section":2,"start":10,"end":25,"suggested_link":"promised_to","statement":` + string(stored) + `}]}`
 }
 
+// heldValue is a value of customer-1's prop held back for a person, as the
+// load stores it.
+func heldValue(prop, value string) string {
+	return `{"items":[{"reason":"attribute_low_confidence","type":"Customer","entity_key":"customer-1","prop":"` + prop + `","value":` + value +
+		`,"doc_id":"doc-a","claim_key":"` + testClaimKey + `","section":2,"start":10,"end":25,"confidence":0.7,"quote":"billed in GBP"}]}`
+}
+
 func settleRequest(choice *foundryv1.FoundryReviewChoice) *foundryv1.SettleFoundryReviewRequest {
 	return &foundryv1.SettleFoundryReviewRequest{WorkspaceId: "workspace-a", OntologyId: "o", ReviewId: "review-1", Decision: choice}
 }
@@ -796,6 +803,7 @@ func TestSettleHeldClaimValidation(t *testing.T) {
 		"a key the engine refuses":  {heldReview("low_confidence", "ABC"), releaseChoice(testRead), codes.FailedPrecondition},
 		"no place":                  {`{"items":[{"reason":"low_confidence","doc_id":"doc-a","claim_key":"` + testClaimKey + `"}]}`, releaseChoice(testRead), codes.FailedPrecondition},
 		"a value's hold":            {heldReview("attribute_low_confidence", testClaimKey), releaseChoice(testRead), codes.FailedPrecondition},
+		"a release of a held value": {heldValue("currency", `"GBP"`), releaseChoice(testRead), codes.InvalidArgument},
 		"a conflict of a link that holds many values": {strings.Replace(heldReview("conflict", testClaimKey), "promised_to", "partner_of", 1),
 			releaseChoice(foundrymodel.FoundryStatementHash("partner_of", testStatement)), codes.FailedPrecondition},
 		"a reject of a conflict of a link that holds many values": {strings.Replace(heldReview("conflict", testClaimKey), "promised_to", "partner_of", 1),
@@ -930,6 +938,120 @@ func TestSettleFoundryReviewPropValues(t *testing.T) {
 				t.Fatalf("err %v, saved %v", err, db.saved)
 			}
 		})
+	}
+}
+
+// A value held back for a person is settled as a value documents dispute is:
+// the value read, or another of the property's type, is a decision of the
+// property, decided from the review's document, applied to the current load at
+// once. Nothing of the review is trusted, and a review that doesn't say whose
+// value it is, or what was read, settles nothing.
+func TestSettleHeldValue(t *testing.T) {
+	toml := "[types.Customer]\nkey = [\"id\"]\n" + `props = { id = "string", currency = "string", seats = "integer" }`
+	settle := func(t *testing.T, review string, choice *foundryv1.FoundryReviewChoice) (*foundryv1.FoundryReviewDecisionResponse, *decisionStore, error) {
+		t.Helper()
+		s, db, queries := reviewService(t, review)
+		db.version.Definition, _ = json.Marshal(engine.Definition{OntologyTOML: toml})
+		out, err := s.SettleFoundryReview(ports.WithActor(context.Background(), reviewer), settleRequest(choice))
+		if !strings.Contains((*queries)[0], `"value"`) {
+			t.Fatalf("the read leaves out the value held: %s", (*queries)[0])
+		}
+		return out, db, err
+	}
+	for name, tc := range map[string]struct {
+		review string
+		value  *foundryv1.FoundryPropValue
+		saved  string
+	}{
+		"the value read":          {heldValue("currency", `"GBP"`), propText("GBP"), `"GBP"`},
+		"another value":           {heldValue("currency", `"GBP"`), propText(" EUR "), `"EUR"`},
+		"none":                    {heldValue("currency", `"GBP"`), propNull(), `null`},
+		"an integer, every digit": {heldValue("seats", `9007199254740993`), propInteger(9007199254740993), `9007199254740993`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, db, err := settle(t, tc.review, propChoice(tc.value))
+			if err != nil || len(db.saved) != 1 {
+				t.Fatalf("err %v, saved %v", err, db.saved)
+			}
+			d := db.saved[0]
+			if d.Kind != foundrymodel.FoundryReviewProp || d.Type != "Customer" || *d.EntityKey != "customer-1" || string(d.Value) != tc.saved ||
+				!reflect.DeepEqual(d.DocumentIDs, []string{"doc-a"}) || d.DocID != nil || d.ClaimKey != nil {
+				t.Fatalf("saved %+v", d)
+			}
+			if len(db.resends) != 1 || out.GetDecision().GetApplied().GetStatus() != "pending" {
+				t.Fatalf("resends %v, answered %v", db.resends, out)
+			}
+		})
+	}
+	without := func(field string) string {
+		var answer struct{ Items []map[string]any }
+		if err := json.Unmarshal([]byte(heldValue("currency", `"GBP"`)), &answer); err != nil {
+			t.Fatal(err)
+		}
+		delete(answer.Items[0], field)
+		raw, _ := json.Marshal(map[string]any{"items": answer.Items})
+		return string(raw)
+	}
+	for name, tc := range map[string]struct {
+		review string
+		choice *foundryv1.FoundryReviewChoice
+		code   codes.Code
+	}{
+		"no entity":               {without("entity_key"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no property":             {without("prop"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no document":             {without("doc_id"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no value":                {without("value"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no claim":                {without("claim_key"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no place":                {without("start"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"no type":                 {without("type"), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"a value of no scalar":    {heldValue("currency", `["GBP"]`), propChoice(propText("GBP")), codes.FailedPrecondition},
+		"a value of another type": {heldValue("seats", `"many"`), propChoice(propText("many")), codes.InvalidArgument},
+		"a property gone":         {heldValue("plan", `"pro"`), propChoice(propText("pro")), codes.FailedPrecondition},
+		"a name's choice":         {heldValue("currency", `"GBP"`), noneChoice(), codes.InvalidArgument},
+		"no choice of value":      {heldValue("currency", `"GBP"`), propChoice(&foundryv1.FoundryPropValue{}), codes.InvalidArgument},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, db, err := settle(t, tc.review, tc.choice); status.Code(err) != tc.code || len(db.saved) != 0 {
+				t.Fatalf("err %v, saved %v", err, db.saved)
+			}
+		})
+	}
+	t.Run("an entity the load doesn't hold", func(t *testing.T) {
+		review := strings.Replace(heldValue("currency", `"GBP"`), "customer-1", "customer-2", 1)
+		if _, db, err := settle(t, review, propChoice(propText("GBP"))); status.Code(err) != codes.InvalidArgument || len(db.saved) != 0 {
+			t.Fatalf("err %v, saved %v", err, db.saved)
+		}
+	})
+}
+
+// Held values settle in one batch, a held claim beside them; two of one
+// property are one decision, so a batch never sends both.
+func TestBatchSettleHeldValues(t *testing.T) {
+	value := func(doc, entity, read string) string {
+		return `{"reason":"attribute_low_confidence","type":"Customer","entity_key":"` + entity + `","prop":"name","value":"` + read + `","doc_id":"` + doc +
+			`","claim_key":"` + testClaimKey + `","section":2,"start":10,"end":25}`
+	}
+	ctx := ports.WithActor(context.Background(), reviewer)
+	reviews := map[string]string{"a": value("doc-a", "customer-1", "Globex"), "b": value("doc-b", "customer-2", "Initech"),
+		"same": value("doc-c", "customer-1", "Umbrella"), "claim": heldAt(40)}
+	s, db, _ := batchService(t, reviews, "customer-1", "customer-2")
+	out, err := s.BatchSettleFoundryReviews(ctx, batchRequest(true, settleItem("a", propChoice(propText("Globex"))),
+		settleItem("b", propChoice(propText("Initech Ltd"))), settleItem("claim", releaseChoice(testRead))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(db.saved) != 3 || len(db.resends) != 1 || !db.expectOpen {
+		t.Fatalf("saved %v, resends %v: %v", db.saved, db.resends, out)
+	}
+	for i, want := range []string{"Globex", "Initech Ltd"} {
+		if got := out.GetResults()[i].GetDecision(); got.GetValue().GetText() != want || got.GetKind() != "prop" || got.GetDrawn() != "ranked" {
+			t.Fatalf("result %d: %v", i, out.GetResults()[i])
+		}
+	}
+	s, db, _ = batchService(t, reviews, "customer-1")
+	if _, err := s.BatchSettleFoundryReviews(ctx, batchRequest(true, settleItem("a", propChoice(propText("Globex"))),
+		settleItem("same", propChoice(propText("Umbrella"))))); status.Code(err) != codes.InvalidArgument || len(db.saved) != 0 {
+		t.Fatalf("two of one property: %v, saved %v", err, db.saved)
 	}
 }
 

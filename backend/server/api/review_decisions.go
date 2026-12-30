@@ -30,7 +30,7 @@ const (
 )
 
 // settleReviewProperties are what a settle reads of each review.
-var settleReviewProperties = []string{"review_key", "reason", "type", "doc_id", "norm_name", "entity_key", "prop", "values", "claim_key",
+var settleReviewProperties = []string{"review_key", "reason", "type", "doc_id", "norm_name", "entity_key", "prop", "values", "value", "claim_key",
 	"section", "start", "end", "suggested_link", "statement", "confidence", "chunk_key"}
 
 // SettleFoundryReview reads trusted identity from the current load's review
@@ -487,7 +487,11 @@ func decisionOf(review map[string]json.RawMessage, choice *foundryv1.FoundryRevi
 		default:
 			return invalid("choose an entity or not_in_data")
 		}
-	case "prop_conflict":
+	case "prop_conflict", "attribute_low_confidence":
+		held := text(review, "reason") == "attribute_low_confidence"
+		if held && !readsHeldValue(review) {
+			return nil, refuse(foundrymodel.FoundrySettleInvalid, codes.FailedPrecondition, "this review is missing its identity; start a new load before settling it"), nil
+		}
 		value := choice.GetProp()
 		if value.GetValue() == nil {
 			return invalid("this review requires a prop decision")
@@ -497,11 +501,14 @@ func decisionOf(review map[string]json.RawMessage, choice *foundryv1.FoundryRevi
 		// The engine's PropQuote records, each naming the document it quotes:
 		// what the value chosen came from, so a grantee covers it only by
 		// covering them. Unreadable quotes record none, and leave the decision
-		// covered by no one.
+		// covered by no one. A value held back came from its review's document.
 		var quotes []struct {
 			DocID string `json:"doc_id"`
 		}
 		_ = json.Unmarshal([]byte(text(review, "values")), &quotes)
+		if held {
+			d.DocumentIDs = []string{text(review, "doc_id")}
+		}
 		for _, q := range quotes {
 			if q.DocID != "" && !slices.Contains(d.DocumentIDs, q.DocID) {
 				d.DocumentIDs = append(d.DocumentIDs, q.DocID)

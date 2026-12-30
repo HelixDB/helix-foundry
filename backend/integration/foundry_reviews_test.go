@@ -41,7 +41,7 @@ func (b *reviewsBackend) ListFoundryReviews(_ context.Context, r *foundryv1.List
 		{ReviewKey: "r-row-prop", Reason: "row_prop_conflict", Row: &foundryv1.FoundryReviewRow{Kind: "prop", SourceId: "src_orders", Mapping: "orders", RowKey: "8",
 			WaitsFor: &foundryv1.FoundryReviewEntity{Type: "Plane", EntityKey: "sN123AB"}, Prop: "seats", ValueJson: "12345678901234567890"}},
 		{ReviewKey: "r-row-profile", Reason: "row_prop_conflict", Row: &foundryv1.FoundryReviewRow{Kind: "prop", SourceId: "foundry_enrichment", Mapping: "enrichment_people", Prop: "title"}},
-		{ReviewKey: "r-unsure", Reason: "attribute_low_confidence", Type: "Company", DocId: "doc-c", Quote: "founded in 2019", EntityKey: "scom_1", Prop: "founded",
+		{ReviewKey: "r-unsure", Reason: "attribute_low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP, Type: "Company", DocId: "doc-c", Quote: "founded in 2019", EntityKey: "scom_1", Prop: "founded",
 			Values: []*foundryv1.FoundryReviewValue{{ValueJson: `"2019"`, DocId: "doc-c", Quote: "founded in 2019"}}},
 	}}, nil
 }
@@ -94,10 +94,10 @@ func TestListFoundryReviewsTool(t *testing.T) {
 		"kind": "prop", "source_id": "src_orders", "mapping": "orders", "row_key": "8", "waits_for": plane, "prop": "seats", "value": 12345678901234567890.0}}, reviews[6])
 	assert.Equal(t, map[string]any{"review_key": "r-row-profile", "reason": "row_prop_conflict", "settle": "none", "row": map[string]any{
 		"kind": "prop", "source_id": "foundry_enrichment", "mapping": "enrichment_people", "prop": "title"}}, reviews[7], "a profile's row keeps no key or value")
-	// A property value held back for a person: no decision settles it, and
+	// A property value held back for a person: a prop decision settles it, and
 	// its values hold the one value its document stated.
 	unsure := reviews[8].(map[string]any)
-	assert.Equal(t, "none", unsure["settle"])
+	assert.Equal(t, "prop", unsure["settle"])
 	assert.Equal(t, []any{map[string]any{"value": "2019", "doc_id": "doc-c", "quote": "founded in 2019"}}, unsure["values"])
 
 	// Every digit of an integer is kept, as JSON writes it.
@@ -114,11 +114,11 @@ func TestListFoundryReviewsTool(t *testing.T) {
 	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryListReviews })
 	require.GreaterOrEqual(t, i, 0)
 	assert.Contains(t, tools.Tools[i].Description, "A review of a table row (row) is listed too: no decision settles it, and left_for_review doesn't count it.")
-	assert.Contains(t, tools.Tools[i].Description, "a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; no decision settles it, and values holds the value read)")
+	assert.Contains(t, tools.Tools[i].Description, "a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; prop, with the value read)")
 	schema := mustJSON(t, tools.Tools[i].OutputSchema)
 	for _, want := range []string{`"not_approvable"`, "two_readings", `"row"`, `"waits_for"`, `"source_id"`, "row_dangling",
 		"rejects every statement of the claim at that place", "the source's rows, its mapping, or the entity waits_for names change",
-		"Of an attribute_low_confidence review (settle none): the one value its document stated", "only the values that differ from the row's"} {
+		"Of an attribute_low_confidence review: the one value its document stated", "only the values that differ from the row's"} {
 		assert.Contains(t, schema, want)
 	}
 	i = slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolPrepareFoundry })

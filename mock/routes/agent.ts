@@ -143,7 +143,7 @@ import {
   storedQuestion,
 } from "./questions";
 import { reviewCardOf } from "./review-cards";
-import { reviewRoutes } from "./reviews";
+import { readsHeldValue, reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
 import { searchSlackAs, slackSearchConnected } from "./slack";
@@ -1104,11 +1104,15 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
           ? text(r.type) && text(r.entity_key) && text(r.prop)
             ? "prop"
             : "stale"
-          : RESOLVED.includes(reason)
-            ? text(r.type) && text(r.doc_id) && text(r.norm_name)
-              ? "resolve"
+          : reason === "attribute_low_confidence"
+            ? readsHeldValue(r)
+              ? "prop"
               : "stale"
-            : "none";
+            : RESOLVED.includes(reason)
+              ? text(r.type) && text(r.doc_id) && text(r.norm_name)
+                ? "resolve"
+                : "stale"
+              : "none";
       const values = Array.isArray(r.values)
         ? r.values.map((v) => {
             const q = typeof v === "string" ? JSON.parse(v) : v;
@@ -1118,7 +1122,9 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
               ...(q?.quote && { quote: q.quote }),
             };
           })
-        : [];
+        : reason === "attribute_low_confidence" && readsHeldValue(r)
+          ? [{ value: r.value, doc_id: text(r.doc_id), quote: text(r.quote) }]
+          : [];
       return {
         review_key: text(r.review_key),
         reason,
@@ -2441,11 +2447,15 @@ function settlePlan(a: Ask, o: StoredOntology, named: boolean): Plan | string {
       decision = { kind: "remove_value" };
       choice = { prop: { null: true } };
     } else {
+      const stated = r.values?.[0]?.value as string | number | undefined;
       const v =
-        value ??
-        String((r.values?.[0]?.value as string | number | undefined) ?? "");
-      decision = { kind: "set_value", value: { text: v } };
-      choice = { prop: { text: v } };
+        value === undefined &&
+        typeof stated === "number" &&
+        Number.isInteger(stated)
+          ? { integer: String(stated) }
+          : { text: value ?? String(stated ?? "") };
+      decision = { kind: "set_value", value: v };
+      choice = { prop: v };
     }
   } else if (/not in (the )?data/i.test(a.text) || !r.candidates?.length) {
     decision = { kind: "not_in_data" };

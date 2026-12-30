@@ -1516,7 +1516,8 @@ const (
 	// resolve: link its name to one of its candidates, or say it is not in
 	// the data.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RESOLVE FoundryReviewSettle = 1
-	// prop: choose the property's value, or remove it.
+	// prop: choose the property's value, or remove it. Of a value held back,
+	// choose the value read, or another.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP FoundryReviewSettle = 2
 	// release or reject the statement it holds back, by its statement_hash.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE FoundryReviewSettle = 3
@@ -18881,7 +18882,8 @@ type FoundryReview struct {
 	ReviewKey string `protobuf:"bytes,1,opt,name=review_key,json=reviewKey,proto3" json:"review_key,omitempty"`
 	// Why it is held: unresolved, ambiguous, collision, identifier_conflict,
 	// adjudicated, legal_form, part_name or own_name (a name to resolve);
-	// prop_conflict (documents state a property differently); low_confidence,
+	// prop_conflict (documents state a property differently);
+	// attribute_low_confidence (a property's value held back); low_confidence,
 	// unverified or conflict (a statement held back); or another of the
 	// engine's. A table row's review (row) starts row_: row_dangling (its fact
 	// names an entity the load doesn't hold), row_missing_entity (the entity
@@ -18903,8 +18905,7 @@ type FoundryReview struct {
 	// The entity and property of a prop_conflict or an
 	// attribute_low_confidence review, and the values its documents state:
 	// each that disputes the property, or the one value held back for a person
-	// (scored under the bar, or its passage doesn't name whose it is), which
-	// no decision settles.
+	// (scored under the bar, or its passage doesn't name whose it is).
 	EntityKey string                `protobuf:"bytes,10,opt,name=entity_key,json=entityKey,proto3" json:"entity_key,omitempty"`
 	Prop      string                `protobuf:"bytes,11,opt,name=prop,proto3" json:"prop,omitempty"`
 	Values    []*FoundryReviewValue `protobuf:"bytes,12,rep,name=values,proto3" json:"values,omitempty"`
@@ -19509,12 +19510,12 @@ type FoundryReviewChoice_Resolve struct {
 }
 
 type FoundryReviewChoice_Prop struct {
-	// A value a person chose for a property documents state differently. It
-	// applies to the current load at once: a job sends the load its value
-	// decisions, at no model cost, and the engine holds the value as a
-	// statement of the property from when it was decided, which a document
-	// dated later still beats (FoundryReviewDecision.applied). Later loads
-	// read it too.
+	// A value a person chose for a property documents state differently, or
+	// one a value of which is held back. It applies to the current load at
+	// once: a job sends the load its value decisions, at no model cost, and
+	// the engine holds the value as a statement of the property from when it
+	// was decided, which a document dated later still beats
+	// (FoundryReviewDecision.applied). Later loads read it too.
 	Prop *FoundryPropValue `protobuf:"bytes,3,opt,name=prop,proto3,oneof"`
 }
 

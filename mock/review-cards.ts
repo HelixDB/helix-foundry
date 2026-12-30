@@ -24,6 +24,8 @@ export type Review = {
   prop?: string;
   // The engine's PropQuote records, as JSON text.
   values?: string;
+  // The value an attribute_low_confidence review held back.
+  value?: unknown;
   suggested_link?: string;
   statement?: string;
   claim_key?: string;
@@ -413,6 +415,54 @@ export function buildCards(
         reviewKey: key,
         reviewKeys: [key],
         reviewCount: 1,
+        blocked: 0,
+        facts: 0,
+        perDecision: 1,
+        shuffle: 0,
+      });
+    } else if (reason === "attribute_low_confidence") {
+      const entity = r.concerned?.find(
+        (e) => e.type === r.type && e.key === r.entity_key,
+      );
+      if (
+        !key ||
+        !r.type ||
+        !r.entity_key ||
+        !r.prop ||
+        !r.claim_key ||
+        !placed(r) ||
+        !entity ||
+        !scalar(r.value)
+      )
+        continue;
+      const [section, start, end] = [r.section!, r.start!, r.end!];
+      if (
+        !fits(key, 256) ||
+        !fits(r.type, 120) ||
+        !fits(r.entity_key, 512) ||
+        !fits(r.prop, 120) ||
+        !hex64(r.claim_key) ||
+        section > MAX_UINT32 ||
+        end > MAX_UINT32 ||
+        start >= end
+      ) {
+        invalid += 1;
+        continue;
+      }
+      const confidence = score(r.confidence);
+      values.push({
+        id: cardId("value", doc, section, start, end, r.claim_key),
+        kind: "prop",
+        // The property holds a value already: nothing waits on this one.
+        lane: scalar(entity.props?.[r.prop]) ? "fyi" : "decide",
+        docId: doc,
+        type: r.type,
+        entityKey: r.entity_key,
+        prop: r.prop,
+        reviewKey: key,
+        reviewKeys: [key],
+        reviewCount: 1,
+        ...(confidence !== undefined ? { confidence } : {}),
         blocked: 0,
         facts: 0,
         perDecision: 1,

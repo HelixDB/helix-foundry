@@ -276,6 +276,21 @@ function quotedDocuments(values: unknown): string[] {
     : [];
 }
 
+/**
+ * Whether the review of a value held back says all settling it reads (the
+ * backend's readsHeldValue): the entity and property, the value, and its
+ * claim and place.
+ */
+export const readsHeldValue = (r: Record<string, unknown>): boolean =>
+  ["type", "entity_key", "prop", "doc_id", "claim_key"].every(
+    (k) => !!text(r[k]),
+  ) &&
+  [r.section, r.start, r.end].every(
+    (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+  ) &&
+  (r.start as number) < (r.end as number) &&
+  ["string", "number", "boolean"].includes(typeof r.value);
+
 /** Why one item of a settle was refused, as the backend names it. */
 type SettleRefusal = {
   reason: ReviewSettleRefusalReason;
@@ -388,7 +403,7 @@ function settleKey(r: Record<string, unknown> | undefined): string | undefined {
       r.end,
       r.claim_key,
     ]);
-  if (reason === "prop_conflict")
+  if (reason === "prop_conflict" || reason === "attribute_low_confidence")
     return JSON.stringify(["value", r.type, r.entity_key, r.prop]);
   return JSON.stringify(["name", r.type, r.doc_id, r.norm_name]);
 }
@@ -594,7 +609,14 @@ function settleOne(
           : { entityKey: choice.resolve.entityKey }),
       };
       break;
-    case "prop_conflict": {
+    case "prop_conflict":
+    case "attribute_low_confidence": {
+      if (text(r.reason) === "attribute_low_confidence" && !readsHeldValue(r))
+        return refuse(
+          "INVALID",
+          "FAILED_PRECONDITION",
+          "this review is missing its identity; start a new load before settling it",
+        );
       if (choice.prop === undefined)
         return refuse(
           "INVALID",
@@ -699,7 +721,12 @@ function settleOne(
       : undefined;
   const { decision: stored } = save(s.o.id, decision, user, draw);
   if (stored.kind === "prop") {
-    recordDocuments(stored.id, quotedDocuments(r.values));
+    recordDocuments(
+      stored.id,
+      text(r.reason) === "attribute_low_confidence"
+        ? [text(r.doc_id)]
+        : quotedDocuments(r.values),
+    );
     owePendingValue(s.o.id, stored, prior);
   }
   // A name the load links to no one is settled in place; one it links

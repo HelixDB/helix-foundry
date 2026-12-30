@@ -112,12 +112,15 @@ func TestBuildIDsAndKeys(t *testing.T) {
 			{Key: key + "-value", Reason: "prop_conflict", DocID: doc, Type: "Customer", EntityKey: "scus_1", Prop: "currency",
 				Values:    `[{"value":"GBP","doc_id":"` + doc + `","quote":"q","span":{"section":0,"start":0,"end":1}}]`,
 				Concerned: []reviewcards.Entity{{Type: "Customer", Key: "scus_1"}}},
+			{Key: key + "-held", Reason: "attribute_low_confidence", DocID: doc, Type: "Customer", EntityKey: "scus_1", Prop: "currency",
+				Value: json.RawMessage(`"EUR"`), ClaimKey: strings.Repeat("cd", 32), Section: &section, Start: &start, End: &end,
+				Concerned: []reviewcards.Entity{{Type: "Customer", Key: "scus_1"}}},
 		}
 	}
 	none := func(string) bool { return false }
 	before := reviewcards.Build("L", doc, review("a"), nil, none)
 	after := reviewcards.Build("L", doc, review("b"), nil, none)
-	if len(before.Cards) != 3 || len(after.Cards) != 3 {
+	if len(before.Cards) != 4 || len(after.Cards) != 4 {
 		t.Fatalf("cards = %d, %d", len(before.Cards), len(after.Cards))
 	}
 	for i := range before.Cards {
