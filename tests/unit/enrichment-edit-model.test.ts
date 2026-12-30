@@ -1134,7 +1134,7 @@ describe("the boundary", () => {
     expect(edit.validateEdit(plain, with_({ props: { a: 1 } }), batch)).toBe(
       "A link's props map names to types.",
     );
-    // Existing links don't change, nor go.
+    // Existing links don't change. One goes only with the item that fills it.
     expect(
       edit.validateEdit(
         enriched,
@@ -1146,9 +1146,14 @@ describe("the boundary", () => {
         ),
       ),
     ).toBe("EditNotAllowed: a link can't change.");
-    expect(edit.validateEdit(enriched, remove("link.worked_at"))).toBe(
-      "EditNotAllowed: a link can't be removed.",
-    );
+    expect(
+      edit.validateEdit(enriched, remove("link.worked_at")),
+    ).toBeUndefined();
+    expect(
+      edit
+        .leftBehind(enriched, [remove("link.worked_at")])
+        .map((t) => t.itemId),
+    ).toContain("enrichment.people");
   });
 
   it("removes an item that exists", () => {
