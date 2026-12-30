@@ -241,7 +241,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"A set with connector is that connection's, named \"<connection> / <stream title>\": its syncs write its documents (the newest max_documents at the source), and no action changes it."+
 				apiSources(" An API source's set is read with generate_ontology's event_sources mode extraction, never document_set_ids.")), s.GetFoundryOntology)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetVersion,
-			"Get one version of a Foundry ontology with its definition (such as a generation's draft before it is made current) and load_refusal: why create_load would refuse it, absent when it would load it. "+
+			"Get one version of a Foundry ontology with its definition (such as a generation's draft before it is made current) and load_refusal: why create_load would refuse it, absent when it would load it or the reader is a grantee. "+
 				"document_set_ids are the sets it was given; document_reads says which of them its routes read (read_set_ids) and which it only stores (unread_set_ids: searchable, nothing extracted into the graph). "+
 				"An agent bundle comes with its open questions (definition.questions; a default is the agent's suggestion, not a decision) and what the draft left out of its sources (definition.left_out, each with its reason; tables lists every synced table by the id the definition uses), "+
 				"each with, when the agent said, because: \"not_assessed\" (it ran out of budget before it looked; a new generation can pick it up), "+

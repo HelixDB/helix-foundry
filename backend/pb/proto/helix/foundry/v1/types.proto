@@ -806,7 +806,9 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
-  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank
+  // First day of the ShopifyQL reports (daily_sessions, daily_sales,
+  // daily_sales_taxes; monthly_inventory from that day's month) in the store's
+  // time zone, YYYY-MM-DD. Blank
   // defaults to two years before the day the connector is saved. It does not bound other tables.
   string history_start = 4;
   // Also sync sales: one row per sale of every order's agreements, its
@@ -1051,6 +1053,10 @@ message TripleWhaleConnectorConfig {
   // Also read spend, impressions and clicks by campaign and day, two
   // requests a day of history at every sync.
   bool campaigns = 6;
+  // Also read order discounts and fees, one row per order.
+  bool order_costs = 7;
+  // Also read ad and ad set bids by day.
+  bool ad_bids = 8;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.

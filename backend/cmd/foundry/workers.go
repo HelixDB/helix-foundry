@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"log/slog"
-	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"go.uber.org/dig"
@@ -15,10 +14,12 @@ import (
 	"github.com/helixdb/helix-foundry/backend/internal/objectstore"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	foundryreadservice "github.com/helixdb/helix-foundry/backend/server/services/foundry-read"
+	foundryworkers "github.com/helixdb/helix-foundry/backend/server/workers"
 	foundryagentworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-agent-worker"
 	foundryaskworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-ask-worker"
 	foundryautomationworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-automation-worker"
 	foundrydocumentworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-document-worker"
+	foundryenrichmentworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-enrichment-worker"
 	foundrygraphworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-graph-worker"
 	foundryhealworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-heal-worker"
 	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-notify-worker"
@@ -29,38 +30,35 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 
-// workers are the parts an install runs beside its front end: foundry-read,
-// which the API asks for graph reads and titles, and the workers of syncs,
-// documents, drafts, loads and questions. People enrichment's worker is not
-// one: an install has no lookup provider.
-var workers = []any{
-	foundryreadservice.New,
-	foundrysyncworker.New,
-	foundrydocumentworker.New,
-	foundryontologyworker.New,
-	foundrygraphworker.New,
-	foundryaskworker.New,
+// installs says whether an install runs the worker named name, of the
+// module's list (server/workers). The workers of syncs, documents, drafts,
+// loads and questions always run, beside foundry-read, which the API asks for
+// graph reads and titles. Self-healing's, Founder's, the automations' and the
+// Slack bot's follow their feature's switch (heal is off by default; the
+// other three are on in the image's foundry.yaml), and the emails' worker
+// runs with local.mail. People enrichment's never does: an install has no
+// lookup provider. known is false for a worker this has no rule for, which
+// stops the build: a worker added to the module's list joins an install, or
+// stays out, on purpose.
+func installs(name string, cfg *foundryconfig.Config, mail bool) (run, known bool) {
+	switch name {
+	case foundrysyncworker.Name, foundrydocumentworker.Name, foundryontologyworker.Name, foundrygraphworker.Name, foundryaskworker.Name:
+		return true, true
+	case foundryhealworker.Name:
+		return cfg.Foundry.Heal.Enabled, true
+	case foundryagentworker.Name:
+		return cfg.Foundry.Agent.Enabled, true
+	case foundryautomationworker.Name:
+		return cfg.Foundry.Automations.Enabled, true
+	case foundryslackworker.Name:
+		return cfg.Foundry.Slack.Enabled, true
+	case foundrynotifyworker.Name:
+		return mail, true
+	case foundryenrichmentworker.Name:
+		return false, true
+	}
+	return false, false
 }
-
-// healWorker audits loads for self-healing's findings, beside the graph
-// worker on its sidecar, only with foundry.heal.enabled (off by default).
-var healWorker = foundryhealworker.New
-
-// agentWorker runs the Assistant's turns, with foundry.agent.enabled (on in
-// the image's foundry.yaml).
-var agentWorker = foundryagentworker.New
-
-// automationWorker fires the owner's automations and walks their runs, with
-// foundry.automations.enabled (on in the image's foundry.yaml).
-var automationWorker = foundryautomationworker.New
-
-// slackWorker runs the Slack bot on what Helix's relay delivers, with
-// foundry.slack.enabled (on in the image's foundry.yaml).
-var slackWorker = foundryslackworker.New
-
-// notifyWorker sends the emails people asked for through the install's SMTP
-// server, with local.mail (off by default).
-var notifyWorker = foundrynotifyworker.New
 
 // buildWorkers builds foundry-read and the workers from what the install
 // provides them: Foundry's configuration, the logger, the health, the store,
@@ -111,26 +109,20 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 			return nil, err
 		}
 	}
-	constructors := slices.Clip(workers)
-	if cfg.Foundry.Heal.Enabled {
-		constructors = append(constructors, healWorker)
-	}
-	if cfg.Foundry.Agent.Enabled {
-		constructors = append(constructors, agentWorker)
-	}
-	if cfg.Foundry.Automations.Enabled {
-		constructors = append(constructors, automationWorker)
-	}
-	if cfg.Foundry.Slack.Enabled {
-		constructors = append(constructors, slackWorker)
-	}
 	// Host.SendsMail is what the API says of email: the worker runs exactly
 	// when it says so.
 	if (mail != nil) != cfg.Host.SendsMail() {
 		return nil, fmt.Errorf("build workers: the mail (%t) and Host.SendsMail (%t) disagree", mail != nil, cfg.Host.SendsMail())
 	}
-	if mail != nil {
-		constructors = append(constructors, notifyWorker)
+	constructors := []any{foundryreadservice.New}
+	for _, w := range foundryworkers.All() {
+		run, known := installs(w.Name, cfg, mail != nil)
+		if !known {
+			return nil, fmt.Errorf("build workers: nothing says whether an install runs %s", w.Name)
+		}
+		if run {
+			constructors = append(constructors, w.New)
+		}
 	}
 	for _, constructor := range constructors {
 		if err := c.Provide(constructor, dig.Group("components"), dig.As(new(component))); err != nil {

@@ -97,7 +97,7 @@ func reconcileAfter(every time.Duration, connectorID, table string) time.Duratio
 // failures is tried again soonAgain when it may pass. None waits in a sync
 // asked to read in full, as after the connection's settings change.
 func (r *run) waits(table string) bool {
-	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull {
+	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
 		return false
 	}
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]

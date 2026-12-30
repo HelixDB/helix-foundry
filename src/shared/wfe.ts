@@ -1370,6 +1370,8 @@ export type TripleWhaleConnectorConfig = {
   historyStart?: string;
   // Also read spend, impressions and clicks by campaign and day.
   campaigns?: boolean;
+  orderCosts?: boolean;
+  adBids?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
@@ -1697,7 +1699,7 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
-  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
+  // First day of the ShopifyQL reports in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
   // Also sync sales: one row per sale of every order's agreements.
   sales?: boolean;

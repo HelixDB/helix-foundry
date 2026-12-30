@@ -1,9 +1,11 @@
 package connector
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+	"golang.org/x/time/rate"
 )
 
 // Kinds that read a Microsoft service as the customer's own Entra app
@@ -132,4 +135,78 @@ func (a *entraApp) refusal(answer *oauth2.RetrieveError) error {
 	}
 	return refused(answer, "Microsoft refused the app a token (%s); check its tenant ID, client ID and client secret",
 		cmp.Or(code, answer.ErrorCode, answer.Response.Status))
+}
+
+// entraCall is how a client of an API behind an Entra app (Graph, Power BI,
+// Fabric) sends a request: paced, with the app's token, and retried.
+type entraCall struct {
+	http *http.Client
+	app  *entraApp
+	pace *rate.Limiter
+	// extra goes on every attempt, such as Teams' Prefer.
+	extra http.Header
+	// refreshOnce asks for a new token after a 401 even when the retries
+	// are spent; without it, a 401 past them is the answer.
+	refreshOnce bool
+	// unreachable words no answer; throttled a rate limit that outlasted
+	// the retries, with when to try again.
+	unreachable func(error) error
+	throttled   func(http.Header) error
+}
+
+// send sends one request to target with the token each attempt holds. It
+// retries a 429 or a 5xx after Retry-After, and a 401 once, at once, under a
+// new token. A rate limit that outlasts the retries is refused (throttled);
+// no answer is unreachable.
+func (c entraCall) send(ctx context.Context, method, target string, payload []byte) (int, http.Header, []byte, error) {
+	rejected := ""
+	for attempt := 0; ; attempt++ {
+		if err := c.pace.Wait(ctx); err != nil {
+			return 0, nil, nil, err
+		}
+		token, err := c.app.tokenFor(ctx, rejected)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		if c.extra != nil {
+			req.Header = c.extra.Clone()
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		status, header, body, err := func() (int, http.Header, []byte, error) {
+			res, err := c.http.Do(req)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+			defer res.Body.Close()
+			body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+			return res.StatusCode, res.Header, body, err
+		}()
+		switch {
+		case ctx.Err() != nil:
+			return 0, nil, nil, ctx.Err()
+		case err != nil:
+			return 0, nil, nil, c.unreachable(err)
+		case status == http.StatusUnauthorized && rejected == "" && (c.refreshOnce || attempt < maxRetries):
+			rejected = token
+			continue
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
+			select {
+			case <-ctx.Done():
+				return 0, nil, nil, ctx.Err()
+			case <-time.After(retryBackoff(attempt, header.Get("Retry-After"))):
+			}
+			continue
+		case status == http.StatusTooManyRequests:
+			return 0, nil, nil, c.throttled(header)
+		}
+		return status, header, body, nil
+	}
 }

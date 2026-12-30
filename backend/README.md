@@ -13,7 +13,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | `pb/` | The API's shape: `.proto` files under `pb/proto`, generated Go and swagger under `pb/gen` (committed). |
 | `integration/` | The same operations as MCP tools and HTTP Ask, for outside agents. |
 | `store/` | All SQL, one file per area; `store/model` the row types, `store/migrations` every table. |
-| `server/` | Everything that runs as a process. `api/`: the handlers of every route, one file per area, which a host mounts on its own server. `workers/`: the background workers, one folder each (sync, document, ontology, graph, ask, agent, automation, enrichment, heal, notify, slack), listed in `workers.go`, with `kit`, the scaffolding each is built on. `services/`: the two other roles, `foundry-events` (the public HTTP door) and `foundry-read` (reads of a load). `endpoint` is the gRPC server, gateway and health checks a service runs on. |
+| `server/` | Everything that runs as a process. `api/`: the handlers of every route, one file per area, which a host mounts on its own server. `workers/`: the background workers, one folder each (sync, document, ontology, graph, ask, agent, automation, enrichment, heal, notify, slack), listed in `workers.go`, with `kit`, the scaffolding each is built on: the poll loop, the claim loop over a worker's slots (`Drain`) and the lease it holds on a job (`Lease`). `services/`: the two other roles, `foundry-events` (the public HTTP door) and `foundry-read` (reads of a load). `endpoint` is the gRPC server, gateway and health checks a service runs on. |
 | `cmd/foundry/` | The standalone binary: the API and every worker in one process. `reference.yaml` lists every setting an install reads, with its defaults; `foundry.yaml` is what the image ships. |
 | `config/` | Every setting, under fixed keys, a file per area. `reference.yaml` lists them all with their defaults, written from the code (`go test ./config -run TestReference -update`); `cmd/foundry/reference.yaml` is the same for a standalone or team install, with its own settings. |
 
@@ -125,7 +125,15 @@ There is no merchant-wide list for Checkout Orders v2, Payments v2 payment
 details, or payout batches/items. Invoicing, Subscriptions and other product
 APIs have separate app grants and are not merchant reporting tables. PayPal
 payment subjects, notes, payer identities, addresses and dispute messages and
-evidence are not stored. There are no payment, payout or dispute writes.
+evidence are not stored: only fields named in an allowlist are kept, so buyer
+names, emails and IDs, notes, descriptions written by the buyer and documents
+are dropped. Transactions include optional amounts (discount, tax, shipping,
+insurance, tip, credit fees), references, instrument types, cart lines and
+incentives. Disputes include deadlines, fund movements, offers, adjudications,
+refunds, disputed items, evidence metadata and the sender and time of messages.
+Lists and objects stay on their parent row and add no rows to it. These are
+reporting fields, not separate ledger entries. There are no payment, payout or
+dispute writes.
 
 ## Run it
 
@@ -460,7 +468,8 @@ Connect using an organization-level [advanced access token](https://docs.mollie.
 - `settlements` is the paginated history. `current_settlements` is a replacement snapshot of `/settlements/open` and `/settlements/next`; it is not history. When both responses name the same ID, the latest row names both endpoints. Mollie can return the literal aliases `open` and `next` instead of a historical ID. Distinct aliases cannot establish distinct payouts; never sum these observations or add them to settlement history.
 - `settlement_payments` and `settlement_captures` expose separate memberships. The [settlement payments endpoint](https://docs.mollie.com/reference/list-settlement-payments) does not return capture-based payments such as Klarna. A settlement capture retains its own amount (and settlement amount when provided), and joins to the original payment by `payment_id`. The method comes from the embedded payment or a read by ID, never from a description. Do not sum payment totals with capture amounts.
 - `balances` holds available and pending amounts. `balance_transactions` retains initial and result amounts, deductions and linked IDs from the transaction context. Amounts are numbers paired with their currency; there is no conversion or rounding. Mollie's documentation shows a balance's transactions newest first but doesn't promise it: a change read stops at the first one older than its seven-day replay, and the table's daily full read brings in any listed out of that order.
-- Refunds and chargebacks have their own lists and settlement memberships, and `invoices` holds Mollie’s invoices to the merchant. Other Mollie resources are not read.
+- Refunds and chargebacks have their own lists and settlement memberships, and `invoices` holds Mollie’s invoices to the merchant.
+- `disputes`, `payouts` and `unmatched_credit_transfers` each need their own read scope. A list Mollie refuses or answers unreadably (a bad row ID, page link or field shape) fails alone and keeps its stored rows; in the other tables such an answer fails the sync. A rate limit or an outage fails the sync. Recipients, free text, bank details and remittance information are not imported. Do not add payout and settlement amounts. Other Mollie resources are not read.
 - Reads follow server cursors without a local date cutoff. Collection retention must be checked with the provider before assuming a complete historical window.
 
 The connector does not create reports or other resources, and does not import file contents or customer contact fields.

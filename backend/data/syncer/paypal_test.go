@@ -73,7 +73,7 @@ func TestPayPalSnapshot(t *testing.T) {
 				fmt.Fprint(w, `{"total_items":10001,"total_pages":10001,"page":1,"transaction_details":[]}`)
 				return
 			}
-			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info" || q.Get("balance_affecting_records_only") != "Y" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-token" || q.Get("fields") != "transaction_info,cart_info,incentive_info" || q.Get("balance_affecting_records_only") != "Y" || (q.Get("start_date") != start.Format(time.RFC3339) || q.Get("end_date") != boundary) && (q.Get("start_date") != boundary || q.Get("end_date") != end.Format(time.RFC3339)) {
 				t.Error("unexpected transaction search scope")
 				w.WriteHeader(400)
 				return
@@ -127,6 +127,9 @@ func TestPayPalSnapshot(t *testing.T) {
 	}
 	if strings.Count(all, `"invoice_id":"ORDER 7"`) != 1 || strings.Count(all, `"paypal_reference_id":"SYN-PAY","paypal_reference_id_type":"TXN"`) != 1 || strings.Count(all, `"paypal_reference_id":null`) != 500 {
 		t.Fatal("missing a refund's payment and invoice")
+	}
+	if strings.Count(all, `"discount_amount":null`) != len(rows) || strings.Count(all, `"cart_items":null`) != len(rows) {
+		t.Fatal("transactions without optional reporting data did not store nulls")
 	}
 	balances := strings.Join(f.snapshotRows(t, "balances"), "\n")
 	if !strings.Contains(balances, `"available_balance":0.75`) || !strings.Contains(balances, `"withheld_balance":0.25`) || !strings.Contains(balances, `"currency_code":"JPY"`) {

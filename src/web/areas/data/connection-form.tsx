@@ -400,14 +400,15 @@ function ShopifyFields({
         />
       </label>
       <label>
-        Sessions history start (optional)
+        Reports history start (optional)
         <input
           type="date"
           value={form.historyStart}
           onChange={(e) => update("historyStart", e.target.value)}
         />
         <small>
-          Defaults to two years back; only daily sessions use this date.
+          Defaults to two years back; only the ShopifyQL reports (daily
+          sessions, sales and taxes, monthly inventory) use this date.
         </small>
       </label>
       <div className="span2 selection-row">
@@ -1484,6 +1485,25 @@ export function ConnectionForm({
                   </small>
                 </span>
               </label>
+              {(
+                [
+                  ["orderCosts", "Order discounts and fees"],
+                  ["adBids", "Ad and ad set bids"],
+                ] as const
+              ).map(([key, label]) => (
+                <label className="checkbox" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={form[key]}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setForm((f) => ({ ...f, [key]: checked }) as Form);
+                      setDirty(true);
+                    }}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
             </div>
           </>
         )}

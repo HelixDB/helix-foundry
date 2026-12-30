@@ -866,3 +866,62 @@ func TestRESTWindowKeepsChildrenOfOlderParents(t *testing.T) {
 		}
 	}
 }
+
+// A child that fails, or a cancelled sync, aborts the children still in
+// flight and publishes none of the rows already read.
+func TestRESTAbortsChildrenInFlight(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{{"a child fails", false}, {"the sync is cancelled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bad atomic.Bool
+			blocked, answered, aborted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := restFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/tickets":
+					fmt.Fprint(w, `[{"id":1},{"id":2},{"id":3}]`)
+				case !bad.Load():
+					fmt.Fprint(w, `[{"id":1}]`)
+				case r.URL.Path == "/tickets/1/messages":
+					fmt.Fprint(w, `[{"id":2}]`)
+					close(answered)
+				case r.URL.Path == "/tickets/2/messages":
+					close(blocked)
+					select {
+					case <-r.Context().Done():
+						close(aborted)
+					case <-time.After(10 * time.Second):
+					}
+				default:
+					<-blocked
+					<-answered
+					if tc.cancel {
+						cancel()
+						<-r.Context().Done()
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}, `{"url":"https://helpdesk.example","auth":"bearer",
+			  "root":{"name":"tickets","path":"/tickets","key":["id"]},
+			  "child":{"name":"messages","path":"/tickets/{id}/messages","key":["id"]}}`)
+			f.run(t, "initial")
+			before := f.published()
+			bad.Store(true)
+			if _, err := f.syncer.Run(ctx, newSync("bad")); err == nil {
+				t.Fatal("the sync succeeded")
+			}
+			select {
+			case <-aborted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the child in flight was not aborted")
+			}
+			if !reflect.DeepEqual(f.published(), before) {
+				t.Fatal("a partial read changed a published table")
+			}
+		})
+	}
+}

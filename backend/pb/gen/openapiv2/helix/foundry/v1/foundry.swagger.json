@@ -21760,7 +21760,7 @@
         },
         "historyStart": {
           "type": "string",
-          "description": "First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
+          "description": "First day of the ShopifyQL reports (daily_sessions, daily_sales,\ndaily_sales_taxes; monthly_inventory from that day's month) in the store's\ntime zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
         },
         "sales": {
           "type": "boolean",
@@ -22042,6 +22042,14 @@
         "campaigns": {
           "type": "boolean",
           "description": "Also read spend, impressions and clicks by campaign and day, two\nrequests a day of history at every sync."
+        },
+        "orderCosts": {
+          "type": "boolean",
+          "description": "Also read order discounts and fees, one row per order."
+        },
+        "adBids": {
+          "type": "boolean",
+          "description": "Also read ad and ad set bids by day."
         }
       },
       "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."

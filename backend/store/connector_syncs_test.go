@@ -115,6 +115,8 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, again, "it is due at once")
 		assert.Equal(t, 1, again.Attempts, "the stopped attempt is not counted")
+		assert.False(t, claimed.Reclaimed)
+		assert.True(t, again.Reclaimed, "though it began the sync")
 	})
 
 	// A retry's error says why the attempt before failed and that the sync
@@ -553,6 +555,33 @@ func TestConnectorTables(t *testing.T) {
 			SyncedAt: time.Now(),
 		}
 	}
+
+	// A table published owing a full read owes it until the sync's end settles it.
+	t.Run("settles a table only with the sync's end", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		reconciled := func() *time.Time {
+			t.Helper()
+			tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+			require.NoError(t, err)
+			require.Len(t, tables, 1)
+			return tables[0].ReconciledAt
+		}
+		first := claim(t, db, "1", "worker-1", time.Minute)
+		full := table("customers", "1", first)
+		full.ReconciledAt = &full.SyncedAt
+		require.NoError(t, db.UpsertConnectorTable(ctx, full, nil, "worker-1"))
+		require.NotNil(t, reconciled())
+		short := table("customers", "2", first)
+		require.NoError(t, db.UpsertConnectorTable(ctx, short, nil, "worker-1"))
+		require.Nil(t, reconciled(), "the write that publishes it owes the read")
+
+		ended := model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: "incomplete", Settled: []string{"customers"}}
+		require.ErrorIs(t, db.FinishConnectorSync(ctx, first.ID, "worker-2", ended), store.ErrNotFound)
+		require.Nil(t, reconciled(), "a lost lease settles nothing")
+		require.NoError(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", ended))
+		require.NotNil(t, reconciled())
+	})
 
 	// A new sync replaces the table's snapshot pointer rather than adding a row.
 	t.Run("upserts the latest snapshot per table", func(t *testing.T) {

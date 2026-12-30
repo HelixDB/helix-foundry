@@ -2428,6 +2428,8 @@ export type ConnectionForm =
       // YYYY-MM-DD; blank is a year before the connection is made.
       historyStart: string;
       campaigns: boolean;
+      orderCosts: boolean;
+      adBids: boolean;
     }
   | {
       kind: "granola";
@@ -2885,6 +2887,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         timezone: "",
         historyStart: "",
         campaigns: false,
+        orderCosts: false,
+        adBids: false,
       };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -3305,6 +3309,8 @@ export function formFromConfig(
         timezone: tw.timezone || "",
         historyStart: tw.historyStart || "",
         campaigns: !!tw.campaigns,
+        orderCosts: !!tw.orderCosts,
+        adBids: !!tw.adBids,
       };
     }
     case "klaviyo": {
@@ -4205,6 +4211,8 @@ export function toConfig(
           timezone: form.timezone.trim(),
           ...(form.historyStart ? { historyStart: form.historyStart } : {}),
           ...(form.campaigns ? { campaigns: true } : {}),
+          ...(form.orderCosts ? { orderCosts: true } : {}),
+          ...(form.adBids ? { adBids: true } : {}),
         },
       };
     case "sevdesk":
