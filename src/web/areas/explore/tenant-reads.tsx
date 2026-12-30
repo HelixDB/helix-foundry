@@ -19,6 +19,8 @@ import {
   RATE_LIMIT_RETRY_DELAYS_MS,
   type RequestLimiter,
 } from "./explorer/lib/request-limiter";
+import { KeptGraphs } from "./explorer/lib/kept-graphs";
+import { useWorkspace } from "../../ui";
 
 // The gateway limits how often a database is read, by the workspace's plan
 // (the ontology's queryLimit), whoever reads it. So every page of an ontology reads its database through one
@@ -103,12 +105,17 @@ export function tenantReads(
   };
 }
 
-const TenantReadsContext = createContext<TenantReads | null>(null);
+const TenantReadsContext = createContext<
+  (TenantReads & { graphs: KeptGraphs }) | null
+>(null);
 
 /**
  * Gives the pages under it one limiter for `database`, paced by its plan's
  * `queryLimit`; a limit that changes (a plan bought, or one read later)
- * repaces the limiter they already hold.
+ * repaces the limiter they already hold. It also holds the graphs the
+ * Explorer left (./explorer/lib/kept-graphs.ts), and starts with none
+ * whenever the database, the workspace, the user or what they may read
+ * changes, so none outlives the access it was read with.
  */
 export function TenantReadsProvider({
   database: { tenantId, createdAt },
@@ -119,7 +126,7 @@ export function TenantReadsProvider({
   queryLimit?: FoundryOntology["queryLimit"];
   children: ReactNode;
 }) {
-  const value = useMemo(
+  const reads = useMemo(
     () =>
       tenantReads(
         { kind: "tenant", tenantId, createdAt },
@@ -129,8 +136,14 @@ export function TenantReadsProvider({
     [tenantId, createdAt],
   );
   useEffect(
-    () => value.limiter.pace(pacingFor(queryLimit)),
-    [value, queryLimit?.requestsPerSecond, queryLimit?.burst],
+    () => reads.limiter.pace(pacingFor(queryLimit)),
+    [reads, queryLimit?.requestsPerSecond, queryLimit?.burst],
+  );
+  const { id: ws, user, role, queryRead, grantee, granted } = useWorkspace(),
+    access = JSON.stringify([ws, user.id, role, queryRead, grantee, granted]);
+  const value = useMemo(
+    () => ({ ...reads, graphs: new KeptGraphs() }),
+    [reads, access],
   );
   return (
     <TenantReadsContext.Provider value={value}>
@@ -140,7 +153,7 @@ export function TenantReadsProvider({
 }
 
 /** The ontology's database's reads. Only valid inside <TenantReadsProvider>. */
-export function useTenantReads(): TenantReads {
+export function useTenantReads(): TenantReads & { graphs: KeptGraphs } {
   const reads = useContext(TenantReadsContext);
   if (!reads) throw new Error("useTenantReads outside an ontology's pages");
   return reads;

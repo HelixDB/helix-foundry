@@ -28,6 +28,7 @@ import {
   hiddenNodeIds,
   indexLabels,
   initialExplorerState,
+  restingState,
   labelKey,
   connectCost,
   connectCostFloor,
@@ -51,6 +52,7 @@ import {
   type QueryFailure,
   type SideCursor,
 } from "./lib/graph-store";
+import type { GraphSnapshot } from "./lib/kept-graphs";
 import { extractGraphFromResult, nodeKey } from "./lib/normalize";
 import {
   moreRing,
@@ -78,6 +80,7 @@ import {
   PROBE_SLOW_MS,
   extendShape,
   fallbackShape,
+  mergeLabelStats,
   fetchesEdgeProperties,
   isLargeProbe,
   isLightShape,
@@ -172,6 +175,10 @@ export interface UseExplorerGraphOptions {
   exclude?: LabelExclusion;
   /** Whether a node is one the reader is on (selected): the first view's dots don't leave under them. */
   inUse?: (nodeId: string) => boolean;
+  /** The graph to start from, as this explorer left it (./lib/kept-graphs.ts); read once. */
+  kept?: GraphSnapshot | null;
+  /** The load's ended jobs: what a graph read now holds. Null while they aren't known. */
+  revision?: string | null;
 }
 
 export type ExpandDirection = "both" | "out" | "in";
@@ -210,6 +217,12 @@ export interface ShowResultOutcome {
 
 export interface ExplorerGraph {
   state: ExplorerState;
+  /**
+   * The graph as it is, to come back to; null while it isn't worth it (its
+   * first links aren't in, or nothing is on the canvas) or a job on the load
+   * ended since it was read.
+   */
+  snapshot(): GraphSnapshot | null;
   /** What the canvas draws: hidden labels and nodes filtered out. Stable while nothing changes. */
   visible: GraphData;
   /** Label counts for the rail: the counted labels, plus labels loaded since (count unknown). */
@@ -360,6 +373,19 @@ function haltsBoot(failure: QueryFailure): boolean {
   );
 }
 
+/**
+ * Failures of a kept graph's first read that say its reader can't read the
+ * database now: the graph goes. Any other (a busy database, a lost
+ * connection) leaves it, with its counts' retry.
+ */
+const UNREADABLE = new Set<QueryFailure["kind"]>([
+  "forbidden",
+  "not_found",
+  "unauthenticated",
+  "disabled",
+  "starting",
+]);
+
 /** The notice that offers to connect nodes the explorer didn't connect on its own. */
 const CONNECT_NOTICE_ID = "connect-skipped";
 /** The warning before connecting nodes that are large (or of unknown size), once "Connect" checked them. */
@@ -456,11 +482,15 @@ export function useExplorerGraph(
   options: UseExplorerGraphOptions,
 ): ExplorerGraph {
   const { storageKey } = options;
-  const [state, setState] = useState<ExplorerState>(() =>
-    initialExplorerState(
-      readStored(hiddenLabelsKey(storageKey), asStringArray) ?? [],
-    ),
-  );
+  const [kept] = useState(options.kept ?? null);
+  const [state, setState] = useState<ExplorerState>(() => {
+    // Hidden labels are the database's: another load's explorer may have
+    // changed them since.
+    const hidden = readStored(hiddenLabelsKey(storageKey), asStringArray) ?? [];
+    return kept
+      ? { ...kept.state, hiddenLabels: new Set(hidden) }
+      : initialExplorerState(hidden);
+  });
   const stateRef = useRef(state);
   const optionsRef = useRef(options);
   useLayoutEffect(() => {
@@ -1244,8 +1274,8 @@ export function useExplorerGraph(
    * far, the nodes read around already, and the outermost ring, which "Show
    * more" reads around next. Reset by every boot.
    */
-  const seedingRef = useRef(newSeedingState());
-  const [canShowMore, setCanShowMore] = useState(false);
+  const seedingRef = useRef(kept?.seeding ?? newSeedingState());
+  const [canShowMore, setCanShowMore] = useState(kept?.canShowMore ?? false);
 
   /** The seeding's reads and writes, through this explorer, until `alive` says otherwise. */
   const seedingIO = useCallback(
@@ -1395,16 +1425,16 @@ export function useExplorerGraph(
    * unknown size), keyed `${nodeId}|${side}`: later pages of those sides don't
    * ask again, but another side does. Forgotten on a refresh and on Clear.
    */
-  const confirmedSidesRef = useRef(new Set<string>());
+  const confirmedSidesRef = useRef(new Set(kept?.confirmedSides));
 
   /** Labels counted (or tried) since the boot, keyed `node:`/`edge:`, so late counting asks about each once. */
-  const countedRef = useRef(new Set<string>());
+  const countedRef = useRef(new Set(kept?.counted));
   /**
    * Labels a counts request left out (over its per-side cap), keyed like
    * countedRef: counted in the background in capped requests of their own,
    * outside the budget for labels seen later, so all of them get counted.
    */
-  const backlogRef = useRef(new Set<string>());
+  const backlogRef = useRef(new Set(kept?.backlog));
   const lateCountsRef = useRef(0);
   /** A background count is in flight or waiting to retry: the next batch waits for it. */
   const lateBusyRef = useRef(false);
@@ -1440,6 +1470,13 @@ export function useExplorerGraph(
     [],
   );
 
+  /** The load's ended jobs when what is on the canvas was read; the first ones known, if it began before. */
+  const revisionRef = useRef(kept?.revision ?? null);
+  const { revision = null } = options;
+  useEffect(() => {
+    revisionRef.current ??= revision;
+  }, [revision]);
+
   /**
    * The first view: the load's labels (its version's types and links, and
    * Foundry's own when shown), counted in the load from their bitmaps with
@@ -1459,6 +1496,7 @@ export function useExplorerGraph(
     lateCountsRef.current = 0;
     lateBusyRef.current = false;
     lateFailuresRef.current = 0;
+    revisionRef.current = optionsRef.current.revision ?? null;
     dispatch({
       type: "boot",
       noAccess: canRead === false,
@@ -1498,20 +1536,115 @@ export function useExplorerGraph(
     if (alive()) dispatch({ type: "first-view", at: "settled" });
   }, [abortAll, countLabels, dispatch, markCounted, seedFirstView]);
 
+  /**
+   * Goes on from a kept graph: it shows as it was left, while one cheap read
+   * counts the load's labels again. That read also says whether the reader
+   * still reads the database: refused, the graph goes. A first view left
+   * before its end gets the rest of it.
+   */
+  const resume = useCallback(async () => {
+    const generation = (generationRef.current += 1);
+    const alive = () => generation === generationRef.current;
+    const { layout, exclude } = optionsRef.current;
+    const labels = loadLabels(layout, exclude);
+    const counted = await countLabels(labels, { probe: false });
+    if (!counted || !alive()) return;
+    if (counted.kind === "failed") {
+      if (!UNREADABLE.has(counted.failure.kind))
+        return dispatch({ type: "overview/failed", failure: counted.failure });
+      generationRef.current += 1;
+      abortAll();
+      dispatch({ type: "boot", noAccess: false });
+      return dispatch({
+        type: "boot/failed",
+        failure: counted.failure,
+        stage: "labels",
+      });
+    }
+    // The load was emptied meanwhile.
+    if (!counted.stats.nodeLabels.length) return boot();
+    const asked = countedLabels(labels),
+      before = stateRef.current.overview.stats;
+    markCounted(asked);
+    dispatch({
+      type: "overview/loaded",
+      // Labels counted since the boot, which this read didn't ask about.
+      stats: before
+        ? mergeLabelStats(counted.stats, {
+            ...before,
+            nodeLabels: before.nodeLabels.filter(
+              (entry) => !asked.nodes.includes(entry.label),
+            ),
+            edgeLabels: before.edgeLabels.filter(
+              (entry) => !asked.edges.includes(entry.label),
+            ),
+          })
+        : counted.stats,
+    });
+    if (layout && stateRef.current.firstView !== "settled") {
+      const room = SEEDING.budget - stateRef.current.store.nodes.size;
+      await moreRing(
+        seedingIO(alive),
+        seedingRef.current,
+        layout,
+        stateRef.current.shape,
+        Math.max(0, room),
+      );
+      if (!alive()) return;
+      setCanShowMore(seedingRef.current.frontier.length > 0);
+    }
+    dispatch({ type: "first-view", at: "settled" });
+  }, [abortAll, boot, countLabels, dispatch, markCounted, seedingIO]);
+
+  const snapshot = useCallback((): GraphSnapshot | null => {
+    const now = stateRef.current,
+      readAt = revisionRef.current;
+    if (
+      now.phase !== "ready" ||
+      now.firstView === "drawing" ||
+      !now.store.nodes.size ||
+      readAt === null ||
+      readAt !== (optionsRef.current.revision ?? null)
+    )
+      return null;
+    // A label whose count was still out is counted again.
+    const counted = new Set(countedRef.current),
+      listed = railLabels(now);
+    for (const { label, count } of listed.nodes)
+      if (count === null) counted.delete(countedKey("node", label));
+    for (const { label, count } of listed.edges)
+      if (count === null) counted.delete(countedKey("edge", label));
+    return {
+      state: restingState(now),
+      revision: readAt,
+      seeding: seedingRef.current,
+      canShowMore: seedingRef.current.frontier.length > 0,
+      counted,
+      backlog: backlogRef.current,
+      confirmedSides: confirmedSidesRef.current,
+    };
+  }, []);
+
   // Boot on mount and whenever the database, the load, its version or read
-  // access changes.
+  // access changes; a kept graph goes on from where it was instead, until
+  // one of those changes.
   const exclusion = options.exclude;
   const layoutKey = options.layout
     ? `${options.layout.types.join(",")}|${options.layout.links.map((l) => l.name).join(",")}`
     : "";
   const bootKey = `${storageKey}|${options.scope.id}|${layoutKey}|${String(options.canRead)}|${exclusion ? `${exclusion.nodePrefix}|${exclusion.edgePrefix}` : ""}`;
+  const resumesRef = useRef(kept ? bootKey : null);
   useEffect(() => {
-    void boot();
+    if (resumesRef.current === bootKey) void resume();
+    else {
+      resumesRef.current = null;
+      void boot();
+    }
     return () => {
       generationRef.current += 1;
       abortAll();
     };
-  }, [bootKey, boot, abortAll]);
+  }, [bootKey, boot, resume, abortAll]);
 
   // Hidden labels are remembered per database.
   const hiddenLabels = state.hiddenLabels;
@@ -2728,6 +2861,7 @@ export function useExplorerGraph(
   return useMemo(
     () => ({
       state,
+      snapshot,
       visible,
       labels,
       refresh,
@@ -2760,6 +2894,7 @@ export function useExplorerGraph(
     }),
     [
       state,
+      snapshot,
       visible,
       labels,
       refresh,

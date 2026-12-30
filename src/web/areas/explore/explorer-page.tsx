@@ -20,7 +20,7 @@ import {
   useLoadSelection,
 } from "../ontology/load-selection";
 import { loadVersion, shortDate, versionLayout } from "../ontology/model";
-import { ontologyQueries } from "../ontology/queries";
+import { jobsSeen, ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { DiffPanel } from "./compare-panel";
 import { useReadAccess } from "./graph-reader";
@@ -97,7 +97,7 @@ function LoadExplorer({
   const { id: ws, slug, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
-    { limiter } = useTenantReads();
+    { limiter, graphs } = useTenantReads();
   const tenantId = ontology.tenantId || "",
     createdAt = ontology.createdAt;
   const target = useMemo<DatabaseQueryTarget>(
@@ -111,6 +111,7 @@ function LoadExplorer({
     loads.find((l) => l.current)?.versionId ||
     ontology.currentVersionId ||
     "";
+  const listed = loads.find((l) => l.id === load.id);
   const { naming } = useNaming(versionId);
   // A version split into subgraphs lists its labels by subgraph.
   const labelGroups = useMemo(() => groupsOf(naming) ?? undefined, [naming]);
@@ -223,6 +224,16 @@ function LoadExplorer({
       caption={caption}
       internalProperty={internalProperty}
       internalLabels={FOUNDRY_INTERNALS}
+      // A compare's sides aren't kept: the page is the diff.
+      keep={
+        frame.kind === "page"
+          ? {
+              graphs,
+              key: `${tenantId}|${load.id}|${versionId}`,
+              revision: listed ? jobsSeen([listed]).done.join() : null,
+            }
+          : undefined
+      }
     />
   );
 }

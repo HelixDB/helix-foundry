@@ -1082,6 +1082,30 @@ export interface ExplorerState {
 
 export const ACTIVITY_LIMIT = 50;
 
+/**
+ * The state as it rests with nothing in flight, for a graph kept to come
+ * back to: requests under way when it was left are cancelled, and what they
+ * would have said is asked again when it is wanted.
+ */
+export function restingState(state: ExplorerState): ExplorerState {
+  const rest = (status: OpStatus): OpStatus =>
+    status === "loading" ? "ready" : status;
+  return {
+    ...state,
+    overview: { ...state.overview, status: rest(state.overview.status) },
+    sample: { ...state.sample, status: rest(state.sample.status) },
+    labelPages: Object.fromEntries(
+      Object.entries(state.labelPages).map(([label, page]) => [
+        label,
+        page.status === "loading" ? { ...page, status: "idle" as const } : page,
+      ]),
+    ),
+    degreeStatus: new Map(),
+    pending: new Map(),
+    activity: state.activity.filter((entry) => entry.elapsedMs !== null),
+  };
+}
+
 export function initialExplorerState(
   hiddenLabels: Iterable<string> = [],
 ): ExplorerState {

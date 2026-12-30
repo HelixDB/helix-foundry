@@ -167,6 +167,8 @@ export class ForceLayout {
   private dragging: string | null = null;
   /** Spacing multiplier: 1.6 for a handful of nodes, easing to 1 past a few hundred. */
   private spread = 1;
+  /** How warm the first graph starts: 1, or as warm as a kept one was left. */
+  private firstAlpha = 1;
   private readonly random: () => number;
 
   constructor(random: () => number = Math.random) {
@@ -191,6 +193,24 @@ export class ForceLayout {
       .force("anchor", forceAnchors(ANCHOR_STRENGTH))
       .stop();
     this.sim.alpha(0);
+  }
+
+  /**
+   * Starts from a layout left earlier: its nodes come back where they were,
+   * and no warmer than it was.
+   */
+  restore(positions: ReadonlyMap<string, XY>, alpha: number): void {
+    for (const [id, p] of positions) this.remember(id, p);
+    this.firstAlpha = alpha;
+  }
+
+  /** Where every node is, and was when it left. */
+  positions(): Map<string, XY> {
+    const all = new Map(this.remembered);
+    for (const n of this.nodes)
+      if (n.x !== undefined && n.y !== undefined)
+        all.set(n.id, { x: n.x, y: n.y });
+    return all;
   }
 
   /**
@@ -330,8 +350,10 @@ export class ForceLayout {
     }
     if (structureChanged) {
       this.structureVersion++;
-      if (prevCount === 0) this.sim.alpha(1);
-      else this.reheat(fresh.length > 0 ? REHEAT_ADDED : REHEAT_CHANGED);
+      if (prevCount === 0) {
+        this.sim.alpha(this.firstAlpha);
+        this.firstAlpha = 1;
+      } else this.reheat(fresh.length > 0 ? REHEAT_ADDED : REHEAT_CHANGED);
     }
     if (nodes.length === 0) this.sim.alpha(0);
 
@@ -619,9 +641,16 @@ export function useGraphSimulation(
     /** World point that nodes with nothing to attach to gather around: the viewport center. */
     spawnCenter: () => XY;
     onSync?: (result: SyncResult) => void;
+    /** A layout left earlier, to start from. */
+    start?: { positions: ReadonlyMap<string, XY>; alpha: number } | null;
   },
 ): ForceLayout {
-  const [layout] = useState(() => new ForceLayout());
+  const [layout] = useState(() => {
+    const made = new ForceLayout();
+    if (options.start)
+      made.restore(options.start.positions, options.start.alpha);
+    return made;
+  });
   const optionsRef = useRef(options);
   useLayoutEffect(() => {
     optionsRef.current = options;

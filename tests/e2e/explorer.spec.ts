@@ -1,11 +1,14 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import {
+  CONTRACT,
   expect,
+  file,
   loadContracts,
   mock,
   readName,
   signIn,
   test,
+  uploadInData,
 } from "./support/mock";
 
 // The Explorer's layout, opened from an ontology's Explorer link: a slim bar
@@ -325,4 +328,168 @@ test("draws its first dots with its first two reads, then the links", async ({
     "explorer_seed_probe",
     "explorer_ring",
   ]);
+});
+
+/** How many pixels of two PNGs of one size (base64) differ beyond an antialiased edge's rounding. */
+const differing = (page: Page, a: string, b: string) =>
+  page.evaluate(
+    async (pngs) => {
+      const [x, y] = await Promise.all(
+        pngs.map(async (png) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${png}`;
+          await image.decode();
+          const context = new OffscreenCanvas(
+            image.width,
+            image.height,
+          ).getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height).data;
+        }),
+      );
+      let count = 0;
+      for (let i = 0; i < x!.length; i += 4)
+        if ([0, 1, 2].some((c) => Math.abs(x![i + c]! - y![i + c]!) > 24))
+          count += 1;
+      return count;
+    },
+    [a, b],
+  );
+
+test("comes back to the graph as it was left, and reads it again after Reload", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  let sent: string[] = [],
+    refuse: ((route: Route) => Promise<void>) | null = null;
+  await page.route("**/databases:query-read", async (route) => {
+    sent.push(readName(route.request()));
+    await (refuse ? refuse(route) : route.continue());
+  });
+  await page.goto(X);
+  const jump = page.getByRole("combobox", { name: "Jump to a node" }),
+    inspector = page.getByRole("complementary", { name: "Inspector" }),
+    subject = inspector.locator(".ex-subject-title"),
+    area = page.locator(".ex-canvas-area");
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible({
+    timeout: 20_000,
+  });
+  // A node the first view doesn't hold, so what is on the canvas is the
+  // reader's own.
+  await jump.fill("Yarrowby");
+  await jump.press("Enter");
+  await page
+    .getByRole("option", { name: /Yarrowby Farms LLC/ })
+    .first()
+    .click();
+  await expect(subject).toHaveText("Yarrowby Farms LLC");
+  await expect(inspector).toContainText("billed_to");
+  await page.mouse.move(0, 0);
+  // Its picture once it holds still: the nodes' places and the camera.
+  const canvas = page.locator(".ex-canvas-surface"),
+    picture = async () => (await canvas.screenshot()).toString("base64");
+  const still = async () => {
+    let last = "";
+    await expect
+      .poll(
+        async () => {
+          const now = await picture(),
+            same = now === last;
+          last = now;
+          return same;
+        },
+        { intervals: [500], timeout: 20_000 },
+      )
+      .toBe(true);
+    return last;
+  };
+  const left = await still(),
+    held = (await graph(page).getAttribute("aria-label"))!;
+
+  // Its page, then Back: the same picture, with one read (the counts, which
+  // say too that the database is still the reader's).
+  await inspector.getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitem", { name: /Open its page/ }).click();
+  await expect(page).toHaveURL(/\/entities\//);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Yarrowby Farms LLC" }),
+  ).toBeVisible();
+  sent = [];
+  await page.goBack();
+  await expect(graph(page)).toHaveAttribute("aria-label", held);
+  await expect(subject).toHaveText("Yarrowby Farms LLC");
+  await page.mouse.move(0, 0);
+  expect(await differing(page, left, await still())).toBe(0);
+  expect(sent).toEqual(["explorer_label_counts"]);
+
+  // Records and back too.
+  await page.getByRole("radio", { name: "Records" }).click();
+  await expect(page.getByRole("list", { name: "Types" })).toBeVisible();
+  sent = [];
+  await page.getByRole("radio", { name: "Graph" }).click();
+  await expect(graph(page)).toHaveAttribute("aria-label", held);
+  await expect(subject).toHaveText("Yarrowby Farms LLC");
+  await expect.poll(() => sent).toEqual(["explorer_label_counts"]);
+
+  // Reload reads it from the start, and that graph is the one kept.
+  await page.getByRole("button", { name: "Reload from the database" }).click();
+  await expect.poll(() => sent).toContain("explorer_seed_candidates");
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(area).toHaveAttribute("data-isolated", "0");
+  const reloaded = (await graph(page).getAttribute("aria-label"))!;
+  expect(reloaded).not.toBe(held);
+
+  // Someone who may no longer read the database sees none of it.
+  await page.getByRole("radio", { name: "Records" }).click();
+  await expect(page.getByRole("list", { name: "Types" })).toBeVisible();
+  refuse = (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ code: 7, message: "permission denied" }),
+    });
+  await page.getByRole("radio", { name: "Graph" }).click();
+  await expect(
+    page.getByRole("heading", {
+      name: "You don’t have read access to this database",
+    }),
+  ).toBeVisible();
+  await expect(graph(page)).toHaveCount(0);
+});
+
+test("reads the graph again once a job on its load ended while it was left", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto(X);
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible({
+    timeout: 20_000,
+  });
+  const labels = page.getByRole("complementary", { name: "Labels" });
+  await expect(labels).not.toContainText("Contract");
+  await page.getByRole("radio", { name: "Records" }).click();
+  const types = page.getByRole("list", { name: "Types" });
+  await expect(types).toContainText("Customer64");
+
+  // Another tab uploads a contract, which the current load reads in place.
+  const other = await page.context().newPage();
+  await uploadInData(other, [file("contract.md", CONTRACT)]);
+  await other.close();
+  await expect(async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(types).toContainText("Contract1", { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Graph" }).click();
+  await expect(graph(page)).toBeVisible({ timeout: 15_000 });
+  await expect(labels).toContainText("Contract", { timeout: 15_000 });
+  // Its node is on the canvas: the graph was read from the start.
+  await expect(
+    labels.getByRole("button", { name: /^Contract node label, 1 loaded/ }),
+  ).toBeVisible({ timeout: 15_000 });
 });
