@@ -1,16 +1,15 @@
 package sourceaccess
 
 import (
-	"container/list"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
+	"github.com/helixdb/helix-foundry/backend/pkg/lru"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
@@ -634,7 +633,7 @@ func tableFiles(ctx context.Context, db TargetStore, workspaceID string, ids []s
 // not kept: a read racing the version's insert reads it next time).
 func readVersion(ctx context.Context, db TargetStore, ontologyID, versionID string) (versionReads, error) {
 	key := ontologyID + "/" + versionID
-	if read, ok := versionCache.get(key); ok {
+	if read, ok := versionCache.Get(key); ok {
 		return read.versionReads, read.err
 	}
 	// A version that declares no subgraphs says nothing of them: its stored
@@ -658,7 +657,7 @@ func readVersion(ctx context.Context, db TargetStore, ontologyID, versionID stri
 	members, enriches, err := engine.VersionSubgraphs(version)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrSubgraphsUnreadable, err)
-		versionCache.put(key, cachedVersion{err: err})
+		versionCache.Put(key, cachedVersion{err: err})
 		return versionReads{}, err
 	}
 	read := versionReads{members: members, subgraphs: slices.Clone(version.Subgraphs), enriches: enriches, tables: map[string]access.TableRef{},
@@ -683,7 +682,7 @@ func readVersion(ctx context.Context, db TargetStore, ontologyID, versionID stri
 			}
 		}
 	}
-	versionCache.put(key, cachedVersion{versionReads: read})
+	versionCache.Put(key, cachedVersion{versionReads: read})
 	return read, nil
 }
 
@@ -701,43 +700,4 @@ const versionCacheCap = 512
 // scope are fixed once it is stored. Which load is current, the grants and
 // where each table file is now are read at every call, never kept. Package
 // level, as a Reads lasts one call.
-var versionCache = lru{byID: map[string]*list.Element{}, order: list.New()}
-
-// lru is a least-recently-used cache of cachedVersions by id.
-type lru struct {
-	mu    sync.Mutex
-	order *list.List // of *lruEntry, the most recently used first
-	byID  map[string]*list.Element
-}
-
-type lruEntry struct {
-	id   string
-	read cachedVersion
-}
-
-func (c *lru) get(id string) (cachedVersion, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.byID[id]
-	if !ok {
-		return cachedVersion{}, false
-	}
-	c.order.MoveToFront(e)
-	return e.Value.(*lruEntry).read, true
-}
-
-func (c *lru) put(id string, read cachedVersion) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e, ok := c.byID[id]; ok {
-		e.Value = &lruEntry{id: id, read: read}
-		c.order.MoveToFront(e)
-		return
-	}
-	c.byID[id] = c.order.PushFront(&lruEntry{id: id, read: read})
-	for c.order.Len() > versionCacheCap {
-		oldest := c.order.Back()
-		c.order.Remove(oldest)
-		delete(c.byID, oldest.Value.(*lruEntry).id)
-	}
-}
+var versionCache = lru.New[cachedVersion](versionCacheCap, nil)
