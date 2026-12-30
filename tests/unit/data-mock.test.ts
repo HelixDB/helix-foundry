@@ -1458,7 +1458,21 @@ describe("testing and creating", () => {
       metric_message_monthly: "metric_id+message_id+month",
       coupons: "id",
       coupon_codes: "id",
+      templates: "id",
+      forms: "id",
+      form_versions: "id",
+      form_daily: "date+form_id+form_version_id",
+      custom_metrics: "id",
+      mapped_metrics: "id",
+      tracking_settings: "id",
     });
+    for (const table of ["campaign_variations", "flow_messages"])
+      expect(links(all, table)).not.toContain("template_id>templates.id");
+    expect(
+      tested({ klaviyo: { apiKey: key("notemplates") } }).discovery.unavailable,
+    ).toContain(
+      "templates: the key lacks Read access to Templates (templates:read)",
+    );
     expect(links(all, "coupon_codes")).toEqual([
       "coupon_id>coupons.id",
       "profile_id>profiles.id",
