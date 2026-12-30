@@ -66,11 +66,6 @@ import (
 // over without pausing the whole connector. Days leaving that window
 // leave the table at the next full read, as no delete (Table.Windowed).
 //
-// Columns added to tables that connections already synced (more) never cost
-// them a table: a sync reads them where the table with them stays within its
-// size limit (fits), and reads the table without them where Google refuses
-// them or can't answer them (rows). Their values are then null.
-//
 // Some reports are served for less than 37 months, and read from their
 // own floor (googleAdsTable.served): clicks (click_view, one day a query,
 // which Google allows no other way) for 90 days, change events
@@ -171,8 +166,6 @@ type googleAdsKind struct {
 	// base is the Google Ads API's root; tokenURL is Google's token endpoint.
 	base, tokenURL string
 	http           *http.Client
-	// fitted holds the googleAdsFit each connection's table was last counted as (fits).
-	fitted sync.Map
 }
 
 func (k *googleAdsKind) Name() string        { return "google_ads" }
@@ -423,10 +416,7 @@ type googleAdsTable struct {
 	name, from, where string
 	key               []string
 	columns           []googleAdsColumn
-	// more are columns added to a table connections already synced: read
-	// where they fit (fits) and Google answers a query of them (rows).
-	more          []googleAdsColumn
-	daily, recent bool
+	daily, recent     bool
 	// dated is the field a daily table's day is read from (its first ten
 	// characters): segments.date when empty.
 	dated string
@@ -534,73 +524,6 @@ var googleAdsTables = []googleAdsTable{
 		{"target_search_network", "campaign.network_settings.target_search_network", googleAdsFlag},
 		{"target_content_network", "campaign.network_settings.target_content_network", googleAdsFlag},
 		{"target_partner_search_network", "campaign.network_settings.target_partner_search_network", googleAdsFlag},
-	}, more: []googleAdsColumn{
-		{"aca_migration_date_time", "campaign.aca_migration_date_time", googleAdsText},
-		{"ai_max_setting_bundling_required", "campaign.ai_max_setting.bundling_required", googleAdsText},
-		{"ai_max_setting_enable_ai_max", "campaign.ai_max_setting.enable_ai_max", googleAdsFlag},
-		{"audience_setting_use_audience_grouped", "campaign.audience_setting.use_audience_grouped", googleAdsFlag},
-		{"brand_guidelines_accent_color", "campaign.brand_guidelines.accent_color", googleAdsText},
-		{"brand_guidelines_main_color", "campaign.brand_guidelines.main_color", googleAdsText},
-		{"brand_guidelines_predefined_font_family", "campaign.brand_guidelines.predefined_font_family", googleAdsText},
-		{"brand_guidelines_enabled", "campaign.brand_guidelines_enabled", googleAdsFlag},
-		{"broad_match_migration_date_time", "campaign.broad_match_migration_date_time", googleAdsText},
-		{"demand_gen_campaign_settings_upgraded_targeting", "campaign.demand_gen_campaign_settings.upgraded_targeting", googleAdsFlag},
-		{"dynamic_search_ads_setting_domain_name", "campaign.dynamic_search_ads_setting.domain_name", googleAdsText},
-		{"dynamic_search_ads_setting_language_code", "campaign.dynamic_search_ads_setting.language_code", googleAdsText},
-		{"dynamic_search_ads_setting_use_supplied_urls_only", "campaign.dynamic_search_ads_setting.use_supplied_urls_only", googleAdsFlag},
-		{"fixed_cpm_goal", "campaign.fixed_cpm.goal", googleAdsText},
-		{"fixed_cpm_target_frequency_info_target_count", "campaign.fixed_cpm.target_frequency_info.target_count", googleAdsInteger},
-		{"fixed_cpm_target_frequency_info_time_unit", "campaign.fixed_cpm.target_frequency_info.time_unit", googleAdsText},
-		{"geo_target_type_setting_negative_geo_target_type", "campaign.geo_target_type_setting.negative_geo_target_type", googleAdsText},
-		{"geo_target_type_setting_positive_geo_target_type", "campaign.geo_target_type_setting.positive_geo_target_type", googleAdsText},
-		{"keyword_match_type", "campaign.keyword_match_type", googleAdsText},
-		{"listing_type", "campaign.listing_type", googleAdsText},
-		{"manual_cpc_enhanced_cpc_enabled", "campaign.manual_cpc.enhanced_cpc_enabled", googleAdsFlag},
-		{"network_settings_target_google_tv_network", "campaign.network_settings.target_google_tv_network", googleAdsFlag},
-		{"network_settings_target_youtube", "campaign.network_settings.target_youtube", googleAdsFlag},
-		{"percent_cpc_cpc_bid_ceiling_micros", "campaign.percent_cpc.cpc_bid_ceiling_micros", googleAdsInteger},
-		{"percent_cpc_enhanced_cpc_enabled", "campaign.percent_cpc.enhanced_cpc_enabled", googleAdsFlag},
-		{"performance_max_upgrade_performance_max_campaign", "campaign.performance_max_upgrade.performance_max_campaign", googleAdsText},
-		{"performance_max_upgrade_pre_upgrade_campaign", "campaign.performance_max_upgrade.pre_upgrade_campaign", googleAdsText},
-		{"performance_max_upgrade_status", "campaign.performance_max_upgrade.status", googleAdsText},
-		{"pmax_campaign_settings_brand_targeting_overrides_ignore_exclusions_for_shopping_ads", "campaign.pmax_campaign_settings.brand_targeting_overrides.ignore_exclusions_for_shopping_ads", googleAdsFlag},
-		{"pmax_campaign_settings_local_services_enabled", "campaign.pmax_campaign_settings.local_services_enabled", googleAdsFlag},
-		{"pmax_campaign_settings_local_services_pmax_campaign_settings_country_code", "campaign.pmax_campaign_settings.local_services_pmax_campaign_settings.country_code", googleAdsText},
-		{"pmax_campaign_settings_local_services_pmax_campaign_settings_founding_year", "campaign.pmax_campaign_settings.local_services_pmax_campaign_settings.founding_year", googleAdsInteger},
-		{"pmax_campaign_settings_local_services_pmax_campaign_settings_listing_id", "campaign.pmax_campaign_settings.local_services_pmax_campaign_settings.listing_id", googleAdsInteger},
-		{"pmax_campaign_settings_local_services_pmax_campaign_settings_navigational_query_leads_enabled", "campaign.pmax_campaign_settings.local_services_pmax_campaign_settings.navigational_query_leads_enabled", googleAdsFlag},
-		{"real_time_bidding_setting_opt_in", "campaign.real_time_bidding_setting.opt_in", googleAdsFlag},
-		{"shopping_setting_campaign_priority", "campaign.shopping_setting.campaign_priority", googleAdsInteger},
-		{"shopping_setting_disable_product_feed", "campaign.shopping_setting.disable_product_feed", googleAdsFlag},
-		{"shopping_setting_enable_local", "campaign.shopping_setting.enable_local", googleAdsFlag},
-		{"shopping_setting_feed_label", "campaign.shopping_setting.feed_label", googleAdsText},
-		{"shopping_setting_ignore_brand_exclusion_in_shopping_ads", "campaign.shopping_setting.ignore_brand_exclusion_in_shopping_ads", googleAdsFlag},
-		{"shopping_setting_merchant_id", "campaign.shopping_setting.merchant_id", googleAdsInteger},
-		{"shopping_setting_use_vehicle_inventory", "campaign.shopping_setting.use_vehicle_inventory", googleAdsFlag},
-		{"target_cpc_target_cpc_micros", "campaign.target_cpc.target_cpc_micros", googleAdsInteger},
-		{"target_cpm_target_frequency_goal_target_count", "campaign.target_cpm.target_frequency_goal.target_count", googleAdsInteger},
-		{"target_cpm_target_frequency_goal_time_unit", "campaign.target_cpm.target_frequency_goal.time_unit", googleAdsText},
-		{"target_impression_share_cpc_bid_ceiling_micros", "campaign.target_impression_share.cpc_bid_ceiling_micros", googleAdsInteger},
-		{"target_impression_share_location", "campaign.target_impression_share.location", googleAdsText},
-		{"target_impression_share_location_fraction_micros", "campaign.target_impression_share.location_fraction_micros", googleAdsInteger},
-		{"target_spend_cpc_bid_ceiling_micros", "campaign.target_spend.cpc_bid_ceiling_micros", googleAdsInteger},
-		{"target_spend_target_spend_micros", "campaign.target_spend.target_spend_micros", googleAdsInteger},
-		{"tracking_setting_tracking_url", "campaign.tracking_setting.tracking_url", googleAdsText},
-		{"video_campaign_settings_booking_details_cancellation_date_time", "campaign.video_campaign_settings.booking_details.cancellation_date_time", googleAdsText},
-		{"video_campaign_settings_booking_details_hold_expiration_date_time", "campaign.video_campaign_settings.booking_details.hold_expiration_date_time", googleAdsText},
-		{"video_campaign_settings_booking_details_status", "campaign.video_campaign_settings.booking_details.status", googleAdsText},
-		{"video_campaign_settings_reservation_ad_category_self_disclosure_alcohol", "campaign.video_campaign_settings.reservation_ad_category_self_disclosure.alcohol", googleAdsFlag},
-		{"video_campaign_settings_reservation_ad_category_self_disclosure_gambling", "campaign.video_campaign_settings.reservation_ad_category_self_disclosure.gambling", googleAdsFlag},
-		{"video_campaign_settings_reservation_ad_category_self_disclosure_politics", "campaign.video_campaign_settings.reservation_ad_category_self_disclosure.politics", googleAdsFlag},
-		{"video_campaign_settings_video_ad_format_control_format_restriction", "campaign.video_campaign_settings.video_ad_format_control.format_restriction", googleAdsText},
-		{"video_campaign_settings_video_ad_format_control_non_skippable_in_stream_restrictions_max_duration", "campaign.video_campaign_settings.video_ad_format_control.non_skippable_in_stream_restrictions.max_duration", googleAdsText},
-		{"video_campaign_settings_video_ad_format_control_non_skippable_in_stream_restrictions_min_duration", "campaign.video_campaign_settings.video_ad_format_control.non_skippable_in_stream_restrictions.min_duration", googleAdsText},
-		{"video_campaign_settings_video_ad_inventory_control_allow_in_feed", "campaign.video_campaign_settings.video_ad_inventory_control.allow_in_feed", googleAdsFlag},
-		{"video_campaign_settings_video_ad_inventory_control_allow_in_stream", "campaign.video_campaign_settings.video_ad_inventory_control.allow_in_stream", googleAdsFlag},
-		{"video_campaign_settings_video_ad_inventory_control_allow_non_skippable_in_stream", "campaign.video_campaign_settings.video_ad_inventory_control.allow_non_skippable_in_stream", googleAdsFlag},
-		{"video_campaign_settings_video_ad_inventory_control_allow_shorts", "campaign.video_campaign_settings.video_ad_inventory_control.allow_shorts", googleAdsFlag},
-		{"video_campaign_settings_video_ad_sequence_minimum_duration", "campaign.video_campaign_settings.video_ad_sequence.minimum_duration", googleAdsText},
-		{"view_through_conversion_optimization_enabled", "campaign.view_through_conversion_optimization_enabled", googleAdsFlag},
 	}},
 	{name: "ad_groups", from: "ad_group", key: []string{"ad_group_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey},
@@ -615,34 +538,6 @@ var googleAdsTables = []googleAdsTable{
 		{"effective_target_roas", "ad_group.effective_target_roas", googleAdsNumber},
 		{"tracking_url_template", "ad_group.tracking_url_template", googleAdsText},
 		{"final_url_suffix", "ad_group.final_url_suffix", googleAdsText},
-	}, more: []googleAdsColumn{
-		{"ai_max_ad_group_setting_disable_search_term_matching", "ad_group.ai_max_ad_group_setting.disable_search_term_matching", googleAdsFlag},
-		{"audience_setting_use_audience_grouped", "ad_group.audience_setting.use_audience_grouped", googleAdsFlag},
-		{"cpm_bid_micros", "ad_group.cpm_bid_micros", googleAdsInteger},
-		{"cpv_bid_micros", "ad_group.cpv_bid_micros", googleAdsInteger},
-		{"demand_gen_ad_group_settings_channel_controls_channel_config", "ad_group.demand_gen_ad_group_settings.channel_controls.channel_config", googleAdsText},
-		{"demand_gen_ad_group_settings_channel_controls_channel_strategy", "ad_group.demand_gen_ad_group_settings.channel_controls.channel_strategy", googleAdsText},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_discover", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.discover", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_display", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.display", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_gmail", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.gmail", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_maps", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.maps", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_youtube_in_feed", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.youtube_in_feed", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_youtube_in_stream", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.youtube_in_stream", googleAdsFlag},
-		{"demand_gen_ad_group_settings_channel_controls_selected_channels_youtube_shorts", "ad_group.demand_gen_ad_group_settings.channel_controls.selected_channels.youtube_shorts", googleAdsFlag},
-		{"display_custom_bid_dimension", "ad_group.display_custom_bid_dimension", googleAdsText},
-		{"effective_cpc_bid_micros", "ad_group.effective_cpc_bid_micros", googleAdsInteger},
-		{"effective_target_cpa_source", "ad_group.effective_target_cpa_source", googleAdsText},
-		{"effective_target_cpc", "ad_group.effective_target_cpc", googleAdsInteger},
-		{"effective_target_cpc_source", "ad_group.effective_target_cpc_source", googleAdsText},
-		{"effective_target_roas_source", "ad_group.effective_target_roas_source", googleAdsText},
-		{"exclude_demographic_expansion", "ad_group.exclude_demographic_expansion", googleAdsFlag},
-		{"fixed_cpm_micros", "ad_group.fixed_cpm_micros", googleAdsInteger},
-		{"optimized_targeting_enabled", "ad_group.optimized_targeting_enabled", googleAdsFlag},
-		{"percent_cpc_bid_micros", "ad_group.percent_cpc_bid_micros", googleAdsInteger},
-		{"target_cpc_micros", "ad_group.target_cpc_micros", googleAdsInteger},
-		{"target_cpm_micros", "ad_group.target_cpm_micros", googleAdsInteger},
-		{"target_cpv_micros", "ad_group.target_cpv_micros", googleAdsInteger},
-		{"video_ad_group_settings_video_ad_sequence_step_id", "ad_group.video_ad_group_settings.video_ad_sequence.step_id", googleAdsInteger},
 	}},
 	// Performance Max's asset groups, which its campaigns have in place of
 	// ad groups.
@@ -651,11 +546,6 @@ var googleAdsTables = []googleAdsTable{
 		{"name", "asset_group.name", googleAdsText}, {"status", "asset_group.status", googleAdsText},
 		{"primary_status", "asset_group.primary_status", googleAdsText}, {"ad_strength", "asset_group.ad_strength", googleAdsText},
 		{"final_urls", "asset_group.final_urls", googleAdsStrings},
-	}, more: []googleAdsColumn{
-		{"final_url_suffix", "asset_group.final_url_suffix", googleAdsText},
-		{"path1", "asset_group.path1", googleAdsText},
-		{"path2", "asset_group.path2", googleAdsText},
-		{"tracking_url_template", "asset_group.tracking_url_template", googleAdsText},
 	}},
 	{name: "ads", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id"}, columns: []googleAdsColumn{
 		{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
@@ -668,9 +558,6 @@ var googleAdsTables = []googleAdsTable{
 		{"descriptions", "ad_group_ad.ad.responsive_search_ad.descriptions", googleAdsAssets},
 		{"primary_status", "ad_group_ad.primary_status", googleAdsText},
 		{"primary_status_reasons", "ad_group_ad.primary_status_reasons", googleAdsStrings},
-	}, more: []googleAdsColumn{
-		{"end_date_time", "ad_group_ad.end_date_time", googleAdsText},
-		{"start_date_time", "ad_group_ad.start_date_time", googleAdsText},
 	}},
 	{name: "keywords", from: "ad_group_criterion", where: "ad_group_criterion.type = 'KEYWORD'", key: []string{"ad_group_id", "criterion_id"},
 		columns: []googleAdsColumn{
@@ -688,25 +575,6 @@ var googleAdsTables = []googleAdsTable{
 			{"bid_modifier", "ad_group_criterion.bid_modifier", googleAdsNumber},
 			{"effective_cpc_bid_micros", "ad_group_criterion.effective_cpc_bid_micros", googleAdsInteger},
 			{"final_urls", "ad_group_criterion.final_urls", googleAdsStrings},
-		}, more: []googleAdsColumn{
-			{"cpm_bid_micros", "ad_group_criterion.cpm_bid_micros", googleAdsInteger},
-			{"cpv_bid_micros", "ad_group_criterion.cpv_bid_micros", googleAdsInteger},
-			{"display_name", "ad_group_criterion.display_name", googleAdsText},
-			{"effective_cpc_bid_source", "ad_group_criterion.effective_cpc_bid_source", googleAdsText},
-			{"effective_cpm_bid_micros", "ad_group_criterion.effective_cpm_bid_micros", googleAdsInteger},
-			{"effective_cpm_bid_source", "ad_group_criterion.effective_cpm_bid_source", googleAdsText},
-			{"effective_cpv_bid_micros", "ad_group_criterion.effective_cpv_bid_micros", googleAdsInteger},
-			{"effective_cpv_bid_source", "ad_group_criterion.effective_cpv_bid_source", googleAdsText},
-			{"effective_percent_cpc_bid_micros", "ad_group_criterion.effective_percent_cpc_bid_micros", googleAdsInteger},
-			{"effective_percent_cpc_bid_source", "ad_group_criterion.effective_percent_cpc_bid_source", googleAdsText},
-			{"final_url_suffix", "ad_group_criterion.final_url_suffix", googleAdsText},
-			{"percent_cpc_bid_micros", "ad_group_criterion.percent_cpc_bid_micros", googleAdsInteger},
-			{"position_estimates_estimated_add_clicks_at_first_position_cpc", "ad_group_criterion.position_estimates.estimated_add_clicks_at_first_position_cpc", googleAdsInteger},
-			{"position_estimates_estimated_add_cost_at_first_position_cpc", "ad_group_criterion.position_estimates.estimated_add_cost_at_first_position_cpc", googleAdsInteger},
-			{"position_estimates_first_page_cpc_micros", "ad_group_criterion.position_estimates.first_page_cpc_micros", googleAdsInteger},
-			{"position_estimates_first_position_cpc_micros", "ad_group_criterion.position_estimates.first_position_cpc_micros", googleAdsInteger},
-			{"position_estimates_top_of_page_cpc_micros", "ad_group_criterion.position_estimates.top_of_page_cpc_micros", googleAdsInteger},
-			{"tracking_url_template", "ad_group_criterion.tracking_url_template", googleAdsText},
 		}},
 	{name: "conversion_actions", from: "conversion_action", key: []string{"conversion_action_id"}, columns: []googleAdsColumn{
 		{"conversion_action_id", "conversion_action.id", googleAdsKey}, {"name", "conversion_action.name", googleAdsText},
@@ -716,15 +584,9 @@ var googleAdsTables = []googleAdsTable{
 		{"counting_type", "conversion_action.counting_type", googleAdsText},
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
-	}, more: []googleAdsColumn{
 		{"include_in_conversions_metric", "conversion_action.include_in_conversions_metric", googleAdsFlag},
 		{"attribution_model", "conversion_action.attribution_model_settings.attribution_model", googleAdsText},
 		{"view_through_lookback_window_days", "conversion_action.view_through_lookback_window_days", googleAdsInteger},
-		{"google_analytics_4_settings_event_name", "conversion_action.google_analytics_4_settings.event_name", googleAdsText},
-		{"google_analytics_4_settings_property_id", "conversion_action.google_analytics_4_settings.property_id", googleAdsInteger},
-		{"google_analytics_4_settings_property_name", "conversion_action.google_analytics_4_settings.property_name", googleAdsText},
-		{"origin", "conversion_action.origin", googleAdsText},
-		{"phone_call_duration_seconds", "conversion_action.phone_call_duration_seconds", googleAdsInteger},
 	}},
 	// The account's labels, then the campaigns, ad groups, ads and keywords
 	// each tags, the label named by its resource (a manager's label the
@@ -756,83 +618,10 @@ var googleAdsTables = []googleAdsTable{
 		{"text", "asset.text_asset.text", googleAdsText}, {"final_urls", "asset.final_urls", googleAdsStrings},
 		{"image_url", "asset.image_asset.full_size.url", googleAdsText},
 		{"youtube_video_id", "asset.youtube_video_asset.youtube_video_id", googleAdsText},
-	}, more: []googleAdsColumn{
-		{"call_asset_call_conversion_action", "asset.call_asset.call_conversion_action", googleAdsText},
-		{"call_asset_call_conversion_reporting_state", "asset.call_asset.call_conversion_reporting_state", googleAdsText},
-		{"call_asset_country_code", "asset.call_asset.country_code", googleAdsText},
-		{"call_to_action_asset_call_to_action", "asset.call_to_action_asset.call_to_action", googleAdsText},
-		{"callout_asset_callout_text", "asset.callout_asset.callout_text", googleAdsText},
-		{"callout_asset_end_date", "asset.callout_asset.end_date", googleAdsText},
-		{"callout_asset_start_date", "asset.callout_asset.start_date", googleAdsText},
-		{"demand_gen_carousel_card_asset_call_to_action_text", "asset.demand_gen_carousel_card_asset.call_to_action_text", googleAdsText},
-		{"demand_gen_carousel_card_asset_headline", "asset.demand_gen_carousel_card_asset.headline", googleAdsText},
-		{"demand_gen_carousel_card_asset_marketing_image_asset", "asset.demand_gen_carousel_card_asset.marketing_image_asset", googleAdsText},
-		{"demand_gen_carousel_card_asset_portrait_marketing_image_asset", "asset.demand_gen_carousel_card_asset.portrait_marketing_image_asset", googleAdsText},
-		{"demand_gen_carousel_card_asset_square_marketing_image_asset", "asset.demand_gen_carousel_card_asset.square_marketing_image_asset", googleAdsText},
-		{"final_url_suffix", "asset.final_url_suffix", googleAdsText},
-		{"lead_form_asset_background_image_asset", "asset.lead_form_asset.background_image_asset", googleAdsText},
-		{"lead_form_asset_business_name", "asset.lead_form_asset.business_name", googleAdsText},
-		{"lead_form_asset_call_to_action_description", "asset.lead_form_asset.call_to_action_description", googleAdsText},
-		{"lead_form_asset_call_to_action_type", "asset.lead_form_asset.call_to_action_type", googleAdsText},
-		{"lead_form_asset_custom_disclosure", "asset.lead_form_asset.custom_disclosure", googleAdsText},
-		{"lead_form_asset_description", "asset.lead_form_asset.description", googleAdsText},
-		{"lead_form_asset_desired_intent", "asset.lead_form_asset.desired_intent", googleAdsText},
-		{"lead_form_asset_headline", "asset.lead_form_asset.headline", googleAdsText},
-		{"lead_form_asset_post_submit_call_to_action_type", "asset.lead_form_asset.post_submit_call_to_action_type", googleAdsText},
-		{"lead_form_asset_post_submit_description", "asset.lead_form_asset.post_submit_description", googleAdsText},
-		{"lead_form_asset_post_submit_headline", "asset.lead_form_asset.post_submit_headline", googleAdsText},
-		{"lead_form_asset_privacy_policy_url", "asset.lead_form_asset.privacy_policy_url", googleAdsText},
-		{"location_asset_location_ownership_type", "asset.location_asset.location_ownership_type", googleAdsText},
-		{"location_asset_place_id", "asset.location_asset.place_id", googleAdsText},
-		{"orientation", "asset.orientation", googleAdsText},
-		{"page_feed_asset_page_url", "asset.page_feed_asset.page_url", googleAdsText},
-		{"policy_summary_approval_status", "asset.policy_summary.approval_status", googleAdsText},
-		{"policy_summary_review_status", "asset.policy_summary.review_status", googleAdsText},
-		{"price_asset_language_code", "asset.price_asset.language_code", googleAdsText},
-		{"price_asset_price_qualifier", "asset.price_asset.price_qualifier", googleAdsText},
-		{"price_asset_type", "asset.price_asset.type", googleAdsText},
-		{"promotion_asset_discount_modifier", "asset.promotion_asset.discount_modifier", googleAdsText},
-		{"promotion_asset_end_date", "asset.promotion_asset.end_date", googleAdsText},
-		{"promotion_asset_external_redeem_info_code_source", "asset.promotion_asset.external_redeem_info.code_source", googleAdsText},
-		{"promotion_asset_external_redeem_info_code_type", "asset.promotion_asset.external_redeem_info.code_type", googleAdsText},
-		{"promotion_asset_external_redeem_info_partner_promotion_id_int_value", "asset.promotion_asset.external_redeem_info.partner_promotion_id.int_value", googleAdsInteger},
-		{"promotion_asset_external_redeem_info_partner_promotion_id_string_value", "asset.promotion_asset.external_redeem_info.partner_promotion_id.string_value", googleAdsText},
-		{"promotion_asset_language_code", "asset.promotion_asset.language_code", googleAdsText},
-		{"promotion_asset_money_amount_off_amount_micros", "asset.promotion_asset.money_amount_off.amount_micros", googleAdsInteger},
-		{"promotion_asset_money_amount_off_currency_code", "asset.promotion_asset.money_amount_off.currency_code", googleAdsText},
-		{"promotion_asset_occasion", "asset.promotion_asset.occasion", googleAdsText},
-		{"promotion_asset_orders_over_amount_amount_micros", "asset.promotion_asset.orders_over_amount.amount_micros", googleAdsInteger},
-		{"promotion_asset_orders_over_amount_currency_code", "asset.promotion_asset.orders_over_amount.currency_code", googleAdsText},
-		{"promotion_asset_percent_off", "asset.promotion_asset.percent_off", googleAdsInteger},
-		{"promotion_asset_promotion_barcode_info_barcode_content", "asset.promotion_asset.promotion_barcode_info.barcode_content", googleAdsText},
-		{"promotion_asset_promotion_barcode_info_type", "asset.promotion_asset.promotion_barcode_info.type", googleAdsText},
-		{"promotion_asset_promotion_code", "asset.promotion_asset.promotion_code", googleAdsText},
-		{"promotion_asset_promotion_qr_code_info_qr_code_content", "asset.promotion_asset.promotion_qr_code_info.qr_code_content", googleAdsText},
-		{"promotion_asset_promotion_target", "asset.promotion_asset.promotion_target", googleAdsText},
-		{"promotion_asset_redemption_end_date", "asset.promotion_asset.redemption_end_date", googleAdsText},
-		{"promotion_asset_redemption_start_date", "asset.promotion_asset.redemption_start_date", googleAdsText},
-		{"promotion_asset_start_date", "asset.promotion_asset.start_date", googleAdsText},
-		{"promotion_asset_terms_and_conditions_text", "asset.promotion_asset.terms_and_conditions_text", googleAdsText},
-		{"promotion_asset_terms_and_conditions_uri", "asset.promotion_asset.terms_and_conditions_uri", googleAdsText},
-		{"sitelink_asset_description1", "asset.sitelink_asset.description1", googleAdsText},
-		{"sitelink_asset_description2", "asset.sitelink_asset.description2", googleAdsText},
-		{"sitelink_asset_end_date", "asset.sitelink_asset.end_date", googleAdsText},
-		{"sitelink_asset_link_text", "asset.sitelink_asset.link_text", googleAdsText},
-		{"sitelink_asset_start_date", "asset.sitelink_asset.start_date", googleAdsText},
-		{"source", "asset.source", googleAdsText},
-		{"structured_snippet_asset_header", "asset.structured_snippet_asset.header", googleAdsText},
-		{"synthetic_content_info_advertiser_attestation_source", "asset.synthetic_content_info.advertiser_attestation.source", googleAdsText},
-		{"synthetic_content_info_advertiser_attestation_status", "asset.synthetic_content_info.advertiser_attestation.status", googleAdsText},
-		{"synthetic_content_info_system_attestation_source", "asset.synthetic_content_info.system_attestation.source", googleAdsText},
-		{"synthetic_content_info_system_attestation_status", "asset.synthetic_content_info.system_attestation.status", googleAdsText},
-		{"tracking_url_template", "asset.tracking_url_template", googleAdsText},
 	}},
 	{name: "campaign_assets", from: "campaign_asset", key: []string{"campaign_id", "asset_id", "field_type"}, columns: []googleAdsColumn{
 		{"campaign_id", "campaign.id", googleAdsKey}, {"asset_id", "campaign_asset.asset", googleAdsResourceID},
 		{"field_type", "campaign_asset.field_type", googleAdsKey}, {"status", "campaign_asset.status", googleAdsText},
-	}, more: []googleAdsColumn{
-		{"primary_status", "campaign_asset.primary_status", googleAdsText},
-		{"source", "campaign_asset.source", googleAdsText},
 	}},
 	// Portfolio bidding strategies, which campaigns share
 	// (campaigns.bidding_strategy_id), with their targets.
@@ -844,16 +633,6 @@ var googleAdsTables = []googleAdsTable{
 		{"target_roas", "bidding_strategy.target_roas.target_roas", googleAdsNumber},
 		{"maximize_conversions_target_cpa_micros", "bidding_strategy.maximize_conversions.target_cpa_micros", googleAdsInteger},
 		{"maximize_conversion_value_target_roas", "bidding_strategy.maximize_conversion_value.target_roas", googleAdsNumber},
-	}, more: []googleAdsColumn{
-		{"aligned_campaign_budget_id", "bidding_strategy.aligned_campaign_budget_id", googleAdsInteger},
-		{"currency_code", "bidding_strategy.currency_code", googleAdsText},
-		{"effective_currency_code", "bidding_strategy.effective_currency_code", googleAdsText},
-		{"non_removed_campaign_count", "bidding_strategy.non_removed_campaign_count", googleAdsInteger},
-		{"target_impression_share_cpc_bid_ceiling_micros", "bidding_strategy.target_impression_share.cpc_bid_ceiling_micros", googleAdsInteger},
-		{"target_impression_share_location", "bidding_strategy.target_impression_share.location", googleAdsText},
-		{"target_impression_share_location_fraction_micros", "bidding_strategy.target_impression_share.location_fraction_micros", googleAdsInteger},
-		{"target_spend_cpc_bid_ceiling_micros", "bidding_strategy.target_spend.cpc_bid_ceiling_micros", googleAdsInteger},
-		{"target_spend_target_spend_micros", "bidding_strategy.target_spend.target_spend_micros", googleAdsInteger},
 	}},
 	// The audiences campaigns target or exclude (user lists, interests,
 	// custom and combined audiences), whose days campaign_audience_daily holds.
@@ -864,11 +643,6 @@ var googleAdsTables = []googleAdsTable{
 			{"type", "campaign_criterion.type", googleAdsText}, {"display_name", "campaign_criterion.display_name", googleAdsText},
 			{"status", "campaign_criterion.status", googleAdsText}, {"negative", "campaign_criterion.negative", googleAdsBoolean},
 			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
-		}, more: []googleAdsColumn{
-			{"combined_audience_combined_audience", "campaign_criterion.combined_audience.combined_audience", googleAdsText},
-			{"custom_audience_custom_audience", "campaign_criterion.custom_audience.custom_audience", googleAdsText},
-			{"user_interest_user_interest_category", "campaign_criterion.user_interest.user_interest_category", googleAdsText},
-			{"user_list_user_list", "campaign_criterion.user_list.user_list", googleAdsText},
 		}},
 	// Google's recommendations as they stand, with what each is expected
 	// to change (googleAdsImpact).
@@ -898,19 +672,13 @@ var googleAdsTables = []googleAdsTable{
 			{"explicitly_shared", "campaign_budget.explicitly_shared", googleAdsBoolean},
 			{"status", "campaign_budget.status", googleAdsText}, {"type", "campaign_budget.type", googleAdsText},
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
-		}, more: []googleAdsColumn{
 			{"has_recommended_budget", "campaign_budget.has_recommended_budget", googleAdsFlag},
 			{"recommended_budget_amount_micros", "campaign_budget.recommended_budget_amount_micros", googleAdsInteger},
 			{"recommended_budget_estimated_change_weekly_clicks", "campaign_budget.recommended_budget_estimated_change_weekly_clicks", googleAdsInteger},
 			{"recommended_budget_estimated_change_weekly_cost_micros", "campaign_budget.recommended_budget_estimated_change_weekly_cost_micros", googleAdsInteger},
-			{"aligned_bidding_strategy_id", "campaign_budget.aligned_bidding_strategy_id", googleAdsInteger},
-			{"budget_network_eligibility_eligible", "campaign_budget.budget_network_eligibility.eligible", googleAdsFlag},
-			{"recommended_budget_estimated_change_weekly_interactions", "campaign_budget.recommended_budget_estimated_change_weekly_interactions", googleAdsInteger},
-			{"recommended_budget_estimated_change_weekly_views", "campaign_budget.recommended_budget_estimated_change_weekly_views", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
-		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics),
-		more:    googleAdsExtraMetricsOn(googleAdsOnCampaign)},
+		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
 	// A campaign's days by device: a day's devices add up to the campaign's
 	// day.
 	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,
@@ -933,20 +701,17 @@ var googleAdsTables = []googleAdsTable{
 			{"criterion_id", "campaign_audience_view.resource_name", googleAdsResourceID}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			googleAdsMetrics...),
-		more: googleAdsExtraMetricsOn(googleAdsOnAdGroup)},
+			googleAdsMetrics...)},
 	// An ad's days, by the ad group it serves in (an ad shared by two ad
 	// groups is two ads): an ad group's ads add up to its day.
 	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
-			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...),
-		more: googleAdsExtraMetricsOn(googleAdsOnAd)},
+			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...)},
 	// A keyword's days; negative keywords serve nothing, so have none.
 	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
 			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			googleAdsMetrics...),
-		more: googleAdsExtraMetricsOn(googleAdsOnKeyword)},
+			googleAdsMetrics...)},
 	// Search, Shopping and other keyword campaigns' search terms, by the
 	// keyword that matched (none for a dynamic ad's).
 	{name: "search_terms_daily", from: "search_term_view",
@@ -1082,18 +847,8 @@ func googleAdsTableOf(name string) (googleAdsTable, bool) {
 	return googleAdsTables[i], true
 }
 
-// googleAdsListed is the table a sync's discovery listed as table: without
-// its more columns where discovery left them out.
-func googleAdsListed(table Table) (googleAdsTable, bool) {
-	t, ok := googleAdsTableOf(table.Name)
-	if n := len(t.more); n > 0 && len(table.Columns) == len(t.stored())-n {
-		t.more = nil
-	}
-	return t, ok
-}
-
 // stored are the table's columns as stored: customer_id first, then a
-// daily table's date and month, then its own, more last.
+// daily table's date and month, then its own.
 func (t googleAdsTable) stored() []googleAdsColumn {
 	out := []googleAdsColumn{{"customer_id", "", googleAdsKey}}
 	if t.daily {
@@ -1103,12 +858,12 @@ func (t googleAdsTable) stored() []googleAdsColumn {
 		}
 		out = append(out, googleAdsColumn{"date", dated, googleAdsDate}, googleAdsColumn{"month", "", googleAdsKey})
 	}
-	return append(append(out, t.columns...), t.more...)
+	return append(out, t.columns...)
 }
 
 // schema is the table as Discover lists it.
 func (t googleAdsTable) schema() Table {
-	columns := make([]Column, 0, len(t.columns)+len(t.more)+3)
+	columns := make([]Column, 0, len(t.columns)+3)
 	for _, c := range t.stored() {
 		columns = append(columns, c.column())
 	}
@@ -1199,8 +954,8 @@ func (t googleAdsTable) row(customer string, result map[string]any) (map[string]
 // customer and the kind can't store (err says why). Google answers the
 // same query with the same row, so retrying the sync would fail it again:
 // the table fails alone (TableLimitError), keeping what it held, and the
-// other tables sync. A change read has the table read in full instead,
-// which fails it alone.
+// other tables sync. A change read can't fail one table alone, so there
+// the sync fails and is retried.
 func googleAdsRowError(table, customer string, err error) error {
 	return tableLimit(err, "table %s keeps what it held: Google Ads returned a row of account %s "+
 		"that Helix can't read (%v); it is read again at the next full read", table, googleAdsShown(customer), err)
@@ -1447,8 +1202,9 @@ type GoogleAdsError struct {
 	// RetryInfo: a 429 with neither, and no ErrorInfo reason in Codes, is
 	// an answer over Google's 64 MB.
 	Ads, Retry bool
-	// Query is whether every error of the GoogleAdsFailure is a queryError.
-	Query bool
+	// Fields is whether every error of the GoogleAdsFailure is of what the
+	// query asks for: a queryError, or a metric the project may not read.
+	Fields bool
 }
 
 func (e *GoogleAdsError) Error() string {
@@ -1491,15 +1247,14 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 	for _, d := range s.Details {
 		switch {
 		case strings.HasSuffix(d.Type, "GoogleAdsFailure"):
-			e.Ads = true
-			e.Query = len(d.Errors) > 0
+			e.Ads, e.Fields = true, len(d.Errors) > 0
 			for _, ae := range d.Errors {
-				if _, ok := ae.ErrorCode["queryError"]; !ok {
-					e.Query = false
-				}
+				_, fields := ae.ErrorCode["queryError"]
 				for _, code := range ae.ErrorCode {
 					e.Codes = append(e.Codes, googleAdsString(code))
+					fields = fields || code == "METRIC_ACCESS_DENIED"
 				}
+				e.Fields = e.Fields && fields
 				if e.Message == "" || e.Message == s.Message && ae.Message != "" {
 					e.Message = ae.Message
 				}
@@ -1521,20 +1276,18 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 // googleAdsFailureOf reads an answer that failed; one that isn't JSON is
 // said by its first 200 bytes.
 func googleAdsFailureOf(status int, body []byte) *GoogleAdsError {
-	type wrapper struct {
+	// searchStream wraps its error in an array, as it does its batches.
+	var answer [1]struct {
 		Error googleAdsStatus `json:"error"`
 	}
-	var answer wrapper
-	// searchStream wraps its error in an array, as it does its batches.
-	var stream []wrapper
 	err := json.Unmarshal(body, &answer)
-	if json.Unmarshal(body, &stream) == nil && len(stream) > 0 {
-		answer, err = stream[0], nil
+	if err != nil {
+		err = json.Unmarshal(body, &answer[0])
 	}
-	if err != nil || answer.Error.Code == 0 && answer.Error.Message == "" {
-		return &GoogleAdsError{Status: status, Message: strings.TrimSpace(string(body[:min(len(body), 200)]))}
+	if e := answer[0].Error; err == nil && (e.Code != 0 || e.Message != "") {
+		return e.failure(status)
 	}
-	return answer.Error.failure(status)
+	return &GoogleAdsError{Status: status, Message: strings.TrimSpace(string(body[:min(len(body), 200)]))}
 }
 
 // googleAdsTooLarge is an answer over Google's 64 MB: a 429 that names no
@@ -1716,8 +1469,8 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 	}
 	for decoder.More() {
 		var batch struct {
-			Results []json.RawMessage `json:"results"`
-			Error   *googleAdsStatus  `json:"error"`
+			Results []map[string]any `json:"results"`
+			Error   *googleAdsStatus `json:"error"`
 		}
 		if err := decoder.Decode(&batch); err != nil {
 			return broken(err)
@@ -1726,15 +1479,8 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 			e := batch.Error.failure(batch.Error.Code)
 			return c.googleAdsRefusal(e, customer)
 		}
-		// A batch holds up to 10,000 rows, so each is decoded alone.
-		for _, raw := range batch.Results {
-			var row map[string]any
-			rows := json.NewDecoder(bytes.NewReader(raw))
-			rows.UseNumber()
-			if err := rows.Decode(&row); err != nil {
-				return broken(err)
-			}
-			if err := each(row); err != nil {
+		for _, r := range batch.Results {
+			if err := each(r); err != nil {
 				return err
 			}
 		}
@@ -1743,85 +1489,6 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 		return broken(fmt.Errorf("google ads: the answer ended early (%v)", err))
 	}
 	return nil
-}
-
-// rows passes t's rows of customer to each, a daily table's of the days from
-// from to to. Where Google refuses the query, or its answer is over 64 MB
-// with no days left to split, it is asked again without t's more columns,
-// which the rows then hold as null: a metric may also be one the credential's
-// project has no access to (METRIC_ACCESS_DENIED), and any other refusal
-// comes back from the second query. A table still over 64 MB fails alone.
-func (c *googleAdsClient) rows(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, limit int, each func(map[string]any) error) error {
-	passed := false
-	err := c.search(ctx, customer, t.query(from, to, limit), func(r map[string]any) error {
-		passed = true
-		return each(r)
-	})
-	var large *googleAdsTooLarge
-	var e *GoogleAdsError
-	whole := !to.After(from)
-	if len(t.more) > 0 && !passed && (whole && errors.As(err, &large) ||
-		errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusForbidden)) {
-		t.more = nil
-		err = c.search(ctx, customer, t.query(from, to, limit), each)
-	}
-	if whole && errors.As(err, &large) {
-		return tableLimit(err, "table %s keeps what it held: Google Ads' answer for account %s is over Google's 64 MB limit",
-			t.name, googleAdsShown(customer))
-	}
-	return err
-}
-
-// googleAdsFit is whether a table's rows fitted when counted on day.
-type googleAdsFit struct {
-	day  time.Time
-	fits bool
-}
-
-// fits says whether t's rows, its more columns among them, stay well within
-// what a sync stores of one table (limits): a quarter of it, as a table's
-// changes are merged in memory. Rows are counted, one request an account,
-// only for a table whose most rows wouldn't fit, and once a day: each spends
-// the project's quota. A count that fails says no: t is then read as it was
-// before more was added, and counted again at the next sync.
-func (c *googleAdsClient) fits(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, limits Limits) bool {
-	var width int64 // of a row, about: its columns' names, and 8 bytes for each value and its punctuation
-	for _, column := range t.stored() {
-		width += int64(len(column.name)) + 8
-	}
-	if len(t.more) == 0 || width*limits.MaxRows <= limits.MaxBytes {
-		return true
-	}
-	t.more = nil
-	today := googleAdsDay(googleAdsNow())
-	key := fmt.Sprint(t.name, s, limits)
-	if last, ok := c.kind.fitted.Load(key); ok && last.(googleAdsFit).day.Equal(today) {
-		return last.(googleAdsFit).fits
-	}
-	from := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
-	query := t.query(from, today.AddDate(0, 0, 1), 0)
-	var total int64
-	for _, customer := range s.CustomerIDs {
-		res, err := c.call(ctx, http.MethodPost, "/customers/"+customer+"/googleAds:search", map[string]any{"query": query,
-			"searchSettings": map[string]bool{"omitResults": true, "returnTotalResultsCount": true}}, customer)
-		if err != nil {
-			return false
-		}
-		var answer struct {
-			Total int64 `json:"totalResultsCount,string"`
-		}
-		err = json.NewDecoder(io.LimitReader(res.Body, googleAdsErrorBytes)).Decode(&answer)
-		res.Body.Close()
-		if err != nil {
-			return false
-		}
-		if total += answer.Total; total*width > limits.MaxBytes/4 {
-			break
-		}
-	}
-	fits := total*width <= limits.MaxBytes/4
-	c.kind.fitted.Store(key, googleAdsFit{today, fits})
-	return fits
 }
 
 // accessible are the accounts the credential is a user of, by ID.
@@ -1986,9 +1653,6 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 		}
 	}
 	for _, t := range googleAdsTables {
-		if src.ForSync && !c.fits(ctx, t, s, start, src.Limits) {
-			t.more = nil
-		}
 		d.Tables = append(d.Tables, t.schema())
 	}
 	if src.ForSync {
@@ -2020,7 +1684,7 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 		var e *GoogleAdsError
 		var unread *TableLimitError
 		switch {
-		case errors.As(err, &e) && e.Status == http.StatusBadRequest:
+		case errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Fields):
 			d.Tables[i].Problem = "Google Ads refused the table's query: " + e.Message
 		case errors.As(err, &unread):
 			d.Tables[i].Problem = "Google Ads returned a row Helix can't read: " + unread.Err.Error()
@@ -2045,7 +1709,7 @@ func (c *googleAdsClient) preview(ctx context.Context, t googleAdsTable, s Googl
 	case t.events:
 		to = today.AddDate(0, 0, 1)
 	}
-	err := c.rows(ctx, t, customer, from, to, 5, func(r map[string]any) error {
+	err := c.search(ctx, customer, t.query(from, to, 5), func(r map[string]any) error {
 		row, err := t.row(customer, r)
 		if err != nil {
 			return err
@@ -2068,7 +1732,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 	if err != nil {
 		return table, err
 	}
-	t, ok := googleAdsListed(table)
+	t, ok := googleAdsTableOf(table.Name)
 	switch {
 	case !ok:
 		return table, invalid("Google Ads has no table %q", table.Name)
@@ -2083,7 +1747,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 		customers = append([]string{s.LoginCustomerID}, customers...)
 	}
 	for _, customer := range customers {
-		err := c.rows(ctx, t, customer, time.Time{}, time.Time{}, 0, func(r map[string]any) error {
+		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
@@ -2100,16 +1764,16 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 	return table, nil
 }
 
-// googleAdsQueryRefused makes a query Google rejects (a queryError, such as
-// a field it won't select) table's alone: the same query fails every time,
-// and the other tables' queries don't hold that field. Credential, quota,
-// date and canceled failures come back as they are.
+// googleAdsQueryRefused makes a query Google refuses for its fields table's
+// alone, as no other table asks it; any other error comes back as it is. It
+// is Passing, since nothing in the connection's settings would mend it: a
+// table never stored must not pause the connector (failTable).
 func googleAdsQueryRefused(table string, err error) error {
 	var e *GoogleAdsError
-	if !errors.As(err, &e) || e.Status != http.StatusBadRequest || !e.Query {
+	if !errors.As(err, &e) || !e.Fields {
 		return err
 	}
-	return tableLimit(err, "table %s keeps what it held: Google Ads refused its query (%s)", table, e.Message)
+	return &TableLimitError{Message: fmt.Sprintf("table %s keeps what it held: Google Ads refused its query (%s)", table, e.Message), Err: err, Passing: true}
 }
 
 // read reads a daily table in full: every account's days from the later
@@ -2172,7 +1836,7 @@ func (c *googleAdsClient) observe(ctx context.Context, t googleAdsTable, s Googl
 		return err
 	}
 	for _, customer := range s.CustomerIDs {
-		err := c.rows(ctx, t, customer, time.Time{}, time.Time{}, 0, func(r map[string]any) error {
+		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
@@ -2209,7 +1873,7 @@ func googleAdsKeep(w RowWriter, start, floor time.Time) error {
 // days reads t's rows of customer from from's day to to's, a calendar
 // quarter a query (a day a query for a table read each day; change events
 // by ranges of time, events). A query whose answer is over Google's 64 MB
-// splits its days in two, down to one day (rows).
+// splits its days in two, down to one day, which then fails.
 func (c *googleAdsClient) days(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
 	switch {
 	case t.eachDay:
@@ -2270,10 +1934,14 @@ func (c *googleAdsClient) events(ctx context.Context, t googleAdsTable, customer
 }
 
 func (c *googleAdsClient) span(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
-	err := c.rows(ctx, t, customer, from, to, 0, each)
+	err := c.search(ctx, customer, t.query(from, to, 0), each)
 	var large *googleAdsTooLarge
-	if !errors.As(err, &large) || !to.After(from) {
+	switch {
+	case !errors.As(err, &large):
 		return err
+	case !to.After(from):
+		return refused(large.err, "Google Ads' answer for one day of %s in account %s is over Google's 64 MB limit; Helix can't read it",
+			t.name, googleAdsShown(customer))
 	}
 	mid := from.AddDate(0, 0, int(to.Sub(from).Hours()/24)/2)
 	if err := c.span(ctx, t, customer, from, mid, each); err != nil {

@@ -59,9 +59,6 @@ type googleAdsFake struct {
 	asked []string
 	// listLogins are the login-customer-id headers listAccessibleCustomers got.
 	listLogins []string
-	// count answers a count of a query's rows; counted are those asked.
-	count   func(customer, query string) (status int, body string)
-	counted []string
 }
 
 var googleAdsBetweenRE = regexp.MustCompile(`segments\.date BETWEEN '([0-9-]+)' AND '([0-9-]+)'`)
@@ -146,20 +143,6 @@ func (f *googleAdsFake) answer(r *http.Request) (int, string) {
 			}
 		}
 		return http.StatusOK, f.search(customer, body.Query)
-	}
-	if customer, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v26/customers/"), "/googleAds:search"); ok && f.count != nil {
-		var body struct {
-			Query    string `json:"query"`
-			Settings struct {
-				OmitResults bool `json:"omitResults"`
-				Total       bool `json:"returnTotalResultsCount"`
-			} `json:"searchSettings"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Settings.OmitResults || !body.Settings.Total {
-			f.t.Errorf("count body = %+v, %v", body, err)
-		}
-		f.counted = append(f.counted, customer+" "+r.Header.Get("login-customer-id")+": "+body.Query)
-		return f.count(customer, body.Query)
 	}
 	f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 	return http.StatusNotFound, `{}`
@@ -252,7 +235,7 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"ad":{"id":"8"}},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"40","clicks":"1","costMicros":"430000"}}`},
 			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
 			"keyword_view":       {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"100","clicks":"3","costMicros":"1230000","viewThroughConversions":"2"}}`},
-			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5},"includeInConversionsMetric":false,"attributionModelSettings":{"attributionModel":"GOOGLE_ADS_LAST_CLICK"},"viewThroughLookbackWindowDays":"7"}}`},
+			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
 			"asset_group": {`{"campaign":{"id":"9002"},"assetGroup":{"id":"6001","name":"Shoes, all","status":"ENABLED","primaryStatus":"ELIGIBLE","adStrength":"GOOD","finalUrls":["https://acme.example/shoes"]}}`,
 				`{"campaign":{"id":"9002"},"assetGroup":{"id":"6002","name":"Boots","status":"PAUSED"}}`},
 			"shopping_performance_view": {
@@ -278,7 +261,7 @@ func googleAdsAgency(t *testing.T) *googleAdsFake {
 				`{"campaign":{"id":"9001"},"geographicView":{"countryCriterionId":"2826","locationType":"LOCATION_OF_PRESENCE"},"segments":{"date":"2026-12-01"},"metrics":{"impressions":"30","clicks":"1","costMicros":"400000"}}`,
 			},
 			"recommendation":  {`{"recommendation":{"resourceName":"customers/2222222222/recommendations/4091","type":"KEYWORD","campaign":"customers/2222222222/campaigns/9001","impact":{"baseMetrics":{"clicks":10,"costMicros":"1000000"},"potentialMetrics":{"clicks":14,"costMicros":"1500000"}}}}`},
-			"campaign_budget": {`{"campaignBudget":{"id":"77","name":"Brand","amountMicros":"5000000","deliveryMethod":"STANDARD","period":"DAILY","status":"ENABLED","referenceCount":"1","hasRecommendedBudget":true,"recommendedBudgetAmountMicros":"9000000","recommendedBudgetEstimatedChangeWeeklyClicks":"-3","recommendedBudgetEstimatedChangeWeeklyInteractions":"14","recommendedBudgetEstimatedChangeWeeklyViews":"-22"}}`},
+			"campaign_budget": {`{"campaignBudget":{"id":"77","name":"Brand","amountMicros":"5000000","deliveryMethod":"STANDARD","period":"DAILY","status":"ENABLED","referenceCount":"1"}}`},
 			"click_view":      {`{"campaign":{"id":"9001"},"adGroup":{"resourceName":"customers/2222222222/adGroups/501"},"clickView":{"gclid":"fake-gclid-1","adGroupAd":"customers/2222222222/adGroupAds/501~7","keyword":"customers/2222222222/adGroupCriteria/501~88"},"segments":{"date":"2026-12-01"},"metrics":{"clicks":"1"}}`},
 			"change_event":    {`{"changeEvent":{"resourceName":"customers/2222222222/changeEvents/1764583200000000~0~0","changeDateTime":"2026-12-01 10:00:00.000000","changeResourceType":"CAMPAIGN_BUDGET","changeResourceName":"customers/2222222222/campaignBudgets/77","resourceChangeOperation":"UPDATE","clientType":"GOOGLE_ADS_WEB_CLIENT","campaign":"customers/2222222222/campaigns/9001","changedFields":"amountMicros, deliveryMethod","userEmail":"someone@acme.example","oldResource":{"campaignBudget":{"amountMicros":"4000000"}},"newResource":{"campaignBudget":{"amountMicros":"5000000"}}}}`},
 			"search_term_view": {
@@ -395,7 +378,7 @@ func TestGoogleAdsDiscover(t *testing.T) {
 			t.Fatalf("conversions_daily foreign keys = %v", fks)
 		}
 		if p := findTable(t, d, "campaigns").Preview; len(p) != 1 ||
-			string(p[0]) != `{"aca_migration_date_time":null,"ad_serving_optimization_status":null,"ai_max_setting_bundling_required":null,"ai_max_setting_enable_ai_max":null,"audience_setting_use_audience_grouped":null,"bidding_strategy_id":"","bidding_strategy_system_status":null,"bidding_strategy_type":null,"brand_guidelines_accent_color":null,"brand_guidelines_enabled":null,"brand_guidelines_main_color":null,"brand_guidelines_predefined_font_family":null,"broad_match_migration_date_time":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","demand_gen_campaign_settings_upgraded_targeting":null,"dynamic_search_ads_setting_domain_name":null,"dynamic_search_ads_setting_language_code":null,"dynamic_search_ads_setting_use_supplied_urls_only":null,"end_date_time":null,"experiment_type":null,"final_url_suffix":null,"fixed_cpm_goal":null,"fixed_cpm_target_frequency_info_target_count":null,"fixed_cpm_target_frequency_info_time_unit":null,"geo_target_type_setting_negative_geo_target_type":null,"geo_target_type_setting_positive_geo_target_type":null,"keyword_match_type":null,"listing_type":null,"manual_cpc_enhanced_cpc_enabled":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Brand","network_settings_target_google_tv_network":null,"network_settings_target_youtube":null,"optimization_score":null,"payment_mode":null,"percent_cpc_cpc_bid_ceiling_micros":null,"percent_cpc_enhanced_cpc_enabled":null,"performance_max_upgrade_performance_max_campaign":null,"performance_max_upgrade_pre_upgrade_campaign":null,"performance_max_upgrade_status":null,"pmax_campaign_settings_brand_targeting_overrides_ignore_exclusions_for_shopping_ads":null,"pmax_campaign_settings_local_services_enabled":null,"pmax_campaign_settings_local_services_pmax_campaign_settings_country_code":null,"pmax_campaign_settings_local_services_pmax_campaign_settings_founding_year":null,"pmax_campaign_settings_local_services_pmax_campaign_settings_listing_id":null,"pmax_campaign_settings_local_services_pmax_campaign_settings_navigational_query_leads_enabled":null,"primary_status":null,"primary_status_reasons":[],"real_time_bidding_setting_opt_in":null,"serving_status":null,"shopping_setting_campaign_priority":null,"shopping_setting_disable_product_feed":null,"shopping_setting_enable_local":null,"shopping_setting_feed_label":null,"shopping_setting_ignore_brand_exclusion_in_shopping_ads":null,"shopping_setting_merchant_id":null,"shopping_setting_use_vehicle_inventory":null,"start_date_time":null,"status":"ENABLED","target_content_network":null,"target_cpa_micros":null,"target_cpc_target_cpc_micros":null,"target_cpm_target_frequency_goal_target_count":null,"target_cpm_target_frequency_goal_time_unit":null,"target_google_search":null,"target_impression_share_cpc_bid_ceiling_micros":null,"target_impression_share_location":null,"target_impression_share_location_fraction_micros":null,"target_partner_search_network":null,"target_roas":null,"target_search_network":null,"target_spend_cpc_bid_ceiling_micros":null,"target_spend_target_spend_micros":null,"tracking_setting_tracking_url":null,"tracking_url_template":null,"video_campaign_settings_booking_details_cancellation_date_time":null,"video_campaign_settings_booking_details_hold_expiration_date_time":null,"video_campaign_settings_booking_details_status":null,"video_campaign_settings_reservation_ad_category_self_disclosure_alcohol":null,"video_campaign_settings_reservation_ad_category_self_disclosure_gambling":null,"video_campaign_settings_reservation_ad_category_self_disclosure_politics":null,"video_campaign_settings_video_ad_format_control_format_restriction":null,"video_campaign_settings_video_ad_format_control_non_skippable_in_stream_restrictions_max_duration":null,"video_campaign_settings_video_ad_format_control_non_skippable_in_stream_restrictions_min_duration":null,"video_campaign_settings_video_ad_inventory_control_allow_in_feed":null,"video_campaign_settings_video_ad_inventory_control_allow_in_stream":null,"video_campaign_settings_video_ad_inventory_control_allow_non_skippable_in_stream":null,"video_campaign_settings_video_ad_inventory_control_allow_shorts":null,"video_campaign_settings_video_ad_sequence_minimum_duration":null,"view_through_conversion_optimization_enabled":null}` {
+			string(p[0]) != `{"ad_serving_optimization_status":null,"bidding_strategy_id":"","bidding_strategy_system_status":null,"bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"experiment_type":null,"final_url_suffix":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Brand","optimization_score":null,"payment_mode":null,"primary_status":null,"primary_status_reasons":[],"serving_status":null,"start_date_time":null,"status":"ENABLED","target_content_network":null,"target_cpa_micros":null,"target_google_search":null,"target_partner_search_network":null,"target_roas":null,"target_search_network":null,"tracking_url_template":null}` {
 			t.Fatalf("campaign preview = %s", p)
 		}
 		if p := findTable(t, d, "customers").Preview; len(p) != 1 || !strings.Contains(string(p[0]), `"manager_id":"1111111111"`) {
@@ -538,7 +521,8 @@ func TestGoogleAdsDiscover(t *testing.T) {
 				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE",
 					"The following pairs of fields may not be selected together"), true
 			}
-			return 0, "", false
+			return http.StatusForbidden, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "METRIC_ACCESS_DENIED", "No access to the metrics queried."),
+				strings.Contains(query, "FROM keyword_view")
 		}
 		kind := f.serve()
 		d, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(),
@@ -547,6 +531,9 @@ func TestGoogleAdsDiscover(t *testing.T) {
 			t.Fatal(err)
 		}
 		if p := findTable(t, d, "pmax_search_terms_daily").Problem; p != "Google Ads refused the table's query: The following pairs of fields may not be selected together" {
+			t.Fatalf("problem = %q", p)
+		}
+		if p := findTable(t, d, "keyword_daily").Problem; p != "Google Ads refused the table's query: No access to the metrics queried." {
 			t.Fatalf("problem = %q", p)
 		}
 	})
@@ -558,57 +545,64 @@ func googleAdsFailureBody(code int, status, family, value, message string) strin
 		code, status, family, value, message)
 }
 
-func TestGoogleAdsConfigurationProjectionKeepsResourceGrain(t *testing.T) {
-	for _, tc := range []struct {
-		table, resource string
-		keys, added     []string
-	}{
-		{"conversion_actions", "conversion_action", []string{"conversion_action_id"},
-			[]string{"include_in_conversions_metric", "attribution_model_settings.attribution_model", "view_through_lookback_window_days"}},
-		{"campaign_budgets", "campaign_budget", []string{"budget_id", "date"},
-			[]string{"has_recommended_budget", "recommended_budget_amount_micros", "recommended_budget_estimated_change_weekly_clicks", "recommended_budget_estimated_change_weekly_cost_micros", "recommended_budget_estimated_change_weekly_interactions", "recommended_budget_estimated_change_weekly_views"}},
-	} {
-		table, ok := googleAdsTableOf(tc.table)
-		if !ok || !slices.Equal(table.key, tc.keys) {
-			t.Fatalf("%s: missing table or changed keys: %v", tc.table, table.key)
-		}
-		query := table.query(time.Time{}, time.Time{}, 0)
-		selects, source, _ := strings.Cut(strings.TrimPrefix(query, "SELECT "), " FROM ")
-		if source != tc.resource || strings.Contains(selects, "segments.") {
-			t.Fatalf("%s: unexpected resource or segmentation: %s", tc.table, query)
-		}
-		for _, field := range tc.added {
-			if !slices.Contains(strings.Split(selects, ", "), tc.resource+"."+field) {
-				t.Errorf("%s: missing SELECT field %s", tc.table, field)
-			}
-		}
-	}
-}
-
-func TestGoogleAdsOnlyQueryErrorsFailOneTable(t *testing.T) {
-	query := googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "UNRECOGNIZED_FIELD", "x")
+// TestGoogleAdsRefusedQuery holds what fails one table alone to a query
+// Google refuses for its fields: a full read fails the table, a change read
+// hands it to one. Anything else fails the read, as an object or in the
+// array searchStream answers with.
+func TestGoogleAdsRefusedQuery(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	field := googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "UNRECOGNIZED_FIELD", "Unrecognized field in the query.")
+	metric := googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "METRIC_ACCESS_DENIED", "No access to the metrics queried.")
 	for name, tc := range map[string]struct {
 		status int
 		body   string
 		alone  bool
+		want   string
 	}{
-		"a refused field":          {400, query, true},
-		"a refused field streamed": {400, "[" + query + "]", true},
-		"a refused date":           {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "x"), false},
-		"an account":               {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "authenticationError", "CUSTOMER_NOT_FOUND", "x"), false},
-		"a credential":             {401, googleAdsFailureBody(401, "UNAUTHENTICATED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), false},
-		"a quota":                  {429, googleAdsFailureBody(429, "RESOURCE_EXHAUSTED", "quotaError", "RESOURCE_EXHAUSTED", "x"), false},
-		"a query and an account": {400, strings.Replace(query, `"errors":[`,
-			`"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}},`, 1), false},
+		"a field":  {400, field, true, "keeps what it held: Google Ads refused its query (Unrecognized field in the query.)"},
+		"a metric": {403, metric, true, "keeps what it held: Google Ads refused its query (No access to the metrics queried.)"},
+		"a field, and an account": {400, strings.Replace(field, `"errors":[`, `"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}},`, 1),
+			false, "has no account 222-222-2222"},
+		"a metric, and an account": {403, strings.Replace(metric, `"errors":[`, `"errors":[{"errorCode":{"authorizationError":"USER_PERMISSION_DENIED"}},`, 1),
+			false, "can't read Google Ads account 222-222-2222"},
+		"an account lost": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "USER_PERMISSION_DENIED", "x"), false, "can't read Google Ads account"},
+		"a revoked grant": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), false, "enter a new credential"},
+		"a rejected key":  {401, googleAdsFailureBody(401, "UNAUTHENTICATED", "authenticationError", "OAUTH_TOKEN_INVALID", "x"), false, "rejected the credential's access token"},
+		"a date":          {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "x"), false, "refused the days read"},
+		"no reason":       {403, `{"error":{"code":403,"message":"Denied.","status":"PERMISSION_DENIED"}}`, false, "refused the credential: Denied."},
+		"no errors":       {400, strings.Replace(field, `{"errorCode":{"queryError":"UNRECOGNIZED_FIELD"},"message":"Unrecognized field in the query."}`, "", 1), false, "refused a query"},
+		"a quota":         {429, googleAdsFailureBody(429, "RESOURCE_EXHAUSTED", "quotaError", "RESOURCE_EXHAUSTED", "x"), false, "rate limit or daily quota"},
+		"an outage":       {500, googleAdsFailureBody(500, "INTERNAL", "internalError", "INTERNAL_ERROR", "x"), false, "failed the request; Helix will retry"},
 	} {
-		err := (&googleAdsClient{}).googleAdsRefusal(googleAdsFailureOf(tc.status, []byte(tc.body)), "2222222222")
-		var limit *TableLimitError
-		if got := errors.As(googleAdsQueryRefused("campaigns", err), &limit); got != tc.alone {
-			t.Errorf("%s: alone = %v", name, got)
+		for form, body := range map[string]string{"": tc.body, ", in an array": "[" + tc.body + "]"} {
+			for _, table := range []string{"conversion_actions", "campaign_budgets", "campaign_daily"} {
+				t.Run(name+form+": "+table, func(t *testing.T) {
+					f := googleAdsAgency(t)
+					f.hook = func(string, string) (int, string, bool) { return tc.status, body, true }
+					kind := f.serve()
+					src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"customer_ids":["2222222222"],"history_start":"2026-10-01"}`)
+					tbl, _ := googleAdsTableOf(table)
+					_, err := kind.Sync(context.Background(), src, tbl.schema(), &rowSink{})
+					var alone *TableLimitError
+					if err == nil || !strings.Contains(err.Error(), tc.want) || errors.As(err, &alone) != tc.alone {
+						t.Fatalf("full read: %v; want %q, alone %t", err, tc.want, tc.alone)
+					}
+					if !tbl.daily {
+						return
+					}
+					w := &googleAdsChanges{}
+					_, err = kind.Changes(context.Background(), src, []Table{tbl.schema()},
+						json.RawMessage(`{"customers":["2222222222"],"login":"","history_start":"2026-10-01","read":{"`+table+`":"2026-12-14"}}`), w)
+					switch {
+					case tc.alone && (err != nil || !slices.Equal(w.resets, []string{table})):
+						t.Fatalf("change read: %v, resets = %v", err, w.resets)
+					case !tc.alone && (err == nil || !strings.Contains(err.Error(), tc.want) || len(w.resets) != 0):
+						t.Fatalf("change read: %v, resets = %v; want %q", err, w.resets, tc.want)
+					}
+				})
+			}
 		}
-	}
-	if err := googleAdsQueryRefused("campaigns", context.Canceled); err != context.Canceled {
-		t.Errorf("canceled = %v", err)
 	}
 }
 
@@ -640,16 +634,16 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{`{"ad_group_id":"501","ad_id":"7","ad_strength":null,"approval_status":null,"campaign_id":"9001","customer_id":"2222222222","descriptions":[],"end_date_time":null,"final_urls":["https://acme.example/shoes"],"headlines":["Shoes","Boots"],"name":null,"primary_status":null,"primary_status_reasons":[],"start_date_time":null,"status":"ENABLED","type":"RESPONSIVE_SEARCH_AD"}`}
+		want := []string{`{"ad_group_id":"501","ad_id":"7","ad_strength":null,"approval_status":null,"campaign_id":"9001","customer_id":"2222222222","descriptions":[],"final_urls":["https://acme.example/shoes"],"headlines":["Shoes","Boots"],"name":null,"primary_status":null,"primary_status_reasons":[],"status":"ENABLED","type":"RESPONSIVE_SEARCH_AD"}`}
 		if got := rowsOf(sink); !slices.Equal(got, want) {
 			t.Fatalf("ads = %v", got)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "keywords")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","approval_status":null,"bid_modifier":null,"campaign_id":"9001","cpc_bid_micros":null,"cpm_bid_micros":null,"cpv_bid_micros":null,"criterion_id":"88","customer_id":"2222222222","disapproval_reasons":[],"display_name":null,"effective_cpc_bid_micros":null,"effective_cpc_bid_source":null,"effective_cpm_bid_micros":null,"effective_cpm_bid_source":null,"effective_cpv_bid_micros":null,"effective_cpv_bid_source":null,"effective_percent_cpc_bid_micros":null,"effective_percent_cpc_bid_source":null,"final_url_suffix":null,"final_urls":[],"match_type":"PHRASE","negative":false,"percent_cpc_bid_micros":null,"position_estimates_estimated_add_clicks_at_first_position_cpc":null,"position_estimates_estimated_add_cost_at_first_position_cpc":null,"position_estimates_first_page_cpc_micros":null,"position_estimates_first_position_cpc_micros":null,"position_estimates_top_of_page_cpc_micros":null,"primary_status":null,"primary_status_reasons":[],"quality_score":7,"status":null,"system_serving_status":null,"text":"red shoes","tracking_url_template":null}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","approval_status":null,"bid_modifier":null,"campaign_id":"9001","cpc_bid_micros":null,"criterion_id":"88","customer_id":"2222222222","disapproval_reasons":[],"effective_cpc_bid_micros":null,"final_urls":[],"match_type":"PHRASE","negative":false,"primary_status":null,"primary_status_reasons":[],"quality_score":7,"status":null,"system_serving_status":null,"text":"red shoes"}`}) {
 			t.Fatalf("keywords = %v, %v", rowsOf(sink), err)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "conversion_actions")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"attribution_model":"GOOGLE_ADS_LAST_CLICK","category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"google_analytics_4_settings_event_name":null,"google_analytics_4_settings_property_id":null,"google_analytics_4_settings_property_name":null,"include_in_conversions_metric":false,"name":"Purchase","origin":null,"phone_call_duration_seconds":null,"primary_for_goal":true,"status":null,"type":null,"view_through_lookback_window_days":7}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"attribution_model":null,"category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"include_in_conversions_metric":null,"name":"Purchase","primary_for_goal":true,"status":null,"type":null,"view_through_lookback_window_days":null}`}) {
 			t.Fatalf("conversion actions = %v, %v", rowsOf(sink), err)
 		}
 	})
@@ -677,11 +671,11 @@ func TestGoogleAdsSync(t *testing.T) {
 			`{"ad_group_id":"501","ad_id":"7","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":2,"conversions":1,"conversions_value":0,"cost_micros":800000,"customer_id":"2222222222","date":"2026-12-01","impressions":60,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
 			`{"ad_group_id":"501","ad_id":"8","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":1,"conversions":0,"conversions_value":0,"cost_micros":430000,"customer_id":"2222222222","date":"2026-12-01","impressions":40,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
 		}
-		if got := googleAdsWithoutExtras(rowsOf(sink)); !slices.Equal(got, want) {
+		if got := rowsOf(sink); !slices.Equal(got, want) {
 			t.Fatalf("ad days = %v", got)
 		}
 		sink, err = sync(t, f, "keyword_daily")
-		if err != nil || !slices.Equal(googleAdsWithoutExtras(rowsOf(sink)), []string{`{"ad_group_id":"501","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":0,"conversions_value":0,"cost_micros":1230000,"criterion_id":"88","customer_id":"2222222222","date":"2026-12-01","impressions":100,"interactions":0,"month":"2026-12","view_through_conversions":2}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":0,"conversions_value":0,"cost_micros":1230000,"criterion_id":"88","customer_id":"2222222222","date":"2026-12-01","impressions":100,"interactions":0,"month":"2026-12","view_through_conversions":2}`}) {
 			t.Fatalf("keyword days = %v, %v", rowsOf(sink), err)
 		}
 		var queries []string
@@ -693,10 +687,10 @@ func TestGoogleAdsSync(t *testing.T) {
 		want = []string{
 			"SELECT segments.date, ad_group.id, ad_group_ad.ad.id, campaign.id, metrics.impressions, metrics.clicks, metrics.interactions, " +
 				"metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, metrics.all_conversions_value, " +
-				"metrics.view_through_conversions" + googleAdsExtraSelect(googleAdsOnAd) + " FROM ad_group_ad WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+				"metrics.view_through_conversions FROM ad_group_ad WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
 			"SELECT segments.date, ad_group.id, ad_group_criterion.criterion_id, campaign.id, metrics.impressions, metrics.clicks, " +
 				"metrics.interactions, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions, " +
-				"metrics.all_conversions_value, metrics.view_through_conversions" + googleAdsExtraSelect(googleAdsOnKeyword) + " FROM keyword_view WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
+				"metrics.all_conversions_value, metrics.view_through_conversions FROM keyword_view WHERE segments.date BETWEEN '2026-10-01' AND '2026-12-15'",
 		}
 		if !slices.Equal(queries, want) {
 			t.Fatalf("queries = %q", queries)
@@ -716,8 +710,8 @@ func TestGoogleAdsSync(t *testing.T) {
 		f := googleAdsAgency(t)
 		sink, err := sync(t, f, "asset_groups")
 		want := []string{
-			`{"ad_strength":"GOOD","asset_group_id":"6001","campaign_id":"9002","customer_id":"2222222222","final_url_suffix":null,"final_urls":["https://acme.example/shoes"],"name":"Shoes, all","path1":null,"path2":null,"primary_status":"ELIGIBLE","status":"ENABLED","tracking_url_template":null}`,
-			`{"ad_strength":null,"asset_group_id":"6002","campaign_id":"9002","customer_id":"2222222222","final_url_suffix":null,"final_urls":[],"name":"Boots","path1":null,"path2":null,"primary_status":null,"status":"PAUSED","tracking_url_template":null}`,
+			`{"ad_strength":"GOOD","asset_group_id":"6001","campaign_id":"9002","customer_id":"2222222222","final_urls":["https://acme.example/shoes"],"name":"Shoes, all","primary_status":"ELIGIBLE","status":"ENABLED"}`,
+			`{"ad_strength":null,"asset_group_id":"6002","campaign_id":"9002","customer_id":"2222222222","final_urls":[],"name":"Boots","primary_status":null,"status":"PAUSED"}`,
 		}
 		if err != nil || !slices.Equal(rowsOf(sink), want) {
 			t.Fatalf("asset groups = %v, %v", rowsOf(sink), err)
@@ -728,8 +722,7 @@ func TestGoogleAdsSync(t *testing.T) {
 			t.Fatalf("asset groups read again = %v, %v", rowsOf(sink), err)
 		}
 		if q := f.took()[0]; !strings.HasSuffix(q, ": SELECT asset_group.id, campaign.id, asset_group.name, asset_group.status, "+
-			"asset_group.primary_status, asset_group.ad_strength, asset_group.final_urls, "+
-			"asset_group.final_url_suffix, asset_group.path1, asset_group.path2, asset_group.tracking_url_template FROM asset_group") {
+			"asset_group.primary_status, asset_group.ad_strength, asset_group.final_urls FROM asset_group") {
 			t.Fatalf("query = %s", q)
 		}
 	})
@@ -878,11 +871,11 @@ func TestGoogleAdsSync(t *testing.T) {
 
 	t.Run("audiences, regions, assets and bidding strategies by their ids", func(t *testing.T) {
 		for table, want := range map[string]string{
-			"campaign_audiences":      `{"bid_modifier":1.2,"campaign_id":"9001","combined_audience_combined_audience":null,"criterion_id":"555","custom_audience_custom_audience":null,"customer_id":"2222222222","display_name":"Past buyers","negative":false,"status":"ENABLED","type":"USER_LIST","user_interest_user_interest_category":null,"user_list_user_list":null}`,
+			"campaign_audiences":      `{"bid_modifier":1.2,"campaign_id":"9001","criterion_id":"555","customer_id":"2222222222","display_name":"Past buyers","negative":false,"status":"ENABLED","type":"USER_LIST"}`,
 			"campaign_audience_daily": `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":1,"conversions":0,"conversions_value":0,"cost_micros":400000,"criterion_id":"555","customer_id":"2222222222","date":"2026-12-01","impressions":30,"interactions":0,"month":"2026-12","view_through_conversions":0}`,
-			"campaign_assets":         `{"asset_id":"61","campaign_id":"9001","customer_id":"2222222222","field_type":"SITELINK","primary_status":null,"source":null,"status":"ENABLED"}`,
-			"assets":                  `{"asset_id":"61","call_asset_call_conversion_action":null,"call_asset_call_conversion_reporting_state":null,"call_asset_country_code":null,"call_to_action_asset_call_to_action":null,"callout_asset_callout_text":null,"callout_asset_end_date":null,"callout_asset_start_date":null,"customer_id":"2222222222","demand_gen_carousel_card_asset_call_to_action_text":null,"demand_gen_carousel_card_asset_headline":null,"demand_gen_carousel_card_asset_marketing_image_asset":null,"demand_gen_carousel_card_asset_portrait_marketing_image_asset":null,"demand_gen_carousel_card_asset_square_marketing_image_asset":null,"final_url_suffix":null,"final_urls":["https://acme.example/sale"],"image_url":null,"lead_form_asset_background_image_asset":null,"lead_form_asset_business_name":null,"lead_form_asset_call_to_action_description":null,"lead_form_asset_call_to_action_type":null,"lead_form_asset_custom_disclosure":null,"lead_form_asset_description":null,"lead_form_asset_desired_intent":null,"lead_form_asset_headline":null,"lead_form_asset_post_submit_call_to_action_type":null,"lead_form_asset_post_submit_description":null,"lead_form_asset_post_submit_headline":null,"lead_form_asset_privacy_policy_url":null,"location_asset_location_ownership_type":null,"location_asset_place_id":null,"name":"Sale","orientation":null,"page_feed_asset_page_url":null,"policy_summary_approval_status":null,"policy_summary_review_status":null,"price_asset_language_code":null,"price_asset_price_qualifier":null,"price_asset_type":null,"promotion_asset_discount_modifier":null,"promotion_asset_end_date":null,"promotion_asset_external_redeem_info_code_source":null,"promotion_asset_external_redeem_info_code_type":null,"promotion_asset_external_redeem_info_partner_promotion_id_int_value":null,"promotion_asset_external_redeem_info_partner_promotion_id_string_value":null,"promotion_asset_language_code":null,"promotion_asset_money_amount_off_amount_micros":null,"promotion_asset_money_amount_off_currency_code":null,"promotion_asset_occasion":null,"promotion_asset_orders_over_amount_amount_micros":null,"promotion_asset_orders_over_amount_currency_code":null,"promotion_asset_percent_off":null,"promotion_asset_promotion_barcode_info_barcode_content":null,"promotion_asset_promotion_barcode_info_type":null,"promotion_asset_promotion_code":null,"promotion_asset_promotion_qr_code_info_qr_code_content":null,"promotion_asset_promotion_target":null,"promotion_asset_redemption_end_date":null,"promotion_asset_redemption_start_date":null,"promotion_asset_start_date":null,"promotion_asset_terms_and_conditions_text":null,"promotion_asset_terms_and_conditions_uri":null,"sitelink_asset_description1":null,"sitelink_asset_description2":null,"sitelink_asset_end_date":null,"sitelink_asset_link_text":null,"sitelink_asset_start_date":null,"source":null,"structured_snippet_asset_header":null,"synthetic_content_info_advertiser_attestation_source":null,"synthetic_content_info_advertiser_attestation_status":null,"synthetic_content_info_system_attestation_source":null,"synthetic_content_info_system_attestation_status":null,"text":null,"tracking_url_template":null,"type":"SITELINK","youtube_video_id":null}`,
-			"bidding_strategies":      `{"aligned_campaign_budget_id":null,"bidding_strategy_id":"808","campaign_count":2,"currency_code":null,"customer_id":"2222222222","effective_currency_code":null,"maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Shoes tCPA","non_removed_campaign_count":null,"status":"ENABLED","target_cpa_micros":4000000,"target_impression_share_cpc_bid_ceiling_micros":null,"target_impression_share_location":null,"target_impression_share_location_fraction_micros":null,"target_roas":null,"target_spend_cpc_bid_ceiling_micros":null,"target_spend_target_spend_micros":null,"type":"TARGET_CPA"}`,
+			"campaign_assets":         `{"asset_id":"61","campaign_id":"9001","customer_id":"2222222222","field_type":"SITELINK","status":"ENABLED"}`,
+			"assets":                  `{"asset_id":"61","customer_id":"2222222222","final_urls":["https://acme.example/sale"],"image_url":null,"name":"Sale","text":null,"type":"SITELINK","youtube_video_id":null}`,
+			"bidding_strategies":      `{"bidding_strategy_id":"808","campaign_count":2,"customer_id":"2222222222","maximize_conversion_value_target_roas":null,"maximize_conversions_target_cpa_micros":null,"name":"Shoes tCPA","status":"ENABLED","target_cpa_micros":4000000,"target_roas":null,"type":"TARGET_CPA"}`,
 			"recommendations":         `{"ad_group_id":"","base_clicks":10,"base_conversions":null,"base_conversions_value":null,"base_cost_micros":1000000,"base_impressions":null,"campaign_id":"9001","customer_id":"2222222222","dismissed":false,"potential_clicks":14,"potential_conversions":null,"potential_conversions_value":null,"potential_cost_micros":1500000,"potential_impressions":null,"recommendation_id":"4091","type":"KEYWORD"}`,
 		} {
 			sink, err := sync(t, googleAdsAgency(t), table)
@@ -1015,7 +1008,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `{"aligned_bidding_strategy_id":null,"amount_micros":5000000,"budget_id":"77","budget_network_eligibility_eligible":null,"customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"has_recommended_budget":true,"month":"2026-12","name":"Brand","period":"DAILY","recommended_budget_amount_micros":9000000,"recommended_budget_estimated_change_weekly_clicks":-3,"recommended_budget_estimated_change_weekly_cost_micros":null,"recommended_budget_estimated_change_weekly_interactions":14,"recommended_budget_estimated_change_weekly_views":-22,"reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
+		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"has_recommended_budget":null,"month":"2026-12","name":"Brand","period":"DAILY","recommended_budget_amount_micros":null,"recommended_budget_estimated_change_weekly_clicks":null,"recommended_budget_estimated_change_weekly_cost_micros":null,"reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
 		if got := rowsOf(sink); !slices.Equal(got, []string{want}) {
 			t.Fatalf("budgets = %v", got)
 		}
@@ -1029,10 +1022,35 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a budget's recommendation and a conversion action's settings are stored as sent", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["campaign_budget"] = []string{`{"campaignBudget":{"id":"77","hasRecommendedBudget":true,"recommendedBudgetAmountMicros":"9000000",` +
+			`"recommendedBudgetEstimatedChangeWeeklyClicks":"-3","recommendedBudgetEstimatedChangeWeeklyCostMicros":"1200000"}}`}
+		f.results["2222222222"]["conversion_action"] = []string{`{"conversionAction":{"id":"321","includeInConversionsMetric":false,` +
+			`"attributionModelSettings":{"attributionModel":"GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN"},"viewThroughLookbackWindowDays":"1"}}`}
+		for table, want := range map[string][]string{
+			"campaign_budgets": {`"has_recommended_budget":true`, `"recommended_budget_amount_micros":9000000`,
+				`"recommended_budget_estimated_change_weekly_clicks":-3`, `"recommended_budget_estimated_change_weekly_cost_micros":1200000`},
+			"conversion_actions": {`"include_in_conversions_metric":false`, `"attribution_model":"GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN"`,
+				`"view_through_lookback_window_days":1}`},
+		} {
+			sink, err := sync(t, f, table)
+			rows := rowsOf(sink)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("%s = %v, %v", table, rows, err)
+			}
+			for _, w := range want {
+				if !strings.Contains(rows[0], w) {
+					t.Errorf("%s = %s; want %s", table, rows[0], w)
+				}
+			}
+		}
+	})
+
 	t.Run("a campaign day's impression shares are kept as sent, null where Google sends none", func(t *testing.T) {
 		f := googleAdsAgency(t)
 		f.results["2222222222"]["campaign"] = []string{
-			`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"searchImpressionShare":0.42,"searchBudgetLostImpressionShare":0.0999}}`}
+			`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"searchImpressionShare":0.42,"searchBudgetLostImpressionShare":0.0999,"searchTopImpressionShare":"NaN","searchRankLostImpressionShare":"-Infinity"}}`}
 		sink, err := sync(t, f, "campaign_daily")
 		if err != nil {
 			t.Fatal(err)
@@ -1040,6 +1058,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		rows := rowsOf(sink)
 		if len(rows) != 1 || !strings.Contains(rows[0], `"search_impression_share":0.42`) ||
 			!strings.Contains(rows[0], `"search_budget_lost_impression_share":0.0999`) ||
+			!strings.Contains(rows[0], `"search_top_impression_share":null`) || !strings.Contains(rows[0], `"search_rank_lost_impression_share":null`) ||
 			!strings.Contains(rows[0], `"content_impression_share":null`) {
 			t.Fatalf("rows = %v", rows)
 		}
@@ -1051,7 +1070,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := googleAdsWithoutExtras(rowsOf(sink)); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"content_budget_lost_impression_share":null,"content_impression_share":null,"content_rank_lost_impression_share":null,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","search_absolute_top_impression_share":null,"search_budget_lost_impression_share":null,"search_impression_share":null,"search_rank_lost_impression_share":null,"search_top_impression_share":null,"view_through_conversions":0}` {
+		if got := rowsOf(sink); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"content_budget_lost_impression_share":null,"content_impression_share":null,"content_rank_lost_impression_share":null,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","search_absolute_top_impression_share":null,"search_budget_lost_impression_share":null,"search_impression_share":null,"search_rank_lost_impression_share":null,"search_top_impression_share":null,"view_through_conversions":0}` {
 			t.Fatalf("days = %v", got)
 		}
 		var spans []string
@@ -1558,97 +1577,4 @@ func TestGoogleAdsEdges(t *testing.T) {
 			}
 		}
 	})
-}
-
-// googleAdsWithoutExtras drops the added metrics the fake doesn't report.
-func googleAdsWithoutExtras(rows []string) []string {
-	out := make([]string, len(rows))
-	for i, row := range rows {
-		var values map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(row), &values); err != nil {
-			out[i] = err.Error()
-			continue
-		}
-		for _, m := range googleAdsExtraMetrics {
-			if string(values[m.name]) == "null" {
-				delete(values, m.name)
-			}
-		}
-		kept, _ := json.Marshal(values)
-		out[i] = string(kept)
-	}
-	return out
-}
-
-func googleAdsExtraSelect(resource googleAdsOn) string {
-	var fields strings.Builder
-	for _, c := range googleAdsExtraMetricsOn(resource) {
-		fields.WriteString(", " + c.field)
-	}
-	return fields.String()
-}
-
-func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
-	for _, tc := range []struct {
-		table, from string
-		keys        []string
-		on          googleAdsOn
-		count       int
-		rejected    []string
-	}{
-		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 153, []string{
-			"average_impression_frequency_per_user", // at most 92 days a query
-			"all_conversions_from_interactions_value_per_interaction",
-			"benchmark_average_max_cpc",
-			"conversions_from_interactions_value_per_interaction",
-			"historical_quality_score",
-			"mobile_friendly_clicks_percentage",
-			"speed_score",
-			"valid_accelerated_mobile_pages_clicks_percentage",
-		}},
-		{"ad_group_daily", "ad_group", []string{"ad_group_id", "date"}, googleAdsOnAdGroup, 115, []string{
-			"all_conversions_from_interactions_value_per_interaction",
-			"benchmark_average_max_cpc",
-			"conversions_from_interactions_value_per_interaction",
-			"historical_quality_score",
-			"mobile_friendly_clicks_percentage",
-			"speed_score",
-			"valid_accelerated_mobile_pages_clicks_percentage",
-			"current_model_attributed_conversions_from_interactions_rate",
-			"current_model_attributed_conversions_from_interactions_value_per_interaction",
-			"current_model_attributed_conversions_value_per_cost",
-			"search_click_share",
-		}},
-		{"ad_daily", "ad_group_ad", []string{"ad_group_id", "ad_id", "date"}, googleAdsOnAd, 104, []string{
-			"all_conversions_from_interactions_value_per_interaction",
-			"conversions_from_interactions_value_per_interaction",
-			"current_model_attributed_conversions_from_interactions_rate",
-			"current_model_attributed_conversions_from_interactions_value_per_interaction",
-			"current_model_attributed_conversions_value_per_cost",
-			"phone_calls",
-			"phone_impressions",
-			"phone_through_rate",
-		}},
-		{"keyword_daily", "keyword_view", []string{"ad_group_id", "criterion_id", "date"}, googleAdsOnKeyword, 77, []string{
-			"current_model_attributed_conversions_from_interactions_rate",
-			"current_model_attributed_conversions_from_interactions_value_per_interaction",
-			"current_model_attributed_conversions_value_per_cost",
-		}},
-	} {
-		table, _ := googleAdsTableOf(tc.table)
-		extra := googleAdsExtraMetricsOn(tc.on)
-		if table.from != tc.from || !slices.Equal(table.key, tc.keys) || len(extra) != tc.count {
-			t.Fatalf("%s: from %s, keys %v, %d added", tc.table, table.from, table.key, len(extra))
-		}
-		selects, _, _ := strings.Cut(table.query(time.Time{}, time.Time{}, 0), " FROM ")
-		fields := strings.Split(strings.TrimPrefix(selects, "SELECT "), ", ")
-		for _, metric := range tc.rejected {
-			if slices.Contains(fields, "metrics."+metric) {
-				t.Errorf("%s: selects metric Google rejects: %s", tc.table, metric)
-			}
-		}
-		if strings.Count(selects, "segments.") != 1 {
-			t.Errorf("%s: a segment besides the date: %s", tc.table, selects)
-		}
-	}
 }

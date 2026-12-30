@@ -688,13 +688,9 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 		if err != nil {
 			return Counts{}, err
 		}
-		c := &change{order: order, row: op.Row, fields: make(map[string]json.RawMessage, len(key)), delete: op.Op == "delete", version: op.Version}
+		c := &change{order: order, row: op.Row, fields: fields, delete: op.Op == "delete", version: op.Version}
 		if !c.delete && version != "" {
 			c.version = fields[version]
-		}
-		// Of a row held to the end, only its key's fields are read again.
-		for _, col := range key {
-			c.fields[col] = fields[col]
 		}
 		k := hashKey(values)
 		if version != "" {
