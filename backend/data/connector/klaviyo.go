@@ -951,6 +951,15 @@ func (r klaviyoRead) days(from time.Time) (time.Time, time.Time) {
 	return from.UTC().Truncate(24 * time.Hour), r.now.Truncate(24*time.Hour).AddDate(0, 0, 2)
 }
 
+// covers tells table's writer that r asked for its days from from to today.
+func (r klaviyoRead) covers(table string, from time.Time) {
+	if r.changes != nil {
+		coversChanges(r.changes, table, from, r.now)
+		return
+	}
+	covers(r.rows[table], from, r.now)
+}
+
 // full reads table whole, writing it and any other table r writes that the
 // same listing holds.
 func (r klaviyoRead) full(ctx context.Context, table string) error {
@@ -1267,6 +1276,7 @@ func (r klaviyoRead) deleteWhere(table, column, value string) error {
 // read in klaviyoProfileRanges ranges at once when whole is set (a full
 // read), else as one (a change read's last days).
 func (r klaviyoRead) events(ctx context.Context, from time.Time, whole bool) error {
+	r.covers("events", from)
 	write := r.locked("events")
 	for _, metric := range r.s.EventMetricIDs {
 		ranges := [][2]time.Time{{from, r.now.Add(time.Minute)}}
@@ -1522,6 +1532,8 @@ func (r klaviyoRead) metricDaily(ctx context.Context, from time.Time) error {
 	if err != nil {
 		return err
 	}
+	first, _ := r.days(from)
+	r.covers("metric_daily", first)
 	return r.daily(ctx, from, metrics, nil, func(metric string, _ []string, date string, row map[string]any) error {
 		row["metric_id"], row["date"] = metric, date
 		return r.put("metric_daily", row)
@@ -1545,6 +1557,7 @@ func klaviyoChannelMetrics(s KlaviyoSettings) []string {
 // a request. Klaviyo groups no unattributed event there, so a day's rows sum
 // to its attributed part of metric_daily.
 func (r klaviyoRead) metricChannelDaily(ctx context.Context) error {
+	r.covers("metric_channel_daily", r.s.start())
 	return r.daily(ctx, r.s.start(), klaviyoChannelMetrics(r.s), []string{"$attributed_channel"},
 		func(metric string, dims []string, date string, row map[string]any) error {
 			row["metric_id"], row["date"], row["channel"] = metric, date, dims[0]
@@ -1621,6 +1634,7 @@ func (r klaviyoRead) messageMonthly(ctx context.Context) error {
 	if start.After(first) {
 		first = start
 	}
+	coversKeeping(r.rows["metric_message_monthly"], first, now, start)
 	for _, x := range reads {
 		for m := start; m.Before(first); m = m.AddDate(0, 1, 0) {
 			if err := keepWhere(r.rows["metric_message_monthly"], "metric_month", x.metric+":"+m.Format("2006-01")); err != nil {
@@ -1826,6 +1840,7 @@ func klaviyoSentAt(m klaviyoResource) (at time.Time, dating klaviyoDating, why s
 // message's id as its campaign_id grouping too.
 func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
+	r.covers("campaign_message_stats", first)
 	type sent struct {
 		id string
 		at time.Time
@@ -1914,6 +1929,7 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 	now := r.now.In(zone)
 	_, end := r.days(r.s.start())
 	start := klaviyoLater(r.s.start(), time.Date(now.Year(), now.Month()-klaviyoMonths+1, 1, 0, 0, 0, 0, time.UTC))
+	r.covers("flow_message_monthly", start)
 	for m := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC); ; m = m.AddDate(0, 1, 0) {
 		month := m.Format("2006-01")
 		if month > now.Format("2006-01") {
@@ -1952,6 +1968,7 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 // from's day, 59 days a report. A day with nothing is left out.
 func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
+	r.covers("flow_message_daily", first)
 	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 		last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
 		attributes := map[string]any{"statistics": klaviyoStatistics, "interval": "daily",
@@ -2003,6 +2020,7 @@ func (r klaviyoRead) segmentDaily(ctx context.Context, from time.Time) error {
 		}
 	}
 	first, end := r.days(from)
+	r.covers("segment_daily", first)
 	for chunk := range slices.Chunk(segments, klaviyoMaxSegments) {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 			last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)

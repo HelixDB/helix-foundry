@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // The shopify kind reads one Shopify store through the GraphQL Admin API
@@ -601,7 +603,15 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 		zone, err := shopifyZone(shop)
 		if err == nil {
-			err = c.readReport(ctx, report, shop, zone, first, shopifyLastCompleteDay(began, zone), 0, write)
+			last := shopifyLastCompleteDay(began, zone)
+			from, to := first, last
+			for _, r := range shopifyReports {
+				if r.name == report {
+					from, to = r.span(first, last)
+				}
+			}
+			covers(rows[report], from, to)
+			err = c.readReport(ctx, report, shop, zone, first, last, 0, write)
 		}
 		var alone *TableLimitError
 		if w, ok := rows[report].(TableFailer); ok && errors.As(err, &alone) {
@@ -616,14 +626,14 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		return tables, err
 	}
 	// Last, so a slow count takes no table's time.
-	var why string
+	var short []model.TableShortfall
 	if counted {
-		why, counted = c.shortOrders(ctx, began, months)
+		short, counted = c.shortOrders(ctx, began, months)
 	}
 	for _, w := range checked {
 		switch {
-		case why != "":
-			w.Short(why)
+		case len(short) > 0:
+			w.Short(shopifyShort(short), short)
 		case !counted:
 			w.Uncounted(!canCount)
 		}

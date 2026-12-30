@@ -110,6 +110,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		if err := c.replace(ctx, t, s, from, to, w); err != nil {
 			return nil, err
 		}
+		coversChanges(w, table.Name, from, to)
 	}
 	return googleAdsCursorAt(tables, today, s)
 }
@@ -189,6 +190,7 @@ func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, 
 		if err := c.replace(ctx, t, s, first, last, w); err != nil {
 			return err
 		}
+		coversChanges(w, table.Name, first, last)
 		read = true
 	}
 	if !read {

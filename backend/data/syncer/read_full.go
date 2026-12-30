@@ -275,6 +275,12 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 				}
 				why = w.short
 			}
+			if d, ok := rows[table.Name].(*discard); ok && len(d.missing) > 0 {
+				// Nothing publishes the table again to say what it misses.
+				if err := r.cover(ctx, p, model.TableCoverage{Days: p.Coverage.Days, Short: d.missing}); err != nil {
+					return nil, err
+				}
+			}
 			if why != "" && ours {
 				r.shortTable(table.Name, why)
 				if !slices.Contains(again, table.Name) && !r.owes(table.Name) {

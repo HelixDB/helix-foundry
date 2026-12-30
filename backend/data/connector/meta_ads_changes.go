@@ -120,6 +120,7 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 			continue
 		}
 		from := slices.MaxFunc([]time.Time{start, r.servedFrom(today, s), reread}, time.Time.Compare)
+		coversChanges(w, table.Name, from, today)
 		for _, a := range accounts {
 			if err := c.report(ctx, a.id, r, from, today, func(row map[string]any) error { return w.Upsert(table.Name, row) }); err != nil {
 				return nil, err

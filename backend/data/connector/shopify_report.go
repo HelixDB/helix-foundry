@@ -85,6 +85,17 @@ func (r shopifyReport) table() Table {
 	return t
 }
 
+// span is the days from first to last a report asks for: a monthly one
+// whole months, from first's to the last complete one.
+func (r shopifyReport) span(first, last time.Time) (time.Time, time.Time) {
+	if r.period != "month" {
+		return first, last
+	}
+	// The day after last starts the month after the last complete one.
+	next := last.AddDate(0, 0, 1)
+	return first.AddDate(0, 0, 1-first.Day()), next.AddDate(0, 0, -next.Day())
+}
+
 // read writes the report's rows from first to last, whole: an answer at the
 // cap fails the table. sample above 0 writes that many rows of the last
 // window instead, for a test.
@@ -93,12 +104,7 @@ func (r shopifyReport) read(ctx context.Context, c *shopifyClient, zone *time.Lo
 	if currency == "" {
 		return shopifyReportFailure(nil, "Shopify named no currency for the store, which the %s needs", shopifyReportLabel(r.name))
 	}
-	if r.period == "month" {
-		first = first.AddDate(0, 0, 1-first.Day())
-		// The day after last starts the month after the last complete one.
-		next := last.AddDate(0, 0, 1)
-		last = next.AddDate(0, 0, -next.Day())
-	}
+	first, last = r.span(first, last)
 	if sample > 0 {
 		first = last
 		if r.period == "month" {

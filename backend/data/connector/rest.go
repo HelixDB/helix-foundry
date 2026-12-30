@@ -789,6 +789,7 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 		key  restRow
 	}
 	var parents []parentRow
+	first, end := r.from, r.to
 	err = r.walkRoot(ctx, state, func(row restRow) error {
 		if err := r.checkDate(row); err != nil {
 			return err
@@ -818,11 +819,21 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 	if err != nil {
 		return nil, err
 	}
+	if w := s.Window; w != nil && root != nil {
+		last := w.instant(end.AddDate(0, 0, -1))
+		switch {
+		case state != nil:
+			coversKeeping(root, w.instant(state.Lower), last, time.Time{})
+		case w.HistoryStart != "":
+			covers(root, w.instant(w.history), last)
+		default:
+			coversKeeping(root, w.instant(first), last, time.Time{})
+		}
+	}
 	// A child that asks for a range has rows in any part of a history. With one
 	// bound or none it is asked once, over all of it: parts would repeat rows.
 	history := s.Window != nil && s.Window.HistoryStart != ""
 	sliced := history && s.Child != nil && s.Child.ranged()
-	end := r.to
 	if history && !sliced {
 		r.from = s.Window.history
 	}

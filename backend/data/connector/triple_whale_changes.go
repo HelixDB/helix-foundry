@@ -99,6 +99,7 @@ func (k *tripleWhaleKind) Changes(ctx context.Context, src Source, tables []Tabl
 		if err := c.follow(ctx, t.Name, since, today, w); err != nil {
 			return nil, err
 		}
+		coversChanges(w, t.Name, since, today.AddDate(0, 0, -1))
 	}
 	return json.Marshal(next)
 }

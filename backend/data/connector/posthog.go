@@ -448,7 +448,10 @@ func (k *posthogKind) copyRows(ctx context.Context, src Source, table string, w 
 	var groupTypes map[int]string
 	windows := []string{"1 = 1"}
 	if q.daily {
-		windows = posthogDays(time.Now().UTC(), s.EventDays)
+		now := time.Now().UTC()
+		windows = posthogDays(now, s.EventDays)
+		from, to := posthogWindow(now, s.EventDays)
+		covers(w, from, to.AddDate(0, 0, -1))
 	}
 	queryURL := host + "/api/projects/" + s.ProjectID + "/query/"
 	pages := 0

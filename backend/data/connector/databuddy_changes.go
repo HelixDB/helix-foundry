@@ -114,6 +114,7 @@ func (k *databuddyKind) Changes(ctx context.Context, src Source, tables []Table,
 		if since.Before(window) {
 			since = window
 		}
+		coversChanges(w, table.Name, databuddyDayOf(since), now)
 		from, upsert := since, func(row map[string]any) error { return w.Upsert(table.Name, row) }
 		if table.Name == databuddyOccurrences {
 			if err := k.occurrences(ctx, src.Secret, sites, from, now, upsert); err != nil {

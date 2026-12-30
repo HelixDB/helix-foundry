@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // passWriter is a table's snapshot in a full read, keeping the error that
@@ -25,8 +26,12 @@ type passWriter struct {
 	// short is what the source counts beyond this read, and uncounted that
 	// its count couldn't be read (connector.Shortfaller).
 	short            string
+	missing          []model.TableShortfall
 	uncounted        bool
 	countUnavailable bool
+	// asked are the days the read asked its source for, nil when it names
+	// none (connector.CoverageWriter).
+	asked *askedDays
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -45,7 +50,9 @@ type passWriter struct {
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
-	keptErr  error
+	// keptStored says the last snapshot was there to keep rows of.
+	keptStored bool
+	keptErr    error
 	// keptColumns are the columns of those rows, for a table whose columns
 	// are known only from its rows (connector.Table.Learned); nil for others.
 	keptColumns map[string]bool
@@ -54,7 +61,14 @@ type passWriter struct {
 }
 
 // Short keeps what the source counts beyond this read (connector.Shortfaller).
-func (w *passWriter) Short(why string) { w.short = why }
+func (w *passWriter) Short(why string, missing []model.TableShortfall) {
+	w.short, w.missing = why, missing
+}
+
+// Covers keeps the days this read asked for (connector.CoverageWriter).
+func (w *passWriter) Covers(from, through, kept time.Time) {
+	w.asked = &askedDays{from: from, through: through, kept: kept}
+}
 
 // Uncounted keeps that nothing says whether this read is short.
 func (w *passWriter) Uncounted(unavailable bool) { w.uncounted, w.countUnavailable = true, unavailable }
@@ -175,6 +189,7 @@ func (w *passWriter) keep(err error) error {
 type discard struct {
 	progress         *progress
 	short            string
+	missing          []model.TableShortfall
 	uncounted        bool
 	countUnavailable bool
 }
@@ -185,7 +200,9 @@ func (d *discard) WriteJSON([]byte) error { d.progress.read(); return nil }
 
 // Short keeps the shortfall: the earlier attempt's own is gone with it, and
 // what it published may miss the same rows (connector.Shortfaller).
-func (d *discard) Short(why string) { d.short = why }
+func (d *discard) Short(why string, missing []model.TableShortfall) {
+	d.short, d.missing = why, missing
+}
 
 // Uncounted keeps that nothing says whether what was published is short.
 func (d *discard) Uncounted(unavailable bool) { d.uncounted, d.countUnavailable = true, unavailable }
@@ -224,6 +241,7 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
+	pw.keptStored = true
 	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
 	if err != nil {
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))

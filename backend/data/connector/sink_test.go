@@ -16,7 +16,11 @@ type rowSink struct {
 	// kinds; window says which: "before <time> <columns>" or "of <column>".
 	unwritten bool
 	window    string
+	// covered is what Covers said, as coveredDays writes it.
+	covered string
 }
+
+func (s *rowSink) Covers(from, through, kept time.Time) { s.covered = coveredDays(from, through, kept) }
 
 // KeepUnwritten refuses a read that already wrote a row, as the syncer's
 // writer does.

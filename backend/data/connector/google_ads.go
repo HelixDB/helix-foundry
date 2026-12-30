@@ -1786,6 +1786,7 @@ func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAd
 		}
 		from = from.AddDate(0, 0, 1)
 	}
+	coversKeeping(w, from, today, start)
 	for _, customer := range s.CustomerIDs[1:] {
 		if err := c.days(ctx, t, customer, from, today.AddDate(0, 0, 1), write(customer)); err != nil {
 			return err

@@ -1726,6 +1726,7 @@ type passKind struct {
 	// (connector.Shortfaller); uncounted says instead that people's count
 	// could not be read.
 	short     string
+	missing   []model.TableShortfall
 	bothShort bool
 	uncounted bool
 	// reading, if set, runs as a pass begins.
@@ -1750,9 +1751,9 @@ func (k *passKind) SyncPass(ctx context.Context, src connector.Source, tables []
 		k.reading()
 	}
 	if w, ok := rows["people"].(connector.Shortfaller); ok && k.short != "" {
-		w.Short(k.short)
+		w.Short(k.short, k.missing)
 		if k.bothShort {
-			rows["calls"].(connector.Shortfaller).Short(k.short)
+			rows["calls"].(connector.Shortfaller).Short(k.short, k.missing)
 		}
 	}
 	if w, ok := rows["people"].(interface{ Uncounted(bool) }); ok && k.uncounted {

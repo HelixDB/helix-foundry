@@ -397,11 +397,14 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 	}
 	for name, stage := range staged {
+		kept := first
 		if name == "order_costs" || name == "ad_bids" {
 			if err := keepUnwrittenBefore(writers[name], first, "day"); err != nil {
 				return err
 			}
+			kept = time.Time{}
 		}
+		coversKeeping(writers[name], first, today.AddDate(0, 0, -1), kept)
 		if err := stage.buffer.Flush(); err != nil {
 			return err
 		}
