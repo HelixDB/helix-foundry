@@ -447,6 +447,12 @@ func TestMetaAdsDiscover(t *testing.T) {
 			t.Fatalf("insights preview = %s", p)
 		}
 		f.mu.Lock()
+		for _, call := range f.calls {
+			if strings.HasPrefix(call, "GET /act_1/campaigns?") && strings.Contains(call, "bid_constraints") {
+				f.mu.Unlock()
+				t.Fatal("campaign discovery requested the Meta-rejected bid_constraints field")
+			}
+		}
 		calls := len(f.calls)
 		f.mu.Unlock()
 		src := metaSource(`{"history_start":"2024-12-14"}`)
@@ -522,6 +528,22 @@ func TestMetaAdsDiscover(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestMetaAdsOmitsRefusedProjections(t *testing.T) {
+	for table, fields := range map[string][]string{
+		"ad_sets":   {"full_funnel_exploration_mode", "special_ad_categories"},
+		"ads":       {"placement", "special_ad_categories"},
+		"ad_videos": {"audio_isrc", "copyright", "copyright_monitoring_status", "is_reference_only", "music_video_copyright"},
+	} {
+		obj := metaAdsObjectOf(table)
+		for _, field := range fields {
+			if slices.Contains(strings.Split(obj.query(1).Get("fields"), ","), field) ||
+				slices.ContainsFunc(obj.columns, func(c metaAdsColumn) bool { return c.name == field }) {
+				t.Errorf("%s still projects or exposes %s", table, field)
+			}
+		}
+	}
 }
 
 func TestMetaAdsSyncObjects(t *testing.T) {
