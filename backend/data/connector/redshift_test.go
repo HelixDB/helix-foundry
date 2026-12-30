@@ -925,6 +925,14 @@ INSERT INTO sales.events VALUES (2, (now() AT TIME ZONE 'UTC')::date, now());`)
 		t.Fatalf("next = %s", next)
 	}
 
+	// A table the sync then reads in full is asked nothing, and its next read
+	// starts where this one's does.
+	var full redshiftCursors
+	if err := json.Unmarshal([]byte(nextReadInFull(t, k, src, slices.DeleteFunc(slices.Clone(d.Tables), func(t Table) bool { return t.Name == "notes" }), start.Cursor)), &full); err != nil ||
+		full.Tables["orders"] != cursor.Tables["orders"] || len(full.Tables) != 3 {
+		t.Fatalf("read in full: next = %+v, %v", full, err)
+	}
+
 	t.Run("reads a table new to the cursor, or whose column changed, in full", func(t *testing.T) {
 		var stale redshiftCursors
 		_ = json.Unmarshal(next, &stale)

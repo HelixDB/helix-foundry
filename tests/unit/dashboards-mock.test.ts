@@ -797,4 +797,46 @@ describe("a restricted member's dashboards", () => {
     );
     expect(made.status).toBe(403);
   });
+
+  it("show only the tiles of the ontologies their limit names", async () => {
+    const other = (id: string) =>
+      tile(id, customers, { ontology_id: "ont_acme_sales" });
+    const pinned = async (tiles: object[], rows: string[][]) => {
+      const d = await create(spec(tiles, rows));
+      await call("POST", `${D}/${d.id}:pin`, {
+        pinned: true,
+        expectedRevision: "1",
+      });
+      return d.id!;
+    };
+    const both = await pinned(
+        [tile("a", customers), other("b"), other("c")],
+        [["a", "b"], ["c"]],
+      ),
+      sales = await pinned([other("b")], [["b"]]),
+      empty = await pinned([], []);
+    const eve = (path: string) => call("GET", path, undefined, "usr_eve");
+    expect((await eve(D)).body.dashboards).toHaveLength(3);
+    await call("PUT", "/v1/workspaces/ws_acme/foundry/access/grants", {
+      principal: { kind: "KIND_USER", id: "usr_eve" },
+      targets: [],
+      ontologyLimit: { only: { ontologyIds: ["ont_acme_contracts"] } },
+    });
+    expect(
+      (await eve(D)).body.dashboards
+        .map((d: wfe.FoundryDashboard) => d.id)
+        .sort(),
+    ).toEqual([both, empty].sort());
+    const read = JSON.parse(
+      (await eve(`${D}/${both}`)).body.dashboard.specJson,
+    );
+    expect(read.tiles.map((t: { id: string }) => t.id)).toEqual(["a"]);
+    expect(read.layout.rows).toEqual([["a"]]);
+    expect((await eve(`${D}/${sales}`)).status).toBe(404);
+    // Everyone else reads it whole.
+    expect(
+      JSON.parse((await call("GET", `${D}/${both}`)).body.dashboard.specJson)
+        .tiles,
+    ).toHaveLength(3);
+  });
 });

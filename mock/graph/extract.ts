@@ -75,7 +75,11 @@ import { onReset } from "../state";
 //   FoundryReview {type, entity_key, prop, values} -FOUNDRY_CONCERNS-> the
 //   entity, whose values are the quotes against the row's value, or every
 //   quote. A stored entity it names gets the props its scope lets documents
-//   fill the same way (a customer's currency, "is billed in GBP").
+//   fill the same way (a customer's currency, "is billed in GBP"). A value
+//   the sentence hedges ("runs for about 36 months", "is probably billed
+//   in") is one the checker isn't sure of: nothing is stored but an
+//   "attribute_low_confidence" FoundryReview {type, entity_key, prop, value,
+//   claim, claim_key} -FOUNDRY_CONCERNS-> the entity.
 // - A saved decision links a name to a stored entity or to none, and
 //   sets a prop's value whatever the evidence says. Another document's
 //   resolve that chose an entity links a name this one leaves for a person
@@ -92,6 +96,8 @@ const SUFFIX =
   /\s+(?:Corporation|Corp\.?|Inc\.?|LLC|Ltd\.?|Limited|Holdings|GmbH|plc|Group)$/;
 const COMPANY =
   /\b[A-Z][A-Za-z0-9&'’-]*(?: [A-Z][A-Za-z0-9&'’-]*)* (?:Corporation|Inc|LLC|Ltd|Limited|Holdings|GmbH|plc|Group)\b/g;
+/** The words that hedge a value (ATTRIBUTES), which the checker isn't sure of. */
+const HEDGE = /\b(?:about|probably)\b/;
 /**
  * Props the mock reads from text, by name: the sentence that states each,
  * and its value. Values are in force as of the document.
@@ -132,12 +138,12 @@ const ATTRIBUTES: Record<
     },
   },
   term_months: {
-    pattern: /\bruns for (\d+) months\b/,
+    pattern: /\bruns for (?:about )?(\d+) months\b/,
     value: (m) => Number(m[1]),
   },
   // A customer's, in a section that names it.
   currency: {
-    pattern: /\bis billed in ([A-Z]{3})\b/,
+    pattern: /\bis (?:probably )?billed in ([A-Z]{3})\b/,
     value: (m) => m[1],
   },
 };
@@ -1299,15 +1305,48 @@ export function extractDocument(
     return { ...span(s.text, from, to), quote: s.text.slice(from, to) };
   };
   // A prop's value the text states: its evidence, then the stored value
-  // the whole set of evidence decides.
+  // the whole set of evidence decides. A hedged one is held back for a
+  // person: a review, and nothing stored but what a decision says.
   const attribute = (
     entity: number,
     prop: string,
     value: Value,
     s: (typeof sections)[number],
     i: number,
+    hedged: boolean,
   ) => {
     const node = g.node(entity)!;
+    if (hedged) {
+      const key = node.props.entity_key ?? node.props.norm_name ?? "",
+        claim = JSON.stringify({ about: [key], prop, value }),
+        claimKey = sha256(`${doc.id}\u001f${claim}`);
+      const r = g.addNode(N.Review, {
+        review_key: sha256(`attribute\u001f${entity}\u001f${claimKey}`),
+        doc_id: doc.id,
+        section: s.ordinal,
+        ...quote(s, i),
+        reason: "attribute_low_confidence",
+        type: node.label,
+        entity_key: key,
+        prop,
+        value,
+        claim,
+        claim_key: claimKey,
+        candidates: [],
+        confidence: 0.55,
+      });
+      g.addEdge(E.FROM_SECTION, r, s.node);
+      g.addEdge(E.CONCERNS, r, entity);
+      counts.reviews += 1;
+      settle(
+        g,
+        entity,
+        prop,
+        decisions,
+        !!ontology.datetimes?.has(`${node.label}.${prop}`),
+      );
+      return;
+    }
     const ev = g.addNode(N.Evidence, {
       prop,
       value,
@@ -1411,7 +1450,7 @@ export function extractDocument(
         const m = read!.pattern.exec(s.text);
         const value = m && read!.value(m);
         if (!m || value === undefined) continue;
-        attribute(contract, prop, value, s, m.index);
+        attribute(contract, prop, value, s, m.index, HEDGE.test(m[0]));
         break;
       }
     }
@@ -1428,7 +1467,8 @@ export function extractDocument(
           const value = m && read!.value(m);
           return m && value !== undefined ? [{ s, m, value }] : [];
         })[0];
-      if (at) attribute(e.id, prop, at.value, at.s, at.m.index);
+      if (at)
+        attribute(e.id, prop, at.value, at.s, at.m.index, HEDGE.test(at.m[0]));
     }
   }
   const linked = contract !== undefined && scope.links.has("signed_with");

@@ -96,8 +96,9 @@ type Store interface {
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
 	// sourceaccess.TargetStore reads a restricted member's effective
-	// targets (threadReach).
+	// targets, and sourceaccess.LimitStore its ontology limit (threadReach).
 	sourceaccess.TargetStore
+	sourceaccess.LimitStore
 	// FoundryLoadHoldings and GetFoundryQuestion tell what a grantee's
 	// call read (drew).
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -306,10 +307,11 @@ func (v threadView) sameTargets(other threadView) bool {
 // around each tool call of a restricted member's or a bot's
 // (turnRun.reachAround): a whole view's run makes the thread no restricted
 // member's, for good; a restricted member's runs only while they hold every
-// grant the thread ran under and every item of an audienced source its calls
-// drew on is still shared with them, which the API says (GetMyFoundryAccess's
-// source_items): else its transcript holds what they may no longer read,
-// and it fails for good. It adds the grants they hold now, and returns them
+// grant the thread ran under, their ontology limit has taken none away since
+// it began, and every item of an audienced source its calls drew on is still
+// shared with them, which the API says (GetMyFoundryAccess's source_items):
+// else its transcript holds what they may no longer read, and it fails for
+// good. It adds the grants they hold now, and returns them
 // with the items shared with them now. A person's grants are their own and
 // their teams'; a bot's, its credential's alone. A thread begun with the
 // whole view fails the attempt to retry, as a role that couldn't be read
@@ -344,6 +346,10 @@ func threadReach(ctx context.Context, db Store, session integration.Session, tur
 	if err != nil {
 		return threadView{}, retry(err)
 	}
+	limit, err := sourceaccess.LimitOf(ctx, db, turn.WorkspaceID, principals[0])
+	if err != nil {
+		return threadView{}, retry(err)
+	}
 	mine, err := session.Service.Foundry.GetMyFoundryAccess(session.Ctx, &foundryv1.GetMyFoundryAccessRequest{WorkspaceId: turn.WorkspaceID})
 	if err != nil {
 		return threadView{}, retry(err)
@@ -357,7 +363,7 @@ func threadReach(ctx context.Context, db Store, session integration.Session, tur
 	switch {
 	case thread.Granted == nil:
 		return threadView{}, &Failure{Message: "This conversation began with the workspace's whole view, which your access doesn't give now: start a new one"}
-	case !access.NewGrants(view.targets).Holds(thread.Granted.Targets),
+	case !limit.Keeps(thread.CreatedAt), !access.NewGrants(view.targets).Holds(thread.Granted.Targets),
 		slices.ContainsFunc(thread.Granted.Items, func(item access.ItemRef) bool { return !shared(item) }):
 		return threadView{}, &Failure{Message: "This conversation holds what your access no longer lets you read: start a new one", Permanent: true}
 	}

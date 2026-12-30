@@ -228,6 +228,9 @@ function signInSettings(s: ConnectorSignIn) {
           ? (c.google.driveFolders.folderIds || []).join(", ")
           : "Every folder you can open",
       },
+      ...(c.google.driveFolders?.pdfSetPerFolder
+        ? [{ label: "PDF sets", value: "One for each Drive folder" }]
+        : []),
     );
   return items;
 }

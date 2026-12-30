@@ -685,6 +685,10 @@ export const ACTION_LABELS: Record<
     label: "Reloaded subgraphs of a load",
     area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
   },
+  FOUNDRY_AUDIT_ACTION_LOAD_RETRIED: {
+    label: "Continued a load",
+    area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+  },
 };
 
 // ---------------------------------------------------------------- Keys

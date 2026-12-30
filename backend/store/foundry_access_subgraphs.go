@@ -15,8 +15,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
-// ErrOntologyNotFound means a subgraph grant names an ontology that is not
-// live in the workspace. It is not ErrNotFound, which a grants save reads as
+// ErrOntologyNotFound means a subgraph grant or an ontology limit names an
+// ontology that is not live in the workspace. It is not ErrNotFound, which a grants save reads as
 // a connector or document set that isn't the workspace's.
 var ErrOntologyNotFound = errors.New("store: ontology not found")
 

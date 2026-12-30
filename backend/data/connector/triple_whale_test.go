@@ -613,6 +613,34 @@ func TestTripleWhaleChanges(t *testing.T) {
 			}
 		})
 	}
+	// A table its sync then reads in full is asked nothing once sized, and
+	// keeps the day its next read starts from; one never sized is sized, or
+	// the next change read would have it read in full once more.
+	for name, tc := range map[string]struct{ sized, want tripleWhaleSized }{
+		"sized 30 days ago": {sized: tripleWhaleSized{day(30), true}, want: tripleWhaleSized{day(30), true}},
+		"never sized":       {want: tripleWhaleSized{day(0), true}},
+	} {
+		t.Run("read in full by its sync, "+name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{"First Click": {whaleTouch(day(2), "new", "a", "1", "1")}}}
+			prev := tripleWhaleCursorOf(settings)
+			if tc.sized.Fits {
+				prev.Sized = map[string]tripleWhaleSized{"order_attribution": tc.sized}
+			}
+			cursor, err := json.Marshal(prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := &mysqlChangeLog{}
+			raw, err := f.kind(t).Changes(context.Background(), src, []Table{{Name: "order_attribution"}}, cursor, inFull{log})
+			var next tripleWhaleCursor
+			if err == nil {
+				err = json.Unmarshal(raw, &next)
+			}
+			if err != nil || next.Sized["order_attribution"] != tc.want || len(log.changes) != 0 || (len(f.requests) == 0) != tc.sized.Fits {
+				t.Fatalf("cursor = %s, %v, %d changes, %d requests; want %+v", raw, err, len(log.changes), len(f.requests), tc.want)
+			}
+		})
+	}
 	other := settings
 	other.Currency = "USD"
 	cursor, err := json.Marshal(tripleWhaleCursorOf(other))

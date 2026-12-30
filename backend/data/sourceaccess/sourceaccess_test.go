@@ -33,6 +33,8 @@ var (
 // asked counts reads.
 type fakeStore struct {
 	grants []model.FoundryAccessGrant
+	// limits are the workspace's ontology limits.
+	limits []model.FoundryAccessOntologyLimit
 	// subgraphGrants are the subgraph grants; current is each ontology's
 	// current load's version; versions, generations and documents are the
 	// store's, by id (subgraphs_test.go).
@@ -87,6 +89,11 @@ func (s *fakeStore) ListFoundryLiveDocumentSetIDs(context.Context, string) ([]st
 		ids = append(ids, set.ID)
 	}
 	return ids, s.err["sets"]
+}
+
+func (s *fakeStore) ListFoundryAccessOntologyLimits(context.Context, string) ([]model.FoundryAccessOntologyLimit, error) {
+	s.asked["limits"]++
+	return s.limits, s.err["limits"]
 }
 
 func (s *fakeStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]model.FoundrySourceSharing, error) {
@@ -209,6 +216,36 @@ func TestGrants(t *testing.T) {
 	}
 }
 
+// A principal's own limit narrows all it reads, what its teams give it
+// included; no one else's does, and a call reads the limits once.
+func TestGrantsAreLimitedToOntologies(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(access.ConnectorTarget("conn-stripe"))
+	store.limits = []model.FoundryAccessOntologyLimit{
+		{Principal: key, OntologyIDs: []string{"ont-1"}, NarrowedAt: now},
+		{Principal: access.Principal{Kind: access.PrincipalServiceCredential, ID: "sc_none"}, NarrowedAt: now}}
+	r := sourceaccess.New(store, nil, now)
+	for name, tc := range map[string]struct {
+		reader    access.Principal
+		teams     []string
+		reads     [2]bool
+		keepsPast bool
+	}{
+		"its own limit":                          {reader: key, reads: [2]bool{true, false}},
+		"its own limit, whatever its teams give": {reader: key, teams: []string{team.ID}, reads: [2]bool{true, false}},
+		"no limit":                               {reader: bob, reads: [2]bool{true, true}, keepsPast: true},
+		"a limit that names none":                {reader: store.limits[1].Principal, teams: []string{team.ID}},
+	} {
+		g, err := r.Grants(ctx, access.Grantee{WorkspaceID: "ws-1", Principal: tc.reader, Teams: tc.teams})
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.reads, [2]bool{g.ReadsOntology("ont-1"), g.ReadsOntology("ont-2")}, name)
+		assert.Equal(t, tc.keepsPast, g.KeepsSince(now.Add(-time.Second)), name)
+		assert.True(t, g.KeepsSince(now), name)
+		assert.True(t, g.CoversTable(access.TableRef{ConnectorID: "conn-stripe", Table: "customers"}), name)
+	}
+	assert.Equal(t, 1, store.asked["limits"])
+}
+
 func TestGrantsReadsNoMoreThanItNeeds(t *testing.T) {
 	ctx := context.Background()
 	t.Run("no grants, nothing to narrow", func(t *testing.T) {
@@ -271,7 +308,7 @@ func TestGrantsReadsNoMoreThanItNeeds(t *testing.T) {
 
 func TestGrantsFailures(t *testing.T) {
 	ctx := context.Background()
-	for _, read := range []string{"grants", "connectors", "sharing"} {
+	for _, read := range []string{"grants", "limits", "connectors", "sharing"} {
 		store := newStore(access.ConnectorTarget("conn-slack"))
 		store.err[read] = errors.New("down")
 		_, err := sourceaccess.New(store, nil, now).Grants(ctx, access.Grantee{WorkspaceID: "ws-1", Principal: key})

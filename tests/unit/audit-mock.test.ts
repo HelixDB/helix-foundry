@@ -462,6 +462,34 @@ describe("mock audit log", () => {
     });
   });
 
+  it("records which access permissions a save set, never the ontologies of a limit", async () => {
+    const set = async (extra: object) => {
+      await call("PUT", "/v1/workspaces/ws_acme/foundry/access/grants", {
+        principal: { kind: "KIND_SERVICE_CREDENTIAL", id: "key_1" },
+        targets: [],
+        ...extra,
+      });
+      const [newest] = ((await list()).body as Page).events!;
+      expect(newest!.action).toBe("FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET");
+      return newest;
+    };
+    expect(
+      await set({
+        syncStatus: true,
+        ontologyLimit: { only: { ontologyIds: ["ont_acme_contracts"] } },
+      }),
+    ).toMatchObject({
+      fields: { sync_status: "true", "ontology_limit.limit": "only" },
+      changed: ["ontology_limit"],
+    });
+    expect(
+      JSON.stringify(((await list()).body as Page).events![0]),
+    ).not.toContain("ont_acme_contracts");
+    expect(await set({ ontologyLimit: { none: {} } })).toMatchObject({
+      fields: { "ontology_limit.limit": "none" },
+    });
+  });
+
   it("records the members, invitations and agent keys the WFE changes", async () => {
     const newest = async () => ((await list()).body as Page).events![0]!;
     const WS = "/v1/workspaces/ws_acme";

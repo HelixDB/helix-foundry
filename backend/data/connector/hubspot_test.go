@@ -1013,6 +1013,10 @@ func (d *hsDocs) Drop(_, id string) error {
 	return nil
 }
 
+func (d *hsDocs) Missed(_, id string, _ MissReason) error {
+	return fmt.Errorf("a Missed of document %s", id)
+}
+
 func (d *hsDocs) Held(_, id string) (string, bool) {
 	v, ok := d.held[id]
 	return v, ok

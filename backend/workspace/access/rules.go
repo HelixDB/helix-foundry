@@ -22,8 +22,8 @@ const (
 	// unless it holds all of the ontology's current load.
 	Workflows
 	// Sources admits a service credential's grantee calling for its own
-	// workspace on the API sources (connectors of kind events) its grants
-	// cover: it lists them and sends pieces to them. Its front end must say
+	// workspace to send pieces to the API sources (connectors of kind
+	// events) its grants cover. Its front end must say
 	// it lets the grantee write to them (ports.Actor.SendsToSources: a
 	// partner app's install whose token holds foundry.write); any other
 	// grantee, a restricted member's or a read-only key's, is refused.
@@ -31,10 +31,22 @@ const (
 	// Syncs admits a service credential's grantee calling for its own
 	// workspace while its Syncs permission is on, on a connector its grants
 	// hold in full (Grants.CoversConnector): it starts a sync of it, and
-	// reads and cancels that connector's syncs. Any other connector, or a
+	// cancels that connector's syncs. Any other connector, or a
 	// sync of one, is NotFound; a member, restricted or not, and a
 	// credential with the permission off are refused.
 	Syncs
+	// SyncRead admits whom Syncs or SyncStatus does, to read one sync of
+	// such a connector.
+	SyncRead
+	// SyncStatus admits a service credential's grantee as Syncs does while
+	// its Sync status permission is on, to read a connector's syncs: Syncs
+	// gives none of it.
+	SyncStatus
+	// Connectors admits a grantee Sources admits, to list the API sources it
+	// sends to, and one whose Sync status permission is on, to list the
+	// connectors its grants hold in full without their settings. The handler
+	// answers only those.
+	Connectors
 )
 
 // rules names every method of FoundryService and FoundryEventsService, so a
@@ -44,7 +56,8 @@ const (
 // its own questions, links and unlinks its own Slack account, as a partner
 // app's install, sends pieces to the API sources it was given, and, as a key
 // with the Syncs permission, syncs the connectors it holds in full: it
-// changes nothing else.
+// changes nothing else. A key with the Sync status permission reads how
+// those connectors' syncs went.
 var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
@@ -119,6 +132,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_SetCurrentFoundryLoad_FullMethodName:     Deny,
 	foundryv1.FoundryService_DeleteFoundryLoad_FullMethodName:         Deny,
 	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName:         Deny,
+	foundryv1.FoundryService_RetryFoundryLoad_FullMethodName:          Deny,
 	foundryv1.FoundryService_ReloadFoundryLoad_FullMethodName:         Deny,
 	foundryv1.FoundryService_StopFoundryLoadEnrichment_FullMethodName: Deny,
 
@@ -208,18 +222,19 @@ var rules = map[string]Rule{
 	// A partner app's install lists the API sources it was given and sends
 	// to them (Sources); a key with the Syncs permission syncs a connector
 	// it holds in full, and reads and cancels that sync (Syncs), never the
-	// list of its syncs, which says who asked for each. Nothing else of a
-	// connector is a grantee's.
-	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Sources,
+	// list of its syncs; one with the Sync status permission lists the
+	// connectors it holds in full and their syncs (SyncStatus), without
+	// settings or who asked. Nothing else of a connector is a grantee's.
+	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Connectors,
 	foundryv1.FoundryService_GetConnector_FullMethodName:                          Deny,
 	foundryv1.FoundryService_TestConnector_FullMethodName:                         Deny,
 	foundryv1.FoundryService_CreateConnector_FullMethodName:                       Deny,
 	foundryv1.FoundryService_UpdateConnector_FullMethodName:                       Deny,
 	foundryv1.FoundryService_DeleteConnector_FullMethodName:                       Deny,
 	foundryv1.FoundryService_SyncConnector_FullMethodName:                         Syncs,
-	foundryv1.FoundryService_GetConnectorSync_FullMethodName:                      Syncs,
+	foundryv1.FoundryService_GetConnectorSync_FullMethodName:                      SyncRead,
 	foundryv1.FoundryService_CancelConnectorSync_FullMethodName:                   Syncs,
-	foundryv1.FoundryService_ListConnectorSyncs_FullMethodName:                    Deny,
+	foundryv1.FoundryService_ListConnectorSyncs_FullMethodName:                    SyncStatus,
 	foundryv1.FoundryService_StartConnectorSignIn_FullMethodName:                  Deny,
 	foundryv1.FoundryService_GetConnectorSignIn_FullMethodName:                    Deny,
 	foundryv1.FoundryService_AuthorizeConnectorSignIn_FullMethodName:              Deny,

@@ -9,6 +9,7 @@ import type {
   CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
+  ConnectorMissedDocuments,
   ConnectorSync,
   ConnectorTable,
   ConvexConnectorConfig,
@@ -1560,6 +1561,31 @@ export function setLimitNotice(s: FoundryDocumentSet, held = s.documents || 0) {
   return max && held >= max ? `Keeps the newest ${formatNumber(max)}` : "";
 }
 
+/**
+ * How many documents of a connection's set its syncs couldn't read and why,
+ * the most common reason first; "" when they read them all.
+ *
+ * @example
+ * missedNotice([{ stream: "notes", count: 2, reason: "Granola didn't answer" }], "notes"); // "2 documents couldn’t be read: Granola didn't answer"
+ */
+export function missedNotice(
+  missed: readonly ConnectorMissedDocuments[] | undefined,
+  stream: string | undefined,
+) {
+  const reasons = (missed || [])
+    .filter((m) => m.stream === stream && m.count)
+    .sort((a, b) => b.count! - a.count!);
+  if (!reasons.length) return "";
+  const total = reasons.reduce((n, m) => n + m.count!, 0),
+    why =
+      reasons.length === 1
+        ? reasons[0]!.reason
+        : reasons
+            .map((m) => `${m.reason} (${formatNumber(m.count!)})`)
+            .join(", ");
+  return `${plural(total, "document")} couldn’t be read: ${why}`;
+}
+
 // ---------------------------------------------------------------- Catalog
 
 /**
@@ -2470,6 +2496,10 @@ export type ConnectionForm =
       // every file the user can open; a blank list is sent as one, which
       // the WFE refuses, never as every file.
       folders: string | null;
+      // Each of those folders' PDFs are a set of their own
+      // (pdfSetPerFolder), as a new connection starts; one from before the
+      // choice keeps its one PDFs set until someone turns it on.
+      pdfSets: boolean;
     }
   | {
       kind: "databuddy";
@@ -2911,6 +2941,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         subject: "",
         eventDays: "90",
         folders: null,
+        pdfSets: true,
       };
     case "github":
       return { kind, token: "", repos: "", reviewDays: "90" };
@@ -3367,6 +3398,7 @@ export function formFromConfig(
         folders: g.driveFolders
           ? (g.driveFolders.folderIds || []).join("\n")
           : null,
+        pdfSets: !!g.driveFolders?.pdfSetPerFolder,
       };
     }
     case "postgres":
@@ -3690,19 +3722,36 @@ export function driveFolderIds(text: string): string[] {
 /**
  * A Google Workspace config's Drive folders from a form's: none when it
  * reads every file, else the ids it names, even none, which the WFE
- * refuses rather than reading every file.
+ * refuses rather than reading every file, and whether each has a PDF set of
+ * its own.
  *
  * @example
- * driveFolders(null); // {}
- * driveFolders("1AbC"); // { driveFolders: { folderIds: ["1AbC"] } }
+ * driveFolders({ folders: null, pdfSets: true }); // {}
+ * driveFolders({ folders: "1AbC", pdfSets: true }); // { driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: true } }
  */
-export function driveFolders(folders: string | null): {
-  driveFolders?: { folderIds: string[] };
-} {
+export function driveFolders({
+  folders,
+  pdfSets,
+}: {
+  folders: string | null;
+  pdfSets: boolean;
+}): { driveFolders?: { folderIds: string[]; pdfSetPerFolder: boolean } } {
   return folders === null
     ? {}
-    : { driveFolders: { folderIds: driveFolderIds(folders) } };
+    : {
+        driveFolders: {
+          folderIds: driveFolderIds(folders),
+          pdfSetPerFolder: pdfSets,
+        },
+      };
 }
+
+/**
+ * The most Drive folders that may have a PDF set each (the WFE's
+ * maxGooglePDFSets): with the connection's other sets, what one ontology
+ * can read.
+ */
+export const MAX_DRIVE_PDF_SETS = 16;
 
 /**
  * The website ids a Databuddy form names, in the order typed: one per line
@@ -4279,7 +4328,7 @@ export function toConfig(
           serviceAccountKey: form.serviceAccountKey.trim(),
           subject: form.subject.trim(),
           eventDays: Number(form.eventDays) || 0,
-          ...driveFolders(form.folders),
+          ...driveFolders(form),
         },
       };
     case "atlassian":
@@ -4736,7 +4785,7 @@ export function signInConfig(
       return {
         google: {
           eventDays: Number(form.eventDays) || 0,
-          ...driveFolders(form.folders),
+          ...driveFolders(form),
         },
       };
     case "linear":

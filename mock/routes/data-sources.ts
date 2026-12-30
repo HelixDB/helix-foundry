@@ -11,6 +11,7 @@ import type {
   ClayConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
+  GoogleDriveFolders,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
   PowerBIConnectorConfig,
@@ -144,10 +145,11 @@ import { layout, type Listed } from "./data-files";
 //   "fee" is on a tariff without API access (the test fails), "decade" an
 //   account on bookkeeping system 1.0 (accounts and tax_rules unavailable,
 //   with a warning), "face" a user who isn't an administrator (the bank
-//   accounts, their balances, transactions and bookings unavailable), and
+//   accounts, their balances, transactions and bookings unavailable),
 //   "dead" an account sevdesk no longer serves the unpublished lists for
 //   (transaction_bookings, accounting_types, tax_rules, documents,
-//   datev_accounts, categories and tenant unavailable).
+//   datev_accounts, categories and tenant unavailable), and "beef" one
+//   whose files sevdesk refuses all but the first of (missedDocuments).
 //   A DealHub instance (dealhub.go) answers on its host, a name under
 //   dealhub.io. A client secret containing "bad" is rejected; one
 //   containing "member" is a token DealHub doesn't let read users or
@@ -1843,6 +1845,12 @@ const googleFolders: Record<string, string> = {
   [GOOGLE_DEALS]: GOOGLE_SALES,
   [GOOGLE_BOARD]: "",
 };
+const googleFolderNames: Record<string, string> = {
+  [GOOGLE_SALES]: "Sales",
+  [GOOGLE_DEALS]: "Deals",
+  [GOOGLE_BOARD]: "Board",
+  [GOOGLE_LEGAL]: "Legal",
+};
 
 /**
  * Whether a Google Workspace connection reads the files of `folder`: every
@@ -1851,11 +1859,18 @@ const googleFolders: Record<string, string> = {
  */
 function googleKeeps(s: { driveFolders?: { folderIds?: string[] } }) {
   const chosen = s.driveFolders && new Set(s.driveFolders.folderIds || []);
-  return (folder: string) => {
-    for (let at = folder; at; at = googleFolders[at] || "")
-      if (!chosen || chosen.has(at)) return true;
-    return false;
-  };
+  return (folder: string) =>
+    chosen ? googleNearest(folder, chosen) !== "" : folder !== "";
+}
+
+/**
+ * The nearest folder of `chosen` that holds what is in `folder`: itself, or
+ * the first chosen one above it; "" for none.
+ */
+function googleNearest(folder: string, chosen: ReadonlySet<string>) {
+  let at = folder;
+  while (at && !chosen.has(at)) at = googleFolders[at] || "";
+  return at;
 }
 
 // The Docs in Drive, newest change first, each owned by one of the people
@@ -2020,6 +2035,9 @@ export type MockSourceDocument = {
   title: string;
   url: string;
   text: string | Buffer;
+  // Why the source gives no file, in connector.MissReason's words: the set
+  // keeps what it holds of the row.
+  missed?: string;
 };
 
 const granolaStreams: MockStream[] = [
@@ -2163,6 +2181,32 @@ const googlePdfStream: MockStream = {
     "says too_large in document_exclusion.",
   mediaType: "application/pdf",
 };
+/**
+ * The streams of a Google Workspace connection's PDFs, each with the chosen
+ * folder it holds the PDFs of: one for them all ("" is every folder), or
+ * one per folder when each has a set of its own, as google_pdf_sets.go
+ * names and titles them.
+ */
+function googlePdfStreams(
+  chosen: GoogleDriveFolders | undefined,
+): { stream: MockStream; folder: string }[] {
+  if (!chosen?.pdfSetPerFolder)
+    return [{ stream: googlePdfStream, folder: "" }];
+  return (chosen.folderIds || []).map((folder) => {
+    const name = googleFolderNames[folder] || `folder …${folder.slice(-6)}`;
+    return {
+      folder,
+      stream: {
+        ...googlePdfStream,
+        name: `pdfs_${sha(folder, 26)}`,
+        title: `PDFs in ${name}`,
+        description:
+          `The PDFs of the Drive folder ${name} (id ${folder}) and of the folders under it, but those ` +
+          `with a set of their own. ${googlePdfStream.description}`,
+      },
+    };
+  });
+}
 const googleOfficeStream: MockStream = {
   name: "office",
   table: "files",
@@ -3947,9 +3991,11 @@ export function slackAudiences(src: Source): MockAudiences | string {
 
 // Drive's files, as google.go reads them.
 function googleFileStreams(
-  keeps: ReturnType<typeof googleKeeps>,
+  s: { driveFolders?: GoogleDriveFolders },
   syncedAt: string,
 ) {
+  const keeps = googleKeeps(s),
+    named = new Set(s.driveFolders?.folderIds || []);
   return [
     {
       stream: googleOfficeStream,
@@ -3976,10 +4022,15 @@ function googleFileStreams(
           };
         }),
     },
-    {
-      stream: googlePdfStream,
+    ...googlePdfStreams(s.driveFolders).map(({ stream, folder }) => ({
+      stream,
       documents: googlePdfs
-        .filter((p) => !p.withheld && keeps(p.folder))
+        .filter(
+          (p) =>
+            !p.withheld &&
+            keeps(p.folder) &&
+            (!folder || googleNearest(p.folder, named) === folder),
+        )
         .map((p) => {
           const edited = p.name.includes("edited"),
             at = edited ? syncedAt : p.modifiedAt;
@@ -3999,7 +4050,7 @@ function googleFileStreams(
             ),
           };
         }),
-    },
+    })),
   ];
 }
 
@@ -4186,7 +4237,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      ...googleFileStreams(keeps, syncedAt),
+      ...googleFileStreams(s.google, syncedAt),
     ];
   }
   if ("dealhub" in s)
@@ -7555,11 +7606,12 @@ function serviceAccount(
 // A Shopify store, as shopify.go reads it through the GraphQL Admin API with
 // a Dev Dashboard app's Client ID and secret, or a custom app's Admin API
 // access token: its tables in shopify.go's order, each keyed by id (a
-// global id), with their links and rows.
+// global id) unless it names its key, with their links and rows.
 const shopifyObjects: [
   name: string,
   rows: number,
   links: [column: string, table: string][],
+  key?: string[],
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
@@ -7653,6 +7705,15 @@ const shopifyObjects: [
       ["inventory_item_id", "inventory_items"],
     ],
   ],
+  [
+    "product_variant_components",
+    17,
+    [
+      ["product_variant_id", "product_variants"],
+      ["component_variant_id", "product_variants"],
+    ],
+    ["product_variant_id", "component_variant_id"],
+  ],
   ["inventory_items", 133, []],
   [
     "inventory_levels",
@@ -7700,6 +7761,7 @@ const shopifyObjects: [
   ["gift_cards", 26, [["order_id", "orders"]]],
   ["gift_card_transactions", 41, [["gift_card_id", "gift_cards"]]],
   ["payments_balances", 2, []],
+  ["payments_balance_history", 60, []],
   ["payouts", 180, []],
   [
     "balance_transactions",
@@ -7713,7 +7775,9 @@ const shopifyObjects: [
   ["disputes", 3, [["order_id", "orders"]]],
 ];
 const shopifyTables = (): ApiObject[] => [
-  ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
+  ...shopifyObjects.map(([name, rows, , key = ["id"]]) =>
+    object(name, key, [], rows),
+  ),
   object("daily_sessions", "day", ["day", "sessions"], 2),
   object(
     "daily_sales",
@@ -7929,6 +7993,7 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
     lack(
       "the store doesn't use Shopify Payments",
       "payments_balances",
+      "payments_balance_history",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -12082,37 +12147,44 @@ function discoverSevdesk(
 function fileDocuments(src: Source, syncedAt: string) {
   const s = src.settings;
   if ("microsoft365" in s) return m365Documents(src, syncedAt);
-  return "sevdesk" in s ? sevdeskDocuments(s.sevdesk, syncedAt) : [];
+  return "sevdesk" in s
+    ? sevdeskDocuments(src.secret, s.sevdesk, syncedAt)
+    : [];
 }
 
-// sevdesk_files.go's streams, each with the files of three rows.
+// sevdesk_files.go's streams, each with the files of three rows; off, or of
+// a table not chosen, their sets empty.
 function sevdeskDocuments(
+  secret: string,
   { files, tables }: { files?: boolean; tables?: string[] },
   syncedAt: string,
-): { stream: MockStream; documents: MockSourceDocument[] }[] {
-  if (!files) return [];
+): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
   return [
     ["voucher_files", "vouchers", "Voucher receipts", "Receipt"],
     ["invoice_files", "invoices", "Invoice PDFs", "Invoice"],
-  ]
-    .filter(([, table]) => !tables?.length || tables.includes(table))
-    .map(([name, table, title, row]) => ({
-      stream: {
-        name,
-        table,
-        title,
-        description: `The PDF of each row of ${table}, under the row's id.`,
-        mediaType: "application/pdf" as const,
-      },
-      documents: [1, 2, 3].map((n) => ({
-        externalId: String(n),
-        version: `2-${n}`,
-        at: syncedAt,
-        title: `${row} ${n}`,
-        url: "",
-        text: textPdf([[`${row} ${n}`]]),
-      })),
-    }));
+  ].map(([name, table, title, row]) => ({
+    stream: {
+      name,
+      table,
+      title,
+      description: `The PDF of each row of ${table}, under the row's id.`,
+      mediaType: "application/pdf" as const,
+    },
+    documents:
+      files && (!tables?.length || tables.includes(table))
+        ? [1, 2, 3].map((n) => ({
+            externalId: String(n),
+            version: `2-${n}`,
+            at: syncedAt,
+            title: `${row} ${n}`,
+            url: "",
+            text: textPdf([[`${row} ${n}`]]),
+            ...(secret.includes("beef") && n > 1
+              ? { missed: "sevdesk refused the download or sent nothing" }
+              : {}),
+          }))
+        : null,
+  }));
 }
 
 // ---------------------------------------------------------------- DealHub
@@ -12420,6 +12492,7 @@ type RestStream = {
   total_rows?: string;
   query?: Record<string, string>;
   body?: unknown;
+  pagination?: { page_param?: string; offset_param?: string };
 };
 type RestDefinition = {
   url: string;
@@ -12542,6 +12615,12 @@ function restTablesError(d: RestDefinition) {
   if (emptyKeys) return emptyKeys;
   if (d.window?.format && d.window.format !== "rfc3339")
     return "set a REST window format to rfc3339, or leave it out for dates";
+  if (restEndless(d)) {
+    if (d.window?.completed_days)
+      return "window.completed_days needs a {to} or {through} bound in the REST root query or body";
+    if (d.root.pagination?.page_param || d.root.pagination?.offset_param)
+      return "a REST root with {from} alone needs cursor or next_link pagination: numbered and offset pages can skip a row when another changes";
+  }
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
   if (!restBackfillFromOk(d))
@@ -12578,6 +12657,16 @@ function restHistoryStartOk({ window, root }: RestDefinition) {
   if (!since) return true;
   return (
     restPastDate(since, window.timezone) && root.key.includes(window.column)
+  );
+}
+
+// A root that asks from {from} on, with no end, which only a backfill takes.
+function restEndless({ window, root }: RestDefinition) {
+  const bounds = JSON.stringify([Object.values(root.query ?? {}), root.body]);
+  return (
+    !!window?.backfill_from &&
+    bounds.includes('"{from}"') &&
+    !/"\{(?:to|through)\}"/.test(bounds)
   );
 }
 
@@ -13067,7 +13156,7 @@ export function prepare(
     case "google": {
       // Drive folders, as google.go's googleFolderIDs takes them: set, even
       // empty, it is a scope of 1 to 50 Drive ids, trimmed, each once.
-      let driveFolders: { folderIds: string[] } | undefined;
+      let driveFolders: GoogleDriveFolders | undefined;
       if (raw.driveFolders) {
         const ids: string[] = [];
         for (const typed of (raw.driveFolders.folderIds || []) as string[]) {
@@ -13083,7 +13172,16 @@ export function prepare(
             "choose at least one Drive folder, or leave the folders out to read every file the user can open",
           );
         if (ids.length > 50) return invalid("choose at most 50 Drive folders");
-        driveFolders = { folderIds: ids };
+        if (raw.driveFolders.pdfSetPerFolder && ids.length > 16)
+          return invalid(
+            "a PDF set for each folder takes at most 16 Drive folders; name fewer, or keep every folder's PDFs in one set",
+          );
+        driveFolders = {
+          folderIds: ids,
+          ...(raw.driveFolders.pdfSetPerFolder
+            ? { pdfSetPerFolder: true }
+            : {}),
+        };
       }
       const scope = driveFolders ? { driveFolders } : {};
       // Signed in, it reads as the person who signed in: no service account,

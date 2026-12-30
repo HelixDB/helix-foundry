@@ -46,9 +46,26 @@ import (
 // what Meta serves then. Moving the history start later drops whole
 // months before its month; the days of its own month before it stay.
 //
+// ad_insights_daily holds no ad's day with nothing in it: no spend,
+// impressions, clicks, reach or other number but zero, and no action or
+// action value of any type. Meta returns such days or leaves them out as it
+// likes, so a day with no row is one without delivery and actions, and who
+// counts days of no spend counts them against the ads or a calendar. The
+// first full read of a table that holds such rows, stored before they were
+// left out, removes them, once. A day without delivery can still hold
+// conversions, and Meta leaves such a day out at times too: a full read
+// keeps a stored one no report returned, as a change read does, while a
+// report that has the day replaces or removes it. A row that had spend,
+// impressions, clicks or reach is never kept so. The other reports are
+// stored as Meta returns them.
+//
+// A full read of the reports may take longer than an attempt. One that fails
+// says which table and days it was at, and leaves what it read of the table
+// (metaAdsPart): the sync's next attempt reads the rest.
+//
 // Object tables are small and read in full every sync. Insights tables are
 // followed by date (meta_ads_changes.go): every change read reads the last
-// 30 days again, since Meta updates a day for 28. Nothing is deleted
+// 30 days again, since Meta updates a day for 28. Nothing else is deleted
 // between full reads; Meta doesn't change a day after 28 days.
 //
 // Catalog product insights (ad_insights_product_daily, a row per ad, day
@@ -451,7 +468,7 @@ var (
 )
 
 var metaAdsReports = []metaAdsReport{
-	{name: "ad_insights_daily"},
+	{name: metaAdsDailyTable},
 	{name: "ad_insights_age_gender_daily", breakdowns: []string{"age", "gender"}},
 	{name: "ad_insights_country_daily", breakdowns: []string{"country"}},
 	{name: "ad_insights_placement_daily", breakdowns: []string{"publisher_platform", "platform_position"}},
@@ -1035,10 +1052,12 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if r, ok := metaAdsReportOf(table.Name); ok {
 		today := metaAdsDay(metaAdsNow())
 		served := r.servedFrom(today, s)
+		from := slices.MaxFunc([]time.Time{start, served}, time.Time.Compare)
+		coversKeeping(w, from, today, start)
+		if err := c.readReport(ctx, accounts, r, from, today, w); err != nil {
+			return table, err
+		}
 		for _, a := range accounts {
-			if err := c.report(ctx, a.id, r, slices.MaxFunc([]time.Time{start, served}, time.Time.Compare), today, w.Write); err != nil {
-				return table, err
-			}
 			for _, month := range metaAdsKeptMonths(start, served) {
 				if err := keepWhere(w, "account_month", a.id+":"+month); err != nil {
 					return table, err
@@ -1060,6 +1079,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			return table, &TableLimitError{Err: refusal, Passing: !errors.As(err, &graph) || !graph.denied(),
 				Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
 		}
+		covers(w, start, metaAdsDay(metaAdsNow()))
 		return table, nil
 	}
 	o := metaAdsObjectOf(table.Name)
@@ -1419,7 +1439,12 @@ type metaAdsJob struct {
 	retried  bool
 }
 
-// report writes each row of report r of an account for the days from to
+// of names job's report in a failure.
+func (j *metaAdsJob) of(account string, r metaAdsReport) string {
+	return fmt.Sprintf("%s of ad account act_%s, %s to %s", r.name, account, j.from.Format(time.DateOnly), j.to.Format(time.DateOnly))
+}
+
+// report gives sink each row of report r of an account for the days from to
 // to (UTC days, which Meta reads as the account's own), through Meta's
 // asynchronous reports, metaAdsChunkDays a report and metaAdsJobsAtOnce at
 // once. A report that couldn't start or finish is split in two when Meta
@@ -1429,9 +1454,15 @@ type metaAdsJob struct {
 // of a day outside the report's days fails it too: a full read keeps the
 // days before from as stored. A product report asks for one day a report,
 // and fails on an ad that reaches metaAdsProductLimit products that day:
-// Meta may have left the rest of its products out.
-func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsReport, from, to time.Time,
-	write func(map[string]any) error) error {
+// Meta may have left the rest of its products out. A read whose sync runs
+// out of time fails naming the report it was at.
+func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsReport, from, to time.Time, sink metaAdsSink) (err error) {
+	var at *metaAdsJob
+	defer func() {
+		if err != nil && at != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = refused(err, "the sync ran out of time reading %s; Helix will retry", at.of(account, r))
+		}
+	}()
 	chunk := metaAdsChunkDays
 	if r.products {
 		chunk = 1
@@ -1449,10 +1480,11 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 		}
 		var again []*metaAdsJob
 		for i, job := range batch {
+			at = job
 			err := failed[i]
 			if err == nil {
 				waited := reportWait(ctx)
-				err = c.await(ctx, job)
+				err = c.await(ctx, account, r, job)
 				waited()
 			}
 			if err != nil {
@@ -1470,13 +1502,18 @@ func (c *metaAdsClient) report(ctx context.Context, account string, r metaAdsRep
 						return err
 					}
 				}
-				return metaAdsReportRows(r, raw, job.from, job.to, write)
+				return metaAdsReportRows(r, raw, job.from, job.to, sink)
 			})
 			switch {
 			case err != nil && (r.products || r.option != ""):
 				return c.optionRefusal(err, account, r)
 			case err != nil:
 				return c.accountRefusal(err, account, "the insights of ")
+			}
+			if sink.whole != nil {
+				if err := sink.whole(job.from, job.to); err != nil {
+					return err
+				}
 			}
 		}
 		queue = append(again, queue...)
@@ -1570,9 +1607,9 @@ func (c *metaAdsClient) start(ctx context.Context, account string, r metaAdsRepo
 	return nil
 }
 
-// await polls job's run until it completes: an error for one that failed
-// or expired, with Meta's reason.
-func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
+// await polls the run of job, report r of account, until it completes: an
+// error for one that failed or expired, with Meta's reason.
+func (c *metaAdsClient) await(ctx context.Context, account string, r metaAdsReport, job *metaAdsJob) error {
 	wait := metaAdsPoll
 	deadline := time.Now().Add(metaAdsReportWait)
 	for {
@@ -1597,8 +1634,8 @@ func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 		if time.Now().After(deadline) {
 			slog.WarnContext(ctx, "meta ads report did not finish", "report_run_id", job.run, "status", run.Status,
 				"percent", run.Percent.String(), "waited", metaAdsReportWait)
-			return refused(nil, "Meta did not finish a report within %s (%s, %s%%); Helix will retry",
-				metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
+			return refused(nil, "Meta did not finish the report of %s, within %s (%s, %s%%); Helix will retry",
+				job.of(account, r), metaAdsReportWait, run.Status, cmp.Or(run.Percent.String(), "0"))
 		}
 		select {
 		case <-ctx.Done():
@@ -1609,9 +1646,9 @@ func (c *metaAdsClient) await(ctx context.Context, job *metaAdsJob) error {
 	}
 }
 
-// metaAdsReportRows writes the rows of one report row of Meta's: itself as
-// its table stores it, or, for actions, a row per action type.
-func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, write func(map[string]any) error) error {
+// metaAdsReportRows gives sink the rows of one report row of Meta's: itself
+// as its table stores it, or, for actions, a row per action type.
+func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, sink metaAdsSink) error {
 	date := metaAdsText(raw["date_start"])
 	day, err := time.Parse(time.DateOnly, date)
 	account, ad := metaAdsText(raw["account_id"]), metaAdsText(raw["ad_id"])
@@ -1625,7 +1662,7 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 	row := map[string]any{"account_id": account, "account_month": account + ":" + date[:7], "date": date, "ad_id": ad,
 		"ad_set_id": metaAdsTextOrNil(raw["adset_id"]), "campaign_id": metaAdsTextOrNil(raw["campaign_id"])}
 	if r.actions {
-		return metaAdsActionRows(row, raw, write)
+		return metaAdsActionRows(row, raw, sink.write)
 	}
 	for _, b := range r.breakdowns {
 		row[b] = metaAdsText(raw[b])
@@ -1660,7 +1697,10 @@ func metaAdsReportRows(r metaAdsReport, raw map[string]any, from, to time.Time, 
 	for _, a := range metaAdsFromActions {
 		row[a.column] = metaAdsActionOf(raw[a.list], a.actionType, "value")
 	}
-	return write(row)
+	if r.name == metaAdsDailyTable && sink.nothing != nil && metaAdsNothing(row, raw) {
+		return sink.nothing(row)
+	}
+	return sink.write(row)
 }
 
 // metaAdsActionRows writes a row per action type an ad's day has in actions
@@ -2015,7 +2055,9 @@ func (c *metaAdsClient) do(ctx context.Context, method, path string, query url.V
 	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
-			return nil, err
+			// It refuses at once a wait that would pass ctx's deadline.
+			<-ctx.Done()
+			return nil, ctx.Err()
 		}
 		var body io.Reader
 		if method != http.MethodGet {

@@ -79,7 +79,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		google := connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
 		// Unset reads every file; set, even empty, is a scope, which Prepare checks.
 		if folders := g.GetDriveFolders(); folders != nil {
-			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds()}
+			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds(), PDFSetPerFolder: folders.GetPdfSetPerFolder()}
 		}
 		settings = google
 	case *foundryv1.ConnectorConfig_Databuddy:
@@ -384,6 +384,9 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		out := &foundryv1.GoogleWorkspaceConnectorConfig{Subject: g.Subject, EventDays: int32(g.EventDays)}
 		if g.Folders != nil {
 			out.DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: g.Folders.IDs}
+			if g.Folders.PDFSetPerFolder {
+				out.DriveFolders.PdfSetPerFolder = &g.Folders.PDFSetPerFolder
+			}
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: out}}, nil
 	case "databuddy":

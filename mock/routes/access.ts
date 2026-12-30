@@ -9,6 +9,7 @@ import type {
   FoundryAccessGain,
   FoundryAccessGrant,
   FoundryAccessLoss,
+  FoundryAccessOntologyLimit,
   FoundryAccessTarget,
   FoundryLoadAccessInputs,
   FoundryOntologyAccess,
@@ -53,6 +54,7 @@ import {
   ok,
   type MockGrantee,
   type MockGranteeLoad,
+  type MockOntologyLimit,
   type MockSeen,
   type MockReply,
   type MockRequest,
@@ -82,6 +84,7 @@ import { decisionDocuments, decisions } from "../review-decisions";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
 import { foundryPrecondition } from "./ai";
+import { slackInstallOf } from "./slack";
 import {
   currentVersionOf,
   ontologyVersion,
@@ -154,6 +157,12 @@ import {
 // its tables only while that is every channel, and none of it while its
 // channels are unknown; `GET .../access/sources` says, for owners and
 // admins, what each Slack connection's last sync read of them.
+//
+// A user or a service credential may be limited to some ontologies (the PUT's
+// `ontologyLimit`): of those its grants, and a member's teams', give, it
+// reads only these, and any other is as absent as one it holds nothing of
+// (heldLoads). A limit that names none, or only ones deleted since, leaves
+// none.
 //
 // Acme starts with Eve restricted, holding the General set, and one agent's
 // key holding nothing. A key's token is shown once, when it is made, and
@@ -229,6 +238,13 @@ const state = {
   // `${workspaceId}\u001f${principalKey}`, in the order it was turned on;
   // off for every other principal.
   syncsOn: new Set<string>(),
+  // Service credentials whose Sync status permission is on, as syncsOn. The
+  // mock's keys call nothing, so it is only stored and answered, as Syncs is.
+  syncStatusOn: new Set<string>(),
+  // The ontologies a user or a service credential is limited to, by
+  // `${workspaceId}\u001f${principalKey}`, in the order each was first
+  // limited; one deleted since stays named.
+  ontologyLimits: new Map<string, MockOntologyLimit>(),
 };
 const restrictedKey = (ws: string, userId: string) => `${ws}\u001f${userId}`;
 const restrict = (ws: string, userIds: string[]) =>
@@ -609,6 +625,8 @@ onReset(() => {
   state.subgraphGrants = [];
   state.workflowsOff = new Set();
   state.syncsOn = new Set();
+  state.syncStatusOn = new Set();
+  state.ontologyLimits = new Map();
   state.restricted = new Set([restrictedKey("ws_acme", "usr_eve")]);
   state.grants = [
     {
@@ -801,7 +819,13 @@ type Reader = {
   targets: readonly FoundryAccessTarget[];
   sharing: ReadonlyMap<string, Reach>;
   live: ReadonlySet<string>;
+  // Its own ontology limit, whatever its grants or its teams' give.
+  limit?: MockOntologyLimit;
 };
+
+/** Whether a reader's limit lets it read an ontology (Grants.ReadsOntology). */
+const allows = (r: Pick<Reader, "limit">, ontologyId: string) =>
+  !r.limit || r.limit.ontologyIds.includes(ontologyId);
 
 /** The workspace's live connectors, by id. */
 const liveConnectors = (workspaceId: string): ReadonlySet<string> =>
@@ -852,7 +876,10 @@ function readerOf(
       );
     sharing.set(c.id, { known: true, items, member });
   }
-  return { targets, sharing, live };
+  const limit = state.ontologyLimits.get(
+    `${workspaceId}\u001f${principalKey(principal)}`,
+  );
+  return { targets, sharing, live, limit };
 }
 
 /** Whether the reader reads any item of a connector (Sharing.some). */
@@ -1422,15 +1449,15 @@ const holdsAny = (workspaceId: string, keys: ReadonlySet<string>) =>
   subgraphRowsOf(workspaceId).some((g) => keys.has(principalKey(g.principal)));
 
 /**
- * The current loads a reader's grants hold anything of, by ontology
- * (granteeLoads): one they hold only some of, or whose sources share only
+ * The current loads a reader's grants hold anything of, by ontology, but
+ * those its limit leaves out (granteeLoads): one they hold only some of, or whose sources share only
  * some of it with the reader, is partial.
  */
 function heldLoads(workspaceId: string, r: Reader) {
   const out = new Map<string, MockGranteeLoad>();
   if (!r.targets.length) return out;
   for (const [ontologyId, l] of currentInputs(workspaceId))
-    if (reaches(r, l.inputs))
+    if (allows(r, ontologyId) && reaches(r, l.inputs))
       out.set(ontologyId, {
         loadId: l.loadId,
         versionId: l.versionId,
@@ -1674,6 +1701,7 @@ export function guarded(route: MockRoute): MockRoute {
         items: () => visibleItems(reader),
         seesItems: (items) => items.every((i) => sees(reader, i)),
         covered: heldLoads(m.workspaceId, reader),
+        limit: reader.limit,
         reads: (documentId) => readsDocument(reader, documentId),
         holds: (documentId, ontologyId) =>
           readsDocument(reader, documentId) &&
@@ -1768,6 +1796,15 @@ const grantOut = (g: StoredGrant): FoundryAccessGrant => ({
   createdByUserId: g.createdByUserId,
   createdAt: g.createdAt,
 });
+const ontologyLimitOut = (
+  workspaceId: string,
+  principal: Principal,
+): FoundryAccessOntologyLimit | undefined => {
+  const l = state.ontologyLimits.get(
+    `${workspaceId}\u001f${principalKey(principal)}`,
+  );
+  return l && { principal, ontologyIds: [...l.ontologyIds] };
+};
 const teamOut = (t: StoredTeam): FoundryTeam => ({
   id: t.id,
   name: t.name,
@@ -1797,8 +1834,8 @@ export const onKeyRevoked = (
 ) => keyRevoked.push(run);
 
 /**
- * Revokes a key, as the host does: its grants and its Usage and Syncs
- * permissions go with it (DeleteFoundryAccessPrincipal), and so does a
+ * Revokes a key, as the host does: its grants, its permissions and its
+ * ontology limit go with it (DeleteFoundryAccessPrincipal), and so does a
  * partner app's install.
  */
 function revoke(c: StoredCredential) {
@@ -1811,6 +1848,8 @@ function revoke(c: StoredCredential) {
   const key = `${c.workspaceId}\u001f${principalKey({ kind: "KIND_SERVICE_CREDENTIAL", id: c.id })}`;
   state.workflowsOff.delete(key);
   state.syncsOn.delete(key);
+  state.syncStatusOn.delete(key);
+  state.ontologyLimits.delete(key);
 }
 
 /**
@@ -1984,6 +2023,7 @@ export function parseTarget(
 }
 
 const MAX_GRANTS = 1000,
+  MAX_LIMIT_ONTOLOGIES = 200,
   MAX_TEAMS = 100,
   MAX_TEAM_MEMBERS = 1000,
   MAX_TEAM_NAME = 120;
@@ -2108,6 +2148,55 @@ function checkNewSubgraphRefs(
 }
 
 /**
+ * Why a limit is refused, if it is (checkOntologyLimit): one that says
+ * nothing or names too many, a team's, and one that would limit no one, as
+ * of a member who isn't restricted, holding no source after the save either
+ * (`sources`), or of a Slack bot that reads the whole workspace. Lifting one
+ * is always allowed.
+ */
+function checkOntologyLimit(
+  workspaceId: string,
+  principal: Principal,
+  limit: SetFoundryAccessGrantsRequest["ontologyLimit"],
+  sources: boolean,
+): MockReply | undefined {
+  if (!limit) return undefined;
+  if ("none" in limit) return undefined;
+  if (!("only" in limit))
+    return fail("INVALID_ARGUMENT", "ontology_limit must say none or only");
+  if ((limit.only.ontologyIds || []).length > MAX_LIMIT_ONTOLOGIES)
+    return fail(
+      "INVALID_ARGUMENT",
+      `a limit names at most ${MAX_LIMIT_ONTOLOGIES} ontologies`,
+    );
+  if (principal.kind === "KIND_TEAM")
+    return fail(
+      "INVALID_ARGUMENT",
+      "a team has no ontology limit: limit its members",
+    );
+  if (
+    principal.kind === "KIND_USER" &&
+    !sources &&
+    !state.restricted.has(restrictedKey(workspaceId, principal.id))
+  )
+    return fail(
+      "FAILED_PRECONDITION",
+      "this member isn't restricted, so a limit would change nothing: restrict them or give them sources first",
+    );
+  const bot = slackInstallOf(workspaceId)?.bot;
+  if (
+    principal.kind === "KIND_SERVICE_CREDENTIAL" &&
+    bot?.credentialId === principal.id &&
+    bot.scope === "FOUNDRY_SLACK_BOT_SCOPE_WORKSPACE"
+  )
+    return fail(
+      "FAILED_PRECONDITION",
+      "this Slack bot reads everything in the workspace, so a limit would change nothing: have it read only the sources you choose first",
+    );
+  return undefined;
+}
+
+/**
  * An ontology's current load as grants see it, of its subgraphs
  * (ontologySubgraphAccess): those of the version the load is read at as a
  * grant of each reads them, none for a version that declares none or whose
@@ -2162,7 +2251,7 @@ export const accessRoutes: MockRoute[] = [
         ),
       }));
       // The principals a permission's set names in this workspace.
-      const principalsIn = (keys: Set<string>) =>
+      const principalsIn = (keys: Iterable<string>) =>
         [...keys]
           .map((k) => k.split("\u001f"))
           .filter(([ws]) => ws === m.workspaceId)
@@ -2179,10 +2268,15 @@ export const accessRoutes: MockRoute[] = [
           loadId: l.loadId,
           inputs: inputsOut(l.inputs),
           readers: readers
-            .filter(({ r }) => covers(r, l.inputs))
+            .filter(({ r }) => allows(r, ontologyId) && covers(r, l.inputs))
             .map(({ p }): FoundryPrincipal => ({ kind: p.kind, id: p.id })),
           partialReaders: readers
-            .filter(({ r }) => !covers(r, l.inputs) && reaches(r, l.inputs))
+            .filter(
+              ({ r }) =>
+                allows(r, ontologyId) &&
+                !covers(r, l.inputs) &&
+                reaches(r, l.inputs),
+            )
             .map(({ p }): FoundryPrincipal => ({ kind: p.kind, id: p.id })),
           ...ontologySubgraphAccess(m.workspaceId, ontologyId, l.versionId),
         }));
@@ -2199,6 +2293,10 @@ export const accessRoutes: MockRoute[] = [
           .map(([, userId]) => userId!),
         workflowsOff: principalsIn(state.workflowsOff),
         syncsOn: principalsIn(state.syncsOn),
+        syncStatusOn: principalsIn(state.syncStatusOn),
+        ontologyLimits: principalsIn(state.ontologyLimits.keys()).map(
+          (p) => ontologyLimitOut(m.workspaceId, p as Principal)!,
+        ),
         subgraphGrants: subgraphGrantsOut(snap, snap.rows),
         subgraphGrantsOn: splitSubgraphsOn(),
       } satisfies ListFoundryAccessResponse);
@@ -2222,6 +2320,11 @@ export const accessRoutes: MockRoute[] = [
         return fail(
           "INVALID_ARGUMENT",
           "only a service credential may have the Syncs permission",
+        );
+      if (body.syncStatus && principal.kind !== "KIND_SERVICE_CREDENTIAL")
+        return fail(
+          "INVALID_ARGUMENT",
+          "only a service credential may have the Sync status permission",
         );
       if ((body.targets || []).length > MAX_GRANTS)
         return fail(
@@ -2252,7 +2355,14 @@ export const accessRoutes: MockRoute[] = [
               (g) => g.ontologyId === r.ontologyId && g.subgraph === r.subgraph,
             ),
         );
-      const refused = checkNewSubgraphRefs(m.workspaceId, newRefs);
+      const refused =
+        checkNewSubgraphRefs(m.workspaceId, newRefs) ||
+        checkOntologyLimit(
+          m.workspaceId,
+          principal,
+          body.ontologyLimit,
+          targets.length + refs.length > 0,
+        );
       if (refused) return refused;
       // Sources restrict whoever they reach, so they go only to whom they can confine.
       const team =
@@ -2306,6 +2416,21 @@ export const accessRoutes: MockRoute[] = [
           "NOT_FOUND",
           "a connector or document set to grant is not in the workspace",
         );
+      // An ontology its limit lacks must be live; one it names is kept.
+      const limitKey = `${m.workspaceId}\u001f${k}`,
+        limited = state.ontologyLimits.get(limitKey),
+        only =
+          body.ontologyLimit && "only" in body.ontologyLimit
+            ? [...new Set(body.ontologyLimit.only.ontologyIds || [])].sort()
+            : undefined;
+      if (
+        only?.some(
+          (o) =>
+            !limited?.ontologyIds.includes(o) &&
+            ontologyById(o)?.workspaceId !== m.workspaceId,
+        )
+      )
+        return fail("NOT_FOUND", "the ontology was not found");
       // Grants kept keep their id and creation.
       const mine = (g: StoredGrant) =>
         g.workspaceId === m.workspaceId && principalKey(g.principal) === k;
@@ -2373,10 +2498,25 @@ export const accessRoutes: MockRoute[] = [
       if (body.workflows === false) state.workflowsOff.add(off);
       if (body.syncs === true) state.syncsOn.add(off);
       if (body.syncs === false) state.syncsOn.delete(off);
+      if (body.syncStatus === true) state.syncStatusOn.add(off);
+      if (body.syncStatus === false) state.syncStatusOn.delete(off);
+      if (body.ontologyLimit && "none" in body.ontologyLimit)
+        state.ontologyLimits.delete(limitKey);
+      if (only)
+        state.ontologyLimits.set(limitKey, {
+          ontologyIds: only,
+          narrowedAt:
+            limited && limited.ontologyIds.every((o) => only.includes(o))
+              ? limited.narrowedAt
+              : now(),
+        });
+      const limit = ontologyLimitOut(m.workspaceId, principal);
       return ok({
         grants: grantsOf(m.workspaceId).filter(mine).map(grantOut),
         workflows: !state.workflowsOff.has(off),
         syncs: state.syncsOn.has(off),
+        syncStatus: state.syncStatusOn.has(off),
+        ...(limit && { ontologyLimit: limit }),
         subgraphGrants: (() => {
           const snap = snapshotOf(m.workspaceId);
           return subgraphGrantsOut(
@@ -2492,8 +2632,9 @@ export const accessRoutes: MockRoute[] = [
           return [...narrowed.values()]
             .filter(
               (h) =>
-                (covers(h.now, was) && !covers(h.then, now)) ||
-                (reaches(h.now, was) && !reaches(h.then, now)),
+                allows(h.now, ontologyId) &&
+                ((covers(h.now, was) && !covers(h.then, now)) ||
+                  (reaches(h.now, was) && !reaches(h.then, now))),
             )
             .map((h) => ({
               principal: h.p,
@@ -2565,7 +2706,9 @@ export const accessRoutes: MockRoute[] = [
         snap = snapshotOf(m.workspaceId),
         rows = snap.rows.filter((g) =>
           mineOrTeams.has(principalKey(g.principal)),
-        );
+        ),
+        // A grantee is told of no ontology its limit leaves out.
+        told = rows.filter((g) => allows(reader, g.ontologyId));
       return ok({
         grantee: !!req.grantee,
         hasGrants: targets.length > 0 || rows.length > 0,
@@ -2578,7 +2721,7 @@ export const accessRoutes: MockRoute[] = [
         // A grantee's own subgraph grants and its teams', with what each
         // gives now; never another's.
         ...(req.grantee &&
-          rows.length > 0 && { subgraphGrants: subgraphGrantsOut(snap, rows) }),
+          told.length > 0 && { subgraphGrants: subgraphGrantsOut(snap, told) }),
         // What Founder records a restricted member's thread read under;
         // left out when none, as the WFE's JSON leaves an empty list out.
         ...(req.grantee &&

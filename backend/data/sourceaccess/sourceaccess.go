@@ -10,6 +10,7 @@ package sourceaccess
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,7 +23,13 @@ import (
 // Store is what grants and sharing are read from.
 type Store interface {
 	TargetStore
+	LimitStore
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
+}
+
+// LimitStore is what ontology limits are read from.
+type LimitStore interface {
+	ListFoundryAccessOntologyLimits(ctx context.Context, workspaceID string) ([]model.FoundryAccessOntologyLimit, error)
 }
 
 // Reads builds grantees' grants for one call, reading each reader's email
@@ -45,17 +52,57 @@ type Reads struct {
 	// targets are each principal set's effective targets (Targets), by
 	// targetsKey.
 	targets map[string]targetsMemo
+	// limits are each workspace's ontology limits.
+	limits map[string][]model.FoundryAccessOntologyLimit
 }
 
 // New reads through db and people as of now.
 func New(db Store, people ports.People, now time.Time) *Reads {
 	return &Reads{db: db, people: people, now: now, emails: map[[2]string]connector.Email{}, sharing: map[[2]string]access.Sharing{},
-		connectors: map[string][]*model.Connector{}, targets: map[string]targetsMemo{}}
+		connectors: map[string][]*model.Connector{}, targets: map[string]targetsMemo{}, limits: map[string][]model.FoundryAccessOntologyLimit{}}
+}
+
+// LimitOf is which ontologies p may read in workspaceID, of those its grants
+// give, as the store has it now. A team has no limit: its members read each
+// by their own.
+func LimitOf(ctx context.Context, db LimitStore, workspaceID string, p access.Principal) (access.OntologyLimit, error) {
+	limits, err := db.ListFoundryAccessOntologyLimits(ctx, workspaceID)
+	if err != nil {
+		return access.OntologyLimit{}, fmt.Errorf("read ontology limits: %w", err)
+	}
+	return limitOf(limits, p), nil
+}
+
+func limitOf(limits []model.FoundryAccessOntologyLimit, p access.Principal) access.OntologyLimit {
+	i := slices.IndexFunc(limits, func(l model.FoundryAccessOntologyLimit) bool { return l.Principal == p })
+	if i < 0 {
+		return access.OntologyLimit{}
+	}
+	return access.LimitTo(limits[i].OntologyIDs, limits[i].NarrowedAt)
+}
+
+// Limit is LimitOf, each workspace's limits read once per call.
+func (r *Reads) Limit(ctx context.Context, workspaceID string, p access.Principal) (access.OntologyLimit, error) {
+	r.mu.Lock()
+	limits, ok := r.limits[workspaceID]
+	r.mu.Unlock()
+	if ok {
+		return limitOf(limits, p), nil
+	}
+	limits, err := r.db.ListFoundryAccessOntologyLimits(ctx, workspaceID)
+	if err != nil {
+		return access.OntologyLimit{}, fmt.Errorf("read ontology limits: %w", err)
+	}
+	r.mu.Lock()
+	r.limits[workspaceID] = limits
+	r.mu.Unlock()
+	return limitOf(limits, p), nil
 }
 
 // Grants are what g holds: its own and its teams' effective targets
 // (Targets: source grants and what subgraph grants give), narrowed by what
-// each audienced source shares with g's principal.
+// each audienced source shares with g's principal, and to the ontologies its
+// limit allows.
 func (r *Reads) Grants(ctx context.Context, g access.Grantee) (access.Grants, error) {
 	targets, _, err := r.Targets(ctx, g.WorkspaceID, g.Principals())
 	if err != nil {
@@ -65,20 +112,24 @@ func (r *Reads) Grants(ctx context.Context, g access.Grantee) (access.Grants, er
 }
 
 // Of is targets, given in workspaceID, as reader reads them: narrowed by
-// what each audienced source shares with it, and to the workspace's live
-// connectors. A user reads as their verified
+// what each audienced source shares with it, to the workspace's live
+// connectors, and to the ontologies reader's own limit allows (Limit), which
+// holds what its teams give it too. A user reads as their verified
 // email: one the source has no account for, or no email at all, reads only
 // the items that list them (none), and with no way to tell emails (people
 // nil) the sources' items are unknown. A service credential (an agent's key)
 // or a team, whose members each read as themselves, is no one in any
 // source, and reads only what one shares with everyone.
 func (r *Reads) Of(ctx context.Context, workspaceID string, reader access.Principal, targets []access.Target) (access.Grants, error) {
-	grants := access.NewGrants(targets)
+	limit, err := r.Limit(ctx, workspaceID, reader)
+	if err != nil {
+		return access.Grants{}, err
+	}
+	grants := access.NewGrants(targets).WithOntologies(limit)
 	if grants.Empty() {
 		return grants, nil
 	}
 	var sharing access.Sharing
-	var err error
 	switch {
 	case reader.Kind != access.PrincipalUser:
 		sharing, err = r.sharingFor(ctx, workspaceID, nil)

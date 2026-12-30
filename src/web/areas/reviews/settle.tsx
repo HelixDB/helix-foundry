@@ -19,6 +19,7 @@ import { spanAnchor } from "../documents/model";
 import { valueText } from "../explore/model";
 import { deleteReviewDecision, reviewQueries, settleReview } from "./api";
 import { aType, choicesOf, notInDataText } from "./choices";
+import { EnterValue } from "./enter-value";
 import type { Naming } from "../explore/naming";
 import {
   approvalOf,
@@ -185,6 +186,15 @@ export function ClaimWritten({
   );
 }
 
+/** What rejecting a held claim or value does, under its button. */
+const REJECT_NOTE = (
+  <p className="on-muted">
+    Reject it if it’s wrong: nothing is written, and it leaves Needs review in
+    this load and later ones. Remove the decision under Saved decisions to list
+    it again.
+  </p>
+);
+
 /**
  * Decisions a page holds already, for SettleReview to read in place of
  * every decision of the ontology, and how it hears of each it saves.
@@ -210,7 +220,9 @@ export type HeldDecisions = {
  * its card promises the first load after that, and offers no approval a
  * load is sure to refuse once one is saved. A chosen value goes the same way: the job
  * sends the load its decisions, the card says so, and the value shows
- * wherever the page reads it, with no reload. A held claim can be rejected
+ * wherever the page reads it, with no reload. A value held back as unsure is
+ * a value like any other: approved as read, or another typed in its place. A
+ * held claim or value can be rejected
  * instead: that only saves the person's word, and the page that lists the
  * card leaves it out from then on (`unrejected`). On the review queue each
  * decision says how its card was drawn (`drawn`), and the queue hears of it
@@ -286,19 +298,19 @@ export function SettleReview({
       </>
     );
   const isProp = s.kind === "prop",
-    isRelease = s.kind === "release";
+    isRelease = s.kind === "release",
+    unsure = isProp ? s.held : undefined;
   // A value this load holds by a decision is no table's: its card offers
   // another choice, and says nothing of a table.
+  const propType =
+    isProp &&
+    naming.types.get(s.type)?.props.find((p) => p.name === s.prop)?.type;
   const decided = query.data?.find((d) => matchesReview(d, s)),
     holds =
       isProp &&
       editable &&
       decided?.kind === "prop" &&
-      holdsDecided(
-        decided.value,
-        s.table,
-        naming.types.get(s.type)?.props.find((p) => p.name === s.prop)?.type,
-      );
+      holdsDecided(decided.value, s.table, propType || undefined);
   const table = isProp && s.table !== undefined && !holds;
   const field = !isProp
     ? "Link this name to"
@@ -308,7 +320,8 @@ export function SettleReview({
         ? "Replace the table’s value with"
         : "Keep value";
   const choices = choicesOf(review, (c) => c.entity?.name ?? c.key);
-  // What a card's own buttons send: Approve and Reject of a held claim.
+  // What a card's own buttons send: Approve and Reject of a held claim or
+  // value.
   const approval = choices.find((c) => c.kind === "approve"),
     rejection = choices.find((c) => c.kind === "reject");
   // The choice picked in the form, of a name or a value.
@@ -357,9 +370,9 @@ export function SettleReview({
   // being written or written: its job may have sent it. Neither until the
   // saved decisions are read: one may be a rejection of this claim, which
   // an approval would replace, or the approval it has.
-  // A rejection saved: pages that list the claim leave it out, but the
-  // review queue keeps a card decided on it in place, saying so.
-  const rejected = !!held && !!rejectionOf(query.data ?? [], held);
+  // A rejection saved: pages that list the claim or value leave it out, but
+  // the review queue keeps a card decided on it in place, saying so.
+  const rejected = !!rejectionOf(query.data ?? [], s);
   const approves =
       isRelease &&
       !!query.data &&
@@ -436,13 +449,31 @@ export function SettleReview({
           <span className="on-muted"> · for the name “{s.normName}”</span>
         </p>
       )}
-      {isProp && table && (
+      {isProp && unsure && (
+        <p>
+          {decided ? "The document gives" : "Approving sets"}{" "}
+          <code>{s.prop}</code> of{" "}
+          <Link to={link(paths.entity(o, unsure.entity.id))}>
+            {unsure.entity.name}
+          </Link>
+          {decided ? " as " : " to "}
+          <strong>{propValueText(s.values[0]!.value)}</strong>.
+          {table && (
+            <>
+              {" "}
+              The graph holds <strong>{valueText(s.table)}</strong> now
+              {decided ? "" : ", which it replaces"}.
+            </>
+          )}
+        </p>
+      )}
+      {isProp && !unsure && table && (
         <p>
           The table’s value, <strong>{valueText(s.table)}</strong>, is kept.
           Documents state another:
         </p>
       )}
-      {isProp && (
+      {isProp && !unsure && (
         <ul className="ex-evidence-list" aria-label="Conflicting values">
           {s.values.map((v, i) => (
             <li key={i}>
@@ -556,16 +587,50 @@ export function SettleReview({
               </Button>
             )}
           </div>
-          {rejects && !compact && (
-            <p className="on-muted">
-              Reject it if it’s wrong: nothing is written, and it leaves Needs
-              review in this load and later ones. Remove the decision under
-              Saved decisions to list it again.
-            </p>
-          )}
+          {rejects && !compact && REJECT_NOTE}
         </div>
       )}
-      {canManage(role) && editable && !isRelease && (
+      {canManage(role) && editable && unsure && query.data && !rejected && (
+        <div className="on-stack">
+          <p className="on-muted">
+            Your value goes to this load at once, and later loads read it too. A
+            document dated after your decision still wins.
+          </p>
+          {error && (
+            <p role="alert" className="hf-form-error">
+              {error}
+            </p>
+          )}
+          <div className="hf-form-actions">
+            {/* Not while a decision sets the property: that is removed first. */}
+            {!decided && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() => void (rejection && save(rejection.decision))}
+              >
+                Reject
+              </Button>
+            )}
+            <Button
+              size="sm"
+              disabled={pending}
+              pending={pending}
+              onClick={() => void (approval && save(approval.decision))}
+            >
+              Approve
+            </Button>
+          </div>
+          {!decided && REJECT_NOTE}
+          <EnterValue
+            type={propType || undefined}
+            disabled={pending}
+            onEnter={(value) => void save({ prop: value })}
+          />
+        </div>
+      )}
+      {canManage(role) && editable && !isRelease && !unsure && (
         <form
           className="on-stack"
           onSubmit={async (e) => {
@@ -727,12 +792,15 @@ const approvedLine = (
  */
 export function SavedDecisions({
   documentId,
+  heldValues,
   quoteOf,
   statusOf,
   entity,
 }:
   | {
       documentId: string;
+      /** The document's reviews of held values, whose decisions it lists. */
+      heldValues?: readonly Settle[];
       /** The text a release decision's place holds, if the page has it. */
       quoteOf?: (
         section: number,
@@ -748,6 +816,7 @@ export function SavedDecisions({
   | {
       entity: { type: string; key: string };
       documentId?: never;
+      heldValues?: never;
       quoteOf?: never;
       statusOf?: never;
     }) {
@@ -760,7 +829,9 @@ export function SavedDecisions({
   const [error, setError] = useState("");
   const relevant = (d: ReviewDecision) =>
     documentId
-      ? d.kind !== "prop" && d.docId === documentId
+      ? d.kind === "prop"
+        ? !!heldValues?.some((s) => matchesReview(d, s))
+        : d.docId === documentId
       : entity &&
         (d.kind === "resolve" || d.kind === "prop") &&
         d.type === entity.type &&
@@ -826,7 +897,7 @@ export function SavedDecisions({
                           d.kind === "prop"
                             ? "Decision removed. This load is taking the value back now; later loads won’t read it."
                             : d.kind === "reject"
-                              ? "Decision removed. The claim is listed for review again."
+                              ? "Decision removed. The review is listed again."
                               : d.kind === "release" &&
                                   d.applied?.status === "written"
                                 ? "Taking the approval back from this load now. Its claim is held for review again once that’s done; later loads won’t read the approval."
@@ -857,8 +928,8 @@ export function SavedDecisions({
             load at once, and taking an approval or a value back does too: a
             claim taken back is held for review again. A name a load read before
             names could be applied at once is linked by the next load. A
-            rejected claim stays out of Needs review until its decision is
-            removed.
+            rejected claim or value stays out of Needs review until its decision
+            is removed.
           </p>
           <ButtonLink to={paths.loads(o)} size="sm">
             Loads

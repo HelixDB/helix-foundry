@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -125,6 +126,54 @@ func TestConnectorLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, listed, 2)
 		assert.Nil(t, listed[1].ExcludedTables)
+	})
+
+	// The cursor says where every table's changes start, so it outlives new
+	// settings only while they add tables to the ones it was stored under.
+	t.Run("keeps the change cursor only where tables alone are added", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		workspaceID := id26("CONN-WS-Z")
+		was := json.RawMessage(`{"region":"us","size":1.50,"tables":["a"]}`)
+		now := json.RawMessage(`{"region":"us","size":1.5,"tables":["a","b"]}`)
+		for name, tc := range map[string]struct {
+			excluded []string // what the connector leaves out
+			keep     *model.ConnectorSelection
+			cursor   string
+			want     string // empty for none
+		}{
+			"other settings":                {cursor: `{"at":"x"}`},
+			"the stored selection widened":  {keep: &model.ConnectorSelection{Config: was}, cursor: `{"at":"x"}`, want: `{"at":"x"}`},
+			"its keys in another order":     {keep: &model.ConnectorSelection{Config: json.RawMessage(`{"tables":["a"],"size":1.5,"region":"us"}`)}, cursor: `{"at":"x"}`, want: `{"at":"x"}`},
+			"with the tables it leaves out": {excluded: []string{"c"}, keep: &model.ConnectorSelection{Config: was, ExcludedTables: []string{"c"}}, cursor: `{"at":"x"}`, want: `{"at":"x"}`},
+			"settings saved meanwhile":      {keep: &model.ConnectorSelection{Config: json.RawMessage(`{"region":"eu","tables":["a"]}`)}, cursor: `{"at":"x"}`},
+			"other tables left out since":   {excluded: []string{"c", "d"}, keep: &model.ConnectorSelection{Config: was, ExcludedTables: []string{"c"}}, cursor: `{"at":"x"}`},
+			"tables left out since":         {excluded: []string{"c"}, keep: &model.ConnectorSelection{Config: was}, cursor: `{"at":"x"}`},
+			"tables no longer left out":     {keep: &model.ConnectorSelection{Config: was, ExcludedTables: []string{"c"}}, cursor: `{"at":"x"}`},
+			"a cursor another save dropped": {keep: &model.ConnectorSelection{Config: was}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := newConnector(workspaceID, strings.ToUpper(strings.ReplaceAll(name, " ", ""))[:10])
+				c.Config, c.ExcludedTables = was, tc.excluded
+				require.NoError(t, db.CreateConnector(ctx, c))
+				if tc.cursor != "" {
+					_, err := testDB.Exec(`UPDATE connectors SET change_cursor=? WHERE id=?`, tc.cursor, c.ID)
+					require.NoError(t, err)
+				}
+				left := []string{}
+				require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Config: now, SecretCiphertext: []byte{9},
+					SecretKeyID: "k2", ExcludedTables: &left, AddsTablesTo: tc.keep}))
+				stored, err := db.GetConnector(ctx, workspaceID, c.ID)
+				require.NoError(t, err)
+				assert.JSONEq(t, string(now), string(stored.Config))
+				assert.Nil(t, stored.ExcludedTables)
+				if tc.want == "" {
+					assert.Nil(t, stored.ChangeCursor)
+				} else {
+					assert.JSONEq(t, tc.want, string(stored.ChangeCursor))
+				}
+			})
+		}
 	})
 
 	// A deleted connector disappears from reads and cannot be deleted twice;

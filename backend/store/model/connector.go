@@ -93,6 +93,17 @@ type ConnectorUpdate struct {
 	// ExcludedTables, when set, replaces the tables it leaves out (empty:
 	// none); nil keeps them.
 	ExcludedTables *[]string
+	// AddsTablesTo, when set, is the selection Config and ExcludedTables
+	// only add tables to: the change cursor stays while it is still the
+	// stored one. Any other new Config drops the cursor.
+	AddsTablesTo *ConnectorSelection
+}
+
+// ConnectorSelection is what a connector syncs: its settings, and the
+// tables it leaves out.
+type ConnectorSelection struct {
+	Config         json.RawMessage
+	ExcludedTables []string
 }
 
 // ConnectorScheduleUpdate is an owner's schedule choice. A nil
@@ -258,6 +269,39 @@ type ConnectorTable struct {
 	SourceScope string
 	// ReconciledAt is the table's last full read.
 	ReconciledAt *time.Time
+	// Coverage is what is known of the days the snapshot covers.
+	Coverage TableCoverage
+}
+
+// TableCoverage is what is known of the days one snapshot of a table covers
+// and of the rows it lacks. The zero value knows of no days and no missing
+// rows, which is not to say that there are none.
+type TableCoverage struct {
+	Days *CoveredDays `json:"days,omitempty"`
+	// Short are the periods its source counted more rows of than the
+	// snapshot's last full read gave.
+	Short []TableShortfall `json:"short,omitempty"`
+}
+
+// CoveredDays are the days, both inclusive and YYYY-MM-DD in the source's
+// own days, that the reads behind a snapshot asked its source for. Through is
+// the end of what was asked, never a day still to come when it was: it
+// does not say that the source had every row of it by then.
+type CoveredDays struct {
+	From    string `json:"from"`
+	Through string `json:"through"`
+	// Settings hashes the connector's settings of the full read behind them.
+	Settings string `json:"settings,omitempty"`
+}
+
+// TableShortfall is a period a source counts more rows of than a full read
+// gave. Of is the table whose rows are counted: the table itself, or the
+// one it is read with, whose missing rows take its own along.
+type TableShortfall struct {
+	Of      string `json:"of"`
+	Period  string `json:"period"`
+	Counted int64  `json:"counted"`
+	Read    int64  `json:"read"`
 }
 
 // ConnectorChangeKind is what a change batch says about its table.
@@ -317,6 +361,8 @@ type FoundryLoadSource struct {
 	SyncID      string    `json:"sync_id"`
 	SyncedAt    time.Time `json:"synced_at"`
 	ChangeSeq   int64     `json:"change_seq"`
+	// Coverage is the snapshot's as the job pinned it.
+	Coverage TableCoverage `json:"coverage,omitzero"`
 }
 
 // ConnectorPartName is what the user calls a connector's table or document
