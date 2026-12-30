@@ -96,6 +96,7 @@ import {
   loadRetry,
   loadDocumentPlan,
   loadDocumentTotals,
+  loadRowsLeftOut,
   loadUnreadText,
   loadDocumentsOutcome,
   loadDocumentsText,
@@ -1936,6 +1937,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
+  const leftOut = loadRowsLeftOut(l);
   // The documents it found too large: the WFE records only the code, on the
   // current load's documents (`unread` counts the model's failures alone).
   const tooLarge = l.current
@@ -2136,6 +2138,23 @@ export function LoadPage({ loadId }: { loadId: string }) {
               )
             }
           />
+        )}
+        {leftOut && (
+          <Callout
+            icon={TriangleAlert}
+            title={leftOut.title}
+            text={leftOut.text}
+          >
+            {leftOut.examples.length > 0 && (
+              <ul className="on-left-out" aria-label="Why, for a few of them">
+                {leftOut.examples.map((e) => (
+                  <li key={e}>
+                    <Ticked text={e} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Callout>
         )}
         {tooLarge > 0 && (
           <Callout

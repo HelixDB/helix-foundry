@@ -4554,6 +4554,35 @@ export function loadUnreadText(
 }
 
 /**
+ * What a load's tables left out: how many rows, how many of each mapping,
+ * and why for a few of them. Undefined when it left none out, or its rows
+ * weren't counted.
+ *
+ * @example
+ * loadRowsLeftOut({ rowsLeftOut: { count: "3", mappings: [{ mapping: "plans", count: "3", examples: ["mapping `plans`, row `A1`, row_key: an earlier row has the same row key"] }] } });
+ * // { title: "3 rows were left out, whole or in part", text: "plans: 3. Everything else in its tables loaded.", examples: ["mapping `plans`, row `A1`, row_key: an earlier row has the same row key"] }
+ */
+export function loadRowsLeftOut(
+  l: Pick<FoundryLoad, "rowsLeftOut">,
+): { title: string; text: string; examples: string[] } | undefined {
+  const count = Number(l.rowsLeftOut?.count || 0);
+  if (!count) return undefined;
+  const mappings = l.rowsLeftOut?.mappings || [],
+    shown = mappings.slice(0, 5),
+    more = mappings.length - shown.length;
+  return {
+    title: `${plural(count, "row")} ${count === 1 ? "was" : "were"} left out, whole or in part`,
+    text: `${shown.map((m) => `${m.mapping}: ${formatNumber(Number(m.count || 0))}`).join(", ")}${more > 0 ? ` and ${plural(more, "more mapping")}` : ""}. Everything else in its tables loaded.`,
+    // One of each mapping first, so the biggest doesn't take every line.
+    examples: [0, 1, 2]
+      .flatMap((i) =>
+        mappings.flatMap((m) => m.examples?.slice(i, i + 1) || []),
+      )
+      .slice(0, 5),
+  };
+}
+
+/**
  * The badge a connector behind a load shows where its freshness is said (a
  * grantee's overview): what keeps it from syncing, else a sync running,
  * else none. The WFE says which in a closed set (FoundryLoadConnector), never
