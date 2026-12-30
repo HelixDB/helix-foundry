@@ -1118,7 +1118,8 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 					return w.Write(row)
 				}
 				previous, exists := images[id]
-				if !exists || (row["account_id"] == previous["account_id"] && row["hash"] == previous["hash"] && metaAdsImageNewer(row, previous)) {
+				account, hash := metaAdsText(row["account_id"]), metaAdsText(row["hash"])
+				if !exists || (account != "" && hash != "" && account == previous["account_id"] && hash == previous["hash"] && metaAdsImageNewer(row, previous)) {
 					images[id] = row
 				}
 				return nil
