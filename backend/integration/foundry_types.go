@@ -453,7 +453,7 @@ type FoundryLoadTableOutput struct {
 	Coverage string `json:"coverage" jsonschema:"known: covered_from and covered_through say which days the load holds of the table. unknown: Helix does not know them, as for a table read as it stands rather than by date; that does not say days are missing, so don't state a range for its figures."`
 	// CoveredFrom and CoveredThrough are set only when Coverage is known.
 	CoveredFrom    string                       `json:"covered_from,omitempty" jsonschema:"The first day (YYYY-MM-DD, in the source's own days) Helix asked the source for. A figure over earlier days leaves them out: say so."`
-	CoveredThrough string                       `json:"covered_through,omitempty" jsonschema:"The last day (YYYY-MM-DD, included) Helix asked the source for: it does not promise that the source had delivered everything by then, as reports settle over days."`
+	CoveredThrough string                       `json:"covered_through,omitempty" jsonschema:"The last day (YYYY-MM-DD, included) Helix asked the source for. It can be the day of the sync itself, before that day was over, and it does not promise that the source had delivered everything by then, as reports settle over days."`
 	Short          []FoundryLoadShortfallOutput `json:"short,omitempty" jsonschema:"The periods the source counted more rows of than Helix read, when the table was last read in full before the snapshot the load holds: figures over them are too low, so say so. Absent when none was found or the source gives no count, which does not prove that nothing is missing."`
 }
 

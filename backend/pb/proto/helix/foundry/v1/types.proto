@@ -2982,10 +2982,11 @@ message FoundryLoadSource {
   google.protobuf.Timestamp synced_at = 4;
   // The first and last days (YYYY-MM-DD, both included, in the source's own
   // days) that the syncs behind the snapshot asked its source for.
-  // covered_through is the end of the window Helix asked for: it does not
-  // promise that the source had delivered everything by then. Both unset
-  // when the days are unknown, as for a table read as it stands rather than
-  // by date: that says nothing of whether days are missing.
+  // covered_through is the end of the window Helix asked for, which can be
+  // the day of the sync itself, before it was over: it does not promise that
+  // the source had delivered everything by then. Both unset when the days are
+  // unknown, as for a table read as it stands rather than by date: that says
+  // nothing of whether days are missing.
   string covered_from = 5;
   string covered_through = 6;
   // The periods the source counted more rows of than Helix read, when the

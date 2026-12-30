@@ -17380,10 +17380,11 @@ type FoundryLoadSource struct {
 	SyncedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=synced_at,json=syncedAt,proto3" json:"synced_at,omitempty"`
 	// The first and last days (YYYY-MM-DD, both included, in the source's own
 	// days) that the syncs behind the snapshot asked its source for.
-	// covered_through is the end of the window Helix asked for: it does not
-	// promise that the source had delivered everything by then. Both unset
-	// when the days are unknown, as for a table read as it stands rather than
-	// by date: that says nothing of whether days are missing.
+	// covered_through is the end of the window Helix asked for, which can be
+	// the day of the sync itself, before it was over: it does not promise that
+	// the source had delivered everything by then. Both unset when the days are
+	// unknown, as for a table read as it stands rather than by date: that says
+	// nothing of whether days are missing.
 	CoveredFrom    string `protobuf:"bytes,5,opt,name=covered_from,json=coveredFrom,proto3" json:"covered_from,omitempty"`
 	CoveredThrough string `protobuf:"bytes,6,opt,name=covered_through,json=coveredThrough,proto3" json:"covered_through,omitempty"`
 	// The periods the source counted more rows of than Helix read, when the

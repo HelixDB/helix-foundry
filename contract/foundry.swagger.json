@@ -16063,7 +16063,7 @@
         },
         "coveredFrom": {
           "type": "string",
-          "description": "The first and last days (YYYY-MM-DD, both included, in the source's own\ndays) that the syncs behind the snapshot asked its source for.\ncovered_through is the end of the window Helix asked for: it does not\npromise that the source had delivered everything by then. Both unset\nwhen the days are unknown, as for a table read as it stands rather than\nby date: that says nothing of whether days are missing."
+          "description": "The first and last days (YYYY-MM-DD, both included, in the source's own\ndays) that the syncs behind the snapshot asked its source for.\ncovered_through is the end of the window Helix asked for, which can be\nthe day of the sync itself, before it was over: it does not promise that\nthe source had delivered everything by then. Both unset when the days are\nunknown, as for a table read as it stands rather than by date: that says\nnothing of whether days are missing."
         },
         "coveredThrough": {
           "type": "string"
