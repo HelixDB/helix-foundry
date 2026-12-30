@@ -2,10 +2,12 @@ package foundryevents
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,14 +40,26 @@ func availableAddress(t *testing.T) string {
 	return address
 }
 
+// Only the HTTP tests need the assigned address; the endpoint does not expose it.
+func newTestService(t *testing.T, d Deps) *Service {
+	t.Helper()
+	for attempt := 0; ; attempt++ {
+		svc, err := New(d)
+		if !errors.Is(err, syscall.EADDRINUSE) || attempt == 2 {
+			require.NoError(t, err)
+			return svc
+		}
+		d.Cfg.Foundry.Events.Endpoint.HTTP.Listen = availableAddress(t)
+	}
+}
+
 // started is the role serving on free ports in front of backend, and its HTTP origin.
 func started(t *testing.T, backend *fakeBackend) (*Service, string, context.CancelFunc, chan error) {
 	t.Helper()
 	cfg := config.Defaults()
-	cfg.Foundry.Events.Endpoint.GRPC.Listen = availableAddress(t)
+	cfg.Foundry.Events.Endpoint.GRPC.Listen = "127.0.0.1:0"
 	cfg.Foundry.Events.Endpoint.HTTP.Listen = availableAddress(t)
-	svc, err := New(Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, backend)})
-	require.NoError(t, err)
+	svc := newTestService(t, Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, backend)})
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- svc.Start(ctx) }()
@@ -85,15 +99,29 @@ func TestService(t *testing.T) {
 		require.ErrorContains(t, err, "foundry.events.endpoint.backend.address")
 	})
 
+	t.Run("retries a collision on a test HTTP address", func(t *testing.T) {
+		cfg := config.Defaults()
+		taken, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = taken.Close() })
+		cfg.Foundry.Events.Endpoint.GRPC.Listen = "127.0.0.1:0"
+		cfg.Foundry.Events.Endpoint.HTTP.Listen = taken.Addr().String()
+		svc := newTestService(t, Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, &fakeBackend{})})
+		assert.NotEqual(t, taken.Addr().String(), cfg.Foundry.Events.Endpoint.HTTP.Listen)
+		stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		require.NoError(t, svc.Stop(stopCtx))
+	})
+
 	t.Run("fails on a listener it can't bind", func(t *testing.T) {
 		cfg := config.Defaults()
 		taken, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = taken.Close() })
-		cfg.Foundry.Events.Endpoint.GRPC.Listen = availableAddress(t)
+		cfg.Foundry.Events.Endpoint.GRPC.Listen = "127.0.0.1:0"
 		cfg.Foundry.Events.Endpoint.HTTP.Listen = taken.Addr().String()
 		_, err = New(Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, &fakeBackend{})})
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.EADDRINUSE)
 	})
 
 	// A rolling deploy stops a pod with sends in flight: each is answered before it exits.
@@ -149,8 +177,8 @@ func TestService(t *testing.T) {
 		backend := &fakeBackend{}
 		cfg := config.Defaults()
 		cfg.Foundry.Slack.Enabled = true
-		cfg.Foundry.Events.Endpoint.GRPC.Listen = availableAddress(t)
-		cfg.Foundry.Events.Endpoint.HTTP.Listen = availableAddress(t)
+		cfg.Foundry.Events.Endpoint.GRPC.Listen = "127.0.0.1:0"
+		cfg.Foundry.Events.Endpoint.HTTP.Listen = "127.0.0.1:0"
 		svc, err := New(Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, backend)})
 		require.NoError(t, err)
 		require.NotNil(t, svc.slack)
@@ -171,8 +199,8 @@ func TestService(t *testing.T) {
 	t.Run("stops within its context while flushes run on", func(t *testing.T) {
 		cfg := config.Defaults()
 		cfg.Foundry.Slack.Enabled = true
-		cfg.Foundry.Events.Endpoint.GRPC.Listen = availableAddress(t)
-		cfg.Foundry.Events.Endpoint.HTTP.Listen = availableAddress(t)
+		cfg.Foundry.Events.Endpoint.GRPC.Listen = "127.0.0.1:0"
+		cfg.Foundry.Events.Endpoint.HTTP.Listen = "127.0.0.1:0"
 		svc, err := New(Deps{Cfg: &cfg, Logger: discard(), Health: testHealth{grpc: health.NewServer()}, Backend: dial(t, &fakeBackend{})})
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(context.Background())
