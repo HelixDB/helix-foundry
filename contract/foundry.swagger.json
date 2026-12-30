@@ -9105,6 +9105,18 @@
         }
       }
     },
+    "FoundryOntologyLimitOnly": {
+      "type": "object",
+      "properties": {
+        "ontologyIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The ontologies, at most 200. One added must be a live ontology of the\nworkspace (NOT_FOUND otherwise); one it holds already may be deleted. No\nid at all limits the principal to no ontology."
+    },
     "FoundryQuestionScopeAll": {
       "type": "object",
       "description": "Every subgraph."
@@ -10117,6 +10129,14 @@
         "subgraphGrants": {
           "$ref": "#/definitions/v1FoundrySubgraphGrantList",
           "description": "The principal's subgraph grants, which replace those it holds; absent\nleaves them as they are. At most 100, each a subgraph of a live\nontology's current load (FAILED_PRECONDITION\nFOUNDRY_SUBGRAPH_NOT_LOADED otherwise) where granting by subgraph is on\n(FOUNDRY_SUBGRAPH_SPLIT_OFF otherwise); one it holds already is kept\nas it is, whatever it gives now."
+        },
+        "ontologyLimit": {
+          "$ref": "#/definitions/v1FoundryOntologyLimit",
+          "description": "The ontologies the principal is limited to. It only ever takes away: of\nthe ontologies its grants give it reads those the limit names, and any\nother is NOT_FOUND, as one it holds nothing of. An ontology deleted since\nstays named, so a limit whose ontologies are all gone gives none. For a\nservice credential or a restricted member, never a team\n(INVALID_ARGUMENT). Absent leaves it as it is (none, unless set)."
+        },
+        "syncStatus": {
+          "type": "boolean",
+          "description": "The principal's Sync status permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it lists the\nconnectors its grants hold in full (ListConnectors: their names, kinds\nand newest sync, none of their settings, credentials or accounts) and\nreads their syncs (ListConnectorSyncs, GetConnectorSync) without who\nasked for each (their origin is unset), and starts, cancels and changes\nnothing. Any other connector is NOT_FOUND. Absent\nleaves it as it is (off, unless turned on)."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
@@ -12594,6 +12614,21 @@
         }
       },
       "description": "FoundryAccessLoss is a principal that would stop reading an ontology\nthrough grants."
+    },
+    "v1FoundryAccessOntologyLimit": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/definitions/v1FoundryPrincipal"
+        },
+        "ontologyIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "FoundryAccessOntologyLimit is a principal limited to some ontologies, and\ntheir ids, those deleted since included."
     },
     "v1FoundryAccessTarget": {
       "type": "object",
@@ -16374,6 +16409,21 @@
         }
       }
     },
+    "v1FoundryOntologyLimit": {
+      "type": "object",
+      "properties": {
+        "none": {
+          "type": "object",
+          "properties": {},
+          "description": "No limit."
+        },
+        "only": {
+          "$ref": "#/definitions/FoundryOntologyLimitOnly",
+          "description": "These ontologies alone."
+        }
+      },
+      "description": "FoundryOntologyLimit sets which ontologies a principal is limited to, or\nthat none limits it. It must say one of them (INVALID_ARGUMENT)."
+    },
     "v1FoundryOntologyLivePlan": {
       "type": "object",
       "properties": {
@@ -19379,6 +19429,22 @@
         "subgraphGrantsOn": {
           "type": "boolean",
           "description": "Granting by subgraph is on: a save may add subgraph grants."
+        },
+        "syncStatusOn": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryPrincipal"
+          },
+          "description": "The service credentials whose Sync status permission is on, in the order\nit was turned on; it is off for every other principal."
+        },
+        "ontologyLimits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAccessOntologyLimit"
+          },
+          "description": "The principals limited to some ontologies, in the order they were first\nlimited; every other principal reads whatever ontology its grants give."
         }
       }
     },
@@ -21701,6 +21767,14 @@
             "$ref": "#/definitions/v1FoundrySubgraphGrant"
           },
           "description": "The principal's subgraph grants now, with what each gives."
+        },
+        "ontologyLimit": {
+          "$ref": "#/definitions/v1FoundryAccessOntologyLimit",
+          "description": "The principal's limit now; unset while none limits it."
+        },
+        "syncStatus": {
+          "type": "boolean",
+          "description": "The principal's Sync status permission now."
         }
       }
     },

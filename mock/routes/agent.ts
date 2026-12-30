@@ -791,13 +791,15 @@ const isPerson = (
 
 /**
  * Whether a grantee may read thread `t`: one it made, all of whose grants it
- * holds, and every channel of whose its sources still share with it.
+ * holds, every channel of whose its sources still share with it, and begun
+ * since its ontology limit last took one away (OntologyLimit.Keeps).
  */
 const granteeReads = (t: StoredThread, grantee?: MockGrantee) =>
   !grantee ||
   (!!t.granted &&
     grantee.holdsAll(t.granted) &&
-    grantee.seesItems(t.grantedItems));
+    grantee.seesItems(t.grantedItems) &&
+    (!grantee.limit || t.createdAt >= grantee.limit.narrowedAt));
 
 /** The person's thread, unless deleted or not the grantee's to read. */
 function threadOf(
@@ -5362,7 +5364,13 @@ export const agentRoutes: MockRoute[] = [
       // hold, its load theirs cover, a pinned dashboard; it starts no
       // automation (the backend's filter, so Founder never reads the rest).
       const covered = p.grantee?.covered.get(page?.ontologyId || ""),
-        pinned = storedDashboard(ws, page?.dashboardId || "")?.pinned;
+        board = storedDashboard(ws, page?.dashboardId || ""),
+        limit = p.grantee?.limit,
+        pinned =
+          board?.pinned &&
+          (!limit ||
+            !board.ontologyIds.length ||
+            board.ontologyIds.some((o) => limit.ontologyIds.includes(o)));
       const seen: AgentPageContext | undefined = p.grantee
         ? {
             ontologyId: covered ? page?.ontologyId : undefined,

@@ -8682,6 +8682,12 @@ export type ListFoundryAccessResponse = {
   // The service credentials whose Syncs permission is on; off for every
   // other principal.
   syncsOn?: FoundryPrincipal[];
+  // The service credentials whose Sync status permission is on; off for
+  // every other principal.
+  syncStatusOn?: FoundryPrincipal[];
+  // The principals limited to some ontologies; every other one reads
+  // whatever ontology its grants give.
+  ontologyLimits?: FoundryAccessOntologyLimit[];
   // Every subgraph grant, oldest first, with what each gives now; listed
   // also where granting by subgraph is off.
   subgraphGrants?: FoundrySubgraphGrant[];
@@ -8689,6 +8695,20 @@ export type ListFoundryAccessResponse = {
   // may add subgraph grants. Off, those held still give and can be removed.
   subgraphGrantsOn?: boolean;
 };
+
+/**
+ * v1FoundryAccessOntologyLimit: a principal limited to some ontologies, and
+ * their ids, those deleted since included: one that names none, or only
+ * deleted ones, reads none.
+ */
+export type FoundryAccessOntologyLimit = {
+  principal?: FoundryPrincipal;
+  ontologyIds?: string[];
+};
+/** v1FoundryOntologyLimit: the ontologies to limit a principal to, or that none limits it. */
+export type FoundryOntologyLimit =
+  | { none: Record<string, never> }
+  | { only: { ontologyIds: string[] } };
 
 /**
  * FoundryServiceSetFoundryAccessGrantsBody: PUT .../foundry/access/grants
@@ -8707,6 +8727,17 @@ export type SetFoundryAccessGrantsRequest = {
   // in full and read that connector's syncs. Left out, it stays (off unless
   // turned on).
   syncs?: boolean;
+  // Its Sync status permission, a service credential's only, as Syncs: it
+  // lists the connectors its grants hold in full (never their settings) and
+  // reads their syncs without who asked for each; it starts, cancels and
+  // changes nothing. Left out, it stays (off unless turned on).
+  syncStatus?: boolean;
+  // The ontologies it is limited to: of those its grants give it reads only
+  // these, and any other is NOT_FOUND. A service credential's or a
+  // restricted member's, never a team's (INVALID_ARGUMENT); at most 200,
+  // and one added must be live (NOT_FOUND). Left out, it stays (none
+  // unless set).
+  ontologyLimit?: FoundryOntologyLimit;
   // Its subgraph grants, which replace those it holds (none takes them all
   // away); left out, they stay as they are. At most 100, each once. A new
   // one must be of a live ontology (NOT_FOUND "the ontology was not found")
@@ -8720,6 +8751,9 @@ export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
   syncs?: boolean;
+  syncStatus?: boolean;
+  // Its limit now; unset while none limits it.
+  ontologyLimit?: FoundryAccessOntologyLimit;
   // Its subgraph grants now, with what each gives.
   subgraphGrants?: FoundrySubgraphGrant[];
 };
