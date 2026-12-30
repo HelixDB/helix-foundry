@@ -444,6 +444,20 @@ func TestRESTBackfillOfAListNeedsEveryTime(t *testing.T) {
 	f.refuses(t, "s1", "dated outside the window it was asked for", false)
 }
 
+// Pages without a row say nothing of how far the list was read.
+func TestRESTBackfillOfAListOfEmptyPages(t *testing.T) {
+	floor := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -40)
+	pages := 0
+	f := restFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		pages++
+		_, _ = fmt.Fprintf(w, `{"data":[],"next":"%d"}`, pages)
+	}, fmt.Sprintf(`{"url":"https://helpdesk.example","auth":"bearer","allow_empty":true,"request_limit":3,
+	  "root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],"query":{"since":"{from}"},"cursor_path":"next","cursor_param":"cursor"},
+	  "window":{"days":5,"column":"updated_at","format":"rfc3339","backfill_from":%q}}`, floor.Format(time.DateOnly)))
+	f.refuses(t, "s1", "page budget exhausted", true)
+	require.Empty(t, f.store.connectors["conn-1"].ChangeCursor)
+}
+
 // Tickets that change while the backfill runs, between its syncs and while one
 // reads the list, end as they are at the source.
 func TestRESTBackfillOfAListThatChanges(t *testing.T) {

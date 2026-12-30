@@ -1409,6 +1409,9 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 		}
 		// A slice ends where only the requests its rows' children need are left.
 		if slice := r.slice; endless && slice != nil && (!slice.next.IsZero() || r.budget <= slice.parents) {
+			if r.last.IsZero() {
+				return errRESTBudget // no page held a row to go on from
+			}
 			slice.leave(r.last)
 			return nil
 		}
