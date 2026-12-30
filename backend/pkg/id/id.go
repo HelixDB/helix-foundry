@@ -36,6 +36,20 @@ func Floor(t time.Time) string {
 	return u.String()
 }
 
+// maxLeaseOwner is the longest lease owner a leased row keeps (lease_owner).
+const maxLeaseOwner = 64
+
+// NewLeaseOwner returns a lease owner for one claim by a worker: a fresh ULID
+// before workerID, cut to what a row keeps. A claim fenced on it is fenced
+// against the same process's other claims too, as against another process.
+func NewLeaseOwner(workerID string) string {
+	owner := New() + "@" + workerID
+	if len(owner) > maxLeaseOwner { // keep the ULID, and the end of host:pid that tells pods apart
+		owner = owner[:27] + owner[len(owner)-(maxLeaseOwner-27):]
+	}
+	return owner
+}
+
 // NewWorkerID returns host:pid, identifying this process.
 func NewWorkerID() string {
 	host, _ := os.Hostname()

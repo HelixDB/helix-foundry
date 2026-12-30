@@ -58,6 +58,10 @@ type Source struct {
 	// where it writes its files. A kind that holds a read on disk before it
 	// writes it (convex) holds no more than them; zero outside a sync.
 	Limits Limits
+	// BeforeCount marks previously published tables for a fresh check. A
+	// counting pass calls it before reading counted rows, only if it can
+	// request a count. Nil outside a syncer's counting pass.
+	BeforeCount func() error
 	// convex is the read a Convex Start made, which the full read after it
 	// writes (convexKind.Sync); nil for every other source.
 	convex *convexRead
@@ -215,6 +219,18 @@ type TableFailer interface {
 // unless this one already did for that.
 type Shortfaller interface {
 	Short(why string)
+	// Uncounted says the source's count could not be read, so nothing says
+	// whether the read is short. It fails a retry, since an earlier attempt
+	// may have found the table short and been lost before it said so, but
+	// never a sync's first attempt. If the count is unavailable by design
+	// (for example, without a scope), only a known shortfall needs it.
+	Uncounted(unavailable bool)
+}
+
+// Counter is a PassKind that holds tables' rows against its source's count,
+// and so may tell their writers Short or Uncounted (Shortfaller).
+type Counter interface {
+	Counts(table string) bool
 }
 
 // UnwrittenKeeper is the RowWriter of a keyed table read in full, which a

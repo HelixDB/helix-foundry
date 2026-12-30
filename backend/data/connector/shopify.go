@@ -58,6 +58,7 @@ import (
 // the configured history start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
+	_ Counter      = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
 
@@ -515,14 +516,19 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	// nothing to count against.
 	months := map[string]int{}
 	var checked []Shortfaller
-	if op, _ := shopifyOpOf("orders"); c.granted("read_all_orders") {
-		for _, t := range op.tables() {
-			if w, ok := rows[t].(Shortfaller); ok {
-				checked = append(checked, w)
-			}
+	for _, t := range tables {
+		if w, ok := rows[t.Name].(Shortfaller); ok && k.Counts(t.Name) {
+			checked = append(checked, w)
 		}
 	}
-	if len(checked) > 0 {
+	canCount := c.granted("read_all_orders")
+	counted := len(checked) > 0 && canCount
+	if counted {
+		if src.BeforeCount != nil {
+			if err := src.BeforeCount(); err != nil {
+				return tables, err
+			}
+		}
 		plain := write
 		write = func(table string, row map[string]any) error {
 			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
@@ -602,11 +608,16 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	// Last, so a slow count takes no table's time.
-	if len(checked) > 0 {
-		if why := c.shortOrders(ctx, began, months); why != "" {
-			for _, w := range checked {
-				w.Short(why)
-			}
+	var why string
+	if counted {
+		why, counted = c.shortOrders(ctx, began, months)
+	}
+	for _, w := range checked {
+		switch {
+		case why != "":
+			w.Short(why)
+		case !counted:
+			w.Uncounted(!canCount)
 		}
 	}
 	return tables, nil

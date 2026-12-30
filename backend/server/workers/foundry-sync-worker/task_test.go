@@ -315,7 +315,7 @@ func (o *objects) DeletePrefix(_ context.Context, prefix string) error {
 	return nil
 }
 
-func (q *queue) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
+func (q *queue) ClaimConnectorSync(_ context.Context, owner string, _ time.Duration, _ int) (*model.ConnectorSync, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) == 0 {
@@ -323,6 +323,7 @@ func (q *queue) ClaimConnectorSync(context.Context, string, time.Duration, int) 
 	}
 	next := q.pending[0]
 	q.pending = q.pending[1:]
+	next.LeaseOwner = &owner
 	return next, nil
 }
 
@@ -640,6 +641,113 @@ func TestDrainSlots(t *testing.T) {
 	}
 }
 
+// leaseQueue leases one sync as the store does: a claim takes it once its
+// lease ran out, twice at most, and every write is refused but its lease
+// owner's.
+type leaseQueue struct {
+	*queue
+	owner    string
+	until    time.Time
+	attempts int
+	// down fails every renewal, as a database outage does.
+	down bool
+	// table is what the attempts published last.
+	table string
+	// finishes counts the ends stored.
+	finishes int
+}
+
+func (q *leaseQueue) ClaimConnectorSync(_ context.Context, owner string, lease time.Duration, _ int) (*model.ConnectorSync, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.attempts == 2 || time.Now().Before(q.until) {
+		return nil, nil
+	}
+	q.attempts++
+	q.owner, q.until = owner, time.Now().Add(lease)
+	return &model.ConnectorSync{ID: "s1", Attempts: q.attempts, LeaseOwner: &owner}, nil
+}
+
+func (q *leaseQueue) RenewConnectorSyncLease(_ context.Context, _, owner string, lease time.Duration) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch {
+	case q.down:
+		return errors.New("the database is unreachable")
+	case owner != q.owner:
+		return store.ErrNotFound
+	}
+	q.until = time.Now().Add(lease)
+	return nil
+}
+
+func (q *leaseQueue) publish(owner, table string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if owner != q.owner {
+		return store.ErrNotFound
+	}
+	q.table = table
+	return nil
+}
+
+func (q *leaseQueue) FinishConnectorSync(ctx context.Context, id, owner string, outcome model.ConnectorSyncOutcome) error {
+	q.mu.Lock()
+	lost := owner != q.owner
+	if !lost {
+		q.finishes++
+	}
+	q.mu.Unlock()
+	if lost {
+		return store.ErrNotFound
+	}
+	return q.queue.FinishConnectorSync(ctx, id, owner, outcome)
+}
+
+// A worker whose renewals failed until the lease ran out claims the sync
+// again in another slot while its first attempt still runs. That attempt has
+// lost the sync as to another worker: it neither publishes over the second
+// nor ends the sync.
+func TestReclaimedByItsOwnWorker(t *testing.T) {
+	q := &leaseQueue{queue: newQueue(), down: true}
+	published, resume, lost := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	task := newTask(q.queue, func(ctx context.Context, s *model.ConnectorSync) (syncer.Result, error) {
+		if s.Attempts == 1 {
+			<-resume
+			err := q.publish(*s.LeaseOwner, "short")
+			lost <- err
+			return syncer.Result{Rows: 1}, err
+		}
+		if err := q.publish(*s.LeaseOwner, "whole"); err != nil {
+			return syncer.Result{}, err
+		}
+		close(published)
+		<-ctx.Done() // still running as the first attempt goes on
+		return syncer.Result{Rows: 2}, nil
+	})
+	task.queue, task.slots = q, make(chan struct{}, 3) // drain blocks with none free
+	task.cfg.Timeout = time.Second
+	for reclaimed := false; !reclaimed; {
+		task.drain(context.Background())
+		select {
+		case <-published:
+			reclaimed = true
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	q.mu.Lock()
+	q.down = false
+	q.mu.Unlock()
+	close(resume)
+	if err := <-lost; !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the first attempt's publish = %v, want ErrNotFound", err)
+	}
+	task.running.Wait()
+	if q.attempts != 2 || q.finishes != 1 || q.table != "whole" || q.outcomes["s1"].RowsSynced == nil || *q.outcomes["s1"].RowsSynced != 2 {
+		t.Fatalf("%d attempts stored %d ends, the %s table and %+v", q.attempts, q.finishes, q.table, q.outcomes["s1"])
+	}
+}
+
 // A container killed mid-sync leaves its downloads on the pod's volume.
 // New hands the syncer the allowances of work no person started by kind,
 // and the events kind the window of each API source's newest pieces: the
@@ -874,16 +982,26 @@ func TestFoundrySyncSchedule(t *testing.T) {
 	t.Run("ends a sync whose tables failed alone and keeps the schedule", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
 		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
-			return syncer.Result{Plan: planNamed(t, "pro"), Mode: model.ConnectorSyncChanges},
+			return syncer.Result{Plan: planNamed(t, "pro"), Mode: model.ConnectorSyncChanges, Settled: []string{"orders"}},
 				&syncer.Failure{Message: "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced", TablesFailed: true}
 		}).drain(context.Background())
 		got := q.outcomes["s1"]
 		if got.RetryAt != nil || got.Status != model.ConnectorSyncFailed || got.Mode != model.ConnectorSyncChanges ||
-			got.Error != "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced" {
+			got.Error != "table big has more than 2,000,000 rows, the most one table may hold; the other tables synced" ||
+			!slices.Equal(got.Settled, []string{"orders"}) {
 			t.Fatalf("outcome = %+v", got)
 		}
 		if got.Schedule == nil || !got.Schedule.NextSyncAt.Equal(now.Add(time.Hour)) || got.Schedule.Paused != "" {
 			t.Fatalf("schedule = %+v", got.Schedule)
+		}
+	})
+	t.Run("settles the tables of a sync that succeeded", func(t *testing.T) {
+		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
+		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+			return syncer.Result{Plan: planNamed(t, "pro"), Settled: []string{"orders"}}, nil
+		}).drain(context.Background())
+		if got := q.outcomes["s1"]; got.Status != model.ConnectorSyncSucceeded || !slices.Equal(got.Settled, []string{"orders"}) {
+			t.Fatalf("outcome = %+v", got)
 		}
 	})
 	// An outage that outlasted the retries is not the owner's to fix; the next interval may succeed.

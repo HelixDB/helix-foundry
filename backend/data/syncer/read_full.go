@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
@@ -148,7 +149,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	var read []connector.Table
 	for _, table := range tables {
 		if r.done(table.Name, followed[table.Name]) {
-			rows[table.Name] = discard{r.progress}
+			rows[table.Name] = &discard{progress: r.progress}
 			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
 				return err
 			}
@@ -187,7 +188,79 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return err
 			}
 		}
-		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
+		// A counted table this sync published owes this read, kept or not,
+		// until it is known: an attempt lost once it finds the table short leaves that to
+		// the next, which else might keep it, or read only its changes. One an
+		// attempt could not read (longAgo) already owes a full read, and was
+		// published whole: it owes as short only once found so, below.
+		var again []string
+		for _, table := range tables {
+			if p := r.previous[table.Name]; r.counts(table.Name) && p != nil && p.SyncID == r.sync.ID && !r.owes(table.Name) && !p.ReconciledAt.Equal(longAgo) {
+				again = append(again, table.Name)
+			}
+		}
+		var markErr error
+		marked := false
+		passSource := src
+		if len(again) > 0 {
+			passSource.BeforeCount = func() error {
+				marked = true
+				if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, again, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+					markErr = published(err, "owe tables "+strings.Join(again, ", ")+" a reconcile")
+				}
+				return markErr
+			}
+		}
+		written, err := pass.SyncPass(ctx, passSource, tables, rows, r.docs)
+		if markErr != nil {
+			return markErr
+		}
+		if !marked {
+			again = nil
+		}
+		var kept []*model.ConnectorTable
+		var found []string // short, and not yet stored as such
+		for _, table := range tables {
+			p := r.previous[table.Name]
+			ours := p != nil && p.SyncID == r.sync.ID
+			// An attempt lost before it stored a shortfall left no trace of
+			// it, so no retry succeeds on a read nothing was held against.
+			retry := ours || r.sync.Reclaimed
+			var why string
+			switch w := rows[table.Name].(type) {
+			case *discard:
+				if w.short == "" && w.uncounted && (!w.countUnavailable || r.owes(table.Name)) {
+					w.short = uncountedRetry
+				}
+				if why = w.short; why == "" && err == nil && slices.Contains(again, table.Name) {
+					kept = append(kept, p)
+				}
+			case *passWriter:
+				if w.short == "" && w.uncounted && (r.owes(table.Name) || retry && !w.countUnavailable) {
+					w.short = uncountedRetry
+				}
+				why = w.short
+			}
+			if why != "" && ours {
+				r.shortTable(table.Name, why)
+				if !slices.Contains(again, table.Name) && !r.owes(table.Name) {
+					found = append(found, table.Name)
+				}
+				p.ReconciledAt = nil // as stored above or below, for owes
+			}
+		}
+		if len(found) > 0 {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, found, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+				return published(err, "owe tables "+strings.Join(found, ", ")+" a reconcile")
+			}
+		}
+		// The kept tables not found short owe nothing again, so a retry that
+		// publishes the rest needn't publish them too.
+		for _, p := range kept {
+			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, []string{p.TableName}, r.sync.ID, p.ReconciledAt, leaseOwner(r.sync)); err != nil {
+				return published(err, "keep table "+p.TableName)
+			}
+		}
 		var over []string
 		for _, table := range read {
 			// The writer that hit a limit names the table that went over it.
@@ -220,11 +293,6 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
-			if why := writers[table.Name].short; why != "" {
-				if err := r.shortTable(ctx, table.Name, why); err != nil {
-					return err
-				}
-			}
 			done++
 			tablesDone()
 		}
@@ -233,25 +301,27 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	return nil
 }
 
-// shortTable records that the source counts more rows of a table than the
-// full read just published (connector.Shortfaller). The cursor the sync
-// stores is past the rows it missed, which no change read would then bring,
-// so the table owes a reconcile: the next sync reads it in full. A read that
-// was itself owed so (reconciled_at nil before it) owes none, and the next
-// waits a reconcile interval: a source whose count never agrees has each
-// table read in full at most twice an interval, not at every sync.
-func (r *run) shortTable(ctx context.Context, table, why string) error {
+// shortTable records that the source counts more rows of a table than its
+// full read has (connector.Shortfaller). The cursor the sync stores is past
+// the rows it missed, which no change read would then bring, so the table
+// owes a reconcile, from the write that publishes it (publishFull): the next
+// sync reads it in full, as a retry of this one does (done).
+// A read that an earlier sync owed (reconciled_at nil before it) owes none
+// once this sync's end is stored (Result.Settled), and the next waits a
+// reconcile interval: a source whose count never agrees has each table read
+// in full at most twice an interval, not at every sync.
+func (r *run) shortTable(table, why string) {
 	if !slices.Contains(r.short, why) {
 		r.short = append(r.short, why)
 	}
-	if p := r.previous[table]; p != nil && p.ReconciledAt == nil {
-		return nil
+	if p := r.previous[table]; p != nil && p.ReconciledAt == nil && p.SyncID != r.sync.ID {
+		r.settle = append(r.settle, table)
 	}
-	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-		return published(err, "owe table "+table+" a reconcile")
-	}
-	return nil
 }
+
+// uncountedRetry fails a retry whose source couldn't be counted
+// (connector.Shortfaller).
+const uncountedRetry = "the source's count of its rows could not be read, and an earlier attempt of this sync may have found rows missing"
 
 // fullTable reads one table in full, with its streams' documents, then
 // publishes it (publishFull).

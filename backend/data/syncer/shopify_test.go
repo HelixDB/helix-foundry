@@ -672,6 +672,7 @@ func TestShopifyShortOrders(t *testing.T) {
 		if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != message {
 			t.Fatalf("%s: %+v", id, fl)
 		}
+		f.store.finish(res)
 		return res
 	}
 	// rows are the rows each table of the orders' read holds.
@@ -765,6 +766,120 @@ func TestShopifyShortOrders(t *testing.T) {
 			t.Fatalf("%v hold %v rows", tables, got)
 		}
 	})
+
+	// A plan that follows changes reads them in full only when that is due.
+	t.Run("a retry reads them in full again after an attempt lost as it published them", func(t *testing.T) {
+		s := store()
+		s.omitted = nil
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		at := f.store.tables["order_lines"].ReconciledAt.Add(-25 * time.Hour)
+		f.store.tables["order_lines"].ReconciledAt = &at
+		s.mu.Lock()
+		s.omitted = map[int]bool{3: true}
+		s.mu.Unlock()
+		f.store.fail = func(step string) error {
+			if step == "stored order_lines" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-2")
+		if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		f.store.fail, f.store.leaseOwner, sync.Attempts = nil, "worker-1", 2
+		s.mu.Lock()
+		s.omitted = nil
+		s.mu.Unlock()
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{3, 3, 3, 3}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	t.Run("a reclaimed first read without read_all_orders succeeds", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "table" {
+				return fmt.Errorf("attempt stopped before publication")
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || len(f.store.tables) != 0 {
+			t.Fatalf("first attempt: err = %v, published %d tables", err, len(f.store.tables))
+		}
+		f.store.fail, sync.Attempts, sync.Reclaimed = nil, 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	t.Run("a reclaimed published read without read_all_orders owes no count", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "stored orders" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || f.store.tables["orders"] == nil {
+			t.Fatalf("first attempt: err = %v, orders = %v", err, f.store.tables["orders"])
+		}
+		if f.store.tables["orders"].ReconciledAt == nil {
+			t.Error("publishing a read without count access left count debt")
+		}
+		f.store.fail = func(step string) error {
+			if strings.HasPrefix(step, "owed ") {
+				t.Errorf("retry without count access marked debt: %s", step)
+				return fmt.Errorf("attempt stopped after marking debt")
+			}
+			return nil
+		}
+		f.store.leaseOwner, sync.Attempts, sync.Reclaimed = "worker-1", 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	// The retry reads the same rows, which only Shopify's count can clear.
+	for name, edit := range map[string]func(s *shopifyFakeStore){
+		"fails": func(s *shopifyFakeStore) {
+			s.counts = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }
+		},
+		"isn't exact":                 func(s *shopifyFakeStore) { s.atLeast = true },
+		"needs a scope it lost since": func(s *shopifyFakeStore) { s.recent = true },
+	} {
+		t.Run("a retry whose count "+name+" leaves them short", func(t *testing.T) {
+			s := store()
+			f := shopifyFixture(t, "pro", s)
+			sync := newSync("sync-1")
+			if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).Message != message {
+				t.Fatalf("Run = %v", err)
+			}
+			s.mu.Lock()
+			edit(s)
+			s.mu.Unlock()
+			sync.Attempts = 2
+			if _, err := f.syncer.Run(context.Background(), sync); !failure(t, err).TablesFailed {
+				t.Fatalf("Run = %v", err)
+			}
+		})
+	}
 
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"a count that fails": func(s *shopifyFakeStore) {
