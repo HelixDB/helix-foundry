@@ -39,6 +39,23 @@ func asks(q url.Values, field string) bool {
 	return slices.Contains(strings.FieldsFunc(q.Get("fields"), func(r rune) bool { return strings.ContainsRune(",{}", r) }), field)
 }
 
+// TestMetaAdsNewerFields: every newer field asked for has its column.
+func TestMetaAdsNewerFields(t *testing.T) {
+	for _, o := range metaAdsObjects {
+		if o.newer == "" {
+			continue
+		}
+		newer := strings.Split(o.newer[1:], ",")
+		var got []string
+		for _, c := range o.columns[max(0, len(o.columns)-len(newer)):] {
+			got = append(got, c.field)
+		}
+		if !slices.Equal(got, newer) {
+			t.Errorf("%s: the last columns read %q, want its newer fields %q", o.name, got, newer)
+		}
+	}
+}
+
 // TestMetaAdsRefusedFields: a table whose newer fields Meta refuses is read
 // with the fields it had before them, whole and each row once; a refusal
 // that isn't of the fields is never answered so.
@@ -209,7 +226,9 @@ func TestMetaAdsHeavyFields(t *testing.T) {
 			}
 			steps := []string{"500", "250", "125", "62", "31", "15"}
 			if table == "ad_creatives" {
-				steps = []string{"50", "25", ""}
+				if steps = []string{"50", "25"}; !before {
+					steps = append(steps, "") // then a creative by itself
+				}
 			}
 			if limits = slices.Compact(limits); !slices.Equal(limits, steps) {
 				t.Fatalf("%s: asked for %s by %q, want %q", table, field, limits, steps)
@@ -219,11 +238,12 @@ func TestMetaAdsHeavyFields(t *testing.T) {
 }
 
 // TestMetaAdsHeavyCreatives: a page of creatives Meta finds too heavy is
-// asked for again half as long before its creatives are read one by one.
+// asked for again half as long, then without the newer fields, before its
+// creatives are read one by one.
 func TestMetaAdsHeavyCreatives(t *testing.T) {
 	metaClock(t)
 	heavy := metaReply{status: 500, body: metaError(1, 0, "Please reduce the amount of data you're asking for, then retry your request")}
-	for pages, want := range map[int][]string{1: {"50", "25"}, 2: {"50", "25", "50 by id", "25"}} {
+	for pages, want := range map[int][]string{1: {"50", "25"}, 2: {"50", "25", "25 before"}, 3: {"50", "25", "25 before", "50 by id", "25"}} {
 		f := metaFieldsFake(t)
 		f.replies["GET /act_1/ads"] = slices.Repeat([]metaReply{heavy}, pages*(maxRetries+1))
 		var sink rowSink
@@ -237,6 +257,8 @@ func TestMetaAdsHeavyCreatives(t *testing.T) {
 				limit := q.Get("limit")
 				if q.Get("fields") == "creative{id}" {
 					limit += " by id"
+				} else if !asks(q, "template_url_spec") {
+					limit += " before"
 				}
 				got = append(got, limit)
 			}

@@ -1149,8 +1149,8 @@ func metaAdsImageNewer(candidate, previous map[string]any) bool {
 // expand (100, as for a creative it no longer has, or 1, asked for too much)
 // is read again with its creatives' ids alone. A creative that comes back as
 // its id alone is read by itself, and left out when Meta no longer has it
-// (100/33). A page too heavy for Meta is asked for again, half as long,
-// before it is read by ids.
+// (100/33). A page too heavy for Meta is asked for again, half as long, then
+// without the newer fields (get), before it is read by ids.
 func (c *metaAdsClient) creatives(ctx context.Context, account string, write func(map[string]any) error) error {
 	o := metaAdsObjectOf("ad_creatives")
 	fields := o.fields + o.newer
@@ -1903,7 +1903,7 @@ func (c *metaAdsClient) get(ctx context.Context, path string, query url.Values, 
 	if !slices.Contains(c.refused, newer) {
 		err := c.call(ctx, http.MethodGet, path, query, out)
 		limit, _ := strconv.Atoi(query.Get("limit"))
-		if !errors.As(err, &refusal) || !refusal.ofFields() && (limit >= metaAdsShortPage || !metaAdsTooMuchAtOnce(err)) {
+		if !errors.As(err, &refusal) || !refusal.ofFields() && (limit > metaAdsShortPage || !metaAdsTooMuchAtOnce(err)) {
 			return err
 		}
 	}
