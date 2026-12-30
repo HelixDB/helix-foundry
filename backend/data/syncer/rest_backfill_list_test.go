@@ -145,6 +145,7 @@ type restListSync struct {
 	list    *restList
 	limit   int
 	childed bool
+	failed  bool
 	syncs   int
 }
 
@@ -175,9 +176,17 @@ func (l *restList) connect(t *testing.T, floor time.Time, limit int, child bool,
 func (s *restListSync) run(t *testing.T) error {
 	t.Helper()
 	s.syncs++
+	s.list.mu.Lock()
 	s.list.requests = 0
+	s.list.mu.Unlock()
 	_, err := s.syncer.Run(context.Background(), newSync("s"+strconv.Itoa(s.syncs)))
-	require.LessOrEqual(t, s.list.requests, s.limit)
+	s.list.mu.Lock()
+	defer s.list.mu.Unlock()
+	// A request the last sync left as it failed may only come in this one.
+	if !s.failed {
+		require.LessOrEqual(t, s.list.requests, s.limit)
+	}
+	s.failed = err != nil
 	return err
 }
 
