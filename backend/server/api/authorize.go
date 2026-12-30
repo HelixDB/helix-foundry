@@ -206,8 +206,11 @@ func (s *Service) admit(ctx context.Context, g access.Grantee, rule access.Rule,
 	if rule == access.Sources {
 		return ctx, s.admitSources(ctx, g, req)
 	}
-	if rule == access.Syncs {
-		return ctx, s.admitSyncs(ctx, g, req)
+	if rule == access.Connectors {
+		return ctx, s.admitConnectors(ctx, g)
+	}
+	if rule == access.Syncs || rule == access.SyncRead || rule == access.SyncStatus {
+		return s.admitSyncs(ctx, g, rule, req)
 	}
 	if rule == access.Workflows {
 		switch on, err := s.workflowsOn(ctx, g); {
@@ -232,18 +235,23 @@ func (s *Service) admit(ctx context.Context, g access.Grantee, rule access.Rule,
 	return context.WithValue(ctx, granteeLoadKey{}, load), nil
 }
 
+// sendsToSources reports whether g is a service credential whose front end lets it write to API
+// sources.
+func sendsToSources(ctx context.Context, g access.Grantee) bool {
+	return g.Principal.Kind == access.PrincipalServiceCredential && actor(ctx).SendsToSources
+}
+
 // admitSources checks a grantee's call to a Sources method: only a service credential's whose front
 // end lets it write to API sources (Actor.SendsToSources: a partner app's install holding
 // foundry.write) is admitted, and a call naming a connector (a send) only to a live API source its
-// grants cover, which is NotFound otherwise, as a source it can't see is. A call naming none
-// (ListConnectors) is narrowed by its handler (sendableSources).
+// grants cover, which is NotFound otherwise, as a source it can't see is.
 func (s *Service) admitSources(ctx context.Context, g access.Grantee, req any) error {
-	if g.Principal.Kind != access.PrincipalServiceCredential || !actor(ctx).SendsToSources {
+	if !sendsToSources(ctx, g) {
 		return errNotGranted
 	}
 	r, ok := req.(interface{ GetConnectorId() string })
 	if !ok {
-		return nil
+		return errNotGranted
 	}
 	sources, err := s.sendableSources(ctx, g)
 	if err != nil {
@@ -259,48 +267,113 @@ func (s *Service) admitSources(ctx context.Context, g access.Grantee, req any) e
 var errSyncsOff = status.Error(codes.PermissionDenied,
 	"this key may not sync: an owner or admin turns its Syncs permission on with its grants")
 
-// admitSyncs checks a grantee's call to a Syncs method: only a service credential's whose Syncs
-// permission is on is admitted, and only for a connector its grants cover whole
-// (Grants.CoversConnector): the connector it syncs (SyncConnector), or the one whose sync it reads or
-// cancels (GetConnectorSync, CancelConnectorSync). Any other is NotFound, as a connector or sync it
-// can't see is.
-func (s *Service) admitSyncs(ctx context.Context, g access.Grantee, req any) error {
+// errSyncStatusOff refuses a service credential whose Sync status permission is off.
+var errSyncStatusOff = status.Error(codes.PermissionDenied,
+	"this key may not read syncs: an owner or admin turns its Sync status permission on with its grants")
+
+// syncsOn reports whether g's Syncs permission is on, which only a service credential's can be.
+func (s *Service) syncsOn(ctx context.Context, g access.Grantee) (bool, error) {
 	if g.Principal.Kind != access.PrincipalServiceCredential {
-		return errNotGranted
+		return false, nil
 	}
 	on, err := s.deps.DB.ListFoundryAccessSyncsOn(ctx, g.WorkspaceID, []access.Principal{g.Principal})
 	if err != nil {
-		return status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
+		return false, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
 	}
-	if len(on) == 0 {
-		return errSyncsOff
+	return len(on) > 0, nil
+}
+
+// syncStatusOn is syncsOn of the Sync status permission.
+func (s *Service) syncStatusOn(ctx context.Context, g access.Grantee) (bool, error) {
+	if g.Principal.Kind != access.PrincipalServiceCredential {
+		return false, nil
+	}
+	on, err := s.deps.DB.ListFoundryAccessSyncStatusOn(ctx, g.WorkspaceID, []access.Principal{g.Principal})
+	if err != nil {
+		return false, status.Errorf(codes.Internal, "read the Sync status permission: %v", err)
+	}
+	return len(on) > 0, nil
+}
+
+type unattributedKey struct{}
+
+// unattributed reports a call that reads syncs without who asked for each: one the Sync status
+// permission alone admits (admitSyncs).
+func unattributed(ctx context.Context) bool {
+	only, _ := ctx.Value(unattributedKey{}).(bool)
+	return only
+}
+
+// admitConnectors admits a grantee's call that lists connectors: one Sources admits, or one whose
+// Sync status permission is on. The handler answers what each gives (granteeConnectors).
+func (s *Service) admitConnectors(ctx context.Context, g access.Grantee) error {
+	if sendsToSources(ctx, g) {
+		return nil
+	}
+	switch on, err := s.syncStatusOn(ctx, g); {
+	case err != nil:
+		return err
+	case !on:
+		return errNotGranted
+	}
+	return nil
+}
+
+// admitSyncs checks a grantee's call to a Syncs, SyncRead or SyncStatus method: only a service
+// credential's with a permission rule takes on is admitted, and only for a connector its grants cover
+// whole (Grants.CoversConnector): the connector it syncs or lists the syncs of (SyncConnector,
+// ListConnectorSyncs), or the one whose sync it reads or cancels (GetConnectorSync,
+// CancelConnectorSync). Any other is NotFound, as a connector or sync it can't see is. A call Sync
+// status alone admits reads no sync's origin (unattributed).
+func (s *Service) admitSyncs(ctx context.Context, g access.Grantee, rule access.Rule, req any) (context.Context, error) {
+	if g.Principal.Kind != access.PrincipalServiceCredential {
+		return nil, errNotGranted
+	}
+	var on bool
+	var err error
+	off := errSyncsOff
+	if rule == access.SyncStatus {
+		off = errSyncStatusOff
+	} else if on, err = s.syncsOn(ctx, g); err != nil {
+		return nil, err
+	}
+	if !on && rule != access.Syncs {
+		if on, err = s.syncStatusOn(ctx, g); err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, unattributedKey{}, true)
+	}
+	if !on {
+		return nil, off
 	}
 	var connectorID string
 	notFound := status.Error(codes.NotFound, "connector not found")
 	switch r := req.(type) {
 	case *foundryv1.SyncConnectorRequest:
 		connectorID = r.GetId()
+	case *foundryv1.ListConnectorSyncsRequest:
+		connectorID = r.GetConnectorId()
 	case *foundryv1.GetConnectorSyncRequest, *foundryv1.CancelConnectorSyncRequest:
 		notFound = status.Error(codes.NotFound, "sync not found")
 		sync, err := s.deps.DB.GetConnectorSync(ctx, g.WorkspaceID, r.(interface{ GetId() string }).GetId())
 		switch {
 		case errors.Is(err, foundrystore.ErrNotFound):
-			return notFound
+			return nil, notFound
 		case err != nil:
-			return status.Errorf(codes.Internal, "get connector sync: %v", err)
+			return nil, status.Errorf(codes.Internal, "get connector sync: %v", err)
 		}
 		connectorID = sync.ConnectorID
 	default:
-		return errNotGranted
+		return nil, errNotGranted
 	}
 	grants, err := s.grantsOf(ctx, g)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !grants.CoversConnector(connectorID) {
-		return notFound
+		return nil, notFound
 	}
-	return nil
+	return ctx, nil
 }
 
 // sendableSources are the ids of the live API sources of g's workspace whose table g's grants cover:
@@ -321,6 +394,35 @@ func (s *Service) sendableSources(ctx context.Context, g access.Grantee) (map[st
 		}
 	}
 	return out, nil
+}
+
+// granteeConnectors are the connectors of list a grantee's call lists: the API sources it sends to
+// (sendableSources) as anyone reads them, sources, and, while its Sync status permission is on, the
+// others its grants hold in full, held.
+func (s *Service) granteeConnectors(ctx context.Context, g access.Grantee, list []*foundrymodel.Connector) (sources, held []*foundrymodel.Connector, err error) {
+	sendable := map[string]bool{}
+	if sendsToSources(ctx, g) {
+		if sendable, err = s.sendableSources(ctx, g); err != nil {
+			return nil, nil, err
+		}
+	}
+	statuses, err := s.syncStatusOn(ctx, g)
+	if err != nil {
+		return nil, nil, err
+	}
+	grants, err := s.grantsOf(ctx, g)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range list {
+		switch {
+		case sendable[c.ID]:
+			sources = append(sources, c)
+		case statuses && grants.CoversConnector(c.ID):
+			held = append(held, c)
+		}
+	}
+	return sources, held, nil
 }
 
 type sourceReadsKey struct{}

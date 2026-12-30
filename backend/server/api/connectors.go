@@ -216,15 +216,24 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
 	}
-	// A grantee (a partner app's install, access.Sources) lists only the API sources it may send to.
+	resp := &foundryv1.ListConnectorsResponse{}
+	// A grantee (access.Connectors) lists only the API sources it may send to and, with Sync status,
+	// how the connectors it holds in full last synced; never which need signing in again.
 	if g, ok := access.GranteeFrom(ctx); ok {
-		sources, err := s.sendableSources(ctx, g)
+		sources, held, err := s.granteeConnectors(ctx, g, list)
 		if err != nil {
 			return nil, err
 		}
-		list = slices.DeleteFunc(list, func(c *foundrymodel.Connector) bool { return !sources[c.ID] })
+		if list = sources; !req.GetNeedsSignIn() {
+			for _, c := range held {
+				pc, err := s.connectorStatus(ctx, c)
+				if err != nil {
+					return nil, err
+				}
+				resp.Connectors = append(resp.Connectors, pc)
+			}
+		}
 	}
-	resp := &foundryv1.ListConnectorsResponse{}
 	for _, c := range list {
 		if req.GetNeedsSignIn() {
 			if c.Account != nil && c.Account.Broken != nil {
@@ -243,6 +252,23 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 		resp.Connectors = append(resp.Connectors, pc)
 	}
 	return resp, nil
+}
+
+// connectorStatus is c as a key with the Sync status permission lists it: which it is and its newest
+// sync, never its settings, credential, account or tables.
+func (s *Service) connectorStatus(ctx context.Context, c *foundrymodel.Connector) (*foundryv1.Connector, error) {
+	out := &foundryv1.Connector{Id: c.ID, WorkspaceId: c.WorkspaceID, Kind: c.Kind, Name: c.Name,
+		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt)}
+	syncs, err := s.deps.DB.ListConnectorSyncs(ctx, c.WorkspaceID, c.ID, 1)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list connector %s syncs: %v", c.ID, err)
+	}
+	if len(syncs) > 0 {
+		if out.LastSync, err = s.syncWithChanges(context.WithValue(ctx, unattributedKey{}, true), syncs[0]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorRequest) (*foundryv1.ConnectorResponse, error) {
