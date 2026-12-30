@@ -1,6 +1,5 @@
 // Ontology area: route components lazy-loaded by main.tsx.
 import "./ontology.css";
-import { lazy } from "react";
 import {
   Navigate,
   Route,
@@ -9,76 +8,58 @@ import {
   useParams,
 } from "react-router-dom";
 import { FOUNDER } from "../../../shared/deployment";
+import { lazyFrom, ontologyPages } from "../../area-loaders";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
-import { AskPage } from "./ask";
-import { GeneratePage } from "./generate";
-import { GenerationPage } from "./generations";
-import { OntologyHome } from "./home";
-import { LoadRuleBreaksPage } from "./load-rule-breaks";
-import { LoadPage } from "./loads";
-import { NewOntologyPage } from "./new-ontology";
 import { OpenOntology } from "./ontologies";
-import { PlanPage } from "./plan";
-import { SampleTour } from "./sample-tour";
 import { OntologyScope } from "./scope";
-import { VersionPage } from "./version";
 
-export { OntologyHome };
-
-// An ontology's connections and documents, its Review page, its Usage pages,
-// its database's explorer and its records are loaded when first opened (the
-// explorer's canvas is large). The Explorer and Ask have route tables of
-// their own (ExploreRoutes, AskRoutes), still under the ontology's scope.
-const ConnectionsPage = lazy(() =>
-    import("./connections").then((m) => ({ default: m.ConnectionsPage })),
-  ),
-  DocumentPage = lazy(() =>
-    import("../documents").then((m) => ({ default: m.OntologyDocumentPage })),
-  ),
-  ExplorerPage = lazy(() =>
-    import("../explore").then((m) => ({ default: m.ExplorerPage })),
-  ),
-  EntityPage = lazy(() =>
-    import("../explore").then((m) => ({ default: m.OntologyEntityPage })),
-  ),
-  RecordsPage = lazy(() =>
-    import("../records").then((m) => ({ default: m.RecordsPage })),
-  ),
-  ReviewPage = lazy(() =>
-    import("../reviews/page").then((m) => ({ default: m.ReviewPage })),
-  ),
-  WorkflowsPage = lazy(() =>
-    import("../workflows").then((m) => ({ default: m.WorkflowsPage })),
-  ),
-  WorkflowPage = lazy(() =>
-    import("../workflows").then((m) => ({ default: m.WorkflowPage })),
-  ),
-  WorkflowRunPage = lazy(() =>
-    import("../workflows").then((m) => ({ default: m.WorkflowRunPage })),
-  ),
+// The area's own module is its route tables and an ontology's scope: each
+// page is loaded on its own (../../area-loaders.ts, which starts the one a
+// URL opens with the app, and the likely ones once the browser is idle), so
+// Ask, the home page, opens without the wizard, the plans or the loads. The
+// Explorer and Ask have route tables of their own (ExploreRoutes,
+// AskRoutes), still under the ontology's scope.
+const OntologyHome = lazyFrom(ontologyPages.overview, "OntologyHome"),
+  VersionPage = lazyFrom(ontologyPages.version, "VersionPage"),
+  GeneratePage = lazyFrom(ontologyPages.generate, "GeneratePage"),
+  GenerationPage = lazyFrom(ontologyPages.generation, "GenerationPage"),
+  PlanPage = lazyFrom(ontologyPages.plan, "PlanPage"),
+  LoadPage = lazyFrom(ontologyPages.loads, "LoadPage"),
+  LoadRuleBreaksPage = lazyFrom(ontologyPages.ruleBreaks, "LoadRuleBreaksPage"),
+  NewOntologyPage = lazyFrom(ontologyPages.wizard, "NewOntologyPage"),
+  SampleTour = lazyFrom(ontologyPages.sample, "SampleTour"),
+  ConnectionsPage = lazyFrom(ontologyPages.connections, "ConnectionsPage"),
+  DocumentPage = lazyFrom(ontologyPages.document, "OntologyDocumentPage"),
+  ExplorerPage = lazyFrom(ontologyPages.explorer, "ExplorerPage"),
+  EntityPage = lazyFrom(ontologyPages.explorer, "OntologyEntityPage"),
+  RecordsPage = lazyFrom(ontologyPages.records, "RecordsPage"),
+  ReviewPage = lazyFrom(ontologyPages.review, "ReviewPage"),
+  WorkflowsPage = lazyFrom(ontologyPages.usage, "WorkflowsPage"),
+  WorkflowPage = lazyFrom(ontologyPages.usage, "WorkflowPage"),
+  WorkflowRunPage = lazyFrom(ontologyPages.usage, "WorkflowRunPage"),
   // Founder's page brings the dock's conversation with it.
-  FounderPage = lazy(() =>
-    import("./founder-page").then((m) => ({ default: m.FounderPage })),
-  );
+  AskPage = FOUNDER
+    ? lazyFrom(ontologyPages.founder, "FounderPage")
+    : lazyFrom(ontologyPages.analyst, "AskPage");
 
 // /ontology/:ontologyId/versions/:versionId
-export function OntologyVersionPage() {
+function OntologyVersionPage() {
   const { versionId = "" } = useParams();
   return <VersionPage key={versionId} versionId={versionId} />;
 }
 // /ontology/:ontologyId/generations/:generationId
-export function OntologyGenerationPage() {
+function OntologyGenerationPage() {
   const { generationId = "" } = useParams();
   return <GenerationPage key={generationId} generationId={generationId} />;
 }
 // /ontology/:ontologyId/plans/:planId
-export function OntologyPlanPage() {
+function OntologyPlanPage() {
   const { planId = "" } = useParams();
   return <PlanPage key={planId} planId={planId} />;
 }
 // /ontology/:ontologyId/loads/:loadId
-export function OntologyLoadPage() {
+function OntologyLoadPage() {
   const { loadId = "" } = useParams();
   return <LoadPage key={loadId} loadId={loadId} />;
 }
@@ -121,7 +102,7 @@ function ToReviewOntology() {
 }
 
 // /ontology/:ontologyId/loads/:loadId/rule-breaks
-export function OntologyLoadRuleBreaksPage() {
+function OntologyLoadRuleBreaksPage() {
   const { loadId = "" } = useParams();
   return <LoadRuleBreaksPage key={loadId} loadId={loadId} />;
 }
@@ -212,7 +193,7 @@ export function AskRoutes() {
         }
       />
       <Route path=":ontologyId" element={<OntologyScope />}>
-        <Route index element={FOUNDER ? <FounderPage /> : <AskPage />} />
+        <Route index element={<AskPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="*" element={<NotFound />} />
