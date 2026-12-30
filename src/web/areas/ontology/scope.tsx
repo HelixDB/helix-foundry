@@ -26,7 +26,6 @@ import {
   cx,
   usePreview,
 } from "../../kit";
-
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { ontologyDatabase } from "../explore/reads";

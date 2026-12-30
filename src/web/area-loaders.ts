@@ -40,11 +40,29 @@ export const ontologyPages = {
 };
 const ask = FOUNDER ? ontologyPages.founder : ontologyPages.analyst;
 
-/** A module's route component, loaded when it first renders. */
+// The modules in, by what loads them.
+const loaded = new Map<Load, unknown>();
+async function loadModule<M>(load: () => Promise<M>): Promise<M> {
+  const m = await load();
+  loaded.set(load, m);
+  return m;
+}
+
+/**
+ * A module's route component, loaded when it first renders. One already in
+ * renders at once: a promise, even a settled one, would have React show the
+ * page's fallback first, and keep it up for its 300ms between reveals. So it
+ * is given what it calls back at once instead.
+ */
 export function lazyFrom<M>(load: () => Promise<M>, name: keyof M) {
-  return lazy(() =>
-    load().then((m) => ({ default: m[name] as ComponentType<any> })),
-  );
+  const pick = (m: M) => ({ default: m[name] as ComponentType<any> });
+  return lazy(() => {
+    const m = loaded.get(load) as M | undefined;
+    if (!m) return loadModule(load).then(pick);
+    return {
+      then: (done: (m: unknown) => void) => done(pick(m)),
+    } as unknown as Promise<ReturnType<typeof pick>>;
+  });
 }
 
 // What each path's page is made of: the first pattern that matches. A path
@@ -84,7 +102,7 @@ export function pageLoads(path: string): Load[] {
 }
 
 // A load that fails now is tried again, and reported, when the page opens.
-const quietly = (load: Load) => load().catch(() => {});
+const quietly = (load: Load) => loadModule(load).catch(() => {});
 
 /** Loads the code of the page a path opens, ahead of it. */
 export function preloadArea(path: string) {
