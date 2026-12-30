@@ -202,8 +202,9 @@ func (s *mysqlDB) isFoundryRefreshJob(ctx context.Context, job *model.FoundryGra
 // current load's version that replaces it. It returns false without
 // queueing while a job is live, leaving the refresh owed. It does not wait
 // for budget: a refresh with none left loads the tables and replays what its
-// documents' saved extractions hold, at $0. An ontology with refresh off or
-// no current load owes nothing any more, and its owed refresh is forgotten.
+// documents' saved extractions hold, at $0. An ontology with refresh off, or
+// with no current load and no live job that may give it one, owes nothing any
+// more, and its owed refresh is forgotten.
 // A refresh load is started by the automation run whose sync owed the
 // refresh, when one did (OweFoundryRefreshes), at that sync's depth. A
 // queued refresh is recorded in the audit log, with its job's kind (apply
@@ -218,12 +219,14 @@ func (s *mysqlDB) QueueFoundryRefresh(ctx context.Context, workspaceID, ontology
 		if o.RefreshDueAt == nil || o.RefreshDueAt.After(time.Now()) {
 			return nil
 		}
+		if o.AutoRefresh {
+			live, err := tx.liveFoundryGraphJob(ctx, o.ID)
+			if err != nil || live != nil {
+				return err
+			}
+		}
 		if !o.AutoRefresh || o.CurrentLoadID == nil {
 			_, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NULL WHERE id=?`, o.ID)
-			return err
-		}
-		live, err := tx.liveFoundryGraphJob(ctx, o.ID)
-		if err != nil || live != nil {
 			return err
 		}
 		var versionID, status string

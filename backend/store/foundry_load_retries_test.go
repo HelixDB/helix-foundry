@@ -134,6 +134,50 @@ func TestRetryFoundryLoad(t *testing.T) {
 		assert.NotNil(t, f.ontologyNow(t).RefreshDueAt, "a table it read has a newer sync, so a refresh follows")
 	})
 
+	// An ontology's first load has no current one to refresh while it is
+	// written: the refresh waits for it.
+	t.Run("the refresh of a first load waits for it", func(t *testing.T) {
+		f := newReloadFixture(t, "CF")
+		_, err := testDB.Exec(`UPDATE foundry_ontologies SET current_load_id=NULL WHERE id=?`, f.ontology.ID)
+		require.NoError(t, err)
+		loadID := f.pausedLoad(t, "CF-2")
+		f.synced(t, f.stripe, "customers", "CF-cus2")
+		require.NoError(t, f.retried(t, "CF", loadID))
+		refresh := func(tag string) bool {
+			t.Helper()
+			queued, err := f.db.QueueFoundryRefresh(ctx, f.ontology.WorkspaceID, f.ontology.ID,
+				&model.FoundryGraphJob{ID: id26("FR-" + tag), Kind: model.FoundryGraphJobApply})
+			require.NoError(t, err)
+			return queued
+		}
+		assert.False(t, refresh("CF-1"))
+		require.NotNil(t, f.ontologyNow(t).RefreshDueAt, "still owed while the load is written")
+
+		f.claimed(t, "w-CF-2", id26("FC-CF"))
+		require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, id26("FC-CF"), "w-CF-2", extracted(f.doc), false))
+		f.ended(t, "w-CF-2", id26("FC-CF"), model.FoundryGraphJobSucceeded, next("CF-3"))
+		require.Equal(t, loadID, *f.ontologyNow(t).CurrentLoadID)
+		require.Nil(t, f.liveJob(t))
+		assert.True(t, refresh("CF-2"))
+		assert.Equal(t, loadID, f.liveJob(t).LoadID)
+	})
+
+	t.Run("a first load that fails again owes no refresh", func(t *testing.T) {
+		f := newReloadFixture(t, "CG")
+		_, err := testDB.Exec(`UPDATE foundry_ontologies SET current_load_id=NULL WHERE id=?`, f.ontology.ID)
+		require.NoError(t, err)
+		loadID := f.pausedLoad(t, "CG-2")
+		f.synced(t, f.stripe, "customers", "CG-cus2")
+		require.NoError(t, f.retried(t, "CG", loadID))
+		f.claimed(t, f.worker, id26("FC-CG"))
+		f.failed(t, f.worker, id26("FC-CG"), "CG-3")
+		queued, err := f.db.QueueFoundryRefresh(ctx, f.ontology.WorkspaceID, f.ontology.ID,
+			&model.FoundryGraphJob{ID: id26("FR-CG"), Kind: model.FoundryGraphJobApply})
+		require.NoError(t, err)
+		assert.False(t, queued)
+		assert.Nil(t, f.ontologyNow(t).RefreshDueAt)
+	})
+
 	t.Run("owes no refresh while its tables are the newest", func(t *testing.T) {
 		f := newReloadFixture(t, "CN")
 		loadID := f.pausedLoad(t, "CN-2")
