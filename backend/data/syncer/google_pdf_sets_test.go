@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -163,6 +164,27 @@ func TestGoogleSyncPDFSets(t *testing.T) {
 	sync(model.ConnectorSyncFull, "PDFs in Booked: b2 i1 i3 over 1; PDFs in Post: i2 over 0; PDFs: over 0")
 	configure(one)
 	sync(model.ConnectorSyncFull, "PDFs in Booked: over 0; PDFs in Post: over 0; PDFs: i1 i2 i3 over 2")
+}
+
+// TestGoogleSyncMovedPDFIsNoLongerMissed: a PDF no sync could read is moved
+// to another chosen folder and read there, so its old folder's set stops
+// saying it couldn't be, and goes on saying it of the PDF still there.
+func TestGoogleSyncMovedPDFIsNoLongerMissed(t *testing.T) {
+	tree := &googleTestTree{files: map[string]googleTestNode{
+		"inbox": {name: "Inbox", parent: "root"}, "booked": {name: "Booked", parent: "root"}, "i1": {"i1.pdf", "inbox", "2026-10-20"},
+	}, edited: map[string]int{}}
+	f := googleFixtureAt(t, "pro", `{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["inbox","booked"],"pdf_set_per_folder":true}}`, tree.serve(t))
+	f.run(t, "sync-1")
+	inbox, booked := f.setNamed(t, "PDFs in Inbox").Owner.Stream, f.setNamed(t, "PDFs in Booked").Owner.Stream
+	conn := f.store.connectors["conn-1"]
+	conn.ChangeCursor = connector.KeepMissedDocuments(conn.ChangeCursor, connector.MissedDocuments{inbox: {"i2": connector.MissUnanswered, "i3": connector.MissUnanswered}})
+	tree.edit("i2", googleTestNode{"i2.pdf", "booked", "2026-10-21"})
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if held := f.held(t, booked); len(held) != 1 || !maps.Equal(f.missed(inbox), map[string]connector.MissReason{"i3": connector.MissUnanswered}) || len(f.missed(booked)) != 0 {
+		t.Fatalf("booked holds %v; missed of inbox %v, of booked %v", held, f.missed(inbox), f.missed(booked))
+	}
 }
 
 // setNamed is the connector's set called name.

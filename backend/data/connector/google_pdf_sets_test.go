@@ -432,6 +432,18 @@ func TestGooglePDFSetsChanges(t *testing.T) {
 			t.Fatalf("next = %s", next)
 		}
 	})
+	t.Run("moves a PDF no sync could read yet", func(t *testing.T) {
+		was := cursor
+		defer func() { cursor = was }()
+		cursor = KeepMissedDocuments(cursor, MissedDocuments{stream["other"]: {"pOther": MissUnanswered, "pGone": MissUnanswered}})
+		got, offered, dropped, next := read(t, routes(t, change("pOther", "application/pdf", "sub", `,"size":"9"`)), nil)
+		if !samePairs(offered, "[pdfs:top pOther]") || !samePairs(dropped, "[pdfs:other pOther]") || !slices.Equal(got.drops, []string{"pOther"}) {
+			t.Fatalf("offered %s, dropped %s, drops = %v", offered, dropped, got.drops)
+		}
+		if next != head+`"files":{"user":"101","drives":{},`+kept {
+			t.Fatalf("next = %s", next)
+		}
+	})
 	t.Run("moves what a moved folder holds", func(t *testing.T) {
 		// Sub moved from Top into Other: Deep, under it, has a set of its own.
 		r := routes(t, change("sub", googleFolderType, "other", ""))

@@ -152,7 +152,7 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	}
 	next := googleCursor{Version: googleCursorVersion, Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
-		if next.Files, err = c.fileChanges(ctx, prev.Files, w); err != nil {
+		if next.Files, err = c.fileChanges(ctx, prev.Files, MissedDocumentsOf(cursor), w); err != nil {
 			return nil, err
 		}
 	}
@@ -252,7 +252,7 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // next change read replays nothing it already holds. A drive whose token is
 // refused, one the user can't read, keeps none and asks again at each read:
 // still refused, it changes nothing.
-func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor, w ChangeWriter) (*googleFilesCursor, error) {
+func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor, missed MissedDocuments, w ChangeWriter) (*googleFilesCursor, error) {
 	// kept are the folders the scope keeps; nil without a folder scope.
 	var kept map[string]bool
 	var in func(string) bool
@@ -287,10 +287,16 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		}
 	}
 	// others are the streams that may hold a document of a file that is of
-	// another stream now.
+	// another stream now, or have missed it.
 	others := []string{googleTranscriptsStream.Name, googleOfficeStream.Name}
 	for _, stream := range c.settings.pdfStreams() {
 		others = append(others, stream.Name)
+	}
+	// has says a stream holds a document of file id, or says it missed one.
+	has := func(stream, id string) bool {
+		_, held := w.Held(stream, id)
+		_, missing := missed[stream][id]
+		return held || missing
 	}
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
@@ -324,7 +330,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 			docs = append(docs, *doc)
 		}
 		for _, stream := range others {
-			if _, held := w.Held(stream, id); held && (doc == nil || doc.stream != stream) {
+			if has(stream, id) && (doc == nil || doc.stream != stream) {
 				docs = append(docs, googleDoc{stream: stream, id: id, version: googleNotOfStream, withheld: true})
 			}
 		}
@@ -442,7 +448,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	for _, doc := range docs {
 		if !doc.withheld {
 			err = exporter.offer(ctx, doc)
-		} else if _, held := w.Held(doc.stream, doc.id); held && w.Want(doc.stream, doc.id, doc.version) {
+		} else if has(doc.stream, doc.id) && w.Want(doc.stream, doc.id, doc.version) {
 			err = w.Drop(doc.stream, doc.id)
 		}
 		if err != nil {
