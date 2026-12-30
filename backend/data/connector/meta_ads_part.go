@@ -76,8 +76,8 @@ type metaAdsStoredRow struct {
 func metaAdsAdDay(ad, date string) string { return ad + " " + date }
 
 // metaAdsUndeliveredOf are the undelivered rows w's table stores of days
-// from from on, of the accounts takes says.
-func metaAdsUndeliveredOf(w RowWriter, from string, takes func(account, date string) bool) (metaAdsUndelivered, error) {
+// from from on.
+func metaAdsUndeliveredOf(w RowWriter, from string) (metaAdsUndelivered, error) {
 	out := metaAdsUndelivered{}
 	stored, ok := w.(StoredReader)
 	if !ok {
@@ -96,7 +96,7 @@ func metaAdsUndeliveredOf(w RowWriter, from string, takes func(account, date str
 		if err := json.Unmarshal(line, &ids); err != nil {
 			return fmt.Errorf("decode a stored row of %s: %w", metaAdsDailyTable, err)
 		}
-		if ids.Date < from || !takes(ids.Account, ids.Date) ||
+		if ids.Date < from ||
 			slices.ContainsFunc([]json.Number{ids.Spend, ids.Impressions, ids.Clicks, ids.Reach}, func(n json.Number) bool { return n != "" && metaAdsNonZero(n) }) {
 			return nil
 		}
@@ -244,10 +244,7 @@ func (c *metaAdsClient) readReport(ctx context.Context, accounts []metaAdsAccoun
 	}
 	undelivered := metaAdsUndelivered{}
 	if r.name == metaAdsDailyTable {
-		undelivered, err = metaAdsUndeliveredOf(w, from.Format(time.DateOnly), func(account, date string) bool {
-			return !part.holds(account, date) && slices.ContainsFunc(accounts, func(a metaAdsAccount) bool { return a.id == account })
-		})
-		if err != nil {
+		if undelivered, err = metaAdsUndeliveredOf(w, from.Format(time.DateOnly)); err != nil {
 			return err
 		}
 	}

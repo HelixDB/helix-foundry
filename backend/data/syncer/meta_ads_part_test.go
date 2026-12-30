@@ -265,7 +265,7 @@ type refusingPut struct {
 
 func (s refusingPut) Put(ctx context.Context, key string, body io.ReadSeeker) error {
 	if strings.Contains(key, s.part) {
-		if at, ok := ctx.Deadline(); ok {
+		if at, ok := ctx.Deadline(); ok && ctx.Err() == nil {
 			*s.given = time.Until(at)
 		}
 		return errors.New("no")

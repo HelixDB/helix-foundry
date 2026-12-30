@@ -512,9 +512,15 @@ func TestMetaAdsDaysWithoutDelivery(t *testing.T) {
 		if _, err := k.Sync(ctx, src, Table{Name: "ad_insights_daily"}, first); err == nil || len(first.rows) != 3 {
 			t.Fatalf("err %v, rows %v", err, first.rows)
 		}
+		f.mu.Lock()
+		f.runs = nil
+		f.mu.Unlock()
 		second := first.again()
 		if _, err := k.Sync(ctx, src, Table{Name: "ad_insights_daily"}, second); err != nil {
 			t.Fatal(err)
+		}
+		if got := f.reports(""); !strings.HasPrefix(got[0], "1 2026-08-29") {
+			t.Fatalf("reports = %v", got)
 		}
 		if got, want := second.days(t), []string{"1 a1 2026-05-03 1/0", "1 a1 2026-12-04 1/0", "1 a9 2026-05-05 0/2", "1 a9 2026-08-05 0/2", "1 a9 2026-12-05 0/2"}; !slices.Equal(got, want) {
 			t.Fatalf("rows = %v, want %v", got, want)
