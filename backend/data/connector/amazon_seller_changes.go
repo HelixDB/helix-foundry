@@ -151,6 +151,7 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
 				return nil, err
 			}
+			coversChanges(w, table.Name, from, to)
 			next.Tables[table.Name] = amazonTableCursor{At: to, Read: at.Read}
 		case amazonRecent:
 			read := at.Read
@@ -181,6 +182,9 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
 				return nil, err
+			}
+			if first, last, ok := r.asked(t, since, now); ok {
+				coversChanges(w, table.Name, first, last)
 			}
 			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}
 		case amazonNewReports:

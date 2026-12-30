@@ -108,6 +108,42 @@ type FoundryLoad struct {
 	AppliedAt *time.Time
 }
 
+// Superseded reports a load that current, the ontology's current load (nil
+// while it has none), took the place of: written to its end now, it would put
+// older data in place of current's. A person's load is superseded by a
+// current load created after it, a refresh once the load it refreshes is no
+// longer current. A staged load never is: its end replaces nothing.
+func (l *FoundryLoad) Superseded(current *FoundryLoad) bool {
+	switch l.Origin {
+	case FoundryLoadStaged:
+		return false
+	case FoundryLoadByRefresh:
+		return current == nil || l.RefreshesLoadID == nil || *l.RefreshesLoadID != current.ID
+	case FoundryLoadByUser:
+		return current != nil && current.CreatedAt.After(l.CreatedAt)
+	}
+	return true
+}
+
+// Continuable reports whether the load, with jobs its newest jobs and current
+// the ontology's current load (nil while it has none), may be continued
+// (store.RetryFoundryLoad, which checks the rest under the ontology's lock):
+// it failed for a reason that may pass and isn't superseded, or is partial
+// with no job of its own live.
+func (l *FoundryLoad) Continuable(jobs FoundryLoadJobs, current *FoundryLoad) bool {
+	switch l.Status {
+	case FoundryLoadFailed:
+		for _, job := range jobs.Newest {
+			if job.Kind == FoundryGraphJobLoad {
+				return job.Continuable && !l.Superseded(current)
+			}
+		}
+	case FoundryLoadPartial:
+		return len(jobs.Newest) > 0 && jobs.Newest[0].Status != FoundryGraphJobQueued && jobs.Newest[0].Status != FoundryGraphJobRunning
+	}
+	return false
+}
+
 // FoundryLoadDocumentSet is what a load made of the documents of one document
 // set: its uploaded documents that joined the load, by how extracting each
 // into the load ended, and what those extractions wrote. A document counts

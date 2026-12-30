@@ -240,6 +240,8 @@ const REVIEW_FIELDS = [
   "norm_name",
   "entity_key",
   "values",
+  // The value an attribute_low_confidence review holds back.
+  "value",
   "prop",
   "start",
   "end",

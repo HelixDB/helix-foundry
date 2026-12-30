@@ -160,7 +160,16 @@ func FoundryLoadSources(load *foundryv1.FoundryLoad) []FoundryLoadSourceOutput {
 			if t.GetConnectorId() != c.GetConnectorId() {
 				continue
 			}
-			source.Tables = append(source.Tables, FoundryLoadTableOutput{Table: t.GetTable(), SyncedAt: protoTimestamp(t.GetSyncedAt())})
+			table := FoundryLoadTableOutput{Table: t.GetTable(), SyncedAt: protoTimestamp(t.GetSyncedAt()), Coverage: "unknown"}
+			if t.GetCoveredFrom() != "" {
+				table.Coverage, table.CoveredFrom, table.CoveredThrough = "known", t.GetCoveredFrom(), t.GetCoveredThrough()
+			}
+			for _, short := range t.GetShort() {
+				table.Short = append(table.Short, FoundryLoadShortfallOutput{
+					Period: short.GetPeriod(), CountedTable: short.GetCountedTable(), SourceCount: short.SourceCount, ReadCount: short.ReadCount,
+				})
+			}
+			source.Tables = append(source.Tables, table)
 			if at := t.GetSyncedAt(); at != nil && (held.IsZero() || at.AsTime().Before(held)) {
 				held = at.AsTime()
 			}
@@ -386,6 +395,7 @@ func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.Fo
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
 		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
 		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
+		Continuable: load.GetContinuable(),
 	}
 	if load.GetCurrent() {
 		out.Subgraphs, out.SubgraphsCut = FoundryLoadSubgraphs(load.GetSubgraphs())

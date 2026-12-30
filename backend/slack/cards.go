@@ -586,6 +586,12 @@ func settleView(d agent.SettleDisplay) cardView {
 	default:
 		out.title, out.run = "Reject the held statement", "Reject"
 		out.does = "Writes nothing, and the review no longer shows."
+		if r.Prop != "" { // a value held back
+			out.title = "Reject the value read for " + what
+			for _, v := range r.Values {
+				out.facts = append(out.facts, fact{"Value read", fmt.Sprint(v.Value)})
+			}
+		}
 	}
 	if len(r.Candidates) > 0 {
 		out.facts = append(out.facts, fact{"Suggested", listOf(r.Candidates, named)})

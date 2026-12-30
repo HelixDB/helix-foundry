@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -839,6 +840,9 @@ func TestMicrosoft365Sync(t *testing.T) {
 		}
 		if !slices.Equal(docs.drops, []string{"b!sales:i-docx"}) || len(docs.puts) != 0 || testutil.ToFloat64(m365DocsSkipped) != skipped+1 {
 			t.Fatalf("drops = %v, puts = %v", docs.drops, docs.puts)
+		}
+		if want := map[string]MissReason{"b!sales:i-md": MissUnanswered}; !maps.Equal(docs.missed, want) {
+			t.Fatalf("missed %v, want %v", docs.missed, want)
 		}
 		// A download over the cap is dropped; a download that fails is skipped.
 		f.routes["/drives/b!sales/items/i-docx/content"] = func(*http.Request) m365Reply {

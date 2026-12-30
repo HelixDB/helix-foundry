@@ -28,6 +28,12 @@ const progressTimeout = 5 * time.Second
 // tells a person the sync is alive, and losing a write of it must never fail
 // the sync. A lost lease is left to the writes that guard the sync's tables.
 //
+// Its rows are those the source gave the attempt, each time it gave one: a
+// row the kind reads only to size a table, drops, merges or leaves out with
+// its table counts, and one read from the source again counts again, so it
+// can pass the rows the sync writes. A row a kind stages counts as it is
+// staged (Staged), not when it is written from there (Replay).
+//
 // The row writers a kind writes through call read, without a context, so
 // progress keeps the read's: it lives exactly as long as the read.
 type progress struct {
@@ -38,16 +44,30 @@ type progress struct {
 	// before the first row. A kind may write from several goroutines.
 	next atomic.Int64
 	rows atomic.Int64
+	// replaying is true while the rows written were noted already (Replay).
+	replaying atomic.Bool
 	// mu guards state and orders its writes.
 	mu    sync.Mutex
 	state model.ConnectorSyncState
 }
 
-// read notes that the source gave a row; nil notes nothing.
+// read notes a row written; nil, or a row of a Replay, notes nothing.
 func (p *progress) read() {
-	if p == nil {
-		return
+	if p != nil && !p.replaying.Load() {
+		p.Staged()
 	}
+}
+
+// Replay runs write, whose rows were noted as they were staged
+// (connector.Staging). A kind replays with no other read going on.
+func (p *progress) Replay(write func() error) error {
+	p.replaying.Store(true)
+	defer p.replaying.Store(false)
+	return write()
+}
+
+// Staged notes that the source gave a row (connector.Staging).
+func (p *progress) Staged() {
 	p.rows.Add(1)
 	now := p.s.now()
 	next := p.next.Load()

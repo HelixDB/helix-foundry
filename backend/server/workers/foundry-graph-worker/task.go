@@ -277,7 +277,7 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 	// attempt; one that keeps killing the pod stops here rather than loop.
 	if job.Attempts > t.cfg.MaxAttempts {
 		outcome := model.FoundryGraphJobOutcome{
-			Status: model.FoundryGraphJobFailed, Progress: job.Progress,
+			Status: model.FoundryGraphJobFailed, Progress: job.Progress, Continuable: true,
 			Error: fmt.Sprintf("the load stopped without finishing %d times; Helix gave up", job.Attempts-1),
 		}
 		// A reload no attempt marked touched never sent an Ingest: its load
@@ -467,7 +467,9 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // to twice that, until conflictWait after the job's first attempt began: it
 // then counts, backing off as any failure. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
-// gets engine.InternalAttempts attempts at most.
+// gets engine.InternalAttempts attempts at most. A failure whose attempts or
+// time ran out, or that a person can fix (failure.Continuable), leaves a load
+// that can be continued.
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
 	outcome := model.FoundryGraphJobOutcome{IngestDone: a.ingestDone, Report: a.report(), Progress: a.progress, ReindexReviews: a.reindexReviews(),
 		MoveSent: a.moveSent}
@@ -522,7 +524,7 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		outcome.Status, outcome.Error, outcome.HeldSets = model.FoundryGraphJobBudgetExhausted, f.Message, a.held
 		outcome.ModelUnread = f.Model
 	case f.Permanent:
-		outcome.Status, outcome.Error = model.FoundryGraphJobFailed, f.Message
+		outcome.Status, outcome.Error, outcome.Continuable = model.FoundryGraphJobFailed, f.Message, f.Continuable
 	case stopping:
 		// Interrupted, not refused: a streak of indexes still building goes on.
 		retryAt := t.now().Add(t.cfg.RetryBackoff)
@@ -553,9 +555,13 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 			since = *job.IndexesPendingSince
 		}
 		if t.now().Sub(since) > indexWait {
-			outcome.Status, outcome.Error = model.FoundryGraphJobFailed, fmt.Sprintf(
-				"the database's indexes were still building %d hours after Helix first found them building; start a new load",
-				int(indexWait.Hours()))
+			then := "start a new load"
+			if job.Kind == model.FoundryGraphJobLoad {
+				then = "continue this load or start a new one"
+			}
+			outcome.Status, outcome.Continuable = model.FoundryGraphJobFailed, true
+			outcome.Error = fmt.Sprintf("the database's indexes were still building %d hours after Helix first found them building; %s",
+				int(indexWait.Hours()), then)
 			break
 		}
 		retryAt := t.now().Add(t.cfg.RetryBackoff)
@@ -583,7 +589,8 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		retryAt := t.now().Add(t.cfg.RetryBackoff << (job.Attempts - 1))
 		outcome.RetryAt, outcome.Error = &retryAt, f.Message
 	default:
-		outcome.Status, outcome.Error = model.FoundryGraphJobFailed, fmt.Sprintf("%s (gave up after %d attempts)", f.Message, job.Attempts)
+		outcome.Status, outcome.Continuable = model.FoundryGraphJobFailed, true
+		outcome.Error = fmt.Sprintf("%s (gave up after %d attempts)", f.Message, job.Attempts)
 	}
 	// A reload that ends failed with its tables not in either left its load
 	// as it was, or may have written part of it, which a full refresh then

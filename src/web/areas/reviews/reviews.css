@@ -410,6 +410,18 @@
   padding: 0;
   list-style: none;
 }
+/* Another value in place of a held one, on one line with its button. */
+.rv-enter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rv-enter > .hf-field {
+  flex: 1 1 220px;
+  max-width: 360px;
+  margin-top: 0;
+}
 /* What marking a name as none of its type's records does, under the choices. */
 .rv-none {
   margin: 0;

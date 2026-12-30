@@ -521,7 +521,8 @@ func TestGoogleAdsDiscover(t *testing.T) {
 				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE",
 					"The following pairs of fields may not be selected together"), true
 			}
-			return 0, "", false
+			return http.StatusForbidden, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "METRIC_ACCESS_DENIED", "No access to the metrics queried."),
+				strings.Contains(query, "FROM keyword_view")
 		}
 		kind := f.serve()
 		d, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(),
@@ -532,6 +533,9 @@ func TestGoogleAdsDiscover(t *testing.T) {
 		if p := findTable(t, d, "pmax_search_terms_daily").Problem; p != "Google Ads refused the table's query: The following pairs of fields may not be selected together" {
 			t.Fatalf("problem = %q", p)
 		}
+		if p := findTable(t, d, "keyword_daily").Problem; p != "Google Ads refused the table's query: No access to the metrics queried." {
+			t.Fatalf("problem = %q", p)
+		}
 	})
 }
 
@@ -539,6 +543,67 @@ func TestGoogleAdsDiscover(t *testing.T) {
 func googleAdsFailureBody(code int, status, family, value, message string) string {
 	return fmt.Sprintf(`{"error":{"code":%d,"message":"Request contains an invalid argument.","status":%q,"details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure","errors":[{"errorCode":{%q:%q},"message":%q}],"requestId":"r1"}]}}`,
 		code, status, family, value, message)
+}
+
+// TestGoogleAdsRefusedQuery holds what fails one table alone to a query
+// Google refuses for its fields: a full read fails the table, a change read
+// hands it to one. Anything else fails the read, as an object or in the
+// array searchStream answers with.
+func TestGoogleAdsRefusedQuery(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	field := googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "UNRECOGNIZED_FIELD", "Unrecognized field in the query.")
+	metric := googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "METRIC_ACCESS_DENIED", "No access to the metrics queried.")
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		alone  bool
+		want   string
+	}{
+		"a field":  {400, field, true, "keeps what it held: Google Ads refused its query (Unrecognized field in the query.)"},
+		"a metric": {403, metric, true, "keeps what it held: Google Ads refused its query (No access to the metrics queried.)"},
+		"a field, and an account": {400, strings.Replace(field, `"errors":[`, `"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}},`, 1),
+			false, "has no account 222-222-2222"},
+		"a metric, and an account": {403, strings.Replace(metric, `"errors":[`, `"errors":[{"errorCode":{"authorizationError":"USER_PERMISSION_DENIED"}},`, 1),
+			false, "can't read Google Ads account 222-222-2222"},
+		"an account lost": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "USER_PERMISSION_DENIED", "x"), false, "can't read Google Ads account"},
+		"a revoked grant": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), false, "enter a new credential"},
+		"a rejected key":  {401, googleAdsFailureBody(401, "UNAUTHENTICATED", "authenticationError", "OAUTH_TOKEN_INVALID", "x"), false, "rejected the credential's access token"},
+		"a date":          {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "x"), false, "refused the days read"},
+		"no reason":       {403, `{"error":{"code":403,"message":"Denied.","status":"PERMISSION_DENIED"}}`, false, "refused the credential: Denied."},
+		"no errors":       {400, strings.Replace(field, `{"errorCode":{"queryError":"UNRECOGNIZED_FIELD"},"message":"Unrecognized field in the query."}`, "", 1), false, "refused a query"},
+		"a quota":         {429, googleAdsFailureBody(429, "RESOURCE_EXHAUSTED", "quotaError", "RESOURCE_EXHAUSTED", "x"), false, "rate limit or daily quota"},
+		"an outage":       {500, googleAdsFailureBody(500, "INTERNAL", "internalError", "INTERNAL_ERROR", "x"), false, "failed the request; Helix will retry"},
+	} {
+		for form, body := range map[string]string{"": tc.body, ", in an array": "[" + tc.body + "]"} {
+			for _, table := range []string{"conversion_actions", "campaign_budgets", "campaign_daily"} {
+				t.Run(name+form+": "+table, func(t *testing.T) {
+					f := googleAdsAgency(t)
+					f.hook = func(string, string) (int, string, bool) { return tc.status, body, true }
+					kind := f.serve()
+					src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"customer_ids":["2222222222"],"history_start":"2026-10-01"}`)
+					tbl, _ := googleAdsTableOf(table)
+					_, err := kind.Sync(context.Background(), src, tbl.schema(), &rowSink{})
+					var alone *TableLimitError
+					if err == nil || !strings.Contains(err.Error(), tc.want) || errors.As(err, &alone) != tc.alone {
+						t.Fatalf("full read: %v; want %q, alone %t", err, tc.want, tc.alone)
+					}
+					if !tbl.daily {
+						return
+					}
+					w := &googleAdsChanges{}
+					_, err = kind.Changes(context.Background(), src, []Table{tbl.schema()},
+						json.RawMessage(`{"customers":["2222222222"],"login":"","history_start":"2026-10-01","read":{"`+table+`":"2026-12-14"}}`), w)
+					switch {
+					case tc.alone && (err != nil || !slices.Equal(w.resets, []string{table})):
+						t.Fatalf("change read: %v, resets = %v", err, w.resets)
+					case !tc.alone && (err == nil || !strings.Contains(err.Error(), tc.want) || len(w.resets) != 0):
+						t.Fatalf("change read: %v, resets = %v; want %q", err, w.resets, tc.want)
+					}
+				})
+			}
+		}
+	}
 }
 
 func TestGoogleAdsSync(t *testing.T) {
@@ -578,7 +643,7 @@ func TestGoogleAdsSync(t *testing.T) {
 			t.Fatalf("keywords = %v, %v", rowsOf(sink), err)
 		}
 		sink, err = sync(t, googleAdsAgency(t), "conversion_actions")
-		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"name":"Purchase","primary_for_goal":true,"status":null,"type":null}`}) {
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"attribution_model":null,"category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"include_in_conversions_metric":null,"name":"Purchase","primary_for_goal":true,"status":null,"type":null,"view_through_lookback_window_days":null}`}) {
 			t.Fatalf("conversion actions = %v, %v", rowsOf(sink), err)
 		}
 	})
@@ -943,7 +1008,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"month":"2026-12","name":"Brand","period":"DAILY","reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
+		want := `{"amount_micros":5000000,"budget_id":"77","customer_id":"2222222222","date":"2026-12-14","delivery_method":"STANDARD","explicitly_shared":false,"has_recommended_budget":null,"month":"2026-12","name":"Brand","period":"DAILY","recommended_budget_amount_micros":null,"recommended_budget_estimated_change_weekly_clicks":null,"recommended_budget_estimated_change_weekly_cost_micros":null,"reference_count":1,"status":"ENABLED","total_amount_micros":null,"type":null}`
 		if got := rowsOf(sink); !slices.Equal(got, []string{want}) {
 			t.Fatalf("budgets = %v", got)
 		}
@@ -957,10 +1022,35 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a budget's recommendation and a conversion action's settings are stored as sent", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["campaign_budget"] = []string{`{"campaignBudget":{"id":"77","hasRecommendedBudget":true,"recommendedBudgetAmountMicros":"9000000",` +
+			`"recommendedBudgetEstimatedChangeWeeklyClicks":"-3","recommendedBudgetEstimatedChangeWeeklyCostMicros":"1200000"}}`}
+		f.results["2222222222"]["conversion_action"] = []string{`{"conversionAction":{"id":"321","includeInConversionsMetric":false,` +
+			`"attributionModelSettings":{"attributionModel":"GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN"},"viewThroughLookbackWindowDays":"1"}}`}
+		for table, want := range map[string][]string{
+			"campaign_budgets": {`"has_recommended_budget":true`, `"recommended_budget_amount_micros":9000000`,
+				`"recommended_budget_estimated_change_weekly_clicks":-3`, `"recommended_budget_estimated_change_weekly_cost_micros":1200000`},
+			"conversion_actions": {`"include_in_conversions_metric":false`, `"attribution_model":"GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN"`,
+				`"view_through_lookback_window_days":1}`},
+		} {
+			sink, err := sync(t, f, table)
+			rows := rowsOf(sink)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("%s = %v, %v", table, rows, err)
+			}
+			for _, w := range want {
+				if !strings.Contains(rows[0], w) {
+					t.Errorf("%s = %s; want %s", table, rows[0], w)
+				}
+			}
+		}
+	})
+
 	t.Run("a campaign day's impression shares are kept as sent, null where Google sends none", func(t *testing.T) {
 		f := googleAdsAgency(t)
 		f.results["2222222222"]["campaign"] = []string{
-			`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"searchImpressionShare":0.42,"searchBudgetLostImpressionShare":0.0999}}`}
+			`{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"searchImpressionShare":0.42,"searchBudgetLostImpressionShare":0.0999,"searchTopImpressionShare":"NaN","searchRankLostImpressionShare":"-Infinity"}}`}
 		sink, err := sync(t, f, "campaign_daily")
 		if err != nil {
 			t.Fatal(err)
@@ -968,6 +1058,7 @@ func TestGoogleAdsSync(t *testing.T) {
 		rows := rowsOf(sink)
 		if len(rows) != 1 || !strings.Contains(rows[0], `"search_impression_share":0.42`) ||
 			!strings.Contains(rows[0], `"search_budget_lost_impression_share":0.0999`) ||
+			!strings.Contains(rows[0], `"search_top_impression_share":null`) || !strings.Contains(rows[0], `"search_rank_lost_impression_share":null`) ||
 			!strings.Contains(rows[0], `"content_impression_share":null`) {
 			t.Fatalf("rows = %v", rows)
 		}

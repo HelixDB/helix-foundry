@@ -888,6 +888,10 @@ func (d *pieceDocs) Put(_ context.Context, stream string, doc Document) error {
 
 func (d *pieceDocs) Drop(_, id string) error { return fmt.Errorf("a Drop of piece %s", id) }
 
+func (d *pieceDocs) Missed(_, id string, _ MissReason) error {
+	return fmt.Errorf("a Missed of piece %s", id)
+}
+
 func (d *pieceDocs) Held(_, id string) (string, bool) {
 	version, ok := d.held[id]
 	return version, ok

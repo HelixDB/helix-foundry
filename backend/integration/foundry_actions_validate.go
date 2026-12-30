@@ -66,7 +66,7 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 	switch input.Operation {
 	case "add_sample_data", "generate_ontology", "answer_generation_questions", "set_current_version", "revise_version":
 		return s.validateVersionOperation(ctx, identity, input, raw, workspaceID, ontologyID)
-	case "create_load", "set_current_load", "cancel_load", "reload_subgraphs", "delete_load":
+	case "create_load", "set_current_load", "cancel_load", "retry_load", "reload_subgraphs", "delete_load":
 		return s.validateLoadOperation(ctx, identity, input, raw, workspaceID, ontologyID)
 	case "upload_document", "create_document_set", "update_document_set", "move_document":
 		return s.validateDocumentOperation(ctx, identity, input, raw, workspaceID, ontologyID)
@@ -338,6 +338,16 @@ func (s *Service) validateLoadOperation(ctx context.Context, identity *Identity,
 			return nil, err
 		}
 		return CancelLoadOperation{payload: payload, req: req}, nil
+	case "retry_load":
+		var payload RetryLoadPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
+			return nil, invalid("retry_load takes payload {load_id}")
+		}
+		req := &foundryv1.RetryFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
+		if err := s.AuthorizeFoundry(ctx, identity, req, QueryWrite, "RetryFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return RetryLoadOperation{payload: payload, req: req}, nil
 	case "reload_subgraphs":
 		var payload ReloadSubgraphsPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) || payload.VersionID != nil && !ValidIDs([]string{*payload.VersionID}) {

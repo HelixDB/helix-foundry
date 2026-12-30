@@ -347,6 +347,11 @@ func (r *routeRecorder) CancelFoundryLoad(_ context.Context, req *foundryv1.Canc
 	return &foundryv1.FoundryLoadResponse{}, nil
 }
 
+func (r *routeRecorder) RetryFoundryLoad(_ context.Context, req *foundryv1.RetryFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	r.hit("RetryFoundryLoad", req, req.GetId()+" "+req.GetClientToken())
+	return &foundryv1.FoundryLoadResponse{}, nil
+}
+
 func (r *routeRecorder) GetFoundryLoad(_ context.Context, req *foundryv1.GetFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	r.hit("GetFoundryLoad", req, req.GetId())
 	return &foundryv1.FoundryLoadResponse{}, nil
@@ -590,6 +595,7 @@ func TestFoundryRoutes(t *testing.T) {
 		{http.MethodPost, o + "/ont-1/loads/l-1:set-current", `{}`, "SetCurrentFoundryLoad ws-1 ont-1 l-1"},
 		{http.MethodDelete, o + "/ont-1/loads/l-1", "", "DeleteFoundryLoad ws-1 ont-1 l-1"},
 		{http.MethodPost, o + "/ont-1/loads/l-1:cancel", `{}`, "CancelFoundryLoad ws-1 ont-1 l-1"},
+		{http.MethodPost, o + "/ont-1/loads/l-1:retry", `{"clientToken":"c"}`, "RetryFoundryLoad ws-1 ont-1 l-1 c"},
 		{http.MethodPost, o + "/ont-1/loads/l-1:read", `{"readsJson":"[]"}`, "ReadFoundryGraph ws-1 ont-1 l-1 []"},
 		{http.MethodPost, o + "/ont-1/questions", `{"loadId":"l-1","threadId":"t-1","question":"who?","clientToken":"c"}`,
 			"AskFoundryQuestion ws-1 ont-1 l-1/t-1/who?"},

@@ -90,6 +90,25 @@ test("reports the last full sync's omissions on the connection and its set", asy
   );
 });
 
+test("says how many of a set's documents couldn't be read, and why", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=sevdesk");
+  const form = addData(page);
+  // Its files sevdesk refuses, but the first of each set.
+  await form.getByLabel("API token").fill(`beef${"0".repeat(28)}`);
+  await form.getByRole("checkbox", { name: /^Receipt and invoice/ }).check();
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  for (const name of ["Voucher receipts", "Invoice PDFs"])
+    await expect(set(page, name)).toContainText(
+      "2 documents couldn’t be read: sevdesk refused the download or sent nothing",
+      { timeout: 15_000 },
+    );
+  await expect(set(page, "Invoice PDFs")).toContainText("1 document");
+});
+
 test("lists a connection's sets on its page and opens one of its notes", async ({
   page,
 }) => {

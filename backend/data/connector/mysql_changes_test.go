@@ -398,6 +398,11 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 		if got := slices.Sorted(maps.Keys(log.upserts(t, "events", "id"))); !slices.Equal(got, []string{"[1]", "[2]"}) {
 			t.Fatalf("upserted keys = %v, want every row once after the full read", got)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, reader, src, []Table{events}, start.Cursor); got != string(next) {
+			t.Fatalf("read in full: next = %s, want %s", got, next)
+		}
 		again := &mysqlChangeLog{}
 		next, err = reader.Changes(ctx, src, []Table{events}, next, again)
 		if err != nil {

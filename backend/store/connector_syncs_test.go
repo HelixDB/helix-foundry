@@ -605,6 +605,48 @@ func TestConnectorTables(t *testing.T) {
 		assert.JSONEq(t, `["customer_id"]`, string(tables[0].PrimaryKey))
 	})
 
+	// What is known of the days a snapshot covers goes with that snapshot
+	// alone: a row nothing is known of reads as unknown, and so does one an
+	// older binary, which knows no coverage, pointed at another snapshot.
+	t.Run("keeps each snapshot's coverage", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		coverage := func() model.TableCoverage {
+			t.Helper()
+			tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+			require.NoError(t, err)
+			require.Len(t, tables, 1)
+			return tables[0].Coverage
+		}
+		sync := claim(t, db, "1", "worker-1", time.Minute)
+		require.NoError(t, db.UpsertConnectorTable(ctx, table("customers", "1", sync), nil, "worker-1"))
+		require.Equal(t, model.TableCoverage{}, coverage())
+
+		covered := table("customers", "2", sync)
+		covered.Coverage = model.TableCoverage{
+			Days:  &model.CoveredDays{From: "2026-10-01", Through: "2026-10-31", Settings: "a1"},
+			Short: []model.TableShortfall{{Of: "orders", Period: "2026-10", Counted: 412, Read: 380}},
+		}
+		require.NoError(t, db.UpsertConnectorTable(ctx, covered, nil, "worker-1"))
+		require.Equal(t, covered.Coverage, coverage())
+
+		longer := *covered
+		longer.Coverage.Days = &model.CoveredDays{From: "2026-10-01", Through: "2026-11-01", Settings: "a1"}
+		require.ErrorIs(t, db.SetConnectorTableCoverage(ctx, &longer, sync.ID, "worker-2"), store.ErrNotFound)
+		require.Equal(t, covered.Coverage, coverage(), "a lost lease changes nothing")
+		require.NoError(t, db.SetConnectorTableCoverage(ctx, &longer, sync.ID, "worker-1"))
+		require.Equal(t, longer.Coverage, coverage())
+		require.NoError(t, db.SetConnectorTableCoverage(ctx, table("customers", "1", sync), sync.ID, "worker-1"))
+		require.Equal(t, longer.Coverage, coverage(), "another snapshot's coverage is not this one's")
+
+		_, err := testDB.ExecContext(ctx, `UPDATE connector_tables SET s3_key='ws/customers/older-binary.jsonl.gz' WHERE connector_id=?`, connectorID)
+		require.NoError(t, err)
+		require.Equal(t, model.TableCoverage{}, coverage(), "a snapshot written without its coverage has none")
+
+		require.NoError(t, db.UpsertConnectorTable(ctx, table("customers", "3", sync), nil, "worker-1"))
+		require.Equal(t, model.TableCoverage{}, coverage())
+	})
+
 	// A paused worker that resumes after a takeover must not overwrite the new owner's result.
 	t.Run("refuses writes from a worker that lost the lease", func(t *testing.T) {
 		ctx := context.Background()

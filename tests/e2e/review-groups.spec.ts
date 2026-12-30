@@ -529,7 +529,7 @@ test("rejects a held claim: its card and its count go, Approve all leaves it out
     .getByRole("button", { name: "Remove decision" })
     .click();
   await expect(
-    page.getByText("Decision removed. The claim is listed for review again."),
+    page.getByText("Decision removed. The review is listed again."),
   ).toBeVisible();
   await expect(rows).toHaveCount(1);
   await expect(globex).toContainText("Approving writes:");

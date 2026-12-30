@@ -88,7 +88,11 @@ func (d *spDocs) Put(_ context.Context, _ string, doc Document) error {
 	d.held[doc.ExternalID] = doc.Version
 	return nil
 }
-func (d *spDocs) Drop(_, id string) error          { d.drops = append(d.drops, id); return nil }
+func (d *spDocs) Drop(_, id string) error { d.drops = append(d.drops, id); return nil }
+func (d *spDocs) Missed(_, id string, _ MissReason) error {
+	return fmt.Errorf("a Missed of document %s", id)
+}
+
 func (d *spDocs) Held(_, id string) (string, bool) { v, ok := d.held[id]; return v, ok }
 func (d *spDocs) Paused(string) bool               { return false }
 

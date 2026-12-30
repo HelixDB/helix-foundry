@@ -69,7 +69,12 @@ import {
 } from "../ontology/load-selection";
 import { POLL_MS, ontologyQueries } from "../ontology/queries";
 import { reviewQueries } from "../reviews/api";
-import { isUndoableLink, releaseStatus, unrejected } from "../reviews/model";
+import {
+  isUndoableLink,
+  releaseStatus,
+  toSettle,
+  unrejected,
+} from "../reviews/model";
 import { ReviewGroups } from "../reviews/groups";
 import { SavedDecisions, SettleReview } from "../reviews/settle";
 import { ontologyName, useOntology } from "../ontology/scope";
@@ -940,7 +945,11 @@ export function DocumentPage({ documentId }: { documentId: string }) {
                   count: x && new Set(x.evidence.map((e) => e.factKey)).size,
                 },
                 { id: "entities", label: "Entities", count: entities.size },
-                { id: "review", label: "Needs review", count: reviews.length },
+                {
+                  id: "review",
+                  label: "Needs review",
+                  count: toSettle(reviews, decisions.data ?? []),
+                },
                 { id: "details", label: "Details" },
               ]}
               value={tab}
@@ -1157,6 +1166,9 @@ export function DocumentPage({ documentId }: { documentId: string }) {
               )}
               <SavedDecisions
                 documentId={documentId}
+                heldValues={reviews.flatMap(({ settle: s }) =>
+                  s?.kind === "prop" && s.held ? [s] : [],
+                )}
                 quoteOf={(section, start, end) => {
                   const s = x?.sections.find((s) => s.ordinal === section);
                   return s && snippet(s.text, start, end).match;

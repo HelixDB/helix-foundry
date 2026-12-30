@@ -438,7 +438,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
 	need("read_orders", shopifyCheckoutTables...)
-	need("read_products", "products", "product_variants")
+	need("read_products", "products", "product_variants", shopifyVariantComponents)
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
@@ -448,7 +448,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_gift_cards", "gift_cards", shopifyGiftCardTransactions)
 	need("read_gift_card_transactions", shopifyGiftCardTransactions)
 	if !c.granted("read_shopify_payments") {
-		need("read_shopify_payments_accounts", "payments_balances", "payouts", "balance_transactions", "disputes")
+		need("read_shopify_payments_accounts", shopifyPaymentsTables...)
 	}
 	need("read_shopify_payments_payouts", "payouts", "balance_transactions")
 	need("read_shopify_payments_disputes", "disputes")
@@ -552,11 +552,13 @@ func (c *shopifyClient) payments(ctx context.Context) (string, error) {
 
 var shopifyDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
-// balances reads the account's whole list in one query. A missing list
-// must never clear the last snapshot. Check every currency before writing.
-func (c *shopifyClient) balances(ctx context.Context, write func(string, map[string]any) error) error {
+// balances reads the account's whole list in one query: a node per
+// currency, with the UTC day Shopify answered on and the store, for the rows
+// of shopifyBalanceTables. A missing list must never clear the last snapshot,
+// so every currency is checked before any is returned.
+func (c *shopifyClient) balances(ctx context.Context, shop shopifyNode) ([]shopifyNode, error) {
 	if !c.granted("read_shopify_payments") && !c.granted("read_shopify_payments_accounts") {
-		return refused(nil, "%s", shopifyLacks("read_shopify_payments_accounts"))
+		return nil, refused(nil, "%s", shopifyLacks("read_shopify_payments_accounts"))
 	}
 	var data struct {
 		Account *struct {
@@ -568,32 +570,28 @@ func (c *shopifyClient) balances(ctx context.Context, write func(string, map[str
 	}
 	err := c.graphql(ctx, "query PaymentsBalances { shopifyPaymentsAccount { balance { amount currencyCode } } }", nil, &data)
 	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.has("ACCESS_DENIED", "") {
-		return refused(err, "%s", shopifyLacks("read_shopify_payments_accounts"))
+		return nil, refused(err, "%s", shopifyLacks("read_shopify_payments_accounts"))
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if data.Account == nil {
-		return refused(nil, "the store doesn't use Shopify Payments")
+		return nil, refused(nil, "the store doesn't use Shopify Payments")
 	}
 	if data.Account.Balance == nil {
-		return refused(nil, "Shopify returned no balance list; Helix will retry")
+		return nil, refused(nil, "Shopify returned no balance list; Helix will retry")
 	}
+	day := time.Now().UTC().Format(time.DateOnly)
 	seen := map[string]bool{}
+	var out []shopifyNode
 	for _, item := range data.Account.Balance {
 		if item.Currency == "" || seen[item.Currency] || !shopifyDecimal.MatchString(item.Amount) {
-			return refused(nil, "Shopify returned an invalid balance or repeated a currency; Helix will retry")
+			return nil, refused(nil, "Shopify returned an invalid balance or repeated a currency; Helix will retry")
 		}
 		seen[item.Currency] = true
+		out = append(out, shopifyNode{"day": day, "shopId": shop["id"], "amount": item.Amount, "currencyCode": item.Currency})
 	}
-	table := shopifyTableNamed("payments_balances")
-	for _, item := range data.Account.Balance {
-		row := table.row(shopifyNode{"amount": item.Amount, "currencyCode": item.Currency})
-		if err := write(table.name, row); err != nil {
-			return err
-		}
-	}
-	return nil
+	return out, nil
 }
 
 // previews gives each table up to shopifyPreviewRows rows, from a paged
@@ -618,8 +616,16 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 		return err
 	}
 	if _, ok := index["payments_balances"]; ok {
-		if err := c.balances(ctx, add); err != nil {
+		balances, err := c.balances(ctx, shop)
+		if err != nil {
 			return err
+		}
+		for _, t := range shopifyBalanceTables {
+			for _, balance := range balances {
+				if err := add(t, shopifyTableNamed(t).row(balance)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for _, op := range shopifyOps {
@@ -628,7 +634,8 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 		}
 		r := newShopifyRouter(op, add)
 		_, r.lines = index[shopifyFulfillmentLines]
-		if err := c.paged(ctx, op, "", true, r.route); err != nil {
+		// A table read apart goes without a preview rather than fail the test.
+		if err := c.paged(ctx, op, "", true, r.route); err != nil && (!op.apart || ctx.Err() != nil) {
 			return err
 		}
 		if err := c.fulfillmentLines(ctx, r.fulfillments, add); err != nil {
@@ -648,12 +655,16 @@ func (c *shopifyClient) checkEmpty(ctx context.Context, op shopifyOp) error {
 	var data map[string]struct {
 		Edges []json.RawMessage `json:"edges"`
 	}
-	err := c.graphql(ctx, "query Probe { "+op.root.field+"(first: 1) { edges { node { id } } } }", nil, &data)
+	args := "first: 1"
+	if op.root.args != "" {
+		args += ", " + op.root.args
+	}
+	err := c.graphql(ctx, "query Probe { "+op.root.field+"("+args+") { edges { node { id } } } }", nil, &data)
 	if err != nil {
 		return err
 	}
 	if len(data[op.root.field].Edges) > 0 {
-		return refused(nil, "Shopify's bulk read of the store's %s found none while the store has some; Helix will retry", op.root.field)
+		return refused(nil, "Shopify's bulk read of the store's %s found none while the store has some; Helix will retry", op.name)
 	}
 	return nil
 }

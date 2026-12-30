@@ -26,6 +26,11 @@ const foundryReviewDecisionDrawnColumns = foundryReviewDecisionColumns + ", draw
 // a property already decided replaces that decision and is not refused.
 var FoundryValueDecisionsFull = errors.New("the ontology holds as many value decisions as one extract takes")
 
+// FoundryValueDecided refuses the rejection of a held value whose property a
+// saved decision sets: that value stands in the load until the decision is
+// removed, so the rejection would contradict it.
+var FoundryValueDecided = errors.New("a saved decision sets this property's value")
+
 // SettleFoundryReviewDecision replaces the choice for this identity atomically.
 // It preserves the id of an existing choice. Under the ontology's lock it
 // checks d against the version of the ontology's current load, the load whose

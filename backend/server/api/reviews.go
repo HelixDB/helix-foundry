@@ -378,8 +378,8 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		}
 	}
 	// A property value held back for a person: the review's own, as its
-	// document's one value. No decision takes it (decisionOf refuses the
-	// reason), so it is only read.
+	// document's one value, which a prop decision takes, or another, and
+	// which a reject says is wrong by its hash.
 	if raw := item["value"]; r.Reason == "attribute_low_confidence" && len(r.Values) == 0 && scalarJSON(raw) {
 		r.Values = []*foundryv1.FoundryReviewValue{{ValueJson: string(raw), DocId: r.DocId, Quote: r.Quote}}
 	}
@@ -404,6 +404,13 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		if r.Type == "" || r.EntityKey == "" || r.Prop == "" {
 			r.Settle = stale
 		}
+	case reason == "attribute_low_confidence":
+		r.Settle = foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP
+		if held := heldValueOf(item); held != nil {
+			r.StatementHash = held.Hash()
+		} else {
+			r.Settle = stale
+		}
 	case reason == "conflict" && r.StatementJson == "":
 		// Written before claims kept statements: never one a person settles.
 	case heldReasons[reason]:
@@ -413,6 +420,27 @@ func foundryReviewToProto(item map[string]json.RawMessage) *foundryv1.FoundryRev
 		}
 	}
 	return r
+}
+
+// heldValueOf is the value the review of one held back for a person
+// (attribute_low_confidence) says all settling it reads: whose and which
+// property's it is, the value read, and its claim and place in its document.
+// Nil for any other review, and for one that doesn't name whose value it is,
+// which settles nothing.
+func heldValueOf(item map[string]json.RawMessage) *foundrymodel.FoundryHeldValue {
+	var section, start, end *uint32
+	for key, at := range map[string]**uint32{"section": &section, "start": &start, "end": &end} {
+		if json.Unmarshal(item[key], at) != nil || *at == nil {
+			return nil
+		}
+	}
+	h := &foundrymodel.FoundryHeldValue{Type: text(item, "type"), EntityKey: text(item, "entity_key"), Prop: text(item, "prop"),
+		DocID: text(item, "doc_id"), ClaimKey: text(item, "claim_key"), Span: foundrymodel.FoundryClaimSpan{Section: *section, Start: *start, End: *end}}
+	if text(item, "reason") != "attribute_low_confidence" || h.Type == "" || h.EntityKey == "" || h.Prop == "" || h.DocID == "" || h.ClaimKey == "" ||
+		h.Span.Start >= h.Span.End || !scalarJSON(item["value"]) {
+		return nil
+	}
+	return h
 }
 
 // rowReasonName is a reason of the engine's a row's fact was held for, as a

@@ -99,9 +99,10 @@ func (d *hubspotLiveDocs) Put(_ context.Context, stream string, doc Document) er
 	d.puts[stream] = append(d.puts[stream], doc)
 	return nil
 }
-func (d *hubspotLiveDocs) Drop(string, string) error          { return nil }
-func (d *hubspotLiveDocs) Held(string, string) (string, bool) { return "", false }
-func (d *hubspotLiveDocs) Paused(string) bool                 { return false }
+func (d *hubspotLiveDocs) Drop(string, string) error               { return nil }
+func (d *hubspotLiveDocs) Missed(string, string, MissReason) error { return nil }
+func (d *hubspotLiveDocs) Held(string, string) (string, bool)      { return "", false }
+func (d *hubspotLiveDocs) Paused(string) bool                      { return false }
 
 // hubspotLiveAPI sends one request to HubSpot as the test, to edit the
 // account between reads: a JSON body, and the answer read into out.

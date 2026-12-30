@@ -200,6 +200,10 @@ type GoogleSettings struct {
 	// nil reads every file the user can open. Left out of the JSON when nil,
 	// so the settings of a connector without it read as before.
 	Folders *GoogleFolders `json:"drive_folders,omitempty"`
+	// FolderNames are the folders' names in Drive, by id, which name their
+	// PDF sets: read by Discover, never given, and kept only when each
+	// folder has one.
+	FolderNames map[string]string `json:"folder_names,omitempty"`
 }
 
 // GoogleFolders are the Drive folders a connector reads the files of, by
@@ -208,6 +212,10 @@ type GoogleSettings struct {
 // nothing or, worse, everything.
 type GoogleFolders struct {
 	IDs []string `json:"folder_ids"`
+	// PDFSetPerFolder gives each folder a PDF set of its own, with its own
+	// cap, in place of the one set of them all (pdfStreams). It takes at
+	// most maxGooglePDFSets folders.
+	PDFSetPerFolder bool `json:"pdf_set_per_folder,omitempty"`
 }
 
 // maxGoogleFolders is how many Drive folders a connector may name.
@@ -303,14 +311,23 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.Folders = &GoogleFolders{IDs: ids}
+		if s.Folders.PDFSetPerFolder && len(ids) > maxGooglePDFSets {
+			return nil, invalid("a PDF set for each folder takes at most %d Drive folders; name fewer, or keep every folder's PDFs in one set", maxGooglePDFSets)
+		}
+		s.Folders = &GoogleFolders{IDs: ids, PDFSetPerFolder: s.Folders.PDFSetPerFolder}
+	}
+	if !s.pdfSets() {
+		s.FolderNames = nil
 	}
 	return json.Marshal(s)
 }
 
-// Streams are the Docs, the transcripts, the PDFs and the office files, always.
-func (k *googleKind) Streams(Source) []Stream {
-	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream, googleOfficeStream}
+// Streams are the Docs, the transcripts, the PDFs, in one set or one per
+// folder (pdfStreams), and the office files, always.
+func (k *googleKind) Streams(src Source) []Stream {
+	var s GoogleSettings
+	_ = json.Unmarshal(orEmpty(src.Settings), &s) // Prepare stored them
+	return slices.Concat([]Stream{googleDocsStream, googleTranscriptsStream}, s.pdfStreams(), []Stream{googleOfficeStream})
 }
 
 // Discover exchanges the key for each API's token and lists one item of
@@ -358,14 +375,35 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 		return Discovery{}, refused(nil, "the service account cannot read Drive, Calendar or the Directory as %s; "+
 			"check its domain-wide delegation and test again", c.settings.Subject)
 	}
-	// A test refuses a folder the user can't read; a sync reads the rest (roots).
-	if readable[googleDrive.name] && c.settings.Folders != nil && !src.ForSync {
-		_, missing, err := c.roots(ctx)
+	// A test refuses a folder the user can't read; a sync reads the rest
+	// (roots), and asks only when the folders' names name their PDF sets.
+	if readable[googleDrive.name] && c.settings.Folders != nil && (!src.ForSync || c.settings.pdfSets()) {
+		roots, missing, err := c.roots(ctx)
 		switch {
 		case err != nil:
 			return Discovery{}, err
-		case len(missing) > 0:
+		case len(missing) > 0 && !src.ForSync:
 			return Discovery{}, missing[0]
+		}
+		if c.settings.pdfSets() {
+			// A folder's set goes by the id Drive gives it, by which the
+			// files it holds name it.
+			named := c.settings
+			named.Folders = &GoogleFolders{PDFSetPerFolder: true}
+			for _, id := range c.settings.Folders.IDs {
+				if i := slices.IndexFunc(roots, func(r googleRoot) bool { return r.named == id }); i >= 0 {
+					id = roots[i].id
+				}
+				if !slices.Contains(named.Folders.IDs, id) {
+					named.Folders.IDs = append(named.Folders.IDs, id)
+				}
+			}
+			if named.FolderNames, err = c.folderNames(ctx, roots); err != nil {
+				return Discovery{}, err
+			}
+			if d.Settings, err = json.Marshal(named); err != nil {
+				return Discovery{}, err
+			}
 		}
 	}
 	for i, u := range d.Unavailable {
@@ -381,12 +419,15 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	return d, nil
 }
 
-// googleRoot is a chosen Drive folder the user can read: its id, the
-// shared drive it is in ("" for none: My Drive, or shared with the user),
-// whose listing lists what it holds, and the folder as Drive shows it.
+// googleRoot is a chosen Drive folder the user can read: the id the
+// settings name it by, the id Drive gives it (another only for Drive's
+// alias root, My Drive's own folder, which no file names as its parent),
+// the shared drive it is in ("" for none: My Drive, or shared with the
+// user), whose listing lists what it holds, and the folder as Drive shows
+// it.
 type googleRoot struct {
-	id, drive string
-	file      map[string]any
+	named, id, drive string
+	file             map[string]any
 }
 
 // roots are the settings' folders the user can read, in their order, and
@@ -425,7 +466,11 @@ func (c *googleClient) roots(ctx context.Context) (roots []googleRoot, missing [
 			missing = append(missing, refused(nil, "Drive folder %s is in the trash; restore it, or leave it out of the folders", id))
 		default:
 			drive, _ := folder["driveId"].(string)
-			roots = append(roots, googleRoot{id: id, drive: drive, file: folder})
+			root := googleRoot{named: id, id: id, drive: drive, file: folder}
+			if own, _ := folder["id"].(string); own != "" {
+				root.id = own
+			}
+			roots = append(roots, root)
 		}
 	}
 	return roots, missing, nil
@@ -924,13 +969,13 @@ func (c *googleClient) users(ctx context.Context, w RowWriter) error {
 
 // googleDoc is a listed file that is a document of stream: a Google Doc
 // (googleDocsStream), a transcript (googleTranscriptsStream) or a PDF
-// (googlePDFsStream). It is what the document is made of besides the file's
-// bytes, the time that orders it, and its version. A withheld file is one
-// its owner keeps viewers from downloading, and so exporting, a transcript
-// over googleTranscriptMaxBytes, a PDF listed with no size or over
-// googlePDFMaxBytes, or, in a change read, a file the Transcripts or PDFs
-// stream holds that is no longer of its kind (googleNotOfStream): it can't
-// be a document, and has no time.
+// (googlePDFsStream, or its folder's: place). It is what the document is made
+// of besides the file's bytes, the time that orders it, and its version. A
+// withheld file is one its owner keeps viewers from downloading, and so
+// exporting, a transcript over googleTranscriptMaxBytes, a PDF listed with no
+// size or over googlePDFMaxBytes, or, in a change read, a file the
+// Transcripts or PDFs stream holds that is no longer of its kind
+// (googleNotOfStream): it can't be a document, and has no time.
 type googleDoc struct {
 	stream                         string
 	id, name, owner, link, version string
@@ -1056,11 +1101,13 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 // whole, it offers each Doc's, transcript's and PDF's document, newest
 // first (googleExporter). A withheld one, or one the scope leaves out, is
 // not offered, so the read, always in full, removes what its stream holds
-// of it. Each row's folder_path comes from the folders the read lists
+// of it. Nor is a PDF whose folder's set can't be told (place), which the
+// log says. Each row's folder_path comes from the folders the read lists
 // (googlePaths): a scope's walk lists a file's folders before it, and a
 // read without one lists every folder first (index).
 func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWriter) error {
 	var listed []googleDoc
+	var unplaced []string // the PDFs whose folder can't be told
 	seen := map[string]bool{}
 	c.paths = newGooglePaths(nil, nil)
 	write := func(id string, f map[string]any) error {
@@ -1078,8 +1125,12 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 		if err := w.Write(row); err != nil {
 			return err
 		}
-		if err == nil && doc != nil && !doc.withheld {
+		switch {
+		case err != nil || doc == nil || doc.withheld:
+		case c.place(doc, f):
 			listed = append(listed, *doc)
+		default:
+			unplaced = append(unplaced, id)
 		}
 		return err
 	}
@@ -1110,6 +1161,10 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 				return err
 			}
 		}
+	}
+	if len(unplaced) > 0 {
+		log.From(ctx).Warn("google: PDFs are left out of the read, as the Drive folder that holds each can't be told",
+			"pdfs", len(unplaced), "first", unplaced[0])
 	}
 	// The syncer keeps the first documents offered up to its cap.
 	slices.SortStableFunc(listed, func(a, b googleDoc) int { return b.modified.Compare(a.modified) })
@@ -1275,13 +1330,14 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 		read = e.transcriptText
 	case googleOfficeStream.Name:
 		read = e.officeText
-	case googlePDFsStream.Name:
+	}
+	if doc.mimeType == googlePDFType {
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }
 	}
 	if doc.mimeType == googleSheetType && e.stalled >= googleSheetGivenUp {
 		googleDocsSkipped.Inc()
-		return nil
+		return e.docs.Missed(doc.stream, doc.id, MissSkipped)
 	}
 	start := time.Now()
 	text, err := read(ctx, doc)
@@ -1292,7 +1348,7 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 			return err
 		}
 		googleDocsSkipped.Inc()
-		return nil
+		return e.docs.Missed(doc.stream, doc.id, MissUnanswered)
 	}
 	e.failed = 0
 	switch {
