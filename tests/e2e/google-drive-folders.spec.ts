@@ -162,4 +162,17 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
       .getByRole("region", { name: "Documents" })
       .getByRole("listitem", { name: "Docs" }),
   ).toContainText("14 documents", SYNCED);
+
+  // A connection with one PDFs set keeps it until someone turns this on.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await edit
+    .getByRole("checkbox", { name: /Only these Drive folders/ })
+    .check();
+  await expect(perFolder).not.toBeChecked();
+  await expect(edit.getByText(/Saving moves/)).toHaveCount(0);
+  await perFolder.check();
+  await expect(edit.getByText(/Saving moves/)).toHaveText(
+    "Saving moves this connection’s PDFs out of its PDFs set and into a new set for each folder. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the new sets. Anyone given only the PDFs set in Settings › Access needs the new ones too.",
+  );
 });
