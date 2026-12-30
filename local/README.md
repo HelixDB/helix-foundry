@@ -556,4 +556,33 @@ Use `POST http://localhost:8081/v1/ontologies/<ontology-id>/ask` with the same b
 
 A request waits up to 25 seconds. A terminal question returns 200; a pending question returns 202 and a relative `Location`. GET that location with the same bearer until `done` is true. Inspect `status`, including `cannot_answer`, `failed` and `cancelled`. Reuse the idempotency key after a lost POST response; it returns the original question and load. Disconnecting stops the wait, not the durable question.
 
-Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.
+Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.
+
+A citation of a table row (`target.row`) names the row by its `source`, `mapping` and `row_key`, not its values. Its `evidence_id` is the step that showed the row, and `queries` lists only typed queries, so it may not have that id. To see what the row set, read the entity it is about, which the answer's entity citations usually name, on the question's `load_id`. POST to `/reads`, or give `helix_foundry_read_graph` the same `load_id` and `reads`:
+
+```json
+{
+  "load_id": "<the question's load_id>",
+  "reads": [
+    {
+      "evidence": {
+        "entity": { "type": "Receipt", "key": "TEST-1" },
+        "prop": "gross_amount",
+        "limit": 100
+      }
+    },
+    {
+      "query": {
+        "start": { "type": "Receipt", "keys": ["TEST-1"] },
+        "return": {
+          "rows": { "columns": [{ "at": 0, "prop": "gross_amount" }] }
+        }
+      }
+    }
+  ]
+}
+```
+
+The first lists the rows that set the property, then the document quotes that state it: the cited row is the one with the same `source`, `mapping` and `row_key`. The second gives the property's value in the load, which another of those rows may have set. Name the entity by its key's plain value, as here, or by the `id` a citation gives it (`"id"` in the first, `"ids"` in the second). For a row cited for a link, read `{"evidence": {"fact": {"link", "subject", "object"}}}`. A People enrichment row is cited with an empty `row_key`. Both reads show the load as it is now. A credential on source grants reads only the rows it holds, and only of the ontology's current load: once another load is current, it can't look the row up in the question's.
+
+See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.

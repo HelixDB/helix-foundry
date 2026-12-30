@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
@@ -1796,6 +1797,65 @@ func TestTheReadGuideSaysEveryBucketAndTheTimeZone(t *testing.T) {
 	for _, said := range []string{"time_zone", "IANA", `"00:00"`, `"Mon"`, "24 or 7", "falls back", "stay UTC"} {
 		assert.Contains(t, readGuideNotes, said)
 	}
+}
+
+// An answer's citation of a table row names the row and the step that showed it, neither its
+// values nor a query of the answer's: get_question and HTTP Ask's contract say in the same words
+// how to read them, the guide's notes say it where the reads are described, and
+// local/README.md's example of it is reads the engine's schema takes.
+func TestACitedRowSaysHowToReadItsValues(t *testing.T) {
+	for _, said := range []string{
+		"queries lists only typed queries", "on the question's load_id", "the answer's entity citations usually name it",
+		`{"evidence": {"entity": {"type", "id"}, "prop"}}`, "source, mapping and row_key",
+		"as it is now", "on source grants", "of the current load",
+	} {
+		assert.Contains(t, citedRowText, said)
+	}
+
+	listed, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryGetQuestion })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Contains(t, listed.Tools[i].Description, "For a cited row's values, call "+toolFoundryReadGraph+". "+citedRowText)
+
+	var contract struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct{ Description string } `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	assert.Contains(t, contract.Components.Schemas["Question"].Properties["result"].Description,
+		"For a cited row's values, POST to reads. "+citedRowText)
+
+	assert.Contains(t, readGuideNotes, "A row an answer cites")
+	assert.Contains(t, readGuideNotes, "an evidence read of its entity with prop")
+
+	readme, err := os.ReadFile("../../local/README.md")
+	require.NoError(t, err)
+	_, passage, found := strings.Cut(string(readme), "A citation of a table row")
+	require.True(t, found, "local/README.md says how to read a cited row")
+	_, example, found := strings.Cut(passage, "```json\n")
+	require.True(t, found)
+	example, _, _ = strings.Cut(example, "```")
+	var body ReadFoundryGraphInput
+	require.NoError(t, json.Unmarshal([]byte(example), &body))
+	assert.NotEmpty(t, body.LoadID, "the question's load, not the current one")
+	kinds := []string{}
+	for _, read := range body.Reads {
+		for kind := range read {
+			kinds = append(kinds, kind)
+			var section jsonschema.Schema
+			require.NoError(t, json.Unmarshal([]byte(mustJSON(t, readGuide.sections[kind])), &section))
+			schema, err := section.Resolve(nil)
+			require.NoError(t, err)
+			assert.NoError(t, schema.Validate(read), kind)
+		}
+	}
+	assert.Equal(t, []string{"evidence", "query"}, kinds)
 }
 
 // A load says how fresh each connector behind its tables is: when the snapshots it holds and
