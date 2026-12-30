@@ -179,8 +179,8 @@ func TestMetaAdsReadGoesOnInsideATable(t *testing.T) {
 		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, country) {
 			t.Fatalf("mode = %s, changed %v", res.Mode, res.Changed)
 		}
-		// The change read of the last 30 days, then the rest of the table.
-		if got := reportsOf(b.took(), "country"); len(got) != 3 || !strings.HasPrefix(got[1], third) {
+		// The rest of the table alone: the change read leaves out one read in full.
+		if got := reportsOf(b.took(), "country"); !slices.Equal(got, []string{third + ".." + metaAdsDay(-25), last + ".." + metaAdsDay(0)}) {
 			t.Fatalf("reports = %v", got)
 		}
 		if rows := f.snapshotRows(t, country); len(rows) != 10 {
