@@ -70,7 +70,9 @@ type metaFake struct {
 	// status says a run's state at each poll; nil completes it at the second.
 	status func(run *metaRun) (state string, code, subcode int)
 	// start answers a report's start instead of the fake, when it returns a status.
-	start   func(form url.Values) (int, string)
+	start func(form url.Values) (int, string)
+	// refuse answers a request instead of the fake, when it returns a status.
+	refuse  func(path string, q url.Values) (int, string)
 	replies map[string][]metaReply // "<method> <path>", taken in turn
 	runs    []*metaRun
 	calls   []string // "<method> <path>?<query>"
@@ -124,6 +126,12 @@ func (f *metaFake) serve() Kind {
 			}
 			reply(queued[0].status, queued[0].body)
 			return
+		}
+		if f.refuse != nil {
+			if status, body := f.refuse(path, r.URL.Query()); status != 0 {
+				reply(status, body)
+				return
+			}
 		}
 		status, out := f.answer(r.Method, path, r.URL.Query(), form)
 		reply(status, out)
@@ -640,25 +648,26 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		creative := metaAdsObjectOf("ad_creatives").query(1).Get("fields")
 		var reads []string
 		for _, call := range f.calls {
 			path, query, _ := strings.Cut(call, "?")
 			q, _ := url.ParseQuery(query)
 			switch {
 			case path == "GET /act_1/ads" || path == "GET /act_2/ads":
-				if q.Get("fields") != "creative{"+metaAdsObjectOf("ad_creatives").fields+"}" || q.Get("limit") != "50" ||
+				if q.Get("fields") != "creative{"+creative+"}" || q.Get("limit") != "50" ||
 					q.Get("effective_status") != metaAdsObjectOf("ads").query(0).Get("effective_status") {
 					t.Fatalf("listed %s", call)
 				}
 				reads = append(reads, path+"@"+q.Get("after"))
 			case path == "GET /" || strings.HasPrefix(path, "GET /cr"):
-				if path != "GET /" && q.Get("fields") != metaAdsObjectOf("ad_creatives").fields {
+				if path != "GET /" && q.Get("fields") != creative && path != "GET /cr2" {
 					t.Fatalf("read %s", call)
 				}
 				reads = append(reads, path)
 			}
 		}
-		if !slices.Equal(reads, []string{"GET /act_1/ads@", "GET /cr2", "GET /act_1/ads@2", "GET /act_1/ads@4", "GET /cr5", "GET /act_2/ads@"}) {
+		if !slices.Equal(reads, []string{"GET /act_1/ads@", "GET /cr2", "GET /cr2", "GET /act_1/ads@2", "GET /act_1/ads@4", "GET /cr5", "GET /act_2/ads@"}) {
 			t.Fatalf("reads = %v", reads)
 		}
 	})
@@ -683,20 +692,27 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 			q, _ := url.ParseQuery(query)
 			switch {
 			case path == "GET /act_1/ads" || path == "GET /act_2/ads":
-				reads = append(reads, path+"@"+q.Get("after")+" "+strings.TrimPrefix(q.Get("fields"), "creative{"+metaAdsObjectOf("ad_creatives").fields))
+				what := q.Get("fields")
+				switch {
+				case strings.Contains(what, ",template_url,"):
+					what = "whole"
+				case strings.HasSuffix(what, ",asset_feed_spec}"):
+					what = "before"
+				}
+				reads = append(reads, path+"@"+q.Get("after")+" "+what)
 			case strings.HasPrefix(path, "GET /cr"):
 				reads = append(reads, path)
 			}
 		}
-		if !slices.Equal(reads, []string{"GET /act_1/ads@ }", "GET /act_1/ads@ creative{id}", "GET /cr1", "GET /cr2",
-			"GET /act_1/ads@2 }", "GET /act_1/ads@4 }", "GET /cr5", "GET /act_2/ads@ }"}) {
+		if !slices.Equal(reads, []string{"GET /act_1/ads@ whole", "GET /act_1/ads@ before", "GET /act_1/ads@ creative{id}", "GET /cr1", "GET /cr2", "GET /cr2",
+			"GET /act_1/ads@2 whole", "GET /act_1/ads@4 whole", "GET /cr5", "GET /act_2/ads@ whole"}) {
 			t.Fatalf("reads = %v", reads)
 		}
 	})
-	t.Run("a page Meta refuses for another reason fails the table without a second read", func(t *testing.T) {
+	t.Run("a page Meta refuses for another reason fails the table without a read by ids", func(t *testing.T) {
 		f.mu.Lock()
 		f.calls = nil
-		f.replies["GET /act_1/ads"] = []metaReply{{status: 400, body: metaError(200, 0, "Permissions error")}}
+		f.replies["GET /act_1/ads"] = slices.Repeat([]metaReply{{status: 400, body: metaError(200, 0, "Permissions error")}}, 2)
 		f.mu.Unlock()
 		_, err := k.Sync(ctx, src, Table{Name: "ad_creatives"}, &rowSink{})
 		if !strings.HasPrefix(metaRefusal(err), "the system user can't read the ad creatives of ad account act_1") {
@@ -704,14 +720,14 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if n := len(slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return !strings.HasPrefix(c, "GET /act_1/ads?") })); n != 1 {
+		if n := len(slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return !strings.HasPrefix(c, "GET /act_1/ads?") })); n != 2 {
 			t.Fatalf("calls = %v", f.calls)
 		}
 	})
 	t.Run("a page refused again by its ids fails the table", func(t *testing.T) {
 		f.mu.Lock()
 		f.replies["GET /act_1/ads"] = []metaReply{{status: 400, body: metaError(100, 33, "Object does not exist")},
-			{status: 400, body: metaError(100, 0, "Invalid parameter")}}
+			{status: 400, body: metaError(100, 33, "Object does not exist")}, {status: 400, body: metaError(100, 0, "Invalid parameter")}}
 		f.mu.Unlock()
 		_, err := k.Sync(ctx, src, Table{Name: "ad_creatives"}, &rowSink{})
 		if metaRefusal(err) != "Meta refused reading the ad creatives of ad account act_1: Invalid parameter" {
@@ -720,7 +736,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 	})
 	t.Run("a creative read by itself that fails otherwise fails the table", func(t *testing.T) {
 		f.mu.Lock()
-		f.replies["GET /cr2"] = []metaReply{{status: 400, body: metaError(100, 0, "Invalid parameter")}}
+		f.replies["GET /cr2"] = slices.Repeat([]metaReply{{status: 400, body: metaError(100, 0, "Invalid parameter")}}, 2)
 		f.mu.Unlock()
 		_, err := k.Sync(ctx, src, Table{Name: "ad_creatives"}, &rowSink{})
 		if metaRefusal(err) != "Meta refused reading the ad creatives of ad account act_1: Invalid parameter" {
@@ -740,7 +756,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 	t.Run("a listing that fails part way fails the table", func(t *testing.T) {
 		f.mu.Lock()
 		f.replies["GET /act_1/campaigns"] = []metaReply{{status: 200, body: `{"data":[{"id":"c1"}],"paging":{"cursors":{"after":"1"},"next":"https://x"}}`},
-			{status: 400, body: metaError(100, 0, "Invalid parameter")}}
+			{status: 400, body: metaError(100, 0, "Invalid parameter")}, {status: 400, body: metaError(100, 0, "Invalid parameter")}}
 		f.mu.Unlock()
 		_, err := k.Sync(ctx, src, Table{Name: "campaigns"}, &rowSink{})
 		if metaRefusal(err) != "Meta refused reading the campaigns of ad account act_1: Invalid parameter" {

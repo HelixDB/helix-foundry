@@ -372,7 +372,7 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)
 		metaAccountObjects(f)
-		f.replies["GET /act_2/adspixels"] = []metaReply{{status: 403, body: metaError(200, 0, "(#200) Requires business_management permission to manage the object")}}
+		f.replies["GET /act_2/adspixels"] = slices.Repeat([]metaReply{{status: 403, body: metaError(200, 0, "(#200) Requires business_management permission to manage the object")}}, 2)
 		f.replies["GET /act_1/instagram_accounts"] = []metaReply{{status: 400, body: metaError(100, 0, "(#100) Tried accessing nonexisting field (is_published)")}}
 		d, err := f.serve().Discover(ctx, metaSource(settings))
 		if err != nil {

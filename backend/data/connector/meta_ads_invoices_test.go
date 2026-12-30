@@ -75,14 +75,15 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		t.Fatal("invoice paging did not carry the cursor, invoice type and history bound")
 	}
 
-	f.replies[edge] = []metaReply{first, {status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
+	denied := metaReply{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}
+	f.replies[edge] = []metaReply{first, denied, denied}
 	if _, err := k.Sync(ctx, src, table, &rowSink{}); err == nil || !strings.Contains(err.Error(), "billing permission required") {
 		t.Fatalf("later page's refusal must fail the full read: %v", err)
 	}
 
 	for _, forSync := range []bool{false, true} {
 		src.ForSync = forSync
-		f.replies[edge] = []metaReply{{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
+		f.replies[edge] = []metaReply{denied, denied}
 		d, err := k.Discover(ctx, src)
 		if err != nil || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
 			return u.Name == table.Name && strings.Contains(u.Reason, "billing permission required")

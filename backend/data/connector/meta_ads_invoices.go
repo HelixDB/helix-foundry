@@ -13,6 +13,9 @@ import (
 
 const metaAdsInvoiceTableName = "ad_invoices"
 
+// metaAdsInvoiceNewer are the invoices' newer fields, as a metaAdsObject's.
+const metaAdsInvoiceNewer = ",billed_amount_details,advertiser_name,entity,liability_type,payment_term"
+
 var metaAdsInvoiceTextFields = []string{
 	"invoice_date", "billing_period", "amount", "currency", "due_date", "payment_status",
 	"advertiser_name", "entity", "liability_type", "payment_term",
@@ -60,7 +63,7 @@ func (c *metaAdsClient) invoices(ctx context.Context, accounts []metaAdsAccount,
 		path := "/" + business + "/business_invoices"
 		for _, kind := range []string{"INV", "CM"} {
 			query := url.Values{
-				"fields":           {"id,invoice_id,ad_account_ids,amount_due,billed_amount_details," + strings.Join(metaAdsInvoiceTextFields, ",")},
+				"fields":           {"id,invoice_id,ad_account_ids,invoice_date,billing_period,amount,currency,due_date,amount_due,payment_status" + metaAdsInvoiceNewer},
 				"type":             {kind},
 				"issue_start_date": {start.Format(time.DateOnly)},
 				"issue_end_date":   {metaAdsDay(metaAdsNow()).AddDate(0, 0, 1).Format(time.DateOnly)},
