@@ -151,6 +151,26 @@ func TestBuildIDsAndKeys(t *testing.T) {
 	}
 }
 
+// Both reads of a load's reviews ask for all a held value's card is built
+// from: without its value, HoldsValue takes none of them.
+func TestReadsHeldValues(t *testing.T) {
+	documents, err := reviewcards.ReadQuery("load-1", []string{"doc-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey, err := reviewcards.ReviewsByKeyQuery("load-1", []string{"r-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range [][]byte{documents, byKey} {
+		for _, field := range []string{"review_key", "reason", "type", "entity_key", "prop", "value", "claim_key", "section", "start", "end"} {
+			if !strings.Contains(string(query), `"`+field+`"`) {
+				t.Errorf("no %s in the read %s", field, query)
+			}
+		}
+	}
+}
+
 func TestShuffleIsTheLoadsHashUnit(t *testing.T) {
 	id := reviewcards.NameID("Customer", "D", "globex")
 	if got, want := float64(reviewcards.Shuffle("L", id))/(1<<32), reviewcards.HashUnit("L", "order", fmt.Sprintf("%x", id[:])); got != want {
