@@ -86,7 +86,7 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   `pagination.has_more` path returns `true`; `false` ends the read.
   Repeated cursors and duplicate keys fail. For APIs with inclusive
   cursors, `allow_boundary_overlap` skips identical leading rows that match
-  the end of the immediately preceding page in the same order. Changed rows
+  the end of the last page with rows in the same order. Changed rows
   and repeats after the first new row fail.
 - For numbered pages set `pagination.page_param`, `page_path`, and
   `total_pages`. Foundry requests pages starting at 1. The response must

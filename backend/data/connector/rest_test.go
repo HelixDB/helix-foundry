@@ -754,6 +754,7 @@ func TestRESTPageBoundaryOverlap(t *testing.T) {
 		{name: "skipped end of suffix", second: b + "," + c + "," + f},
 		{name: "partial suffix at end of read", second: b + "," + c},
 		{name: "repeat from older page", second: e + "," + f, third: a},
+		{name: "empty page before the overlap", third: d + "," + e + "," + f, want: []string{a, b, c, d, e, f}},
 		{name: "overlap disabled", second: e + "," + f, disabled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

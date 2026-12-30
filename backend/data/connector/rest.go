@@ -1217,7 +1217,9 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 		if len(remaining) != 0 {
 			return restChanged(stream.Name, "it repeats a row key")
 		}
-		previous = current
+		if len(current) != 0 { // An empty page leaves the one before as the boundary.
+			previous = current
+		}
 		if totalRows >= 0 && (len(keys) > totalRows || !page.more && len(keys) != totalRows) {
 			return restChanged(stream.Name, "its total row count does not match its rows")
 		}
