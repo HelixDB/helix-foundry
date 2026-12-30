@@ -33,6 +33,8 @@ type passWriter struct {
 	// (KeepUnwrittenOf).
 	before        time.Time
 	beforeColumns []string
+	beforeScope   string
+	beforeValues  map[string]time.Time
 	parent        *passWriter
 	parentColumn  string
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
@@ -95,6 +97,18 @@ func (w *passWriter) KeepUnwrittenBefore(at time.Time, columns ...string) error 
 		return err
 	}
 	w.before, w.beforeColumns = at, columns
+	return nil
+}
+
+// KeepUnwrittenBeforeFor keeps old rows before the cutoff for their scope
+// value. The caller fills cutoffs during the read; keepStored uses it after.
+func (w *passWriter) KeepUnwrittenBeforeFor(column, scope string, cutoffs map[string]time.Time) error {
+	if err := w.KeepUnwritten(); err != nil {
+		return err
+	}
+	w.beforeColumns = []string{column}
+	w.beforeScope = scope
+	w.beforeValues = cutoffs
 	return nil
 }
 
@@ -234,7 +248,18 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // kept (KeepUnwrittenOf); with neither, every one.
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	switch {
-	case !w.before.IsZero():
+	case !w.before.IsZero() || w.beforeValues != nil:
+		before := w.before
+		if w.beforeValues != nil {
+			var value string
+			if err := json.Unmarshal(fields[w.beforeScope], &value); err != nil {
+				return false, nil
+			}
+			var ok bool
+			if before, ok = w.beforeValues[value]; !ok {
+				return false, nil
+			}
+		}
 		for _, column := range w.beforeColumns {
 			var text string
 			if json.Unmarshal(fields[column], &text) != nil {
@@ -243,9 +268,9 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			at, err := connector.ParseRowTime(text)
 			if err != nil {
 				// A date is that day in the window's timezone, which before carries.
-				at, err = time.ParseInLocation(time.DateOnly, text, w.before.Location())
+				at, err = time.ParseInLocation(time.DateOnly, text, before.Location())
 			}
-			if err == nil && at.Before(w.before) {
+			if err == nil && at.Before(before) {
 				return true, nil
 			}
 		}
