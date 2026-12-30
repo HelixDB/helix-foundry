@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as toml from "smol-toml";
+import acme from "../../backend/onboarding/sample/acme.json";
 import fixture from "../../mock/fixtures/agent-bundle-contracts.json";
+import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { db, resetState, config } from "../../mock/state";
 import { routes } from "../../mock/routes";
 import {
@@ -20,6 +22,7 @@ import {
   removeMapping,
 } from "@/web/areas/ontology/edit-model";
 import { readAgentBundle } from "@/web/areas/ontology/model";
+import { renderSubgraph } from "@/web/areas/ontology/subgraphs";
 import { salesGraphBundle } from "../../mock/fixtures/sales-graph";
 import { sourceId } from "../../mock/routes/ontology-agent";
 import type * as wfe from "@/shared/wfe";
@@ -522,8 +525,49 @@ describe("mock engine boundary", () => {
     expect(Object.keys(b.items)).not.toEqual(
       expect.arrayContaining(["type.Invoice"]),
     );
+    // Its only constraint went, and the table that held it.
+    expect(toml.parse(b.ontologyToml)).not.toHaveProperty("constraints");
     // The parent is as it was.
     expect(editItems(bundle)).toHaveProperty(["type.Invoice"]);
+  });
+  it("removes a link with the parts listed apart", () => {
+    const { edits } = removeMapping(readAgentBundle(acme), [], "invoices")!,
+      r = reviseDefinition(acme, edits, "none");
+    expect(r.status).toBe("revised");
+    const parts = (items: object) =>
+      Object.keys(items).filter((id) => id.startsWith("link.invoice_for"));
+    expect(parts(readAgentBundle(acme).items)).toHaveLength(3);
+    expect(parts(readAgentBundle(r.definition).items)).toEqual([]);
+  });
+  it("takes a subgraph's table only to drop exports of what goes", () => {
+    const split = splitDefinition(fixture as any, {
+        ...CONTRACTS_SPLIT,
+        subgraphs: {
+          ...CONTRACTS_SPLIT.subgraphs,
+          billing: {
+            ...CONTRACTS_SPLIT.subgraphs!.billing,
+            exports: ["Invoice"],
+          },
+        },
+      }).definition,
+      b = readAgentBundle(split),
+      { edits } = removeMapping(b, [], "invoices")!,
+      put = edits.find((e) => e.put)!;
+    expect(put.put!.itemId).toBe("subgraph.billing");
+    expect(reviseDefinition(split, edits, "none").status).toBe("revised");
+    // Left as it was, nothing of it may be put.
+    const billing =
+        b.layout.kind === "split" &&
+        b.layout.subgraphs.find((s) => s.name === "billing"),
+      same = {
+        put: {
+          itemId: "subgraph.billing",
+          toml: billing ? renderSubgraph(billing) : "",
+        },
+      };
+    expect(reviseDefinition(split, [same], "none").findings).toContainEqual(
+      expect.objectContaining({ code: "EditNotAllowed" }),
+    );
   });
   it("refuses a removal that leaves a reference behind, naming each", () => {
     const r = reviseDefinition(

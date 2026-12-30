@@ -287,11 +287,7 @@ export function leftBehind(files: Files, gone: readonly string[]): Taken[] {
     const more = referring(left, went(files, left, ids)).filter(
       (t) => !ids.includes(t.itemId),
     );
-    if (!more.length)
-      // A link or relation goes with its declarations.
-      return taken.filter(
-        (t) => !ids.some((id) => t.itemId.startsWith(`${id}.`)),
-      );
+    if (!more.length) return taken;
     taken.push(...more);
   }
 }

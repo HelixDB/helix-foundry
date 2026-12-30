@@ -129,6 +129,23 @@ describe("what goes with a mapping", () => {
   it("keeps what another mapping or a document route also fills", () => {
     expect(removal.goesWith(SHOP, ["couriers"])).toEqual([]);
   });
+  it.each([
+    ["type", `[extractions.notes.types.Site]\nprops = []`, "type.Site"],
+    ["link", `[extractions.notes]\nlinks = ["near"]`, "link.near"],
+  ])("keeps a %s a document route alone also fills", (_, route, kept) => {
+    const sites = files(
+      `[types.Site]\n[links.near]\nfrom = "Site"\nto = "Site"`,
+      `[mappings.shops]
+links = [{ link = "near", from = "site", to = "site" }]
+[mappings.shops.bind.site]
+type = "Site"
+missing = "create"
+${route}`,
+    );
+    expect(
+      removal.goesWith(sites, ["shops"]).map((t) => t.itemId),
+    ).not.toContain(kept);
+  });
   it("leaves alone what nothing filled before", () => {
     // Region has no source, and is no worse off.
     for (const m of ["orders", "lines", "refunds", "couriers"])
@@ -178,6 +195,71 @@ work_history = { link = "worked_at" }`,
     ]);
     // Work history still names the employers.
     expect(removal.goesWith(people, ["companies"])).toEqual([]);
+    // A mapping that only looks people up makes none of them.
+    const badges = {
+      ...people,
+      mappings: {
+        ...people.mappings,
+        mappings: {
+          ...(people.mappings.mappings as object),
+          badges: { bind: { person: { type: "Person", missing: "report" } } },
+        },
+      },
+    };
+    expect(removal.goesWith(badges, ["people"]).map((t) => t.itemId)).toContain(
+      "enrichment.people",
+    );
+  });
+});
+
+describe("what refers to an item", () => {
+  const refer = (f: removal.Files, id: string) =>
+    removal
+      .referring(removal.without(f, id)!, new Map([[id, id]]))
+      .map((t) => [t.itemId, t.why]);
+  it.each([
+    ["link.line_of", "mapping.lines", "It states line_of."],
+    ["type.Courier", "extraction.notes", "It reads documents for Courier."],
+    [
+      "link.carried_by",
+      "extraction.notes",
+      "It reads documents for carried_by.",
+    ],
+    [
+      "link.refunded_by",
+      "link.refund_of.inverse_of",
+      "It reverses refunded_by.",
+    ],
+  ])("%s: %s", (id, itemId, why) =>
+    expect(refer(SHOP, id)).toContainEqual([itemId, why]),
+  );
+  it("names the People enrichment item of a type, and a subgraph's exports", () => {
+    const people = files(
+      `[types.Person]\n[subgraphs.staff]\nexports = ["Person"]`,
+      `[enrichments.people]\ntype = "Person"`,
+    );
+    expect(refer(people, "type.Person")).toEqual([
+      ["enrichment.people", "It enriches Person."],
+      ["subgraph.staff", "It stops exporting Person."],
+    ]);
+  });
+  it("leaves what reads a predicate another rule still derives", () => {
+    const rules = files(
+      `[types.Order]
+[rules.late]
+datalog = "urgent(o) :- Order(o), late(o, true)."
+[rules.large]
+datalog = "urgent(o) :- Order(o), large(o, true)."
+[constraints.watched]
+datalog = "violation(o) :- urgent(o)."`,
+      "",
+    );
+    expect(removal.leftBehind(rules, ["rule.late"])).toEqual([]);
+    expect(
+      removal
+        .leftBehind(rules, ["rule.late", "rule.large"])
+        .map((t) => t.itemId),
+    ).toEqual(["constraint.watched"]);
   });
 });
 
@@ -188,6 +270,7 @@ describe("the files without an item", () => {
     "cq.CQ1.path",
     "gap.G1",
     "link.refund_of.implies.touched",
+    "link.carried_by.implies.line_of",
     "link.touched.inverse_of",
     "rule.big.datalog",
     "type.constructor",
@@ -323,6 +406,19 @@ describe("removing a mapping from a draft", () => {
         removes(edit.removeMapping(contractsBundle, [], "invoices")!.edits),
       ),
     );
+  });
+  it("brings back both mappings for an item each one's removal takes", () => {
+    const bundle = readAgentBundle({
+        ...contracts,
+        ontology_toml: `[types.Order]\n[types.Site]\n[rules.shipped]\ndatalog = "shipped(o, s) :- Order(o), Site(s)."`,
+        mappings_toml: `[mappings.orders.bind.order]\ntype = "Order"\n[mappings.sites.bind.site]\ntype = "Site"`,
+      }),
+      both = ["orders", "sites"].reduce(
+        (e, m) => edit.removeMapping(bundle, e, m)!.edits,
+        [] as wfe.OntologyEdit[],
+      );
+    expect(removes(both)).toContain("rule.shipped");
+    expect(edit.undoEdit(bundle, both, "rule.shipped")).toEqual([]);
   });
   it("undoes one of many removals from a large draft at once", () => {
     const names = Array.from({ length: 200 }, (_, i) => i),
