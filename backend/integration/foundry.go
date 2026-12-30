@@ -272,7 +272,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
 				"documents can be absent though the load holds documents: its description says when. "+
 				"sources says how fresh each connector behind its tables is (when the load's snapshots and the connector's newest were synced, its newest sync and any problem): "+
-				"read it to say how current the data is before stating a figure; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
+				"read it to say how current the data is before stating a figure, and each table's coverage and short to say which days it holds and where rows are missing; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
 				"A load runs for several minutes, and a new database's first may wait up to 15 more minutes for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,

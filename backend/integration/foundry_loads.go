@@ -160,7 +160,16 @@ func FoundryLoadSources(load *foundryv1.FoundryLoad) []FoundryLoadSourceOutput {
 			if t.GetConnectorId() != c.GetConnectorId() {
 				continue
 			}
-			source.Tables = append(source.Tables, FoundryLoadTableOutput{Table: t.GetTable(), SyncedAt: protoTimestamp(t.GetSyncedAt())})
+			table := FoundryLoadTableOutput{Table: t.GetTable(), SyncedAt: protoTimestamp(t.GetSyncedAt()), Coverage: "unknown"}
+			if t.GetCoveredFrom() != "" {
+				table.Coverage, table.CoveredFrom, table.CoveredThrough = "known", t.GetCoveredFrom(), t.GetCoveredThrough()
+			}
+			for _, short := range t.GetShort() {
+				table.Short = append(table.Short, FoundryLoadShortfallOutput{
+					Period: short.GetPeriod(), CountedTable: short.GetCountedTable(), SourceCount: short.SourceCount, ReadCount: short.ReadCount,
+				})
+			}
+			source.Tables = append(source.Tables, table)
 			if at := t.GetSyncedAt(); at != nil && (held.IsZero() || at.AsTime().Before(held)) {
 				held = at.AsTime()
 			}

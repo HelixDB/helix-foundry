@@ -445,10 +445,24 @@ type FoundryLoadSourceOutput struct {
 	Pushed           bool                       `json:"pushed,omitempty" jsonschema:"It syncs as its source sends data, never on an interval."`
 }
 
-// FoundryLoadTableOutput is one table a load holds, and the sync its snapshot is of.
+// FoundryLoadTableOutput is one table a load holds: the sync its snapshot is of, the days it
+// covers and the periods it is short of rows in.
 type FoundryLoadTableOutput struct {
 	Table    string `json:"table"`
 	SyncedAt string `json:"synced_at,omitempty" jsonschema:"When the sync that wrote the snapshot the load holds finished (RFC 3339); absent when Helix did not record it."`
+	Coverage string `json:"coverage" jsonschema:"known: covered_from and covered_through say which days the load holds of the table. unknown: Helix does not know them, as for a table read as it stands rather than by date; that does not say days are missing, so don't state a range for its figures."`
+	// CoveredFrom and CoveredThrough are set only when Coverage is known.
+	CoveredFrom    string                       `json:"covered_from,omitempty" jsonschema:"The first day (YYYY-MM-DD, in the source's own days) Helix asked the source for. A figure over earlier days leaves them out: say so."`
+	CoveredThrough string                       `json:"covered_through,omitempty" jsonschema:"The last day (YYYY-MM-DD, included) Helix asked the source for: it does not promise that the source had delivered everything by then, as reports settle over days."`
+	Short          []FoundryLoadShortfallOutput `json:"short,omitempty" jsonschema:"The periods the source counted more rows of than Helix read, when the table was last read in full before the snapshot the load holds: figures over them are too low, so say so. Absent when none was found or the source gives no count, which does not prove that nothing is missing."`
+}
+
+// FoundryLoadShortfallOutput is a period a table is short of rows in.
+type FoundryLoadShortfallOutput struct {
+	Period       string `json:"period" jsonschema:"By the rows' dates at the source, such as 2026-10 or before 2026-10."`
+	CountedTable string `json:"counted_table,omitempty" jsonschema:"The table whose rows were counted: this one, or the one it is read with, whose missing rows take its own along. Absent, with both counts, when the caller can't read that table."`
+	SourceCount  *int64 `json:"source_count,omitempty" jsonschema:"How many rows the source counted in the period."`
+	ReadCount    *int64 `json:"read_count,omitempty" jsonschema:"How many of them Helix read."`
 }
 
 // FoundryLoadLastSyncOutput is a connector's newest sync, without its own words.
