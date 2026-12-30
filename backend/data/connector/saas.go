@@ -295,9 +295,34 @@ func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*ht
 // starts work could do it twice; 501 and 505 never change.
 func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
 	build func() (*http.Request, error)) (int, http.Header, []byte, error) {
+	return fetchLimitedGated(ctx, client, least, forbidden, build, nil)
+}
+
+// gate admits an attempt and receives its rate-limit wait on release.
+// A serial admission keeps the turn across retries.
+func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
+	build func() (*http.Request, error), gate func(context.Context) (func(time.Duration), bool, error)) (int, http.Header, []byte, error) {
+	gated := gate != nil
+	var finalWait time.Duration
 	for attempt := 0; ; attempt++ {
+		var release func(time.Duration)
+		if gate != nil {
+			done, serial, err := gate(ctx)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+			if serial {
+				defer func() { done(finalWait) }()
+				gate = nil
+			} else {
+				release = done
+			}
+		}
 		req, err := build()
 		if err != nil {
+			if release != nil {
+				release(0)
+			}
 			return 0, nil, nil, err
 		}
 		res, err := client.Do(req.WithContext(ctx))
@@ -305,8 +330,15 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 		if err == nil {
 			body, err = io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 			res.Body.Close()
+			// A 429 stands, with its wait, though its body breaks off.
+			if res.StatusCode == http.StatusTooManyRequests && ctx.Err() == nil {
+				err = nil
+			}
 		}
 		if err != nil {
+			if release != nil {
+				release(0)
+			}
 			if err = resend(ctx, req, attempt, err); err == nil {
 				continue
 			}
@@ -322,13 +354,27 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 				retryAfter = strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10)
 			}
 		}
-		if !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter) {
+		handBack := !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter)
+		// The gate also needs the wait of a rate limit handed back.
+		var wait time.Duration
+		if !handBack || limited && gated {
+			wait = retryBackoff(attempt, retryAfter)
+		}
+		if release != nil {
+			if limited {
+				release(wait)
+			} else {
+				release(0)
+			}
+		}
+		if handBack {
+			finalWait = wait
 			return status, res.Header, body, nil
 		}
 		select {
 		case <-ctx.Done():
 			return 0, nil, nil, ctx.Err()
-		case <-time.After(retryBackoff(attempt, retryAfter)):
+		case <-time.After(wait):
 		}
 	}
 }

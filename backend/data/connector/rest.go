@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,11 +22,14 @@ import (
 	"github.com/helixdb/helix-foundry/backend/data/filesource"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
 	"github.com/tidwall/gjson"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
-	restReportMethod  = "REPORT_POST"
-	restPageBudget    = 1000
+	restReportMethod = "REPORT_POST"
+	restPageBudget   = 1000
+	// restChildren is how many parents' children are read at once.
+	restChildren      = 4
 	restMaxPageBudget = 10000
 	restConfigLimit   = 64 << 10
 	// restMaxColumns bounds the columns one table's definition names, and
@@ -749,7 +753,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if history && !sliced {
 		r.from = s.Window.history
 	}
-	for _, parent := range parents {
+	readChild := func(ctx context.Context, r *restRead, parent parentRow) error {
 		// The keys of this parent's rows, across the parts.
 		seen := map[[16]byte]bool{}
 		walk := func() error {
@@ -775,13 +779,33 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 			})
 		}
 		if sliced {
-			err = r.parts(end, walk)
-		} else {
-			err = walk()
+			return r.parts(end, walk)
 		}
-		if err != nil {
-			return nil, err
+		return walk()
+	}
+	if sliced {
+		// parts moves the read's window, so one parent at a time.
+		for _, parent := range parents {
+			if err := readChild(ctx, &r, parent); err != nil {
+				return nil, err
+			}
 		}
+		return r.withFields(tables), nil
+	}
+	r.childGate = &restChildGate{changed: make(chan struct{})}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(restChildren)
+	for _, parent := range parents {
+		if gctx.Err() != nil {
+			break
+		}
+		g.Go(func() error { return readChild(gctx, &r, parent) })
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return r.withFields(tables), nil
 }
@@ -837,6 +861,10 @@ type restRead struct {
 	src      Source
 	settings restSettings
 	from, to time.Time
+	// mu guards budget, the token and, with the writers, each row, while
+	// children are read at once.
+	mu        *sync.Mutex
+	childGate *restChildGate
 	// budget is how many more pages the read may ask for.
 	budget int
 	// sliced is a read of a history in parts, any of which may hold no rows.
@@ -905,7 +933,7 @@ func (r *restRead) withFields(tables []Table) []Table {
 }
 
 func (k *restKind) read(src Source, s restSettings) restRead {
-	r := restRead{k: k, src: src, settings: s, budget: s.RequestLimit, fields: map[string]map[string]bool{}}
+	r := restRead{k: k, src: src, settings: s, mu: &sync.Mutex{}, budget: s.RequestLimit, fields: map[string]map[string]bool{}}
 	if r.budget == 0 {
 		r.budget = restPageBudget
 	}
@@ -1099,10 +1127,15 @@ func (p restPage) unlinkedWarnings(table string) []string {
 // out wrong fails after its rows were given: a failed read publishes nothing.
 func (r *restRead) page(ctx context.Context, s restStream, path string, number int, cursor url.Values, emit func(restRow) error) (restPage, error) {
 	page := restPage{totalRows: -1}
-	if r.budget == 0 {
+	r.mu.Lock()
+	spentBudget := r.budget == 0
+	if !spentBudget {
+		r.budget--
+	}
+	r.mu.Unlock()
+	if spentBudget {
 		return page, restBudgetExhausted()
 	}
-	r.budget--
 	bounds := restBounds{from: r.from.Format(time.DateOnly), to: r.to.Format(time.DateOnly), through: r.to.AddDate(0, 0, -1).Format(time.DateOnly)}
 	if w := r.settings.Window; w != nil && w.Format != "" {
 		from, to := w.instant(r.from), w.instant(r.to)
@@ -1130,8 +1163,14 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			body = bounds.body(body)
 		}
 	}
+	var gate func(context.Context) (func(time.Duration), bool, error)
+	if r.childGate != nil {
+		gate = r.childGate.acquire
+	}
+	// token is the one the last send used.
+	var token string
 	send := func() (int, http.Header, []byte, error) {
-		return fetchLimited(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
+		return fetchLimitedGated(ctx, r.k.http, time.Minute, nil, func() (*http.Request, error) {
 			req, err := http.NewRequest(method, target, bytes.NewReader(body))
 			if err != nil {
 				return nil, err
@@ -1149,7 +1188,7 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 				user, password, _ := strings.Cut(r.src.Secret, ":")
 				req.SetBasicAuth(user, password)
 			case "oauth2":
-				req.Header.Set("Authorization", "Bearer "+r.token)
+				req.Header.Set("Authorization", "Bearer "+token)
 			case "hmac_sha256":
 				var signed []byte
 				if method == http.MethodPost {
@@ -1160,17 +1199,29 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 				req.Header.Set("Authorization", "Bearer "+r.src.Secret)
 			}
 			return req, nil
-		})
+		}, gate)
 	}
-	if r.settings.Token != nil && !time.Now().Before(r.renew) {
-		if err := r.signIn(ctx); err != nil {
+	// signIn renews the token once it is due, or if stale is still the one.
+	signIn := func(stale string) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !time.Now().Before(r.renew) || stale != "" && stale == r.token {
+			if err := r.signIn(ctx); err != nil {
+				return err
+			}
+		}
+		token = r.token
+		return nil
+	}
+	if r.settings.Token != nil {
+		if err := signIn(""); err != nil {
 			return page, err
 		}
 	}
 	status, header, response, err := send()
 	// A token can be revoked before it expires: sign in again, once.
 	if r.settings.Token != nil && err == nil && status == http.StatusUnauthorized {
-		if err := r.signIn(ctx); err != nil {
+		if err := signIn(token); err != nil {
 			return page, err
 		}
 		status, header, response, err = send()
@@ -1216,6 +1267,8 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 			return false
 		}
 		page.rows++
+		r.mu.Lock()
+		defer r.mu.Unlock()
 		var row restRow
 		if row, err = r.row(s, paths, item, &projected); err == nil {
 			err = emit(row)
