@@ -2147,8 +2147,8 @@ export function LoadPage({ loadId }: { loadId: string }) {
           >
             {leftOut.examples.length > 0 && (
               <ul className="on-left-out" aria-label="Why, for a few of them">
-                {leftOut.examples.map((e) => (
-                  <li key={e}>
+                {leftOut.examples.map((e, i) => (
+                  <li key={i}>
                     <Ticked text={e} />
                   </li>
                 ))}
