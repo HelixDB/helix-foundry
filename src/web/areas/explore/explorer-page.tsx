@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Database } from "lucide-react";
@@ -86,6 +93,8 @@ function LoadExplorer({
   onSelectNode,
   syncUrl,
   loads,
+  listedAt,
+  relist,
 }: {
   frame: DatabaseExplorerProps["frame"];
   load: FoundryLoad;
@@ -93,6 +102,9 @@ function LoadExplorer({
   onSelectNode?: (node: GraphNode | null) => void;
   syncUrl: boolean;
   loads: readonly FoundryLoad[];
+  /** When `loads` was read, and reads it again. */
+  listedAt: number;
+  relist: () => void;
 }) {
   const { id: ws, slug, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
@@ -112,6 +124,8 @@ function LoadExplorer({
     ontology.currentVersionId ||
     "";
   const listed = loads.find((l) => l.id === load.id);
+  // Bumped when the graph that came back turned out older than the load.
+  const [round, again] = useReducer((n: number) => n + 1, 0);
   const { naming } = useNaming(versionId);
   // A version split into subgraphs lists its labels by subgraph.
   const labelGroups = useMemo(() => groupsOf(naming) ?? undefined, [naming]);
@@ -203,7 +217,7 @@ function LoadExplorer({
     );
   return (
     <DatabaseExplorer
-      key={`${tenantId}|${load.id}`}
+      key={`${tenantId}|${load.id}|${round}`}
       frame={frame}
       target={target}
       scope={scope}
@@ -231,6 +245,9 @@ function LoadExplorer({
               graphs,
               key: `${tenantId}|${load.id}|${versionId}`,
               revision: listed ? jobsSeen([listed]).done.join() : null,
+              listedAt,
+              relist,
+              onStale: again,
             }
           : undefined
       }
@@ -367,6 +384,8 @@ function GraphPage() {
                 frame={{ kind: "side" }}
                 load={choice.load}
                 loads={loads}
+                listedAt={selection.listedAt}
+                relist={selection.retry}
                 focus={focus.a}
                 onSelectNode={follow("a")}
                 syncUrl
@@ -384,6 +403,8 @@ function GraphPage() {
                 frame={{ kind: "side" }}
                 load={compare}
                 loads={loads}
+                listedAt={selection.listedAt}
+                relist={selection.retry}
                 focus={focus.b}
                 onSelectNode={follow("b")}
                 syncUrl={false}
@@ -405,6 +426,8 @@ function GraphPage() {
         frame={{ kind: "page", header: top }}
         load={choice.load}
         loads={loads}
+        listedAt={selection.listedAt}
+        relist={selection.retry}
         syncUrl
       />
     </div>

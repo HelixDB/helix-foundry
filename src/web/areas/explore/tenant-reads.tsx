@@ -23,9 +23,10 @@ import { KeptGraphs } from "./explorer/lib/kept-graphs";
 import { useWorkspace } from "../../ui";
 
 // The gateway limits how often a database is read, by the workspace's plan
-// (the ontology's queryLimit), whoever reads it. So every page of an ontology reads its database through one
-// limiter: both Explorer canvases (compare draws two), Records, an entity's
-// and a document's view, the compare diff and the Loads page's counts. The
+// (the ontology's queryLimit), whoever reads it. So every page of an
+// ontology reads its database through one limiter: both Explorer canvases
+// (compare draws two), Records, an entity's and a document's view, the
+// compare diff and the Loads page's counts. The
 // ontology's scope (../ontology/scope.tsx) provides it per database, built
 // on the database's target with its creation time, so a read of a database
 // still starting fails as "starting" (./database-query.ts).

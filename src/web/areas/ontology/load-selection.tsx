@@ -46,6 +46,8 @@ export type LoadSelection = {
   unlisted: Error | null;
   /** Reads the loads list again. */
   retry: () => void;
+  /** When the loads list was last read (0 before). */
+  listedAt: number;
   choice: LoadChoice;
   /** What reads cover; null while it can't be known (no load, missing, the list unread). */
   scope: Scope | null;
@@ -165,6 +167,7 @@ export function useLoadSelection({
     failed,
     unlisted,
     retry,
+    listedAt: query.dataUpdatedAt,
     choice,
     scope,
     versionId,

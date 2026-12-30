@@ -362,12 +362,15 @@ export type SeedingState = {
   probes: Map<number, SeedProbe>;
   expanded: Set<number>;
   frontier: GraphNode[];
+  /** The first view has its rings: only the edges among them may be left to read. */
+  ringed: boolean;
 };
 
 export const newSeedingState = (): SeedingState => ({
   probes: new Map(),
   expanded: new Set(),
   frontier: [],
+  ringed: false,
 });
 
 type Failure = Extract<DatabaseQueryResult, { ok: false }>;
@@ -396,11 +399,12 @@ export interface SeedingIO {
 }
 
 /**
- * Probes the nodes not probed yet, `size` per read; false when stale. A batch that runs slow likely met hubs, so the rest stay
- * unknown, and unknown nodes are never read around or connected. A large
- * node alone doesn't stop it, as it does the explorer's own probing: the
- * seeds' candidates and a ring mix types, so the nodes after one aren't
- * likely more of the same.
+ * Probes the nodes not probed yet, `size` per read; false when stale. A
+ * batch that runs slow likely met hubs, so the rest stay unknown, and
+ * unknown nodes are never read around or connected. A large node alone
+ * doesn't stop it, as it does the explorer's own probing: the seeds'
+ * candidates and a ring mix types, so the nodes after one aren't likely
+ * more of the same.
  */
 export async function probeAll(
   io: SeedingIO,
@@ -438,8 +442,7 @@ export async function probeAll(
 
 /**
  * Counts the edges of the probed small nodes (edgeCountPlan); false when
- * stale. A failed count leaves the rest uncounted: they are not
- * connected.
+ * stale. A failed count leaves the rest uncounted: they are not connected.
  */
 export async function countAll(
   io: SeedingIO,
@@ -609,14 +612,13 @@ export async function seedView(
   const seeds = chosen.length ? chosen : placed;
   const shape = await opts.shape;
   if (!shape) return { kind: "stale" };
-  let budget = SEEDING.budget - seeds.length;
   const first = await readRing(
     io,
     state,
     layout,
     seeds,
     SEEDING.perNode,
-    budget,
+    SEEDING.budget - seeds.length,
     shape,
     { dots: placed },
   );
@@ -628,26 +630,45 @@ export async function seedView(
         (n) =>
           !state.expanded.has(n.dbId) && linked(state.probes.get(n.dbId)) > 0,
       );
-  budget -= first.length;
-  if (!(await probeAll(io, state, layout, first))) return { kind: "stale" };
-  const second = await readRing(
-    io,
-    state,
-    layout,
-    first,
-    SEEDING.outerPerNode,
-    budget,
-    shape,
+  state.ringed = first.length === 0;
+  return (await finishView(io, state, layout, shape, [...seeds, ...first]))
+    ? { kind: "seeded" }
+    : { kind: "stale" };
+}
+
+/**
+ * The rest of a first view once its first links are in, also for one its
+ * reader left then and came back to: the second ring within its budget,
+ * then the edges among `nodes`, what the canvas holds of it. False when stale.
+ */
+export async function finishView(
+  io: SeedingIO,
+  state: SeedingState,
+  layout: VersionLayout,
+  shape: NodeFetchShape,
+  nodes: readonly GraphNode[],
+): Promise<boolean> {
+  if (!state.ringed) {
+    const present = new Set(nodes.map((n) => n.dbId));
+    const frontier = state.frontier.filter((n) => present.has(n.dbId));
+    if (!(await probeAll(io, state, layout, frontier))) return false;
+    const second = await readRing(
+      io,
+      state,
+      layout,
+      frontier,
+      SEEDING.outerPerNode,
+      SEEDING.budget - nodes.length,
+      shape,
+    );
+    if (!second) return false;
+    if (second.length) state.frontier = second;
+    state.ringed = true;
+  }
+  return (
+    (await countAll(io, state, nodes)) &&
+    (await connectAll(io, state, nodes, shape))
   );
-  if (!second) return { kind: "stale" };
-  if (second.length) state.frontier = second;
-  const inner = [...seeds, ...first];
-  if (
-    !(await countAll(io, state, inner)) ||
-    !(await connectAll(io, state, inner, shape))
-  )
-    return { kind: "stale" };
-  return { kind: "seeded" };
 }
 
 /**

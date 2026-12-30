@@ -18,6 +18,7 @@ import {
   chooseSeeds,
   connectable,
   edgeCountPlan,
+  finishView,
   hubTypes,
   moreRing,
   newSeedingState,
@@ -465,6 +466,32 @@ describe("a load's first view when reads go wrong", () => {
       kind: "seeded",
     });
     expect(ring.failures[0]).toMatch(/^Load the neighbors of/);
+  });
+
+  it("ends as an unbroken one when it was left once its first links were in", async () => {
+    const whole = harness(shopDb()),
+      wholeState = newSeedingState();
+    expect(await view(whole.io, wholeState)).toEqual({ kind: "seeded" });
+    // Left at each step after the first ring: probing it, reading the second
+    // ring (every batch of it), counting edges, connecting them.
+    const linked =
+      whole.requests.findIndex((r) => JSON.stringify(r).includes('"ring_')) + 1;
+    for (let n = linked + 1; n <= whole.requests.length; n++) {
+      const h = cut(shopDb(), n, "stale"),
+        state = newSeedingState();
+      expect(await view(h.io, state), `read ${n}`).toEqual({ kind: "stale" });
+      // Back on the canvas it left, its reads answering again.
+      h.io.read = harness(shopDb()).io.read;
+      expect(
+        await finishView(h.io, state, LAYOUT, EVERYTHING, [
+          ...h.nodes.values(),
+        ]),
+      ).toBe(true);
+      expect(new Set(h.nodes.keys())).toEqual(new Set(whole.nodes.keys()));
+      for (const id of whole.edges.keys())
+        expect(h.edges.has(id), `${id} left at read ${n}`).toBe(true);
+      expect(state.frontier.length > 0).toBe(wholeState.frontier.length > 0);
+    }
   });
 
   it("stops probing a ring at a slow batch, and reads around only what it probed", async () => {

@@ -500,3 +500,72 @@ test("reads the graph again once a job on its load ended while it was left", asy
     labels.getByRole("button", { name: /^Contract node label, 1 loaded/ }),
   ).toBeVisible({ timeout: 15_000 });
 });
+
+test("reads a graph that came back again when the loads list, read behind it, says a job ended", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto(X);
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible({
+    timeout: 20_000,
+  });
+  const labels = page.getByRole("complementary", { name: "Labels" });
+  await page.getByRole("radio", { name: "Records" }).click();
+  await expect(page.getByRole("list", { name: "Types" })).toContainText(
+    "Customer64",
+  );
+
+  // Another tab uploads a contract, and this one, never focused, still holds
+  // the loads as they were.
+  const other = await page.context().newPage();
+  await uploadInData(other, [file("contract.md", CONTRACT)]);
+  await other.goto(`${X}/records`);
+  await expect(async () => {
+    await other.reload();
+    await expect(other.getByRole("list", { name: "Types" })).toContainText(
+      "Contract1",
+      { timeout: 2_000 },
+    );
+  }).toPass({ timeout: 30_000 });
+  await other.close();
+  const types = page.getByRole("list", { name: "Types" });
+  await expect(types).not.toContainText("Contract1");
+  await page.getByRole("radio", { name: "Graph" }).click();
+  await expect(
+    labels.getByRole("button", { name: /^Contract node label, 1 loaded/ }),
+  ).toBeVisible({ timeout: 15_000 });
+});
+
+test("Clear before the labels are counted leaves the canvas empty and the counts coming", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve)),
+    sent: string[] = [];
+  await page.route("**/databases:query-read", async (route) => {
+    const name = readName(route.request());
+    sent.push(name);
+    if (name === "explorer_labels") await held;
+    await route.continue();
+  });
+  await page.goto(X);
+  await expect(graph(page)).toHaveAttribute("aria-label", /: 20 nodes/, {
+    timeout: 15_000,
+  });
+  await expect.poll(() => sent).toContain("explorer_seed_probe");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(graph(page)).toHaveAttribute("aria-label", /: 0 nodes/);
+  release();
+  // The counts arrive, and nothing of the first view lands on the canvas.
+  await expect(
+    page
+      .getByRole("complementary", { name: "Labels" })
+      .getByRole("button", { name: /^Customer node label/ }),
+  ).toContainText("64");
+  await page.waitForTimeout(1_000);
+  await expect(graph(page)).toHaveAttribute("aria-label", /: 0 nodes/);
+  expect(sent).not.toContain("explorer_ring");
+});

@@ -171,9 +171,19 @@ export interface DatabaseExplorerProps {
   /**
    * Where the graph is kept when the reader leaves it, and found when they
    * come back (./lib/kept-graphs.ts): `key` names what it shows, `revision`
-   * the load's ended jobs (null while they aren't known).
+   * the load's ended jobs (null while they aren't known) as read at
+   * `listedAt`. A graph comes back by the jobs as last read, so it has them
+   * read again (`relist`), and `onStale` says one had ended meanwhile, for
+   * the page to start this explorer afresh.
    */
-  keep?: { graphs: KeptGraphs; key: string; revision: string | null };
+  keep?: {
+    graphs: KeptGraphs;
+    key: string;
+    revision: string | null;
+    listedAt: number;
+    relist: () => void;
+    onStale: () => void;
+  };
 }
 
 // The canvas only redraws for its own props; parent renders (search, inspector) shouldn't reach it.
@@ -398,6 +408,16 @@ export function DatabaseExplorer({
   const [kept] = useState(
     () => (keep && keepKey && keep.graphs.find(keepKey, keep.revision)) || null,
   );
+  const foundAt = useRef(kept ? keep?.listedAt : undefined);
+  useEffect(() => {
+    if (kept) keep?.relist();
+  }, []);
+  useEffect(() => {
+    if (!keep || !kept || foundAt.current === undefined) return;
+    if (keep.listedAt === foundAt.current) return;
+    foundAt.current = undefined;
+    if (keep.revision !== kept.graph.revision) keep.onStale();
+  }, [keep?.listedAt]);
 
   const explorer = useExplorerGraph({
     execute,

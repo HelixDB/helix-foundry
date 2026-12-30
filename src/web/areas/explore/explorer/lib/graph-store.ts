@@ -1306,6 +1306,8 @@ export function explorerReducer(
             : "error",
         bootError: action.failure,
         bootFailedAt: action.stage ?? "labels",
+        // Over: a canvas that recovers (a label page) waits for nothing of it.
+        firstView: "settled",
       };
     case "first-view":
       return state.firstView === action.at || state.firstView === "settled"
