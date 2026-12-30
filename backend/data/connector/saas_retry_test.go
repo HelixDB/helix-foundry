@@ -836,6 +836,7 @@ func TestDroppedConnectionsRepeatNoRow(t *testing.T) {
 		}
 		return rowsOf(sinks, nil)
 	}
+	orders := newAmazonFake(t).orders // the same times in every read
 	for _, kind := range []struct {
 		name string
 		// whole is a kind that passes an answer's rows on as they stream,
@@ -890,7 +891,9 @@ func TestDroppedConnectionsRepeatNoRow(t *testing.T) {
 		}},
 		{name: "amazon_seller's documents", whole: true, read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
 			amazonNoPace(t)
-			k := newAmazonFake(t).kind()
+			f := newAmazonFake(t)
+			f.orders = orders
+			k := f.kind()
 			k.files = wrap(k.files)
 			return each(k, amazonTestSource(k, t, ""), "order_items")
 		}},
