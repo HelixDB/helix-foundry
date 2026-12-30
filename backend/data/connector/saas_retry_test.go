@@ -1,17 +1,24 @@
 package connector
 
 import (
+	"archive/zip"
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -615,6 +622,11 @@ func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
 			return err
 		}
 	}
+	signedIn := &entraApp{token: &oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}}
+	// Slack's calls wait their method's interval, but the first.
+	saved := slackIntervals
+	slackIntervals = map[string]time.Duration{"users.list": 0}
+	t.Cleanup(func() { slackIntervals = saved })
 	for _, kind := range []struct {
 		name  string
 		read  call
@@ -645,6 +657,38 @@ func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
 			return err
 		}},
 		{name: "amazon_seller", partial: http.StatusOK, retries: maxRetries, read: amazon("getMarketplaceParticipations", http.MethodGet), write: amazon("createReport", http.MethodPost)},
+		{name: "google", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &googleClient{k: &googleKind{base: url, http: client}, signIn: true, vended: "token", pace: rate.NewLimiter(rate.Inf, 1)}
+			_, _, err := c.get(ctx, client, googleDrive, googleDrive.probe)
+			return err
+		}},
+		{name: "microsoft365", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &m365Client{k: &m365Kind{graph: url, http: client}, app: signedIn, pace: rate.NewLimiter(rate.Inf, 1)}
+			_, _, _, err := c.do(ctx, http.MethodPost, "/$batch", []byte(`{}`))
+			return err
+		}},
+		{name: "powerbi", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &powerbiClient{k: &powerbiKind{api: url, http: client}, app: signedIn, queries: rate.NewLimiter(rate.Inf, 1)}
+			_, _, err := c.do(ctx, http.MethodPost, "/groups/1/datasets/1/executeQueries", []byte(`{}`))
+			return err
+		}},
+		{name: "notion", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &notionClient{k: &notionKind{base: url, http: client}, pace: rate.NewLimiter(rate.Inf, 1), queries: rate.NewLimiter(rate.Inf, 1)}
+			_, _, err := c.do(ctx, "/v1/search", nil, map[string]any{"page_size": 100})
+			return err
+		}},
+		{name: "apollo", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &apolloClient{base: url, http: client, minuteSpent: map[string]bool{}}
+			_, _, _, err := c.do(ctx, http.MethodPost, "/api/v1/contacts/search", nil, nil)
+			return err
+		}},
+		{name: "slack's app", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			_, _, _, err := (&slackKind{}).appClient(&SlackApp{Caller: slackHTTPCaller{client, url}}).send(ctx, "users.list", nil)
+			if err != nil {
+				return refused(err, "could not reach Slack; try again") // as call words it
+			}
+			return nil
+		}},
 	} {
 		// A connection per request: net/http itself resends one lost on a reused connection.
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -704,6 +748,194 @@ func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
 				s := newLimitServer(t, dropOnce(halfway))
 				if err := kind.write(context.Background(), client, s.url); err == nil || s.count() != 1 {
 					t.Fatalf("err %v after %d calls; want the drop after one", err, s.count())
+				}
+			})
+		}
+	}
+}
+
+// slackHTTPCaller sends an install's calls to url.
+type slackHTTPCaller struct {
+	client *http.Client
+	url    string
+}
+
+func (c slackHTTPCaller) Call(ctx context.Context, _ string, _ url.Values) (int, http.Header, []byte, error) {
+	status, body, err := get(ctx, c.client, c.url, nil)
+	return status, nil, body, err
+}
+
+// droppingTransport loses the connection of the first request to each path:
+// before the answer, or halfway through its body.
+type droppingTransport struct {
+	next    http.RoundTripper
+	halfway bool
+
+	mu   sync.Mutex
+	lost map[string]bool
+}
+
+func (d *droppingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	d.mu.Lock()
+	first := !d.lost[req.URL.Path]
+	d.lost[req.URL.Path] = true
+	d.mu.Unlock()
+	if first && !d.halfway {
+		return nil, io.EOF
+	}
+	res, err := d.next.RoundTrip(req)
+	if err != nil || !first {
+		return res, err
+	}
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	res.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body[:len(body)/2]), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	return res, nil
+}
+
+// droppingCaller is droppingTransport for an install's calls.
+type droppingCaller struct {
+	SlackCaller
+	lost map[string]bool
+}
+
+func (d droppingCaller) Call(ctx context.Context, method string, query url.Values) (int, http.Header, []byte, error) {
+	if !d.lost[method] {
+		d.lost[method] = true
+		return 0, nil, nil, io.ErrUnexpectedEOF
+	}
+	return d.SlackCaller.Call(ctx, method, query)
+}
+
+// TestDroppedConnectionsRepeatNoRow reads each kind that has a request loop
+// of its own once over a sound network and once over one that drops the
+// first request to every path: both reads write the same rows, each once.
+func TestDroppedConnectionsRepeatNoRow(t *testing.T) {
+	noBackoff(t)
+	ctx := context.Background()
+	rowsOf := func(sinks map[string]*rowSink, err error) (int, string, error) {
+		n, names := 0, slices.Sorted(maps.Keys(sinks))
+		var all strings.Builder
+		for _, name := range names {
+			n += len(sinks[name].rows)
+			fmt.Fprintf(&all, "%s: %v\n", name, sinks[name].rows)
+		}
+		return n, all.String(), err
+	}
+	// each reads tables of a kind one at a time.
+	each := func(k Kind, src Source, tables ...string) (int, string, error) {
+		sinks := map[string]*rowSink{}
+		for _, name := range tables {
+			sinks[name] = &rowSink{}
+			if _, err := k.Sync(ctx, src, Table{Name: name}, sinks[name]); err != nil {
+				return 0, "", err
+			}
+		}
+		return rowsOf(sinks, nil)
+	}
+	orders := newAmazonFake(t).orders // the same times in every read
+	for _, kind := range []struct {
+		name string
+		// whole is a kind that passes an answer's rows on as they stream,
+		// so a drop halfway fails the read.
+		whole bool
+		// read reads the kind's test account through wrap's clients.
+		read func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error)
+	}{
+		{name: "google", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			k := googleAt(t, &googleWorkspace{routes: googleRoutes(t, 90)})
+			k.http = wrap(k.http)
+			return each(k, googleSource(), "users", "files", "calendars")
+		}},
+		{name: "microsoft365", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			f := &m365Fake{}
+			k := m365At(t, f)
+			m365Tenant(f)
+			k.http, k.files = wrap(k.http), wrap(k.files)
+			docs := &googleDocs{}
+			n, rows, err := rowsOf(m365Sync(t, k, m365Source(true), docs, "users", "groups", "group_members", "drives", "files"))
+			return n, rows + fmt.Sprint(docs.puts), err
+		}},
+		{name: "powerbi", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			_, k := newPowerBIFake(t)
+			k.http = wrap(k.http)
+			w := &pbiRows{}
+			_, err := k.Sync(ctx, powerbiSource(), powerbiDiscovered(t, k, "sales_ops__11111111.Orders"), w)
+			return len(w.rows), fmt.Sprint(w.rows), err
+		}},
+		{name: "notion", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			k := notionAt(t, notionShared(t, []string{notionTestPage("pg_1", "Roadmap", "2026-01-06T10:00:00.000Z", notionWorkspace)}, nil,
+				notionRoutes{"/v1/users": notionUsers(t)}))
+			k.http = wrap(k.http)
+			return each(k, Source{Secret: notionTestSecret}, "users", "pages")
+		}},
+		{name: "apollo", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			_, k := apolloTeamFake(t)
+			k.http = wrap(k.http)
+			tables, err := apolloSyncAll(t, k)
+			n := 0
+			for _, rows := range tables {
+				n += len(rows)
+			}
+			return n, fmt.Sprint(tables), err
+		}},
+		{name: "slack's app", whole: true, read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			a := newSlackAppTest(t, newSlackParityWorkspace().routes())
+			if wrap(&http.Client{}).Transport != nil {
+				a.src.SlackApp.Caller = droppingCaller{a.src.SlackApp.Caller, map[string]bool{}}
+			}
+			return rowsOf(a.read(t, []Table{{Name: "users"}, {Name: "channels"}}, noDocuments{}), nil)
+		}},
+		{name: "amazon_seller's documents", whole: true, read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			amazonNoPace(t)
+			f := newAmazonFake(t)
+			f.orders = orders
+			k := f.kind()
+			k.files = wrap(k.files)
+			return each(k, amazonTestSource(k, t, ""), "order_items")
+		}},
+		{name: "microsoft_ads' reports", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
+			day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -5)
+			files := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				z := zip.NewWriter(w)
+				csv, _ := z.Create("campaign.csv")
+				fmt.Fprintln(csv, "CampaignName,CampaignId,TimePeriod,AccountId,CurrencyCode,Spend,Impressions,Clicks,ConversionsQualified,AllConversionsQualified")
+				fmt.Fprintf(csv, "Brand,400,%s,202,EUR,1.5,42,7,--,3\n", day.Format(time.DateOnly))
+				_ = z.Close()
+			}))
+			t.Cleanup(files.Close)
+			k, src := microsoftAdsAnswers(t, nil, nil, func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `{"ReportRequestStatus":{"Status":"Success","ReportDownloadUrl":%q}}`, files.URL+"/report.zip?sig=x")
+			})
+			k.files = wrap(files.Client())
+			sink := &rowSink{}
+			c, err := k.client(src)
+			if err != nil {
+				return 0, "", err
+			}
+			err = c.read(ctx, day, day, sink.Write)
+			return len(sink.rows), fmt.Sprint(sink.rows), err
+		}},
+	} {
+		sound, want, err := kind.read(t, func(c *http.Client) *http.Client { return c })
+		if err != nil || sound == 0 {
+			t.Fatalf("%s: %d rows, %v", kind.name, sound, err)
+		}
+		for when, halfway := range map[string]bool{"before the answer": false, "halfway through the body": true} {
+			if halfway && kind.whole {
+				continue
+			}
+			t.Run(kind.name+" dropped "+when, func(t *testing.T) {
+				n, got, err := kind.read(t, func(c *http.Client) *http.Client {
+					dropping := *c
+					dropping.Transport = &droppingTransport{next: cmp.Or[http.RoundTripper](c.Transport, http.DefaultTransport), halfway: halfway, lost: map[string]bool{}}
+					return &dropping
+				})
+				if err != nil || got != want {
+					t.Fatalf("%d rows, %v:\n%s\nwant %d:\n%s", n, err, got, sound, want)
 				}
 			})
 		}
