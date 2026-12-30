@@ -772,6 +772,53 @@ test("members read the cards, with Next and the reading keys, but no choices", a
   await expect(heading(page)).toContainText(first);
 });
 
+test("starts on the cards to decide while the FYI lane is still read, and ends only after it", async ({
+  page,
+}) => {
+  await mock.configure({ loadStepMs: 200, documentLinked: "legal_form" });
+  await signIn(page);
+  await uploadAndLoadContract(page, [file("variant.md", HEDGED)]);
+  // Holds the FYI lane's reads until the returned function is called.
+  const hold = async () => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.route(/\/review-cards\?.*LANE_FYI/, async (route: Route) => {
+      await held;
+      await route.continue();
+    });
+    return release;
+  };
+  const released = await hold();
+  await page.goto(`${O}/review`);
+  await expect(heading(page)).toBeVisible();
+  const first = await heading(page).textContent();
+  // FYI says nothing of itself until it is read, and the walk no end.
+  await expect(lane(page, "FYI")).toHaveText("FYI");
+  await expect(progress(page)).toContainText("+");
+  await lane(page, "FYI").click();
+  await expect(page.getByRole("status", { name: "Loading" })).toBeVisible();
+  await lane(page, "Decide").click();
+  // Read, it joins the walk beside the card shown.
+  released();
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*\d/);
+  await expect(progress(page)).not.toContainText("+");
+  await expect(heading(page)).toHaveText(first!);
+
+  // Past its last card the walk reads on, and draws no spot check.
+  const release = await hold();
+  await page.reload();
+  await expect(heading(page)).toHaveText(first!);
+  await expect(progress(page)).toContainText("+");
+  const done = page.locator(".rv-done"),
+    checks = page.getByRole("heading", { level: 3, name: "Spot checks" });
+  while (!(await done.isVisible())) await page.keyboard.press("s");
+  await expect(checks).toHaveCount(0);
+  release();
+  await expect(checks).toBeVisible();
+  await expect(done).toBeVisible();
+});
+
 test("FYI holds a name the model linked, with Undo link", async ({ page }) => {
   await walk(page, [file("variant.md", HEDGED)], {
     documentLinked: "adjudicated",

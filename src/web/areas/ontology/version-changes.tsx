@@ -208,7 +208,7 @@ export function VersionChanges({
         ) : (
           <p className="on-muted">
             {against
-              ? `It can’t be compared with ${against.how === "current" ? "the current version" : "the version it came from"}.`
+              ? `What changed can’t be listed: it can’t be compared with ${against.how === "current" ? "the current version" : "the version it came from"}.`
               : "It was drafted afresh, from no version before it."}
           </p>
         )}
