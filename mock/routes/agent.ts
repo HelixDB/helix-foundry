@@ -143,7 +143,7 @@ import {
   storedQuestion,
 } from "./questions";
 import { reviewCardOf } from "./review-cards";
-import { readsHeldValue, reviewRoutes } from "./reviews";
+import { heldValueOf, reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
 import { searchSlackAs, slackSearchConnected } from "./slack";
@@ -1091,7 +1091,8 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
       const entities = concerned(node);
       const reason = text(r.reason),
         statement = text(r.statement),
-        link = text(r.suggested_link);
+        link = text(r.suggested_link),
+        held = heldValueOf(r);
       // A conflict is a release only on a link that holds one value: on any
       // other it is a property that differs, which no decision settles.
       const settle: AgentReview["settle"] = HELD.includes(reason)
@@ -1105,7 +1106,7 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
             ? "prop"
             : "stale"
           : reason === "attribute_low_confidence"
-            ? readsHeldValue(r)
+            ? held
               ? "prop"
               : "stale"
             : RESOLVED.includes(reason)
@@ -1122,7 +1123,7 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
               ...(q?.quote && { quote: q.quote }),
             };
           })
-        : reason === "attribute_low_confidence" && readsHeldValue(r)
+        : held
           ? [{ value: r.value, doc_id: text(r.doc_id), quote: text(r.quote) }]
           : [];
       return {
@@ -1148,6 +1149,7 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
             .update(`${link}\u001f${statement}`)
             .digest("hex"),
         }),
+        ...(held && { statement_hash: held.statementHash }),
         ...(typeof r.confidence === "number" && { confidence: r.confidence }),
         ...(entities.length && { entities }),
         ...(settle === "release" &&
@@ -1552,7 +1554,8 @@ function settleRefusal(p: Extract<Plan, { operation: "settle_review" }>) {
     set_value: "prop",
     remove_value: "prop",
     approve: "release",
-    reject: "release",
+    // A value held back has a hash too, which a reject of it binds.
+    reject: r.settle === "prop" && r.statement_hash ? "prop" : "release",
   };
   if (r.settle === "stale")
     return "this review lacks what settling it reads, as a load from before decisions wrote it: a new load writes it again";
@@ -2443,7 +2446,10 @@ function settlePlan(a: Ask, o: StoredOntology, named: boolean): Plan | string {
       [reject ? "reject" : "release"]: { statement_hash: r.statement_hash },
     };
   } else if (r.settle === "prop") {
-    if (/\bremove\b/i.test(a.text)) {
+    if (r.statement_hash && /\breject\b/i.test(a.text)) {
+      decision = { kind: "reject" };
+      choice = { reject: { statement_hash: r.statement_hash } };
+    } else if (/\bremove\b/i.test(a.text)) {
       decision = { kind: "remove_value" };
       choice = { prop: { null: true } };
     } else {
@@ -4485,7 +4491,7 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
           if (decision.kind === "approve")
             return "The statement is in the current load now.";
           if (decision.kind === "reject")
-            return "The decision is saved: the claim stays out of this load and later ones.";
+            return `The decision is saved: the ${review.prop ? "value" : "claim"} stays out of this load and later ones.`;
           // A name the load links already keeps its link until the next load
           // (the card's `linkDoes`); every other decision applies at once.
           const resolves =

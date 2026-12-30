@@ -762,6 +762,9 @@ func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.S
 		takes, hash, out.Decision = "release", d.Release.StatementHash, DecisionDisplay{Kind: DecisionApprove}
 	case d.Reject != nil:
 		takes, hash, out.Decision = "release", d.Reject.StatementHash, DecisionDisplay{Kind: DecisionReject}
+		if review.Settle == "prop" && review.StatementHash != "" { // a value held back
+			takes = "prop"
+		}
 	}
 	switch {
 	case review.Settle == "stale":
@@ -776,7 +779,7 @@ func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.S
 		return nil, refuse("this statement can't be approved: another held statement shares its claim and place in the document, " +
 			"so none of them can be approved in this load. A reject rejects every statement of the claim at that place")
 	case hash != "" && hash != review.StatementHash:
-		return nil, refuse("the statement reads differently now: list the review again and decide on what it says")
+		return nil, refuse("the review reads differently now: list it again and decide on what it says")
 	}
 	return out, nil
 }

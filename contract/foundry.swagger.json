@@ -16741,10 +16741,10 @@
       "properties": {
         "statementHash": {
           "type": "string",
-          "description": "SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit\nseparator (0x1f) and its stored statement."
+          "description": "SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit\nseparator (0x1f) and its stored statement; of a value held back, of its\ntype, entity_key, prop and claim_key joined by unit separators."
         }
       },
-      "description": "A rejection of the statement a person read: a review that reads otherwise\nnow is refused, as an approval of it would be."
+      "description": "A rejection of the statement, or the value held back, a person read: a\nreview that reads otherwise now is refused, as an approval of it would be."
     },
     "v1FoundryRelay": {
       "type": "object",
@@ -16968,7 +16968,7 @@
         },
         "link": {
           "type": "string",
-          "description": "A held statement: its link, the statement as the load stores it (JSON\nwith subject, object and props), and the hash a release or reject\nbinds."
+          "description": "A held statement: its link, the statement as the load stores it (JSON\nwith subject, object and props), and the hash a release or reject\nbinds. A value held back has a hash too, which a reject of it binds."
         },
         "statementJson": {
           "type": "string"
@@ -17060,7 +17060,7 @@
         },
         "reject": {
           "$ref": "#/definitions/v1FoundryRejectChoice",
-          "description": "A person's word that what the review holds back is wrong. Nothing is\nwritten and nothing is sent to the engine: the review stays in the\nload, and readers leave it out of what needs review in this load and\nevery later one while the decision stands. It takes the place of an\napproval of the same claim, as an approval takes its place; removing\nit lists the claim for review again."
+          "description": "A person's word that what the review holds back is wrong. Nothing is\nwritten and nothing is sent to the engine: the review stays in the\nload, and readers leave it out of what needs review in this load and\nevery later one while the decision stands. It takes the place of an\napproval of the same claim, as an approval takes its place; removing\nit lists the claim for review again. A value held back\n(attribute_low_confidence) is rejected so too, but not while a prop\ndecision of its property stands: that is removed first."
         }
       },
       "description": "A user choice. Review identity is always derived by the backend."
@@ -17137,7 +17137,7 @@
         },
         "claimKey": {
           "type": "string",
-          "description": "The review a release decision releases, or a reject decision rejects, as\nit stores them: its claim's key, its quote's section and byte range in\nthe section, and the hash of the statement the person read. A decision\nis of a review by its document and place, and by its claim key or, as a\nrebuild may key the same sentence otherwise, by the statement it read\nthere (the engine binds a release so from contract 4.14.0). A reader\nleaves out of what needs review each review of a held claim that a\nreject names so; approving a claim saved under another key approves that\ndecision again, under the key the review has now, and a reject takes\nevery approval of the claim back."
+          "description": "The review a release decision releases, or a reject decision rejects, as\nit stores them: its claim's key, its quote's section and byte range in\nthe section, and the hash of the statement the person read. A decision\nis of a review by its document and place, and by its claim key or, as a\nrebuild may key the same sentence otherwise, by the statement it read\nthere (the engine binds a release so from contract 4.14.0). A reader\nleaves out of what needs review each review of a held claim that a\nreject names so, and each held value whose hash and place it names;\napproving a claim saved under another key approves that\ndecision again, under the key the review has now, and a reject takes\nevery approval of the claim back."
         },
         "claimSection": {
           "type": "integer",
@@ -17163,7 +17163,7 @@
           "description": "\"ranked\" or \"random\": the review queue's card it was made on, in the\nqueue's order or drawn at random; empty for a decision made elsewhere."
         }
       },
-      "description": "A durable ontology-wide override. A resolve, a release or a prop decision\napplies to the current load at once, and later loads read it as they are\nmade: a resolve by its document's saved model work, which a load read\nbefore names could be settled in place lacks (applied refused,\nnot_replayed), so the next load applies it. Removing a prop decision\nwithdraws it from the current load at once too, and so does removing a\nrelease the load may have written (contract 4.16.0): the load's copy\nbecomes a withdraw, listed here, kind withdraw, with what became of it,\nwhile that load is current; it is no saved decision, and can't be removed.\nA reject changes no load: it tells readers which held claims a person said\nare wrong."
+      "description": "A durable ontology-wide override. A resolve, a release or a prop decision\napplies to the current load at once, and later loads read it as they are\nmade: a resolve by its document's saved model work, which a load read\nbefore names could be settled in place lacks (applied refused,\nnot_replayed), so the next load applies it. Removing a prop decision\nwithdraws it from the current load at once too, and so does removing a\nrelease the load may have written (contract 4.16.0): the load's copy\nbecomes a withdraw, listed here, kind withdraw, with what became of it,\nwhile that load is current; it is no saved decision, and can't be removed.\nA reject changes no load: it tells readers which held claims and values a\nperson said are wrong."
     },
     "v1FoundryReviewDecisionResponse": {
       "type": "object",
@@ -17522,7 +17522,7 @@
         "FOUNDRY_REVIEW_SETTLE_STALE"
       ],
       "default": "FOUNDRY_REVIEW_SETTLE_UNSPECIFIED",
-      "description": "What settles a review (SettleFoundryReview's decision).\n\n - FOUNDRY_REVIEW_SETTLE_UNSPECIFIED: No decision settles it: a conflict on a link that holds many values, a\nreview of a table row (FoundryReview.row), or a reason the backend\ndoesn't settle.\n - FOUNDRY_REVIEW_SETTLE_RESOLVE: resolve: link its name to one of its candidates, or say it is not in\nthe data.\n - FOUNDRY_REVIEW_SETTLE_PROP: prop: choose the property's value, or remove it. Of a value held back,\nchoose the value read, or another.\n - FOUNDRY_REVIEW_SETTLE_RELEASE: release or reject the statement it holds back, by its statement_hash.\n - FOUNDRY_REVIEW_SETTLE_STALE: A reason a decision settles, on a review missing what the backend reads\nof it (a load from before decisions): a new load writes it again."
+      "description": "What settles a review (SettleFoundryReview's decision).\n\n - FOUNDRY_REVIEW_SETTLE_UNSPECIFIED: No decision settles it: a conflict on a link that holds many values, a\nreview of a table row (FoundryReview.row), or a reason the backend\ndoesn't settle.\n - FOUNDRY_REVIEW_SETTLE_RESOLVE: resolve: link its name to one of its candidates, or say it is not in\nthe data.\n - FOUNDRY_REVIEW_SETTLE_PROP: prop: choose the property's value, or remove it. Of a value held back,\nchoose the value read, or another, or reject it by its statement_hash.\n - FOUNDRY_REVIEW_SETTLE_RELEASE: release or reject the statement it holds back, by its statement_hash.\n - FOUNDRY_REVIEW_SETTLE_STALE: A reason a decision settles, on a review missing what the backend reads\nof it (a load from before decisions): a new load writes it again."
     },
     "v1FoundryReviewSettleItem": {
       "type": "object",

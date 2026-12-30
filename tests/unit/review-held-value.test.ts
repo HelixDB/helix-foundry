@@ -1,13 +1,18 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { FoundryReviewDecision } from "@/shared/wfe";
 import { parseLoadReviews, type EntityRow } from "@/web/areas/explore/model";
 import { advise, effectOf } from "@/web/areas/reviews/advice";
-import { choicesOf } from "@/web/areas/reviews/choices";
+import { choicesOf, layoutChoices } from "@/web/areas/reviews/choices";
 import {
+  heldValueHash,
   matchesReview,
+  rejectionOf,
+  savedChoice,
   settleable,
   toSettle,
   typedValue,
+  unrejected,
 } from "@/web/areas/reviews/model";
 import { NO_ADVICE } from "@/web/areas/reviews/suggestion";
 import { ctxOf, heldValueCard, valueCard } from "./__fixtures__/review-cards";
@@ -51,7 +56,11 @@ describe("a held value's settle", () => {
       type: "Contract",
       entityKey: "msa",
       prop: "term_months",
-      held: { entity: contract() },
+      held: {
+        entity: contract(),
+        claimKey: KEY,
+        hash: heldValueHash("Contract", "msa", "term_months", KEY),
+      },
       values: [
         {
           value: { integer: "36" },
@@ -118,15 +127,28 @@ describe("a held value's settle", () => {
 });
 
 describe("a held value's card", () => {
-  it("offers to approve the value read", () => {
+  it("offers to approve the value read, or reject it", () => {
     const { review } = heldValueCard({ text: "GBP" });
-    expect(choicesOf(review, (c) => c.key)).toEqual([
+    const choices = choicesOf(review, (c) => c.key);
+    expect(layoutChoices(choices).rest.map((r) => r.key)).toEqual(["1", "X"]);
+    expect(choices).toEqual([
       {
         id: "approve",
         label: "Approve",
         done: "Approved",
         decision: { prop: { text: "GBP" } },
         kind: "approve",
+      },
+      {
+        id: "reject",
+        label: "Reject",
+        done: "Rejected",
+        decision: {
+          reject: {
+            statementHash: heldValueHash("Customer", "c1", "currency", KEY),
+          },
+        },
+        kind: "reject",
       },
     ]);
   });
@@ -147,6 +169,77 @@ describe("a held value's card", () => {
         () => false,
       ),
     ).toEqual({ kind: "value_now" });
+  });
+});
+
+describe("a held value's rejection", () => {
+  const held = heldValueCard({ text: "GBP" }).review;
+  const rejection = (over: object = {}) =>
+    ({
+      id: "d2",
+      kind: "reject",
+      type: "",
+      docId: "doc-1",
+      claimKey: KEY,
+      claimSection: 2,
+      claimStart: 0,
+      claimEnd: 5,
+      statementHash: heldValueHash("Customer", "c1", "currency", KEY),
+      decidedByUserId: "u",
+      ...over,
+    }) as FoundryReviewDecision;
+  it("hashes whose value it is, and its claim", () => {
+    // The backend's (reviewcards.HeldValueHash) and the mock's.
+    expect(heldValueHash("Customer", "c1", "currency", KEY)).toBe(
+      createHash("sha256")
+        .update(["Customer", "c1", "currency", KEY].join("\u001f"))
+        .digest("hex"),
+    );
+  });
+  it("leaves the value out of what needs review", () => {
+    const other = heldValueCard({ text: "36" }, { prop: "term" }).review,
+      conflict = valueCard([{ text: "GBP" }, { text: "USD" }]).review;
+    expect(unrejected([held, other, conflict], [rejection()])).toEqual([
+      other,
+      conflict,
+    ]);
+    expect(rejectionOf([rejection()], held.settle!)?.id).toBe("d2");
+  });
+  it("is of what it read, where it read it", () => {
+    for (const over of [
+      { docId: "doc-2" },
+      { claimSection: 1 },
+      { claimStart: 1 },
+      { claimEnd: 6 },
+      { statementHash: "0".repeat(64) },
+      { kind: "release" },
+    ])
+      expect(
+        unrejected([held], [rejection(over)]),
+        JSON.stringify(over),
+      ).toEqual([held]);
+  });
+  it("is found when its answer never came back", () => {
+    const choice = choicesOf(held, (c) => c.key)[1]!.decision;
+    expect(savedChoice([rejection()], held.settle!, choice, "u")?.id).toBe(
+      "d2",
+    );
+    expect(savedChoice([rejection()], held.settle!, choice, "v")).toBe(
+      undefined,
+    );
+    expect(
+      savedChoice([rejection()], held.settle!, { prop: { text: "GBP" } }, "u"),
+    ).toBe(undefined);
+  });
+  it("only saves the person's word", () => {
+    expect(
+      effectOf(
+        heldValueCard({ text: "GBP" }),
+        { reject: { statementHash: "0".repeat(64) } },
+        0,
+        () => false,
+      ),
+    ).toEqual({ kind: "saved_only" });
   });
 });
 

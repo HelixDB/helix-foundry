@@ -11,8 +11,8 @@ import {
 } from "./support/mock";
 
 // A property value the checker wasn't sure of, which a load holds back: a
-// person approves the value read or enters another, on the document's page
-// and in the review walk.
+// person approves the value read, enters another, or rejects it, on the
+// document's page and in the review walk.
 
 const O = "/ontology/ont_acme_contracts",
   X = "/explore/ont_acme_contracts";
@@ -125,4 +125,76 @@ test("walks a held value: another value entered in its place, and undone", async
   await expect(
     page.getByText("Is 36 the term_months of Unsure deal?"),
   ).toHaveCount(0);
+});
+
+test("rejects a held value on its document's page and in the walk, and lists it again", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(`${O}/connections`);
+  await page
+    .getByRole("grid", { name: "Documents" })
+    .getByRole("link", { name: "unsure.md", exact: true })
+    .click();
+  const tab = page.getByRole("tab", { name: /^Needs review/ });
+  await expect(tab).toContainText("1");
+  await tab.click();
+  const sent = page.waitForRequest((r) =>
+    /\/reviews\/[^/]+:settle$/.test(r.url()),
+  );
+  await page
+    .getByRole("list", { name: "Needs review" })
+    .getByRole("button", { name: "Reject", exact: true })
+    .click();
+  expect((await sent).postDataJSON()).toEqual({
+    decision: {
+      reject: { statementHash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    },
+  });
+  // It leaves the page, but for its saved decision, which lists it again.
+  await expect(tab).not.toContainText("1");
+  await expect(page.getByText("Approving sets term_months")).toHaveCount(0);
+  const saved = page.getByRole("list", { name: "Saved decisions" });
+  await expect(saved).toContainText("Rejected: “");
+  await saved.getByRole("button", { name: "Remove decision" }).click();
+  await expect(tab).toContainText("1");
+  await expect(
+    page.getByText("Decision removed. The review is listed again."),
+  ).toBeVisible();
+  // The walk: X rejects it, and Undo takes that back.
+  await page.goto(`${O}/review?kind=value`);
+  await expect(heading(page)).toHaveText(
+    "Is 36 the term_months of Unsure deal?",
+  );
+  const batch = page.waitForRequest((r) =>
+    /reviews:batchSettle$/.test(r.url()),
+  );
+  await page.keyboard.press("x");
+  expect((await batch).postDataJSON()).toMatchObject({
+    items: [{ decision: { reject: {} } }],
+    expectOpen: true,
+  });
+  await expect(
+    page.getByRole("heading", { level: 2, name: "All caught up" }),
+  ).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(heading(page)).toHaveText(
+    "Is 36 the term_months of Unsure deal?",
+  );
+  const again = page.waitForResponse((r) =>
+    /reviews:batchSettle$/.test(r.url()),
+  );
+  await card(page).getByRole("button", { name: "Reject" }).click();
+  await again;
+  await page.goto(`${O}/review?kind=value`);
+  await expect(page.getByRole("tab", { name: /^Facts/ })).toBeVisible();
+  await expect(
+    page.getByText("Is 36 the term_months of Unsure deal?"),
+  ).toHaveCount(0);
+  // Nothing was written.
+  await page.goto(contract);
+  await expect(
+    page.getByRole("heading", { level: 1, name: /Unsure deal/i }),
+  ).toBeVisible();
+  await expect(page.getByText("36", { exact: true })).toHaveCount(0);
 });

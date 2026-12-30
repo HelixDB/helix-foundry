@@ -20,11 +20,13 @@ import (
 // b) whose review cards tests build and store.
 type cardsFixture struct {
 	resendFixture
+	// reviews are a document's reviews in the load.
+	reviews func(doc, tag string) []*reviewcards.Review
 }
 
 func newCardsFixture(t *testing.T, tag string) cardsFixture {
 	t.Helper()
-	return cardsFixture{newResendFixture(t, tag)}
+	return cardsFixture{newResendFixture(t, tag), docReviews}
 }
 
 // statement is a held claim's stored statement of subject and object.
@@ -54,7 +56,7 @@ func docReviews(doc, tag string) []*reviewcards.Review {
 }
 
 // index claims the load's owed documents as worker and stores each as the
-// graph would read it: its docReviews, or gone when present says so.
+// graph would read it: its reviews, or gone when present says so.
 func (f cardsFixture) index(t *testing.T, worker string, present map[string]bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -64,7 +66,7 @@ func (f cardsFixture) index(t *testing.T, worker string, present map[string]bool
 		var indexed []model.FoundryReviewIndexed
 		for _, doc := range c.DocIDs() {
 			there := present == nil || present[doc]
-			built := reviewcards.Build(c.LoadID, doc, docReviews(doc, doc[3:5]), nil, func(string) bool { return false })
+			built := reviewcards.Build(c.LoadID, doc, f.reviews(doc, doc[3:5]), nil, func(string) bool { return false })
 			indexed = append(indexed, model.FoundryReviewIndexed{DocID: doc, Present: there, Cards: built.Cards, Quotes: [6]uint32{1, 2, 0, 0, 0, 3}})
 		}
 		stored, err := f.db.StoreFoundryReviewDocuments(ctx, worker, c, indexed)

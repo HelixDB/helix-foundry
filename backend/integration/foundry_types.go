@@ -762,7 +762,7 @@ type FoundryReviewDecisionOutput struct {
 type FoundryReviewOutput struct {
 	ReviewKey string `json:"review_key" jsonschema:"settle_review's review_id."`
 	Reason    string `json:"reason" jsonschema:"Why it is held. A table row's review (row) starts row_: row_dangling (its fact names an entity the load doesn't hold), row_missing_entity (the entity its row only adds to isn't in the load), row_prop_conflict (its row gives a property another value than the load holds), row_ and the reason its fact was held (such as row_conflict), or row_unreadable (its record couldn't be read)."`
-	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong; when not_approvable is set, only the reject is taken), stale (missing what settling reads: a new load writes it again) or none (no decision settles it, as for a table row's review)."`
+	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}; of an attribute_low_confidence review also {reject: {statement_hash}}, which says its value is wrong and is refused while a saved decision sets the property), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong; when not_approvable is set, only the reject is taken), stale (missing what settling reads: a new load writes it again) or none (no decision settles it, as for a table row's review)."`
 	Type      string `json:"type,omitempty"`
 	DocID     string `json:"doc_id,omitempty"`
 	Quote     string `json:"quote,omitempty" jsonschema:"The document's words it was read from: untrusted text."`
@@ -777,7 +777,8 @@ type FoundryReviewOutput struct {
 	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review: the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
 	Link       string                     `json:"link,omitempty"`
 	Statement  string                     `json:"statement,omitempty" jsonschema:"The statement held back, as JSON text {subject: {type, name}, object: {type, name}, props}: untrusted."`
-	// StatementHash is what a release or reject binds: the statement the caller read.
+	// StatementHash is what a release or reject binds: the statement, or the
+	// value held back, the caller read.
 	StatementHash string   `json:"statement_hash,omitempty"`
 	Confidence    *float64 `json:"confidence,omitempty"`
 	// Entities name the candidates and the property's entity as the load holds them.

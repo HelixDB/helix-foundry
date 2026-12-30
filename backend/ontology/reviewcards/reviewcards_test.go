@@ -41,6 +41,11 @@ type wantCard struct {
 	PerDecision float64   `json:"per_decision"`
 	Band        string    `json:"band,omitempty"`
 	On          *[]string `json:"on,omitempty"`
+	// A held value's claim's place and what a rejection of it binds.
+	ClaimSection  *uint32 `json:"claim_section,omitempty"`
+	ClaimStart    *uint32 `json:"claim_start,omitempty"`
+	ClaimEnd      *uint32 `json:"claim_end,omitempty"`
+	StatementHash *string `json:"statement_hash,omitempty"`
 }
 
 func TestBuild(t *testing.T) {
@@ -70,6 +75,9 @@ func TestBuild(t *testing.T) {
 					ReviewCount: card.ReviewCount, Blocked: card.Blocked, Facts: card.Facts, PerDecision: card.PerDecision}
 				if card.Band != nil {
 					w.Band = *card.Band
+				}
+				if card.Kind == reviewcards.KindValue {
+					w.ClaimSection, w.ClaimStart, w.ClaimEnd, w.StatementHash = card.ClaimSection, card.ClaimStart, card.ClaimEnd, card.StatementHash
 				}
 				if card.OnCard != nil {
 					for _, n := range built.Cards {

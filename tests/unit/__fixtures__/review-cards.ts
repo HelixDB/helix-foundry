@@ -7,6 +7,7 @@ import type {
 import type { EntityRow } from "@/web/areas/explore/model";
 import { adviceContext } from "@/web/areas/reviews/advice";
 import {
+  heldValueHash,
   statementHash,
   type StatedValue,
   type Unsettled,
@@ -168,6 +169,9 @@ export function valueCard(
   };
 }
 
+/** The claim key of heldValueCard's value. */
+export const HELD_VALUE_KEY = "ab".repeat(32);
+
 /** A card of a value held back as unsure, of a customer's property. */
 export function heldValueCard(
   value: StatedValue,
@@ -198,7 +202,11 @@ export function heldValueCard(
         prop,
         values: [{ ...at, quote, value }],
         ...(table !== undefined ? { table } : {}),
-        held: { entity: entity("c1", "Globex") },
+        held: {
+          entity: entity("c1", "Globex"),
+          claimKey: HELD_VALUE_KEY,
+          hash: heldValueHash("Customer", "c1", prop, HELD_VALUE_KEY),
+        },
       },
     },
   };

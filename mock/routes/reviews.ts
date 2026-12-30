@@ -22,7 +22,7 @@ import {
 } from "../../src/shared/foundry-labels";
 import { createHash } from "node:crypto";
 import { fail, id, now, ok, type GrpcCode, type MockRoute } from "../http";
-import { decidesCard, type Card } from "../review-cards";
+import { decidesCard, heldValueHash, type Card } from "../review-cards";
 import {
   decisionFits,
   decisionTypes,
@@ -69,6 +69,9 @@ import { isRecord } from "../../src/shared/json";
 // A rejection of a held claim is only saved: no load is told. A claim has an
 // approval or a rejection, never both: settling one removes the other, and
 // a claim the current load already wrote on an approval is not rejected.
+// A value held back is approved by a value and rejected as a claim is, never
+// both: a value chosen on it removes its rejection, and it isn't rejected
+// while a decision sets its property.
 
 const BASE = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
 
@@ -277,19 +280,37 @@ function quotedDocuments(values: unknown): string[] {
 }
 
 /**
- * Whether the review of a value held back says all settling it reads (the
- * backend's readsHeldValue): the entity and property, the value, and its
- * claim and place.
+ * What the review of a value held back (attribute_low_confidence) says a
+ * rejection of it binds: its claim and place, and the hash of what it reads
+ * (the backend's heldValueOf). Undefined for any other review, and for one
+ * that lacks what settling it reads: the entity and property, the value,
+ * and its claim and place.
  */
-export const readsHeldValue = (r: Record<string, unknown>): boolean =>
-  ["type", "entity_key", "prop", "doc_id", "claim_key"].every(
-    (k) => !!text(r[k]),
-  ) &&
-  [r.section, r.start, r.end].every(
-    (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
-  ) &&
-  (r.start as number) < (r.end as number) &&
-  ["string", "number", "boolean"].includes(typeof r.value);
+export const heldValueOf = (r: Record<string, unknown>) => {
+  const [type, entityKey, prop, docId, claimKey] = [
+    r.type,
+    r.entity_key,
+    r.prop,
+    r.doc_id,
+    r.claim_key,
+  ].map(text) as [string, string, string, string, string];
+  return r.reason === "attribute_low_confidence" &&
+    [type, entityKey, prop, docId, claimKey].every((v) => !!v) &&
+    [r.section, r.start, r.end].every(
+      (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+    ) &&
+    (r.start as number) < (r.end as number) &&
+    ["string", "number", "boolean"].includes(typeof r.value)
+    ? {
+        docId,
+        claimKey,
+        claimSection: r.section as number,
+        claimStart: r.start as number,
+        claimEnd: r.end as number,
+        statementHash: heldValueHash(type, entityKey, prop, claimKey),
+      }
+    : undefined;
+};
 
 /** Why one item of a settle was refused, as the backend names it. */
 type SettleRefusal = {
@@ -345,13 +366,15 @@ function twoReadings(
 
 /**
  * Another person's decision of the card `decision` decides (decidesCard,
- * as the open cards read it), refused as DECIDED with it, as a settle that
+ * as the open cards read it; a held value's, `held`, is closed by its
+ * rejection too), refused as DECIDED with it, as a settle that
  * expects its card open is; undefined when none is, or it is `user`'s own.
  */
 function decidedElsewhere(
   ontology: string,
   user: string,
   decision: ReviewDecision,
+  held?: ReturnType<typeof heldValueOf>,
 ): Settled | undefined {
   const card = {
     kind: (decision.kind === "reject" || decision.kind === "withdraw"
@@ -369,6 +392,7 @@ function decidedElsewhere(
     claimEnd: "claimEnd" in decision ? decision.claimEnd : undefined,
     statementHash:
       "statementHash" in decision ? decision.statementHash : undefined,
+    ...held,
   };
   const decided = (decisions.get(ontology) || [])
     .filter((d) => decidesCard(d, card) && d.decidedByUserId !== user)
@@ -388,13 +412,19 @@ function decidedElsewhere(
 /**
  * What a review decides, so two items of a batch never decide one thing
  * (the backend's settleKey): a name in a document, a value of an entity's
- * property, or a held claim at its place; undefined for a review the load
- * doesn't hold, refused on its own.
+ * property, or a held claim at its place, as a held value's rejection is of;
+ * undefined for a review the load doesn't hold, refused on its own.
  */
-function settleKey(r: Record<string, unknown> | undefined): string | undefined {
+function settleKey(
+  r: Record<string, unknown> | undefined,
+  choice: FoundryReviewChoice,
+): string | undefined {
   if (!r) return undefined;
   const reason = text(r.reason);
-  if (["low_confidence", "unverified", "conflict"].includes(reason))
+  if (
+    ["low_confidence", "unverified", "conflict"].includes(reason) ||
+    (reason === "attribute_low_confidence" && choice.reject)
+  )
     return JSON.stringify([
       "claim",
       r.doc_id,
@@ -406,6 +436,45 @@ function settleKey(r: Record<string, unknown> | undefined): string | undefined {
   if (reason === "prop_conflict" || reason === "attribute_low_confidence")
     return JSON.stringify(["value", r.type, r.entity_key, r.prop]);
   return JSON.stringify(["name", r.type, r.doc_id, r.norm_name]);
+}
+
+/**
+ * Rejects the value `held` that review `r` holds back, by the hash of what
+ * the person read (the backend's rejectHeldValue): saved only, and refused
+ * while a decision sets its property. It is no claim of the review walk's to
+ * check again, so it keeps no drawn.
+ */
+function rejectHeldValue(
+  ontology: string,
+  held: NonNullable<ReturnType<typeof heldValueOf>>,
+  r: Record<string, unknown>,
+  read: string,
+  user: string,
+  expectOpen: boolean,
+): Settled {
+  if (read !== held.statementHash)
+    return refuse(
+      "STALE",
+      "FAILED_PRECONDITION",
+      "this value reads differently now; reload the review and decide on what it says",
+    );
+  const property = {
+    kind: "prop",
+    type: text(r.type),
+    entityKey: text(r.entity_key),
+    prop: text(r.prop),
+    value: { null: null },
+  } as const;
+  const elsewhere =
+    expectOpen && decidedElsewhere(ontology, user, property, held);
+  if (elsewhere) return elsewhere;
+  if ((decisions.get(ontology) || []).some((d) => sameIdentity(property, d)))
+    return refuse(
+      "INVALID",
+      "FAILED_PRECONDITION",
+      "a saved decision sets this property's value; remove that decision before rejecting this one",
+    );
+  return save(ontology, { kind: "reject", type: "", ...held }, user);
 }
 
 /**
@@ -583,6 +652,7 @@ function settleOne(
       "FAILED_PRECONDITION",
       "the review type is not in the loaded version",
     );
+  const held = heldValueOf(r);
   let decision: ReviewDecision;
   switch (text(r.reason)) {
     case "unresolved":
@@ -611,17 +681,28 @@ function settleOne(
       break;
     case "prop_conflict":
     case "attribute_low_confidence": {
-      if (text(r.reason) === "attribute_low_confidence" && !readsHeldValue(r))
+      if (text(r.reason) === "attribute_low_confidence" && !held)
         return refuse(
           "INVALID",
           "FAILED_PRECONDITION",
           "this review is missing its identity; start a new load before settling it",
         );
+      if (held && choice.reject)
+        return rejectHeldValue(
+          s.o.id,
+          held,
+          r,
+          choice.reject.statementHash,
+          user,
+          expectOpen,
+        );
       if (choice.prop === undefined)
         return refuse(
           "INVALID",
           "INVALID_ARGUMENT",
-          "this review requires a prop decision",
+          held
+            ? "this review requires a prop or a reject decision"
+            : "this review requires a prop decision",
         );
       const prop = text(r.prop);
       if (!(prop in t.props))
@@ -681,7 +762,7 @@ function settleOne(
       "the chosen entity is not in this load",
     );
   if (expectOpen) {
-    const elsewhere = decidedElsewhere(s.o.id, user, decision);
+    const elsewhere = decidedElsewhere(s.o.id, user, decision, held);
     if (elsewhere) return elsewhere;
   }
   if (
@@ -720,13 +801,17 @@ function settleOne(
         )?.id
       : undefined;
   const { decision: stored } = save(s.o.id, decision, user, draw);
-  if (stored.kind === "prop") {
-    recordDocuments(
-      stored.id,
-      text(r.reason) === "attribute_low_confidence"
-        ? [text(r.doc_id)]
-        : quotedDocuments(r.values),
+  // A held value is approved or rejected, never both.
+  if (held)
+    decisions.set(
+      s.o.id,
+      (decisions.get(s.o.id) || []).filter(
+        (d) =>
+          d.kind !== "reject" || !decidesCard(d, { kind: "prop", ...held }),
+      ),
     );
+  if (stored.kind === "prop") {
+    recordDocuments(stored.id, held ? [held.docId] : quotedDocuments(r.values));
     owePendingValue(s.o.id, stored, prior);
   }
   // A name the load links to no one is settled in place; one it links
@@ -825,9 +910,14 @@ export const reviewRoutes: MockRoute[] = [
         );
       const list = items as FoundryReviewSettleItem[];
       // Two items deciding one thing refuse the batch: the last would win.
+      // So do two of one held value, one approving it and one rejecting it.
       const keys = list.flatMap((it) => {
-        const k = settleKey(reviewOf(s.o.tenantId, load, it.reviewId));
-        return k ? [k] : [];
+        const r = reviewOf(s.o.tenantId, load, it.reviewId),
+          k = settleKey(r, it.decision);
+        return [
+          ...(k ? [k] : []),
+          ...(r && heldValueOf(r) ? [`review ${it.reviewId}`] : []),
+        ];
       });
       if (new Set(keys).size !== keys.length)
         return fail(

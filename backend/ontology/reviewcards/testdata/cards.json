@@ -925,7 +925,11 @@
     "review_count": 1,
     "blocked": 0,
     "facts": 0,
-    "per_decision": 1
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "d91a448f92468bfb4b3acc624b7f4f9ad4b4c34f63daad672c738edfdd77c899"
    },
    {
     "kind": "prop",
@@ -937,7 +941,11 @@
     "review_count": 1,
     "blocked": 0,
     "facts": 0,
-    "per_decision": 1
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 30,
+    "claim_end": 40,
+    "statement_hash": "197eba3d1de916d1f6b8a33e58c05e351ea12f72d6031fc6251982774647127e"
    },
    {
     "kind": "prop",
@@ -949,7 +957,11 @@
     "review_count": 1,
     "blocked": 0,
     "facts": 0,
-    "per_decision": 1
+    "per_decision": 1,
+    "claim_section": 1,
+    "claim_start": 0,
+    "claim_end": 5,
+    "statement_hash": "39e519ac00716e928fde1500b9ace70e450a64b8e03943fc9d87daf411181d39"
    },
    {
     "kind": "prop",
@@ -1031,7 +1043,11 @@
     "review_count": 1,
     "blocked": 0,
     "facts": 0,
-    "per_decision": 1
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "d91a448f92468bfb4b3acc624b7f4f9ad4b4c34f63daad672c738edfdd77c899"
    },
    {
     "kind": "prop",
@@ -1043,7 +1059,11 @@
     "review_count": 1,
     "blocked": 0,
     "facts": 0,
-    "per_decision": 1
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "197eba3d1de916d1f6b8a33e58c05e351ea12f72d6031fc6251982774647127e"
    }
   ],
   "load": "L0000000000000000000000001",

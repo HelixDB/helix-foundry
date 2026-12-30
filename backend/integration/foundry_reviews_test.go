@@ -41,7 +41,7 @@ func (b *reviewsBackend) ListFoundryReviews(_ context.Context, r *foundryv1.List
 		{ReviewKey: "r-row-prop", Reason: "row_prop_conflict", Row: &foundryv1.FoundryReviewRow{Kind: "prop", SourceId: "src_orders", Mapping: "orders", RowKey: "8",
 			WaitsFor: &foundryv1.FoundryReviewEntity{Type: "Plane", EntityKey: "sN123AB"}, Prop: "seats", ValueJson: "12345678901234567890"}},
 		{ReviewKey: "r-row-profile", Reason: "row_prop_conflict", Row: &foundryv1.FoundryReviewRow{Kind: "prop", SourceId: "foundry_enrichment", Mapping: "enrichment_people", Prop: "title"}},
-		{ReviewKey: "r-unsure", Reason: "attribute_low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP, Type: "Company", DocId: "doc-c", Quote: "founded in 2019", EntityKey: "scom_1", Prop: "founded",
+		{ReviewKey: "r-unsure", Reason: "attribute_low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP, Type: "Company", DocId: "doc-c", Quote: "founded in 2019", EntityKey: "scom_1", Prop: "founded", StatementHash: strings.Repeat("c", 64),
 			Values: []*foundryv1.FoundryReviewValue{{ValueJson: `"2019"`, DocId: "doc-c", Quote: "founded in 2019"}}},
 	}}, nil
 }
@@ -95,9 +95,10 @@ func TestListFoundryReviewsTool(t *testing.T) {
 	assert.Equal(t, map[string]any{"review_key": "r-row-profile", "reason": "row_prop_conflict", "settle": "none", "row": map[string]any{
 		"kind": "prop", "source_id": "foundry_enrichment", "mapping": "enrichment_people", "prop": "title"}}, reviews[7], "a profile's row keeps no key or value")
 	// A property value held back for a person: a prop decision settles it, and
-	// its values hold the one value its document stated.
+	// its values hold the one value its document stated; a reject binds its hash.
 	unsure := reviews[8].(map[string]any)
 	assert.Equal(t, "prop", unsure["settle"])
+	assert.Equal(t, strings.Repeat("c", 64), unsure["statement_hash"])
 	assert.Equal(t, []any{map[string]any{"value": "2019", "doc_id": "doc-c", "quote": "founded in 2019"}}, unsure["values"])
 
 	// Every digit of an integer is kept, as JSON writes it.
@@ -114,7 +115,7 @@ func TestListFoundryReviewsTool(t *testing.T) {
 	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryListReviews })
 	require.GreaterOrEqual(t, i, 0)
 	assert.Contains(t, tools.Tools[i].Description, "A review of a table row (row) is listed too: no decision settles it, and left_for_review doesn't count it.")
-	assert.Contains(t, tools.Tools[i].Description, "a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; prop, with the value read)")
+	assert.Contains(t, tools.Tools[i].Description, "a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; prop, with the value read, or reject it by its statement_hash)")
 	schema := mustJSON(t, tools.Tools[i].OutputSchema)
 	for _, want := range []string{`"not_approvable"`, "two_readings", `"row"`, `"waits_for"`, `"source_id"`, "row_dangling",
 		"rejects every statement of the claim at that place", "the source's rows, its mapping, or the entity waits_for names change",
@@ -124,6 +125,7 @@ func TestListFoundryReviewsTool(t *testing.T) {
 	i = slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolPrepareFoundry })
 	require.GreaterOrEqual(t, i, 0)
 	assert.Contains(t, tools.Tools[i].Description+mustJSON(t, tools.Tools[i].InputSchema), "A release of a review whose not_approvable is set is refused")
+	assert.Contains(t, tools.Tools[i].Description+mustJSON(t, tools.Tools[i].InputSchema), "or say that value is wrong with {reject: {statement_hash}}")
 }
 
 // load_id reads a staged load's reviews.

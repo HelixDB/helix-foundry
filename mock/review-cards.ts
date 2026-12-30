@@ -85,7 +85,8 @@ export type Card = {
  * definition the open cards and a settle that expects its card open read:
  * a held claim by a rejection at its place under its key or of the
  * statement it reads, or an approval of the statement it reads now; a name
- * or a value by a decision of its identity. Another document's link of a
+ * or a value by a decision of its identity, and a held value also by a
+ * rejection at its place of what it reads. Another document's link of a
  * name (an alias) decides no card.
  */
 export function decidesCard(
@@ -105,22 +106,25 @@ export function decidesCard(
     | "statementHash"
   >,
 ): boolean {
-  if (c.kind === "release")
+  if (d.kind === "release" || d.kind === "reject")
     return (
-      (d.kind === "release" || d.kind === "reject") &&
+      (c.kind === "release" || (c.kind === "prop" && d.kind === "reject")) &&
       d.docId === c.docId &&
       d.claimSection === c.claimSection &&
       d.claimStart === c.claimStart &&
       d.claimEnd === c.claimEnd &&
       (d.statementHash === c.statementHash ||
-        (d.kind === "reject" && d.claimKey === c.claimKey))
+        (d.kind === "reject" &&
+          c.kind === "release" &&
+          d.claimKey === c.claimKey))
     );
   return c.kind === "resolve"
     ? d.kind === "resolve" &&
         d.type === c.type &&
         d.docId === c.docId &&
         d.normName === c.normName
-    : d.kind === "prop" &&
+    : c.kind === "prop" &&
+        d.kind === "prop" &&
         d.type === c.type &&
         d.entityKey === c.entityKey &&
         d.prop === c.prop;
@@ -159,6 +163,17 @@ export const hashUnit = (...parts: (string | number)[]) =>
 /** What an approval binds: the SHA-256 of its link and statement as stored. */
 export const statementHash = (link: string, stored: string) =>
   createHash("sha256").update(`${link}\u001f${stored}`).digest("hex");
+
+/**
+ * What a rejection of a held value binds: the SHA-256 of whose and which
+ * property's value it is, and its claim (reviewcards.HeldValueHash).
+ */
+export const heldValueHash = (
+  type: string,
+  entityKey: string,
+  prop: string,
+  claimKey: string,
+) => statementHash([type, entityKey, prop].join("\u001f"), claimKey);
 
 /** A card's place among cards that rank alike (reviewcards.Shuffle). */
 export const shuffle = (load: string, id: string) =>
@@ -459,6 +474,10 @@ export function buildCards(
         type: r.type,
         entityKey: r.entity_key,
         prop: r.prop,
+        claimSection: section,
+        claimStart: start,
+        claimEnd: end,
+        statementHash: heldValueHash(r.type, r.entity_key, r.prop, r.claim_key),
         reviewKey: key,
         reviewKeys: [key],
         reviewCount: 1,

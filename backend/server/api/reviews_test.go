@@ -107,6 +107,9 @@ func TestListFoundryReviews(t *testing.T) {
 	// words it was read from; every digit of a number is kept. A value that
 	// is no scalar, or none, lists nothing, and no other reason reads it.
 	unsure := out.GetReviews()[9]
+	if want := (foundrymodel.FoundryHeldValue{Type: "Company", EntityKey: "scom_1", Prop: "founded", ClaimKey: testClaimKey}).Hash(); unsure.GetStatementHash() != want {
+		t.Fatalf("a held value's hash %q, want %q", unsure.GetStatementHash(), want)
+	}
 	if want := []*foundryv1.FoundryReviewValue{{ValueJson: `"2019"`, DocId: "doc-d", Quote: "founded in 2019"}}; unsure.GetReviewKey() != "r-unsure" ||
 		!protoSlicesEqual(unsure.GetValues(), want) || unsure.GetConfidence() != 0.95 || unsure.GetProp() != "founded" || unsure.GetEntityKey() != "scom_1" {
 		t.Fatalf("a held-back value %+v", unsure)

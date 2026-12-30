@@ -18,7 +18,8 @@
 //     holds many values) is in the pool lane, for spot checks only;
 //   - a value (kind prop): a property documents state differently, or one
 //     value a verifier doubted, each on its own. One decision of the property
-//     closes all its cards.
+//     closes all its cards; a rejection closes the one value it says is
+//     wrong.
 //
 // Cards go by facts written per decision (PerDecision), then facts, then
 // held claims before names before values (KindOrder), then an order drawn
@@ -141,6 +142,13 @@ func hashWord(parts ...any) uint32 {
 func StatementHash(link, stored string) string {
 	sum := sha256.Sum256([]byte(link + "\x1f" + stored))
 	return hex.EncodeToString(sum[:])
+}
+
+// HeldValueHash binds a rejection of a held value to what a person read:
+// whose value it is and which claim states it (store/model
+// FoundryHeldValue.Hash).
+func HeldValueHash(ty, entityKey, prop, claimKey string) string {
+	return StatementHash(ty+"\x1f"+entityKey+"\x1f"+prop, claimKey)
 }
 
 // ID is a card's id: the SHA-256 of its decision's identity.

@@ -295,10 +295,13 @@ func Build(loadID, docID string, reviews []*Review, decisions []ClaimDecision, s
 			if scalar(concerned(r, r.Type, r.EntityKey).Props[r.Prop]) {
 				lane = LaneFYI
 			}
+			section, start, end := uint32(*r.Section), uint32(*r.Start), uint32(*r.End)
+			hash := HeldValueHash(r.Type, r.EntityKey, r.Prop, r.ClaimKey)
+			// Its claim's place and hash are what a rejection closes it by.
 			values = append(values, &Card{
-				ID:   HeldValueID(docID, uint32(*r.Section), uint32(*r.Start), uint32(*r.End), r.ClaimKey),
-				Kind: KindValue, Lane: lane, DocID: docID, Type: &r.Type, EntityKey: &r.EntityKey, Prop: &r.Prop, ReviewKey: r.Key,
-				ReviewKeys: []string{r.Key}, ReviewCount: 1, Confidence: score(r.Confidence), PerDecision: 1,
+				ID: HeldValueID(docID, section, start, end, r.ClaimKey), Kind: KindValue, Lane: lane, DocID: docID, Type: &r.Type,
+				EntityKey: &r.EntityKey, Prop: &r.Prop, ClaimSection: &section, ClaimStart: &start, ClaimEnd: &end, StatementHash: &hash,
+				ReviewKey: r.Key, ReviewKeys: []string{r.Key}, ReviewCount: 1, Confidence: score(r.Confidence), PerDecision: 1,
 			})
 		}
 	}
