@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WhoamiResponse } from "@/shared/wfe";
 import {
   createWorkspace,
+  likelyWorkspace,
   shellUser,
   shellWorkspaces,
   slugify,
@@ -47,6 +48,26 @@ describe("workspaces", () => {
       { id: "w2", slug: "beta", name: "beta", role: "admin" },
       { id: "w3", slug: "w3", name: "w3", role: "member" },
     ]);
+  });
+
+  it("reads ahead for the linked workspace, the last chosen, or the only one", () => {
+    const only: WhoamiResponse = { ...me, workspaces: [{ workspaceId: "w1" }] };
+    let stored: string | null = null;
+    vi.stubGlobal("localStorage", { getItem: () => stored });
+    expect(likelyWorkspace(me, null)).toBeUndefined();
+    expect(likelyWorkspace(only, null)).toBe("w1");
+    expect(likelyWorkspace({ user: me.user }, null)).toBeUndefined();
+    // A link's, only when the user belongs to it.
+    expect(likelyWorkspace(me, "w2")).toBe("w2");
+    expect(likelyWorkspace(me, "w9")).toBeUndefined();
+    stored = "w3";
+    expect(likelyWorkspace(me, null)).toBe("w3");
+    expect(likelyWorkspace(me, "w9")).toBe("w3");
+    expect(likelyWorkspace(me, "w1")).toBe("w1");
+    // One the user has left is no one's to read.
+    stored = "w9";
+    expect(likelyWorkspace(me, null)).toBeUndefined();
+    expect(likelyWorkspace(only, null)).toBe("w1");
   });
 
   it("keeps a member's query access, when the WFE says it", () => {

@@ -1248,3 +1248,12 @@ main.hf-main[data-pending] {
 .hf-shell-skeleton .hf-page > .hf-skeleton:first-child {
   margin-bottom: 20px;
 }
+/* Its bones carry on from the skeleton it replaced: the fade, then the sheen
+   (kit.css). */
+.hf-shell-skeleton .hf-skeleton {
+  animation-delay:
+    calc(300ms - var(--hf-skeleton-age)), calc(0ms - var(--hf-skeleton-age));
+}
+.hf-shell-skeleton .hf-skeleton.is-line::before {
+  animation-delay: calc(0ms - var(--hf-skeleton-age));
+}

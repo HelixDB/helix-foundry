@@ -76,7 +76,8 @@ async function papiFetch(url: string, init: RequestInit): Promise<Response> {
   return alone ?? run();
 }
 
-// One CSRF token per tab, fetched once and shared by concurrent requests.
+// This tab's copy of the browser's CSRF token (src/shared/csrf-contract.ts),
+// fetched once and shared by concurrent requests.
 // `generation` drops a token that arrives after clearCsrfToken().
 let csrf: { token: string; renewAt: number } | null = null,
   csrfRequest: Promise<string> | null = null,
@@ -112,6 +113,14 @@ async function csrfToken(): Promise<string> {
     });
   csrfRequest = request;
   return request;
+}
+
+/**
+ * Fetches the CSRF token ahead of the tab's first unsafe call, which would
+ * wait for it. A failure is left to that call, which asks again.
+ */
+export function warmCsrfToken() {
+  csrfToken().catch(() => {});
 }
 
 /** Forgets the CSRF token, e.g. after signing out. */

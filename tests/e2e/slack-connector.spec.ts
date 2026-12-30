@@ -293,11 +293,10 @@ test("says when Slack held back events, days may miss messages, and the app was 
 
   // Its next sync fails for good, which pauses it; the fix is still adding
   // the app again, so the page offers no edit or Sync now for it.
-  await postToWfe(
-    page,
-    `/v1/workspaces/ws_acme/foundry/connectors/${id}:sync`,
-    {},
-  );
+  // The one it had as it was connected may still be running.
+  await expect(() =>
+    postToWfe(page, `/v1/workspaces/ws_acme/foundry/connectors/${id}:sync`, {}),
+  ).toPass({ timeout: 15_000 });
   await expect
     .poll(
       async () =>

@@ -1,6 +1,7 @@
 import {
   CSRF_HEADER_NAME,
   CSRF_REJECTED_CODE,
+  CSRF_RENEWAL_WINDOW_SECONDS,
   CSRF_TOKEN_TTL_SECONDS,
   type CsrfTokenResponse,
 } from "@/shared/csrf-contract";
@@ -9,7 +10,9 @@ import { allowedMethods, findPapiRoute } from "./papi-allowlist";
 import {
   createCsrfToken,
   csrfAccepted,
+  csrfSecondsLeft,
   isUnsafeMethod,
+  readCookie,
   sameOrigin,
 } from "./csrf";
 
@@ -210,6 +213,21 @@ export async function handlePapiRequest(
     return errorResponse(401, "UNAUTHENTICATED", "Authentication required.");
 
   if (csrfRoute) {
+    // The browser's tabs share one cookie, so a token made for one tab ends
+    // the others': the cookie's own is given again, with the time it has
+    // left, until the tabs renew it.
+    const held = readCookie(request, deps.csrfCookie),
+      left = held
+        ? csrfSecondsLeft(held, deps.csrfSecret, session.sessionId)
+        : 0;
+    if (held && left > CSRF_RENEWAL_WINDOW_SECONDS)
+      return withExpiry(
+        Response.json(
+          { token: held, expiresInSeconds: left } satisfies CsrfTokenResponse,
+          { headers: NO_STORE },
+        ),
+        session,
+      );
     const token = createCsrfToken(deps.csrfSecret, session.sessionId);
     const body: CsrfTokenResponse = {
       token,

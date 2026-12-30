@@ -29,6 +29,15 @@ export function storedSidebarWidth(stored: string) {
     : SIDEBAR_WIDTH_DEFAULT;
 }
 
+/**
+ * The inline script the app's layout runs in <head>, beside THEME_BOOT: the
+ * stored width as storedSidebarWidth reads it, set on <html> before anything
+ * paints, so the skeleton in the page's HTML (shell-skeleton.tsx) is as wide
+ * as the sidebar that follows it. Storage can throw (blocked, private mode);
+ * then the default (workspace.css).
+ */
+export const SIDEBAR_WIDTH_BOOT = `try{var w=localStorage.getItem(${JSON.stringify(SIDEBAR_WIDTH_KEY)}),n=Number(w);if(w!==null&&w.trim()&&isFinite(n))document.documentElement.style.setProperty("--hf-sidebar-width",Math.round(Math.min(Math.max(n,${SIDEBAR_WIDTH_MIN}),${SIDEBAR_WIDTH_MAX}))+"px")}catch(e){}`;
+
 /** The dock's stored width: anything but a pixel count is the default. */
 export function storedDockWidth(stored: string) {
   const width = Number(stored);

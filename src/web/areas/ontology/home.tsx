@@ -314,17 +314,24 @@ function OntologyOverview() {
     currentId ? v || undefined : null,
   );
   const list = versions.data?.versions || [];
-  // #versions and #loads name sections that show once their lists and the
-  // graph above them are in: scroll to them then.
+  // #versions and #loads name sections that show once their lists, and the
+  // setup and the graph above them, are in: scroll to them then.
   const settled =
+    !!setup &&
     !versions.isPending &&
     !loads.isPending &&
     !(currentId && current.isPending);
   useEffect(() => {
     if (!hash || !settled || preview) return;
-    document
-      .getElementById(decodeURIComponent(hash.slice(1)))
-      ?.scrollIntoView({ block: "start" });
+    // Two frames on: the graph takes its height from the frame it is drawn in.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() =>
+        document
+          .getElementById(decodeURIComponent(hash.slice(1)))
+          ?.scrollIntoView({ block: "start" }),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
   }, [hash, settled]);
   // The newest version, when it is newer than the current one: a draft to review.
   const newest = list[0];

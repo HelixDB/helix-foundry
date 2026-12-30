@@ -116,6 +116,23 @@ export function shellWorkspaces(
 export const chosenWorkspace = () => readStorage(KEY);
 
 /**
+ * The workspace a visit most likely opens, before the list of them says: of
+ * those the user belongs to, the one its link names (`linked`,
+ * `?workspace=`), else the one this browser last chose, else the only one.
+ * Only for reading ahead: nothing is chosen by it.
+ */
+export function likelyWorkspace(
+  me: WhoamiResponse,
+  linked: string | null,
+): string | undefined {
+  const ids = (me.workspaces || []).map((m) => m.workspaceId);
+  return (
+    [linked, chosenWorkspace()].find((w) => ids.includes(w!)) ||
+    (ids.length === 1 ? ids[0] : undefined)
+  );
+}
+
+/**
  * Opens a workspace. Switching is client-side today: a Foundry session works
  * on every workspace the user belongs to. When sessions become scoped to one
  * workspace, the token swap goes here,
