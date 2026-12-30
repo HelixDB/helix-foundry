@@ -311,6 +311,12 @@ type Knobs = {
   documentsWaiting?: Record<string, number>;
   reloadBlocked?: Record<string, string>;
   reloadUnsettled?: Record<string, number>;
+  // By table, the days loads cover of it and the periods it is short of rows
+  // in, as the backend's connectors record them; unknown for any other.
+  loadCoverage?: Record<
+    string,
+    Pick<FoundryLoadSource, "coveredFrom" | "coveredThrough" | "short">
+  >;
 };
 const knobs = config as typeof config & Knobs;
 /**
@@ -518,6 +524,7 @@ onReset(() => {
   delete knobs.documentsWaiting;
   delete knobs.reloadBlocked;
   delete knobs.reloadUnsettled;
+  delete knobs.loadCoverage;
   delete knobs.loadStepMs;
   delete knobs.loadOutcome;
   delete knobs.documentOutcome;
@@ -3425,7 +3432,20 @@ const granteeLoad = (
     jobCount: 0,
     usdMicros: "0",
     enrichment: null,
-    sources: loadSources(l, tables),
+    // A shortfall counted on a table it can't read keeps its period alone.
+    sources: loadSources(l, tables).map((s) => ({
+      ...s,
+      ...(s.short && {
+        short: s.short.map((x) =>
+          tables.some(
+            (t) =>
+              t.connectorId === s.connectorId && t.table === x.countedTable,
+          )
+            ? x
+            : { period: x.period },
+        ),
+      }),
+    })),
   };
   // Never a grantee's: where each subgraph stands, or a remap.
   delete out.subgraphs;
@@ -3463,7 +3483,12 @@ function loadSources(
       snapshot?.syncedAt && snapshot.syncedAt <= l.createdAt
         ? { syncId: snapshot.syncId || "", syncedAt: snapshot.syncedAt }
         : {};
-    return { connectorId: t.connectorId, table: t.table, ...held };
+    return {
+      connectorId: t.connectorId,
+      table: t.table,
+      ...held,
+      ...knobs.loadCoverage?.[t.table],
+    };
   });
 }
 

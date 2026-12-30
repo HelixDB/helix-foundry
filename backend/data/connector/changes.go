@@ -118,6 +118,21 @@ func readsInFull(w ChangeWriter, table string) bool {
 	return ok && teller.ReadsInFull(table)
 }
 
+// CoverageChangeWriter is a ChangeWriter that a kind tells the days a change
+// read or a Window asked its source for every row of, as CoverageWriter: only
+// when it asked for all of those days again, or for every row new in them.
+type CoverageChangeWriter interface {
+	Covers(table string, from, through time.Time)
+}
+
+// coversChanges tells w the days of table a read asked for where w takes
+// them (CoverageChangeWriter).
+func coversChanges(w ChangeWriter, table string, from, through time.Time) {
+	if c, ok := w.(CoverageChangeWriter); ok {
+		c.Covers(table, from, through)
+	}
+}
+
 // deleteVersion deletes key as of version where w can compare versions.
 func deleteVersion(w ChangeWriter, table string, key map[string]any, version any) error {
 	if vw, ok := w.(VersionedWriter); ok {

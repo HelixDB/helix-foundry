@@ -121,6 +121,7 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 			continue
 		}
 		from := slices.MaxFunc([]time.Time{start, r.servedFrom(today, s), reread}, time.Time.Compare)
+		coversChanges(w, table.Name, from, today)
 		sink := metaAdsSink{
 			write: func(row map[string]any) error { return w.Upsert(table.Name, row) },
 			nothing: func(row map[string]any) error {

@@ -47,6 +47,8 @@ type memoryStore struct {
 	// reconciles are the tables owed a reconcile, and stopped those whose
 	// full read stopped at a limit, in order.
 	reconciles, stopped []string
+	// covered are the tables whose coverage was stored without a snapshot.
+	covered []string
 	// breaks are the accounts broken, as connector@generation:reason;
 	// checked counts the tokens vended.
 	breaks  []string
@@ -255,6 +257,17 @@ func (m *memoryStore) SetConnectorTablesReconciled(_ context.Context, _ string, 
 		m.stopped = append(m.stopped, tables...)
 	}
 	return m.failStep("owed " + tables[0])
+}
+
+func (m *memoryStore) SetConnectorTableCoverage(_ context.Context, t *model.ConnectorTable, _, workerID string) error {
+	if workerID != m.leaseOwner {
+		return foundrystore.ErrNotFound
+	}
+	if stored := m.tables[t.TableName]; stored.S3Key == t.S3Key {
+		stored.Coverage = t.Coverage
+		m.covered = append(m.covered, t.TableName)
+	}
+	return m.failStep("covered " + t.TableName)
 }
 
 func (m *memoryStore) PruneConnectorTables(_ context.Context, _, _ string, keep []string, _, workerID string) ([]string, error) {

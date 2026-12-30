@@ -1064,16 +1064,16 @@ func (s *mysqlDB) recordFoundryLoadSources(ctx context.Context, loadID string, s
 		return err
 	}
 	rows := make([]string, 0, len(sources))
-	args := make([]any, 0, 7*len(sources))
+	args := make([]any, 0, 8*len(sources))
 	for _, src := range sources {
 		var syncedAt sql.NullTime
 		if !src.SyncedAt.IsZero() {
 			syncedAt = sql.NullTime{Time: src.SyncedAt.UTC(), Valid: true}
 		}
-		rows = append(rows, "(?, ?, ?, ?, ?, ?, ?)")
-		args = append(args, loadID, src.ConnectorID, src.Table, src.S3Key, src.SyncID, src.ChangeSeq, syncedAt)
+		rows = append(rows, "(?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))")
+		args = append(args, loadID, src.ConnectorID, src.Table, src.S3Key, src.SyncID, src.ChangeSeq, syncedAt, coverageJSON(src.S3Key, src.Coverage))
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_load_sources (load_id, connector_id, table_name, s3_key, sync_id, change_seq, synced_at)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_load_sources (load_id, connector_id, table_name, s3_key, sync_id, change_seq, synced_at, coverage)
 VALUES `+strings.Join(rows, ", "), args...)
 	return err
 }
@@ -1085,7 +1085,7 @@ func (s *mysqlDB) ListFoundryLoadSources(ctx context.Context, loadIDs []string) 
 	if len(loadIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT load_id, connector_id, table_name, s3_key, sync_id, change_seq, synced_at
+	rows, err := s.db.QueryContext(ctx, `SELECT load_id, connector_id, table_name, s3_key, sync_id, change_seq, synced_at, coverage
 FROM foundry_load_sources WHERE load_id IN (`+idPlaceholders(len(loadIDs))+`) ORDER BY load_id, connector_id, table_name`,
 		toAnySlice(loadIDs)...)
 	if err != nil {
@@ -1096,10 +1096,11 @@ FROM foundry_load_sources WHERE load_id IN (`+idPlaceholders(len(loadIDs))+`) OR
 		var loadID string
 		var src model.FoundryLoadSource
 		var syncedAt sql.NullTime
-		if err := rows.Scan(&loadID, &src.ConnectorID, &src.Table, &src.S3Key, &src.SyncID, &src.ChangeSeq, &syncedAt); err != nil {
+		var coverage sql.NullString
+		if err := rows.Scan(&loadID, &src.ConnectorID, &src.Table, &src.S3Key, &src.SyncID, &src.ChangeSeq, &syncedAt, &coverage); err != nil {
 			return nil, err
 		}
-		src.SyncedAt = syncedAt.Time
+		src.SyncedAt, src.Coverage = syncedAt.Time, coverageOf(coverage, src.S3Key)
 		out[loadID] = append(out[loadID], src)
 	}
 	return out, rows.Err()

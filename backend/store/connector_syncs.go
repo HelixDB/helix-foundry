@@ -678,14 +678,15 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO connector_tables
   (id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-   content_digest, change_seq, reconciled_at, source_scope)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?)
+   content_digest, change_seq, reconciled_at, source_scope, coverage)
+VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope)`,
+  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope), coverage=VALUES(coverage)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
-			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
+			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope,
+			coverageJSON(t.S3Key, t.Coverage))
 		if err != nil {
 			return fmt.Errorf("upsert connector table %s: %w", t.TableName, err)
 		}
@@ -727,6 +728,51 @@ WHERE connector_id=? AND table_name=?`, utcPtr(at), connectorID, table); err != 
 		}
 		return nil
 	})
+}
+
+// SetConnectorTableCoverage records what is known of the days t's snapshot
+// covers (t.Coverage) without writing the snapshot, only while workerID still
+// holds syncID's lease (ErrNotFound otherwise). A table whose snapshot is no
+// longer t's stays as it is.
+func (s *mysqlDB) SetConnectorTableCoverage(ctx context.Context, t *model.ConnectorTable, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET coverage=CAST(? AS JSON)
+WHERE connector_id=? AND table_name=? AND s3_key=?`, coverageJSON(t.S3Key, t.Coverage), t.ConnectorID, t.TableName, t.S3Key); err != nil {
+			return fmt.Errorf("set connector table %s coverage: %w", t.TableName, err)
+		}
+		return nil
+	})
+}
+
+// storedCoverage is a snapshot's coverage as a coverage column holds it. It
+// names the snapshot, since a binary from before the column replaces the row's
+// snapshot and leaves the coverage behind.
+type storedCoverage struct {
+	S3Key string `json:"s3_key"`
+	model.TableCoverage
+}
+
+// coverageJSON is the coverage column of the snapshot at key; NULL when
+// nothing is known of it.
+func coverageJSON(key string, c model.TableCoverage) any {
+	if c.Days == nil && len(c.Short) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(storedCoverage{key, c})
+	if err != nil {
+		panic(err) // strings and numbers always encode
+	}
+	return string(raw)
+}
+
+// coverageOf reads a coverage column for the snapshot at key: unknown when it
+// is another snapshot's, or can't be read.
+func coverageOf(raw sql.NullString, key string) model.TableCoverage {
+	var c storedCoverage
+	if json.Unmarshal([]byte(raw.String), &c) != nil || c.S3Key != key {
+		return model.TableCoverage{}
+	}
+	return c.TableCoverage
 }
 
 func insertChangeBatch(ctx context.Context, tx *sql.Tx, b *model.ConnectorChangeBatch) error {
@@ -1067,7 +1113,7 @@ WHERE id=? AND status='running' AND lease_owner=? FOR UPDATE`, syncID, workerID)
 func (s *mysqlDB) ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-  content_digest, change_seq, reconciled_at, source_scope
+  content_digest, change_seq, reconciled_at, source_scope, coverage
 FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_name`, connectorID, workspaceID)
 	if err != nil {
 		return nil, err
@@ -1078,14 +1124,16 @@ FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_nam
 		var t model.ConnectorTable
 		var columns, primaryKey, foreignKeys string
 		var reconciled sql.NullTime
+		var coverage sql.NullString
 		if err := rows.Scan(&t.ID, &t.ConnectorID, &t.WorkspaceID, &t.TableName, &columns, &primaryKey, &foreignKeys,
-			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope); err != nil {
+			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope, &coverage); err != nil {
 			return nil, err
 		}
 		t.Columns, t.PrimaryKey, t.ForeignKeys = []byte(columns), []byte(primaryKey), []byte(foreignKeys)
 		if reconciled.Valid {
 			t.ReconciledAt = &reconciled.Time
 		}
+		t.Coverage = coverageOf(coverage, t.S3Key)
 		out = append(out, &t)
 	}
 	return out, rows.Err()

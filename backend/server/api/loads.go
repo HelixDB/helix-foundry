@@ -237,7 +237,8 @@ func (s *Service) GetFoundryLoad(ctx context.Context, req *foundryv1.GetFoundryL
 // granteeFoundryLoad is the load a grantee reads, as it may see it: which
 // version it holds, when it was written and the snapshots it holds of the
 // tables the grantee reads (Grants.ReadsTable), without its jobs, their
-// spend, its other tables or its People enrichment step.
+// spend, its other tables (what a shortfall counted on one of them included)
+// or its People enrichment step.
 func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, loadID string) (*foundryv1.FoundryLoad, error) {
 	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, loadID)
 	if errors.Is(err, foundrystore.ErrNotFound) {
@@ -269,9 +270,19 @@ func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "list load sources: %v", err)
 	}
 	for _, src := range sources[load.ID] {
-		if grants.ReadsTable(access.TableRef{ConnectorID: src.ConnectorID, Table: src.Table}) {
-			out.Sources = append(out.Sources, foundryLoadSourceToProto(src))
+		reads := func(table string) bool {
+			return grants.ReadsTable(access.TableRef{ConnectorID: src.ConnectorID, Table: table})
 		}
+		if !reads(src.Table) {
+			continue
+		}
+		source := foundryLoadSourceToProto(src)
+		for i, short := range source.Short {
+			if !reads(short.CountedTable) {
+				source.Short[i] = &foundryv1.FoundryLoadShortfall{Period: short.Period}
+			}
+		}
+		out.Sources = append(out.Sources, source)
 	}
 	return out, nil
 }
@@ -540,11 +551,20 @@ func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOnto
 	return out
 }
 
-// foundryLoadSourceToProto is the snapshot of one table a load holds.
+// foundryLoadSourceToProto is the snapshot of one table a load holds, with
+// the days it covers and what it is short of as the load pinned them.
 func foundryLoadSourceToProto(src foundrymodel.FoundryLoadSource) *foundryv1.FoundryLoadSource {
 	out := &foundryv1.FoundryLoadSource{ConnectorId: src.ConnectorID, Table: src.Table, SyncId: src.SyncID}
 	if !src.SyncedAt.IsZero() {
 		out.SyncedAt = timestamppb.New(src.SyncedAt)
+	}
+	if days := src.Coverage.Days; days != nil {
+		out.CoveredFrom, out.CoveredThrough = days.From, days.Through
+	}
+	for _, short := range src.Coverage.Short {
+		out.Short = append(out.Short, &foundryv1.FoundryLoadShortfall{
+			Period: short.Period, CountedTable: short.Of, SourceCount: &short.Counted, ReadCount: &short.Read,
+		})
 	}
 	return out
 }

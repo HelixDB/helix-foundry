@@ -16047,6 +16047,29 @@
         }
       }
     },
+    "v1FoundryLoadShortfall": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "description": "In the source's words for its rows' dates, such as 2026-10 or\n\"before 2026-10\"."
+        },
+        "countedTable": {
+          "type": "string",
+          "description": "The table whose rows the source counted: the table itself, or the one it\nis read with (Shopify's order lines are short with their orders). Unset,\nwith both counts, for a caller who can't read that table."
+        },
+        "sourceCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "How many rows the source counted in the period, and how many Helix read."
+        },
+        "readCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "FoundryLoadShortfall is a period a snapshot is short of rows in, by its\nsource's own count."
+    },
     "v1FoundryLoadSource": {
       "type": "object",
       "properties": {
@@ -16063,6 +16086,21 @@
         "syncedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "coveredFrom": {
+          "type": "string",
+          "description": "The first and last days (YYYY-MM-DD, both included, in the source's own\ndays) that the syncs behind the snapshot asked its source for.\ncovered_through is the end of the window Helix asked for, which can be\nthe day of the sync itself, before it was over: it does not promise that\nthe source had delivered everything by then. Both unset when the days are\nunknown, as for a table read as it stands rather than by date: that says\nnothing of whether days are missing."
+        },
+        "coveredThrough": {
+          "type": "string"
+        },
+        "short": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryLoadShortfall"
+          },
+          "description": "The periods the source counted more rows of than Helix read, when the\ntable was last read in full before this snapshot. Empty when none was\nfound, or the source gives no count to hold a read against."
         }
       },
       "description": "FoundryLoadSource is the snapshot of one synced table a load holds."

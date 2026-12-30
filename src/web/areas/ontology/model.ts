@@ -1039,6 +1039,55 @@ export function scopeReadsText(
   return `Reads ${andList(names(read))}${unread.length ? `; stores ${unread.length} more ${unread.length === 1 ? "set" : "sets"} unread` : ""}`;
 }
 
+// A plain date within a period ("before 2026-10"), as the page writes dates.
+const dayText = (period: string) =>
+  period.replace(/\d{4}(-\d\d){1,2}/g, (d) =>
+    formatDate(d, false, { year: "always" }),
+  );
+
+/**
+ * What a load's page says of each table the load holds (FoundryLoad.sources):
+ * `days`, the days Helix asked its source for, and `short`, the periods the
+ * source counted more rows in; each "" when nothing is known. Tables with
+ * rows missing come first, then those whose days are known. None when
+ * neither is known of any table.
+ *
+ * @example
+ * loadCoverage({ sources: [{ connectorId: "c", table: "orders", coveredFrom: "2025-07-01", coveredThrough: "2025-07-31" }], connectors: [{ connectorId: "c", name: "Shop", kind: "shopify" }] });
+ * // [{ key: "c orders", connector: "Shop", kind: "shopify", table: "orders", days: "Jul 1, 2025 to Jul 31, 2025", short: "" }]
+ */
+export function loadCoverage(
+  load: Pick<FoundryLoad, "sources" | "connectors">,
+) {
+  const rows = (load.sources || []).map((s) => {
+    const c = load.connectors?.find((x) => x.connectorId === s.connectorId);
+    return {
+      key: `${s.connectorId} ${s.table}`,
+      connector: c ? c.name || c.kind || "" : "Deleted connection",
+      kind: c?.kind || "",
+      table: s.table || "",
+      days:
+        s.coveredFrom && s.coveredThrough
+          ? `${dayText(s.coveredFrom)} to ${dayText(s.coveredThrough)}`
+          : "",
+      short: (s.short || [])
+        .map(
+          (x) =>
+            `${dayText(x.period || "")}: ${
+              x.countedTable
+                ? `${formatNumber(Number(x.readCount || 0))} of ${formatNumber(Number(x.sourceCount || 0))} ${x.countedTable} read`
+                : "some rows missing"
+            }`,
+        )
+        .join(", "),
+    };
+  });
+  const rank = (r: (typeof rows)[number]) => (r.short ? 0 : r.days ? 1 : 2);
+  return rows.some((r) => rank(r) < 2)
+    ? rows.sort((a, b) => rank(a) - rank(b))
+    : [];
+}
+
 /**
  * What a load made of its documents, added up over its document sets
  * (FoundryLoad.documentSets): the sets it holds documents of, how many of

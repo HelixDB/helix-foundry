@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -272,6 +273,9 @@ func TestQueueFoundryReloadPins(t *testing.T) {
 	f.synced(t, f.stripe, "customers", "PIN-cus2")
 	f.synced(t, f.stripe, "refunds", "PIN-ref2")
 	f.synced(t, f.segment, "events", "PIN-eve2")
+	_, err := testDB.Exec(`UPDATE connector_tables SET coverage=JSON_OBJECT('s3_key', s3_key, 'days', JSON_OBJECT('from', '2026-07-01', 'through', '2026-11-30'))
+WHERE workspace_id=?`, f.ontology.WorkspaceID)
+	require.NoError(t, err)
 	connectorTable(t, f.ontology.WorkspaceID, f.stripe, "disputes", "PIN-dis1")
 	plan := f.plan(t, "billing")
 	plan.Tables = append(plan.Tables,
@@ -294,6 +298,12 @@ func TestQueueFoundryReloadPins(t *testing.T) {
 		"customers": "PIN-cus2", "invoices": "PIN-inv2", // the selection's, customers shared with core
 		"refunds": before["refunds"], "events": before["events"], // no mapping's, and usage's
 	}, sourceKeys(job.Sources))
+	covered := map[string]bool{}
+	for _, src := range job.Sources {
+		covered[src.Table] = reflect.DeepEqual(src.Coverage.Days, &model.CoveredDays{From: "2026-07-01", Through: "2026-11-30"})
+	}
+	assert.Equal(t, map[string]bool{"customers": true, "invoices": true, "refunds": false, "events": false}, covered,
+		"a snapshot is pinned with its own coverage: the newest's where it is read, the load's where that is kept")
 	assert.Len(t, job.Sources, 4, "disputes and payouts, which the load never read, are left out")
 	live := f.liveJob(t)
 	require.NotNil(t, live)

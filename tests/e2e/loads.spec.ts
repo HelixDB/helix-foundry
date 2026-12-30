@@ -83,6 +83,46 @@ test("fails a load the model read no document of, and loads again once it can", 
   await expect(page.getByText(/not read \(provider quota\)/)).toHaveCount(0);
 });
 
+// A load says which days it covers of a table and where rows are missing,
+// the short table first; one with nothing known of any says nothing of it.
+test("shows the dates a load covers and the months it is short of rows in", async ({
+  page,
+}, info) => {
+  await mock.configure({ loadStepMs: 100 });
+  await signIn(page);
+  await makeContractsCurrent(page);
+  const ready = await loadVersion3(page);
+  await page.goto(`${O}/loads/${ready}`);
+  await expect(page.getByText("Ready", { exact: true }).first()).toBeVisible();
+  const covered = page.getByRole("grid", { name: "Dates covered" });
+  await expect(covered).toHaveCount(0);
+
+  await mock.configure({
+    loadCoverage: {
+      customers: { coveredFrom: "2025-07-01", coveredThrough: "2025-11-30" },
+      invoices: {
+        short: [
+          {
+            period: "2025-08",
+            countedTable: "invoices",
+            sourceCount: "1204",
+            readCount: "0",
+          },
+        ],
+      },
+    },
+  });
+  await page.reload();
+  const rows = covered.getByRole("row");
+  await expect(rows.nth(1)).toContainText("invoices");
+  await expect(rows.nth(1)).toContainText("Not known");
+  await expect(rows.nth(1)).toContainText("Aug 2025: 0 of 1,204 invoices read");
+  await expect(rows.nth(2)).toContainText("customers");
+  await expect(rows.nth(2)).toContainText("Jul 1, 2025 to Nov 30, 2025");
+  await covered.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("dates-covered.png") });
+});
+
 test("picks a load: the Explorer, Records, an entity's page and a document's view read it", async ({
   page,
 }) => {

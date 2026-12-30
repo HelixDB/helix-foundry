@@ -3000,6 +3000,34 @@ message FoundryLoadSource {
   // load written before Helix recorded them.
   string sync_id = 3;
   google.protobuf.Timestamp synced_at = 4;
+  // The first and last days (YYYY-MM-DD, both included, in the source's own
+  // days) that the syncs behind the snapshot asked its source for.
+  // covered_through is the end of the window Helix asked for, which can be
+  // the day of the sync itself, before it was over: it does not promise that
+  // the source had delivered everything by then. Both unset when the days are
+  // unknown, as for a table read as it stands rather than by date: that says
+  // nothing of whether days are missing.
+  string covered_from = 5;
+  string covered_through = 6;
+  // The periods the source counted more rows of than Helix read, when the
+  // table was last read in full before this snapshot. Empty when none was
+  // found, or the source gives no count to hold a read against.
+  repeated FoundryLoadShortfall short = 7;
+}
+
+// FoundryLoadShortfall is a period a snapshot is short of rows in, by its
+// source's own count.
+message FoundryLoadShortfall {
+  // In the source's words for its rows' dates, such as 2026-10 or
+  // "before 2026-10".
+  string period = 1;
+  // The table whose rows the source counted: the table itself, or the one it
+  // is read with (Shopify's order lines are short with their orders). Unset,
+  // with both counts, for a caller who can't read that table.
+  string counted_table = 2;
+  // How many rows the source counted in the period, and how many Helix read.
+  optional int64 source_count = 3;
+  optional int64 read_count = 4;
 }
 
 // FoundryLoadEnrichment is a load's People enrichment step: whom it looked up

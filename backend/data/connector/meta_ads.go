@@ -1052,7 +1052,9 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if r, ok := metaAdsReportOf(table.Name); ok {
 		today := metaAdsDay(metaAdsNow())
 		served := r.servedFrom(today, s)
-		if err := c.readReport(ctx, accounts, r, slices.MaxFunc([]time.Time{start, served}, time.Time.Compare), today, w); err != nil {
+		from := slices.MaxFunc([]time.Time{start, served}, time.Time.Compare)
+		coversKeeping(w, from, today, start)
+		if err := c.readReport(ctx, accounts, r, from, today, w); err != nil {
 			return table, err
 		}
 		for _, a := range accounts {
@@ -1077,6 +1079,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			return table, &TableLimitError{Err: refusal, Passing: !errors.As(err, &graph) || !graph.denied(),
 				Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
 		}
+		covers(w, start, metaAdsDay(metaAdsNow()))
 		return table, nil
 	}
 	o := metaAdsObjectOf(table.Name)

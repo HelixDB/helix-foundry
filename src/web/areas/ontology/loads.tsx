@@ -42,6 +42,7 @@ import {
   RelativeTime,
   Section,
   SkeletonText,
+  SourceLogo,
   StatusBadge,
   connectorLabel,
   formatDate,
@@ -91,6 +92,7 @@ import {
   jobTotals,
   loadActions,
   loadBadge,
+  loadCoverage,
   loadRefusal,
   loadPaused,
   loadRetry,
@@ -1757,6 +1759,65 @@ export function LoadsSection() {
   );
 }
 
+/** Which days a load covers of each of its tables, and where rows are missing. */
+function DatesCovered({ load }: { load: FoundryLoad }) {
+  const rows = loadCoverage(load);
+  if (!rows.length) return null;
+  return (
+    <Panel
+      title="Dates covered"
+      subtitle="The days Helix asked each source for. A source may still be adding to the last few."
+    >
+      <DataGrid<(typeof rows)[number]>
+        label="Dates covered"
+        rows={rows}
+        getRowKey={(r) => r.key}
+        rowHeight={40}
+        typeIcons={false}
+        columns={[
+          {
+            key: "table",
+            label: "Table",
+            width: 280,
+            sortValue: (r) => `${r.connector} ${r.table}`,
+            render: (r) => (
+              <span
+                className="on-cell-text"
+                title={`${r.connector} · ${r.table}`}
+              >
+                <SourceLogo source={r.kind} size={14} /> {r.connector} ·{" "}
+                {r.table}
+              </span>
+            ),
+          },
+          {
+            key: "days",
+            label: "Dates",
+            width: 240,
+            sortable: false,
+            render: (r) =>
+              r.days || <span className="on-muted">Not known</span>,
+          },
+          {
+            key: "short",
+            label: "Rows missing",
+            width: 320,
+            sortable: false,
+            render: (r) =>
+              r.short ? (
+                <span className="on-error-text on-cell-text" title={r.short}>
+                  {r.short}
+                </span>
+              ) : (
+                <NoValue />
+              ),
+          },
+        ]}
+      />
+    </Panel>
+  );
+}
+
 export function LoadPage({ loadId }: { loadId: string }) {
   const { id, role, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
@@ -2230,6 +2291,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
           steps={loadSteps(j, tableItems.length, e, stoppedWaiting(l))}
           unit={{ one: "source", many: "sources" }}
         />
+        <DatesCovered load={l} />
         <Panel title="Details">
           <KeyValue
             columns={2}
