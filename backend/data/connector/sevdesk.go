@@ -486,7 +486,8 @@ type sevdeskClient struct {
 	base, key string
 	http      *http.Client
 	pace      *rate.Limiter
-	// serverRetries is how often it asks a server error again.
+	// serverRetries is how often it asks again after a server error or a
+	// dropped connection.
 	serverRetries int
 }
 
@@ -497,9 +498,9 @@ var errSevdeskLimited = errors.New("sevdesk limits the token's requests")
 // get sends one paced GET. A rejected token is an AuthError; a rate limit
 // is waited out (all of its Retry-After, else retryBackoff's doubling) up to
 // maxRetries times unless longWait says it asks too long, and then refused
-// with when it lifts; a server error is asked again serverRetries times,
-// since sevdesk may block a token for the errors it causes. Any
-// other answer comes back as it is.
+// with when it lifts; a server error or a dropped connection (resend) is
+// asked again serverRetries times, since sevdesk may block a token for the
+// errors it causes. Any other answer comes back as it is.
 func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -516,6 +517,11 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 		req.Header = http.Header{"Authorization": {c.key}, "Accept": {"application/json"}, "User-Agent": {"Helix Foundry"}}
 		res, err := c.http.Do(req)
 		if err != nil {
+			if attempt < c.serverRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
 			// The URL holds no secret, but an error never names more than it must.
 			var ue *url.Error
 			if errors.As(err, &ue) {
@@ -526,6 +532,11 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if attempt < c.serverRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
 			return 0, nil, refused(err, "could not read sevdesk's answer; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
