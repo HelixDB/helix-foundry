@@ -12,6 +12,8 @@
 #                      ontology agent (agent_image, else the one
 #                      local/compose.yaml pins) doesn't speak the agent
 #                      contract it was built with (agent-contract, below)
+#   workflow_call      the same build, start and agent check for a beta, whose
+#                      images it leaves for beta-images.yml to publish
 #
 # A local release goes: release the ontology agent; release foundry here
 # with agent_image naming it; then one pull request moves both pins in
@@ -55,12 +57,22 @@ on:
         type: string
         required: false
         default: ""
+  workflow_call:
+    inputs:
+      agent_image:
+        description: "The ontology agent image this beta runs beside"
+        type: string
+        required: true
+      beta:
+        description: "Leave the tested images in the run's artifacts"
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: foundry-image-${{ github.ref }}
+  group: foundry-image-${{ inputs.beta && 'beta' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -103,7 +115,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
           cache-from: type=gha,scope=foundry-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=foundry-${{ matrix.architecture }}
+          # A beta only reads the cache: one for every push to dev would evict
+          # what pull requests read.
+          cache-to: ${{ !inputs.beta && format('type=gha,mode=max,scope=foundry-{0}', matrix.architecture) || '' }}
       # The image's own health check fetches /readyz, which answers once
       # foundry has migrated its database, made its bucket and started every
       # part. So it starts as local/compose.yaml runs it, with nothing set
@@ -167,10 +181,10 @@ jobs:
             jq -e '[.result.tools[].name] | index("helix_foundry_ask") != null and index("helix_foundry_send_pieces") == null' >/dev/null
           docker rm -f foundry storage mysql
       - name: Save the tested image
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        if: inputs.beta || inputs.release_version != ''
         run: docker save "$CI_IMAGE" | gzip > image-${{ matrix.architecture }}.tar.gz
       - name: Upload the tested image
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        if: inputs.beta || inputs.release_version != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tested-image-${{ matrix.architecture }}
@@ -179,15 +193,15 @@ jobs:
           retention-days: 1
 
   # foundry refuses every draft, load and question of an ontology agent that
-  # speaks another agent contract, so the two ship as a pair. A release's
-  # agent (agent_image, else local/compose.yaml's) is asked which contract it
-  # speaks, over gRPC (cmd/foundry's TestPinnedAgentContract: its images
-  # carry no label naming it), and must speak engine.ContractVersion,
+  # speaks another agent contract, so the two ship as a pair. A release's or
+  # a beta's agent (agent_image, else local/compose.yaml's) is asked which
+  # contract it speaks, over gRPC (cmd/foundry's TestPinnedAgentContract: its
+  # images carry no label naming it), and must speak engine.ContractVersion,
   # the one the foundry built here enforces. ci.yml checks the pair
   # local/compose.yaml pins.
   agent-contract:
     name: Agent contract
-    if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+    if: inputs.beta || inputs.release_version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
