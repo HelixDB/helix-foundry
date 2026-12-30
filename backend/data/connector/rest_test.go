@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -791,6 +792,30 @@ func TestRESTPageBoundaryOverlap(t *testing.T) {
 				t.Fatalf("stored %q, err = %v, want %q", rows, err, tc.want)
 			}
 		})
+	}
+}
+
+// A page may repeat rows of several times, which come before the last one read:
+// a backfill of a start-only list must not take them for a list out of order.
+func TestRESTPageBoundaryOverlapInABackfill(t *testing.T) {
+	row := func(day int) string { return fmt.Sprintf(`{"day":"2026-01-%02d","id":%d}`, day, day) }
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("cursor") == "" {
+			_, _ = io.WriteString(w, `{"data":[`+row(2)+`,`+row(3)+`,`+row(4)+`],"has_more":true,"next":"second"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[`+row(3)+`,`+row(4)+`,`+row(5)+`],"has_more":false}`)
+	}))
+	defer server.Close()
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"query":{"since":"{from}"},
+		"pagination":{"cursor_params":{"cursor":"next"},"has_more":"has_more","allow_boundary_overlap":true}},
+		"window":{"days":7,"column":"day","backfill_from":"2026-01-01"}}`)}
+	var rows []string
+	_, _, _, err := (&restKind{http: server.Client()}).ResumePass(t.Context(), src,
+		[]Table{{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}}, map[string]RowWriter{"rows": rowsInto(&rows)}, nil, nil)
+	if want := []string{row(2), row(3), row(4), row(5)}; err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("stored %q, err = %v, want %q", rows, err, want)
 	}
 }
 
