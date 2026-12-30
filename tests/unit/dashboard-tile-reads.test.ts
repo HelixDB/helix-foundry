@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/web/api";
 import { ReadFailed } from "@/web/areas/explore/database-query";
 import { readGraph } from "@/web/areas/explore/graph-read";
+import { OUT_OF_TIME } from "@/web/areas/dashboards/model";
 import { dashboardQueries } from "@/web/areas/dashboards/queries";
 import {
   TileFailed,
@@ -12,7 +13,7 @@ import {
 // A dashboard's tile reads (src/web/areas/dashboards/tile-reads.ts): tiles
 // asked for together share a few requests, each answered as its own request
 // lands; one its request ran out of time (or of its rules' work) for is asked
-// for once more, alone; a refusal is an answer, a failure that may pass isn't;
+// for once more, alone, one at a time and only while its load's keep up; a refusal is an answer, a failure that may pass isn't;
 // a request no tile wants any more is dropped.
 
 vi.mock("@/web/areas/explore/graph-read", () => ({ readGraph: vi.fn() }));
@@ -104,30 +105,121 @@ describe("readTile", () => {
 
   it("asks once more, alone, for a tile its request ran out of time for", async () => {
     sent.mockResolvedValueOnce([drawn(1), outOfTime, outOfTime]);
-    sent.mockResolvedValueOnce([drawn(2)]);
+    sent.mockResolvedValueOnce([drawn(3)]);
     sent.mockResolvedValueOnce([outOfTime]);
     const [one, two, three] = await Promise.allSettled([
       ask(1),
       ask(2),
       ask(3),
     ]);
-    expect(requests()).toEqual([["T1", "T2", "T3"], ["T2"], ["T3"]]);
+    // The one that used the time up goes after the one it left none for.
+    expect(requests()).toEqual([["T1", "T2", "T3"], ["T3"], ["T2"]]);
     expect(one).toMatchObject({ status: "fulfilled" });
-    expect(two).toMatchObject({ value: { output: { count: 2 } } });
+    expect(three).toMatchObject({ value: { output: { count: 3 } } });
     // Never in a loop: out of time again, it fails.
-    expect(three).toMatchObject({ reason: { failure: { code: "time" } } });
+    expect(two).toMatchObject({ reason: { failure: { code: "time" } } });
   });
 
   it("asks each tile alone, once, when the whole request ran out of time", async () => {
     const late = new ApiError("the reads took too long", 504);
     sent.mockRejectedValueOnce(late);
-    sent.mockResolvedValueOnce([drawn(1)]);
+    sent.mockResolvedValueOnce([drawn(2)]);
     sent.mockRejectedValueOnce(late);
     const [one, two] = await Promise.allSettled([ask(1), ask(2)]);
-    expect(requests()).toEqual([["T1", "T2"], ["T1"], ["T2"]]);
-    expect(one).toMatchObject({ value: { output: { count: 1 } } });
+    expect(requests()).toEqual([["T1", "T2"], ["T2"], ["T1"]]);
+    expect(two).toMatchObject({ value: { output: { count: 2 } } });
     // In the page's words, not the reader's.
-    expect(two).toMatchObject({ reason: { message: "it ran out of time." } });
+    expect(one).toMatchObject({ reason: { message: "it ran out of time." } });
+  });
+
+  it("asks for tiles alone one at a time, leaving the workspace's other slots", async () => {
+    const open = byHand();
+    const reads = [1, 2, 3, 4].map((n) => ask(n));
+    await turn();
+    open[0]!.answer([outOfTime, outOfTime, outOfTime, outOfTime]);
+    for (const [i, n] of [2, 3, 4, 1].entries()) {
+      await turn();
+      expect(requests().slice(1)).toEqual(
+        [["T2"], ["T3"], ["T4"], ["T1"]].slice(0, i + 1),
+      );
+      open[i + 1]!.answer([drawn(n)]);
+    }
+    expect(await Promise.all(reads)).toMatchObject(
+      [1, 2, 3, 4].map((count) => ({ output: { count } })),
+    );
+  });
+
+  it("stops asking for a slow load's tiles once two in a row ran out alone", async () => {
+    // Every read of load_1 runs out of time; load_2 only within a request.
+    sent.mockImplementation(async (_ws, _o, loadId, reads) =>
+      reads.map(() =>
+        loadId === "load_2" && reads.length === 1 ? drawn(1) : outOfTime,
+      ),
+    );
+    const slow = Array.from({ length: 20 }, (_, n) => ask(n));
+    const other = [
+      ask(20, { loadId: "load_2" }),
+      ask(21, { loadId: "load_2" }),
+    ];
+    const failed = await Promise.allSettled(slow);
+    expect(failed.map((r) => r.status === "rejected" && r.reason)).toEqual(
+      slow.map(() => new TileFailed(OUT_OF_TIME)),
+    );
+    expect(await Promise.all(other)).toMatchObject([
+      { kind: "drawn" },
+      { kind: "drawn" },
+    ]);
+    const alone = sent.mock.calls.filter(([, , , reads]) => reads.length === 1);
+    expect(alone.map(([, , loadId]) => loadId).sort()).toEqual([
+      "load_1",
+      "load_1",
+      "load_2",
+      "load_2",
+    ]);
+    // Its own Retry asks again, afresh.
+    sent.mockReset();
+    sent.mockResolvedValueOnce([drawn(0)]);
+    expect(await ask(0)).toMatchObject({ kind: "drawn" });
+  });
+
+  it("goes on past slow tiles that aren't in a row", async () => {
+    const slow = new Set(["T2", "T5"]);
+    sent.mockImplementation(async (_ws, _o, _l, reads) => {
+      const types = reads.map((r) => ("query" in r ? r.query.start.type! : ""));
+      const at = types.findIndex((t) => slow.has(t));
+      return types.map((_, i) => (at < 0 || i < at ? drawn(i) : outOfTime));
+    });
+    const tiles = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ask(n));
+    expect((await Promise.allSettled(tiles)).map((r) => r.status)).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+        slow.has(`T${n}`) ? "rejected" : "fulfilled",
+      ),
+    );
+  });
+
+  it("leaves the turn of a tile no longer wanted to the next", async () => {
+    const open = byHand();
+    const left = new AbortController();
+    const reads = Promise.allSettled([
+      ask(1, { signal: left.signal }),
+      ask(2, { signal: left.signal }),
+      ask(3),
+    ]);
+    await turn();
+    open[0]!.answer([outOfTime, outOfTime, outOfTime]);
+    await turn();
+    expect(requests().slice(1)).toEqual([["T2"]]);
+    left.abort();
+    expect(open[1]!.signal.aborted).toBe(true);
+    open[1]!.fail(new DOMException("x", "AbortError"));
+    await turn();
+    expect(requests().slice(1)).toEqual([["T2"], ["T3"]]);
+    open[2]!.answer([drawn(3)]);
+    expect((await reads).map((r) => r.status)).toEqual([
+      "rejected",
+      "rejected",
+      "fulfilled",
+    ]);
   });
 
   it("asks alone for a tile whose request's rules had no work left, and refuses it when alone", async () => {

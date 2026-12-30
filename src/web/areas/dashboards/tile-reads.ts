@@ -20,7 +20,8 @@ import {
 // (model.ts tileBatches), and each draws as its batch lands. A tile its
 // request ran out of time for, or whose request's rules had spent their work
 // on the tiles before it, is asked for once more, alone, with the whole of a
-// request's allowance to itself.
+// request's allowance to itself: one such read at a time, and none once a
+// load's have shown that it is the database that is slow (RAN_OUT_MOST).
 
 /** What a tile's read asks: its query, of one load. */
 export type TileAsk = {
@@ -54,22 +55,67 @@ export class TileFailed extends Error {
 // workspace's; graph-read.ts holds each ontology to two.
 const AT_ONCE = { maxInFlight: 3, perSecond: 1000, burst: 1000 };
 const slots = new Map<string, RequestLimiter>();
+// A tile read alone may take a whole request's time, so a workspace's go one
+// after another: the rest of its slots are other readers'.
+const ALONE_AT_ONCE = { ...AT_ONCE, maxInFlight: 1 };
+const alone = new Map<string, RequestLimiter>();
 
-async function send(batch: Waiting[], again = false): Promise<void> {
+/**
+ * How many of a load's tiles in a row may run out of time alone before its
+ * others aren't asked again: one is a slow query, two a slow database, which
+ * a read for every tile would only keep busy.
+ */
+const RAN_OUT_MOST = 2;
+/** By load, how many tiles in a row ran out of time alone, of those asked for together. */
+type RanOut = Map<string, number>;
+
+const limiterOf = (
+  limiters: Map<string, RequestLimiter>,
+  ws: string,
+  pacing: typeof AT_ONCE,
+) =>
+  limiters.get(ws) || limiters.set(ws, createRequestLimiter(pacing)).get(ws)!;
+
+/** Asks for one tile alone, in its turn, unless its load is given up on by then. */
+async function sendAlone(tile: Waiting, ranOut: RanOut): Promise<void> {
+  const release = await limiterOf(alone, tile.ws, ALONE_AT_ONCE).acquire({
+    automatic: true,
+    signal: tile.signal,
+  });
+  try {
+    if ((ranOut.get(tile.loadId) ?? 0) >= RAN_OUT_MOST)
+      tile.reject(new TileFailed(OUT_OF_TIME));
+    else await send([tile], ranOut, true);
+  } finally {
+    release?.();
+  }
+}
+
+async function send(
+  batch: Waiting[],
+  ranOut: RanOut,
+  again = false,
+): Promise<void> {
   // The request is dropped once no tile of it is wanted any more.
   const stop = new AbortController();
   const dropped = () => {
     if (batch.every((t) => t.signal.aborted)) stop.abort();
   };
   for (const t of batch) t.signal.addEventListener("abort", dropped);
-  // Once only: a read too slow even alone fails.
-  const ranOut = (t: Waiting) =>
-    again ? t.reject(new TileFailed(OUT_OF_TIME)) : void send([t], true);
   dropped();
   const { ws, ontologyId, loadId } = batch[0]!;
-  const limiter =
-    slots.get(ws) || slots.set(ws, createRequestLimiter(AT_ONCE)).get(ws)!;
-  const release = await limiter.acquire({
+  // Once only: a read too slow even alone fails. A request's reads run in
+  // turn, so the first to run out had the most of its time: it goes last,
+  // after those that had none.
+  const late = ([first, ...rest]: Waiting[]) => {
+    if (!first) return;
+    if (!again) for (const t of [...rest, first]) void sendAlone(t, ranOut);
+    else {
+      ranOut.set(loadId, (ranOut.get(loadId) ?? 0) + 1);
+      first.reject(new TileFailed(OUT_OF_TIME));
+    }
+  };
+  const release = await limiterOf(slots, ws, AT_ONCE).acquire({
     automatic: true,
     signal: stop.signal,
   });
@@ -83,16 +129,20 @@ async function send(batch: Waiting[], again = false): Promise<void> {
       batch.map((t) => ({ query: t.query })),
       { signal: stop.signal },
     );
-    batch.forEach((t, i) => {
+    const slow = batch.filter((t, i) => {
       const draw = tileDraw(outcomes[i], t.query);
+      if (draw.kind === "failed" && draw.code === "time") return true;
+      if (again) ranOut.delete(loadId);
       if (draw.kind === "drawn") t.resolve(draw);
-      else if (draw.code === "time") ranOut(t);
-      else if (draw.code === "work" && batch.length > 1) void send([t], true);
+      else if (draw.code === "work" && batch.length > 1)
+        void sendAlone(t, ranOut);
       else t.reject(new TileFailed(draw));
+      return false;
     });
+    late(slow);
   } catch (e) {
     // The whole request ran out of time (504), with none of its answers.
-    if (e instanceof ApiError && e.status === 504) batch.forEach(ranOut);
+    if (e instanceof ApiError && e.status === 504) late(batch);
     else for (const t of batch) t.reject(e);
   } finally {
     release?.();
@@ -113,7 +163,8 @@ export function readTile(ask: TileAsk): Promise<TileAnswer> {
       setTimeout(() => {
         const asked = waiting.filter((t) => !t.signal.aborted);
         waiting = [];
-        for (const batch of tileBatches(asked)) void send(batch);
+        const ranOut: RanOut = new Map();
+        for (const batch of tileBatches(asked)) void send(batch, ranOut);
       });
     waiting.push({ ...ask, resolve, reject });
   }).catch((e: unknown) => {
