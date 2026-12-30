@@ -179,7 +179,8 @@ func TestKlaviyoCovers(t *testing.T) {
 		f.seed()
 		f.listings["/api/accounts"][0].Attributes["timezone"] = "UTC"
 		klaviyoGroupPages(t, f, 1, false)
-		for _, path := range []string{"/api/campaign-values-reports", "/api/flow-values-reports", "/api/flow-series-reports", "/api/segment-series-reports"} {
+		for _, path := range []string{"/api/campaign-values-reports", "/api/flow-values-reports", "/api/flow-series-reports",
+			"/api/segment-series-reports", "/api/form-series-reports"} {
 			f.reports[path] = func(map[string]any) any {
 				return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": []any{}, "date_times": []any{}}}}
 			}
@@ -192,11 +193,12 @@ func TestKlaviyoCovers(t *testing.T) {
 	// campaign is are asked for as they stand.
 	wantCovered(t, coveredBy(t, fake(t).kind(), src, Table{Name: "events"}, Table{Name: "metric_channel_daily"}, Table{Name: "metric_message_monthly"},
 		Table{Name: "campaign_message_stats"}, Table{Name: "flow_message_monthly"}, Table{Name: "flow_message_daily"}, Table{Name: "segment_daily"},
-		Table{Name: "lists"}, Table{Name: "campaigns"}, Table{Name: "profiles"}), map[string]string{
+		Table{Name: "form_daily"}, Table{Name: "forms"}, Table{Name: "lists"}, Table{Name: "campaigns"}, Table{Name: "profiles"}), map[string]string{
 		"events": "2012-01-10..2026-06-15", "metric_channel_daily": "2012-01-10..2026-06-15",
 		"metric_message_monthly": "2024-06-01..2026-06-15 after 2012-02-01",
 		"campaign_message_stats": "2012-01-10..2026-06-15", "flow_message_daily": "2012-01-10..2026-06-15",
-		"flow_message_monthly": "2023-07-01..2026-06-15", "segment_daily": "2023-06-01..2026-06-15", "lists": "", "campaigns": "", "profiles": ""})
+		"flow_message_monthly": "2023-07-01..2026-06-15", "segment_daily": "2023-06-01..2026-06-15",
+		"form_daily": "2023-06-15..2026-06-15", "forms": "", "lists": "", "campaigns": "", "profiles": ""})
 
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {

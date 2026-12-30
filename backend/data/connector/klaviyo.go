@@ -1198,6 +1198,7 @@ func (r klaviyoRead) formVersions(ctx context.Context) error {
 // days a report. A day with nothing is left out.
 func (r klaviyoRead) formDaily(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
+	r.covers("form_daily", first)
 	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
 		last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
 		attributes := map[string]any{"statistics": klaviyoFormStatistics, "interval": "daily",
