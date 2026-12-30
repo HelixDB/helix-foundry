@@ -1666,11 +1666,32 @@ describe("testing and creating", () => {
       call("GET", `${base()}/connectors/${id}`),
     ).connector;
     // Every column the backend's tables declare, and no other.
-    const source = ["paypal.go", "paypal_reporting.go"]
+    const source = ["paypal.go", "paypal_reporting.go", "paypal_fields.go"]
       .map((file) => readFileSync(`backend/data/connector/${file}`, "utf8"))
       .join("\n");
     const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
       (m) => m[1]!,
+    );
+    // Columns paypal_fields.go builds from its Go lists.
+    const quoted = (text: string) =>
+      [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+    const goList = (name: string) =>
+      quoted(
+        source.match(
+          new RegExp(`var ${name} = \\[\\]string\\{([^}]*)\\}`),
+        )![1]!,
+      );
+    const bare = quoted(
+      source.match(/func paypalMoneyColumns[\s\S]*?case ([^:]+):/)![1]!,
+    );
+    declared.push(
+      ...goList("paypalTransactionStrings"),
+      ...goList("paypalTransactionMoney").flatMap((name) => [
+        bare.includes(name) ? name : `${name}_amount`,
+        `${name}_currency_code`,
+      ]),
+      ...goList("paypalDisputeLists"),
+      ...goList("paypalDisputeObjects"),
     );
     expect(declared).toContain("invoice_id");
     expect(

@@ -210,6 +210,7 @@ type paypalPage struct {
 			Fee       *paypalMoney `json:"fee_amount"`
 		} `json:"transaction_info"`
 	} `json:"transaction_details"`
+	Raw []map[string]any `json:"-"` // transaction_details once more, for the optional fields.
 }
 
 type paypalMoney struct {
@@ -246,7 +247,7 @@ func (m paypalMoney) valid() bool {
 func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAuth, page, size int) (paypalPage, error) {
 	var result paypalPage
 	q := url.Values{
-		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info"},
+		"start_date": {s.StartDate}, "end_date": {s.EndDate}, "fields": {"transaction_info,cart_info,incentive_info"},
 		"balance_affecting_records_only": {"Y"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(size)},
 	}
 	status, header, body, err := k.fetch(ctx, "/v1/reporting/transactions", q, auth)
@@ -270,7 +271,10 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 		}
 		return result, paypalStatus(fmt.Sprintf("transactions page %d", page), status)
 	}
-	if json.Unmarshal(body, &result) != nil || result.TotalPages == nil || result.TotalItems == nil || *result.TotalItems < 0 {
+	var raw struct {
+		Details []map[string]any `json:"transaction_details"`
+	}
+	if json.Unmarshal(body, &result) != nil || paypalDecode(body, &raw) != nil || result.TotalPages == nil || result.TotalItems == nil || *result.TotalItems < 0 {
 		return result, fmt.Errorf("PayPal transactions page %d has invalid pagination metadata", page)
 	}
 	total := *result.TotalItems
@@ -284,11 +288,12 @@ func (k *paypalKind) page(ctx context.Context, s PayPalSettings, auth *paypalAut
 	if wrongPage || wrongPages || len(result.Transactions) != expectedRows {
 		return result, fmt.Errorf("PayPal transactions page %d does not match the reported result size", page)
 	}
+	result.Raw = raw.Details
 	return result, nil
 }
 
 func paypalTransactionTable() Table {
-	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code"}, Columns: []Column{
+	return Table{Name: paypalTransactions, PrimaryKey: []string{"transaction_id", "transaction_event_code"}, Columns: append([]Column{
 		{Name: "transaction_id", Type: "string"},
 		{Name: "transaction_event_code", Type: "string"},
 		{Name: "transaction_initiation_date", Type: "timestamp", Nullable: true},
@@ -301,7 +306,7 @@ func paypalTransactionTable() Table {
 		{Name: "paypal_reference_id", Type: "string", Nullable: true},
 		{Name: "paypal_reference_id_type", Type: "string", Nullable: true},
 		{Name: "invoice_id", Type: "string", Nullable: true},
-	}}
+	}, paypalTransactionExtraColumns()...)}
 }
 
 func (k *paypalKind) transactions(ctx context.Context, start, end time.Time, auth *paypalAuth, w RowWriter) error {
@@ -352,7 +357,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 			return fmt.Errorf("PayPal transactions page %d changed the reported result size", n)
 		}
 		onPage := make(map[[2]string]bool)
-		for _, detail := range page.Transactions {
+		for i, detail := range page.Transactions {
 			tx := detail.Info
 			updated, err := time.Parse(time.RFC3339, tx.Updated)
 			if tx.ID == "" || tx.Event == "" || err != nil || !tx.Amount.valid() || (tx.Fee != nil && !tx.Fee.valid()) {
@@ -374,6 +379,7 @@ func (k *paypalKind) transactionWindow(ctx context.Context, s PayPalSettings, au
 			if tx.Fee != nil {
 				row["fee"], row["fee_currency_code"] = json.Number(tx.Fee.Value), tx.Fee.Currency
 			}
+			paypalTransactionExtra(page.Raw[i], row)
 			encoded, err := json.Marshal(row)
 			if err != nil {
 				return err
