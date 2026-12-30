@@ -131,28 +131,38 @@ const HOW: Record<ComparedWith["how"], (v: string) => string> = {
   edited: (v) => `This version edits ${v}.`,
 };
 
+/** The read of the generation that made a version, off when none did. */
+export type Origin = {
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+};
+
 /**
  * A version page's "Changes from vN", above its graph: one row of a height
  * of its own from the page's first paint, whatever is still being read or
  * comes of it, so nothing under it moves. It says how many items the version
  * removes, adds and changes, or that the two can't be compared or read; what
  * each is opens under it on request, removed ones first and open while few.
- * `against` is undefined while `pending` (the version's generation, which
- * names what it was drafted from, is being read), or when there is none.
+ * `against` is undefined until `origin` (the version's generation, which
+ * names what it was drafted from) is read, or when there is none.
  */
 export function VersionChanges({
   version,
   against,
-  pending,
+  origin,
 }: {
   version: OntologyVersion;
   against?: ComparedWith;
-  pending: boolean;
+  origin: Origin;
 }) {
   const { id: o } = useOntology(),
     body = useId(),
     [open, setOpen] = useState(false);
   const comparison = useComparison(version, against?.id || "", !!against);
+  const retry = !against
+    ? origin.isError && origin.refetch
+    : comparison.state === "failed" && comparison.retry;
   const ready = against && comparison.state === "ready" ? comparison : null,
     name = `v${ready?.against.version ?? "?"}`,
     lists = ready ? LISTS.filter((l) => ready.changes[l.key].length) : [];
@@ -190,17 +200,17 @@ export function VersionChanges({
               </>
             )}
           </>
-        ) : pending || comparison.state === "loading" ? (
+        ) : (!against && origin.isLoading) || comparison.state === "loading" ? (
           <span role="status" aria-label="Loading what changed">
             <Skeleton width={220} />
           </span>
-        ) : comparison.state === "failed" ? (
+        ) : retry ? (
           <p className="on-muted" role="status">
             Couldn’t read the version to compare with to show what changed.{" "}
             <button
               type="button"
               className="on-link"
-              onClick={comparison.retry}
+              onClick={() => void retry()}
             >
               Retry
             </button>

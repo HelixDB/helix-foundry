@@ -127,6 +127,23 @@ test("Make current lists what a version drops, and asks before it replaces the c
   expect(await setCurrents()).toHaveLength(2);
 });
 
+test("says it couldn't read what the current version came from, never that it came from none, and Retry reads it", async ({
+  page,
+}) => {
+  await signIn(page);
+  const generation = /\/generations\/[^/?]+$/;
+  await page.route(generation, (route) =>
+    route.fulfill({ status: 404, json: { code: 5, message: "not found" } }),
+  );
+  await page.goto(`${SALES}/versions/ver_sales_2`);
+  const row = page.getByRole("region", { name: "Changes" });
+  await expect(row).toContainText("Couldn’t read the version to compare with");
+  await expect(row).not.toContainText("drafted afresh");
+  await page.unroute(generation);
+  await row.getByRole("button", { name: "Retry" }).click();
+  await expect(changesPanel(page, "v1").getByText("6 added")).toBeVisible();
+});
+
 test("versions of two formats aren't compared, and Make current asks as it always has", async ({
   page,
 }) => {

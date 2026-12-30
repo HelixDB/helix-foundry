@@ -10,6 +10,7 @@ import {
   PageHeader,
   Panel,
   RelativeTime,
+  SkeletonText,
   SourceLogo,
   StatusBadge,
   Tag,
@@ -292,7 +293,10 @@ function OntologyOverview() {
     ...ontologyQueries.generation(id, o, v?.generationId || ""),
     enabled: !!v?.generationId,
   });
-  const sources = useSources(generation.data?.generation?.tables);
+  const sources = useSources(
+    generation.data?.generation?.tables,
+    generation.isLoading,
+  );
   // `?reload=<name>` (a subgraph row's Reload, the version page's link)
   // opens the header's Load dialog on Reload subgraphs, once the loads and
   // the current version are read.
@@ -456,7 +460,8 @@ function OntologyOverview() {
             />
           </section>
         ) : (
-          !setup && <SchemaSkeleton />
+          // No current version: its setup comes, not a schema.
+          !setup && <SkeletonText lines={6} />
         )}
         <VersionsSection />
         <LoadsSection placed={settled} />
