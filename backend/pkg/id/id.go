@@ -38,7 +38,7 @@ func Floor(t time.Time) string {
 }
 
 // maxLeaseOwner keeps the owner within the lease_owner column's byte budget.
-const maxLeaseOwner = 63
+const maxLeaseOwner = 64
 
 // NewLeaseOwner returns a lease owner for one claim by a worker: a fresh ULID
 // before workerID, cut to what a row keeps. A claim fenced on it is fenced

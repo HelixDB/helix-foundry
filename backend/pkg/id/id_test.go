@@ -25,8 +25,8 @@ func TestNewLeaseOwnerKeepsWholeRunes(t *testing.T) {
 	for _, suffix := range []string{":1", ":12"} {
 		worker := strings.Repeat("é", 20) + suffix
 		a, b := NewLeaseOwner(worker), NewLeaseOwner(worker)
-		if !utf8.ValidString(a) || len(a) > 63 || a == b ||
-			!strings.HasSuffix(a, strings.Repeat("é", (36-len(suffix))/2)+suffix) {
+		if !utf8.ValidString(a) || len(a) > 64 || a == b ||
+			!strings.HasSuffix(a, strings.Repeat("é", (37-len(suffix))/2)+suffix) {
 			t.Fatalf("owners of %q = %q, %q", worker, a, b)
 		}
 	}
