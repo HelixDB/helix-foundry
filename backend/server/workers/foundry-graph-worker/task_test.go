@@ -2660,7 +2660,7 @@ func TestLoadOutcomes(t *testing.T) {
 				if tc.fails {
 					if outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.Uncounted ||
 						outcome.IndexesPendingSince != nil ||
-						outcome.Error != "the database's indexes were still building 2 hours after Helix first found them building; start a new load" {
+						outcome.Error != "the database's indexes were still building 2 hours after Helix first found them building; continue this load or start a new one" {
 						t.Fatalf("%s, %s: outcome = %+v, want a failure", name, tc.when, outcome)
 					}
 					continue
