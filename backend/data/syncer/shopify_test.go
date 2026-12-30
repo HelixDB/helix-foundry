@@ -52,6 +52,10 @@ type shopifyFakeStore struct {
 	// down answers its history's read with HTTP 400, no answer of the report's.
 	reports, broken, down bool
 	reportQueries         int
+	// salesBroken breaks the daily_sales report past its discovery probe.
+	salesBroken bool
+	// salesCountry is the shipping country of the single order in the sales report.
+	salesCountry string
 	// shipped gives each order a fulfillment of its line; lines answers
 	// their query, nil with each one's line. lineReads counts the
 	// fulfillments whose lines were asked for.
@@ -74,6 +78,12 @@ type shopifyFakeStore struct {
 	// balances is the Shopify Payments balance list, which grants
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
+	// giftCards are the transactions of one gift card, JSONL, which grants
+	// the gift card scopes; "" is an app without them, " " a card without any.
+	giftCards string
+	// lostTransactions are counted by the gift cards' bulk reads, though
+	// their files lack them.
+	lostTransactions int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -195,6 +205,11 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 			line(`{"__typename":"Product","id":"gid://shopify/Product/%d","title":%q,"updatedAt":%q}`, n, o.name, at(o))
 			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d","__parentId":"gid://shopify/Product/%d"}`, n, n)
 		})
+	case strings.HasPrefix(query, "{ giftCards"):
+		line(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/1","balance":{"amount":"20.00","currencyCode":"EUR"}}`)
+		if strings.Contains(query, "transactions") && s.giftCards != " " {
+			line("%s", s.giftCards)
+		}
 	default:
 		t.Errorf("unexpected bulk read %s", query)
 	}
@@ -229,7 +244,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
-			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","ianaTimezone":"UTC"},"currentAppInstallation":` +
+			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
 			if s.reports {
 				data += `,{"handle":"read_reports"}`
@@ -237,10 +252,35 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.balances != "" {
 				data += `,{"handle":"read_shopify_payments_accounts"}`
 			}
+			if s.giftCards != "" {
+				data += `,{"handle":"read_gift_cards"},{"handle":"read_gift_card_transactions"}`
+			}
 			data += `]}}`
 		case strings.Contains(q, "shopifyqlQuery"):
 			s.reportQueries++
 			query, _ := body.Variables["query"].(string)
+			if from, _, _ := strings.Cut(strings.TrimPrefix(query, "FROM "), " "); from != "sessions" {
+				// Other reports are empty unless a sales fixture supplies a row.
+				shown, _, _ := strings.Cut(strings.TrimPrefix(query, "FROM "+from+" SHOW "), " WITH TIMEZONE")
+				if s.salesBroken && from == "sales" && !strings.Contains(query, " LIMIT 5") {
+					shown = "orders" // the report lacks its other columns
+				}
+				var columns []string
+				for _, name := range strings.Split(strings.Replace(shown, " GROUP BY ", ", ", 1), ", ") {
+					columns = append(columns, fmt.Sprintf(`{"name":%q,"dataType":"STRING"}`, name))
+				}
+				var rows string
+				if order, ok := s.orders[1]; from == "sales" && s.salesCountry != "" && ok {
+					_, span, _ := strings.Cut(query, "SINCE ")
+					bounds := strings.Fields(span)
+					day := order.at.UTC().Format(time.DateOnly)
+					if day >= bounds[0] && day <= bounds[2] {
+						rows = fmt.Sprintf(`{"day":%q,"sales_channel":"Online Store","shipping_country_code":%q,"orders":"1","total_sales":"19.95"}`, day, s.salesCountry)
+					}
+				}
+				data = `{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[` + strings.Join(columns, ",") + `],"rows":[` + rows + `]}}}`
+				break
+			}
 			var rows []string
 			_, span, _ := strings.Cut(query, "SINCE ")
 			fields := strings.Fields(span)
@@ -263,6 +303,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"orders":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { abandonedCheckouts"):
 			data = `{"abandonedCheckouts":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Probe { giftCards"):
+			data = `{"giftCards":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { products"):
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
@@ -309,12 +351,16 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 					roots++
 				}
 			}
+			objects := strings.Count(file, "\n")
+			if strings.Contains(file, "\"GiftCard") {
+				objects += s.lostTransactions
+			}
 			address := "null"
 			if file != "" {
 				address = strconv.Quote(server.URL + "/bulk/" + url.PathEscape(strconv.Itoa(i)))
 			}
 			data = fmt.Sprintf(`{"bulkOperation":{"id":%q,"status":"COMPLETED","objectCount":"%d","rootObjectCount":"%d","fileSize":"%d","url":%s}}`,
-				id, strings.Count(file, "\n"), roots, len(file), address)
+				id, objects, roots, len(file), address)
 		case strings.HasPrefix(q, "query FulfillmentLines("):
 			ids, _ := body.Variables["ids"].([]any)
 			s.lineReads += len(ids)
@@ -626,6 +672,7 @@ func TestShopifyShortOrders(t *testing.T) {
 		if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || fl.Message != message {
 			t.Fatalf("%s: %+v", id, fl)
 		}
+		f.store.finish(res)
 		return res
 	}
 	// rows are the rows each table of the orders' read holds.
@@ -719,6 +766,120 @@ func TestShopifyShortOrders(t *testing.T) {
 			t.Fatalf("%v hold %v rows", tables, got)
 		}
 	})
+
+	// A plan that follows changes reads them in full only when that is due.
+	t.Run("a retry reads them in full again after an attempt lost as it published them", func(t *testing.T) {
+		s := store()
+		s.omitted = nil
+		f := shopifyFixture(t, "pro", s)
+		f.run(t, "sync-1")
+		at := f.store.tables["order_lines"].ReconciledAt.Add(-25 * time.Hour)
+		f.store.tables["order_lines"].ReconciledAt = &at
+		s.mu.Lock()
+		s.omitted = map[int]bool{3: true}
+		s.mu.Unlock()
+		f.store.fail = func(step string) error {
+			if step == "stored order_lines" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-2")
+		if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		f.store.fail, f.store.leaseOwner, sync.Attempts = nil, "worker-1", 2
+		s.mu.Lock()
+		s.omitted = nil
+		s.mu.Unlock()
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{3, 3, 3, 3}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	t.Run("a reclaimed first read without read_all_orders succeeds", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "table" {
+				return fmt.Errorf("attempt stopped before publication")
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || len(f.store.tables) != 0 {
+			t.Fatalf("first attempt: err = %v, published %d tables", err, len(f.store.tables))
+		}
+		f.store.fail, sync.Attempts, sync.Reclaimed = nil, 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	t.Run("a reclaimed published read without read_all_orders owes no count", func(t *testing.T) {
+		s := store()
+		s.recent, s.omitted = true, map[int]bool{1: true}
+		f := shopifyFixture(t, "pro", s)
+		f.store.fail = func(step string) error {
+			if step == "stored orders" {
+				f.store.leaseOwner = "worker-2"
+			}
+			return nil
+		}
+		sync := newSync("sync-1")
+		if _, err := f.syncer.Run(context.Background(), sync); err == nil || f.store.tables["orders"] == nil {
+			t.Fatalf("first attempt: err = %v, orders = %v", err, f.store.tables["orders"])
+		}
+		if f.store.tables["orders"].ReconciledAt == nil {
+			t.Error("publishing a read without count access left count debt")
+		}
+		f.store.fail = func(step string) error {
+			if strings.HasPrefix(step, "owed ") {
+				t.Errorf("retry without count access marked debt: %s", step)
+				return fmt.Errorf("attempt stopped after marking debt")
+			}
+			return nil
+		}
+		f.store.leaseOwner, sync.Attempts, sync.Reclaimed = "worker-1", 2, true
+		if _, err := f.syncer.Run(context.Background(), sync); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(t, f); !slices.Equal(got, []int{2, 2, 2, 2}) {
+			t.Fatalf("%v hold %v rows", tables, got)
+		}
+	})
+
+	// The retry reads the same rows, which only Shopify's count can clear.
+	for name, edit := range map[string]func(s *shopifyFakeStore){
+		"fails": func(s *shopifyFakeStore) {
+			s.counts = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }
+		},
+		"isn't exact":                 func(s *shopifyFakeStore) { s.atLeast = true },
+		"needs a scope it lost since": func(s *shopifyFakeStore) { s.recent = true },
+	} {
+		t.Run("a retry whose count "+name+" leaves them short", func(t *testing.T) {
+			s := store()
+			f := shopifyFixture(t, "pro", s)
+			sync := newSync("sync-1")
+			if _, err := f.syncer.Run(context.Background(), sync); failure(t, err).Message != message {
+				t.Fatalf("Run = %v", err)
+			}
+			s.mu.Lock()
+			edit(s)
+			s.mu.Unlock()
+			sync.Attempts = 2
+			if _, err := f.syncer.Run(context.Background(), sync); !failure(t, err).TablesFailed {
+				t.Fatalf("Run = %v", err)
+			}
+		})
+	}
 
 	for name, edit := range map[string]func(s *shopifyFakeStore){
 		"a count that fails": func(s *shopifyFakeStore) {
@@ -1032,6 +1193,58 @@ func TestShopifySessionsFailAlone(t *testing.T) {
 		t.Fatalf("sync-3 = %v, want the report's failure", err)
 	}
 	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 3 {
+		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
+	}
+}
+
+func TestShopifyDailySalesReplacesCountryKey(t *testing.T) {
+	const table = "daily_sales"
+	now := time.Now().UTC()
+	ordered := now.AddDate(0, 0, -2)
+	day := ordered.Format(time.DateOnly)
+	s := &shopifyFakeStore{
+		orders:  map[int]shopifyObject{1: {"#1001", ordered}},
+		reports: true, salesCountry: "DE",
+	}
+	f := shopifyFixture(t, "pro", s)
+	f.syncer.Now = func() time.Time { return now }
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","history_start":"` + day + `"}`)
+
+	assertCountry := func(country string) {
+		t.Helper()
+		rows := f.snapshotRows(t, table)
+		if len(rows) != 1 || !strings.Contains(rows[0], `"day":"`+day+`"`) ||
+			!strings.Contains(rows[0], `"sales_channel":"Online Store"`) ||
+			!strings.Contains(rows[0], `"shipping_country_code":"`+country+`"`) ||
+			!strings.Contains(rows[0], `"orders":1`) || !strings.Contains(rows[0], `"total_sales":"19.95"`) {
+			t.Fatalf("published %s = %v, want only the %s key for %s with one order and total sales 19.95", table, rows, country, day)
+		}
+	}
+	f.run(t, "sync-1")
+	assertCountry("DE")
+
+	s.mu.Lock()
+	s.salesCountry = "AT"
+	s.mu.Unlock()
+	now = now.Add(5 * time.Minute)
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, table) {
+		t.Fatalf("second sync mode = %s, changed = %v, want a changes sync publishing %s", res.Mode, res.Changed, table)
+	}
+	assertCountry("AT")
+}
+
+// A broken report fails its own table; the other reports and the store's
+// tables publish, on a first sync too.
+func TestShopifySalesReportFailsAlone(t *testing.T) {
+	s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, reports: true, salesBroken: true}
+	f := shopifyFixture(t, "free", s)
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","history_start":"` +
+		time.Now().UTC().AddDate(0, 0, -40).Format(time.DateOnly) + `"}`)
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err == nil || !strings.Contains(err.Error(), "daily sales report") {
+		t.Fatalf("error = %v, want daily_sales alone", err)
+	}
+	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 1 {
 		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
 	}
 }
@@ -1400,6 +1613,61 @@ func TestShopifyBalancesFailAlone(t *testing.T) {
 			alone("sync-3", 3)
 			if got := f.snapshotRows(t, table); len(held) != 1 || !slices.Equal(got, held) {
 				t.Fatalf("balances = %v, want %v kept", got, held)
+			}
+		})
+	}
+}
+
+// TestShopifyGiftCardTransactionsFailAlone runs a gift card's transactions
+// through the syncer: ones that can't be read keep their last rows while the
+// cards and orders publish, and ones that didn't change leave no change.
+func TestShopifyGiftCardTransactionsFailAlone(t *testing.T) {
+	const table = "gift_card_transactions"
+	const spent = `{"__typename":"GiftCardDebitTransaction","id":"gid://shopify/GiftCardDebitTransaction/2",` +
+		`"amount":{"amount":"-30.00","currencyCode":"EUR"},"__parentId":"gid://shopify/GiftCard/1"}`
+	const unread = `{"__typename":"GiftCardOtherTransaction","id":"gid://shopify/GiftCardOtherTransaction/3","__parentId":"gid://shopify/GiftCard/1"}`
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, giftCards: unread}
+			f := shopifyFixture(t, code, s)
+			set := func(giftCards string, order int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.giftCards, s.orders[order] = giftCards, shopifyObject{fmt.Sprint("#100", order), time.Now()}
+			}
+			alone := func(id string, orders int64) {
+				t.Helper()
+				_, err := f.syncer.Run(context.Background(), newSync(id))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table) {
+					t.Fatalf("%s: %+v", id, fl)
+				}
+				if got := f.store.tables["orders"].RowCount; got != orders || len(f.snapshotRows(t, "gift_cards")) != 1 {
+					t.Fatalf("%s: orders = %d rows, want %d, and the gift card", id, got, orders)
+				}
+			}
+			alone("sync-1", 1)
+			set(spent, 2)
+			f.run(t, "sync-2")
+			held := f.snapshotRows(t, table)
+			if len(held) != 1 || !strings.Contains(held[0], "gid://shopify/GiftCard/1") {
+				t.Fatalf("%s = %v", table, held)
+			}
+			if res := f.run(t, "sync-3"); slices.Contains(res.Changed, table) {
+				t.Fatalf("the same transactions changed %v", res.Changed)
+			}
+			set(unread, 3)
+			alone("sync-4", 3)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept", table, got, held)
+			}
+			// Every card is in the file, but none of the transactions is.
+			set(" ", 4)
+			s.mu.Lock()
+			s.lostTransactions = 1
+			s.mu.Unlock()
+			alone("sync-5", 4)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept from a file without them", table, got, held)
 			}
 		})
 	}

@@ -127,7 +127,7 @@ const (
 	// the month after it, at least 28 days, as long as Meta updates one.
 	metaAdsProductMonths = 2
 	// metaAdsPixelStatsDays are the days of a pixel's event stats a read
-	// keeps: ads_pixel_stats holds those days, read again at every sync.
+	// keeps: ads_pixel_stats reads those days again at every sync.
 	metaAdsPixelStatsDays = 7
 	// metaAdsShortPage is about as short as a page Meta finds too heavy is cut.
 	metaAdsShortPage = 25
@@ -359,8 +359,8 @@ var metaAdsObjects = []metaAdsObject{
 			{"is_crm", "is_crm", ""}, {"last_upload_app", "last_upload_app", "string"}, {"last_upload_app_changed_time", "last_upload_app_changed_time", "number"},
 			{"match_rate_approx", "match_rate_approx", "number"}, {"matched_entries", "matched_entries", "number"}, {"usage", "usage", ""},
 			{"valid_entries", "valid_entries", "number"}}},
-	// A pixel's events by hour over the last metaAdsPixelStatsDays, read
-	// from each pixel's stats edge once, however many accounts list it.
+	// A pixel's events by hour. Refresh the served window once per pixel,
+	// however many accounts list it, and retain older hours.
 	{name: "ads_pixel_stats", probed: true, key: []string{"pixel_id", "aggregation", "start_time", "value"},
 		columns: []metaAdsColumn{{"pixel_id", "", "string"}, {"aggregation", "", "string"}, {"start_time", "", "string"},
 			{"value", "", "string"}, {"count", "", "number"}}},
@@ -1087,7 +1087,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	case o == nil:
 		return table, invalid("Meta Ads has no table %q", table.Name)
 	case o.name == "ads_pixel_stats":
-		return table, c.pixelStats(ctx, accounts, w.Write)
+		return table, c.pixelStats(ctx, accounts, metaAdsNow().UTC().Truncate(time.Hour), w)
 	case o.name == "product_catalogs":
 		catalogs, err := c.catalogs(ctx, s)
 		for _, raw := range catalogs {
@@ -1222,9 +1222,9 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 	}
 }
 
-// pixelStats writes each pixel's events by hour over the last
-// metaAdsPixelStatsDays, each pixel once however many accounts list it.
-func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, write func(map[string]any) error) error {
+// pixelStats refreshes the requested hours for each visible pixel once,
+// and retains older hours only for those same pixels.
+func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccount, to time.Time, w RowWriter) error {
 	o := metaAdsObjectOf("ads_pixels")
 	seen := map[string]bool{}
 	var pixels []string
@@ -1239,20 +1239,50 @@ func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccoun
 			return c.accountRefusal(err, a.id, "the ads pixels of ")
 		}
 	}
-	now := metaAdsNow().UTC().Truncate(time.Hour)
-	query := metaAdsStatsQuery(now.AddDate(0, 0, -metaAdsPixelStatsDays), now)
+	// Meta's rolling lookback is relative to when it serves each request.
+	floor := func() time.Time {
+		return metaAdsNow().UTC().Truncate(time.Hour).AddDate(0, 0, -metaAdsPixelStatsDays).Add(time.Hour)
+	}
+	cutoffs := make(map[string]time.Time, len(pixels))
+	if keeper, ok := w.(interface {
+		KeepUnwrittenBeforeFor(string, string, map[string]time.Time) error
+	}); ok {
+		if err := keeper.KeepUnwrittenBeforeFor("start_time", "pixel_id", cutoffs); err != nil {
+			return err
+		}
+	}
 	for _, pixel := range pixels {
-		err := c.list(ctx, "/"+url.PathEscape(pixel)+"/stats", query, func(raw map[string]any) error {
+		from := floor()
+		cutoff := from
+		if !from.Before(to) {
+			cutoffs[pixel] = to
+			continue
+		}
+		err := c.list(ctx, "/"+url.PathEscape(pixel)+"/stats", metaAdsStatsQuery(from, to), func(raw map[string]any) error {
+			if now := floor(); now.After(cutoff) {
+				cutoff = now
+			}
 			start, aggregation := metaAdsText(raw["start_time"]), metaAdsText(raw["aggregation"])
 			if start == "" {
 				return fmt.Errorf("meta ads: the stats of pixel %s have an hour without its start_time", pixel)
+			}
+			// Keep the original query on cursor pages. A response can arrive
+			// after its oldest requested hour has become partial.
+			if cutoff.After(from) {
+				at, err := ParseRowTime(start)
+				if err != nil {
+					return err
+				}
+				if at.Before(cutoff) {
+					return nil
+				}
 			}
 			entries, _ := raw["data"].([]any)
 			for _, e := range entries {
 				m := metaAdsMap(e)
 				row := map[string]any{"pixel_id": pixel, "aggregation": cmp.Or(aggregation, "event"), "start_time": start,
 					"value": metaAdsText(m["value"]), "count": metaAdsNumber(m["count"])}
-				if err := write(row); err != nil {
+				if err := w.Write(row); err != nil {
 					return err
 				}
 			}
@@ -1261,6 +1291,13 @@ func (c *metaAdsClient) pixelStats(ctx context.Context, accounts []metaAdsAccoun
 		if err != nil {
 			return c.refusal(err, "the stats of pixel "+pixel)
 		}
+		if now := floor(); now.After(cutoff) {
+			cutoff = now
+		}
+		if cutoff.After(to) {
+			cutoff = to
+		}
+		cutoffs[pixel] = cutoff
 	}
 	return nil
 }

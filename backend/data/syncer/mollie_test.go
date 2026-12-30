@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,5 +195,200 @@ func TestMollieFailedPageKeepsLastSnapshot(t *testing.T) {
 	}
 	if got := f.snapshotRows(t, "settlements"); !reflect.DeepEqual(got, before) {
 		t.Fatalf("published partial snapshot: %v", got)
+	}
+}
+
+// A refused, limited or unavailable read of one optional list leaves its
+// published rows. A missing scope or a refusal fails that table alone; a bad
+// key, a rate limit or an outage ends the run, so later tables keep their rows too.
+func TestMollieFailedOptionalListKeepsPublishedRows(t *testing.T) {
+	lists := []struct{ table, path, embedded string }{
+		{"disputes", "/v2/disputes", "disputes"},
+		{"payouts", "/v2/payouts", "payouts"},
+		{"unmatched_credit_transfers", "/v2/unmatched-credit-transfers", "unmatched-credit-transfers"},
+	}
+	for _, failing := range lists {
+		// status 0 stands for a read scope taken from the token, -1 for a dropped connection.
+		for _, status := range []int{-1, 0, http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusInternalServerError} {
+			// The client's retries make a drop slow and it is not list-specific.
+			if status < 0 && failing.table != "payouts" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/%d", failing.table, status), func(t *testing.T) {
+				var later atomic.Bool
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					value := "1"
+					if later.Load() {
+						value = "2"
+					}
+					if r.URL.Path == "/v2/permissions" {
+						scopes := `{"id":"balances.read","granted":true}`
+						for _, l := range lists {
+							if later.Load() && status == 0 && l == failing {
+								continue
+							}
+							scopes += fmt.Sprintf(`,{"id":"%s.read","granted":true}`, strings.TrimPrefix(l.path, "/v2/"))
+						}
+						fmt.Fprintf(w, `{"_embedded":{"permissions":[%s]},"_links":{}}`, scopes)
+						return
+					}
+					if r.URL.Path == "/v2/balances" {
+						fmt.Fprintf(w, `{"_embedded":{"balances":[{"id":"bal_a","status":%q}]},"_links":{}}`, value)
+						return
+					}
+					if r.URL.Path == "/v2/balances/bal_a/transactions" {
+						fmt.Fprint(w, `{"_embedded":{"balance_transactions":[]},"_links":{}}`)
+						return
+					}
+					for _, l := range lists {
+						if r.URL.Path != l.path {
+							continue
+						}
+						if later.Load() && l == failing && status != 0 {
+							if status < 0 {
+								panic(http.ErrAbortHandler)
+							}
+							// Longer than a sync waits, so the read is refused at once.
+							w.Header().Set("Retry-After", "3600")
+							w.WriteHeader(status)
+							fmt.Fprint(w, `{"error":"synthetic"}`)
+							return
+						}
+						fmt.Fprintf(w, `{"_embedded":{%q:[{"id":"row_a","status":%q}]},"_links":{}}`, l.embedded, value)
+						return
+					}
+					t.Errorf("unexpected Mollie path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}))
+				defer server.Close()
+				f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+				endpoints := connector.DefaultEndpoints()
+				endpoints.Mollie = server.URL + "/v2"
+				f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+				f.run(t, "mollie-1")
+				if res := f.run(t, "mollie-unchanged"); len(res.Changed) != 0 {
+					t.Fatalf("unchanged data changed %v", res.Changed)
+				}
+				before := f.snapshotRows(t, failing.table)
+				if len(before) != 1 {
+					t.Fatalf("first snapshot: %v", before)
+				}
+				later.Store(true)
+				if _, err := f.syncer.Run(context.Background(), newSync("mollie-2")); err == nil {
+					t.Fatal("the failed read was not reported")
+				}
+				if got := f.snapshotRows(t, failing.table); !reflect.DeepEqual(got, before) {
+					t.Fatalf("%s lost its published rows: %v", failing.table, got)
+				}
+				endsRun := status < 0 || status == http.StatusUnauthorized || status == http.StatusTooManyRequests || status == http.StatusInternalServerError
+				want := map[string]string{"balances": "2"}
+				after := false
+				for _, l := range lists {
+					switch {
+					case l == failing:
+						after = true
+					case after && endsRun:
+						want[l.table] = "1"
+					default:
+						want[l.table] = "2"
+					}
+				}
+				for table, value := range want {
+					if got := f.snapshotRows(t, table); len(got) != 1 || !strings.Contains(got[0], `"status":"`+value+`"`) {
+						t.Errorf("%s: want status %s, published %v", table, value, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// An optional list with a bad row id, page link or field shape fails alone:
+// it keeps its published rows and the lists read after it publish.
+func TestMollieUnreadableOptionalListFailsAlone(t *testing.T) {
+	page := func(rows, next string) string {
+		links := "{}"
+		if next != "" {
+			links = fmt.Sprintf(`{"next":{"href":%q}}`, next)
+		}
+		return fmt.Sprintf(`{"_embedded":{"disputes":[%s]},"_links":%s}`, rows, links)
+	}
+	transfers := func(ids string) string {
+		return `{"_embedded":{"unmatched-credit-transfers":[{"id":"row_a","paymentIds":` + ids + `}]},"_links":{}}`
+	}
+	for name, bad := range map[string]struct{ first, second string }{
+		"invalid id on the second page":   {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"../x"}`, "")},
+		"invalid link on the second page": {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"row_b"}`, "https://other.example/v2/disputes?from=row_c")},
+		"link without a cursor":           {page(`{"id":"row_a"}`, "?limit=1"), ""},
+		"repeated page":                   {page(`{"id":"row_a"}`, "?from=row_b"), page(`{"id":"row_b"}`, "?from=row_b")},
+		"amount as text":                  {page(`{"id":"row_a","amount":"15.00"}`, ""), ""},
+		"amount value as a number":        {page(`{"id":"row_a","amount":{"value":15,"currency":"EUR"}}`, ""), ""},
+		"amount value not numeric":        {page(`{"id":"row_a","amount":{"value":"x","currency":"EUR"}}`, ""), ""},
+		"reason as text":                  {page(`{"id":"row_a","reason":"x"}`, ""), ""},
+		"status as an object":             {page(`{"id":"row_a","status":{}}`, ""), ""},
+		"amount value padded":             {page(`{"id":"row_a","amount":{"value":" 15 ","currency":"EUR"}}`, ""), ""},
+		"amount value null as text":       {page(`{"id":"row_a","amount":{"value":"null","currency":"EUR"}}`, ""), ""},
+		"amount value not finite":         {page(`{"id":"row_a","amount":{"value":"1e999","currency":"EUR"}}`, ""), ""},
+		"null payment id":                 {transfers(`[null]`), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			table, path := "disputes", "/v2/disputes"
+			good := page(`{"id":"row_a","amount":{"value":"9.00","currency":"EUR"}}`, "")
+			if name == "null payment id" {
+				table, path, good = "unmatched_credit_transfers", "/v2/unmatched-credit-transfers", transfers(`["tr_a"]`)
+			}
+			var later atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				value := "9.00"
+				if later.Load() {
+					value = "15.00"
+				}
+				switch r.URL.Path {
+				case "/v2/permissions":
+					fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
+				case path:
+					switch {
+					case !later.Load():
+						fmt.Fprint(w, good)
+					case r.URL.Query().Get("from") == "":
+						fmt.Fprint(w, bad.first)
+					default:
+						fmt.Fprint(w, bad.second)
+					}
+				case "/v2/disputes":
+					fmt.Fprint(w, page("", ""))
+				case "/v2/unmatched-credit-transfers":
+					fmt.Fprint(w, `{"_embedded":{"unmatched-credit-transfers":[]},"_links":{}}`)
+				case "/v2/payouts":
+					fmt.Fprintf(w, `{"_embedded":{"payouts":[{"id":"row_a","amount":{"value":%q,"currency":"EUR"}}]},"_links":{}}`, value)
+				default:
+					t.Errorf("unexpected Mollie path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			f := newFixture(t, "http://unused", "mollie", `{}`, plan{code: "pro"})
+			endpoints := connector.DefaultEndpoints()
+			endpoints.Mollie = server.URL + "/v2"
+			f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+			f.run(t, "mollie-1")
+			before := f.snapshotRows(t, table)
+			later.Store(true)
+			if _, err := f.syncer.Run(context.Background(), newSync("mollie-2")); err == nil {
+				t.Fatal("the unreadable list was not reported")
+			}
+			if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s lost its published rows: %v", table, got)
+			}
+			if got := f.snapshotRows(t, "payouts"); len(got) != 1 || !strings.Contains(got[0], `"amount_value":15`) || !strings.Contains(got[0], `"amount_currency":"EUR"`) {
+				t.Errorf("payouts did not publish: %v", got)
+			}
+			// Once the list is readable again, the next sync publishes it.
+			later.Store(false)
+			f.run(t, "mollie-3")
+			if got := f.snapshotRows(t, table); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s did not publish again: %v", table, got)
+			}
+		})
 	}
 }
