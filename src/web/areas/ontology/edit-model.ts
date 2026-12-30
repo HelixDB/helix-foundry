@@ -15,6 +15,7 @@ import {
   readRuleCounts,
   type AgentBundle,
 } from "./model";
+import * as removal from "./removal";
 import * as subgraphs from "./subgraphs";
 
 export type EditKind =
@@ -81,6 +82,9 @@ export function editItems(bundle: AgentBundle): Record<string, string> {
   );
 }
 
+/** The most edits one revision takes, as the API checks. */
+export const MAX_EDITS = 100;
+
 /** The kinds the Edit tab edits item by item; enrichment has its own form. */
 export const HAND_EDITED: readonly EditKind[] = [
   "extraction",
@@ -107,18 +111,18 @@ function resulting(bundle: AgentBundle, batch: readonly wfe.OntologyEdit[]) {
     routes: {
       ...(object(mappings.extractions) ? mappings.extractions : {}),
     } as Record<string, any>,
-    // Relations and user mappings: no edit changes them.
-    relations: (object(ontology.relations) ? ontology.relations : {}) as Record<
-      string,
-      any
-    >,
-    mappings: (object(mappings.mappings) ? mappings.mappings : {}) as Record<
-      string,
-      any
-    >,
+    // Relations and user mappings: an edit only removes them.
+    relations: {
+      ...(object(ontology.relations) ? ontology.relations : {}),
+    } as Record<string, any>,
+    mappings: {
+      ...(object(mappings.mappings) ? mappings.mappings : {}),
+    } as Record<string, any>,
   };
   for (const e of batch) {
-    const [kind, name = ""] = editItem(e).split(".") as [string, string?];
+    const [kind, name = "", part] = editItem(e).split(".") as string[];
+    // One declaration of a link or relation that stays.
+    if (part !== undefined) continue;
     const into =
       kind === "type"
         ? out.types
@@ -128,7 +132,11 @@ function resulting(bundle: AgentBundle, batch: readonly wfe.OntologyEdit[]) {
             ? out.enrichments
             : kind === "extraction"
               ? out.routes
-              : undefined;
+              : kind === "mapping"
+                ? out.mappings
+                : kind === "relation"
+                  ? out.relations
+                  : undefined;
     if (!into) continue;
     if (!e.put) {
       delete into[name];
@@ -537,7 +545,9 @@ export function itemInSubgraph(
           ? layout.homes.constraints
           : kind === "extraction"
             ? layout.homes.routes
-            : undefined;
+            : kind === "mapping"
+              ? layout.homes.mappings
+              : undefined;
   return homes?.get(name) === subgraph;
 }
 
@@ -563,26 +573,36 @@ export function newItemSnippet(
     : "";
 }
 
+/** A version's files and questions, as removals read them. */
+const filesOf = (bundle: AgentBundle): removal.Files => ({
+  ontology: toml.parse(bundle.ontologyToml),
+  mappings: toml.parse(bundle.mappingsToml),
+  questions: new Map(bundle.competency.map((q) => [q.id, q.path])),
+});
+
 /**
- * The two files as a batch of edits leaves them. An edit whose snippet
+ * A version's files as a batch of edits leaves them. An edit whose snippet
  * doesn't parse, or isn't its item's, changes nothing here: its own check
  * says why.
  */
 function resultingFiles(
   bundle: AgentBundle,
   batch: readonly wfe.OntologyEdit[],
-): { ontologyToml: string; mappingsToml: string } {
-  const ontology = toml.parse(bundle.ontologyToml) as Record<string, any>,
-    mappings = toml.parse(bundle.mappingsToml) as Record<string, any>;
+): removal.Files {
+  const files = batch
+    .filter((e) => !e.put)
+    .reduce((f, e) => removal.without(f, editItem(e)) ?? f, filesOf(bundle));
+  const ontology = { ...files.ontology } as Record<string, any>,
+    mappings = { ...files.mappings } as Record<string, any>;
   for (const e of batch) {
-    const [kind, name = ""] = editItem(e).split(".") as [EditKind, string?];
-    if (!Object.hasOwn(editTables, kind)) continue;
-    const doc = inMappings(kind) ? mappings : ontology,
-      table = editTables[kind];
-    if (!e.put) {
-      if (object(doc[table])) delete doc[table][name];
+    const [kind, name = ""] = editItem(e).split(".") as [
+      EditKind | "subgraph",
+      string?,
+    ];
+    if (!e.put || (kind !== "subgraph" && !Object.hasOwn(editTables, kind)))
       continue;
-    }
+    const doc = kind !== "subgraph" && inMappings(kind) ? mappings : ontology,
+      table = kind === "subgraph" ? "subgraphs" : editTables[kind];
     let value: unknown;
     try {
       const put = (toml.parse(e.put.toml) as Record<string, any>)[table];
@@ -593,9 +613,166 @@ function resultingFiles(
     if (object(value))
       doc[table] = { ...(object(doc[table]) ? doc[table] : {}), [name]: value };
   }
+  return { ...files, ontology, mappings };
+}
+
+/** The items a batch removes. */
+const removed = (batch: readonly wfe.OntologyEdit[]) =>
+  batch.filter((e) => !e.put).map(editItem);
+
+/** Whether removing an item stands only with something it refers to. */
+const goesOnlyWith = (itemId: string) =>
+  itemId.startsWith("cq.") || itemId.split(".").length > 2;
+
+/**
+ * What a batch still leaves that refers to an item it removes, and what
+ * refers to that: Revise refuses the batch, naming each to remove too.
+ *
+ * @example
+ * leftBehind(bundle, [{ remove: { itemId: "type.Invoice" } }]).map((t) => t.itemId); // ["link.billed_to", "mapping.invoices"]
+ */
+export function leftBehind(
+  bundle: AgentBundle,
+  batch: readonly wfe.OntologyEdit[],
+): removal.Taken[] {
+  const puts = resultingFiles(
+    bundle,
+    batch.filter((e) => e.put),
+  );
+  return removal.leftBehind(puts, removed(batch));
+}
+
+/**
+ * The pending edits with each subgraph's table put without the types the
+ * batch removes, and nothing left that goes only with what is no longer
+ * removed.
+ */
+function settled(
+  bundle: AgentBundle,
+  edits: readonly wfe.OntologyEdit[],
+): wfe.OntologyEdit[] {
+  const own = edits.filter((e) => !editItem(e).startsWith("subgraph.")),
+    base = own.filter((e) => e.put || !goesOnlyWith(editItem(e)));
+  const needed = new Set(leftBehind(bundle, base).map((t) => t.itemId)),
+    kept = own.filter(
+      (e) => e.put || !goesOnlyWith(editItem(e)) || needed.has(editItem(e)),
+    );
+  if (bundle.layout.kind === "whole") return kept;
+  const gone = new Set(removed(kept));
+  return [
+    ...kept,
+    ...bundle.layout.subgraphs
+      .map((s) => ({
+        ...s,
+        exports: s.exports.filter((t) => !gone.has(`type.${t}`)),
+        was: s.exports.length,
+      }))
+      .filter((s) => s.exports.length !== s.was)
+      .map((s) => ({
+        put: {
+          itemId: `subgraph.${s.name}`,
+          toml: subgraphs.renderSubgraph(s),
+        },
+      })),
+  ];
+}
+
+/**
+ * The pending edits without the mapping removals that take `itemId`, and what
+ * they took: what another removal also takes stays removed. Undefined when no
+ * mapping's removal takes it.
+ */
+function restoreMappings(
+  bundle: AgentBundle,
+  edits: readonly wfe.OntologyEdit[],
+  itemId: string,
+): wfe.OntologyEdit[] | undefined {
+  const id = (mapping: string) => `mapping.${mapping}`,
+    mappings = removed(edits)
+      .filter((i) => i.startsWith(id("")))
+      .map((i) => i.slice(id("").length));
+  const less = (from: wfe.OntologyEdit[], names: readonly string[]) =>
+    names.reduce((b, m) => removeMapping(bundle, b, m)?.edits ?? b, from);
+  const own = edits.filter((e) => !editItem(e).startsWith("subgraph.")),
+    gone = removed(
+      less(
+        own.filter((e) => e.put),
+        mappings,
+      ),
+    );
+  // Edits made by hand, which stay: puts, and the items the tab removes one
+  // by one.
+  const hand = own.filter(
+    (e) =>
+      e.put ||
+      (["extraction", "enrichment", "rule", "constraint"].includes(
+        editItem(e).split(".")[0]!,
+      ) &&
+        !gone.includes(editItem(e))),
+  );
+  const takes = (names: readonly string[]) => removed(less(hand, names)),
+    each = new Map(mappings.map((m) => [m, takes([m])]));
+  if (!mappings.length || !takes(mappings).includes(itemId)) return undefined;
+  if (hand.some((e) => editItem(e) === itemId)) return undefined;
+  // A mapping another takes along comes back with that one.
+  let kept = mappings.filter(
+    (m, i) =>
+      !mappings.some(
+        (n, j) =>
+          n !== m &&
+          each.get(n)!.includes(id(m)) &&
+          (j < i || !each.get(m)!.includes(id(n))),
+      ),
+  );
+  while (takes(kept).includes(itemId)) {
+    // The last whose return alone brings the item back, else the last that
+    // takes it.
+    const back =
+      kept.findLast(
+        (m) => !takes(kept.filter((n) => n !== m)).includes(itemId),
+      ) ??
+      kept.findLast((m) => each.get(m)!.includes(itemId)) ??
+      kept.at(-1);
+    kept = kept.filter((m) => m !== back);
+  }
+  return less(hand, kept);
+}
+
+/**
+ * The pending edits with a table mapping removed, and what goes with it
+ * (`removal.goesWith`): the types and links only it fills, and everything
+ * that refers to them. Undefined for a mapping the edits don't leave.
+ *
+ * @example
+ * removeMapping(bundle, [], "invoices")!.taken[0]; // { itemId: "type.Invoice", why: "Only invoices fills it.", needs: "mapping.invoices" }
+ */
+export function removeMapping(
+  bundle: AgentBundle,
+  edits: readonly wfe.OntologyEdit[],
+  mapping: string,
+): { edits: wfe.OntologyEdit[]; taken: removal.Taken[] } | undefined {
+  const taken = removal.goesWith(resultingFiles(bundle, edits), mapping);
+  if (!taken) return undefined;
+  const ids = [
+    `mapping.${mapping}`,
+    ...taken.map((t) => t.itemId).filter((id) => !id.startsWith("subgraph.")),
+  ];
+  const version = filesOf(bundle);
   return {
-    ontologyToml: toml.stringify(ontology),
-    mappingsToml: toml.stringify(mappings),
+    taken,
+    edits: settled(bundle, [
+      // An edit of what goes, or of a part of it, goes too; what only the
+      // edits add needs no removal.
+      ...edits.filter(
+        (e) =>
+          !ids.some(
+            (id) => editItem(e) === id || editItem(e).startsWith(`${id}.`),
+          ),
+      ),
+      ...ids
+        .filter((id) => removal.without(version, id))
+        .map((itemId) => ({ remove: { itemId } })),
+    ]),
   };
 }
 
@@ -613,7 +790,10 @@ export function batchBoundaryProblems(
   if (bundle.layout.kind === "whole") return [];
   try {
     const files = resultingFiles(bundle, batch);
-    return subgraphs.checkFile(files.ontologyToml, files.mappingsToml);
+    return subgraphs.checkFile(
+      toml.stringify(files.ontology),
+      toml.stringify(files.mappings),
+    );
   } catch {
     // Files that don't parse are no draft the Edit tab edits.
     return [];
@@ -633,6 +813,13 @@ export function validateEdit(
   batch: readonly wfe.OntologyEdit[] = [],
 ): string | undefined {
   const itemId = editItem(edit);
+  try {
+    // Removed with what refers to it, or refused (leftBehind).
+    const without = removal.without(filesOf(bundle), itemId);
+    if (!edit.put) return without ? undefined : "This item does not exist.";
+  } catch (e) {
+    return `Invalid TOML: ${(e as Error).message}`;
+  }
   const match =
     /^(extraction|type|rule|constraint|enrichment|link)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(
       itemId,
@@ -643,13 +830,6 @@ export function validateEdit(
     name = match[2]!,
     table = editTables[kind];
   try {
-    const items = editItems(bundle);
-    if (!edit.put) {
-      if (kind === "type")
-        return "EditNotAllowed: a type can only change its identifiers.";
-      if (kind === "link") return "EditNotAllowed: a link can't be removed.";
-      return items[itemId] ? undefined : "This item does not exist.";
-    }
     const doc = toml.parse(edit.put.toml) as Record<string, any>;
     if (
       Object.keys(doc).length !== 1 ||
@@ -1400,6 +1580,9 @@ export function stageEnrichment(
  * item or the link keeps the identifiers staged by hand (`before`, as
  * `stageEnrichment` takes it); undoing the type drops them.
  *
+ * What a mapping took with it comes back with the mapping, and the mapping
+ * with all it took.
+ *
  * @example
  * const pending = stageEnrichment(bundle, [], "Person", enrichmentDefaults(bundle, "Person"));
  * undoEdit(bundle, pending, "enrichment.people"); // [] for a version without an item
@@ -1411,6 +1594,8 @@ export function undoEdit(
   itemId: string,
   before?: Readonly<Record<string, string>>,
 ): wfe.OntologyEdit[] {
+  const back = restoreMappings(bundle, edits, itemId);
+  if (back) return back;
   const rest = edits.filter((e) => editItem(e) !== itemId),
     kind = itemId.split(".")[0];
   if (kind !== "enrichment" && kind !== "link" && kind !== "type") return rest;
