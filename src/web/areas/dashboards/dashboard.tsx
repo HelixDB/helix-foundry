@@ -131,8 +131,8 @@ const MOVES: { to: Direction; label: string; icon: typeof ArrowUp }[] = [
 function useTileStates(spec: DashboardSpec | undefined) {
   const { id: ws } = useWorkspace();
   const ontologies = useQuery(ontologyQueries.list(ws));
-  // What the viewer's grants hold, read again on coming back to the page:
-  // nothing read before it changed is shown after.
+  // What the viewer's grants hold, as far as the WFE says, read again on
+  // coming back to the page: nothing read before it changed is shown after.
   const { data: access } = useQuery({ ...myAccessQuery(ws), enabled: !LOCAL });
   const held = useMemo(
     () => (access?.grantee || access?.hasGrants ? JSON.stringify(access) : ""),
@@ -174,19 +174,18 @@ function useTileStates(spec: DashboardSpec | undefined) {
   // What each tile last drew, and of what: a new current load is a new read
   // (a query of its own, with no earlier data to hold), and until it lands
   // the tile keeps its drawing rather than going back to a placeholder. Only
-  // the same query of the same ontology under the same grants is kept, and
-  // nothing once a read is refused.
+  // the same query of the same ontology (its current load, or the one it is
+  // pinned to) under the same grants is kept, and nothing once refused.
   const lastDrawn = useRef(new Map<string, { of: string; drawn: Drawn }>());
   const drawingOf = (t: DashboardTile) =>
-    JSON.stringify([t.ontology_id, t.query, held]);
+    JSON.stringify([t.ontology_id, t.load, t.query, held]);
   useEffect(() => {
     const ids = new Set(spec?.tiles.map((t) => t.id));
     for (const id of lastDrawn.current.keys())
       if (!ids.has(id)) lastDrawn.current.delete(id);
     reads.forEach(({ tile, from }, i) => {
-      const { data, error } = results[i]!;
-      if (error && !tileFailure(error).transient)
-        lastDrawn.current.delete(tile.id);
+      const { data } = results[i]!;
+      if (data?.kind === "refused") lastDrawn.current.delete(tile.id);
       else if (data)
         lastDrawn.current.set(tile.id, {
           of: drawingOf(tile),
@@ -194,19 +193,29 @@ function useTileStates(spec: DashboardSpec | undefined) {
         });
     });
   });
-  const kept = new Map<string, Drawn>();
+  const shown = new Map<string, TileState>();
   const unrefreshed: { error: Error; refetch: () => unknown }[] = [];
   reads.forEach(({ tile, from }, i) => {
     const { data, error, refetch, isFetching } = results[i]!,
       last = lastDrawn.current.get(tile.id),
-      drawn = data
-        ? { ...data, from, reading: !!error && isFetching }
-        : last?.of === drawingOf(tile)
-          ? { ...last.drawn, reading: isFetching }
-          : undefined;
-    if (!drawn || (error && !tileFailure(error).transient)) return;
-    kept.set(tile.id, drawn);
-    if (error) unrefreshed.push({ error, refetch });
+      answer = data ?? (last?.of === drawingOf(tile) ? last.drawn : undefined);
+    // An error may pass (a refusal is an answer): it leaves the last answer.
+    if (answer && error) unrefreshed.push({ error, refetch });
+    if (answer?.kind === "refused")
+      shown.set(tile.id, { kind: "failed", message: answer.message });
+    else if (answer)
+      shown.set(tile.id, {
+        from,
+        ...answer,
+        reading: isFetching && (!data || !!error),
+      });
+    else if (error)
+      shown.set(tile.id, {
+        kind: "failed",
+        message: tileFailure(error).message,
+        retry: () => void refetch(),
+      });
+    else shown.set(tile.id, { kind: "waiting", from });
   });
   return {
     refresh: {
@@ -225,19 +234,7 @@ function useTileStates(spec: DashboardSpec | undefined) {
             }
           : { kind: "waiting" };
       if (!byId.has(t.ontology_id)) return { kind: "gone" };
-      const i = reads.findIndex((r) => r.tile.id === t.id),
-        read = reads[i],
-        result = results[i];
-      if (!read || !result) return { kind: "unloaded" };
-      const drawn = kept.get(t.id);
-      if (drawn) return drawn;
-      if (!result.error) return { kind: "waiting", from: read.from };
-      const { message, transient } = tileFailure(result.error);
-      return {
-        kind: "failed",
-        message,
-        retry: transient ? () => void result.refetch() : undefined,
-      };
+      return shown.get(t.id) ?? { kind: "unloaded" };
     },
   };
 }

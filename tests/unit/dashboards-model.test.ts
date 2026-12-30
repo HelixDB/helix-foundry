@@ -586,6 +586,9 @@ describe("a tile stopped by a limit", () => {
       code: "time",
       message: "it ran out of time.",
     });
+    // The other allowance a request's reads share.
+    const work = "the evaluation needs more than 2000000 rule instances";
+    expect(failed(work)).toMatchObject({ code: "work", message: work });
     const deep = "the read needs more Rounds than its budget of 64";
     expect(failed(deep)).toEqual({
       kind: "failed",

@@ -1076,6 +1076,14 @@ test("a refresh that fails keeps the drawings and says so; one that is refused t
   await expect(bars).toHaveCount(0);
   await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
   await expect(note).toHaveCount(0);
+
+  // Nor does a later read that fails for a while bring it back.
+  answer = { status: 503, message: "the graph reader failed; try again" };
+  await page.clock.fastForward(31_000);
+  await comeBack(page);
+  await expect(note).toBeVisible();
+  await expect(figure).toContainText("Couldn’t read it: Permission denied.");
+  await expect(bars).toHaveCount(0);
 });
 
 test("nothing read before the viewer's access narrowed shows after it", async ({

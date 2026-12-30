@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/web/api";
 import { ReadFailed } from "@/web/areas/explore/database-query";
 import { readGraph } from "@/web/areas/explore/graph-read";
+import { dashboardQueries } from "@/web/areas/dashboards/queries";
 import {
   TileFailed,
   readTile,
@@ -10,7 +11,8 @@ import {
 
 // A dashboard's tile reads (src/web/areas/dashboards/tile-reads.ts): tiles
 // asked for together share a few requests, each answered as its own request
-// lands; one its request ran out of time for is asked for once more, alone;
+// lands; one its request ran out of time (or of its rules' work) for is asked
+// for once more, alone; a refusal is an answer, a failure that may pass isn't;
 // a request no tile wants any more is dropped.
 
 vi.mock("@/web/areas/explore/graph-read", () => ({ readGraph: vi.fn() }));
@@ -95,8 +97,8 @@ describe("readTile", () => {
     });
     expect(first).toBe(0);
     open[0]!.answer([drawn(1), drawn(2), drawn(3), drawn(4)]);
-    expect((await Promise.all(tiles)).map((d) => d.output)).toEqual(
-      [1, 2, 3, 4, 5, 6].map((count) => ({ kind: "count", count })),
+    expect(await Promise.all(tiles)).toMatchObject(
+      [1, 2, 3, 4, 5, 6].map((count) => ({ output: { kind: "count", count } })),
     );
   });
 
@@ -116,12 +118,55 @@ describe("readTile", () => {
     expect(three).toMatchObject({ reason: { failure: { code: "time" } } });
   });
 
-  it("asks no refused tile again, and fails the others with their request only", async () => {
-    sent.mockResolvedValueOnce([drawn(1), invalid]);
-    const [ok, refused] = await Promise.allSettled([ask(1), ask(2)]);
-    expect(ok.status).toBe("fulfilled");
-    expect(refused).toMatchObject({ reason: { failure: { code: "invalid" } } });
+  it("asks each tile alone, once, when the whole request ran out of time", async () => {
+    const late = new ApiError("the reads took too long", 504);
+    sent.mockRejectedValueOnce(late);
+    sent.mockResolvedValueOnce([drawn(1)]);
+    sent.mockRejectedValueOnce(late);
+    const [one, two] = await Promise.allSettled([ask(1), ask(2)]);
+    expect(requests()).toEqual([["T1", "T2"], ["T1"], ["T2"]]);
+    expect(one).toMatchObject({ value: { output: { count: 1 } } });
+    // In the page's words, not the reader's.
+    expect(two).toMatchObject({ reason: { message: "it ran out of time." } });
+  });
+
+  it("asks alone for a tile whose request's rules had no work left, and refuses it when alone", async () => {
+    const spent = {
+      ok: false as const,
+      error: {
+        code: "budget" as const,
+        message: "the evaluation needs more than 2000000 rule instances",
+        limit: 2_000_000,
+      },
+    };
+    sent.mockResolvedValueOnce([drawn(1), spent, spent]);
+    sent.mockResolvedValueOnce([drawn(2)]);
+    sent.mockResolvedValueOnce([spent]);
+    expect(await Promise.all([ask(1), ask(2), ask(3)])).toMatchObject([
+      { kind: "drawn" },
+      { kind: "drawn", output: { count: 2 } },
+      { kind: "refused", message: spent.error.message },
+    ]);
+    expect(requests()).toEqual([["T1", "T2", "T3"], ["T2"], ["T3"]]);
+    sent.mockClear();
+    sent.mockResolvedValueOnce([spent]);
+    expect(await ask(3)).toMatchObject({ kind: "refused" });
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a refusal, asked once, and fails with its request when that may pass", async () => {
+    sent.mockResolvedValueOnce([drawn(1), invalid]);
+    expect(await Promise.all([ask(1), ask(2)])).toMatchObject([
+      { kind: "drawn" },
+      { kind: "refused", message: invalid.error.message },
+    ]);
+    expect(sent).toHaveBeenCalledTimes(1);
+
+    sent.mockRejectedValueOnce(new ApiError("permission denied", 403));
+    expect(await ask(1)).toEqual({
+      kind: "refused",
+      message: "Permission denied.",
+    });
 
     const down = new ApiError("the graph reader failed; try again", 503);
     sent.mockRejectedValueOnce(down);
@@ -168,12 +213,35 @@ describe("readTile", () => {
   });
 });
 
+describe("dashboardQueries.tile", () => {
+  const read = (held: string) =>
+    dashboardQueries.tile(
+      "ws_1",
+      {
+        id: "t1",
+        title: "T",
+        ontology_id: "ont_1",
+        load: { kind: "current" },
+        query: query(1),
+        visual: {},
+      },
+      "load_1",
+      held,
+    );
+  it("keeps a full reader's answers for an hour, and a grantee's only while fresh", () => {
+    expect(read("").gcTime).toBe(3_600_000);
+    expect(read("{}").gcTime).toBe(read("{}").staleTime);
+    expect(read("{}").queryKey).not.toEqual(read("").queryKey);
+  });
+});
+
 describe("tileFailure", () => {
-  const failed = (code: "time" | "budget" | "invalid" | "not_visible") =>
-    tileFailure(new TileFailed({ kind: "failed", code, message: "why" }));
+  const failed = (
+    code: "time" | "work" | "budget" | "invalid" | "not_visible",
+  ) => tileFailure(new TileFailed({ kind: "failed", code, message: "why" }));
   it("offers another read only where it may work", () => {
     expect(failed("time")).toEqual({ message: "why", transient: true });
-    for (const code of ["budget", "invalid", "not_visible"] as const)
+    for (const code of ["work", "budget", "invalid", "not_visible"] as const)
       expect(failed(code).transient).toBe(false);
     const status = (s: number) => tileFailure(new ApiError("m", s)).transient;
     expect([400, 403, 404].map(status)).toEqual([false, false, false]);

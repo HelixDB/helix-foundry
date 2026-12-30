@@ -54,9 +54,11 @@ export const dashboardQueries = {
   // One tile's drawing from the load it reads, whatever its title or how it
   // shows. `held` is what the viewer's grants hold ("" for one who reads
   // without them): once that changes, nothing read before it is shown again.
-  // A failure is the query's error, the last drawing kept as its data. Kept
-  // an hour, so coming back draws at once and reads again behind it; a read
-  // that just failed isn't sent again by a mere glance at another tab.
+  // A failure that may pass is the query's error, the last answer kept as its
+  // data; a refusal is its data. Kept an hour, so coming back draws at once
+  // and reads again behind it; but through grants, which may narrow in ways
+  // `held` doesn't tell (one connector of several), only while it is fresh. A
+  // read that just failed isn't sent again by a mere glance at another tab.
   tile: (ws: string, t: DashboardTile, loadId: string, held: string) => ({
     queryKey: [
       ws,
@@ -79,7 +81,7 @@ export const dashboardQueries = {
       }),
     retry: false,
     staleTime: FRESH_MS,
-    gcTime: 60 * 60_000,
+    gcTime: held ? FRESH_MS : 60 * 60_000,
     refetchOnWindowFocus: (q: { state: { errorUpdatedAt: number } }) =>
       Date.now() - q.state.errorUpdatedAt >= FRESH_MS,
   }),

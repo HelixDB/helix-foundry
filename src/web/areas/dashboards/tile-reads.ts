@@ -7,6 +7,7 @@ import {
 } from "../explore/explorer/lib/request-limiter";
 import { readGraph } from "../explore/graph-read";
 import {
+  OUT_OF_TIME,
   tileBatches,
   tileDraw,
   type TileDrawing,
@@ -17,8 +18,9 @@ import {
 // (queries.ts dashboardQueries.tile), so an edit, a retry or a new tile reads
 // that tile alone; the tiles asked for together go to the WFE a few at a time
 // (model.ts tileBatches), and each draws as its batch lands. A tile its
-// request ran out of time for is asked for once more, alone, with the whole
-// of a request's time to itself.
+// request ran out of time for, or whose request's rules had spent their work
+// on the tiles before it, is asked for once more, alone, with the whole of a
+// request's allowance to itself.
 
 /** What a tile's read asks: its query, of one load. */
 export type TileAsk = {
@@ -28,6 +30,12 @@ export type TileAsk = {
   query: OntologyQuery;
   signal: AbortSignal;
 };
+/**
+ * What a tile's read answered: its drawing, or that the viewer can't have
+ * one. A refusal is an answer, not a failure of the read: it takes the place
+ * of what the tile drew before, and stands until another answer lands.
+ */
+export type TileAnswer = TileDrawing | { kind: "refused"; message: string };
 type Waiting = TileAsk & {
   resolve: (drawing: TileDrawing) => void;
   reject: (error: unknown) => void;
@@ -54,6 +62,9 @@ async function send(batch: Waiting[], again = false): Promise<void> {
     if (batch.every((t) => t.signal.aborted)) stop.abort();
   };
   for (const t of batch) t.signal.addEventListener("abort", dropped);
+  // Once only: a read too slow even alone fails.
+  const ranOut = (t: Waiting) =>
+    again ? t.reject(new TileFailed(OUT_OF_TIME)) : void send([t], true);
   dropped();
   const { ws, ontologyId, loadId } = batch[0]!;
   const limiter =
@@ -75,12 +86,14 @@ async function send(batch: Waiting[], again = false): Promise<void> {
     batch.forEach((t, i) => {
       const draw = tileDraw(outcomes[i], t.query);
       if (draw.kind === "drawn") t.resolve(draw);
-      // Once only: a read too slow even alone fails.
-      else if (draw.code === "time" && !again) void send([t], true);
+      else if (draw.code === "time") ranOut(t);
+      else if (draw.code === "work" && batch.length > 1) void send([t], true);
       else t.reject(new TileFailed(draw));
     });
   } catch (e) {
-    for (const t of batch) t.reject(e);
+    // The whole request ran out of time (504), with none of its answers.
+    if (e instanceof ApiError && e.status === 504) batch.forEach(ranOut);
+    else for (const t of batch) t.reject(e);
   } finally {
     release?.();
   }
@@ -89,13 +102,13 @@ async function send(batch: Waiting[], again = false): Promise<void> {
 let waiting: Waiting[] = [];
 
 /**
- * Reads a tile's query over its load as the caller: resolves to its drawing,
- * and rejects with TileFailed when the read can't be answered, else with the
- * request's own failure (tileFailure words either). Tiles asked for in one
- * turn of the event loop share requests, in the order asked.
+ * Reads a tile's query over its load as the caller: resolves to its drawing
+ * or to why it is refused one, and rejects with a failure that may pass
+ * (tileFailure words it). Tiles asked for in one turn of the event loop share
+ * requests, in the order asked.
  */
-export function readTile(ask: TileAsk): Promise<TileDrawing> {
-  return new Promise((resolve, reject) => {
+export function readTile(ask: TileAsk): Promise<TileAnswer> {
+  return new Promise<TileAnswer>((resolve, reject) => {
     if (!waiting.length)
       setTimeout(() => {
         const asked = waiting.filter((t) => !t.signal.aborted);
@@ -103,6 +116,10 @@ export function readTile(ask: TileAsk): Promise<TileDrawing> {
         for (const batch of tileBatches(asked)) void send(batch);
       });
     waiting.push({ ...ask, resolve, reject });
+  }).catch((e: unknown) => {
+    const { message, transient } = tileFailure(e);
+    if (transient) throw e;
+    return { kind: "refused", message };
   });
 }
 

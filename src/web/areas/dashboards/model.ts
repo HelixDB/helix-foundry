@@ -356,20 +356,29 @@ export type TileDrawing = {
 };
 
 /**
- * Why a tile's read has no answer: the engine's code, or `time` when its
- * request's time ran out before it, which says nothing of the query.
+ * Why a tile's read has no answer: the engine's code, or which allowance its
+ * request spent, on this tile or on those before it: its `time`, or the
+ * `work` its rules may do.
  */
 export type TileFailure = {
   kind: "failed";
-  code: ReadErrorCode | "time";
+  code: ReadErrorCode | "time" | "work";
   message: string;
+};
+
+/** A tile's read that ran out of time, in words that don't blame its query. */
+export const OUT_OF_TIME: TileFailure = {
+  kind: "failed",
+  code: "time",
+  message: "it ran out of time.",
 };
 
 /**
  * A tile's read outcome, without trust: its result drawn with the query as
  * the engine echoed it (else the tile's own), or the read's failure. The
- * engine gives `budget` for every limit it stops at (too deep, too large);
- * only its words tell the request's shared time from those.
+ * engine gives `budget` for every limit it stops at; only its words tell the
+ * two a request's reads share (its deadline, its rule instances) from those
+ * each read has to itself (too deep, too many facts).
  *
  * @example
  * tileDraw({ ok: true, value: { kind: "query", query_echo: q, result: { kind: "count", count: 3 } } }, q).kind; // "drawn"
@@ -390,9 +399,13 @@ export function tileDraw(
   if (!outcome) return malformed("The read had no result.");
   if (!outcome.ok) {
     const { code, message } = outcome.error;
-    return code === "budget" && /\bdeadline\b/.test(message)
-      ? { kind: "failed", code: "time", message: "it ran out of time." }
-      : { kind: "failed", code, message };
+    if (code === "budget" && /\bdeadline\b/.test(message)) return OUT_OF_TIME;
+    return {
+      kind: "failed",
+      code:
+        code === "budget" && /\brule instances\b/.test(message) ? "work" : code,
+      message,
+    };
   }
   const v = outcome.value;
   const output = isRecord(v) ? parseOutput(v.result) : undefined,
