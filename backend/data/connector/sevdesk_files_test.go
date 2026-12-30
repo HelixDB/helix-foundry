@@ -495,6 +495,41 @@ func TestSevdeskFileWithoutTime(t *testing.T) {
 	}
 }
 
+// A version is one the syncer takes whatever sevdesk's fields hold, and
+// changes with each of them.
+func TestSevdeskFileVersions(t *testing.T) {
+	version := func(table string, change map[string]any) string {
+		row := map[string]any{"id": "1", "created_at": "2024-05-04T10:00:00+02:00"}
+		maps.Copy(row, map[string]any{"document_id": "11", "description": "RE-1", "voucher_date": "2024-05-03",
+			"status": "200", "send_date": "2024-05-06T10:00:00+02:00", "updated_at": "2024-05-06T10:00:00+02:00",
+			"invoice_number": "RE-1", "invoice_date": "2024-05-03"})
+		maps.Copy(row, change)
+		files := sevdeskFilesOf(table)
+		files.add(row)
+		v := files.files[0].version
+		if v == "" || len(v) > 128 || strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r > '~' }) {
+			t.Errorf("%s %v: version %q is not 1 to 128 printable ASCII characters", table, change, v)
+		}
+		return v
+	}
+	for table, fields := range map[string][]string{
+		"vouchers": {"document_id", "description", "voucher_date"},
+		"invoices": {"updated_at", "invoice_number", "invoice_date"},
+	} {
+		first := version(table, nil)
+		if again := version(table, nil); again != first {
+			t.Errorf("%s: %q, then %q for the same row", table, first, again)
+		}
+		for _, field := range fields {
+			for _, value := range []any{nil, "x", "Prüfung", "a\nb", strings.Repeat("9", 200)} {
+				if version(table, map[string]any{field: value}) == first {
+					t.Errorf("%s: the same version with %s %v", table, field, value)
+				}
+			}
+		}
+	}
+}
+
 func TestSevdeskFilesChangeCap(t *testing.T) {
 	ctx := context.Background()
 	a := newSevdeskAccount(t)

@@ -110,9 +110,10 @@ func (f *sevdeskFiles) add(row map[string]any) {
 			}
 		}
 	}
-	// A new title or date is a new version, or the document keeps the old one.
-	meta := sha256.Sum256([]byte(file.title + "\x00" + day))
-	file.version = fmt.Sprintf("2-%s-%x", file.version, meta[:4])
+	// A new title or date is a new version, or the document keeps the old
+	// one. Hashed, as the syncer takes only a short printable version.
+	meta := sha256.Sum256([]byte(file.version + "\x00" + file.title + "\x00" + day))
+	file.version = fmt.Sprintf("2-%x", meta[:16])
 	f.files = append(f.files, file)
 }
 
