@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/local"
-	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
-	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 )
 
 // mailCheckWait bounds the check of the SMTP server as the install starts.

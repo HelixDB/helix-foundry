@@ -74,6 +74,18 @@ const REST_EXAMPLE = `{
   }
 }`;
 
+/** The scopes the eBay connector reads with (ebay.go's), after their prefix. */
+const EBAY_SCOPES = [
+  "commerce.identity.readonly",
+  "sell.fulfillment.readonly",
+  "sell.payment.dispute",
+  "sell.finances",
+  "commerce.feedback.readonly",
+  "sell.return.read",
+  "sell.cancellation.read",
+  "sell.inquiry.read",
+];
+
 // A guide's commands to run, with a Copy button in their corner: copying
 // them whole is what each step asks for.
 function Code({
@@ -692,13 +704,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
         <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
-        , <code>read_locations</code>, <code>read_discounts</code> and, for
-        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
+        , <code>read_inventory_transfers</code>,{" "}
+        <code>read_inventory_shipments</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code>, <code>read_gift_cards</code>,{" "}
+        <code>read_gift_card_transactions</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
-        each payout’s bank account). Tables whose scope the app lacks aren’t
-        read.
+        each payout’s bank account). Gift cards also need an app user who may
+        view gift cards, and inventory transfers one who may view products.
+        Tables whose scope the app lacks aren’t read.
       </li>
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}
@@ -739,19 +755,30 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
-        attribution; customers; products, variants and inventory; purchase
-        orders; abandoned checkouts; discounts; locations; and Shopify Payments
-        payouts, balance transactions and disputes. The payments_balances table
-        shows the current balance per currency; each sync replaces it. The
-        ShopifyQL <code>daily_sessions</code> table reads complete UTC days
-        starting at Sessions history start (two years back if blank); every sync
-        reads that whole history again. Shopify requires{" "}
-        <code>read_reports</code> and Level 2 protected customer data access
-        even though this report reads only aggregate session counts. Foundry
-        doesn’t read fulfillment orders’ lines yet. A table holds up to
-        2,000,000 rows hosted, and as many as a local install’s{" "}
-        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
-        the cap first. Uninstall the app to revoke Foundry’s access.
+        attribution (and, with <strong>Sales</strong> ticked below, every sale
+        by the day it happened); customers; products, variants and inventory;
+        purchase orders; inventory transfers with their lines and their
+        shipments’ lines; abandoned checkouts; discounts; gift cards with their
+        transactions; locations; and Shopify Payments payouts, balance
+        transactions and disputes. The payments_balances table shows the current
+        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete days in the store’s
+        time zone, starting at Reports history start (two years back if blank),
+        and counts human sessions with browser activity (Shopify tells bots
+        apart only from 7 October 2025, so earlier days may include them); every
+        sync reads that whole history again. From the same day,{" "}
+        <code>daily_sales</code> holds Shopify’s own sales figures by day,
+        channel and shipping country (a refund or edit counts on the day it
+        happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
+        <code>monthly_inventory</code> each item’s stock, value, units sold and
+        days out of stock over all locations for each complete month. Shopify
+        requires <code>read_reports</code> and Level 2 protected customer data
+        access even though these reports read only aggregates. Foundry doesn’t
+        read fulfillment orders’ lines yet. A table holds up to 2,000,000 rows
+        hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: sales, then order
+        lines, reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),
@@ -781,7 +808,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Foundry reads ad spend by day, and the orders each ad is credited with
         under First Click, Last Click, Linear All and Triple Attribution, up to
-        yesterday. It reads no customer details.
+        yesterday. It reads no customer details. The optional campaign tables
+        add up spend, impressions and clicks only, without attributed orders,
+        and can miss an ad account Triple Whale’s Ads data lacks. Order
+        discounts and fees, and ad bids, can be enabled independently; both are
+        off by default. Google Ads and Meta bids are in cents of the ad
+        account’s own currency, not the one entered here.
       </li>
       <li>
         The four models count the same orders, so compare them and never add
@@ -940,15 +972,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Paste it below. Foundry only reads: contacts with their addresses, email
         and phone entries, custom fields, categories and DATEV accounts,
         invoices, credit notes, orders and vouchers with their positions, the
-        documents’ file names (never the files), bank accounts with their
-        balance at each month’s end and their transactions, which documents each
-        transaction was booked against, the rules that mark transactions
-        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
-        tags and the account’s own details (its default currency is the one
-        every accounting sum is in). It syncs at most hourly and keeps its
-        requests that fail to a minimum, since sevdesk may block a token that
-        causes errors. Changed contacts, invoices, orders and vouchers are read
-        at each sync; deletions show at the daily full read.
+        documents’ file names, bank accounts with their balance at each month’s
+        end and their transactions, which documents each transaction was booked
+        against, the rules that mark transactions private, the booking and DATEV
+        accounts, sevdesk’s tax rules, parts, tags and the account’s own details
+        (its default currency is the one every accounting sum is in). It syncs
+        at most hourly and keeps its requests that fail to a minimum, since
+        sevdesk may block a token that causes errors. Changed contacts,
+        invoices, orders and vouchers are read at each sync; deletions show at
+        the daily full read.
       </li>
       <li>
         Archived bank accounts are synced too (status 0), but sevdesk’s list of
@@ -965,6 +997,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         rule by that id (tax_rule_id), so a voucher position reaches its rule
         through its voucher, never by the rule’s name, which may change. sevdesk
         accounts still on bookkeeping system 1.0 have no tax rules.
+      </li>
+      <li>
+        With receipt and invoice files on, Foundry keeps up to the newest 1,000
+        voucher PDFs and the newest 1,000 PDFs of invoices already sent. Each is
+        read as a document once, and again only when it changes. Drafts, other
+        unsent invoices and receipts stored as images are left out.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
@@ -1798,11 +1836,92 @@ db.createUser({
       </li>
       <li>
         Copy the app’s client ID and secret. Choose a history start in the last
-        three years. Foundry reads only; it does not make payments or change
-        disputes.
+        three years. Transactions holds the entries that affect your balance.
+        Disputes holds those opened in the last 180 days, and any read before
+        stay as they last were. Foundry reads only; it does not make payments or
+        change disputes.
       </li>
     </ol>
   ),
+  ebay: (form) => {
+    const id = (form.kind === "ebay" && form.clientId.trim()) || "",
+      // As eBay makes them: no other text goes into an address or a command.
+      appId = /^[\w-]+$/.test(id) ? id : "YOUR_APP_ID";
+    return (
+      <ol>
+        <li>
+          Foundry reads as an app of your own. Sign in to the{" "}
+          <External href="https://developer.ebay.com/my/keys">
+            eBay Developers Program
+          </External>{" "}
+          (joining is free) and create a <strong>Production</strong> keyset: its{" "}
+          <strong>App ID (Client ID)</strong> and{" "}
+          <strong>Cert ID (Client Secret)</strong> go below. eBay turns it on
+          once you subscribe to its{" "}
+          <External href="https://developer.ebay.com/marketplace-account-deletion">
+            account deletion notifications
+          </External>{" "}
+          or it exempts you. A Sandbox keyset (with <code>SBX</code> in its IDs)
+          reads no real seller.
+        </li>
+        <li>
+          On the keyset’s <strong>User Tokens</strong> page, under{" "}
+          <strong>Get a Token from eBay via Your Application</strong>, add an
+          eBay redirect URL with OAuth enabled and copy its RuName. The token
+          this page shows lasts two hours and isn’t the one to enter.
+        </li>
+        <li>
+          Open this address with your RuName in it, sign in as the seller and
+          agree. It asks for the scopes Foundry reads with:{" "}
+          <code>commerce.identity.readonly</code> (always),{" "}
+          <code>sell.fulfillment.readonly</code> (orders and shipping),{" "}
+          <code>sell.payment.dispute</code> (payment disputes),{" "}
+          <code>sell.finances</code> (transactions, payouts and funds),{" "}
+          <code>commerce.feedback.readonly</code> (feedback),{" "}
+          <code>sell.return.read</code>, <code>sell.cancellation.read</code> and{" "}
+          <code>sell.inquiry.read</code> (returns, cancellations and inquiries).
+          Take out any your keyset isn’t granted: its tables aren’t read, and
+          the test says which. Foundry only reads: eBay offers no read-only
+          scope for disputes or Finances, but Foundry never changes either.
+          <Code what="the address">
+            {`https://auth.ebay.com/oauth2/authorize?client_id=${appId}&redirect_uri=YOUR_RUNAME&response_type=code&scope=${EBAY_SCOPES.map(
+              (s) =>
+                encodeURIComponent(`https://api.ebay.com/oauth/api_scope/${s}`),
+            ).join("%20")}`}
+          </Code>
+        </li>
+        <li>
+          eBay then opens your redirect URL with <code>code=…</code> in its
+          address, good for five minutes. Exchange it as it stands there (up to
+          the next <code>&amp;</code>), entering the Cert ID as the password
+          curl asks for, and paste the answer’s <code>refresh_token</code> (
+          <code>v^1.1#…</code>) below (
+          <External href="https://developer.ebay.com/api-docs/static/oauth-authorization-code-grant.html">
+            eBay’s guide
+          </External>
+          ).
+          <Code what="the command">
+            {`curl https://api.ebay.com/identity/v1/oauth2/token -u '${appId}' -d grant_type=authorization_code -d redirect_uri=YOUR_RUNAME -d 'code=THE_CODE'`}
+          </Code>
+        </li>
+        <li>
+          For a seller based in the EU or the UK, eBay’s Finances API answers
+          only signed requests. Create a signing key with the{" "}
+          <External href="https://developer.ebay.com/api-docs/developer/key-management/overview.html">
+            Key Management API
+          </External>{" "}
+          (<code>ED25519</code>), and enter its private key, which eBay shows
+          once, and its JWE under <strong>Signing key</strong>.
+        </li>
+        <li>
+          The refresh token lasts 18 months, and changing the seller’s eBay
+          username or password ends it. Then get a new one the same way, and
+          edit this connection to enter it with the Cert ID. Foundry never
+          stores a buyer’s name, address, email or username.
+        </li>
+      </ol>
+    );
+  },
   amazon_seller: () => (
     <ol>
       <li>

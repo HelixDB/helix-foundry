@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -66,7 +66,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, mollie, triple_whale, sevdesk, dealhub, apollo (Apollo.io) or rest.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, mollie, triple_whale, sevdesk, dealhub, apollo (Apollo.io), rest or ebay.")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
@@ -1176,7 +1176,7 @@ func TestGetVersionSaysWhatItLeavesUnread(t *testing.T) {
 // generation drafted from, and names the table on each left-out entry about one, so a caller
 // can say what was left out and pass the table to another tool.
 func TestGetVersionNamesTheTablesItsDraftLeftOut(t *testing.T) {
-	orders, notes := ontologyagent.TableSourceID("connector-1", "orders"), ontologyagent.TableSourceID("connector-2", "public.notes")
+	orders, notes := engine.TableSourceID("connector-1", "orders"), engine.TableSourceID("connector-2", "public.notes")
 	draft := map[string]any{
 		"rev": 1.0,
 		// Each with its kind of reason, when the agent gave one (4.19.0), passed through.
@@ -1285,6 +1285,7 @@ func TestGetVersionNamesNoTablesForAGrantee(t *testing.T) {
 	assert.Zero(t, backend.generations, "a grantee's read asks for no generation")
 	assert.Empty(t, got.Version.Tables)
 	out := mustJSON(t, got)
+	assert.NotContains(t, out, `"load_refusal"`)
 	assert.NotContains(t, out, "salaries")
 	assert.NotContains(t, out, "left_out")
 	assert.NotContains(t, out, `"tables"`)
@@ -1385,7 +1386,7 @@ func TestRequiredInputsTakeNoNull(t *testing.T) {
 			reads := tool.InputSchema.(map[string]any)["properties"].(map[string]any)["reads"].(map[string]any)
 			assert.Equal(t, "array", reads["type"])
 			assert.EqualValues(t, 1, reads["minItems"])
-			assert.EqualValues(t, ontologyagent.MaxReads, reads["maxItems"])
+			assert.EqualValues(t, engine.MaxReads, reads["maxItems"])
 		}
 	}
 	assert.True(t, nullable[toolFoundryConnect+".repos"], "an optional array still takes null")
@@ -1418,7 +1419,7 @@ func TestFoundryEntityInputIsAFocus(t *testing.T) {
 	} {
 		raw, err := json.Marshal(in)
 		require.NoError(t, err)
-		_, err = ontologyagent.ParseFocus(string(raw))
+		_, err = engine.ParseFocus(string(raw))
 		assert.NoError(t, err, "%s", raw)
 	}
 	for _, in := range []FoundryEntityInput{
@@ -1428,7 +1429,7 @@ func TestFoundryEntityInputIsAFocus(t *testing.T) {
 		{Key: 1.5},
 	} {
 		raw, _ := json.Marshal(in)
-		_, err := ontologyagent.ParseFocus(string(raw))
+		_, err := engine.ParseFocus(string(raw))
 		assert.Error(t, err, "%s", raw)
 	}
 }
@@ -1736,13 +1737,13 @@ func TestTheReadGuideFitsOneResultPerKind(t *testing.T) {
 		assert.NotEmpty(t, k.Description, k.Kind)
 		kinds = append(kinds, k.Kind)
 	}
-	assert.ElementsMatch(t, ontologyagent.ReadKinds, kinds)
+	assert.ElementsMatch(t, engine.ReadKinds, kinds)
 	var request struct {
 		Defs map[string]any `json:"$defs"`
 	}
 	require.NoError(t, json.Unmarshal(protoschemas.OntologyAgentReadRequest, &request))
 	used := map[string]bool{}
-	for _, kind := range ontologyagent.ReadKinds {
+	for _, kind := range engine.ReadKinds {
 		section, size := read(kind)
 		assert.LessOrEqual(t, size, founderReads, kind)
 		assert.Equal(t, kind, section.Kind)

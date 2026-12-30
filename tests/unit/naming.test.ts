@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import acme from "../../backend/sample/acme.json";
+import acme from "../../backend/onboarding/sample/acme.json";
 import agentBundle from "../../mock/fixtures/agent-bundle.json";
 import contractsBundle from "../../mock/fixtures/agent-bundle-contracts.json";
 import foundryDefinition from "../../mock/fixtures/foundry-definition.json";

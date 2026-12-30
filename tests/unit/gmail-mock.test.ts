@@ -20,7 +20,7 @@ import {
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Gmail for Founder (mock/routes/gmail.ts, agent.ts), as the
-// backend's api/gmail.go and agent/mail.go answer: off until the knob, each
+// backend's server/api/gmail.go and agent/mail.go answer: off until the knob, each
 // member's own sign-in through the mock Google's page, its state's owner,
 // workspace, one use and ten minutes, what refuses it; and Founder reading
 // the mail as them, keeping only counts and links, in a chat that then uses

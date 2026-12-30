@@ -173,6 +173,7 @@ describe("kinds and roles", () => {
       "dealhub",
       "apollo",
       "rest",
+      "ebay",
       "clay",
       "events",
       "sharepoint_server",
@@ -222,6 +223,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("amazon_seller")).toBe(false);
     expect(isKnownKind("sevdesk")).toBe(true);
     expect(isDatabase("sevdesk")).toBe(false);
+    expect(isKnownKind("ebay")).toBe(true);
+    expect(isDatabase("ebay")).toBe(false);
     expect(isKnownKind("dealhub")).toBe(true);
     expect(isDatabase("dealhub")).toBe(false);
     expect(isKnownKind("apollo")).toBe(true);
@@ -2525,6 +2528,66 @@ describe("credential forms", () => {
     expect(amazonDated("transaction_breakdowns")).toBe(false);
   });
 
+  // eBay's form sends its App ID and history start, and its secrets
+  // trimmed; it comes back with neither secret, and the Cert ID and the
+  // refresh token go together.
+  it("round-trips an eBay form through its config", () => {
+    expect(emptyForm("ebay")).toEqual({
+      kind: "ebay",
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      signingKey: "",
+      signingJwe: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("ebay"),
+      clientId: " Acme-Foundry-PRD-0a1b ",
+      clientSecret: " PRD-2c3d ",
+      refreshToken: " v^1.1#mock4e5f\n",
+      signingKey: " mock-key ",
+      signingJwe: " a.b.c.d.e ",
+      historyStart: " 2025-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      ebay: {
+        clientId: "Acme-Foundry-PRD-0a1b",
+        clientSecret: "PRD-2c3d",
+        refreshToken: "v^1.1#mock4e5f",
+        signingPrivateKey: "mock-key",
+        signingJwe: "a.b.c.d.e",
+        historyStart: "2025-06-01",
+      },
+    });
+    const stored = {
+      ebay: {
+        clientId: "Acme-Foundry-PRD-0a1b",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2025-06-01",
+      },
+    };
+    expect(formFromConfig("ebay", stored)).toEqual({
+      ...emptyForm("ebay"),
+      clientId: "Acme-Foundry-PRD-0a1b",
+      historyStart: "2025-06-01",
+    });
+    expect(hasCredential(emptyForm("ebay"))).toBe(false);
+    expect(hasCredential({ ...form, refreshToken: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the Cert ID and the refresh token");
+    expect(suggestedName(form)).toBe("eBay");
+    // No sign-in: WorkOS Pipes has no eBay provider.
+    expect(signInConfig(form)).toBeUndefined();
+    expect(sourceSummary(connector({ kind: "ebay", config: stored }))).toBe(
+      "From 2025-06-01",
+    );
+    expect(configKind(stored)).toBe("ebay");
+  });
+
   // Convex's form sends its deployment URL and deploy key trimmed, with the
   // tables chosen; it comes back without the key, named by its deployment.
   it("round-trips a Convex form through its config", () => {
@@ -2601,6 +2664,7 @@ describe("credential forms", () => {
       clientId: "",
       apiKey: "",
       historyStart: "",
+      sales: false,
     });
     const form = {
       ...emptyForm("shopify"),
@@ -2615,8 +2679,16 @@ describe("credential forms", () => {
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
+    // Sales are kept once chosen, both ways.
+    expect(toConfig({ ...form, sales: true } as ConnectionForm)).toMatchObject({
+      shopify: { sales: true },
+    });
+    expect(
+      formFromConfig("shopify", { shopify: { sales: true } }),
+    ).toMatchObject({ sales: true });
     const stored = {
       shopify: {
         shop: "acme.myshopify.com",
@@ -3620,7 +3692,7 @@ describe("credential forms", () => {
 
   it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
     // The backend's list, in its order (sevdesk.go's sevdeskTables).
-    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const source = readFileSync("backend/data/connector/sevdesk.go", "utf8");
     const block = source.slice(
       source.indexOf("var sevdeskTables = []sevdeskTable{"),
       source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),
@@ -3662,6 +3734,9 @@ describe("credential forms", () => {
       currency: "",
       timezone: "",
       historyStart: "",
+      campaigns: false,
+      orderCosts: false,
+      adBids: false,
     });
     const form: ConnectionForm = {
       kind: "triple_whale",
@@ -3670,6 +3745,9 @@ describe("credential forms", () => {
       currency: " usd ",
       timezone: " America/New_York ",
       historyStart: "2025-01-01",
+      campaigns: false,
+      orderCosts: false,
+      adBids: false,
     };
     const stored = {
       tripleWhale: {
@@ -3696,6 +3774,13 @@ describe("credential forms", () => {
       ...empty,
       ...stored.tripleWhale,
     });
+    const enabled = { campaigns: true, orderCosts: true, adBids: true };
+    expect(toConfig({ ...form, ...enabled })).toMatchObject({
+      tripleWhale: enabled,
+    });
+    expect(
+      formFromConfig("triple_whale", { tripleWhale: enabled }),
+    ).toMatchObject(enabled);
     expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
     expect(hasCredential(empty)).toBe(false);
     expect(hasCredential(form)).toBe(true);

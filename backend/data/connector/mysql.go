@@ -1,0 +1,301 @@
+package connector
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+// The MySQL driver looks dialers up by network name in a process-wide
+// registry, so each guard policy gets one registered name.
+const (
+	mysqlGuardedNet = "helix-foundry-guarded"
+	mysqlPrivateNet = "helix-foundry-private"
+)
+
+var registerMySQLDialers sync.Once
+
+type mysqlKind struct {
+	guard Guard
+	// vtgate finds a Vitess server's VStream, which takes the binlog's place
+	// for its change reads; nil finds PlanetScale's. Tests point it at a local Vitess.
+	vtgate func(DatabaseSettings) *vtgateTarget
+}
+
+func (k *mysqlKind) Name() string        { return "mysql" }
+func (k *mysqlKind) DisplayName() string { return "MySQL" }
+
+func (k *mysqlKind) Prepare(src Source) (json.RawMessage, error) {
+	s, err := prepareDatabase(src, 3306, "")
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(s)
+}
+
+func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
+	registerMySQLDialers.Do(func() {
+		mysql.RegisterDialContext(mysqlGuardedNet, func(ctx context.Context, addr string) (net.Conn, error) {
+			return Guard{}.DialContext(ctx, "tcp", addr)
+		})
+		mysql.RegisterDialContext(mysqlPrivateNet, func(ctx context.Context, addr string) (net.Conn, error) {
+			return Guard{AllowPrivate: true}.DialContext(ctx, "tcp", addr)
+		})
+	})
+	cfg := mysql.NewConfig()
+	cfg.Net = mysqlGuardedNet
+	if k.guard.AllowPrivate {
+		cfg.Net = mysqlPrivateNet
+	}
+	cfg.Addr = net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
+	cfg.User, cfg.Passwd, cfg.DBName = s.User, password, s.Database
+	if s.CDC != nil && k.gate(s) != nil {
+		// The VStream follows the primary, so every read of a change-following
+		// copy does too: a lagging replica would miss rows the stream reported.
+		cfg.DBName = vitessKeyspace(s.Database) + "@primary"
+	}
+	cfg.TLS = s.tlsConfig()
+	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second, 30*time.Second
+	// Arguments go into the query text: Vitess (PlanetScale) reads a bound
+	// BIGINT UNSIGNED over 2^63 as negative, which finds no row by that key.
+	cfg.InterpolateParams = true
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		// NewConnector only fails on an invalid config, which Prepare rules out.
+		panic(err)
+	}
+	db := sql.OpenDB(connector)
+	db.SetMaxOpenConns(1)
+	return db
+}
+
+func (k *mysqlKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	var s DatabaseSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil {
+		return Discovery{}, invalid("database settings are malformed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	db := k.open(s, src.Secret)
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+
+	// TABLE_ROWS is InnoDB's sampled estimate, often off by half and cached
+	// for a day (information_schema_stats_expiry): a hint, never a count. A 0
+	// may be a table filled since the cache was taken, so it is no estimate,
+	// as Postgres's never-analyzed 0 is not.
+	tables := newTableSet()
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES
+WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`, []any{s.Database}, func(r *sql.Rows) error {
+		var name string
+		var estimate sql.NullInt64
+		if err := r.Scan(&name, &estimate); err != nil {
+			return err
+		}
+		t := tables.table(name)
+		if estimate.Valid && estimate.Int64 > 0 {
+			t.EstimatedRows = &estimate.Int64
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{s.Database}, func(r *sql.Rows) error {
+		var table, column, typ, nullable string
+		if err := r.Scan(&table, &column, &typ, &nullable); err != nil {
+			return err
+		}
+		if t, ok := tables.byName[table]; ok {
+			t.Columns = append(t.Columns, Column{Name: column, Type: typ, Nullable: nullable == "YES"})
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Primary keys, and foreign keys in key order under their names; a
+	// reference into another database names it.
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_SCHEMA,
+       REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, []any{s.Database}, func(r *sql.Rows) error {
+		var table, column, constraint string
+		var refSchema, refTable, refColumn sql.NullString
+		if err := r.Scan(&table, &column, &constraint, &refSchema, &refTable, &refColumn); err != nil {
+			return err
+		}
+		t, ok := tables.byName[table]
+		switch {
+		case !ok:
+		case constraint == "PRIMARY":
+			t.PrimaryKey = append(t.PrimaryKey, column)
+		case refTable.Valid:
+			fk := ForeignKey{Constraint: constraint, Column: column, ReferencedTable: refTable.String, ReferencedColumn: refColumn.String}
+			if refSchema.String != s.Database {
+				fk.ReferencedSchema = refSchema.String
+			}
+			t.ForeignKeys = append(t.ForeignKeys, fk)
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Unique keys: every unique index but the primary key (a UNIQUE
+	// constraint is one). A part over an expression (no column) or a
+	// column's prefix (SUB_PART) is no column's value, so its key is left out.
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, SUB_PART FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA=? AND NON_UNIQUE=0 AND INDEX_NAME<>'PRIMARY'
+ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, []any{s.Database}, func(r *sql.Rows) error {
+		var table, key string
+		var column sql.NullString
+		var prefix sql.NullInt64
+		if err := r.Scan(&table, &key, &column, &prefix); err != nil {
+			return err
+		}
+		if prefix.Valid {
+			column.String = ""
+		}
+		tables.unique(table, key, column.String)
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
+		if err := checkMySQLCursorColumn(tables.byName[table], table, s.CursorColumns[table]); err != nil {
+			return Discovery{}, err
+		}
+	}
+	// A sync needs only the tables; the change log is checked when the customer tests.
+	if s.CDC != nil && !src.ForSync {
+		check := func() error { return k.checkBinlog(ctx, db, s, src) }
+		if gate := k.gate(s); gate != nil {
+			check = func() error { return k.checkVStream(ctx, gate, s, src) }
+		}
+		if err := check(); err != nil {
+			return Discovery{}, err
+		}
+	}
+	d, err := tables.discovery(s.Tables)
+	if err != nil || len(s.CursorColumns) == 0 || src.ForSync {
+		return d, err
+	}
+	indexed := map[string]bool{}
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA=? AND SEQ_IN_INDEX=1`, []any{s.Database}, func(r *sql.Rows) error {
+		var table, column string
+		err := r.Scan(&table, &column)
+		indexed[table+"."+column] = true
+		return err
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	d.Warnings = unindexedCursorColumns(s.CursorColumns, indexed, func(table, column string) string {
+		return fmt.Sprintf("CREATE INDEX helix_cursor_%s ON `%s` (`%s`)", column, table, column)
+	})
+	return d, nil
+}
+
+// queryer is a *sql.DB or a *sql.Conn holding a transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func sqlRows(ctx context.Context, q queryer, query string, args []any, each func(*sql.Rows) error) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := each(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (k *mysqlKind) Hint(string) string { return "password set" }
+
+func (k *mysqlKind) Target(settings json.RawMessage) (string, error) { return databaseTarget(settings) }
+
+// Sync copies one table from a consistent snapshot, with MySQL encoding each
+// row as a JSON object, a page at a time by the table's unique key.
+func (k *mysqlKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return table, k.copyRows(ctx, src, table.Name, w)
+}
+
+func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w RowWriter) error {
+	var s DatabaseSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil {
+		return invalid("database settings are malformed")
+	}
+	db := k.open(s, src.Secret)
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return connectFailure(err)
+	}
+	defer conn.Close()
+	columns, err := mysqlColumnsOf(ctx, conn, s.Database, []string{table})
+	if err != nil {
+		return connectFailure(err)
+	}
+	if len(columns[table]) == 0 {
+		return invalid("table %q is not in this database, or the user cannot read it", table)
+	}
+	key, err := mysqlPageKey(ctx, conn, s.Database, table, columns[table])
+	if err != nil {
+		return connectFailure(err)
+	}
+	readAll := func() error {
+		return sqlRows(ctx, conn, mysqlRowSelect(table, columns[table]), nil, func(r *sql.Rows) error {
+			var row []byte
+			if err := r.Scan(&row); err != nil {
+				return err
+			}
+			return w.WriteJSON(row)
+		})
+	}
+	if key == nil && k.gate(s) != nil {
+		// No unique key to page by, on Vitess (PlanetScale), which refuses a
+		// result over 64 MiB or its row limit unless it streams it: its OLAP
+		// workload streams one statement's result, which outside a
+		// transaction is its own consistent read.
+		if _, err := conn.ExecContext(ctx, "SET workload = 'olap'"); err != nil {
+			return connectFailure(err)
+		}
+		return readAll()
+	}
+	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+		return connectFailure(err)
+	}
+	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
+		return connectFailure(err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
+	if key == nil {
+		// No unique key to page by: one read, which a server's result cap may refuse.
+		return readAll()
+	}
+	return mysqlPages(ctx, conn, table, columns[table], key, "", nil, w.WriteJSON)
+}
+
+// mysqlRowSelect reads each row of table as MySQL encodes it in JSON. Change
+// reads fetch rows with it too, so a row's bytes match its full read.
+func mysqlRowSelect(table string, columns []mysqlColumn) string {
+	return "SELECT " + mysqlRowObject(columns) + " FROM " + mysqlIdentifier(table)
+}
+
+func mysqlIdentifier(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }

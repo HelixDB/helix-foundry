@@ -164,7 +164,7 @@ import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
 // Founder (the Assistant in code), as the backend's API and
-// foundry-agent-worker run it (backend/api/agent.go, backend/agent): a
+// foundry-agent-worker run it (backend/server/api/agent.go, backend/agent): a
 // person's private threads, each
 // message a turn that is queued, claimed and streams events the dock polls
 // by afterSeq, in the backend's shapes (src/shared/wfe.ts "Agent"). The
@@ -5631,7 +5631,7 @@ export const agentRoutes: MockRoute[] = [
       return ok({});
     },
   },
-  // How a person keeps their threads (backend/api/agent_organize.go): a pin,
+  // How a person keeps their threads (backend/server/api/agent_organize.go): a pin,
   // a group, a settle mark, none of it activity (updatedAt stays). What is
   // left out stays; the settle mark is set first, then the pin, which
   // clears a SETTLED mark.

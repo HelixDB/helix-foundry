@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Each person's own Gmail sign-in (migrations/20270205300000_foundry_gmail

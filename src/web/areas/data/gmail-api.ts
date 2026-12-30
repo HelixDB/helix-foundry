@@ -173,7 +173,7 @@ const REASONS: Record<string, GmailFailure> = {
 };
 
 /**
- * Why a sign-in's start or finish was refused (backend api/gmail.go's
+ * Why a sign-in's start or finish was refused (backend server/api/gmail.go's
  * reasons), in a word.
  *
  * @example

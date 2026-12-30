@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/gateway"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -202,8 +202,7 @@ WHERE g.connector_id=? AND g.external_id IN (`+idPlaceholders(len(ids))+`)`, app
 func (s *mysqlDB) UpsertGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, docs []gateway.Document, maxDocuments int) (
 	gateway.DocumentsAnswer, error) {
 	var answer gateway.DocumentsAnswer
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		seq, err := tx.lockGateway(ctx, w.WorkspaceID, w.ConnectorID)
 		if err != nil {
 			return err
@@ -263,8 +262,7 @@ ON DUPLICATE KEY UPDATE seq=VALUES(seq), version=VALUES(version), library=VALUES
 // answers as its first write did.
 func (s *mysqlDB) DeleteGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, ids []string) (gateway.DeleteAnswer, error) {
 	var answer gateway.DeleteAnswer
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		seq, err := tx.lockGateway(ctx, w.WorkspaceID, w.ConnectorID)
 		if err != nil {
 			return err
@@ -315,8 +313,7 @@ func (s *mysqlDB) PutGatewayAudiencePart(ctx context.Context, w model.FoundryGat
 	gateway.AudiencesAnswer, error) {
 	var answer gateway.AudiencesAnswer
 	var refused error
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		seq, err := tx.lockGateway(ctx, w.WorkspaceID, w.ConnectorID)
 		if err != nil {
 			return err
@@ -423,8 +420,7 @@ func assembleParts(bodies [][]byte) (gateway.Snapshot, error) {
 // the workspace, ErrNotGatewaySource one of another kind.
 func (s *mysqlDB) GatewayHandshake(ctx context.Context, workspaceID, connectorID string) (gateway.HandshakeAnswer, error) {
 	answer := gateway.HandshakeAnswer{Documents: []gateway.Held{}}
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var kind string
 		err := tx.db.QueryRowContext(ctx, `SELECT kind FROM connectors WHERE id=? AND workspace_id=? AND deleted_at IS NULL`,
 			connectorID, workspaceID).Scan(&kind)

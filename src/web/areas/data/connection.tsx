@@ -212,6 +212,8 @@ function details(
       },
     );
   }
+  if (config && "sevdesk" in config && config.sevdesk.files)
+    items.push({ label: "Documents", value: "Receipt and invoice PDFs" });
   if (config && "granola" in config)
     items.push({
       label: "Documents",
@@ -307,6 +309,9 @@ function details(
         value: config.shopify.clientId || "A custom app’s access token",
         mono: !!config.shopify.clientId,
       },
+      ...(config.shopify.sales
+        ? [{ label: "Optional tables", value: "Sales" }]
+        : []),
     );
   if (config && "salesforce" in config)
     items.push(
@@ -633,6 +638,12 @@ function details(
       ...(tw.historyStart
         ? [{ label: "History from", value: tw.historyStart }]
         : []),
+      { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
+      {
+        label: "Order discounts and fees",
+        value: tw.orderCosts ? "Read" : "Not read",
+      },
+      { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },
     );
   }
   if (config && "klaviyo" in config) {
@@ -711,6 +722,13 @@ function details(
         label: "Monthly reports",
         value: `Last ${a.reportMonths || 3} months each full read`,
       });
+  }
+  if (config && "ebay" in config) {
+    const e = config.ebay;
+    items.push(
+      { label: "App ID", value: e.clientId || "", mono: true },
+      { label: "History from", value: e.historyStart || "" },
+    );
   }
   if (config && "sapHana" in config) {
     const h = config.sapHana,

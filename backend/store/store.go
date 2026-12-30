@@ -15,16 +15,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/connector"
-	"github.com/helixdb/helix-foundry/backend/events"
-	"github.com/helixdb/helix-foundry/backend/gateway"
-	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/events"
+	"github.com/helixdb/helix-foundry/backend/data/gateway"
+	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // ErrNotFound means the row is absent, or a guarded write's guard did not hold.
@@ -479,7 +479,7 @@ type Store interface {
 	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
-	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
+	SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	QueueDueConnectorSyncs(ctx context.Context, limit int, eventsAfter time.Duration) (int, error)
@@ -966,6 +966,13 @@ func InTx(tx Executor, workspaces Workspaces) Store {
 }
 
 var _ Store = (*mysqlDB)(nil)
+
+// withTx is WithTx for the store's own methods: fn gets the transaction's
+// *mysqlDB, so it reaches the unexported helpers. Like WithTx, it is refused
+// inside a host's transaction; inTx joins one.
+func (s *mysqlDB) withTx(ctx context.Context, fn func(tx *mysqlDB) error) error {
+	return s.WithTx(ctx, func(txDB Store) error { return fn(txDB.(*mysqlDB)) })
+}
 
 // WithTx runs fn against a tx-scoped Store, committing on success and rolling
 // back on error or panic. Nested transactions are not supported.

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 )
 
 // Event is one thing a turn shows its person, stored as JSON with its type:

@@ -99,8 +99,7 @@ func (s *mysqlDB) DeleteFoundryOntology(ctx context.Context, workspaceID, id, de
 	if err := s.purgeFoundryWorkflowAccesses(ctx, "ontology_id", id, "workspace_id", workspaceID); err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, id)
 		if err != nil {
 			return err
@@ -181,8 +180,7 @@ WHERE id=?`, id); err != nil {
 // ontology does, which is how the user retries. ErrNotFound means the
 // workspace has no deleted ontology with this id.
 func (s *mysqlDB) ResumeFoundryOntologyDrain(ctx context.Context, workspaceID, id, deleteJobID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		o, err := tx.lockFoundryOntology(ctx, workspaceID, id)
 		if err != nil {
 			return err
@@ -341,7 +339,7 @@ WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.auto_refresh`, workspaceID
 // missingFoundryMappedTables are the tables the version of the ontology's
 // current load maps (model.MappedSources over its generation's tables) that
 // no live connector holds synced: a load or refresh of that version fails
-// for good naming them (ontologyagent.SnapshotCache.Pinned), until the
+// for good naming them (engine.SnapshotCache.Pinned), until the
 // version is revised or they sync again. None without a current load, for
 // a version with no generation or mappings (Definition v1), and for mappings
 // that don't read, whose load fails for that instead.

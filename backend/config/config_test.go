@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine/contracttest"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 

@@ -1065,6 +1065,55 @@ test("connects Mollie with settlement-only read access", async ({ page }) => {
   for (const body of bodies) expect(body).not.toContain(token);
 });
 
+test("connects an eBay seller in the EU, whose Finances tables take a signing key", async ({
+  page,
+}) => {
+  // The keyset's parts, built here: no vendor's pattern.
+  const secrets = {
+    cert: "PRD-" + "c3rt".repeat(4),
+    token: "v^1.1#i^1#" + "euseller" + "mockrefresh9f2a",
+    key: "mock-signing-key",
+  };
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=ebay");
+  const form = addData(page);
+  await form.getByLabel("App ID (Client ID)").fill("Acme-Foundry-PRD-0a1b2c3d");
+  await form.getByLabel("Cert ID (Client Secret)").fill(secrets.cert);
+  await form.getByLabel("User refresh token").fill(secrets.token);
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("checkbox", { name: /^orders/ })).toBeChecked();
+  await expect(form.locator(".dc-unavailable")).toContainText(
+    "eBay requires signed Finances requests for sellers in the EU and the UK",
+  );
+
+  await form.getByText("Signing key (sellers in the EU or the UK)").click();
+  // Clearing a key to paste another leaves its fields open.
+  await form.getByLabel("Private key").fill("wrong-key");
+  await form.getByLabel("Private key").fill("");
+  await expect(form.getByLabel("JWE", { exact: true })).toBeVisible();
+  await form.getByLabel("Private key").fill(secrets.key);
+  await form.getByLabel("JWE", { exact: true }).fill("a.b.c.d.e");
+  await test();
+  await expect(
+    form.getByRole("checkbox", { name: /^transactions/ }),
+  ).toBeChecked();
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("checkbox", { name: /^feedback_rating/ }).uncheck();
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const tables = page.getByRole("list", { name: "Synced tables" });
+  await expect(tables.getByRole("listitem")).toHaveCount(16);
+  await expect(tables).toContainText("payouts");
+  for (const body of bodies)
+    for (const secret of Object.values(secrets))
+      expect(body).not.toContain(secret);
+});
+
 test("syncs sevdesk's tax rules beside vouchers, so a voucher position resolves its rule by id", async ({
   page,
 }) => {
@@ -2709,7 +2758,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
-  await form.getByLabel(/^Sessions history start/).fill("2025-01-01");
+  await form.getByLabel(/^Reports history start/).fill("2025-01-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2723,6 +2772,10 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(form.getByRole("alert")).toContainText("Enable bulk queries");
   // Without read_all_orders the order tables are read, with a warning.
   await key.fill(secret("e2eShopifynoallnopayments"));
+  // The sales table is off until it is chosen.
+  const sales = form.getByRole("checkbox", { name: /^Sales/ });
+  await expect(sales).not.toBeChecked();
+  await sales.check();
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
     "payments_balances: the store doesn't use Shopify Payments",
@@ -2730,6 +2783,9 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
     /daily_sessions: the app lacks the read_reports scope/,
+    /daily_sales: the app lacks the read_reports scope/,
+    /daily_sales_taxes: the app lacks the read_reports scope/,
+    /monthly_inventory: the app lacks the read_reports scope/,
   ]);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "only the orders of the last 60 days",
@@ -2746,6 +2802,8 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   expect(
     bodies.some((body) => body.includes('"historyStart":"2025-01-01"')),
   ).toBe(true);
+  await expect(page.getByText("Optional tables")).toBeVisible();
+  expect(bodies.some((body) => body.includes('"sales":true'))).toBe(true);
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 

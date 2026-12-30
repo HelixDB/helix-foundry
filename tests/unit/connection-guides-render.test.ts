@@ -301,6 +301,10 @@ describe("SaaS guides", () => {
       "read_inventory",
       "read_locations",
       "read_discounts",
+      "read_inventory_transfers",
+      "read_inventory_shipments",
+      "read_gift_cards",
+      "read_gift_card_transactions",
       "read_shopify_payments_accounts",
       "read_shopify_payments_payouts",
       "read_shopify_payments_disputes",
@@ -321,6 +325,8 @@ describe("SaaS guides", () => {
     expect(out).toContain("foundry.sync.max_rows_per_table");
     expect(out).not.toContain("10,000,000");
     expect(out).toContain("ShopifyQL");
+    // The sales table is a choice of the form under it.
+    expect(out).toContain("with Sales ticked below");
   });
 
   it("Klaviyo asks for a Read-Only private key and says what limits the history and reports", async () => {
@@ -495,6 +501,74 @@ describe("SaaS guides", () => {
     );
     expect(text(markup)).toContain("spends no credits");
     expect(text(markup)).toContain("at most 50,000 records in one search");
+  });
+
+  it("eBay lists the scopes its token needs, and the signing key EU and UK sellers need", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("ebay"));
+    expect(hrefs(markup)).toEqual([
+      "https://developer.ebay.com/my/keys",
+      "https://developer.ebay.com/marketplace-account-deletion",
+      "https://developer.ebay.com/api-docs/static/oauth-authorization-code-grant.html",
+      "https://developer.ebay.com/api-docs/developer/key-management/overview.html",
+    ]);
+    for (const scope of [
+      "commerce.identity.readonly",
+      "sell.fulfillment.readonly",
+      "sell.payment.dispute",
+      "sell.finances",
+      "commerce.feedback.readonly",
+      "sell.return.read",
+      "sell.cancellation.read",
+      "sell.inquiry.read",
+    ])
+      expect(text(markup)).toContain(scope);
+    expect(text(markup)).toContain("Production");
+    expect(text(markup)).toContain("User Tokens");
+    expect(text(markup)).toContain("the EU or the UK");
+    expect(text(markup)).toContain("18 months");
+  });
+
+  // eBay's User Tokens page shows an access token alone: the refresh token
+  // comes from the authorization code grant.
+  it("eBay gives the consent address and the exchange its refresh token comes from", async () => {
+    const t = await load();
+    // The address and the command to copy, each whole.
+    const blocks = (clientId: string) =>
+      t
+        .guide({ ...t.form("ebay"), clientId })
+        .match(/<pre>[^<]*<\/pre>/g)!
+        .map(text);
+    const [address, command] = blocks(" Acme-Foundry-PRD-0a1b ");
+    expect(address).toMatch(/^https:\/\/auth\.ebay\.com\/oauth2\/authorize\?/);
+    const consent = new URL(address!).searchParams;
+    expect(consent.get("client_id")).toBe("Acme-Foundry-PRD-0a1b");
+    expect(consent.get("response_type")).toBe("code");
+    expect(consent.get("scope")!.split(" ")).toEqual(
+      [
+        "commerce.identity.readonly",
+        "sell.fulfillment.readonly",
+        "sell.payment.dispute",
+        "sell.finances",
+        "commerce.feedback.readonly",
+        "sell.return.read",
+        "sell.cancellation.read",
+        "sell.inquiry.read",
+      ].map((s) => `https://api.ebay.com/oauth/api_scope/${s}`),
+    );
+    expect(command).toBe(
+      "curl https://api.ebay.com/identity/v1/oauth2/token -u 'Acme-Foundry-PRD-0a1b' -d grant_type=authorization_code -d redirect_uri=YOUR_RUNAME -d 'code=THE_CODE'",
+    );
+    expect(text(t.guide(t.form("ebay")))).toContain(
+      "lasts two hours and isn’t the one to enter",
+    );
+    // The guide shows over the form's fields.
+    expect(text(t.guide(t.form("ebay")))).not.toContain("above");
+    // Text that is no App ID never reaches the command.
+    for (const block of blocks("x' ; echo '")) {
+      expect(block).not.toContain("echo");
+      expect(block).toContain("YOUR_APP_ID");
+    }
   });
 
   it("Granola offers a workspace key first, linking both keys' pages", async () => {

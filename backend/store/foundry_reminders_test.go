@@ -12,11 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/ports"
-	"github.com/helixdb/helix-foundry/backend/reminder"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
+	"github.com/helixdb/helix-foundry/backend/onboarding/reminder"
+	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-notify-worker"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
-	foundrynotifyworker "github.com/helixdb/helix-foundry/backend/workers/foundry-notify-worker"
 )
 
 // storedReminder is a row of foundry_reminders, as the tests read it.

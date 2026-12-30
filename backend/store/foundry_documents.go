@@ -46,8 +46,7 @@ func (s *mysqlDB) CreateFoundryDocument(ctx context.Context, d *model.FoundryDoc
 		return nil, false, fmt.Errorf("create foundry document: an upload has a client token and no source")
 	}
 	var out *model.FoundryDocument
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, d.WorkspaceID); err != nil {
 			return err
 		}
@@ -264,8 +263,7 @@ func (s *mysqlDB) CompleteFoundryDocumentUpload(ctx context.Context, workspaceID
 	if s.root == nil || fan.NewJobID == nil || fan.CanWrite == nil {
 		return nil, nil, fmt.Errorf("foundry document upload requires a root database connection and a whole fan-out")
 	}
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		ontologies, err := tx.lockLiveFoundryOntologies(ctx, workspaceID)
 		if err != nil {
 			return err
@@ -305,8 +303,7 @@ func (s *mysqlDB) MoveFoundryDocument(ctx context.Context, workspaceID, id, setI
 	if s.root == nil || fan.NewJobID == nil || fan.CanWrite == nil {
 		return nil, nil, fmt.Errorf("foundry document move requires a root database connection and a whole fan-out")
 	}
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		ontologies, err := tx.lockLiveFoundryOntologies(ctx, workspaceID)
 		if err != nil {
 			return err
@@ -514,8 +511,7 @@ ON DUPLICATE KEY UPDATE document_id=foundry_load_documents.document_id`, append(
 // worker, whose original is gone; the service refuses a person's delete of
 // one.
 func (s *mysqlDB) DeleteFoundryDocument(ctx context.Context, workspaceID, id string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		ontologies, err := tx.lockLiveFoundryOntologies(ctx, workspaceID)
 		if err != nil {
 			return err

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

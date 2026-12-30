@@ -43,7 +43,7 @@ import {
 import { openFindings } from "./suggestions";
 
 // Founder's suggestions, as the backend serves them
-// (api/automation_suggestions.go, the suggest package, Founder's worker):
+// (server/api/automation_suggestions.go, the suggest package, Founder's worker):
 // for an ontology's current version, each kind's in order (2 questions, 2
 // dashboards, 2 changes to the ontology and 4 workflows: `COUNTS`), each
 // filled to its count from (`kindFill`): questions, the version's

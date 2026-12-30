@@ -17,7 +17,7 @@ import {
 } from "../state";
 import { aiSource, foundryPrecondition } from "./ai";
 
-// A person's own Gmail for Founder (backend api/gmail.go, package gmailuser;
+// A person's own Gmail for Founder (backend server/api/gmail.go, package gmailuser;
 // foundry.gmail). GET and DELETE .../foundry/gmail, and :start and :finish,
 // act on the caller alone: no route names another person. Off, as in every
 // deployment's config, until `gmail: true`, and never on a local or team

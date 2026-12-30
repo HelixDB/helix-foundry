@@ -62,7 +62,7 @@ message ConnectorKind {
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
   // meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, triple_whale, sevdesk,
-  // dealhub, apollo, rest, clay or events.
+  // dealhub, apollo, rest, ebay, clay or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -806,9 +806,15 @@ message ShopifyConnectorConfig {
   // The Dev Dashboard app's Client secret when client_id is set, else the
   // custom app's Admin API access token (shpat_…); write-only.
   string api_key = 3;
-  // First UTC day of daily_sessions, YYYY-MM-DD. Blank defaults to two years
-  // before the day the connector is saved. It does not bound other tables.
+  // First day of the ShopifyQL reports (daily_sessions, daily_sales,
+  // daily_sales_taxes; monthly_inventory from that day's month) in the store's
+  // time zone, YYYY-MM-DD. Blank
+  // defaults to two years before the day the connector is saved. It does not bound other tables.
   string history_start = 4;
+  // Also sync sales: one row per sale of every order's agreements, its
+  // order's, edits', refunds' and returns'. The largest table: a store with
+  // more sales than one table may hold fails that table alone.
+  bool sales = 5;
 }
 
 // KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
@@ -969,6 +975,37 @@ message SevdeskConnectorConfig {
   // Tables to sync, such as vouchers and voucher_positions; empty means
   // every table. A test and every sync ask sevdesk for these lists alone.
   repeated string tables = 2;
+  // Also read the PDF of each voucher and invoice as a document.
+  bool files = 3;
+}
+
+// EbayConnectorConfig reads an eBay seller account through the seller's own
+// production keyset: orders with their line items and shipping fulfillments,
+// payment disputes, Finances transactions with their fees, payouts, the
+// seller's funds, returns, cancellations and item-not-received
+// inquiries with their line items, and the feedback the seller received with
+// its rating summaries. No buyer's name, address, email or username is
+// stored.
+message EbayConnectorConfig {
+  // The keyset's App ID (Client ID), a production one (no -SBX-).
+  string client_id = 1;
+  // The keyset's Cert ID (Client Secret); write-only.
+  string client_secret = 2;
+  // The user refresh token the seller's consent gave the keyset (v^1.1#…),
+  // with the scopes the guide lists; write-only. It lasts 18 months, and a
+  // change of the seller's eBay username or password ends it.
+  string refresh_token = 3;
+  // The private key of a Key Management API signing key (ED25519 or RSA, PEM
+  // or base64); write-only. Finances answers sellers domiciled in the EU or
+  // the UK only to requests it signs. Sent with signing_jwe, or neither.
+  string signing_private_key = 4;
+  // The signing key's JWE (the x-ebay-signature-key header); write-only.
+  string signing_jwe = 5;
+  // First day of history, YYYY-MM-DD; empty is two years before the
+  // connector was made. eBay serves orders 2 years back, returns,
+  // cancellations, inquiries and payment disputes 18 months and Finances 5
+  // years, whatever this says.
+  string history_start = 6;
 }
 
 // DealhubConnectorConfig reads a DealHub CPQ instance: quotes with their line
@@ -1013,6 +1050,13 @@ message TripleWhaleConnectorConfig {
   string timezone = 4;
   // The first shop day kept (YYYY-MM-DD); a year before today when empty.
   string history_start = 5;
+  // Also read spend, impressions and clicks by campaign and day, two
+  // requests a day of history at every sync.
+  bool campaigns = 6;
+  // Also read order discounts and fees, one row per order.
+  bool order_costs = 7;
+  // Also read ad and ad set bids by day.
+  bool ad_bids = 8;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
@@ -1065,6 +1109,7 @@ message ConnectorConfig {
     PayPalConnectorConfig paypal = 45;
     MollieConnectorConfig mollie = 46;
     MicrosoftAdsConnectorConfig microsoft_ads = 49;
+    EbayConnectorConfig ebay = 50;
   }
   // Tables the connector leaves out, for a kind whose settings don't choose
   // tables (one with `tables` chooses them there) and that Helix reads (not

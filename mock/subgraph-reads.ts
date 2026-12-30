@@ -4,7 +4,7 @@ import {
 } from "../src/web/areas/ontology/model";
 
 // What each subgraph of a version reads, as the backend's
-// ontologyagent.SubgraphReads works it out for the current load's status
+// engine.SubgraphReads works it out for the current load's status
 // rows and for a reload's plan (PlanReload): a mapping's source (a nested
 // mapping's is its parent's) belongs to the mapping's home, a route's sets
 // to the route's home. Pure: the caller gives the version's files, the

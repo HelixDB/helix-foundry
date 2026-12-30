@@ -97,7 +97,7 @@ import {
   rawAccess,
 } from "./workspaces";
 
-// Foundry's source grants (backend/access, backend/api/access*.go) and the
+// Foundry's source grants (backend/workspace/access, backend/server/api/access*.go) and the
 // WFE's agents' keys (service credentials), with the backend's rules and
 // messages.
 //
@@ -715,7 +715,7 @@ export function holdsAll(
 // ---------------------------------------------------------------- sharing
 //
 // A source's own permissions narrow what grants give (plans/SOURCE_ACLS.md,
-// backend/access/sharing.go, backend/sourceaccess): a Slack connector's
+// backend/workspace/access/sharing.go, backend/data/sourceaccess): a Slack connector's
 // syncs read who each channel is shared with (./data.ts
 // connectorAudiences), and a reader, matched by their verified email,
 // reads of it only the channels shared with them: a public one while Slack
@@ -1390,7 +1390,7 @@ function userTargets(workspaceId: string, userId: string) {
 
 /**
  * The subgraphs of an ontology a user's subgraph grants (their own and
- * their teams') give anything of now (granteeSubgraphs): what a grantee
+ * their teams') give anything of now (granteeVersionSubgraphs): what a grantee
  * holding part of its load is told of.
  */
 function userSubgraphs(
@@ -1441,7 +1441,7 @@ function heldLoads(workspaceId: string, r: Reader) {
 
 /**
  * What a reader holds of an ontology's current load, as the agent is told it
- * (Grants.Part and ontologyagent.VisibilityOf): its tables, whole or by the
+ * (Grants.Part and engine.VisibilityOf): its tables, whole or by the
  * rows of the channels it reads, and table files, the documents it reads (by
  * the set each is in now, and the item its source shares), and the
  * properties decided while it doesn't hold them all.

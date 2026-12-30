@@ -19,8 +19,8 @@ import { handleDocumentUpload } from "../../mock/routes/documents";
 import { pushGateway } from "../../mock/routes/gateway";
 import { applyConfig, config, db, resetState } from "../../mock/state";
 
-// The mock WFE's source grants behave as the backend's (backend/access,
-// backend/api/access*.go): what a load holds and who reads it through
+// The mock WFE's source grants behave as the backend's (backend/workspace/access,
+// backend/server/api/access*.go): what a load holds and who reads it through
 // grants, a grantee refused every route its rules don't admit and every
 // ontology its grants don't cover, narrowed answers (its loads, version,
 // questions and documents), restricted members, teams, the preview of a
@@ -2686,7 +2686,7 @@ describe("subgraph grants", () => {
   // reads Stripe's customers table and General, billing (Invoice) its
   // invoices table; version 3 (the reload fixture) has core read invoices
   // too. Grants are saved, listed, checked and expanded as the backend's
-  // (backend/api/access_subgraphs.go, sourceaccess.Snapshot).
+  // (backend/server/api/access_subgraphs.go, sourceaccess.Snapshot).
   const AREAS_ID = "ont_acme_areas",
     AREAS = `${F}/ontologies/${AREAS_ID}`;
   const invoices: wfe.FoundryAccessTarget = {

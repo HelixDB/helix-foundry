@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/helixdb/helix-foundry/backend/sample"
+	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 

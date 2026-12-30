@@ -31,7 +31,7 @@ import { ApiError } from "../../api";
 // starts from; the builder's edits; and what a run's steps gave, read
 // without trust.
 
-/** The backend's bounds (package automation, api/automations.go). */
+/** The backend's bounds (package automation, server/api/automations.go). */
 export const LIMITS = {
   nodes: 50,
   edges: 100,

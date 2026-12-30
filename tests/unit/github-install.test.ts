@@ -29,7 +29,7 @@ function memoryStorage(): Storage {
   };
 }
 
-// The backend's words (backend/connector/github.go), pinned there by
+// The backend's words (backend/data/connector/github.go), pinned there by
 // connector/sign_in_test.go.
 const NONE =
   "Helix Foundry can't see any repository this GitHub sign-in reads: install Helix Foundry's GitHub App on an account or organization (https://github.com/apps/helix-foundry/installations/new), then Sync now";

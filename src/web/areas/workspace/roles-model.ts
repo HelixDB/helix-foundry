@@ -15,7 +15,7 @@ import type { WorkspaceRole } from "../../ui";
 // routes, and the API refuses its reads and writes), View (the API refuses
 // its changes, and the site offers none) or Edit (as before Roles). A level
 // is never above its role's default, which is what the role could do before
-// Roles (backend/access/roles.go, contract/role-uses.json): a workspace
+// Roles (backend/workspace/access/roles.go, contract/role-uses.json): a workspace
 // that set nothing works as it always did.
 
 export type AreaKey =

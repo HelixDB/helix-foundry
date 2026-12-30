@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
