@@ -363,7 +363,7 @@ func TestReadModeOfAnUnfinishedRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for cursor, want := range map[string]model.ConnectorSyncMode{string(part): model.ConnectorSyncFull, string(cursor): model.ConnectorSyncChanges} {
-		if got := f.syncer.readMode(newSync("sync-2"), &model.Connector{ChangeCursor: json.RawMessage(cursor)}, pro, tables, previous, followed, false); got != want {
+		if got := f.syncer.readMode(newSync("sync-2"), &model.Connector{ChangeCursor: json.RawMessage(cursor)}, pro, tables, previous, followed, false, false); got != want {
 			t.Errorf("%s: mode = %s, want %s", cursor, got, want)
 		}
 	}
