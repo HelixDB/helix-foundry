@@ -56,14 +56,14 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			_, _ = w.Write([]byte(`{"id":"42","name":"Foundry reader"}`))
 		case path == "/me/permissions":
 			list(`{"permission":"ads_read","status":"granted"}`)
-		case path == "/act_1" && b.badAccountToken && strings.Contains(r.Form.Get("fields"), "age"):
+		case path == "/act_1" && b.badAccountToken && strings.Contains(r.Form.Get("fields"), "is_personal"):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"code":190,"message":"Expired token"}}`))
-		case (path == "/me/adaccounts" || path == "/act_1") && b.denyAccountFields && strings.Contains(r.Form.Get("fields"), "age"):
+		case (path == "/me/adaccounts" || path == "/act_1") && b.denyAccountFields && strings.Contains(r.Form.Get("fields"), "is_personal"):
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":{"code":100,"message":"Tried accessing nonexisting field (age) on node type (AdAccount)"}}`))
+			_, _ = w.Write([]byte(`{"error":{"code":100,"message":"Tried accessing nonexisting field (is_personal) on node type (AdAccount)"}}`))
 		case path == "/act_1":
-			_, _ = w.Write([]byte(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR","age":5}`))
+			_, _ = w.Write([]byte(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR","is_personal":1}`))
 		case path == "/me/adaccounts":
 			list(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`)
 		case path == "/act_1/insights" && r.Method == http.MethodGet:
@@ -248,7 +248,7 @@ func TestMetaAdsAccountProjectionFailureKeepsSnapshot(t *testing.T) {
 	f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
 	f.run(t, "sync-1")
 	old := f.store.tables["ad_accounts"].S3Key
-	if rows := f.snapshotRows(t, "ad_accounts"); len(rows) != 1 || !strings.Contains(rows[0], `"age":5`) {
+	if rows := f.snapshotRows(t, "ad_accounts"); len(rows) != 1 || !strings.Contains(rows[0], `"is_personal":1`) {
 		t.Fatalf("extended account projection missing: %v", rows)
 	}
 	b.mu.Lock()

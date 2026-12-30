@@ -225,14 +225,14 @@ func (o metaAdsObject) primaryKey() []string {
 const metaAdsAccountFields = "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget"
 
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: metaAdsAccountFields + ",age,brand_safety_content_filter_levels,business_city,business_country_code,business_state,business_street,business_street2,business_zip,default_dsa_beneficiary,default_dsa_payor,existing_customers,failed_delivery_checks,fb_entity,is_attribution_spec_system_default,is_personal,is_prepay_account,is_tax_id_required,min_campaign_group_spend_cap,offsite_clo_signal_status,opportunity_score,opportunity_score_weight,tax_id_status,tax_id_type",
+	{name: "ad_accounts", fields: metaAdsAccountFields + ",brand_safety_content_filter_levels,business_city,business_country_code,business_state,business_street,business_street2,business_zip,default_dsa_beneficiary,default_dsa_payor,existing_customers,failed_delivery_checks,fb_entity,is_attribution_spec_system_default,is_personal,is_prepay_account,is_tax_id_required,min_campaign_group_spend_cap,offsite_clo_signal_status,opportunity_score,opportunity_score_weight,tax_id_status,tax_id_type",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
 			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"},
 			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"},
-			{"age", "age", "number"}, {"brand_safety_content_filter_levels", "brand_safety_content_filter_levels", ""}, {"business_city", "business_city", "string"},
+			{"brand_safety_content_filter_levels", "brand_safety_content_filter_levels", ""}, {"business_city", "business_city", "string"},
 			{"business_country_code", "business_country_code", "string"}, {"business_state", "business_state", "string"}, {"business_street", "business_street", "string"},
 			{"business_street2", "business_street2", "string"}, {"business_zip", "business_zip", "string"}, {"default_dsa_beneficiary", "default_dsa_beneficiary", "string"},
 			{"default_dsa_payor", "default_dsa_payor", "string"}, {"existing_customers", "existing_customers", ""}, {"failed_delivery_checks", "failed_delivery_checks", ""},
