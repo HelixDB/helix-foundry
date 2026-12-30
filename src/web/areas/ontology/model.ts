@@ -2017,6 +2017,23 @@ export function budgetStopText(j: GraphJob): string {
 }
 
 /**
+ * What Continue does with a load that failed or stopped at its budget: what
+ * it keeps, what it still reads, what that may cost and which load serves.
+ *
+ * @example
+ * continueText({ id: "l", status: "partial", current: true });
+ * // "It reads the documents it didn’t reach, … This load keeps serving meanwhile."
+ */
+export function continueText(
+  l: Pick<FoundryLoad, "status" | "origin" | "current">,
+): string {
+  const cost = `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`;
+  if (l.status === "partial")
+    return `It reads the documents it didn’t reach, for ${cost}. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
+  return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents costs ${cost}. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
+}
+
+/**
  * Whether a version can be loaded: only an agent draft whose status is done
  * (its mappings were checked to the end). Otherwise, why not.
  *
@@ -2663,13 +2680,14 @@ export const stagedLoad = (loads: readonly FoundryLoad[] | undefined) =>
 /**
  * What may be done to a load, by its status and whether it is current. Only
  * a load its own load job is writing (queued or running), never the current
- * one, can be cancelled.
+ * one, can be cancelled. `resume` is Continue, where the WFE offers it.
  */
 export function loadActions(l: FoundryLoad): {
   setCurrent: boolean;
   remove: boolean;
   retryDelete: boolean;
   cancel: boolean;
+  resume: boolean;
 } {
   const busy = !!l.jobs?.some(
     (j) => j.status === "queued" || j.status === "running",
@@ -2690,6 +2708,7 @@ export function loadActions(l: FoundryLoad): {
           j.kind === "load" &&
           (j.status === "queued" || j.status === "running"),
       ),
+    resume: !busy && !!l.continuable,
   };
 }
 

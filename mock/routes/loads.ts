@@ -42,6 +42,7 @@ import type {
   ReadFoundryGraphRequest,
   ReadFoundryGraphResponse,
   ReloadFoundryLoadRequest,
+  RetryLoadRequest,
 } from "../../src/shared/wfe";
 import { andList } from "../../src/web/areas/documents/model";
 import { subgraphName } from "../../src/web/areas/ontology/subgraphs";
@@ -187,8 +188,9 @@ import { sourceId } from "./ontology-agent";
 // one still being read waits for its read (./documents.ts wakeReads). Each
 // phase takes `loadStepMs` (one step per document). Test knobs through POST /__mock/config: `loadOutcome` "fail"
 // (the ingest fails), "sources_changed" (the tables were re-synced while the
-// load ran) or "budget_exhausted" (the spending cap stops it after one
-// document), `documentOutcome` "fail" (the model fails every document on
+// load ran), "timeout" (its attempts run out once its tables are in, so it
+// can be continued) or "budget_exhausted" (the spending cap stops it after
+// one document), `documentOutcome` "fail" (the model fails every document on
 // the provider's quota: the load fails, none read) or "store_fail" (the
 // database fails to store each, retryably: the load is ready),
 // `documentUnmatched` (a sentence stating a relationship no link covers,
@@ -231,7 +233,12 @@ import { sourceId } from "./ontology-agent";
 // label (engineLabel), as the backend sends the marker's; what people see
 // (a load's `version` and `versionId`) is the version it is read at.
 
-type Outcome = "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+type Outcome =
+  | "succeed"
+  | "fail"
+  | "sources_changed"
+  | "timeout"
+  | "budget_exhausted";
 /**
  * How the next reloads end (`reloadOutcome`): `fail`, refused before
  * writing (untouched: nothing follows); `interrupted`, stopped after it may
@@ -445,6 +452,11 @@ type StoredJob = {
     documentOutcome: "succeed" | "fail" | "store_fail";
     deleteOutcome: "succeed" | "fail";
   };
+  // The client token of the :retry that queued it; unset on every other job.
+  retryToken?: string;
+  // A load job that failed for a reason that may pass: its load can be
+  // continued.
+  continuable?: boolean;
   // A reload's: what it asked and pinned (StoredReload); unset on every
   // other kind.
   reload?: StoredReload;
@@ -547,6 +559,24 @@ const loadById = (loadId: string) =>
 /** The version a load of any status but deleted writes. */
 export const loadVersionId = (loadId: string) => loadById(loadId)?.versionId;
 /** A staged load still waiting to be made current or discarded. */
+/** The newest job that wrote a load: its first, or one that continued it. */
+const loadJob = (l: StoredLoad) =>
+  state.jobs.find((j) => j.loadId === l.id && j.kind === "load");
+/**
+ * As the backend's FoundryLoad.Superseded: a newer current load took the
+ * place of `l`, a person's. A staged load's end replaces nothing.
+ */
+const superseded = (l: StoredLoad) => {
+  const loads = loadsOf(l.ontologyId),
+    current = loads.findIndex((x) => x.id === currentLoadId(l.ontologyId));
+  return l.origin !== "staged" && current >= 0 && current < loads.indexOf(l);
+};
+/** As the backend's FoundryLoad.Continuable: whether :retry may take it. */
+const continuable = (l: StoredLoad) =>
+  l.status === "failed"
+    ? !!loadJob(l)?.continuable && !superseded(l)
+    : l.status === "partial" &&
+      !state.jobs.some((j) => j.loadId === l.id && live(j));
 const pendingStaged = (l: StoredLoad) =>
   l.origin === "staged" &&
   (l.status === "writing" || l.status === "ready" || l.status === "partial");
@@ -2296,7 +2326,13 @@ function rulesOf(
  * the model left documents unread of ends partial, or failed when it read
  * none, saying how many and why, as the graph worker's does.
  */
-function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
+function finish(
+  j: StoredJob,
+  status: JobStatus,
+  at: number,
+  error = "",
+  continuable = false,
+) {
   // A load the model left documents unread of: a person's replaces the
   // current load (FoundryGraphJobOutcome.ModelUnread).
   let modelUnread = false;
@@ -2309,7 +2345,8 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
       modelUnread = true;
       if (u.read === 0) {
         status = "failed";
-        error = `none of the load's documents could be read (${n} ${n === 1 ? "document" : "documents"}): ${why}; start a new load to read them`;
+        continuable = true;
+        error = `none of the load's documents could be read (${n} ${n === 1 ? "document" : "documents"}): ${why}; continue this load to read them`;
       } else {
         status = "budget_exhausted";
         error = `${n} ${n === 1 ? "document wasn't" : "documents weren't"} read: ${why}; ${REREADS.has(f) ? "Helix reads them again on its own while the load is current" : "the next load reads them"}`;
@@ -2317,9 +2354,10 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
     }
   }
   Object.assign(j, { status, error, finishedAt: iso(at) });
+  if (j.kind === "load" && status === "failed") j.continuable = continuable;
   // What it wrote is swept: the load's violation records come up to date.
   if (j.kind !== "delete" && status !== "failed") {
-    sweepViolations(rulesOf(j), "draft");
+    sweepViolations(rulesOf(loadOf(j)), "draft");
     markLoad(tenantGraph(j.tenantId).view(j.loadId), engineLabel(loadOf(j)));
   }
   const wasCurrent = loadById(currentLoadId(j.ontologyId) || "")?.id;
@@ -2344,6 +2382,15 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
       if (modelUnread || !wasCurrent) state.current.set(j.ontologyId, l.id);
     } else l.status = "failed";
   }
+  // A partial load whose last documents an extract read is ready, as the
+  // backend's completeFoundryLoad makes it.
+  if (
+    l?.status === "partial" &&
+    j.kind === "extract" &&
+    status === "succeeded" &&
+    !waiting(l.id).length
+  )
+    l.status = "ready";
   if (l && j.kind === "reload") endReload(j, l, status);
   const nowCurrent = currentLoadId(j.ontologyId);
   const replaced =
@@ -2389,6 +2436,7 @@ function advance(j: StoredJob) {
             "failed",
             due,
             `${gated} (gave up after ${MAX_ATTEMPTS} attempts)`,
+            true,
           );
         }
         // A job picked up again keeps when it first started, and loses the
@@ -2398,7 +2446,11 @@ function advance(j: StoredJob) {
           error: "",
           startedAt: j.startedAt || iso(due),
         });
-        if (j.kind === "extract") {
+        // One that continues a load whose tables are in starts there too.
+        if (
+          j.kind === "extract" ||
+          (j.kind === "load" && j.phase === "documents")
+        ) {
           j.queue = sendable(j);
           j.documentsTotal = j.queue.length;
         }
@@ -2459,6 +2511,16 @@ function advance(j: StoredJob) {
           );
           ingest(j);
           recordPins(j);
+          if (j.plan.outcome === "timeout") {
+            j.phase = "documents";
+            return finish(
+              j,
+              "failed",
+              due,
+              `the agent took too long (gave up after ${MAX_ATTEMPTS} attempts)`,
+              true,
+            );
+          }
         }
         j.queue = sendable(j);
         j.documentsTotal = j.queue.length;
@@ -2572,7 +2634,8 @@ function create(
   at = Date.now(),
 ): StoredJob {
   const j: StoredJob = {
-    id: kind === "load" ? load.id : id(kind),
+    // A load's first job has its id; one that continues it has its own.
+    id: kind === "load" && !loadJob(load) ? load.id : id(kind),
     loadId: load.id,
     workspaceId: load.workspaceId,
     ontologyId,
@@ -3112,7 +3175,11 @@ function queueReload(
     "INVALID_ARGUMENT",
     "client_token was already used for another job",
   );
-  if (loadsOf(o.id).some((x) => x.clientToken === clientToken)) return reused;
+  if (
+    loadsOf(o.id).some((x) => x.clientToken === clientToken) ||
+    jobsOf(o.id).some((j) => j.retryToken === clientToken)
+  )
+    return reused;
   const held = jobsOf(o.id).find((j) => j.reload?.clientToken === clientToken);
   if (held)
     return held.loadId === l.id &&
@@ -3386,6 +3453,7 @@ const toLoad = (l: StoredLoad): FoundryLoad => {
         }
       : null,
     ...loadSubgraphs(l),
+    ...(continuable(l) ? { continuable: true } : {}),
   };
 };
 
@@ -3430,6 +3498,8 @@ const granteeLoad = (
   // Never a grantee's: where each subgraph stands, or a remap.
   delete out.subgraphs;
   delete out.remapVersionId;
+  // Nor may one continue it.
+  delete out.continuable;
   return out;
 };
 
@@ -3550,6 +3620,105 @@ export function loadNow(o: StoredOntology, versionId: string): StoredLoad {
   return l;
 }
 
+const tokenReused = () =>
+  fail("INVALID_ARGUMENT", "client_token was already used for another request");
+const monthSpent = () =>
+  fail(
+    "FAILED_PRECONDITION",
+    `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
+  );
+
+/**
+ * Makes way for a load's job, or refuses it while a load or extract is live.
+ * A delete stops: its load stays deleting and its delete runs again once the
+ * job ends.
+ */
+function clearWay(ontologyId: string): MockReply | undefined {
+  const running = jobsOf(ontologyId).find(live);
+  if (running && running.kind !== "delete")
+    return fail(
+      "FAILED_PRECONDITION",
+      "a load or extract of this ontology is already queued or running",
+    );
+  if (running)
+    Object.assign(running, {
+      status: "cancelled",
+      error: "stopped for a new load; it runs again after",
+      finishedAt: now(),
+    });
+  return undefined;
+}
+
+/**
+ * Continues a load that failed or stopped at its budget, as the WFE's
+ * RetryFoundryLoad: a job of its own writes on in the same load, from its
+ * documents once its tables are in; a partial load's reads the documents
+ * left while it serves. The same token returns the load.
+ */
+function continueLoad(
+  o: StoredOntology,
+  loadId: string,
+  clientToken: string,
+): MockReply {
+  advanceLoads(o.id);
+  const l = loadsOf(o.id).find((x) => x.id === loadId);
+  const again = jobsOf(o.id).find((j) => j.retryToken === clientToken);
+  if (again)
+    return again.loadId === loadId && l
+      ? ok({ load: toLoad(l) } satisfies LoadResponse)
+      : tokenReused();
+  if (
+    state.loads.some(
+      (x) => x.ontologyId === o.id && x.clientToken === clientToken,
+    ) ||
+    jobsOf(o.id).some((j) => j.reload?.clientToken === clientToken)
+  )
+    return tokenReused();
+  if (!l) return fail("NOT_FOUND", "load not found");
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS) return monthSpent();
+  const refuse = (message: string) => fail("FAILED_PRECONDITION", message);
+  if (l.status === "deleting")
+    return refuse("this load is being deleted already");
+  if (l.status !== "failed" && l.status !== "partial")
+    return refuse("only a failed or partial load can be continued");
+  if (purgedProfiles(l))
+    return refuse(
+      "this load holds People enrichment profiles the workspace no longer allows; load the version again",
+    );
+  const last = loadJob(l);
+  if (l.status === "failed") {
+    if (!last?.continuable)
+      return refuse(
+        `this load can't be continued; start a new load${last?.error ? `. It failed with: ${last.error}` : ""}`,
+      );
+    if (superseded(l))
+      return refuse(
+        "a newer load is current, so this one can't be continued; start a new load",
+      );
+    if (l.origin === "staged" && loadsOf(o.id).some(pendingStaged))
+      return refuse(
+        "a staged load is already waiting; make it current or discard it first",
+      );
+  }
+  const busy = clearWay(o.id);
+  if (busy) return busy;
+  joinScope(l);
+  if (l.status === "partial") {
+    if (!waiting(l.id).length)
+      return refuse(
+        "every document of this load has been read; there is nothing to continue",
+      );
+    create(o.id, l, "extract", "person").retryToken = clientToken;
+  } else {
+    l.status = "writing";
+    l.finishedAt = null;
+    const j = create(o.id, l, "load", "person");
+    j.retryToken = clientToken;
+    if (last?.phase === "documents") j.phase = "documents";
+  }
+  return ok({ load: toLoad(l) } satisfies LoadResponse);
+}
+
 /**
  * Queues a load of `versionId` on `o` with `clientToken`, as the WFE's
  * create-load does once the request is read: the same token returns its
@@ -3588,6 +3757,8 @@ export function queueLoad(
             "client_token was already used for a load staged differently",
           )
         : again;
+  if (jobsOf(o.id).some((j) => j.retryToken === clientToken))
+    return tokenReused();
   const v = ontologyVersion(o.id, versionId);
   if (!v) return fail("NOT_FOUND", "ontology version not found");
   const def = v.definition as { format?: string; status?: string };
@@ -3603,11 +3774,7 @@ export function queueLoad(
     );
   const evaluation = ruleEvaluationRefusal(v.definition);
   if (evaluation) return fail("FAILED_PRECONDITION", evaluation);
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
-    return fail(
-      "FAILED_PRECONDITION",
-      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
-    );
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS) return monthSpent();
   if (staged && !currentLoadId(o.id))
     return fail(
       "FAILED_PRECONDITION",
@@ -3618,20 +3785,8 @@ export function queueLoad(
       "FAILED_PRECONDITION",
       "a staged load is already waiting; make it current or discard it first",
     );
-  const running = jobsOf(o.id).find(live);
-  if (running && running.kind !== "delete")
-    return fail(
-      "FAILED_PRECONDITION",
-      "a load or extract of this ontology is already queued or running",
-    );
-  // A new load stops a delete; the load stays deleting and its delete
-  // runs again once the new load ends.
-  if (running)
-    Object.assign(running, {
-      status: "cancelled",
-      error: "stopped for a new load; it runs again after",
-      finishedAt: now(),
-    });
+  const busy = clearWay(o.id);
+  if (busy) return busy;
   const l: StoredLoad = {
     id: id("load"),
     workspaceId: o.workspaceId,
@@ -3890,6 +4045,19 @@ export const loadRoutes: MockRoute[] = [
     },
   },
   {
+    // As the WFE's RetryFoundryLoad: a failed or partial load goes on in
+    // the same load (continueLoad).
+    method: "POST",
+    path: `${BASE}/{id}:retry`,
+    handle: (req) => {
+      const { clientToken } = (req.body || {}) as Partial<RetryLoadRequest>;
+      if (typeof clientToken !== "string" || !clientToken)
+        return fail("INVALID_ARGUMENT", "client_token is required");
+      const s = ontologyOf(req, true);
+      return isScope(s) ? continueLoad(s.o, req.params.id!, clientToken) : s;
+    },
+  },
+  {
     // As the WFE's CancelFoundryLoad: the live load job is cancelled, its
     // load deleting (never current), its People enrichment step cancelled,
     // and a delete removes what it wrote; its end runs what was owed.
@@ -3916,8 +4084,7 @@ export const loadRoutes: MockRoute[] = [
             "only a load being written can be cancelled",
           );
         // A second cancel changes nothing.
-        const own = jobsOf(s.o.id).find((j) => j.id === l.id);
-        return own?.status === "cancelled"
+        return loadJob(l)?.status === "cancelled"
           ? ok({ load: toLoad(l) } satisfies CancelLoadResponse)
           : fail("FAILED_PRECONDITION", "this load is being deleted already");
       }

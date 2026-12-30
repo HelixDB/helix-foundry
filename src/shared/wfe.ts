@@ -911,7 +911,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
-  | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED";
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -4605,6 +4606,10 @@ export type FoundryLoad = {
   // on: ReloadFoundryLoad with it as `versionId` remaps the load. Unset
   // otherwise, and for a grantee.
   remapVersionId?: string;
+  // Whether :retry may continue it: it failed for a reason that may pass and
+  // no other load took its place, or it is partial with no job of its own
+  // queued or running. Never for a grantee.
+  continuable?: boolean;
 };
 
 /** v1FoundryLoadSource: the snapshot of one table a load holds. */
@@ -4755,6 +4760,17 @@ export type CreateLoadRequest = {
   clientToken: string;
   staged?: boolean;
 };
+
+/**
+ * FoundryServiceRetryFoundryLoadBody: POST .../loads/{id}:retry. Continues a
+ * load that stopped (`continuable`), in the same load: what it wrote stays,
+ * and a new job, with a budget of its own, writes the rest. A failed load
+ * reads the synced tables it started from and becomes current as any load
+ * does; a partial one reads the documents its budget left. The same
+ * `clientToken` returns the same load. FAILED_PRECONDITION says why a load
+ * can't be continued, and while a load or extract is live.
+ */
+export type RetryLoadRequest = { clientToken: string };
 
 /**
  * FoundryServiceReloadFoundryLoadBody: POST .../loads/{id}:reload, on the

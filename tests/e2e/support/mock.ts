@@ -89,7 +89,12 @@ export const mock = {
       | "bound"
       | "collides"
       | "not_asked";
-    loadOutcome?: "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+    loadOutcome?:
+      | "succeed"
+      | "fail"
+      | "sources_changed"
+      | "timeout"
+      | "budget_exhausted";
     documentOutcome?: "succeed" | "fail" | "store_fail";
     // Seeds a variant of a customer's name linked to that customer this way,
     // with the link's review (off by default).
