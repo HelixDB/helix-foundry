@@ -692,7 +692,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				if strings.HasPrefix(r.Query, "SELECT refund_money FROM pixel_orders_table") {
 					if variant == "missing refund" {
 						w.WriteHeader(http.StatusBadRequest)
-						fmt.Fprint(w, `{"message":"Code: 47. Unknown identifier: refund_money"}`)
+						fmt.Fprint(w, `{"message":"Bad request"}`)
 					} else {
 						fmt.Fprint(w, `[{"refund_money":"12.50"}]`)
 					}

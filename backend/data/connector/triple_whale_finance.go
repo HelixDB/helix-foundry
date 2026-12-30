@@ -23,8 +23,6 @@ const tripleWhaleCostsFrom = " FROM pixel_orders_table WHERE " + tripleWhaleDate
 	" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
 const tripleWhaleRefundProbe = "SELECT refund_money" + tripleWhaleCostsFrom + " LIMIT 1"
 
-var errTripleWhaleRefundUnavailable = errors.New("Triple Whale does not expose refund_money")
-
 // tripleWhaleColumnsError is a refusal the columns asked for can cause.
 type tripleWhaleColumnsError struct{ error }
 
@@ -152,11 +150,9 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 			// same projection. A missing field is unknown, not a zero refund.
 			day := until.AddDate(0, 0, -1).Format(time.DateOnly)
 			_, probeErr = c.query(reading, "order_costs refund column", day, day, tripleWhaleRefundProbe)
-			if errors.Is(probeErr, errTripleWhaleRefundUnavailable) {
-				r = tripleWhaleOrderCosts(false)
-				probeErr = nil
-			} else if c.dropNewerCosts(reading, r, probeErr) {
-				probeErr = nil
+			var columns tripleWhaleColumnsError
+			if errors.As(probeErr, &columns) {
+				r, probeErr = tripleWhaleOrderCosts(false), nil
 			}
 		}
 		seen := map[string]bool{}
