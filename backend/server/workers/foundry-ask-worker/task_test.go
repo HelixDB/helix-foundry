@@ -198,6 +198,8 @@ type memStore struct {
 	// reconciles are the versions ReconcileFoundryLoadMarker puts the load
 	// at (a move it records), and reconciled the versions it was asked for.
 	reconciles map[string]bool
+	// limits are the workspace's ontology limits.
+	limits     []model.FoundryAccessOntologyLimit
 	reconciled []string
 	// remaps are the versions the load's subgraph remaps from the version
 	// its row names move it to, oldest first, in whatever state; filling
@@ -260,6 +262,12 @@ func (s *memStore) FoundrySlackBotScope(_ context.Context, _, credentialID strin
 		return nil, foundrystore.ErrNotFound
 	}
 	return scope, nil
+}
+
+func (s *memStore) ListFoundryAccessOntologyLimits(context.Context, string) ([]model.FoundryAccessOntologyLimit, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.limits), nil
 }
 
 func (s *memStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]model.FoundrySourceSharing, error) {

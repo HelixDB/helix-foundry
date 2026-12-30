@@ -358,8 +358,9 @@ func (s *Service) principalGrants(ctx context.Context, workspaceID string, p acc
 }
 
 // granteeLoads are the current loads g's grants hold anything of, by ontology:
-// of ontologyIDs, or of every live ontology when it names none. One they hold
-// only some of, or whose sources share only some of it with g, is Partial.
+// of ontologyIDs, or of every live ontology when it names none, less those
+// g's limit leaves out. One they hold only some of, or whose sources share
+// only some of it with g, is Partial.
 func (s *Service) granteeLoads(ctx context.Context, g access.Grantee, ontologyIDs []string) (map[string]foundrymodel.FoundryLoadInputs, error) {
 	grants, err := s.grantsOf(ctx, g)
 	if err != nil || grants.Empty() {
@@ -372,6 +373,7 @@ func (s *Service) granteeLoads(ctx context.Context, g access.Grantee, ontologyID
 	held := map[string]foundrymodel.FoundryLoadInputs{}
 	for ontologyID, l := range loads {
 		switch {
+		case !grants.ReadsOntology(ontologyID):
 		case grants.Covers(l.Inputs):
 			held[ontologyID] = l
 		case grants.Reaches(l.Inputs):

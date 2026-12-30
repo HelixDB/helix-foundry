@@ -69,6 +69,12 @@ type foundryStore struct {
 	tokenMisses int
 }
 
+// ListFoundryAccessOntologyLimits answers none: accessStore holds those of
+// the access tests.
+func (s *foundryStore) ListFoundryAccessOntologyLimits(context.Context, string) ([]foundrymodel.FoundryAccessOntologyLimit, error) {
+	return nil, nil
+}
+
 // listPage is how the fake lists answer a page token and an outage.
 func (s *foundryStore) listPage(pageToken string) error {
 	if pageToken == "bad" {
