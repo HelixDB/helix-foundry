@@ -905,8 +905,9 @@ type snapshotPin struct{ connectorID, s3Key string }
 //     the load holds;
 //   - a load created since the current one pinned it, and failed for a
 //     reason that may pass: it can be continued (RetryFoundryLoad), or is
-//     being, until it ends otherwise or is deleted. Retention keeps such loads
-//     few (retainFoundryLoads).
+//     being. Its pins are kept, even once a later job of it fails for good,
+//     until it ends ready or partial, a newer load is current or it is
+//     deleted. Retention keeps such loads few (retainFoundryLoads).
 //
 // For each it reads each ontology of the page's workspaces once, whatever the
 // page holds, then its load, version, sources and connectors by primary key, and

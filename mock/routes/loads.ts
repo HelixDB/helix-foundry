@@ -558,7 +558,6 @@ const loadById = (loadId: string) =>
   state.loads.find((l) => l.id === loadId && l.status !== "deleted");
 /** The version a load of any status but deleted writes. */
 export const loadVersionId = (loadId: string) => loadById(loadId)?.versionId;
-/** A staged load still waiting to be made current or discarded. */
 /** The newest job that wrote a load: its first, or one that continued it. */
 const loadJob = (l: StoredLoad) =>
   state.jobs.find((j) => j.loadId === l.id && j.kind === "load");
@@ -577,6 +576,7 @@ const continuable = (l: StoredLoad) =>
     ? !!loadJob(l)?.continuable && !superseded(l)
     : l.status === "partial" &&
       !state.jobs.some((j) => j.loadId === l.id && live(j));
+/** A staged load still waiting to be made current or discarded. */
 const pendingStaged = (l: StoredLoad) =>
   l.origin === "staged" &&
   (l.status === "writing" || l.status === "ready" || l.status === "partial");
