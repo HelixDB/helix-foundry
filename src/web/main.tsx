@@ -40,6 +40,7 @@ import { preloadArea, preloadAreasWhenIdle } from "./area-loaders";
 import { Button, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
 import { Opening, ShellSkeleton } from "./shell/shell-skeleton";
+import { entryKey } from "./shell/route-pending";
 import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
 import { prefetchPage } from "./page-queries";
@@ -80,12 +81,16 @@ import {
 // workspace has no ontology, only the onboarding's. A local build
 // (src/shared/deployment.ts) is always signed in and has no sign-in page.
 
+// What the app does as it starts, before it renders anything of its own. Not
+// as this module loads: Next then has yet to start, and writes the URL it
+// found over any set before it does.
+//
 // A provider's return from connecting a source by signing in brings a
 // single-use code in the URL: it moves into this tab's sign-in, and the URL
 // becomes the bare callback, before any call (./areas/data/sign-ins.ts).
 // Slack's returns move earlier still, in the root layout's <head>
 // (./areas/workspace/slack-return.ts, SLACK_RETURN_BOOT).
-if (typeof window !== "undefined") {
+function start() {
   applyTheme(readTheme());
   // Starts the font's watcher, so every page follows a choice made in
   // another tab, not only those that offer or draw the font.
@@ -320,6 +325,13 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
   );
   useEffect(() => {
     if (!linked || !list.data) return;
+    // A redirect the page rendered (/data?add= to its form) may have moved
+    // the address already: this must not take it back to the link's. One
+    // that kept the parameter comes here again.
+    const at = entryKey(),
+      moved = at !== undefined && at !== location.key,
+      params = new URLSearchParams(window.location.search);
+    if (moved && params.has("workspace")) return;
     const found = shellWorkspaces(me, list.data.workspaces || []).find(
       (w) => w.id === linked || w.slug === linked,
     );
@@ -330,7 +342,7 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
       toasts.notify("That link is for a workspace you aren’t a member of.", {
         tone: "error",
       });
-    const params = new URLSearchParams(location.search);
+    if (moved) return;
     params.delete("workspace");
     const search = params.toString();
     // What the page arrived with (a connector's sign-in notes) stays.
@@ -461,6 +473,12 @@ export default function FoundryApp({ path }: { path: string }) {
     )
   )
     return <Opening path={path} first />;
+  return <Started />;
+}
+
+function Started() {
+  // Once, ahead of what this renders.
+  useState(start);
   return (
     <StrictMode>
       <QueryClientProvider client={client}>
