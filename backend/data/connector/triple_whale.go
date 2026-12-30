@@ -188,7 +188,11 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 	if !src.ForSync {
 		writers := make(map[string]RowWriter, len(tables))
 		for i := range tables {
-			writers[tables[i].Name] = tripleWhalePreview{&tables[i]}
+			// A person waits on this. Each report takes two more queries, and
+			// one the account can't read fails only its own table at the sync.
+			if _, extra := tripleWhaleExtraOf(tables[i].Name); !extra {
+				writers[tables[i].Name] = tripleWhalePreview{&tables[i]}
+			}
 		}
 		now := time.Now()
 		if err := k.read(ctx, src, now, 1, writers); err != nil {

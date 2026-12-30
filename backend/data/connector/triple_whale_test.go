@@ -463,6 +463,39 @@ func TestTripleWhaleDiscover(t *testing.T) {
 	}
 }
 
+// Testing a connection asks for no optional report: a person waits on it,
+// and one the account can't read fails its own table at the sync.
+func TestTripleWhaleDiscoverLeavesReportsToTheSync(t *testing.T) {
+	yesterday := whaleDaysAgo(t, 1)
+	f := &fakeWhale{rows: map[string][]string{"": {whaleSpend(yesterday, "search", "a", "1")}}}
+	f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+		if _, extra := tripleWhaleExtraOf(r.report()); !extra {
+			return false
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		return true
+	}
+	src := whaleSource(yesterday)
+	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"reports":true}`...)
+	d, err := f.kind(t).Discover(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range tripleWhaleExtras {
+		if !slices.ContainsFunc(d.Tables, func(table Table) bool { return table.Name == e.name && len(table.Columns) > 0 }) {
+			t.Errorf("no table %s", e.name)
+		}
+	}
+	if len(d.Tables[0].Preview) != 1 {
+		t.Errorf("daily_spend's preview = %s", d.Tables[0].Preview)
+	}
+	for _, r := range f.requests {
+		if _, extra := tripleWhaleExtraOf(r.report()); extra {
+			t.Errorf("asked for %s", r.report())
+		}
+	}
+}
+
 // whaleDaysAgo is a day of whaleSource's shop, which is in Tokyo.
 func whaleDaysAgo(t *testing.T, days int) string {
 	t.Helper()
