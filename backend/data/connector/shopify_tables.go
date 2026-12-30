@@ -573,12 +573,13 @@ var shopifyTables = []shopifyTable{
 		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
 		shopifyStr("amount", "amount")}},
 	// The same answer kept by the UTC day it was read on: a day's row holds
-	// that day's last amount, and earlier days stay (SyncPass). A day no sync
-	// read has no row, and neither has a currency its answers left out, which
-	// says nothing of its amount: a zero balance is a row of 0.
+	// that day's last amount, and the store's earlier days stay (SyncPass). A
+	// day no sync read has no row, and neither has a currency its answers left
+	// out, which says nothing of its amount: a zero balance is a row of 0.
 	{name: shopifyBalanceHistory, columns: []shopifyColumn{
 		{name: "id", typ: "string", get: func(n shopifyNode) any { return shopifyString(n["day"]) + ":" + shopifyString(n["currencyCode"]) }},
-		shopifyStr("day", "day"), shopifyStr("currency_code", "currencyCode"), shopifyStr("amount", "amount")}},
+		{name: "day", typ: "date", path: "day"}, shopifyStr("shop_id", "shopId"),
+		shopifyStr("currency_code", "currencyCode"), shopifyStr("amount", "amount")}},
 	{name: "payouts",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("issued_at", "issuedAt"), shopifyStr("status", "status"),
 			shopifyStr("transaction_type", "transactionType"), shopifyStr("net", "net.amount"), shopifyStr("currency_code", "net.currencyCode"),

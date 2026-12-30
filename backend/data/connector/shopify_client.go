@@ -553,10 +553,10 @@ func (c *shopifyClient) payments(ctx context.Context) (string, error) {
 var shopifyDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 // balances reads the account's whole list in one query: a node per
-// currency, with the UTC day Shopify answered on, for the rows of
-// shopifyBalanceTables. A missing list must never clear the last snapshot,
+// currency, with the UTC day Shopify answered on and the store, for the rows
+// of shopifyBalanceTables. A missing list must never clear the last snapshot,
 // so every currency is checked before any is returned.
-func (c *shopifyClient) balances(ctx context.Context) ([]shopifyNode, error) {
+func (c *shopifyClient) balances(ctx context.Context, shop shopifyNode) ([]shopifyNode, error) {
 	if !c.granted("read_shopify_payments") && !c.granted("read_shopify_payments_accounts") {
 		return nil, refused(nil, "%s", shopifyLacks("read_shopify_payments_accounts"))
 	}
@@ -589,7 +589,7 @@ func (c *shopifyClient) balances(ctx context.Context) ([]shopifyNode, error) {
 			return nil, refused(nil, "Shopify returned an invalid balance or repeated a currency; Helix will retry")
 		}
 		seen[item.Currency] = true
-		out = append(out, shopifyNode{"day": day, "amount": item.Amount, "currencyCode": item.Currency})
+		out = append(out, shopifyNode{"day": day, "shopId": shop["id"], "amount": item.Amount, "currencyCode": item.Currency})
 	}
 	return out, nil
 }
@@ -616,7 +616,7 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 		return err
 	}
 	if _, ok := index["payments_balances"]; ok {
-		balances, err := c.balances(ctx)
+		balances, err := c.balances(ctx, shop)
 		if err != nil {
 			return err
 		}

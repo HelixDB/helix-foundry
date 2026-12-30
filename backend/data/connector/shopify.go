@@ -441,11 +441,11 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // files are written one at a time as they finish. Without read_all_orders,
 // the order tables keep the stored rows of orders past Shopify's 60 days,
 // which the read can't see and which still stand; the balance history keeps
-// every earlier day; every other row the read leaves out was deleted, and
-// goes. The fulfillments' lines and the sessions
-// report come last, and one that fails, fails alone (TableFailer), as sales
-// past what one table may hold do. With read_all_orders, the orders read are
-// then held against Shopify's count of them (shortOrders).
+// the store's every earlier day; every other row the read leaves out was
+// deleted, and goes. The fulfillments' lines and the sessions report come
+// last, and one that fails, fails alone (TableFailer), as sales past what one
+// table may hold do. With read_all_orders, the orders read are then held
+// against Shopify's count of them (shortOrders).
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -505,14 +505,20 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	if asked[shopifyBalanceHistory] {
-		// Kept: the days before, and what a read earlier this day found of a
-		// currency this one leaves out.
-		if err := keepUnwritten(rows[shopifyBalanceHistory]); err != nil {
-			return tables, err
+		// Kept: this store's days before, and what a read earlier this day
+		// found of a currency this one leaves out. A store the connection
+		// read before takes its days with it, as it does its other rows.
+		if keeper, ok := rows[shopifyBalanceHistory].(interface {
+			KeepUnwrittenBeforeFor(string, string, map[string]time.Time) error
+		}); ok {
+			tomorrow := map[string]time.Time{shopifyString(shop["id"]): time.Now().UTC().AddDate(0, 0, 1)}
+			if err := keeper.KeepUnwrittenBeforeFor("day", "shop_id", tomorrow); err != nil {
+				return tables, err
+			}
 		}
 	}
 	if slices.ContainsFunc(shopifyBalanceTables, func(t string) bool { return asked[t] }) {
-		balances, unread := c.balances(ctx)
+		balances, unread := c.balances(ctx, shop)
 		for _, t := range shopifyBalanceTables {
 			if !asked[t] {
 				continue

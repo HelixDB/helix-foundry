@@ -85,6 +85,8 @@ type shopifyFakeStore struct {
 	paid map[int]shopifyObject
 	// lastPaid is the last bulk read of them.
 	lastPaid string
+	// shop is the store's number, 1 when zero.
+	shop int
 	// balanceReads counts the reads of the balance list.
 	balanceReads int
 	// shipmentLines are those of one inventory transfer's shipment, JSONL,
@@ -279,7 +281,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
-			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
+			data = `{"shop":{"id":"gid://shopify/Shop/` + strconv.Itoa(max(s.shop, 1)) + `","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
 			if s.reports {
 				data += `,{"handle":"read_reports"}`
@@ -1787,6 +1789,40 @@ func TestShopifyBalanceHistory(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A connection moved to another store keeps none of the first store's days,
+// and the new store's days stay from then on.
+func TestShopifyBalanceHistoryOtherStore(t *testing.T) {
+	const table = "payments_balance_history"
+	s := &shopifyFakeStore{balances: `[{"amount":"10.00","currencyCode":"USD"},{"amount":"20.00","currencyCode":"EUR"}]`}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		f.run(t, "sync-1")
+		if got := len(f.snapshotRows(t, table)); got != 2 {
+			t.Fatalf("%d rows, want 2", got)
+		}
+		s.mu.Lock()
+		s.shop, s.balances = 2, `[{"amount":"3.00","currencyCode":"USD"}]`
+		s.mu.Unlock()
+		for i, id := range []string{"sync-2", "sync-3"} {
+			moved := newSync(id)
+			moved.Mode = model.ConnectorSyncFull
+			if _, err := f.syncer.Run(context.Background(), moved); err != nil {
+				t.Fatal(err)
+			}
+			got := f.snapshotRows(t, table)
+			for _, row := range got {
+				if !strings.Contains(row, `"shop_id":"gid://shopify/Shop/2"`) {
+					t.Fatalf("%s: another store's row: %s", id, row)
+				}
+			}
+			if len(got) != i+1 {
+				t.Fatalf("%s: rows = %q, want %d", id, got, i+1)
+			}
+			time.Sleep(24 * time.Hour)
+		}
+	})
 }
 
 // A connection that synced before the history was read takes it up at its

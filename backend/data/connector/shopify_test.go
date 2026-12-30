@@ -1555,7 +1555,7 @@ func TestShopifyRecentOrders(t *testing.T) {
 			}
 			// Kept are the orders past Shopify's window, and their rows only.
 			want := map[string]string{"orders": "before " + time.Now().UTC().Add(-shopifyOrdersWindow).Format(time.DateOnly) + " created_at,processed_at",
-				"return_lines": "of return_id"}[name]
+				"return_lines": "of return_id", "payments_balance_history": "before day of shop_id"}[name]
 			if want == "" && slices.Contains(shopifyOrderTables, name) {
 				want = "of order_id"
 			}
@@ -2109,8 +2109,8 @@ func TestShopifyBalanceHistory(t *testing.T) {
 		for _, day := range []string{"2026-11-30", "2026-12-01"} {
 			got := read("payments_balances", name)
 			want := []map[string]any{
-				{"id": day + ":USD", "day": day, "currency_code": "USD", "amount": "0.00"},
-				{"id": day + ":EUR", "day": day, "currency_code": "EUR", "amount": "9007199254740993.01"},
+				{"id": day + ":USD", "day": day, "shop_id": "gid://shopify/Shop/1", "currency_code": "USD", "amount": "0.00"},
+				{"id": day + ":EUR", "day": day, "shop_id": "gid://shopify/Shop/1", "currency_code": "EUR", "amount": "9007199254740993.01"},
 			}
 			if fmt.Sprint(got[name]) != fmt.Sprint(want) || fmt.Sprint(got["payments_balances"]) != fmt.Sprint([]map[string]any{
 				{"id": "USD", "currency_code": "USD", "amount": "0.00"}, {"id": "EUR", "currency_code": "EUR", "amount": "9007199254740993.01"}}) {

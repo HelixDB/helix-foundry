@@ -13,7 +13,8 @@ type rowSink struct {
 	rows []map[string]any
 	kept []string // what KeepWhere kept, as column=value
 	// unwritten says KeepUnwritten was asked for, or one of its windowed
-	// kinds; window says which: "before <time> <columns>" or "of <column>".
+	// kinds; window says which: "before <time> <columns>",
+	// "before <column> of <scope>" or "of <column>".
 	unwritten bool
 	window    string
 }
@@ -37,6 +38,11 @@ func (s *rowSink) KeepUnwrittenBefore(at time.Time, columns ...string) error {
 	}
 	s.window = fmt.Sprint("before ", at.UTC().Format(time.DateOnly), " ", strings.Join(columns, ","))
 	return nil
+}
+
+func (s *rowSink) KeepUnwrittenBeforeFor(column, scope string, _ map[string]time.Time) error {
+	s.window = "before " + column + " of " + scope
+	return s.KeepUnwritten()
 }
 
 func (s *rowSink) KeepUnwrittenOf(parent RowWriter, column string) error {
