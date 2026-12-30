@@ -573,12 +573,24 @@ export function newItemSnippet(
     : "";
 }
 
-/** A version's files and questions, as removals read them. */
-const filesOf = (bundle: AgentBundle): removal.Files => ({
-  ontology: toml.parse(bundle.ontologyToml),
-  mappings: toml.parse(bundle.mappingsToml),
-  questions: new Map(bundle.competency.map((q) => [q.id, q.path])),
-});
+const parsed = new WeakMap<AgentBundle, removal.Files>();
+
+/**
+ * A version's files and questions, as removals read them: parsed once, since
+ * the Edit tab reads them for every pending edit, and never written to.
+ */
+function filesOf(bundle: AgentBundle): removal.Files {
+  let files = parsed.get(bundle);
+  if (!files) {
+    files = {
+      ontology: toml.parse(bundle.ontologyToml),
+      mappings: toml.parse(bundle.mappingsToml),
+      questions: new Map(bundle.competency.map((q) => [q.id, q.path])),
+    };
+    parsed.set(bundle, files);
+  }
+  return files;
+}
 
 /**
  * A version's files as a batch of edits leaves them. An edit whose snippet
@@ -620,10 +632,6 @@ function resultingFiles(
 const removed = (batch: readonly wfe.OntologyEdit[]) =>
   batch.filter((e) => !e.put).map(editItem);
 
-/** Whether removing an item stands only with something it refers to. */
-const goesOnlyWith = (itemId: string) =>
-  itemId.startsWith("cq.") || itemId.split(".").length > 2;
-
 /**
  * What a batch still leaves that refers to an item it removes, and what
  * refers to that: Revise refuses the batch, naming each to remove too.
@@ -643,39 +651,79 @@ export function leftBehind(
 }
 
 /**
- * The pending edits with each subgraph's table put without the types the
- * batch removes, and nothing left that goes only with what is no longer
- * removed.
+ * The pending edits as the table mappings they remove, less those that go
+ * with another of them, what goes with those, and the edits made by hand:
+ * puts, and the items the tab removes one by one.
  */
-function settled(
-  bundle: AgentBundle,
-  edits: readonly wfe.OntologyEdit[],
-): wfe.OntologyEdit[] {
+function removals(bundle: AgentBundle, edits: readonly wfe.OntologyEdit[]) {
   const own = edits.filter((e) => !editItem(e).startsWith("subgraph.")),
-    base = own.filter((e) => e.put || !goesOnlyWith(editItem(e)));
-  const needed = new Set(leftBehind(bundle, base).map((t) => t.itemId)),
-    kept = own.filter(
-      (e) => e.put || !goesOnlyWith(editItem(e)) || needed.has(editItem(e)),
-    );
-  if (bundle.layout.kind === "whole") return kept;
-  const gone = new Set(removed(kept));
-  return [
-    ...kept,
-    ...bundle.layout.subgraphs
-      .map((s) => ({
-        ...s,
-        exports: s.exports.filter((t) => !gone.has(`type.${t}`)),
-        was: s.exports.length,
-      }))
-      .filter((s) => s.exports.length !== s.was)
-      .map((s) => ({
+    puts = resultingFiles(
+      bundle,
+      own.filter((e) => e.put),
+    ),
+    every = removed(own).filter((id) => id.startsWith("mapping.")),
+    along = removal.referring(puts, new Map(every.map((id) => [id, id]))),
+    mappings = every
+      .filter((id) => !along.some((t) => t.itemId === id))
+      .map((id) => id.slice("mapping.".length)),
+    gone = new Set(removal.goesWith(puts, mappings).map((t) => t.itemId));
+  const hand = own.filter(
+    (e) =>
+      e.put ||
+      (["extraction", "enrichment", "rule", "constraint"].includes(
+        editItem(e).split(".")[0]!,
+      ) &&
+        !gone.has(editItem(e))),
+  );
+  return { mappings, hand };
+}
+
+/**
+ * The edits that remove `mappings` and what goes with them, on top of those
+ * made by `hand`, each subgraph's table put without the types that go.
+ */
+function removing(
+  bundle: AgentBundle,
+  hand: readonly wfe.OntologyEdit[],
+  mappings: readonly string[],
+): { edits: wfe.OntologyEdit[]; taken: removal.Taken[] } {
+  const taken = removal
+      .goesWith(resultingFiles(bundle, hand), mappings)
+      .filter((t) => !t.itemId.startsWith("subgraph.")),
+    version = filesOf(bundle),
+    gone = new Set([
+      ...mappings.map((m) => `mapping.${m}`),
+      ...taken.map((t) => t.itemId),
+    ]);
+  return {
+    taken,
+    edits: [
+      // An edit of what goes goes too; what only the edits add needs no
+      // removal.
+      ...hand.filter((e) => !gone.has(editItem(e))),
+      ...[...gone]
+        .filter((id) => removal.without(version, id))
+        .map((itemId) => ({ remove: { itemId } })),
+      ...exportsGone(bundle, (t) => gone.has(`type.${t}`)).map((s) => ({
         put: {
           itemId: `subgraph.${s.name}`,
-          toml: subgraphs.renderSubgraph(s),
+          toml: subgraphs.renderSubgraph({
+            ...s,
+            exports: s.exports.filter((t) => !s.gone.includes(t)),
+          }),
         },
       })),
-  ];
+    ],
+  };
 }
+
+/** The subgraphs that export a type that goes, with each such type. */
+const exportsGone = (bundle: AgentBundle, goes: (type: string) => boolean) =>
+  bundle.layout.kind === "whole"
+    ? []
+    : bundle.layout.subgraphs
+        .map((s) => ({ ...s, gone: s.exports.filter(goes) }))
+        .filter((s) => s.gone.length);
 
 /**
  * The pending edits without the mapping removals that take `itemId`, and what
@@ -687,61 +735,26 @@ function restoreMappings(
   edits: readonly wfe.OntologyEdit[],
   itemId: string,
 ): wfe.OntologyEdit[] | undefined {
-  const id = (mapping: string) => `mapping.${mapping}`,
-    mappings = removed(edits)
-      .filter((i) => i.startsWith(id("")))
-      .map((i) => i.slice(id("").length));
-  const less = (from: wfe.OntologyEdit[], names: readonly string[]) =>
-    names.reduce((b, m) => removeMapping(bundle, b, m)?.edits ?? b, from);
-  const own = edits.filter((e) => !editItem(e).startsWith("subgraph.")),
-    gone = removed(
-      less(
-        own.filter((e) => e.put),
-        mappings,
-      ),
-    );
-  // Edits made by hand, which stay: puts, and the items the tab removes one
-  // by one.
-  const hand = own.filter(
-    (e) =>
-      e.put ||
-      (["extraction", "enrichment", "rule", "constraint"].includes(
-        editItem(e).split(".")[0]!,
-      ) &&
-        !gone.includes(editItem(e))),
-  );
-  const takes = (names: readonly string[]) => removed(less(hand, names)),
-    each = new Map(mappings.map((m) => [m, takes([m])]));
-  if (!mappings.length || !takes(mappings).includes(itemId)) return undefined;
-  if (hand.some((e) => editItem(e) === itemId)) return undefined;
-  // A mapping another takes along comes back with that one.
-  let kept = mappings.filter(
-    (m, i) =>
-      !mappings.some(
-        (n, j) =>
-          n !== m &&
-          each.get(n)!.includes(id(m)) &&
-          (j < i || !each.get(m)!.includes(id(n))),
-      ),
-  );
-  while (takes(kept).includes(itemId)) {
-    // The last whose return alone brings the item back, else the last that
-    // takes it.
-    const back =
-      kept.findLast(
-        (m) => !takes(kept.filter((n) => n !== m)).includes(itemId),
-      ) ??
-      kept.findLast((m) => each.get(m)!.includes(itemId)) ??
-      kept.at(-1);
-    kept = kept.filter((m) => m !== back);
+  const { hand, mappings } = removals(bundle, edits);
+  let left = removing(bundle, hand, mappings),
+    restored: wfe.OntologyEdit[] | undefined;
+  for (;;) {
+    // The removed mapping the item goes with, through what it needs.
+    let id: string | undefined = itemId;
+    while (id && !mappings.some((m) => id === `mapping.${m}`))
+      id = left.taken.find((t) => t.itemId === id)?.needs;
+    if (!id) return restored;
+    mappings.splice(mappings.indexOf(id.slice("mapping.".length)), 1);
+    left = removing(bundle, hand, mappings);
+    restored = left.edits;
   }
-  return less(hand, kept);
 }
 
 /**
  * The pending edits with a table mapping removed, and what goes with it
- * (`removal.goesWith`): the types and links only it fills, and everything
- * that refers to them. Undefined for a mapping the edits don't leave.
+ * (`removal.goesWith`) that they didn't remove already: the types and links
+ * nothing left fills, and everything that refers to them. Undefined for a
+ * mapping the edits don't leave.
  *
  * @example
  * removeMapping(bundle, [], "invoices")!.taken[0]; // { itemId: "type.Invoice", why: "Only invoices fills it.", needs: "mapping.invoices" }
@@ -751,28 +764,23 @@ export function removeMapping(
   edits: readonly wfe.OntologyEdit[],
   mapping: string,
 ): { edits: wfe.OntologyEdit[]; taken: removal.Taken[] } | undefined {
-  const taken = removal.goesWith(resultingFiles(bundle, edits), mapping);
-  if (!taken) return undefined;
-  const ids = [
-    `mapping.${mapping}`,
-    ...taken.map((t) => t.itemId).filter((id) => !id.startsWith("subgraph.")),
-  ];
-  const version = filesOf(bundle);
+  if (!removal.without(resultingFiles(bundle, edits), `mapping.${mapping}`))
+    return undefined;
+  const { hand, mappings } = removals(bundle, edits),
+    next = removing(bundle, hand, [...mappings, mapping]),
+    was = new Set(removed(edits)),
+    taken = next.taken.filter((t) => !was.has(t.itemId)),
+    types = new Set(taken.map((t) => t.itemId));
   return {
-    taken,
-    edits: settled(bundle, [
-      // An edit of what goes, or of a part of it, goes too; what only the
-      // edits add needs no removal.
-      ...edits.filter(
-        (e) =>
-          !ids.some(
-            (id) => editItem(e) === id || editItem(e).startsWith(`${id}.`),
-          ),
-      ),
-      ...ids
-        .filter((id) => removal.without(version, id))
-        .map((itemId) => ({ remove: { itemId } })),
-    ]),
+    edits: next.edits,
+    taken: [
+      ...taken,
+      ...exportsGone(bundle, (t) => types.has(`type.${t}`)).map((s) => ({
+        itemId: `subgraph.${s.name}`,
+        why: `It stops exporting ${s.gone.join(", ")}.`,
+        needs: `type.${s.gone[0]}`,
+      })),
+    ],
   };
 }
 

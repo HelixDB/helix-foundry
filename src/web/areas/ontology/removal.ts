@@ -95,37 +95,46 @@ export function without(files: Files, itemId: string): Files | undefined {
   });
 }
 
-/** What a mapping's rows, a document route or People enrichment writes. */
-type Writes = { types: Set<string>; links: Set<string> };
-
-function writes(files: Files): Writes {
-  const types = new Set<string>(),
-    links = new Set<string>();
-  for (const [, m] of tables(files.mappings.mappings)) {
-    for (const [, bound] of tables(m.bind)) types.add(String(bound.type));
+/**
+ * What writes each type and link: its mappings and document routes, by their
+ * ids. What People enrichment writes, and the item itself, is by the mappings
+ * that make its people: its lookups fill people a table makes.
+ */
+function writers(files: Files): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const add = (itemId: string, by: string[]) =>
+    out.set(itemId, [...new Set([...(out.get(itemId) ?? []), ...by])]);
+  const makers = new Map<string, string[]>();
+  for (const [name, m] of tables(files.mappings.mappings)) {
+    const by = [`mapping.${name}`];
+    for (const [, bound] of tables(m.bind)) {
+      add(`type.${bound.type}`, by);
+      if (bound.missing === "create")
+        makers.set(String(bound.type), [
+          ...(makers.get(String(bound.type)) ?? []),
+          ...by,
+        ]);
+    }
     for (const l of Array.isArray(m.links) ? m.links : [])
-      if (isTable(l)) links.add(String(l.link));
+      if (isTable(l)) add(`link.${l.link}`, by);
   }
-  for (const [, route] of tables(files.mappings.extractions)) {
-    for (const [type] of tables(route.types)) types.add(type);
-    for (const link of names(route.links)) links.add(link);
+  for (const [name, route] of tables(files.mappings.extractions)) {
+    const by = [`extraction.${name}`];
+    for (const [type] of tables(route.types)) add(`type.${type}`, by);
+    for (const link of names(route.links)) add(`link.${link}`, by);
   }
-  // Lookups fill people a table makes, so an item whose type goes writes
-  // nothing.
-  for (const [, e] of tables(files.mappings.enrichments))
-    if (made(files, String(e.type)) && isTable(e.work_history))
-      links.add(String(e.work_history.link));
+  for (const [name, e] of tables(files.mappings.enrichments)) {
+    const by = makers.get(String(e.type));
+    if (!by) continue;
+    add(`enrichment.${name}`, by);
+    if (isTable(e.work_history)) add(`link.${e.work_history.link}`, by);
+  }
   // A link something writes needs both its ends.
   for (const [name, l] of tables(files.ontology.links))
-    if (links.has(name)) types.add(String(l.from)).add(String(l.to));
-  return { types, links };
+    for (const end of [l.from, l.to])
+      add(`type.${end}`, out.get(`link.${name}`) ?? []);
+  return out;
 }
-
-/** A type some mapping's rows make. */
-const made = (files: Files, type: string) =>
-  tables(files.mappings.mappings).some(([, m]) =>
-    tables(m.bind).some(([, b]) => b.type === type && b.missing === "create"),
-  );
 
 /**
  * What `files` still holds that refers to something `gone`, each once with
@@ -288,42 +297,39 @@ export function leftBehind(files: Files, gone: readonly string[]): Taken[] {
 }
 
 /**
- * What goes with a mapping, the mapping itself left out: the mappings that
- * read its rows, the types and links nothing left writes, and everything that
+ * What goes with `mappings`, themselves left out: the mappings that read
+ * their rows, the types and links nothing left writes, and everything that
  * refers to any of them. What another mapping or a document route also writes
- * stays. Undefined for a mapping the files don't hold.
+ * stays. The same whatever their order.
  *
  * @example
- * goesWith(files, "refunds"); // [{ itemId: "type.Refund", why: "Only refunds fills it.", needs: "mapping.refunds" }, …]
+ * goesWith(files, ["refunds"]); // [{ itemId: "type.Refund", why: "Only refunds fills it.", needs: "mapping.refunds" }, …]
  */
-export function goesWith(files: Files, mapping: string): Taken[] | undefined {
-  const first = `mapping.${mapping}`;
-  if (!without(files, first)) return undefined;
-  // The mappings that read its rows, and those that read theirs.
-  const taken = leftBehind(files, [first]),
-    left = [first, ...taken.map((t) => t.itemId)].reduce<Files>(
-      (f, id) => without(f, id) ?? f,
-      files,
-    );
-  const before = writes(files),
-    after = writes(left),
-    only = `Only ${taken.length ? "these mappings fill" : `${mapping} fills`} it.`;
-  for (const [name, e] of tables(files.mappings.enrichments))
-    if (made(files, String(e.type)) && !made(left, String(e.type)))
-      taken.push({
-        itemId: `enrichment.${name}`,
-        why: `It enriches ${e.type}, which nothing left makes.`,
-        needs: first,
-      });
-  for (const [kind, table] of [
-    ["type", "types"],
-    ["link", "links"],
-  ] as const)
-    for (const [name] of tables(files.ontology[table]))
-      if (before[table].has(name) && !after[table].has(name))
-        taken.push({ itemId: `${kind}.${name}`, why: only, needs: first });
+export function goesWith(files: Files, mappings: readonly string[]): Taken[] {
+  const first = mappings.map((m) => `mapping.${m}`),
+    // The mappings that read their rows, and those that read theirs.
+    along = leftBehind(files, first),
+    gone = new Set([...first, ...along.map((t) => t.itemId)]),
+    enriches = Object.fromEntries(tables(files.mappings.enrichments));
+  const unwritten = [...writers(files)].flatMap(([itemId, by]): Taken[] => {
+    const needs = by.findLast((w) => w.startsWith("mapping."));
+    if (!needs || !by.every((w) => gone.has(w))) return [];
+    const why = itemId.startsWith("enrichment.")
+      ? `It enriches ${enriches[itemId.slice("enrichment.".length)]!.type}, which nothing left makes.`
+      : by.length === 1
+        ? `Only ${needs.slice("mapping.".length)} fills it.`
+        : "Nothing left fills it.";
+    return [{ itemId, why, needs }];
+  });
+  const taken = [
+    ...along,
+    // An enrichment item, then types, then links.
+    ...["enrichment.", "type.", "link."].flatMap((kind) =>
+      unwritten.filter((t) => t.itemId.startsWith(kind)),
+    ),
+  ];
   return [
     ...taken,
-    ...leftBehind(files, [first, ...taken.map((t) => t.itemId)]),
+    ...leftBehind(files, [...first, ...taken.map((t) => t.itemId)]),
   ];
 }

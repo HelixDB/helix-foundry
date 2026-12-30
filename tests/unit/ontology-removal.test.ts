@@ -102,7 +102,7 @@ props = []
 describe("what goes with a mapping", () => {
   it("takes what only it fills, and all that refers to it", () => {
     expect(
-      removal.goesWith(SHOP, "refunds")!.map((t) => [t.itemId, t.needs]),
+      removal.goesWith(SHOP, ["refunds"]).map((t) => [t.itemId, t.needs]),
     ).toEqual([
       ["type.Refund", "mapping.refunds"],
       ["link.refund_of", "mapping.refunds"],
@@ -116,29 +116,43 @@ describe("what goes with a mapping", () => {
     ]);
   });
   it("takes the mappings that read its rows, and what only they fill", () => {
-    const taken = removal.goesWith(SHOP, "orders")!,
+    const taken = removal.goesWith(SHOP, ["orders"]),
       why = Object.fromEntries(taken.map((t) => [t.itemId, t.why]));
     expect(why["mapping.lines"]).toBe("Its rows are inside orders’s.");
     expect(why["mapping.refunds"]).toBe("It looks up orders’s rows.");
-    expect(why["type.Line"]).toBe("Only these mappings fill it.");
+    expect(why["type.Line"]).toBe("Only lines fills it.");
     // The document route still reads orders and couriers.
     expect(why).not.toHaveProperty(["type.Order"]);
     expect(why).not.toHaveProperty(["mapping.couriers"]);
     expect(why).not.toHaveProperty(["extraction.notes"]);
   });
   it("keeps what another mapping or a document route also fills", () => {
-    expect(removal.goesWith(SHOP, "couriers")).toEqual([]);
+    expect(removal.goesWith(SHOP, ["couriers"])).toEqual([]);
   });
   it("leaves alone what nothing filled before", () => {
     // Region has no source, and is no worse off.
     for (const m of ["orders", "lines", "refunds", "couriers"])
-      expect(removal.goesWith(SHOP, m)!.map((t) => t.itemId)).not.toContain(
+      expect(removal.goesWith(SHOP, [m]).map((t) => t.itemId)).not.toContain(
         "type.Region",
       );
   });
-  it("says nothing of a mapping the version doesn't hold", () => {
-    expect(removal.goesWith(SHOP, "missing")).toBeUndefined();
-    expect(removal.goesWith(SHOP, "constructor")).toBeUndefined();
+  it("takes a type several mappings fill once all of them go, in any order", () => {
+    const sites = files(
+      `[types.Site]`,
+      `[mappings.shops.bind.site]\ntype = "Site"\n[mappings.depots.bind.site]\ntype = "Site"`,
+    );
+    expect(removal.goesWith(sites, ["shops"])).toEqual([]);
+    for (const both of [
+      ["shops", "depots"],
+      ["depots", "shops"],
+    ])
+      expect(removal.goesWith(sites, both)).toEqual([
+        {
+          itemId: "type.Site",
+          why: "Nothing left fills it.",
+          needs: "mapping.depots",
+        },
+      ]);
   });
   it("takes a People enrichment item whose people nothing else makes", () => {
     const people = files(
@@ -157,13 +171,13 @@ missing = "create"
 type = "Person"
 work_history = { link = "worked_at" }`,
     );
-    expect(removal.goesWith(people, "people")!.map((t) => t.itemId)).toEqual([
+    expect(removal.goesWith(people, ["people"]).map((t) => t.itemId)).toEqual([
       "enrichment.people",
       "type.Person",
       "link.worked_at",
     ]);
     // Work history still names the employers.
-    expect(removal.goesWith(people, "companies")).toEqual([]);
+    expect(removal.goesWith(people, ["companies"])).toEqual([]);
   });
 });
 
@@ -309,6 +323,93 @@ describe("removing a mapping from a draft", () => {
         removes(edit.removeMapping(contractsBundle, [], "invoices")!.edits),
       ),
     );
+  });
+  it("undoes one of many removals from a large draft at once", () => {
+    const names = Array.from({ length: 200 }, (_, i) => i),
+      bundle = readAgentBundle({
+        ...contracts,
+        ontology_toml: names
+          .map(
+            (i) =>
+              `[types.T${i}]\nkey = ["id"]\nprops = { id = "string" }\n[rules.r${i}]\ndatalog = "r${i}(x) :- T${i}(x)."\n`,
+          )
+          .join(""),
+        mappings_toml: names
+          .map(
+            (i) =>
+              `[mappings.m${i}]\nsource = "src_${i}"\nrow_key = ["id"]\n[mappings.m${i}.bind.t]\ntype = "T${i}"\nkey = { id = "id" }\nmissing = "create"\n`,
+          )
+          .join(""),
+      }),
+      edits = names
+        .slice(0, 50)
+        .reduce(
+          (e, i) => edit.removeMapping(bundle, e, `m${i}`)!.edits,
+          [] as wfe.OntologyEdit[],
+        ),
+      started = performance.now(),
+      left = edit.undoEdit(bundle, edits, "type.T7");
+    // Far over what it takes (tens of ms), and far under working each
+    // removal out again for each of the others (minutes).
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(edits).toHaveLength(150);
+    expect(new Set(edits.map(edit.editItem))).toEqual(
+      new Set([...left.map(edit.editItem), "mapping.m7", "type.T7", "rule.r7"]),
+    );
+    expect(left).toHaveLength(147);
+  });
+  it("brings back a mapping that went with another by bringing back both", () => {
+    const bundle = readAgentBundle({
+        ...contracts,
+        ontology_toml: "[types.Order]\n[types.Line]\n[types.Site]",
+        mappings_toml: `[mappings.orders.bind.order]\ntype = "Order"\n[mappings.lines]\nparent = "orders"\n[mappings.lines.bind.line]\ntype = "Line"\n[mappings.sites.bind.site]\ntype = "Site"`,
+      }),
+      // The lines on their own first, then the orders they are in.
+      edits = ["lines", "sites", "orders"].reduce(
+        (e, m) => edit.removeMapping(bundle, e, m)!.edits,
+        [] as wfe.OntologyEdit[],
+      ),
+      sites = ["mapping.sites", "type.Site"];
+    for (const id of ["mapping.lines", "type.Line", "mapping.orders"])
+      expect(
+        new Set(edit.undoEdit(bundle, edits, id).map(edit.editItem)),
+      ).toEqual(new Set(sites));
+    expect(
+      new Set(edit.undoEdit(bundle, edits, "type.Site").map(edit.editItem)),
+    ).toEqual(
+      new Set(["mapping.orders", "mapping.lines", "type.Order", "type.Line"]),
+    );
+  });
+  it("says of a second removal only what it adds, a subgraph's exports too", () => {
+    const bundle = readAgentBundle({
+        ...contracts,
+        ontology_toml: `[subgraphs.core]\nexports = ["A", "B", "C"]\n${["A", "B", "C"].map((t) => `[types.${t}]\nsubgraph = "core"`).join("\n")}`,
+        mappings_toml: ["A", "B", "C"]
+          .map((t) => `[mappings.m${t}.bind.x]\ntype = "${t}"`)
+          .join("\n"),
+      }),
+      first = edit.removeMapping(bundle, [], "mA")!,
+      second = edit.removeMapping(bundle, first.edits, "mB")!;
+    expect(second.taken).toEqual([
+      { itemId: "type.B", why: "Only mB fills it.", needs: "mapping.mB" },
+      {
+        itemId: "subgraph.core",
+        why: "It stops exporting B.",
+        needs: "type.B",
+      },
+    ]);
+    const exported = (batch: wfe.OntologyEdit[]) =>
+      (
+        toml.parse(
+          batch.find((e) => edit.editItem(e) === "subgraph.core")!.put!.toml,
+        ).subgraphs as any
+      ).core.exports;
+    expect(exported(second.edits)).toEqual(["C"]);
+    // The table put follows what comes back.
+    expect(exported(edit.undoEdit(bundle, second.edits, "type.A"))).toEqual([
+      "A",
+      "C",
+    ]);
   });
   it("keeps an item removed by hand when a mapping comes back", () => {
     const hand: wfe.OntologyEdit = {
