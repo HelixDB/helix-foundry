@@ -1183,7 +1183,7 @@ type notionSource struct {
 // notionColumn is a property's column: rows give its value under the
 // property's id, and a date's end goes to a column of its own.
 type notionColumn struct {
-	id, name, end string
+	id, name, end, hrefs string
 }
 
 func (s notionSource) path() string { return "/v1/data_sources/" + url.PathEscape(s.id) + "/query" }
@@ -1357,6 +1357,24 @@ func notionSources(listed []notionListed) []notionSource {
 			computed, _ := json.Marshal(p.computed) // decoded JSON always encodes
 			fmt.Fprintf(schema, "%q %q %q %q %s\n", p.id, p.kind, col.name, col.end, computed)
 		}
+		// Allocate links after the existing columns so a user property named
+		// e.g. Notes Hrefs keeps its name.
+		for i, p := range properties {
+			if p.kind != "rich_text" {
+				continue
+			}
+			const suffix = "_hrefs"
+			col := &s.columns[i]
+			name := strings.TrimRight(col.name[:min(len(col.name), maxNotionName-len(suffix))], "_") + suffix
+			if columns[name] {
+				name = notionSuffixed(columns, name, p.id+suffix)
+			} else {
+				columns[name] = true
+			}
+			col.hrefs = name
+			s.table.Columns = append(s.table.Columns, Column{Name: name, Type: "array", Nullable: true})
+			fmt.Fprintf(schema, "projection %q %q %q\n", p.id, name, "array")
+		}
 		s.schema = hex.EncodeToString(schema.Sum(nil)[:8])
 		sources[i] = s
 	}
@@ -1466,6 +1484,9 @@ func (s notionSource) row(p notionPage, item map[string]any) (row map[string]any
 		row[col.name] = value
 		if col.end != "" {
 			row[col.end] = end
+		}
+		if col.hrefs != "" {
+			row[col.hrefs] = notionField(v["rich_text"], "href")
 		}
 		if shown, _ := v["people"].([]any); v["has_more"] == true || v["type"] == "people" && len(shown) >= notionShownReferences {
 			more = append(more, col)

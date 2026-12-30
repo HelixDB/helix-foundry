@@ -206,7 +206,7 @@ func TestNotionChanges(t *testing.T) {
 	since := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC)
 	before, after := "2026-01-07T23:00:00.000Z", "2026-01-08T10:00:00.000Z"
 	deals := `{"Name":{"id":"title","name":"Name","type":"title","title":{}},
-		"Projects":{"id":"pr","name":"Projects","type":"relation","relation":{}}}`
+		"Projects":{"id":"pr","name":"Projects","type":"relation","relation":{}},"Notes":{"id":"nt","name":"Notes","type":"rich_text","rich_text":{}}}`
 	title := func(name string) string {
 		return fmt.Sprintf(`{"title":{"id":"title","type":"title","title":[{"plain_text":%q}]}}`, name)
 	}
@@ -289,6 +289,17 @@ func TestNotionChanges(t *testing.T) {
 		}
 		if asked := e.took(); !slices.Equal(asked, []string{"search data sources"}) {
 			t.Fatalf("requests = %q", asked)
+		}
+	})
+	t.Run("upserts an edited rich-text link", func(t *testing.T) {
+		e := workspace(t, map[string]notionEdit{
+			"row_2": {edited: after, source: "ds_2", properties: `{"Notes":{"id":"nt","type":"rich_text","rich_text":[{"plain_text":"Same label","href":"https://example.test/changed"}]}}`},
+		})
+		w := newNotionChanges()
+		changes(t, e, cursorOf(t, e, nil), w)
+		rows := w.upserts["deals"]
+		if len(rows) != 1 || rows[0]["notes"] != "Same label" || fmt.Sprint(rows[0]["notes_hrefs"]) != "[https://example.test/changed]" {
+			t.Fatalf("unexpected rich-text change: %v", rows)
 		}
 	})
 	// One sync's Discover, Start, Changes and full read search the data

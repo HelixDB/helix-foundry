@@ -302,6 +302,7 @@ describe("SaaS guides", () => {
       "read_locations",
       "read_discounts",
       "read_gift_cards",
+      "read_gift_card_transactions",
       "read_shopify_payments_accounts",
       "read_shopify_payments_payouts",
       "read_shopify_payments_disputes",

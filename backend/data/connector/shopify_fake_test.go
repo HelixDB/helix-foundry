@@ -25,7 +25,7 @@ var (
 
 // shopifyAllScopes are every scope the kind reads with.
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
-	"read_inventory", "read_locations", "read_discounts", "read_gift_cards", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
+	"read_inventory", "read_locations", "read_discounts", "read_gift_cards", "read_gift_card_transactions", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
 	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
 	"read_inventory_purchase_orders"}
 
@@ -68,7 +68,12 @@ type shopifyStore struct {
 	reportThrottled bool
 	// reportFails answers every ShopifyQL call with these GraphQL errors, or
 	// HTTP 502 when it is "502".
-	reportFails       string
+	reportFails string
+	// reports answer the reports besides the sessions, by the schema they are
+	// FROM: a query's first and last day and its cap to the table's rows, nil
+	// for null. reportOmitsRows leaves the rows out of every answer.
+	reportOmitsRows   bool
+	reports           map[string]func(first, last string, limit int) []map[string]string
 	retryAfterSeconds int
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
@@ -89,6 +94,8 @@ type shopifyStore struct {
 	deniedPayments  bool
 	deniedCheckouts bool
 	deniedGiftCards bool
+	// giftCardTransactions answers their probe with this GraphQL error code.
+	giftCardTransactions string
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
 	// second page of an order's lines.
 	purchaseOrders     []string
@@ -266,6 +273,27 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			return `{"shopifyqlQuery":null}`, `[{"message":"Access denied for shopifyqlQuery field","extensions":{"code":"ACCESS_DENIED"}}]`
 		}
 		report, _ := vars["query"].(string)
+		if words := strings.Fields(report); words[1] != "sessions" {
+			at := slices.Index(words, "SINCE")
+			limit, _ := strconv.Atoi(words[at+5])
+			rows := []map[string]string{}
+			if answer := s.reports[words[1]]; answer != nil {
+				rows = answer(words[at+1], words[at+3], limit)
+			}
+			// The columns are those the query names.
+			var columns []map[string]string
+			for _, name := range words[3:slices.Index(words, "WITH")] {
+				if name = strings.TrimSuffix(name, ","); name != "GROUP" && name != "BY" {
+					columns = append(columns, map[string]string{"name": name, "dataType": "STRING"})
+				}
+			}
+			table := map[string]any{"columns": columns, "rows": rows}
+			if s.reportOmitsRows {
+				delete(table, "rows")
+			}
+			data, _ := json.Marshal(map[string]any{"shopifyqlQuery": map[string]any{"parseErrors": []string{}, "tableData": table}})
+			return string(data), ""
+		}
 		// The store's days, and only the sessions Shopify's own reports count.
 		for _, part := range []string{"WHERE human_or_bot_session = 'human' AND session_browser_activity = 'detected' TIMESERIES day",
 			"WITH TIMEZONE 'America/New_York' "} {
@@ -292,6 +320,8 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		return `{"customers":{"edges":[{"node":` + s.customer + `}]}}`, ""
 	case s.deniedCheckouts && strings.HasPrefix(q, "query Probe { abandonedCheckouts("):
 		return `null`, `[{"message":"Access denied for abandonedCheckouts field.","extensions":{"code":"ACCESS_DENIED"}}]`
+	case s.giftCardTransactions != "" && strings.HasPrefix(q, "query Probe { giftCards(first: 1) { edges { node { id transactions("):
+		return `null`, fmt.Sprintf(`[{"message":"Access denied for transactions field.","extensions":{"code":%q}}]`, s.giftCardTransactions)
 	case s.deniedGiftCards && strings.HasPrefix(q, "query Probe { giftCards("):
 		return `null`, `[{"message":"Access denied for giftCards field.","extensions":{"code":"ACCESS_DENIED"}}]`
 	case s.forbiddenPurchases && strings.HasPrefix(q, "query Probe { inventoryPurchaseOrders("):
@@ -621,6 +651,9 @@ func shopifyFakeName(q string) string {
 	case "balanceTransactions":
 		return "balance_transactions"
 	case "giftCards":
+		if strings.Contains(q, "transactions") {
+			return shopifyGiftCardTransactions
+		}
 		return "gift_cards"
 	case "discountNodes":
 		return "discounts"
@@ -738,6 +771,11 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 		`"pageInfo":{"hasNextPage":false,"endCursor":null}}}`}
 	s.bulk["gift_cards"] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901",` +
 		`"initialValue":{"amount":"50.00"},"balance":{"amount":"20.00","currencyCode":"USD"},"enabled":true,"order":{"id":"gid://shopify/Order/2"}}`)
+	s.bulk[shopifyGiftCardTransactions] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901"}`,
+		`{"__typename":"GiftCardCreditTransaction","id":"gid://shopify/GiftCardCreditTransaction/911","amount":{"amount":"50.00","currencyCode":"USD"},`+
+			`"processedAt":"2026-11-01T00:00:00Z","createdAt":"2026-11-01T00:00:01Z","__parentId":"gid://shopify/GiftCard/901"}`,
+		`{"__typename":"GiftCardDebitTransaction","id":"gid://shopify/GiftCardDebitTransaction/912","amount":{"amount":"-30.00","currencyCode":"USD"},`+
+			`"processedAt":"2026-12-01T00:00:00Z","createdAt":"2026-12-01T00:00:01Z","__parentId":"gid://shopify/GiftCard/901"}`)
 	s.paged["payouts"] = []string{`{"shopifyPaymentsAccount":{"payouts":{"edges":[{"node":{"__typename":"ShopifyPaymentsPayout",` +
 		`"id":"gid://shopify/ShopifyPaymentsPayout/401","status":"PAID","net":{"amount":"28.83","currencyCode":"USD"},` +
 		`"bankAccount":{"accountNumberLastDigits":"6789"},"summary":{"chargesGross":{"amount":"30.00"}}}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}`}
