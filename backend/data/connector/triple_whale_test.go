@@ -859,7 +859,8 @@ func TestTripleWhaleOrderCostsWithoutNewerColumns(t *testing.T) {
 		published bool
 	}{
 		{"refused", http.StatusBadRequest, true},
-		{"failed", http.StatusInternalServerError, true},
+		{"failed", http.StatusBadGateway, false},
+		{"forbidden", http.StatusForbidden, false},
 		{"answered twice", 0, true},
 		{"rate limited", http.StatusTooManyRequests, false},
 	} {

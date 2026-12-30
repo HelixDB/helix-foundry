@@ -606,12 +606,8 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		return nil
 	}
-	err := refused(errTripleWhaleMoved, "Triple Whale's %s kept changing while Helix read it, %d times, so Helix kept what it had; Helix will retry",
+	return refused(errTripleWhaleMoved, "Triple Whale's %s kept changing while Helix read it, %d times, so Helix kept what it had; Helix will retry",
 		r.window(first, last), tripleWhaleReads)
-	if c.dropNewerCosts(ctx, r, err) {
-		return c.readWindow(ctx, r, start, until, write, wanted)
-	}
-	return err
 }
 
 // tableRows counts a table's rows of the days from first up to until, three
@@ -882,7 +878,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 		if r.model != "" {
 			s.row["touch_key"] = fmt.Sprintf("%s:%d", s.key, seen[s.key])
 		} else if seen[s.key] > 0 {
-			return nil, tripleWhaleUnread(what, "the same report key twice")
+			return nil, tripleWhaleColumnsError{tripleWhaleUnread(what, "the same report key twice")}
 		}
 		seen[s.key]++
 		out[i] = s.row
@@ -995,7 +991,11 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 				why += ", " + reply.Message
 			}
 		}
-		return nil, refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
+		err := refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
+		if status == http.StatusBadRequest {
+			err = tripleWhaleColumnsError{err}
+		}
+		return nil, err
 	}
 	part := bytes.TrimSpace(raw)
 	if len(part) > 0 && part[0] == '{' {

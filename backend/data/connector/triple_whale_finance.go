@@ -25,6 +25,11 @@ const tripleWhaleRefundProbe = "SELECT refund_money" + tripleWhaleCostsFrom + " 
 
 var errTripleWhaleRefundUnavailable = errors.New("Triple Whale does not expose refund_money")
 
+// tripleWhaleColumnsError is a refusal the columns asked for can cause.
+type tripleWhaleColumnsError struct{ error }
+
+func (e tripleWhaleColumnsError) Unwrap() error { return e.error }
+
 const tripleWhaleBids = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
 	" AND model = 'First Click' AND attribution_window = '1_day' AND COALESCE(ad_id, '') <> ''" +
 	" AND (ad_bid_amount IS NOT NULL OR adset_bid_amount IS NOT NULL)"
@@ -83,11 +88,12 @@ func tripleWhaleCosts(fields, products []string, earlier bool) tripleWhaleReport
 }
 
 // dropNewerCosts says whether to ask a window of order_costs again without
-// its newer columns: they may be what Triple Whale refused, was too slow for
-// or answered twice for one order.
+// its newer columns: Triple Whale refused the query or answered an order
+// twice. An outage or a slow answer isn't proof against the columns, and
+// dropping them would empty values the table holds.
 func (c *tripleWhaleClient) dropNewerCosts(ctx context.Context, r tripleWhaleReport, err error) bool {
-	var limit *RateLimitError
-	if _, alone := oneTables(ctx, err); !alone || r.table != "order_costs" || r.earlier || errors.As(err, &limit) {
+	var columns tripleWhaleColumnsError
+	if ctx.Err() != nil || r.table != "order_costs" || r.earlier || !errors.As(err, &columns) {
 		return false
 	}
 	c.earlierCosts = true
