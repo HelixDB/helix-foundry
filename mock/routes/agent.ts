@@ -5519,8 +5519,13 @@ export const agentRoutes: MockRoute[] = [
           page: pageContext,
           // Founder's Slack search and mail, on the site only here: the
           // mock tells no Slack turn's direct message from a channel's.
+          // Never mail in an agent's run's thread: its next step goes on
+          // from what was said there.
           searchSlack: onSite && slackSearchConnected(ws, p.userId),
-          mail: onSite ? gmailOffer(ws, p.userId) : { kind: "off" },
+          mail:
+            onSite && chat.kind === "chat"
+              ? gmailOffer(ws, p.userId)
+              : { kind: "off" },
         };
         return reply
           ? ending(answersScript(a, reply.asking, reply.answers))

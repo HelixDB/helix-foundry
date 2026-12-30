@@ -161,6 +161,7 @@ func logged() (context.Context, *bytes.Buffer) {
 // Helix's own provider, to someone signed in: each case fails one condition.
 func TestMailIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 	dm := func() *model.FoundryAgentTurn { return slackTurn("U0ADA0001", true) }
+	inRun := func(h *harness, _ *fakeMail) { h.db.thread("thread1").Kind = model.FoundryAgentThreadAutomation }
 	for name, c := range map[string]struct {
 		turn   func() *model.FoundryAgentTurn
 		mutate func(*harness, *fakeMail)
@@ -185,7 +186,19 @@ func TestMailIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 		"the workspace's own provider": {mutate: func(h *harness, _ *fakeMail) {
 			h.runner.AI = fixedAI{source: ai.SourceWorkspace}
 		}},
-		"an install's":            {mutate: func(h *harness, _ *fakeMail) { h.runner.AI = fixedAI{source: ai.SourceInstall} }},
+		"an install's": {mutate: func(h *harness, _ *fakeMail) { h.runner.AI = fixedAI{source: ai.SourceInstall} }},
+		// Its owner's own turns there too: the run's next step goes on from
+		// what they were told, and may send it on.
+		"a message in an automation run's thread": {mutate: inRun},
+		"an action's result in one": {mutate: func(h *harness, f *fakeMail) {
+			inRun(h, f)
+			h.db.actions = []*model.FoundryAgentAction{{ID: "act1", Operation: "create_load", Status: model.FoundryAgentActionSucceeded,
+				Result: json.RawMessage(`{"result":{"id":"load1"}}`)}}
+		}, turn: func() *model.FoundryAgentTurn {
+			turn := message("act1")
+			turn.Kind = model.FoundryAgentTurnActionResult
+			return turn
+		}},
 		"a store that can't tell": {mutate: func(_ *harness, f *fakeMail) { f.connErr = errors.New("down") }},
 		"the shared bot": {turn: func() *model.FoundryAgentTurn {
 			turn := dm()

@@ -11,6 +11,7 @@ import {
 } from "@/web/areas/agent/model";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
+import { queueAutomationTurn } from "../../mock/routes/agent";
 import {
   MAILBOX,
   gmailSignInId,
@@ -330,6 +331,26 @@ describe("Founder reading it", () => {
     expect(stays.body.thread).not.toHaveProperty("deletesAt");
     knobs.gmail = false;
     expect((await ask(RENEWAL)).said).not.toContain("/data/gmail");
+  });
+
+  it("reads none in an agent's run's thread, its owner's own message there neither", async () => {
+    await connect();
+    const { threadId } = queueAutomationTurn({
+      workspaceId: "ws_acme",
+      userId: "usr_ada",
+      threadId: "",
+      title: "Nightly summary",
+      instruction: "Say how many ontologies there are",
+      allow: [],
+      use: () => undefined,
+    });
+    later(MINUTE);
+    const r = await ask(RENEWAL, threadId);
+    expect(r.threadId).toBe(threadId);
+    expect(r.called).not.toContain(SEARCH);
+    expect(r.called).not.toContain(READ);
+    const { thread } = (await call("GET", `${A}/threads/${threadId}`)).body;
+    expect(thread).not.toHaveProperty("deletesAt");
   });
 
   it("uses nothing but the mail in a chat that read it, for good", async () => {

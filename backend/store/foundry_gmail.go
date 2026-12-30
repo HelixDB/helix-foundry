@@ -230,15 +230,17 @@ WHERE t.gmail_account_id=? AND u.status IN ('held', 'queued', 'running')`,
 // MarkFoundryAgentThreadMailRead records, before Founder first asks Google
 // for mail in the thread, that it reads its person's Gmail through the
 // sign-in accountID; marking it again keeps the first time. ErrNotFound,
-// and nothing may be read, when the thread is gone, read through another
-// sign-in, or the sign-in isn't a live one of the thread's person.
+// and nothing may be read, when the thread is gone, an automation run's or
+// read through another sign-in, or the sign-in isn't a live one of the
+// thread's person.
 func (s *mysqlDB) MarkFoundryAgentThreadMailRead(ctx context.Context, workspaceID, id, accountID string) error {
 	return s.inTx(ctx, func(tx *mysqlDB) error {
 		var locked string
 		err := tx.db.QueryRowContext(ctx, `SELECT t.id FROM foundry_agent_threads t
 JOIN foundry_gmail_accounts a ON a.id=? AND a.workspace_id=t.workspace_id AND a.user_id=t.user_id AND a.ended_at IS NULL
-WHERE t.id=? AND t.workspace_id=? AND t.principal_kind=? AND t.deleted_at IS NULL AND (t.gmail_account_id IS NULL OR t.gmail_account_id=a.id)
-FOR UPDATE`, accountID, id, workspaceID, access.PrincipalUser.String()).Scan(&locked)
+WHERE t.id=? AND t.workspace_id=? AND t.principal_kind=? AND t.kind=? AND t.deleted_at IS NULL
+  AND (t.gmail_account_id IS NULL OR t.gmail_account_id=a.id)
+FOR UPDATE`, accountID, id, workspaceID, access.PrincipalUser.String(), string(model.FoundryAgentThreadChat)).Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

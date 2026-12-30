@@ -257,7 +257,10 @@ func TestMarkFoundryAgentThreadMailRead(t *testing.T) {
 	} {
 		assert.ErrorIs(t, f.db.MarkFoundryAgentThreadMailRead(ctx, args[0], args[1], args[2]), store.ErrNotFound, name)
 	}
+	dbExec(t, `UPDATE foundry_agent_threads SET kind='automation' WHERE id=?`, thread)
+	assert.ErrorIs(t, f.db.MarkFoundryAgentThreadMailRead(ctx, f.workspaceID, thread, a.ID), store.ErrNotFound, "an automation run's")
 	assert.Nil(t, read().MailRead)
+	dbExec(t, `UPDATE foundry_agent_threads SET kind='chat' WHERE id=?`, thread)
 
 	require.NoError(t, f.db.MarkFoundryAgentThreadMailRead(ctx, f.workspaceID, thread, a.ID))
 	dbExec(t, `UPDATE foundry_agent_threads SET gmail_read_at=gmail_read_at - INTERVAL 2 DAY WHERE id=?`, thread)

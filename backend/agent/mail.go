@@ -129,15 +129,17 @@ func (*mailReader) isMailOffer()      {}
 // offeredMail is what turn, of thread, may do with its person's mail.
 // mailOff for a workspace foundry.gmail doesn't list; for anyone but a person
 // (a Slack install's shared bot) and an automation, which no one reads as it
-// runs; for a turn that only reads as another's (ReadOnly); on any model
+// runs; in an automation run's thread, whoever's turn it is, since the run's
+// next step goes on from what was said there and may send it on; for a turn
+// that only reads as another's (ReadOnly); on any model
 // provider but Helix's own; and in a thread that read mail through another
 // sign-in than the person's now. mailOnSite in Slack, a direct message with
 // the app too, and on the site in a thread Slack started, which Slack's next
 // turn would go on with. A store that can't tell offers none.
 func offeredMail(ctx context.Context, mail Mail, db Store, turn *model.FoundryAgentTurn, thread *model.FoundryAgentThread, source ai.Source, marked *atomic.Bool) mailOffer {
 	person, ok := turn.Principal.(model.AgentPerson)
-	if mail == nil || !ok || turn.Kind == model.FoundryAgentTurnAutomation || turn.ReadOnly || source != ai.SourceHelix ||
-		!mail.Offered(turn.WorkspaceID) {
+	if mail == nil || !ok || turn.Kind == model.FoundryAgentTurnAutomation || thread.Kind != model.FoundryAgentThreadChat || turn.ReadOnly ||
+		source != ai.SourceHelix || !mail.Offered(turn.WorkspaceID) {
 		return mailOff{}
 	}
 	if turn.Surface == model.FoundryAgentSurfaceSlack || thread.Surface == model.FoundryAgentSurfaceSlack {
