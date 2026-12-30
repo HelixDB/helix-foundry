@@ -2250,6 +2250,16 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 	}
 	for target != "" {
 		p, err := c.page(ctx, target)
+		// An events page can time out after hours of paging. Retry that page
+		// once while the sync still has time, keeping its cursor and pacing.
+		if path == "/api/events" && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryBackoff(0, "")):
+			}
+			p, err = c.page(ctx, target)
+		}
 		if err != nil {
 			return err
 		}
