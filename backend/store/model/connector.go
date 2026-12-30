@@ -93,6 +93,17 @@ type ConnectorUpdate struct {
 	// ExcludedTables, when set, replaces the tables it leaves out (empty:
 	// none); nil keeps them.
 	ExcludedTables *[]string
+	// AddsTablesTo, when set, is the selection Config and ExcludedTables
+	// only add tables to: the change cursor stays while it is still the
+	// stored one. Any other new Config drops the cursor.
+	AddsTablesTo *ConnectorSelection
+}
+
+// ConnectorSelection is what a connector syncs: its settings, and the
+// tables it leaves out.
+type ConnectorSelection struct {
+	Config         json.RawMessage
+	ExcludedTables []string
 }
 
 // ConnectorScheduleUpdate is an owner's schedule choice. A nil

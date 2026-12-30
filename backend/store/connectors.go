@@ -87,8 +87,9 @@ func (s *mysqlDB) UpdateConnector(ctx context.Context, workspaceID, id string, u
 
 // updateConnector applies update to a live connector of the workspace
 // (ErrNotFound otherwise), staging the call's audit event with it. New
-// settings null the change cursor when nullCursor says so; pushed, when
-// set, is stored too.
+// settings null the change cursor when nullCursor says so, but for those
+// that only add tables to the stored ones (ConnectorUpdate.AddsTablesTo);
+// pushed, when set, is stored too.
 func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, update model.ConnectorUpdate, nullCursor bool,
 	pushed *bool) error {
 	var assignments []string
@@ -98,12 +99,17 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 		args = append(args, *update.Name)
 	}
 	if update.Config != nil {
-		assignments = append(assignments, "config=CAST(? AS JSON)", "secret_ciphertext=?", "secret_key_id=?", "secret_hint=?")
-		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
-		if nullCursor {
+		if was := update.AddsTablesTo; nullCursor && was != nil {
+			// Ahead of config and excluded_tables, whose stored values it
+			// compares: MySQL sets columns in the order written.
+			assignments = append(assignments, "change_cursor=IF(config=CAST(? AS JSON) AND excluded_tables <=> CAST(? AS JSON), change_cursor, NULL)")
+			args = append(args, string(was.Config), excludedTablesJSON(was.ExcludedTables))
+		} else if nullCursor {
 			// New settings may point elsewhere, so the change cursor no longer applies.
 			assignments = append(assignments, "change_cursor=NULL")
 		}
+		assignments = append(assignments, "config=CAST(? AS JSON)", "secret_ciphertext=?", "secret_key_id=?", "secret_hint=?")
+		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
 	}
 	if update.ExcludedTables != nil {
 		assignments = append(assignments, "excluded_tables=CAST(? AS JSON)")

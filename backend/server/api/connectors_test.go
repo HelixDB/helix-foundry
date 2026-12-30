@@ -202,6 +202,9 @@ func (s *connectorStore) UpdateConnector(_ context.Context, workspaceID, id stri
 		c.Name = *u.Name
 	}
 	if u.Config != nil {
+		if was := u.AddsTablesTo; was == nil || !sameJSON(was.Config, c.Config) || !slices.Equal(was.ExcludedTables, c.ExcludedTables) {
+			c.ChangeCursor = nil
+		}
 		c.Config, c.SecretCiphertext, c.SecretKeyID, c.SecretHint = u.Config, u.SecretCiphertext, u.SecretKeyID, u.SecretHint
 	}
 	if u.Schedule != nil {
@@ -2931,6 +2934,171 @@ func TestSettingsSyncBehindAWindow(t *testing.T) {
 	}
 }
 
+// A save that only adds tables keeps where the change reads start, and what
+// the connector holds on its source, and queues a change read. Any other
+// change drops both and queues a full read.
+func TestSavingAddedTables(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), person)
+	const cursor = `{"at":"x"}`
+	mysql := func(password string, edit func(*foundryv1.DatabaseConnectorConfig)) *foundryv1.ConnectorConfig {
+		cfg := mysqlConfig(password)
+		cfg.GetMysql().Tables = []string{"orders", "events"}
+		cfg.GetMysql().CursorColumns = map[string]string{"orders": "updated_at"}
+		if edit != nil {
+			edit(cfg.GetMysql())
+		}
+		return cfg
+	}
+	stripe := func(key string, excluded ...string) *foundryv1.ConnectorConfig {
+		cfg := stripeConfig(key)
+		cfg.ExcludedTables = &foundryv1.ConnectorExcludedTables{Tables: excluded}
+		return cfg
+	}
+	for name, tc := range map[string]struct {
+		was, now *foundryv1.ConnectorConfig
+		added    bool
+	}{
+		"a table is no longer left out": {was: stripe("sk_test_x", "customers", "charges"), now: stripe("", "charges"), added: true},
+		"none is left out":              {was: stripe("sk_test_x", "customers"), now: stripe(""), added: true},
+		"one more is left out":          {was: stripe("sk_test_x", "customers"), now: stripe("", "customers", "charges")},
+		"another is left out instead":   {was: stripe("sk_test_x", "customers"), now: stripe("", "charges")},
+		"with a new credential":         {was: stripe("sk_test_x", "customers"), now: stripe("sk_test_y")},
+		"a table is chosen":             {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = append(c.Tables, "users") }), added: true},
+		"a table is chosen with its cursor column": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) {
+			c.Tables, c.CursorColumns["users"] = []string{"users", "events", "orders"}, "id"
+		}), added: true},
+		"every table is chosen":          {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = nil }), added: true},
+		"a table is dropped":             {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = c.Tables[:1] })},
+		"a table is swapped":             {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = []string{"orders", "users"} })},
+		"some of every table are chosen": {was: mysql("helix", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = nil }), now: mysql("", nil)},
+		"a held table's cursor column changes": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) {
+			c.Tables, c.CursorColumns["orders"] = append(c.Tables, "users"), "id"
+		})},
+		"a held table gains a cursor column": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) {
+			c.Tables, c.CursorColumns["events"] = append(c.Tables, "users"), "id"
+		})},
+		"only a cursor column changes": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.CursorColumns = nil })},
+		"another database is read":     {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables, c.Database = append(c.Tables, "users"), "other" })},
+		"another server is read": {was: mysql("helix", nil), now: mysql("helix", func(c *foundryv1.DatabaseConnectorConfig) {
+			c.Tables, c.Host = append(c.Tables, "users"), "db.elsewhere.example"
+		})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, stripeURL := newStripeStub(t)
+			s, store, _ := connectorService(t, stripeURL, proPlan)
+			var kinds []connector.Kind
+			held := &releasingKind{}
+			for _, k := range s.deps.ConnectorCatalog.Kinds() {
+				if k.Name() == "mysql" {
+					held.Kind, k = k, held
+				}
+				kinds = append(kinds, k)
+			}
+			s.deps.ConnectorCatalog = connector.NewCatalogOf(kinds...)
+			created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Orders", Config: tc.was})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := created.GetConnector().GetId()
+			store.syncs, store.rows[id].ChangeCursor = nil, json.RawMessage(cursor)
+			if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: tc.now}); err != nil {
+				t.Fatal(err)
+			}
+			mode, kept := foundrymodel.ConnectorSyncFull, ""
+			if tc.added {
+				mode, kept = foundrymodel.ConnectorSyncChanges, cursor
+			}
+			if len(store.syncs) != 1 || store.syncs[0].Mode != mode || store.syncs[0].Origin != foundrymodel.ConnectorSyncSettings {
+				t.Errorf("syncs = %+v, want one that reads %s", store.syncs, mode)
+			}
+			if got := string(store.rows[id].ChangeCursor); got != kept {
+				t.Errorf("cursor = %q, want %q", got, kept)
+			}
+			if released := len(held.released) > 0; released != (tc.was.GetMysql() != nil && !tc.added) {
+				t.Errorf("released = %v", held.released)
+			}
+		})
+	}
+
+	// Another save of the settings lands between this one's read and write.
+	t.Run("the settings changed meanwhile", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: stripe("sk_test_x", "customers")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.GetConnector().GetId()
+		store.rows[id].ChangeCursor = json.RawMessage(cursor)
+		s.deps.DB = savedFirst{store}
+		if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: stripe("")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.rows[id].ChangeCursor; got != nil {
+			t.Fatalf("cursor = %s", got)
+		}
+	})
+
+	t.Run("a windowed sync slips in", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, proPlan)
+		created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Billing", Config: stripe("sk_test_x", "customers")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.syncs = nil
+		s.deps.DB = windowQueuedFirst{store}
+		if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: created.GetConnector().GetId(), Config: stripe("")}); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.syncs) != 2 || store.syncs[1].Mode != foundrymodel.ConnectorSyncChanges || store.syncs[1].Origin != foundrymodel.ConnectorSyncSettings {
+			t.Fatalf("syncs = %+v", store.syncs)
+		}
+	})
+}
+
+// savedFirst leaves another table out of a connector just before an update
+// of it lands.
+type savedFirst struct{ *connectorStore }
+
+func (s savedFirst) UpdateConnector(ctx context.Context, workspaceID, id string, u foundrymodel.ConnectorUpdate) error {
+	s.rows[id].ExcludedTables = []string{"charges", "customers"}
+	return s.connectorStore.UpdateConnector(ctx, workspaceID, id, u)
+}
+
+func TestOnlyAddsTables(t *testing.T) {
+	for name, tc := range map[string]struct {
+		was, now                 string
+		wasExcluded, nowExcluded []string
+		want                     bool
+	}{
+		"nothing changes":                                    {was: `{"tables":["a"]}`, now: `{"tables":["a"]}`},
+		"the same tables in another order":                   {was: `{"tables":["a","b"]}`, now: `{"tables":["b","a"]}`},
+		"one more":                                           {was: `{"host":"h","tables":["a"]}`, now: `{"tables":["b","a"],"host":"h"}`, want: true},
+		"every one":                                          {was: `{"tables":["a"]}`, now: `{}`, want: true},
+		"some of every one":                                  {was: `{}`, now: `{"tables":["a"]}`},
+		"one swapped":                                        {was: `{"tables":["a"]}`, now: `{"tables":["b"]}`},
+		"one more, with its cursor field":                    {was: `{"tables":["a"],"cursor_fields":{"a":"at"}}`, now: `{"tables":["a","b"],"cursor_fields":{"a":"at","b":"at"}}`, want: true},
+		"one more, its cursor column replaced":               {was: `{"tables":["a"],"cursor_columns":{"b":"id"}}`, now: `{"tables":["a","b"],"cursor_columns":{"b":"at"}}`, want: true},
+		"one more, a held one's cursor column gone":          {was: `{"tables":["a"],"cursor_columns":{"a":"at"}}`, now: `{"tables":["a","b"]}`},
+		"fewer left out":                                     {was: `{}`, now: `{}`, wasExcluded: []string{"a", "b"}, nowExcluded: []string{"a"}, want: true},
+		"fewer left out, and one more":                       {was: `{}`, now: `{}`, wasExcluded: []string{"a", "b"}, nowExcluded: []string{"a", "c"}},
+		"fewer left out of every table, a cursor column new": {was: `{}`, now: `{"cursor_columns":{"a":"at"}}`, wasExcluded: []string{"a"}},
+		"one more chosen, one more left out":                 {was: `{"tables":["a"]}`, now: `{"tables":["a","b"]}`, nowExcluded: []string{"c"}},
+		"another setting changes too":                        {was: `{"tables":["a"],"history_days":30}`, now: `{"tables":["a","b"],"history_days":90}`},
+		"a setting appears":                                  {was: `{"tables":["a"]}`, now: `{"tables":["a","b"],"unpublished":["b"]}`},
+		"tables that are no names":                           {was: `{"tables":[{"id":"a"}]}`, now: `{"tables":[{"id":"a"},{"id":"b"}]}`},
+		"cursor columns that are no names":                   {was: `{"tables":["a"],"cursor_columns":7}`, now: `{"tables":["a","b"],"cursor_columns":7}`},
+		"unreadable settings":                                {was: `[`, now: `{}`, wasExcluded: []string{"a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := onlyAddsTables(json.RawMessage(tc.was), json.RawMessage(tc.now), tc.wasExcluded, tc.nowExcluded); got != tc.want {
+				t.Fatalf("onlyAddsTables = %v", got)
+			}
+		})
+	}
+}
+
 // freeSyncEvery is the Free plan's sync interval under s's catalog.
 // flooredKind is a kind that syncs no more often than floor (connector.IntervalFloor).
 type flooredKind struct {
@@ -2947,7 +3115,7 @@ func freeSyncEvery(t *testing.T, s *Service) time.Duration {
 
 // A connector of a kind that doesn't choose its tables may leave some out:
 // names its test lists, kept sorted and distinct, which a test and every
-// answer mark, and a save that changes them queues a full sync.
+// answer mark, and a save that changes them queues a sync.
 func TestConnectorExcludedTables(t *testing.T) {
 	ctx := ports.WithActor(context.Background(), person)
 	excluding := func(cfg *foundryv1.ConnectorConfig, tables ...string) *foundryv1.ConnectorConfig {
@@ -3085,7 +3253,7 @@ func TestConnectorExcludedTables(t *testing.T) {
 			t.Fatalf("replaced with %v, syncs %v", got, store.syncs)
 		}
 		store.syncs = nil
-		if got := update(excluding(stripeConfig(""))); got != nil || len(store.syncs) != 1 {
+		if got := update(excluding(stripeConfig(""))); got != nil || len(store.syncs) != 1 || store.syncs[0].Mode != foundrymodel.ConnectorSyncChanges {
 			t.Fatalf("cleared to %v, syncs %d", got, len(store.syncs))
 		}
 	})
