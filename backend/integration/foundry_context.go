@@ -54,6 +54,7 @@ func (s *Service) GetFoundryContext(
 	// Ask and read_graph answer from the current load, so its version is the one to describe;
 	// with nothing loaded, the current version is what a load would hold. A grantee reads only
 	// the version of the load its grants cover, so one with no load is told nothing more.
+	grantee := identity.IsGrantee != nil && identity.IsGrantee(ctx)
 	versionID := ontology.GetOntology().GetCurrentVersionId()
 	if loadID := ontology.GetOntology().GetCurrentLoad().GetId(); loadID != "" {
 		load, err := s.Foundry.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: ws, OntologyId: id, Id: loadID})
@@ -61,7 +62,7 @@ func (s *Service) GetFoundryContext(
 			return GetFoundryContextOutput{}, 0, FoundryError(err)
 		}
 		versionID = load.GetLoad().GetVersionId()
-	} else if identity.IsGrantee != nil && identity.IsGrantee(ctx) {
+	} else if grantee {
 		return out, 1, nil
 	}
 	if versionID == "" {
@@ -71,7 +72,7 @@ func (s *Service) GetFoundryContext(
 	if err != nil {
 		return GetFoundryContextOutput{}, 0, FoundryError(err)
 	}
-	version := s.FoundryVersion(ws, id, response.GetVersion(), false)
+	version := s.foundryVersion(ws, id, response.GetVersion(), false, grantee)
 	out.Version = &version
 	// FoundryVersion leaves the draft out of what it returns; the example questions are only there.
 	definition := response.GetVersion().GetDefinition().AsMap()

@@ -750,8 +750,8 @@ func (e apolloError) text() string {
 // query). A rejected key is an AuthError, a deactivated workspace a
 // refusal for good; a minute's rate limit and Apollo's platform limit are
 // waited out, an hour's or a day's refused at once with when it lifts; a
-// server error is asked again. Any other answer comes back as it is, with
-// its header.
+// server error or a dropped connection (resend) is asked again. Any other
+// answer comes back as it is, with its header.
 func (c *apolloClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, http.Header, []byte, error) {
 	endpoint, ok := apolloEndpoints[path]
 	if !ok || endpoint.method != method {
@@ -790,8 +790,12 @@ func (c *apolloClient) do(ctx context.Context, method, path string, query url.Va
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		readOnly(req) // every POST here is a search
 		res, err := c.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			// The URL holds no secret, but an error never names more than it must.
 			var ue *url.Error
 			if errors.As(err, &ue) {
@@ -802,6 +806,9 @@ func (c *apolloClient) do(ctx context.Context, method, path string, query url.Va
 		out, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, nil, refused(err, "could not read Apollo's answer; try again")
 		}
 		status, header := res.StatusCode, res.Header

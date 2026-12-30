@@ -34,8 +34,9 @@ const (
 
 // mysqlBinlogCursor is a binlog-reading connector's change cursor.
 type mysqlBinlogCursor struct {
-	File   string `json:"file"`
-	Offset uint32 `json:"offset"`
+	Version int    `json:"version,omitempty"`
+	File    string `json:"file"`
+	Offset  uint32 `json:"offset"`
 	// GTID is the executed GTID set, kept when gtid_mode is ON; reads then start
 	// from it, so the place survives a failover to a server with the same history.
 	GTID string         `json:"gtid,omitempty"`
@@ -207,7 +208,7 @@ func (k *mysqlKind) startBinlog(ctx context.Context, s DatabaseSettings, src Sou
 	if err != nil {
 		return Start{}, mysqlReplicationFailure(err)
 	}
-	cursor, err := json.Marshal(mysqlBinlogCursor{File: pos.File, Offset: pos.Offset, GTID: pos.GTID,
+	cursor, err := json.Marshal(mysqlBinlogCursor{Version: mysqlCursorVersion, File: pos.File, Offset: pos.Offset, GTID: pos.GTID,
 		CDC: mysqlCDCStatus{Position: pos.String()}})
 	return Start{Cursor: cursor}, err
 }
@@ -235,7 +236,7 @@ func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src S
 	if err != nil {
 		return nil, connectFailure(err)
 	}
-	r := newMySQLKeyRead(db, s.Database, w, tables, columns)
+	r := newMySQLKeyRead(db, s.Database, w, tables, columns, prev.Version)
 	selected := map[string]bool{}
 	for _, t := range tables {
 		selected[t.Name] = true
@@ -266,7 +267,7 @@ func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src S
 			}
 		}
 	}
-	next := mysqlBinlogCursor{File: target.File, Offset: target.Offset, GTID: target.GTID, CDC: prev.CDC}
+	next := mysqlBinlogCursor{Version: mysqlCursorVersion, File: target.File, Offset: target.Offset, GTID: target.GTID, CDC: prev.CDC}
 	next.CDC.Position = target.String()
 	if r.lastReset != "" {
 		now := time.Now().UTC()
@@ -477,8 +478,9 @@ func (k *mysqlKind) probeReplica(ctx context.Context, s DatabaseSettings, passwo
 // binlog's table ids, and the keys each table changed.
 // newMySQLKeyRead starts a log read of tables, the binlog's or a VStream's:
 // each table is followed by its primary key, and one without a key whose
-// values the reader can turn into a full read's JSON is read in full.
-func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table, columns map[string][]mysqlColumn) *mysqlBinlogRead {
+// values the reader can turn into a full read's JSON is read in full, as is
+// one whose rows an earlier release read, by the cursor's version (mysqlOldRows).
+func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table, columns map[string][]mysqlColumn, version int) *mysqlBinlogRead {
 	r := &mysqlBinlogRead{db: db, database: database, w: w, tables: map[string]*mysqlFollowed{}, maps: map[uint64]*mysqlMapped{}}
 	for _, t := range tables {
 		f := &mysqlFollowed{name: t.Name, columns: columns[t.Name], pending: map[string]mysqlChangedKey{}}
@@ -494,8 +496,11 @@ func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table
 				}
 			}
 		}
-		if len(f.key) != len(t.PrimaryKey) {
+		switch {
+		case len(f.key) != len(t.PrimaryKey):
 			r.reset(f, "key type", "")
+		case mysqlOldRows(version, f.columns):
+			r.reset(f, "bit values", "its BIT columns are now read as true or false, or as numbers")
 		}
 	}
 	return r
@@ -542,9 +547,9 @@ func (r *mysqlBinlogRead) following() bool {
 	return false
 }
 
-// reset reads the table in full this sync. A status names the change the
-// customer made, for the connector's CDC status; empty for a table that is
-// never followed.
+// reset reads the table in full this sync. A status names what changed, by
+// the customer or in how Helix reads the table, for the connector's CDC
+// status; empty for a table that is never followed.
 func (r *mysqlBinlogRead) reset(f *mysqlFollowed, reason, status string) {
 	if f.reset {
 		return
@@ -709,7 +714,6 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 	if f.reset || len(f.pending) == 0 {
 		return nil
 	}
-	names := mysqlColumnNames(f.columns)
 	keyNames := make([]string, len(f.key))
 	for i, c := range f.key {
 		keyNames[i] = mysqlIdentifier(c.Name)
@@ -731,7 +735,7 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 			where = " WHERE (" + strings.Join(keyNames, ",") + ")"
 		}
 		found := map[string]bool{}
-		err := sqlRows(ctx, r.db, mysqlRowSelect(f.name, names)+where+" IN ("+strings.Join(tuples, ",")+")", args, func(rows *sql.Rows) error {
+		err := sqlRows(ctx, r.db, mysqlRowSelect(f.name, f.columns)+where+" IN ("+strings.Join(tuples, ",")+")", args, func(rows *sql.Rows) error {
 			var row []byte
 			if err := rows.Scan(&row); err != nil {
 				return err

@@ -69,7 +69,7 @@ func mysqlOneRead(t *testing.T, database, table string, key ...string) map[strin
 		t.Fatal(err)
 	}
 	out := map[string]string{}
-	if err := sqlRows(context.Background(), db, mysqlRowSelect(table, mysqlColumnNames(columns[table])), nil, func(r *sql.Rows) error {
+	if err := sqlRows(context.Background(), db, mysqlRowSelect(table, columns[table]), nil, func(r *sql.Rows) error {
 		var row []byte
 		if err := r.Scan(&row); err != nil {
 			return err
@@ -184,7 +184,11 @@ CREATE TABLE timestamp_primary (at TIMESTAMP PRIMARY KEY);`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return mysqlColumnNames(key)
+		var names []string
+		for _, c := range key {
+			names = append(names, c.Name)
+		}
+		return names
 	}
 	for table, want := range map[string][]string{
 		"primary_and_unique": {"id"},
@@ -213,7 +217,7 @@ func TestMySQLPagesTooLarge(t *testing.T) {
 	key := []mysqlColumn{{Name: "id", DataType: "int"}}
 	read := func(q queryer) ([]string, error) {
 		var keys []string
-		err := mysqlPages(ctx, q, "customers", []string{"id", "email"}, key, "", nil, func(row []byte) error {
+		err := mysqlPages(ctx, q, "customers", []mysqlColumn{{Name: "id"}, {Name: "email"}}, key, "", nil, func(row []byte) error {
 			keys = append(keys, mysqlKeyOf(t, row, []string{"id"}))
 			return nil
 		})
@@ -253,7 +257,7 @@ func TestMySQLPagesTooLarge(t *testing.T) {
 	t.Run("filters with where and its arguments", func(t *testing.T) {
 		smallPages(t, 3)
 		var keys []string
-		err := mysqlPages(ctx, db, "customers", []string{"id"}, key, "`id` % ? = 0", []any{5}, func(row []byte) error {
+		err := mysqlPages(ctx, db, "customers", key, key, "`id` % ? = 0", []any{5}, func(row []byte) error {
 			keys = append(keys, mysqlKeyOf(t, row, []string{"id"}))
 			return nil
 		})
@@ -267,12 +271,12 @@ func TestMySQLPagesTooLarge(t *testing.T) {
 	t.Run("stops at the writer's error", func(t *testing.T) {
 		smallPages(t, 3)
 		stop := errors.New("writer full")
-		if err := mysqlPages(ctx, db, "customers", []string{"id"}, key, "", nil, func([]byte) error { return stop }); !errors.Is(err, stop) {
+		if err := mysqlPages(ctx, db, "customers", key, key, "", nil, func([]byte) error { return stop }); !errors.Is(err, stop) {
 			t.Fatalf("err = %v, want the writer's", err)
 		}
 	})
 	t.Run("refuses a read without a key", func(t *testing.T) {
-		if err := mysqlPages(ctx, db, "customers", []string{"id"}, nil, "", nil, func([]byte) error { return nil }); err == nil {
+		if err := mysqlPages(ctx, db, "customers", key, nil, "", nil, func([]byte) error { return nil }); err == nil {
 			t.Fatal("paged a read without a key")
 		}
 	})

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,6 +65,7 @@ func (r whaleRequest) report() string {
 type fakeWhale struct {
 	rows     map[string][]string
 	replyCap int
+	mu       sync.Mutex // guards requests while a query that timed out is asked again
 	requests []whaleRequest
 	// before, when set, may answer a request itself (true) or change the rows.
 	before func(w http.ResponseWriter, r whaleRequest) bool
@@ -80,7 +82,9 @@ func (f *fakeWhale) kind(t *testing.T) *tripleWhaleKind {
 		if strings.Contains(req.Query, "linear_weight") {
 			t.Errorf("asked for a column Pixel Orders doesn't document: %s", req.Query)
 		}
+		f.mu.Lock()
 		f.requests = append(f.requests, req)
+		f.mu.Unlock()
 		if f.before != nil && f.before(w, req) {
 			return
 		}

@@ -1384,6 +1384,8 @@ export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
   tables?: string[];
+  // Also read the PDF of each voucher and invoice as a document.
+  files?: boolean;
 };
 /**
  * v1DealhubConnectorConfig: a DealHub CPQ instance: quotes with their line
@@ -1698,7 +1700,7 @@ export type ShopifyConnectorConfig = {
   // Write-only: the app's Client secret, or the custom app's Admin API
   // access token.
   apiKey?: string;
-  // First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
+  // First day of the ShopifyQL reports in the store's time zone, YYYY-MM-DD. Blank defaults to two years back.
   historyStart?: string;
   // Also sync sales: one row per sale of every order's agreements.
   sales?: boolean;

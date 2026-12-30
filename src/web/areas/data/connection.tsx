@@ -212,6 +212,8 @@ function details(
       },
     );
   }
+  if (config && "sevdesk" in config && config.sevdesk.files)
+    items.push({ label: "Documents", value: "Receipt and invoice PDFs" });
   if (config && "granola" in config)
     items.push({
       label: "Documents",
