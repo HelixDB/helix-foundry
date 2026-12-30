@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/config"
 )
 
 // sevdeskOverlap is how far a cursor reaches back before the read that set
@@ -138,7 +140,11 @@ func (k *sevdeskKind) Changes(ctx context.Context, src Source, tables []Table, c
 		if len(follow) == 0 {
 			continue
 		}
-		if err := k.follow(ctx, c, f, follow, since, w); err != nil {
+		var files *sevdeskFiles
+		if settings.Files {
+			files = sevdeskFilesOf(f.parent)
+		}
+		if err := k.follow(ctx, c, f, follow, since, w, files); err != nil {
 			return nil, err
 		}
 	}
@@ -147,7 +153,7 @@ func (k *sevdeskKind) Changes(ctx context.Context, src Source, tables []Table, c
 
 // follow writes f's changes since to the tables of follow, which holds
 // f's parent, its child or both.
-func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFollow, follow []string, since time.Time, w ChangeWriter) error {
+func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFollow, follow []string, since time.Time, w ChangeWriter, files *sevdeskFiles) error {
 	parent, _ := sevdeskTableNamed(f.parent)
 	query := maps.Clone(parent.query)
 	if query == nil {
@@ -178,12 +184,28 @@ func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFol
 			changed = append(changed, fmt.Sprint(row["id"]))
 		}
 		if writeParent {
+			if files != nil {
+				files.add(row)
+			}
 			return w.Upsert(f.parent, row)
 		}
 		return nil
 	})
 	if err := r.windowed(ctx, query); err != nil {
 		return err
+	}
+	if files != nil {
+		downloads := 0
+		for _, file := range files.files {
+			if file.path != "" {
+				downloads++
+			}
+		}
+		if downloads > config.MaxDocumentsPerStream {
+			w.Reset(f.parent, "too many files changed since the last sync")
+		} else if err := c.offer(ctx, files, w); err != nil {
+			return err
+		}
 	}
 	child, _ := sevdeskTableNamed(f.child)
 	column := snakeCase(f.ref) + "_id"

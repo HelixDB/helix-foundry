@@ -35,9 +35,6 @@ const (
 	failStreak = 10
 	// haltFor is how long a refused key or credits halt the provider.
 	haltFor = 15 * time.Minute
-	// maxLeaseOwner is the longest lease owner a step's row keeps
-	// (foundry_load_enrichments.lease_owner).
-	maxLeaseOwner = 64
 	// lateFor is how long past its deadline and the grace a step that keeps
 	// failing is tried again, a lease apart, before it ends failed. Its load
 	// no longer waits for it, and it holds no running slot, but its late
@@ -124,11 +121,7 @@ type Worker struct {
 // A step's first claim records how long it waited for one (claim_wait):
 // once per step, as a reclaim keeps claimed_at.
 func (w *Worker) Claim(ctx context.Context) (*model.FoundryLoadEnrichment, error) {
-	owner := id.New() + "@" + w.WorkerID
-	if len(owner) > maxLeaseOwner { // keep the ULID, and the end of host:pid that tells pods apart
-		owner = owner[:27] + owner[len(owner)-(maxLeaseOwner-27):]
-	}
-	step, first, err := w.DB.ClaimFoundryLoadEnrichment(ctx, owner, string(w.Cfg.Provider), w.Cfg.Lease, w.Cfg.LoadWait, w.Cfg.Grace, w.Cfg.MaxRunning)
+	step, first, err := w.DB.ClaimFoundryLoadEnrichment(ctx, id.NewLeaseOwner(w.WorkerID), string(w.Cfg.Provider), w.Cfg.Lease, w.Cfg.LoadWait, w.Cfg.Grace, w.Cfg.MaxRunning)
 	if err != nil {
 		return nil, err
 	}

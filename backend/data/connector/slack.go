@@ -1496,7 +1496,8 @@ func (k *slackKind) client(secret string) *slackClient {
 }
 
 // appClient calls Slack's Web API through app's caller, paced as a token's
-// calls are, and retrying a rate limit or an outage as fetch does.
+// calls are, and retrying a rate limit, an outage or a dropped connection
+// as fetch does.
 func (k *slackKind) appClient(app *SlackApp) *slackClient {
 	pace := slackPace()
 	return &slackClient{app: true, ours: slackOurs(*app, k.helixAppID), send: func(ctx context.Context, method string, query url.Values) (int, http.Header, []byte, error) {
@@ -1505,8 +1506,15 @@ func (k *slackKind) appClient(app *SlackApp) *slackClient {
 				return 0, nil, nil, err
 			}
 			status, header, body, err := app.Caller.Call(ctx, method, query)
-			if err != nil || status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries || longWait(ctx, header.Get("Retry-After")) {
-				return status, header, body, err
+			if err != nil {
+				// a call is a GET, though its caller holds the request
+				if err = resend(ctx, &http.Request{Method: http.MethodGet}, attempt, err); err == nil {
+					continue
+				}
+				return 0, nil, nil, err
+			}
+			if status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries || longWait(ctx, header.Get("Retry-After")) {
+				return status, header, body, nil
 			}
 			select {
 			case <-ctx.Done():

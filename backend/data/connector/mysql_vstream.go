@@ -87,8 +87,9 @@ type vstreamShard struct {
 
 // mysqlVStreamCursor is a VStream-reading connector's change cursor.
 type mysqlVStreamCursor struct {
-	VGTID []vstreamShard `json:"vgtid"`
-	CDC   mysqlCDCStatus `json:"cdc"`
+	Version int            `json:"version,omitempty"`
+	VGTID   []vstreamShard `json:"vgtid"`
+	CDC     mysqlCDCStatus `json:"cdc"`
 }
 
 // vstreamPosition is a VGTID as the connector's CDC status shows it.
@@ -251,7 +252,7 @@ func (k *mysqlKind) startVStream(ctx context.Context, gate *vtgateTarget, s Data
 	if err != nil {
 		return Start{}, vstreamFailure(err)
 	}
-	cursor, err := json.Marshal(mysqlVStreamCursor{VGTID: vgtid, CDC: mysqlCDCStatus{Position: vstreamPosition(vgtid)}})
+	cursor, err := json.Marshal(mysqlVStreamCursor{Version: mysqlCursorVersion, VGTID: vgtid, CDC: mysqlCDCStatus{Position: vstreamPosition(vgtid)}})
 	return Start{Cursor: cursor}, err
 }
 
@@ -276,7 +277,7 @@ func (k *mysqlKind) vstreamChanges(ctx context.Context, gate *vtgateTarget, s Da
 	if err != nil {
 		return nil, connectFailure(err)
 	}
-	r := newMySQLKeyRead(db, keyspace, w, tables, columns)
+	r := newMySQLKeyRead(db, keyspace, w, tables, columns, prev.Version)
 	target, err := k.vstreamCurrent(ctx, gate, s, src.Secret)
 	if err != nil {
 		return nil, vstreamFailure(err)
@@ -302,7 +303,7 @@ func (k *mysqlKind) vstreamChanges(ctx context.Context, gate *vtgateTarget, s Da
 			}
 		}
 	}
-	next := mysqlVStreamCursor{VGTID: at, CDC: prev.CDC}
+	next := mysqlVStreamCursor{Version: mysqlCursorVersion, VGTID: at, CDC: prev.CDC}
 	next.CDC.Position = vstreamPosition(at)
 	if r.lastReset != "" {
 		now := time.Now().UTC()

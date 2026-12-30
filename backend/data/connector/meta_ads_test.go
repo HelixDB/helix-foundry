@@ -62,10 +62,11 @@ type metaFake struct {
 	insights   []map[string]any
 	// stats are each pixel's stats, by hour; catalogs each product
 	// catalog by id, and items each catalog's items.
-	stats    map[string][]map[string]any
-	catalogs map[string]map[string]any
-	items    map[string][]map[string]any
-	pageSize int
+	stats     map[string][]map[string]any
+	statsPage func(url.Values)
+	catalogs  map[string]map[string]any
+	items     map[string][]map[string]any
+	pageSize  int
 	// status says a run's state at each poll; nil completes it at the second.
 	status func(run *metaRun) (state string, code, subcode int)
 	// start answers a report's start instead of the fake, when it returns a status.
@@ -212,6 +213,9 @@ func (f *metaFake) answer(method, path string, q, form url.Values) (int, string)
 	}
 	switch {
 	case method == http.MethodGet && len(parts) == 2 && parts[1] == "stats" && strings.HasPrefix(parts[0], "px"):
+		if f.statsPage != nil {
+			f.statsPage(q)
+		}
 		return f.page(f.stats[parts[0]], q)
 	case method == http.MethodGet && len(parts) == 1 && f.catalogs[parts[0]] != nil:
 		b, _ := json.Marshal(f.catalogs[parts[0]])

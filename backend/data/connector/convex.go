@@ -811,6 +811,7 @@ func (c *convexClient) page(ctx context.Context, cursor string, selection map[st
 		}
 		req.Header = c.header()
 		req.Header.Set("Content-Type", "application/json")
+		readOnly(req)
 		var status int
 		var retryAfter string
 		var failure error
@@ -836,6 +837,9 @@ func (c *convexClient) page(ctx context.Context, cursor string, selection map[st
 			raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 			res.Body.Close()
 			if err != nil {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
 				return nil, c.unreachable(err)
 			}
 			status, retryAfter = res.StatusCode, res.Header.Get("Retry-After")

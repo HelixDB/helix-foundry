@@ -99,11 +99,20 @@ ORDER BY INDEX_NAME='PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX`, []any{database, t
 	return nil, nil
 }
 
-// mysqlRowObject is the expression that encodes a row of columns as MySQL's JSON object.
-func mysqlRowObject(columns []string) string {
+// mysqlRowObject is the expression that encodes a row of columns as MySQL's
+// JSON object. MySQL would write a BIT as base64 of its bytes, so a BIT(1) is
+// compared, which gives true or false, and a wider one read as its number.
+func mysqlRowObject(columns []mysqlColumn) string {
 	pairs := make([]string, len(columns))
 	for i, c := range columns {
-		pairs[i] = "'" + strings.ReplaceAll(strings.ReplaceAll(c, `\`, `\\`), "'", `\'`) + "', " + mysqlIdentifier(c)
+		value := mysqlIdentifier(c.Name)
+		switch {
+		case c.Bool:
+			value += " = 1"
+		case c.DataType == "bit":
+			value += " + 0"
+		}
+		pairs[i] = "'" + strings.ReplaceAll(strings.ReplaceAll(c.Name, `\`, `\\`), "'", `\'`) + "', " + value
 	}
 	return "JSON_OBJECT(" + strings.Join(pairs, ", ") + ")"
 }
@@ -114,7 +123,7 @@ func mysqlRowObject(columns []string) string {
 // so a page refused part way, or as too large, is read again from there at
 // half the size, and no row is handed on twice. One row too large to send
 // alone is an error.
-func mysqlPages(ctx context.Context, q queryer, table string, columns []string, by []mysqlColumn,
+func mysqlPages(ctx context.Context, q queryer, table string, columns, by []mysqlColumn,
 	where string, args []any, each func(row []byte) error) error {
 	if len(by) == 0 {
 		return errors.New("mysql: a paged read needs a key")

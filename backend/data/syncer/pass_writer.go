@@ -22,7 +22,11 @@ type passWriter struct {
 	table string
 	err   error
 	kept  []snapshot.Where
-	short string
+	// short is what the source counts beyond this read, and uncounted that
+	// its count couldn't be read (connector.Shortfaller).
+	short            string
+	uncounted        bool
+	countUnavailable bool
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -33,6 +37,8 @@ type passWriter struct {
 	// (KeepUnwrittenOf).
 	before        time.Time
 	beforeColumns []string
+	beforeScope   string
+	beforeValues  map[string]time.Time
 	parent        *passWriter
 	parentColumn  string
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
@@ -49,6 +55,9 @@ type passWriter struct {
 
 // Short keeps what the source counts beyond this read (connector.Shortfaller).
 func (w *passWriter) Short(why string) { w.short = why }
+
+// Uncounted keeps that nothing says whether this read is short.
+func (w *passWriter) Uncounted(unavailable bool) { w.uncounted, w.countUnavailable = true, unavailable }
 
 // FailTable stops this table alone, as a limit does (connector.TableFailer):
 // limitFailure reads err once the pass ends. A writer that already met a
@@ -95,6 +104,18 @@ func (w *passWriter) KeepUnwrittenBefore(at time.Time, columns ...string) error 
 		return err
 	}
 	w.before, w.beforeColumns = at, columns
+	return nil
+}
+
+// KeepUnwrittenBeforeFor keeps old rows before the cutoff for their scope
+// value. The caller fills cutoffs during the read; keepStored uses it after.
+func (w *passWriter) KeepUnwrittenBeforeFor(column, scope string, cutoffs map[string]time.Time) error {
+	if err := w.KeepUnwritten(); err != nil {
+		return err
+	}
+	w.beforeColumns = []string{column}
+	w.beforeScope = scope
+	w.beforeValues = cutoffs
 	return nil
 }
 
@@ -151,14 +172,26 @@ func (w *passWriter) keep(err error) error {
 
 // discard takes the rows of a table a pass reads that an earlier attempt
 // of the sync already published: read from the source all the same.
-type discard struct{ progress *progress }
+type discard struct {
+	progress         *progress
+	short            string
+	uncounted        bool
+	countUnavailable bool
+}
 
-func (d discard) Write(map[string]any) error { d.progress.read(); return nil }
+func (d *discard) Write(map[string]any) error { d.progress.read(); return nil }
 
-func (d discard) WriteJSON([]byte) error { d.progress.read(); return nil }
+func (d *discard) WriteJSON([]byte) error { d.progress.read(); return nil }
+
+// Short keeps the shortfall: the earlier attempt's own is gone with it, and
+// what it published may miss the same rows (connector.Shortfaller).
+func (d *discard) Short(why string) { d.short = why }
+
+// Uncounted keeps that nothing says whether what was published is short.
+func (d *discard) Uncounted(unavailable bool) { d.uncounted, d.countUnavailable = true, unavailable }
 
 // FailTable drops nothing: the table is already published.
-func (d discard) FailTable(*connector.TableLimitError) error { return nil }
+func (d *discard) FailTable(*connector.TableLimitError) error { return nil }
 
 // keepRows copies into pw the rows of table's last snapshot that its read
 // kept (connector.RowKeeper), or every one it didn't write
@@ -234,7 +267,18 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // kept (KeepUnwrittenOf); with neither, every one.
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	switch {
-	case !w.before.IsZero():
+	case !w.before.IsZero() || w.beforeValues != nil:
+		before := w.before
+		if w.beforeValues != nil {
+			var value string
+			if err := json.Unmarshal(fields[w.beforeScope], &value); err != nil {
+				return false, nil
+			}
+			var ok bool
+			if before, ok = w.beforeValues[value]; !ok {
+				return false, nil
+			}
+		}
 		for _, column := range w.beforeColumns {
 			var text string
 			if json.Unmarshal(fields[column], &text) != nil {
@@ -243,9 +287,9 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 			at, err := connector.ParseRowTime(text)
 			if err != nil {
 				// A date is that day in the window's timezone, which before carries.
-				at, err = time.ParseInLocation(time.DateOnly, text, w.before.Location())
+				at, err = time.ParseInLocation(time.DateOnly, text, before.Location())
 			}
-			if err == nil && at.Before(w.before) {
+			if err == nil && at.Before(before) {
 				return true, nil
 			}
 		}

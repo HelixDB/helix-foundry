@@ -46,6 +46,7 @@ import type {
   BigQueryConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
+  SevdeskConnectorConfig,
   PowerBIConnectorConfig,
   ShopifyConnectorConfig,
   ClayConnectorConfig,
@@ -2406,9 +2407,14 @@ export type ConnectionForm =
         | "attio"
         | "hubspot"
         | "mollie"
-        | "sevdesk"
         | "apollo";
       apiKey: string;
+    }
+  | {
+      kind: "sevdesk";
+      apiKey: string;
+      // Also read the vouchers' and invoices' PDFs as documents.
+      files?: boolean;
     }
   | {
       kind: "triple_whale";
@@ -2422,6 +2428,8 @@ export type ConnectionForm =
       // YYYY-MM-DD; blank is a year before the connection is made.
       historyStart: string;
       campaigns: boolean;
+      orderCosts: boolean;
+      adBids: boolean;
     }
   | {
       kind: "granola";
@@ -2879,6 +2887,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         timezone: "",
         historyStart: "",
         campaigns: false,
+        orderCosts: false,
+        adBids: false,
       };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -3299,6 +3309,8 @@ export function formFromConfig(
         timezone: tw.timezone || "",
         historyStart: tw.historyStart || "",
         campaigns: !!tw.campaigns,
+        orderCosts: !!tw.orderCosts,
+        adBids: !!tw.adBids,
       };
     }
     case "klaviyo": {
@@ -3324,6 +3336,10 @@ export function formFromConfig(
         breakdowns: m.breakdowns || [],
         catalogIds: (m.catalogIds || []).join("\n"),
       };
+    }
+    case "sevdesk": {
+      const sv = (config as { sevdesk: SevdeskConnectorConfig }).sevdesk;
+      return sv.files ? { ...form, files: true } : form;
     }
     case "granola":
       return {
@@ -4195,6 +4211,8 @@ export function toConfig(
           timezone: form.timezone.trim(),
           ...(form.historyStart ? { historyStart: form.historyStart } : {}),
           ...(form.campaigns ? { campaigns: true } : {}),
+          ...(form.orderCosts ? { orderCosts: true } : {}),
+          ...(form.adBids ? { adBids: true } : {}),
         },
       };
     case "sevdesk":
@@ -4202,6 +4220,7 @@ export function toConfig(
         sevdesk: {
           apiKey: form.apiKey.trim(),
           ...(tables.length ? { tables } : {}),
+          ...(form.files ? { files: true } : {}),
         },
       };
     case "dealhub":

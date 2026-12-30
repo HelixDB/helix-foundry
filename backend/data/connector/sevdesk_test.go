@@ -40,16 +40,25 @@ type sevdeskAccount struct {
 	// uncounted paths answer no total.
 	uncounted map[string]bool
 	// one answers a path of one row by id (AccountDatev/{id}), which no
-	// list need hold; any other such path is not found.
+	// list need hold; any other such path but a listed invoice's is not found.
 	one map[string]map[string]any
+	// answers answers a path as given, whatever the lists hold.
+	answers map[string]sevdeskAnswered
 	// limited and failing answer the next requests 429 and 500.
 	limited, failing int
 	// nullBalance answers every balance null.
 	nullBalance bool
+	// files answers a download path with that content.
+	files map[string]string
 	// before runs before each list answer, under the lock: a test edits the
 	// account mid-read there.
 	before func(path string, query url.Values)
 	calls  []string
+}
+
+type sevdeskAnswered struct {
+	status int
+	body   any
 }
 
 func newSevdeskAccount(t *testing.T) *sevdeskAccount {
@@ -132,6 +141,14 @@ func (a *sevdeskAccount) serve() string {
 		if a.before != nil {
 			a.before(path, q)
 		}
+		if given, ok := a.answers[path]; ok {
+			answer(given.status, given.body)
+			return
+		}
+		if file, ok := a.files[path]; ok {
+			answer(http.StatusOK, map[string]any{"objects": map[string]any{"content": []byte(file)}})
+			return
+		}
 		// A balance is the sum of the account's transactions to the day.
 		if m := sevdeskBalancePathRE.FindStringSubmatch(path); m != nil {
 			if q.Get("date") == "" {
@@ -156,6 +173,14 @@ func (a *sevdeskAccount) serve() string {
 		if row, ok := a.one[path]; ok {
 			answer(http.StatusOK, map[string]any{"objects": []any{row}})
 			return
+		}
+		if id, ok := strings.CutPrefix(path, "/Invoice/"); ok {
+			for _, row := range a.lists["/Invoice"] {
+				if fmt.Sprint(row["id"]) == id {
+					answer(http.StatusOK, map[string]any{"objects": []any{row}})
+					return
+				}
+			}
 		}
 		if sevdeskOnePathRE.MatchString(path) {
 			answer(http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found"}})
