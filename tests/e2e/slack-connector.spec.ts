@@ -279,6 +279,12 @@ test("says when Slack held back events, days may miss messages, and the app was 
   await expect(
     page.getByRole("button", { name: "Add to Slack" }),
   ).toBeVisible();
+  // Its connection and the form say so at once, without a reload.
+  await expect(page.getByRole("main")).toContainText("Removed from Slack");
+  await page.getByRole("link", { name: "Connect Slack" }).click();
+  await expect(
+    addData(page).getByRole("button", { name: "Add Helix Foundry to Slack" }),
+  ).toBeVisible();
   await page.goto(`/data/connections/${id}`);
   const gone = page.getByRole("alert").filter({
     hasText: "Its data is frozen as of its last sync",

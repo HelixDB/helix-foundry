@@ -298,6 +298,11 @@ func (s *memStore) Get(_ context.Context, id string) (ports.Database, error) {
 	return *s.tenant, nil
 }
 
+// List is the API's alone: nothing here lists databases.
+func (*memStore) List(context.Context, []string) (map[string]ports.Database, error) {
+	return nil, errors.New("unexpected list of databases")
+}
+
 func (s *memStore) Live(ctx context.Context, id string) (ports.Database, error) {
 	return s.Get(ctx, id)
 }

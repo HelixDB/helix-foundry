@@ -2283,6 +2283,20 @@ message FoundryOntology {
   bool subgraph_scopes = 17;
   // Its live subgraph plan; unset with none, and for a grantee.
   FoundryOntologyLivePlan live_plan = 18;
+  // How often its database may be read; unset when unknown, when the
+  // database is deleted, and for a grantee or any other caller project_id
+  // is empty for.
+  FoundryOntologyQueryLimit query_limit = 19;
+}
+
+// FoundryOntologyQueryLimit is the rate the gateway allows a database, for
+// its workspace's plan: a token bucket every reader of the database shares.
+// The website paces its own reads by it.
+message FoundryOntologyQueryLimit {
+  // Tokens given back a second.
+  int32 requests_per_second = 1;
+  // The most tokens held: requests that may be sent at once.
+  int32 burst = 2;
 }
 
 message FoundryOntologyLastLoad {

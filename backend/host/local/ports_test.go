@@ -36,6 +36,20 @@ func TestDatabases(t *testing.T) {
 		t.Fatalf("absent: %v", err)
 	}
 
+	// List reads several as they are, leaving out what isn't there, with the
+	// pace the install's HelixDB is read at.
+	listed, err := dbs.List(ctx, []string{"t", "deleted", "nope"})
+	if err != nil || len(listed) != 2 || !listed["deleted"].Deleted {
+		t.Fatalf("list = %+v, %v", listed, err)
+	}
+	shop := listed["t"]
+	if shop.QueryLimit == nil || shop.QueryLimit.RequestsPerSecond != 20 || shop.QueryLimit.Burst != 40 {
+		t.Fatalf("query limit = %+v", shop.QueryLimit)
+	}
+	if shop.QueryLimit = nil; shop != want {
+		t.Fatalf("listed = %+v, want %+v", shop, want)
+	}
+
 	if got, err := dbs.Live(ctx, "t"); err != nil || got != want {
 		t.Fatalf("live = %+v, %v", got, err)
 	}
@@ -63,6 +77,9 @@ func TestDatabases(t *testing.T) {
 	broken := testDirectory()
 	broken.err = errors.New("db down")
 	dbs.Directory = broken
+	if _, err := dbs.List(ctx, []string{"t"}); err == nil {
+		t.Error("list, db down: no error")
+	}
 	if _, err := dbs.Live(ctx, "t"); status.Code(err) != codes.Internal {
 		t.Errorf("live, db down: %v", err)
 	}

@@ -183,6 +183,17 @@ type Database struct {
 	Deleted bool
 	// Retired is set once its lifecycle reads deleted; it may precede Deleted.
 	Retired bool
+	// QueryLimit is how often the host's gateway lets the database be read,
+	// for its workspace's plan as it is now; nil when unknown. Only List
+	// need set it.
+	QueryLimit *QueryLimit
+}
+
+// QueryLimit is a database's rate at its host's gateway, a token bucket all
+// its callers share: RequestsPerSecond refill it, up to Burst.
+type QueryLimit struct {
+	RequestsPerSecond int
+	Burst             int
 }
 
 // Databases resolves the databases ontologies are bound to.
@@ -190,6 +201,11 @@ type Databases interface {
 	// Get returns a database as it is now, deleted or not;
 	// store.ErrNotFound when there is none.
 	Get(ctx context.Context, tenantID string) (Database, error)
+	// List returns, by id, those of the databases there are, as they are
+	// now, deleted or not, each with its QueryLimit; an id with no database
+	// is left out. The app waits for it on every page (it lists a
+	// workspace's ontologies), so its reads must not grow with the ids.
+	List(ctx context.Context, tenantIDs []string) (map[string]Database, error)
 	// Live returns a database a new ontology may bind to. Its errors are gRPC
 	// statuses: NotFound when there is none or it is deleted,
 	// FailedPrecondition when it can take no new work (its project is

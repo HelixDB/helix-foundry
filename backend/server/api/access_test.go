@@ -119,6 +119,16 @@ func (s *accessStore) LiveOntologyPlan(_ context.Context, ontologyID string) (*f
 	return nil, foundrystore.ErrNotFound
 }
 
+func (s *accessStore) ListLiveOntologyPlans(_ context.Context, ontologyIDs []string) (map[string]*foundrymodel.OntologyPlan, error) {
+	out := map[string]*foundrymodel.OntologyPlan{}
+	for _, id := range ontologyIDs {
+		if p, ok := s.livePlans[id]; ok {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
 func (s *accessStore) SourceSharingFor(_ context.Context, _ string, reader *connector.Email) ([]foundrymodel.FoundrySourceSharing, error) {
 	if reader == nil {
 		return s.sharing["agent"], nil
@@ -644,7 +654,7 @@ func TestGranteeRejectsNoClaim(t *testing.T) {
 }
 
 func TestGranteeAdmission(t *testing.T) {
-	s, _ := accessService(t)
+	s, store := accessService(t)
 	conn, as := served(t, s)
 	client := foundryv1.NewFoundryServiceClient(conn)
 
@@ -665,19 +675,23 @@ func TestGranteeAdmission(t *testing.T) {
 				t.Fatalf("%q: %v", id, err)
 			}
 		}
+		for tenantID, database := range store.databases {
+			database.QueryLimit = &ports.QueryLimit{RequestsPerSecond: 5, Burst: 10}
+			store.databases[tenantID] = database
+		}
 		got, err := client.GetFoundryOntology(as(agent), &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		o := got.GetOntology()
 		if o.GetName() != "Billing" || o.GetCurrentLoad().GetId() != "load-1" || o.GetTenantId() != "" || o.GetProjectId() != "" ||
-			o.GetDatabaseName() != "" || o.GetCurrentVersionId() != "" || o.GetLastLoad() != nil || o.GetCounts() != nil {
+			o.GetDatabaseName() != "" || o.GetQueryLimit() != nil || o.GetCurrentVersionId() != "" || o.GetLastLoad() != nil || o.GetCounts() != nil {
 			t.Fatalf("a grantee sees %+v", o)
 		}
 	})
 	t.Run("the host's caller as before", func(t *testing.T) {
 		got, err := client.GetFoundryOntology(as(person), &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-3"})
-		if err != nil || got.GetOntology().GetTenantId() != "tenant-9" {
+		if err != nil || got.GetOntology().GetTenantId() != "tenant-9" || got.GetOntology().GetQueryLimit().GetRequestsPerSecond() != 5 {
 			t.Fatalf("%+v, %v", got, err)
 		}
 	})

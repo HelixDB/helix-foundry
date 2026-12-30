@@ -113,11 +113,12 @@ export function SlackInstalledPage() {
           return;
         }
         const ws = slack.workspaceId;
-        // The connector kinds carry the install too (the Slack form's setup).
+        // The connector kinds carry the install too (the Slack form's setup),
+        // under the connectors' key.
         if (ws)
           await Promise.all(
-            [slackKey(ws), [ws, "connector-kinds"], [ws, "connectors"]].map(
-              (queryKey) => qc.invalidateQueries({ queryKey }),
+            [slackKey(ws), [ws, "connectors"]].map((queryKey) =>
+              qc.invalidateQueries({ queryKey }),
             ),
           );
         const team = slack.install?.teamName || "Slack";

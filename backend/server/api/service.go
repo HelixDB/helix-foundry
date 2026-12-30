@@ -24,6 +24,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontology/drafting"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
+	"github.com/helixdb/helix-foundry/backend/pkg/lru"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	"github.com/helixdb/helix-foundry/backend/slack"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -39,6 +40,10 @@ type Service struct {
 	// loadDocuments keeps what a busy load made of its documents a few
 	// seconds, for the callers that poll it.
 	loadDocuments loadDocumentSets
+	// routes and definitions keep what reads of stored versions need of them
+	// (documentRoutes, readDefinitionOf), which never changes.
+	routes      *lru.Cache[keptRoutes]
+	definitions *lru.Cache[readDefinition]
 	// slackFeed holds the slots and installs of Slack's channel events.
 	slackFeed slackFeedIntake
 	// relay paces the calls linked installs make to Slack through it.
@@ -165,7 +170,7 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
-	s := &Service{deps: &runtimeDeps{
+	s := &Service{routes: lru.New[keptRoutes](keptVersionRoutes, nil), definitions: lru.New(keptDefinitionBytes, readDefinition.size), deps: &runtimeDeps{
 		Cfg: cfg, DB: d.DB, Plans: d.Plans, Catalog: catalog, ConnectorCatalog: connectorCatalog, ConnectorKeys: connectorKeys,
 		AI: aiDeployment, AIPlans: ai.NewPlans(d.Plans), Databases: d.Databases, Graph: d.Graph, People: d.People, Accounts: d.Accounts,
 		LocalAI: d.LocalAI, AgentSessions: d.AgentSessions, AgentHosts: d.AgentHosts, AgentHostURL: d.AgentHostURL,

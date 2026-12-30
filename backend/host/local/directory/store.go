@@ -433,6 +433,19 @@ func (s *Store) Tenant(ctx context.Context, id string) (Tenant, error) {
 	return scanTenant(s.db.QueryRowContext(ctx, `SELECT `+tenantColumns+` FROM tenants WHERE id = ?`, id))
 }
 
+// TenantsByID returns those of the databases there are, deleted ones too;
+// naming none reads nothing.
+func (s *Store) TenantsByID(ctx context.Context, ids []string) ([]Tenant, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return list(ctx, s.db, scanTenant, "tenants", tenantColumns, `id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, "", len(ids), args...)
+}
+
 // ListTenants lists up to limit of a project's databases, deleted ones too,
 // newest first, after the one with id after.
 func (s *Store) ListTenants(ctx context.Context, projectID, after string, limit int) ([]Tenant, error) {

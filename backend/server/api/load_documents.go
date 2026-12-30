@@ -10,7 +10,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -94,11 +93,7 @@ func (s *Service) foundryLoadDocumentSets(ctx context.Context, ontologyID string
 	}
 	var out []*foundryv1.FoundryLoadDocumentSet
 	if len(sets) > 0 {
-		var routes engine.DocumentRoutes
-		mappings, err := s.deps.DB.GetOntologyVersionMappings(ctx, ontologyID, load.GetVersionId())
-		if err == nil {
-			routes, err = engine.ParseDocumentRoutes(mappings)
-		}
+		routes, err := s.documentRoutes(ctx, ontologyID, load.GetVersionId())
 		if err != nil {
 			log.From(ctx).Warn("read document routes failed", "ontology", ontologyID, "version", load.GetVersionId(), "err", err)
 		}
