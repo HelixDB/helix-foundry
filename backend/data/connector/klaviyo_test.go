@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1351,6 +1352,58 @@ func TestKlaviyoSync(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestKlaviyoEventsPageTimeout(t *testing.T) {
+	klaviyoNoPace(t)
+	for _, tc := range []struct {
+		name     string
+		timeouts int32
+		wantIDs  []string
+	}{
+		{"resumes the same page", 1, []string{"first", "second"}},
+		{"stops after one retry", 2, []string{"first"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const first = "/api/events?include=attributions"
+			const second = "/api/events?include=attributions&page%5Bcursor%5D=next"
+			var firstCalls, secondCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.RequestURI() {
+				case first:
+					firstCalls.Add(1)
+					fmt.Fprintf(w, `{"data":[{"type":"event","id":"first"}],"links":{"next":%q}}`, "http://"+r.Host+second)
+				case second:
+					if secondCalls.Add(1) <= tc.timeouts {
+						<-r.Context().Done() // The client times out waiting for headers.
+						return
+					}
+					fmt.Fprint(w, `{"data":[{"type":"event","id":"second"}]}`)
+				default:
+					t.Errorf("unexpected request: %s", r.URL.RequestURI())
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			transport := server.Client().Transport.(*http.Transport).Clone()
+			transport.ResponseHeaderTimeout = 250 * time.Millisecond
+			defer transport.CloseIdleConnections()
+			k := &klaviyoKind{base: server.URL, http: &http.Client{Transport: transport}}
+
+			var ids []string
+			err := k.client(Source{Secret: klaviyoTestKey}).list(t.Context(), "/api/events",
+				url.Values{"include": {"attributions"}}, func(page klaviyoPage) error {
+					ids = append(ids, page.Data[0].ID)
+					return nil
+				})
+			if tc.timeouts == 1 && err != nil || tc.timeouts == 2 && !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("list error = %v", err)
+			}
+			if !slices.Equal(ids, tc.wantIDs) || firstCalls.Load() != 1 || secondCalls.Load() != 2 {
+				t.Errorf("ids = %v, first page requests = %d, second page requests = %d", ids, firstCalls.Load(), secondCalls.Load())
+			}
+		})
+	}
 }
 
 func TestKlaviyoErrors(t *testing.T) {
