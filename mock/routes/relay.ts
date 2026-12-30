@@ -26,8 +26,8 @@ import {
 import { foundryPrecondition } from "./ai";
 import { relayUnlinked, startRelayedSlackInstall } from "./slack";
 
-// Helix's Slack relay as the backend serves it (backend api/relay.go and
-// api/relay_local.go), in memory, at both ends.
+// Helix's Slack relay as the backend serves it (backend server/api/relay.go and
+// server/api/relay_local.go), in memory, at both ends.
 //
 // Hosted (no MOCK_LOCAL_TOKEN): an owner or admin authorizes a local
 // install's link on the site's /relay/link (POST .../relay-links:authorize:

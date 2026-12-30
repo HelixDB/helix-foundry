@@ -174,12 +174,13 @@ func (m *chatModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, erro
 		}
 		stop := StopEnd
 		switch {
+		case finish == "content_filter":
+			// Whatever it holds: a call it was writing isn't one to run.
+			stop = StopRefusal
 		case len(calls) > 0:
 			stop = StopToolUse
 		case finish == "length":
 			stop = StopMaxTokens
-		case finish == "content_filter":
-			stop = StopRefusal
 		}
 		yield(Stop{Reason: stop}, nil)
 	}

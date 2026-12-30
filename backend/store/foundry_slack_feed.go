@@ -72,8 +72,7 @@ func (s *mysqlDB) CreateSlackAppConnector(ctx context.Context, c *model.Connecto
 		return fmt.Errorf("create Slack app connector: it reads through the install, with no secret or account of its own")
 	}
 	c.SecretCiphertext, c.Pushed = []byte{}, true
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, c.WorkspaceID); err != nil {
 			return err
 		}
@@ -118,8 +117,7 @@ func (s *mysqlDB) UpdateSlackAppConnector(ctx context.Context, workspaceID, id s
 			return err
 		}
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -422,8 +420,7 @@ func (s *mysqlDB) AppendFoundrySlackFeed(ctx context.Context, installID string, 
 	}
 	var out model.SlackFeedAppended
 	var connectorID string
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		connectorID = ""
 		feed, live, err := tx.lockFoundrySlackFeedByInstall(ctx, installID)
 		switch {
@@ -504,8 +501,7 @@ func (s *mysqlDB) RecordFoundrySlackEventsLimited(ctx context.Context, installID
 	gap := model.SlackMinuteGap("", minute)
 	var out model.SlackFeedAppended
 	var connectorID string
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_slack_installs
 SET events_limited_at=GREATEST(COALESCE(events_limited_at, ?), ?) WHERE id=? AND revoked_at IS NULL`, gap.From, gap.From, installID); err != nil {
 			return err
@@ -735,8 +731,7 @@ func (s *mysqlDB) CommitFoundrySlackFold(ctx context.Context, fold model.SlackFo
 			return fmt.Errorf("a Slack fold drops channel %q's day %s, which it doesn't write", d.ChannelID, d.Day.Format(time.DateOnly))
 		}
 	}
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		feed, err := tx.lockLiveFoundrySlackFeed(ctx, fold.FeedID)
 		switch {
 		case errors.Is(err, ErrNotFound) || err == nil && (feed.FoldedSeq != fold.From || feed.LastSeq < fold.To):
@@ -837,8 +832,7 @@ func (s *mysqlDB) ForgetFoundrySlackObjects(ctx context.Context, feedID string, 
 	case err != nil:
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		for _, key := range keys {
 			if err := recordReplacedSnapshot(ctx, tx.db, workspaceID, connectorID, key); err != nil {
 				return err
@@ -915,8 +909,7 @@ ORDER BY f.id`)
 		if deleted += n; !f.deleting || deleted >= int64(limit) {
 			continue
 		}
-		err = s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
+		err = s.withTx(ctx, func(tx *mysqlDB) error {
 			n, err := tx.dropDeletingFoundrySlackFeed(ctx, f.id, int64(limit)-deleted)
 			deleted += n
 			return err
@@ -1014,8 +1007,7 @@ func (s *mysqlDB) JoinFoundrySlackChannels(ctx context.Context, feedID string, j
 		}
 	}
 	joined := 0
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		joined = 0
 		if _, err := tx.lockLiveFoundrySlackFeed(ctx, feedID); err != nil {
 			return err
@@ -1046,8 +1038,7 @@ ON DUPLICATE KEY UPDATE reason=VALUES(reason), latest=VALUES(latest), status='qu
 // the sweep, its coverage, windows and threads. The connector's rows and
 // documents of it are the syncer's to delete.
 func (s *mysqlDB) PurgeFoundrySlackChannel(ctx context.Context, feedID, channelID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		feed, err := tx.lockLiveFoundrySlackFeed(ctx, feedID)
 		if err != nil {
 			return err
@@ -1245,8 +1236,7 @@ WHERE feed_id=? AND channel_id=? AND thread_ts=? AND status='queued' AND page_cu
 		}
 	}
 	var connectorID string
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		connectorID = ""
 		feed, err := tx.lockLiveFoundrySlackFeed(ctx, feedID)
 		if err != nil {
@@ -1500,12 +1490,6 @@ WHERE install_id=? AND channel_id=? AND thread_ts=?`, at.UTC(), at.UTC(), instal
 }
 
 // --- SQL and scans ---
-
-// placeholderRows is n rows of width placeholders: "(?, ?), (?, ?)".
-func placeholderRows(n, width int) string {
-	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", width), ", ") + ")"
-	return strings.TrimSuffix(strings.Repeat(row+", ", n), ", ")
-}
 
 // prefixColumns qualifies each of a column list's names with prefix.
 func prefixColumns(prefix, columns string) string {

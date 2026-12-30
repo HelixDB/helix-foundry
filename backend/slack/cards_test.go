@@ -12,7 +12,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/integration"
-	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/slack"
 )
 
@@ -59,8 +59,8 @@ var cardsOf = map[string][]any{
 	"set_current_version": {
 		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2},
 		agent.SetCurrentVersionDisplay{Ontology: unnamed, Version: agent.VersionRef{ID: "ver_x"}},
-		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: []ontologyagent.DefinitionItem{
-			{Kind: ontologyagent.KindType, Name: "Shipment"}, {Kind: ontologyagent.KindProp, Name: "Person.country"}, {Kind: ontologyagent.KindEnrichment, Name: "people"}}},
+		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: []engine.DefinitionItem{
+			{Kind: engine.KindType, Name: "Shipment"}, {Kind: engine.KindProp, Name: "Person.country"}, {Kind: engine.KindEnrichment, Name: "people"}}},
 		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: removedMany()},
 	},
 	"create_load": {agent.CreateLoadDisplay{Ontology: sales, Version: v3}, agent.CreateLoadDisplay{Ontology: sales, Version: v3, Staged: true}},
@@ -150,10 +150,10 @@ var cardsOf = map[string][]any{
 }
 
 // removedMany is more than a card names: 14 rules.
-func removedMany() []ontologyagent.DefinitionItem {
-	out := make([]ontologyagent.DefinitionItem, 0, 14)
+func removedMany() []engine.DefinitionItem {
+	out := make([]engine.DefinitionItem, 0, 14)
 	for i := range 14 {
-		out = append(out, ontologyagent.DefinitionItem{Kind: ontologyagent.KindRule, Name: fmt.Sprintf("r%02d", i)})
+		out = append(out, engine.DefinitionItem{Kind: engine.KindRule, Name: fmt.Sprintf("r%02d", i)})
 	}
 	return out
 }

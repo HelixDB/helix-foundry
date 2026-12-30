@@ -10,9 +10,9 @@ import { versionFormat, type Format } from "./format";
 
 // How one version's definition differs from another's: what Make current's
 // confirmation lists as lost, and a version page's "Changes from vN". The
-// backend's ontologyagent.VersionDefinitionChanges reads definitions the same
+// backend's engine.VersionDefinitionChanges reads definitions the same
 // way for the Helix MCP (get_version's `changes`, set_current_version's
-// note); backend/ontologyagent/testdata/version_changes.json holds the cases
+// note); backend/ontology/engine/testdata/version_changes.json holds the cases
 // both check.
 
 /** Each kind in list order (DefinitionKind in wfe.ts), named one and many. */
@@ -238,7 +238,7 @@ export function changeGroups(
 
 /**
  * Items in a sentence, at most `most` of them named and the rest counted, as
- * the backend's ontologyagent.ItemsInWords words them.
+ * the backend's engine.ItemsInWords words them.
  *
  * @example
  * itemsInWords([{ kind: "type", name: "A" }, { kind: "rule", name: "late" }], 5); // "the type A and the rule late"
@@ -266,7 +266,7 @@ export function itemsInWords(
  * defines `removed`, deletes review decisions for good: set-current prunes
  * the decisions an agent draft no longer takes, those on a type or property
  * it doesn't define, and switching back doesn't bring them back (the
- * backend's ontologyagent.DropsDecisions). A Definition v1 prunes nothing.
+ * backend's engine.DropsDecisions). A Definition v1 prunes nothing.
  *
  * @example
  * dropsDecisions("agent_bundle", [{ kind: "prop", name: "Person.country" }]); // true

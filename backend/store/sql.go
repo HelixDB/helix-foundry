@@ -95,6 +95,31 @@ func toAnySlice(ids []string) []any {
 	return out
 }
 
+// lockByID locks table's rows that match which (with args), in id order,
+// until the transaction ends, and returns their ids. It finds them without
+// a lock, then locks them by primary key: a locking scan of another index
+// locks that index's entry before the row, where a write that holds the row
+// takes them the other way round, and locks the entries beside those it
+// wants, other workspaces' among them. A row that no longer matches once
+// locked is left out; one that came to match since the transaction first
+// read is missed, so the caller holds a lock that keeps any from doing so.
+func (s *mysqlDB) lockByID(ctx context.Context, table, which string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM `+table+` WHERE `+which, args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT id FROM `+table+` FORCE INDEX (PRIMARY)
+WHERE id IN (`+idPlaceholders(len(ids))+`) AND `+which+` ORDER BY id FOR UPDATE`, append(toAnySlice(ids), args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanStrings(rows)
+}
+
 type timeIDCursor struct {
 	CreatedAt time.Time `json:"created_at"`
 	ID        string    `json:"id"`
@@ -123,4 +148,61 @@ func decodeTimeIDCursor(token string) (timeIDCursor, error) {
 		return timeIDCursor{}, fmt.Errorf("%w: missing cursor fields", ErrInvalidPageToken)
 	}
 	return cursor, nil
+}
+
+// inTx runs fn in a transaction of its own, or, inside a host's (InTx), in
+// that one.
+func (s *mysqlDB) inTx(ctx context.Context, fn func(*mysqlDB) error) error {
+	if s.root == nil {
+		return fn(s)
+	}
+	return s.WithTx(ctx, func(txDB Store) error { return fn(txDB.(*mysqlDB)) })
+}
+
+func stringPtr(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	return &v.String
+}
+
+func timePtr(v sql.NullTime) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Time
+}
+
+// scanStrings reads one string column of every row and closes rows.
+func scanStrings(rows *sql.Rows) ([]string, error) {
+	return scanAll(rows, func(row rowScanner) (v string, err error) {
+		err = row.Scan(&v)
+		return v, err
+	})
+}
+
+// nullString is s as a nullable column's value: NULL when empty.
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// marshalOrNil is v's JSON as a query argument, nil for a nil v.
+func marshalOrNil[T any](v *T) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(*v)
+	if err != nil {
+		return nil, err
+	}
+	return string(raw), nil
+}
+
+// placeholderRows is n rows of width placeholders: "(?, ?), (?, ?)".
+func placeholderRows(n, width int) string {
+	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", width), ", ") + ")"
+	return strings.TrimSuffix(strings.Repeat(row+", ", n), ", ")
 }

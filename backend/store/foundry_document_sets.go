@@ -39,7 +39,7 @@ const (
 // stream's turnover leaves behind. A person's set counts its pending
 // uploads too.
 const foundryDocumentSetColumns = `s.id, s.workspace_id, s.name, s.description, s.connector_id, s.stream, c.kind, c.name, s.created_by_user_id,
-       s.created_at,
+       s.created_at, s.over_cap,
        IF(s.connector_id IS NULL,
           (SELECT COUNT(*) FROM foundry_documents d WHERE d.workspace_id=s.workspace_id AND d.set_id=s.id AND d.status<>'deleted'),
           (SELECT COUNT(*) FROM foundry_documents cd WHERE cd.set_id=s.id AND cd.live_external_id IS NOT NULL))`
@@ -62,8 +62,7 @@ const foundryLiveDocumentSetIDs = `SELECT s.id FROM foundry_document_sets s WHER
 // collation, which ignores case and accents); ErrNotFound means the
 // workspace is gone.
 func (s *mysqlDB) CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max int) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, set.WorkspaceID); err != nil {
 			return err
 		}
@@ -141,8 +140,7 @@ func (s *mysqlDB) ListFoundryLiveDocumentSetIDs(ctx context.Context, workspaceID
 // means another of its live sets has the new name; ErrConnectorOwned means
 // a connector owns the set.
 func (s *mysqlDB) UpdateFoundryDocumentSet(ctx context.Context, workspaceID, id string, update model.FoundryDocumentSetUpdate) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if update.Name != nil {
 			if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 				return err
@@ -186,8 +184,7 @@ WHERE id=?`, update.Name, update.Description, id)
 // no live set with this id; ErrConnectorOwned means a connector owns it, and
 // it lives as long as the connector.
 func (s *mysqlDB) DeleteFoundryDocumentSet(ctx context.Context, workspaceID, id string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.lockFoundryDocumentSet(ctx, workspaceID, id); err != nil {
 			return err
 		}
@@ -229,9 +226,10 @@ WHERE s.id=? AND s.workspace_id=? AND s.live_key=1 AND`+foundrySetOwnerLive+` FO
 
 func scanFoundryDocumentSet(scanner rowScanner) (*model.FoundryDocumentSet, error) {
 	var set model.FoundryDocumentSet
+	var overCap int64
 	var connectorID, stream, connectorKind, connectorName, createdBy sql.NullString
 	if err := scanner.Scan(&set.ID, &set.WorkspaceID, &set.Name, &set.Description, &connectorID, &stream, &connectorKind, &connectorName,
-		&createdBy, &set.CreatedAt, &set.Documents); err != nil {
+		&createdBy, &set.CreatedAt, &overCap, &set.Documents); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -240,7 +238,7 @@ func scanFoundryDocumentSet(scanner rowScanner) (*model.FoundryDocumentSet, erro
 	// foundry_document_sets_owner_chk: a connector's set has its stream.
 	if connectorID.Valid {
 		set.Owner = &model.FoundryDocumentSetOwner{
-			ConnectorID: connectorID.String, ConnectorKind: connectorKind.String, ConnectorName: connectorName.String, Stream: stream.String,
+			ConnectorID: connectorID.String, ConnectorKind: connectorKind.String, ConnectorName: connectorName.String, Stream: stream.String, OverCap: overCap,
 		}
 	}
 	if createdBy.Valid {

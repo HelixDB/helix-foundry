@@ -54,14 +54,21 @@ const usable = (el: Element | null | undefined): el is HTMLElement =>
 
 /**
  * Focuses `el` without scrolling; one that can't take focus (a heading, a
- * region) is made focusable for the visit, until it loses it.
+ * region) is made focusable for the visit, until it loses it, and marked
+ * `data-focus-visit`, which draws no ring (workspace.css): it is no control.
  */
 export function focusVisit(el: HTMLElement) {
   if (!el.matches(FOCUSABLE) && !el.hasAttribute("tabindex")) {
     el.tabIndex = -1;
-    el.addEventListener("blur", () => el.removeAttribute("tabindex"), {
-      once: true,
-    });
+    el.dataset.focusVisit = "";
+    el.addEventListener(
+      "blur",
+      () => {
+        el.removeAttribute("tabindex");
+        delete el.dataset.focusVisit;
+      },
+      { once: true },
+    );
   }
   el.focus({ preventScroll: true });
 }

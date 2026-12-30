@@ -34,7 +34,7 @@ import {
 import { discover, kinds, prepare } from "./data-sources";
 
 // Connecting a source by signing in at its provider, as the WFE's
-// sign-in RPCs do (backend api/sign_ins.go), with WorkOS Pipes and the
+// sign-in RPCs do (backend server/api/sign_ins.go), with WorkOS Pipes and the
 // provider played by /mock/connect: a consent page with Authorize and
 // Cancel, which sends the browser back to the site's /connect/callback with
 // a connect code (or error=access_denied), as Pipes does.

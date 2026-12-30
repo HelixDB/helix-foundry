@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/audit"
-	"github.com/helixdb/helix-foundry/backend/store/model"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // People enrichment's rows (foundry_load_enrichments and its companions).
@@ -102,8 +103,7 @@ func (s *mysqlDB) SetFoundryEnrichmentConsent(ctx context.Context, c *model.Foun
 	if c.ID == "" || c.WorkspaceID == "" || c.UserID == "" || c.NoticeVersion == "" || c.MonthlyCreditCap < 0 {
 		return fmt.Errorf("invalid foundry enrichment consent")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_enrichment_consents
   (id, workspace_id, enabled, monthly_credit_cap, notice_version, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
 			c.ID, c.WorkspaceID, c.Enabled, c.MonthlyCreditCap, c.NoticeVersion, c.UserID); err != nil {
@@ -151,8 +151,20 @@ ON DUPLICATE KEY UPDATE requested_at=NOW(6), attempts=0, last_load_id=NULL, done
 // pause and their live runs are cancelled;
 // its dashboards' public snapshots are deleted; and its automation
 // suggestions are deleted, so none is written for it any more (a write in
-// flight finds its row gone and records nothing but what it spent).
+// flight finds its row gone and records nothing but what it spent). The
+// caller locked the workspace, as making an automation and starting a run
+// do, before the transaction's first plain read, so neither is missed.
 func (s *mysqlDB) CancelWorkspaceFoundryWork(ctx context.Context, workspaceID string) error {
+	// Its automations, then their live runs, then its ontologies: the order
+	// every other write locks them in.
+	automations, err := s.lockByID(ctx, "foundry_automations", `workspace_id=?`, workspaceID)
+	if err != nil {
+		return err
+	}
+	live, err := s.lockLiveFoundryAutomationRuns(ctx, automations)
+	if err != nil {
+		return err
+	}
 	ontologies, err := s.lockWorkspaceFoundryOntologies(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -179,24 +191,18 @@ SET state='cancelled', live_key=NULL, hold_reason=NULL, hold_entry=NULL, hold_de
 WHERE workspace_id=? AND live_key IS NOT NULL`, workspaceID); err != nil {
 		return err
 	}
-	// Its automations stop, and their live runs end with the Assistant turns
-	// they wait on.
-	if err := s.cancelFoundryAutomationTurns(ctx, `SELECT id FROM foundry_automation_runs WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		workspaceID, "the workspace was deleted"); err != nil {
+	// Its automations' live runs end, with the steps and Assistant turns they
+	// wait on and, unassessed, the workflow runs they started; then its
+	// automations stop.
+	if err := s.cancelFoundryAutomationRuns(ctx, live, foundryAutomationRunsCancel{Run: "The workspace was deleted.",
+		Step: "The workspace was deleted.", Turn: "the workspace was deleted", Answer: "The workspace was deleted before the run finished."}); err != nil {
 		return err
 	}
-	// The workflow runs they started finish with them, unassessed.
-	if err := s.finishFoundryAutomationWorkflowRuns(ctx, `SELECT id FROM foundry_automation_runs WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		workspaceID, "The workspace was deleted before the run finished.", false); err != nil {
-		return err
-	}
-	for _, q := range []string{
-		`UPDATE foundry_automation_runs SET status='cancelled', error='The workspace was deleted.', lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
-WHERE workspace_id=? AND status IN ('queued', 'running')`,
-		`UPDATE foundry_automations SET status='paused', paused_reason='owner_lost_access', paused_by_user_id=NULL, paused_at=NOW(6),
-    next_fire_at=NULL, cursor_at=NULL, cursor_id='' WHERE workspace_id=? AND status='active'`,
-	} {
-		if _, err := s.db.ExecContext(ctx, q, workspaceID); err != nil {
+	if len(automations) > 0 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_automations FORCE INDEX (PRIMARY)
+SET status='paused', paused_reason='owner_lost_access', paused_by_user_id=NULL,
+    paused_at=NOW(6), next_fire_at=NULL, cursor_at=NULL, cursor_id='' WHERE id IN (`+idPlaceholders(len(automations))+`) AND status='active'`,
+			toAnySlice(automations)...); err != nil {
 			return err
 		}
 	}
@@ -270,16 +276,6 @@ func (s *mysqlDB) cancelFoundryLoadEnrichment(ctx context.Context, loadID string
 SET cancel_requested = cancel_requested OR status = 'running', purged_at = COALESCE(purged_at, NOW(6)),
   ended_at = IF(status = 'running', ended_at, NOW(6)), status = IF(status = 'running', status, 'cancelled')
 WHERE load_id=? AND status IN ('preparing', 'queued', 'running')`, loadID)
-	return err
-}
-
-// wakeFoundryGraphJob makes a job parked on its enrichment step due now. A
-// job that is not parked (running, or past provisioning) is left alone: an
-// attempt running it parks after reading the step whole. The caller holds
-// the ontology's lock.
-func (s *mysqlDB) wakeFoundryGraphJob(ctx context.Context, jobID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET next_attempt_at=NOW(6)
-WHERE id=? AND status='queued' AND phase='provisioning'`, jobID)
 	return err
 }
 
@@ -439,8 +435,7 @@ func (s *mysqlDB) QueueFoundryLoadEnrichment(ctx context.Context, loadID, jobWor
 		return nil, err
 	}
 	var e *model.FoundryLoadEnrichment
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		row, err := tx.lockPreparingFoundryLoadEnrichment(ctx, loadID, jobWorker)
 		if err != nil {
 			return err
@@ -475,8 +470,7 @@ func (s *mysqlDB) EndPreparedFoundryLoadEnrichment(ctx context.Context, loadID, 
 	if p.End.Status() == "" {
 		return fmt.Errorf("a prepared foundry enrichment step needs its end")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		row, err := tx.lockPreparingFoundryLoadEnrichment(ctx, loadID, jobWorker)
 		if err != nil {
 			return err
@@ -556,52 +550,6 @@ SET e.counts=JSON_SET(COALESCE(e.counts, JSON_OBJECT()), '$.applied', ?, '$.unma
 		applied, unmatched, loadID, jobWorker)
 }
 
-// ParkFoundryGraphJob ends workerID's attempt of a load job waiting for its
-// enrichment step as an uncounted retry at until, at provisioning. A park is
-// no failure, so an earlier attempt's error goes with it. Under the
-// ontology's lock, which the step's end takes to wake the job, it reads the
-// step: one that ended meanwhile makes the job due now (due), so no wake is
-// lost. ErrNotFound means the attempt lost its lease.
-func (s *mysqlDB) ParkFoundryGraphJob(ctx context.Context, jobID, workerID string, until time.Time) (due bool, err error) {
-	var workspaceID, ontologyID string
-	if err := s.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id FROM foundry_load_jobs WHERE id=?`, jobID).
-		Scan(&workspaceID, &ontologyID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, ErrNotFound
-		}
-		return false, err
-	}
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
-		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
-			return err
-		}
-		job, err := scanFoundryGraphJob(tx.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+
-			" FROM foundry_load_jobs"+ownedFoundryGraphJob+" FOR UPDATE", jobID, workerID))
-		if err != nil {
-			return err
-		}
-		if job.Kind != model.FoundryGraphJobLoad || job.Phase != model.FoundryGraphJobProvisioning {
-			return fmt.Errorf("foundry graph job %s is a %s at %s; only a load at provisioning parks", jobID, job.Kind, job.Phase)
-		}
-		var status string
-		if err := tx.db.QueryRowContext(ctx, `SELECT status FROM foundry_load_enrichments WHERE load_id=? FOR UPDATE`, job.LoadID).
-			Scan(&status); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("foundry graph job %s has no enrichment step to wait for", jobID)
-			}
-			return err
-		}
-		due = model.FoundryEnrichmentStatus(status).Ended()
-		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs
-SET status='queued', next_attempt_at=IF(?, NOW(6), ?), attempts=GREATEST(attempts-1, 0), error=NULL, lease_owner=NULL,
-  lease_until=NULL
-WHERE id=?`, due, until.UTC(), jobID)
-		return err
-	})
-	return due, err
-}
-
 // ClaimFoundryLoadEnrichment leases a step to workerID: first a running one
 // whose lease ran out (its worker died; it resumes where the row says), then,
 // while fewer than maxRunning run and none of its workspace does, the
@@ -620,8 +568,7 @@ func (s *mysqlDB) ClaimFoundryLoadEnrichment(ctx context.Context, workerID, prov
 	}
 	var claimed *model.FoundryLoadEnrichment
 	var first bool
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryEnrichmentProvider(ctx, provider); err != nil {
 			return err
 		}
@@ -734,8 +681,7 @@ WHERE e.load_id=?`, provider, loadID).Scan(&workspaceID, &c.Stop, &c.Cancel, &c.
 // serialized on the provider's row.
 func (s *mysqlDB) ReserveFoundryEnrichmentCredits(ctx context.Context, loadID, workerID, provider string, want int64, caps model.FoundryEnrichmentCaps) (int64, error) {
 	var reserved int64
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryEnrichmentProvider(ctx, provider); err != nil {
 			return err
 		}
@@ -767,8 +713,7 @@ func (s *mysqlDB) ReserveFoundryEnrichmentCredits(ctx context.Context, loadID, w
 func (s *mysqlDB) BeginFoundryEnrichmentBatch(ctx context.Context, loadID, workerID, provider string, batch, want int,
 	caps model.FoundryEnrichmentCaps) (model.FoundryEnrichmentBegun, error) {
 	var begun model.FoundryEnrichmentBegun
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		halted, err := tx.lockFoundryEnrichmentProvider(ctx, provider)
 		if err != nil {
 			return err
@@ -812,8 +757,7 @@ func (s *mysqlDB) ChargeFoundryEnrichmentBatch(ctx context.Context, loadID, work
 	if err != nil {
 		return err
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		row, err := tx.lockOwnedFoundryLoadEnrichment(ctx, loadID, workerID)
 		if err != nil {
 			return err
@@ -878,8 +822,7 @@ func (s *mysqlDB) EndFoundryLoadEnrichment(ctx context.Context, loadID, workerID
 	if published != nil {
 		profiles, results = published.ProfilesKey, published.ResultsKey
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
 			return err
 		}
@@ -906,8 +849,7 @@ WHERE load_id=?`, string(end.Status()), stopName(end), profiles, results, result
 // is asked to stop, and settles its batch and publishes; an ended one is
 // left as it is. ErrNotFound means the live ontology has no such step.
 func (s *mysqlDB) StopFoundryLoadEnrichment(ctx context.Context, workspaceID, ontologyID, loadID, userID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID); err != nil {
 			return err
 		}
@@ -1081,8 +1023,7 @@ FROM foundry_enrichment_purges WHERE done_at IS NULL ORDER BY attempts >= ?, req
 func (s *mysqlDB) AdvanceFoundryEnrichmentPurge(ctx context.Context, ontologyID string, load *model.FoundryGraphJob, nextJobID string,
 	retryAfter time.Duration, maxAttempts int) (model.FoundryEnrichmentPurgeStep, error) {
 	var step model.FoundryEnrichmentPurgeStep
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		var workspaceID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id FROM foundry_enrichment_purges WHERE ontology_id=? AND done_at IS NULL`,
 			ontologyID).Scan(&workspaceID); err != nil {
@@ -1197,28 +1138,6 @@ func stopName(end model.FoundryEnrichmentEnd) any {
 		return string(*why)
 	}
 	return nil
-}
-
-func stringPtr(v sql.NullString) *string {
-	if !v.Valid {
-		return nil
-	}
-	return &v.String
-}
-
-func timePtr(v sql.NullTime) *time.Time {
-	if !v.Valid {
-		return nil
-	}
-	return &v.Time
-}
-
-// scanStrings reads one string column of every row and closes rows.
-func scanStrings(rows *sql.Rows) ([]string, error) {
-	return scanAll(rows, func(row rowScanner) (v string, err error) {
-		err = row.Scan(&v)
-		return v, err
-	})
 }
 
 func scanFoundryLoadEnrichment(scanner rowScanner) (*model.FoundryLoadEnrichment, error) {

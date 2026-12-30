@@ -50,6 +50,8 @@ import {
   MAX_ROWS_PER_TABLE,
   addSlackFeedMessage,
   amazonSecretPair,
+  ebaySecretParts,
+  ebaySeller,
   discover,
   documentStreams,
   hint,
@@ -822,6 +824,14 @@ const toSync = (s: StoredSync): ConnectorSync => {
     finishedAt: s.finishedAt,
     nextAttemptAt:
       s.status === "CONNECTOR_SYNC_STATUS_RUNNING" ? null : s.createdAt,
+    ...(s.status === "CONNECTOR_SYNC_STATUS_RUNNING"
+      ? {
+          tablesTotal: 3,
+          tablesDone: 1,
+          currentTable: "orders",
+          rowsRead: "1200",
+        }
+      : {}),
     lastProgressAt:
       s.status === "CONNECTOR_SYNC_STATUS_QUEUED" || Number.isNaN(from)
         ? null
@@ -896,12 +906,14 @@ const secretFields: Partial<Record<string, string>> = {
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
   google_ads: "credentialsJson",
+  microsoft_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
   microsoft365: "clientSecret",
   powerbi: "clientSecret",
   dealhub: "clientSecret",
+  paypal: "clientSecret",
 };
 
 function shopifyResponseConfig(
@@ -911,6 +923,7 @@ function shopifyResponseConfig(
     shop: settings.shop || "",
     clientId: settings.clientId || "",
     historyStart: settings.historyStart || "",
+    sales: !!settings.sales,
     apiKey: "",
   };
 }
@@ -944,6 +957,7 @@ function responseConfig(
         description: settings.sharepointServer.description || "",
       },
     };
+  if ("mollie" in settings) return { mollie: { apiKey: "" } };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
   if ("workos" in settings) return { workos: { apiKey: "" } };
   if ("posthog" in settings)
@@ -1008,8 +1022,12 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("microsoftAds" in settings)
+    return { microsoftAds: { credentialsJson: "", ...settings.microsoftAds } };
   if ("googleAds" in settings)
     return { googleAds: { credentialsJson: "", ...settings.googleAds } };
+  if ("paypal" in settings)
+    return { paypal: { ...settings.paypal, clientSecret: "" } };
   if ("amazonSeller" in settings)
     return {
       amazonSeller: {
@@ -1017,6 +1035,17 @@ function responseConfig(
         ...settings.amazonSeller,
         clientSecret: "",
         refreshToken: "",
+      },
+    };
+  if ("ebay" in settings)
+    return {
+      ebay: {
+        clientId: settings.ebay.clientId || "",
+        clientSecret: "",
+        refreshToken: "",
+        signingPrivateKey: "",
+        signingJwe: "",
+        historyStart: settings.ebay.historyStart || "",
       },
     };
   if ("salesforce" in settings)
@@ -1082,6 +1111,7 @@ function responseConfig(
         adAccountIds: settings.metaAds.adAccountIds || [],
         historyStart: settings.metaAds.historyStart || "",
         productInsights: !!settings.metaAds.productInsights,
+        monthlyInvoices: settings.metaAds.monthlyInvoices,
         ...(settings.metaAds.productMonths
           ? { productMonths: settings.metaAds.productMonths }
           : {}),
@@ -2177,6 +2207,15 @@ export const dataRoutes: MockRoute[] = [
             // Both blank keep the stored pair; one alone is refused.
             kept = !part.clientSecret && !part.refreshToken;
             if (kept) Object.assign(part, amazonSecretPair(c.source.secret));
+          } else if (c.kind === "ebay") {
+            // Every secret blank keeps the stored one; any typed replaces
+            // it whole, as EbaySecret seals them together.
+            kept =
+              !part.clientSecret &&
+              !part.refreshToken &&
+              !part.signingPrivateKey &&
+              !part.signingJwe;
+            if (kept) Object.assign(part, ebaySecretParts(c.source.secret));
           } else if (c.kind === "databricks") {
             // The secret sits in the auth the request chose: an OAuth
             // secret or a token.
@@ -2211,6 +2250,8 @@ export const dataRoutes: MockRoute[] = [
               const { url, auth } = JSON.parse(s.definitionJson);
               return JSON.stringify([new URL(url).origin, auth]);
             }
+            if ("microsoftAds" in settings)
+              return JSON.stringify([s.customerId, s.accountId]);
             return JSON.stringify([
               s.workspaceUrl,
               s.deploymentUrl,
@@ -2261,12 +2302,28 @@ export const dataRoutes: MockRoute[] = [
               );
           }
           if (
+            c.kind === "microsoft_ads" &&
+            target(tested.source.settings) !== target(c.source.settings)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "create a new connection to change the Microsoft Ads account",
+            );
+          if (
             kept &&
             target(tested.source.settings) !== target(c.source.settings)
           )
             return fail(
               "INVALID_ARGUMENT",
               "these settings connect to a different server; enter the credential again",
+            );
+          if (
+            c.kind === "ebay" &&
+            ebaySeller(tested.source.secret) !== ebaySeller(c.source.secret)
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              "this refresh token reads another eBay seller; create a new connection for that seller",
             );
           const checked = checkLeftOut(
             c.kind,

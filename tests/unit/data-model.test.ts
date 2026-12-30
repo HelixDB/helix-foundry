@@ -79,6 +79,7 @@ import {
   setFolders,
   s3TrustPolicy,
   setHolding,
+  setLimitNotice,
   setSpend,
   mongodbHost,
   mongodbSignIn,
@@ -163,12 +164,16 @@ describe("kinds and roles", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "microsoft_ads",
       "amazon_seller",
       "triple_whale",
+      "paypal",
+      "mollie",
       "sevdesk",
       "dealhub",
       "apollo",
       "rest",
+      "ebay",
       "clay",
       "events",
       "sharepoint_server",
@@ -218,6 +223,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("amazon_seller")).toBe(false);
     expect(isKnownKind("sevdesk")).toBe(true);
     expect(isDatabase("sevdesk")).toBe(false);
+    expect(isKnownKind("ebay")).toBe(true);
+    expect(isDatabase("ebay")).toBe(false);
     expect(isKnownKind("dealhub")).toBe(true);
     expect(isDatabase("dealhub")).toBe(false);
     expect(isKnownKind("apollo")).toBe(true);
@@ -948,6 +955,30 @@ describe("API sources' documents", () => {
     expect(piecesSet(sets, "nobody")).toBeUndefined();
     expect(piecesSet([], "src")).toBeUndefined();
     expect(piecesSet(undefined, "src")).toBeUndefined();
+  });
+
+  it("reports omissions only when the last full read counted them", () => {
+    const set = {
+      id: "pdfs",
+      documents: 1000,
+      connector: { maxDocuments: 1000 },
+    };
+    expect(setLimitNotice(set)).toBe("Keeps the newest 1,000");
+    expect(setLimitNotice({ ...set, documents: 999 })).toBe("");
+    expect(
+      setLimitNotice({
+        ...set,
+        connector: { ...set.connector, overCap: "200" },
+      }),
+    ).toBe("Last full sync left out 200 documents (current limit 1,000)");
+    expect(
+      setLimitNotice({
+        ...set,
+        documents: 999,
+        connector: { ...set.connector, overCap: "1" },
+      }),
+    ).toBe("Last full sync left out 1 document (current limit 1,000)");
+    expect(setLimitNotice({ id: "uploads", documents: 1200 })).toBe("");
   });
 
   it("says how many documents a set holds of how many", () => {
@@ -2479,6 +2510,7 @@ describe("credential forms", () => {
     expect(AMAZON_OPTIONAL_TABLES.map(([t]) => t)).toEqual([
       "transaction_breakdowns",
       "fba_fee_estimates",
+      "fba_inventory_ledger",
       "storage_fees",
       "long_term_storage_fees",
       "storage_overage_fees",
@@ -2490,9 +2522,70 @@ describe("credential forms", () => {
       "seller_feedback",
       "seller_performance",
     ]);
+    expect(amazonDated("fba_inventory_ledger")).toBe(true);
     expect(amazonDated("storage_fees")).toBe(true);
     expect(amazonDated("seller_performance")).toBe(false);
     expect(amazonDated("transaction_breakdowns")).toBe(false);
+  });
+
+  // eBay's form sends its App ID and history start, and its secrets
+  // trimmed; it comes back with neither secret, and the Cert ID and the
+  // refresh token go together.
+  it("round-trips an eBay form through its config", () => {
+    expect(emptyForm("ebay")).toEqual({
+      kind: "ebay",
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      signingKey: "",
+      signingJwe: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("ebay"),
+      clientId: " Acme-Foundry-PRD-0a1b ",
+      clientSecret: " PRD-2c3d ",
+      refreshToken: " v^1.1#mock4e5f\n",
+      signingKey: " mock-key ",
+      signingJwe: " a.b.c.d.e ",
+      historyStart: " 2025-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      ebay: {
+        clientId: "Acme-Foundry-PRD-0a1b",
+        clientSecret: "PRD-2c3d",
+        refreshToken: "v^1.1#mock4e5f",
+        signingPrivateKey: "mock-key",
+        signingJwe: "a.b.c.d.e",
+        historyStart: "2025-06-01",
+      },
+    });
+    const stored = {
+      ebay: {
+        clientId: "Acme-Foundry-PRD-0a1b",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2025-06-01",
+      },
+    };
+    expect(formFromConfig("ebay", stored)).toEqual({
+      ...emptyForm("ebay"),
+      clientId: "Acme-Foundry-PRD-0a1b",
+      historyStart: "2025-06-01",
+    });
+    expect(hasCredential(emptyForm("ebay"))).toBe(false);
+    expect(hasCredential({ ...form, refreshToken: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the Cert ID and the refresh token");
+    expect(suggestedName(form)).toBe("eBay");
+    // No sign-in: WorkOS Pipes has no eBay provider.
+    expect(signInConfig(form)).toBeUndefined();
+    expect(sourceSummary(connector({ kind: "ebay", config: stored }))).toBe(
+      "From 2025-06-01",
+    );
+    expect(configKind(stored)).toBe("ebay");
   });
 
   // Convex's form sends its deployment URL and deploy key trimmed, with the
@@ -2571,6 +2664,7 @@ describe("credential forms", () => {
       clientId: "",
       apiKey: "",
       historyStart: "",
+      sales: false,
     });
     const form = {
       ...emptyForm("shopify"),
@@ -2585,8 +2679,16 @@ describe("credential forms", () => {
         clientId: "abc123",
         apiKey: "fake-client-secret-0000",
         historyStart: "2025-01-01",
+        sales: false,
       },
     });
+    // Sales are kept once chosen, both ways.
+    expect(toConfig({ ...form, sales: true } as ConnectionForm)).toMatchObject({
+      shopify: { sales: true },
+    });
+    expect(
+      formFromConfig("shopify", { shopify: { sales: true } }),
+    ).toMatchObject({ sales: true });
     const stored = {
       shopify: {
         shop: "acme.myshopify.com",
@@ -2734,6 +2836,7 @@ describe("credential forms", () => {
       adAccountIds: "",
       historyStart: "",
       productInsights: false,
+      monthlyInvoices: false,
       productMonths: "",
       breakdowns: [],
       catalogIds: "",
@@ -2749,11 +2852,17 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: ["act_1234567890", "2345678901"],
         historyStart: "2022-06-01",
+        monthlyInvoices: false,
         catalogIds: [],
       },
     });
     expect(toConfig(emptyForm("meta_ads"))).toEqual({
-      metaAds: { apiKey: "", adAccountIds: [], catalogIds: [] },
+      metaAds: {
+        apiKey: "",
+        adAccountIds: [],
+        monthlyInvoices: false,
+        catalogIds: [],
+      },
     });
     const stored = {
       metaAds: {
@@ -2812,6 +2921,7 @@ describe("credential forms", () => {
         apiKey: "metaToken",
         adAccountIds: [],
         productInsights: true,
+        monthlyInvoices: false,
         catalogIds: [],
       },
     });
@@ -2846,6 +2956,7 @@ describe("credential forms", () => {
         productInsights: true,
         productMonths: 12,
         breakdowns: ["region", "hourly"],
+        monthlyInvoices: false,
         catalogIds: ["4567890123456789", "5678901234567890"],
       },
     });
@@ -3581,7 +3692,7 @@ describe("credential forms", () => {
 
   it("offers sevdesk's fixed tables before a test, which sends the choice alone", () => {
     // The backend's list, in its order (sevdesk.go's sevdeskTables).
-    const source = readFileSync("backend/connector/sevdesk.go", "utf8");
+    const source = readFileSync("backend/data/connector/sevdesk.go", "utf8");
     const block = source.slice(
       source.indexOf("var sevdeskTables = []sevdeskTable{"),
       source.indexOf("\n}\n", source.indexOf("var sevdeskTables")),
@@ -3623,6 +3734,7 @@ describe("credential forms", () => {
       currency: "",
       timezone: "",
       historyStart: "",
+      campaigns: false,
     });
     const form: ConnectionForm = {
       kind: "triple_whale",
@@ -3631,6 +3743,7 @@ describe("credential forms", () => {
       currency: " usd ",
       timezone: " America/New_York ",
       historyStart: "2025-01-01",
+      campaigns: false,
     };
     const stored = {
       tripleWhale: {
@@ -3657,6 +3770,12 @@ describe("credential forms", () => {
       ...empty,
       ...stored.tripleWhale,
     });
+    expect(toConfig({ ...form, campaigns: true })).toMatchObject({
+      tripleWhale: { campaigns: true },
+    });
+    expect(
+      formFromConfig("triple_whale", { tripleWhale: { campaigns: true } }),
+    ).toMatchObject({ campaigns: true });
     expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
     expect(hasCredential(empty)).toBe(false);
     expect(hasCredential(form)).toBe(true);

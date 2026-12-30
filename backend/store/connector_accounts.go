@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // accountBrokenSync is the error a sync queued for a connector whose account
@@ -140,15 +140,6 @@ WHERE connector_id IN (`+in+`) AND status='queued'`, append([]any{accountBrokenS
 		return fmt.Errorf("cancel syncs of broken accounts: %w", err)
 	}
 	return nil
-}
-
-// inTx runs fn in a transaction of its own, or, inside a host's (InTx), in
-// that one.
-func (s *mysqlDB) inTx(ctx context.Context, fn func(*mysqlDB) error) error {
-	if s.root == nil {
-		return fn(s)
-	}
-	return s.WithTx(ctx, func(txDB Store) error { return fn(txDB.(*mysqlDB)) })
 }
 
 // ListConnectorAccountChecks lists up to limit live connectors whose

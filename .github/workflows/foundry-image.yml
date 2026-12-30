@@ -31,7 +31,7 @@ on:
       - "backend/go.sum"
       - "backend/cmd/foundry/**"
       - "backend/integration/**"
-      - "backend/local/**"
+      - "backend/host/local/**"
   # Merges into dev and main build too, so their layer cache is there for the
   # next pull request: a PR reads its base branch's cache, never another PR's.
   push:
@@ -43,7 +43,7 @@ on:
       - "backend/go.sum"
       - "backend/cmd/foundry/**"
       - "backend/integration/**"
-      - "backend/local/**"
+      - "backend/host/local/**"
   workflow_dispatch:
     inputs:
       release_version:
@@ -185,7 +185,7 @@ jobs:
   # speaks another agent contract, so the two ship as a pair. A release's
   # agent (agent_image, else local/compose.yaml's) is asked which contract it
   # speaks, over gRPC (cmd/foundry's TestPinnedAgentContract: its images
-  # carry no label naming it), and must speak ontologyagent.ContractVersion,
+  # carry no label naming it), and must speak engine.ContractVersion,
   # the one the foundry built here enforces. ci.yml checks the pair
   # local/compose.yaml pins.
   agent-contract:

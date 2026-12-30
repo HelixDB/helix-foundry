@@ -14,7 +14,7 @@ export const INSTALL_KEY = "foundry.github.install.v1";
 export const INSTALL_WAIT_MS = 60 * 60_000;
 
 // The backend opens every message that says to install the app with these
-// words (backend/connector/github.go, installWhere), and the mock's match.
+// words (backend/data/connector/github.go, installWhere), and the mock's match.
 const INSTALL_PROBLEM = /Helix Foundry can[’']t see /;
 
 /**

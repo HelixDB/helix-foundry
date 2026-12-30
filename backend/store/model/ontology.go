@@ -27,7 +27,7 @@ const (
 	// rules and constraints, validated against the synced tables.
 	OntologyFormatFoundryV1 OntologyFormat = "foundry_v1"
 	// OntologyFormatAgentBundle is the ontology agent's draft, stored and
-	// returned as the agent generator wrote it (ontologyagent.Definition).
+	// returned as the agent generator wrote it (engine.Definition).
 	OntologyFormatAgentBundle OntologyFormat = "agent_bundle"
 )
 

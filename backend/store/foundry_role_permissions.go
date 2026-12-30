@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // GetFoundryRolePermissions returns the levels the workspace's owners set

@@ -14,11 +14,13 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/helixdb/helix-foundry/backend/host/local"
+	localmail "github.com/helixdb/helix-foundry/backend/host/local/mail"
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
-	"github.com/helixdb/helix-foundry/backend/local"
-	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
-	"github.com/helixdb/helix-foundry/backend/ports"
-	"github.com/helixdb/helix-foundry/backend/slackbot"
+	foundryworkers "github.com/helixdb/helix-foundry/backend/server/workers"
+	foundryenrichmentworker "github.com/helixdb/helix-foundry/backend/server/workers/foundry-enrichment-worker"
+	"github.com/helixdb/helix-foundry/backend/slack/slackbot"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -213,8 +215,15 @@ func TestBuildWorkers(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("parts with heal = %v, want %v", names, want)
 	}
-	if n := len(workers); n != 6 {
-		t.Fatalf("the heal worker joined the install's own list: %d workers", n)
+	// Every worker of the module's list is one an install runs, or leaves
+	// out, on purpose.
+	for _, w := range foundryworkers.All() {
+		if _, known := installs(w.Name, heal, false); !known {
+			t.Errorf("nothing says whether an install runs %s", w.Name)
+		}
+	}
+	if run, _ := installs(foundryenrichmentworker.Name, heal, true); run {
+		t.Error("an install runs People enrichment's worker, with no lookup provider")
 	}
 
 	// With local.mail, the emails' worker runs too, on the install's site;

@@ -204,6 +204,10 @@ const (
 	FoundryAutomationNodeBlocked   FoundryAutomationNodeStatus = "blocked"
 )
 
+// FoundryAutomationActionUnknown is why a step found executing failed: what
+// came of its call was never recorded.
+const FoundryAutomationActionUnknown = "It stopped while its action ran, so it may or may not have taken effect; it isn't run again."
+
 // Ended reports a step that won't change again.
 func (s FoundryAutomationNodeStatus) Ended() bool {
 	return s != FoundryAutomationNodeRunning && s != FoundryAutomationNodeExecuting

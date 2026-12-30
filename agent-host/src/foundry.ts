@@ -1,4 +1,4 @@
-// Foundry's side of a helper (backend/local/agent_host.go): the routes it
+// Foundry's side of a helper (backend/host/local/agent_host.go): the routes it
 // calls on the install's integration listener, all JSON, each but pair with
 // the helper's hxh_ token. Nothing else reaches Foundry from here: the CLI
 // calls Foundry's tools itself, at /mcp, with the turn's hxr_ token.

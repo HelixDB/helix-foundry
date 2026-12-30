@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // removedFoundryDocuments are a load's members whose document is deleted:
@@ -50,8 +50,7 @@ func (s *mysqlDB) countRemovedFoundryDocuments(ctx context.Context, loadID strin
 // while workerID holds the lease, and owes its review cards a rebuild, which
 // drops them. ErrNotFound means the lease was lost.
 func (s *mysqlDB) RecordFoundryDocumentRemoval(ctx context.Context, jobID, workerID, documentID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		var ontologyID, loadID string
 		if err := tx.db.QueryRowContext(ctx, `SELECT ontology_id, load_id FROM foundry_load_jobs`+ownedFoundryGraphJob+` FOR UPDATE`, jobID, workerID).
 			Scan(&ontologyID, &loadID); err != nil {

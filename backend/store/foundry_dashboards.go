@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 // Dashboards and their public snapshots
@@ -41,8 +41,7 @@ func (s *mysqlDB) CreateFoundryDashboard(ctx context.Context, d *model.FoundryDa
 	case len(d.Spec) == 0 || max < 1:
 		return fmt.Errorf("foundry dashboard %s needs a spec and a positive cap", d.ID)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, d.WorkspaceID); err != nil {
 			return err
 		}
@@ -137,8 +136,7 @@ func (s *mysqlDB) UpdateFoundryDashboard(ctx context.Context, workspaceID, id st
 	if expected < 1 || (u.Name == nil && u.Description == nil && len(u.Spec) == 0) {
 		return fmt.Errorf("foundry dashboard update needs a revision and a change")
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		d, err := tx.lockFoundryDashboard(ctx, workspaceID, id, expected)
 		if err != nil {
 			return err
@@ -173,8 +171,7 @@ func (s *mysqlDB) SetFoundryDashboardPinned(ctx context.Context, workspaceID, id
 	if expected < 1 {
 		return fmt.Errorf("pinning foundry dashboard %s needs the revision it was read at", id)
 	}
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -205,8 +202,7 @@ func (s *mysqlDB) SetFoundryDashboardPinned(ctx context.Context, workspaceID, id
 // editor may not change it, or it is published and they manage nothing
 // (taking its link down is an owner's or admin's, as unpublishing is).
 func (s *mysqlDB) DeleteFoundryDashboard(ctx context.Context, workspaceID, id string, editor model.FoundryDashboardEditor) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		d, err := tx.lockFoundryDashboard(ctx, workspaceID, id, 0)
 		if err != nil {
 			return err
@@ -260,8 +256,7 @@ func (s *mysqlDB) PublishFoundryDashboard(ctx context.Context, share *model.Foun
 		return nil, err
 	}
 	var stored *model.FoundryDashboardShare
-	err = s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err = s.withTx(ctx, func(tx *mysqlDB) error {
 		for _, ontologyID := range ontologyIDs {
 			o, err := tx.lockFoundryOntology(ctx, share.WorkspaceID, ontologyID)
 			if errors.Is(err, ErrNotFound) || err == nil && o.DeletedAt != nil {

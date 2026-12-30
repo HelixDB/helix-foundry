@@ -171,6 +171,10 @@ test("walks from the dock's Review N: Enter accepts, Z takes it back, S skips, a
   expect(choice(await sent)).toEqual(RELEASE);
   await expect(heading(page)).toContainText(other);
   await expect(heading(page)).toBeFocused();
+  // Focus moved to text, which takes no ring.
+  expect(
+    await heading(page).evaluate((h) => getComputedStyle(h).outlineStyle),
+  ).toBe("none");
   await expect(progress(page)).toHaveText(
     "1 of 4 · 1 accepted · 0 changed · 0 skipped",
   );
@@ -930,6 +934,7 @@ async function releases(page: Page) {
       id: string;
       kind: string;
       decidedByUserId: string;
+      applied?: { status?: string };
     }[]
   ).filter((d) => d.kind === "release");
 }
@@ -963,25 +968,47 @@ test("quick choices share requests: one in flight, the next carrying the rest", 
   ).toPass();
 });
 
-test("a retried choice after a dropped answer keeps one decision, the person's", async ({
-  page,
-}) => {
-  await walk(page, [file("variant.md", HEDGED)], MEASURED(40));
-  const { first, other } = await claims(page);
-  // The first request reaches the backend, which saves the choice, but its
-  // answer is lost on the way back.
+/**
+ * The walk's first settle reaches the backend, which saves it, but its answer
+ * is lost on the way back, once `until` allows. While `down()`, so is every
+ * read of the decisions, as with the connection gone.
+ */
+async function loseAnswer(
+  page: Page,
+  down: () => boolean = () => false,
+  until: Promise<void> = Promise.resolve(),
+) {
   let dropped = false;
   await page.route("**/papi/**/reviews:batchSettle", async (route: Route) => {
     if (dropped) return route.continue();
     dropped = true;
     await route.fetch();
+    await until;
     await route.abort("failed");
   });
+  await page.route("**/papi/**/review-decisions?*", (route: Route) =>
+    down() ? route.abort("failed") : route.continue(),
+  );
+}
+const railCards = (page: Page) =>
+  page.getByRole("navigation", { name: "Next cards" }).getByRole("listitem");
+
+test("a retried choice after a dropped answer keeps one decision, the person's", async ({
+  page,
+}) => {
+  await walk(page, [file("variant.md", HEDGED)], MEASURED(40));
+  const { first, other } = await claims(page);
+  let down = true;
+  await loseAnswer(page, () => down);
   await page.keyboard.press("Enter");
   await expect(heading(page)).toContainText(other);
+  // The choice comes back right after the card shown: skipped before then,
+  // it would come after the next.
+  await expect(railCards(page).nth(1)).toContainText(first);
   await page.keyboard.press("s");
   await expect(heading(page)).toContainText(first);
   await expect(card(page).getByRole("alert")).toContainText("Couldn’t save it");
+  down = false;
   // Choosing again settles it again: the person's own decision, never a
   // second one, and the walk shows it saved.
   const again = page.waitForResponse((r) => isBatch(r.request()));
@@ -994,6 +1021,99 @@ test("a retried choice after a dropped answer keeps one decision, the person's",
   const saved = await releases(page);
   expect(saved).toHaveLength(1);
   expect(saved[0]!.id).toBe(result.decision.id);
+});
+
+test("a choice saved whose answer was dropped shows saved, and Z takes it back", async ({
+  page,
+}) => {
+  await walk(page, [file("variant.md", HEDGED)], MEASURED(40));
+  const { first, other } = await claims(page);
+  await loseAnswer(page);
+  const read = page.waitForResponse(
+    (r) => /\/review-decisions\?includeWithdraws=true$/.test(r.url()) && r.ok(),
+  );
+  await page.keyboard.press("Enter");
+  await read;
+  await expect(heading(page)).toContainText(other);
+  await expect(progress(page)).toHaveText(
+    "1 of 4 · 1 accepted · 0 changed · 0 skipped",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await expect(heading(page)).toContainText(first);
+  await expect(card(page).locator(".rv-outcome")).toContainText(
+    "Saved: Approve.",
+  );
+  const [mine] = await releases(page);
+  const removed = page.waitForRequest(isRemove);
+  await page.keyboard.press("z");
+  expect((await removed).url()).toContain(mine!.id);
+  await expect(
+    toast(page, "Approval taken back: the claim is held for review again."),
+  ).toBeVisible();
+  expect(await releases(page)).toEqual([]);
+});
+
+test("Z on a choice no answer came back for never says it is gone while it is saved", async ({
+  page,
+}) => {
+  await walk(page, [file("variant.md", HEDGED)], MEASURED(40));
+  const { first, other } = await claims(page);
+  let down = true;
+  await loseAnswer(page, () => down);
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toContainText(other);
+  await expect(railCards(page).nth(1)).toContainText(first);
+  // Still down: nothing says whether it was saved, so it isn't taken back.
+  await page.keyboard.press("z");
+  await expect(
+    toast(page, "Couldn’t take back 1 choice. Couldn’t reach Helix Foundry."),
+  ).toBeVisible();
+  const [mine] = await releases(page);
+  expect(mine).toBeDefined();
+  // Back up, Z finds it saved and removes it.
+  down = false;
+  const removed = page.waitForRequest(isRemove);
+  await page.keyboard.press("z");
+  expect((await removed).url()).toContain(mine!.id);
+  await expect(
+    toast(page, "Approval taken back: the claim is held for review again."),
+  ).toBeVisible();
+  await expect(heading(page)).toContainText(first);
+  expect(await releases(page)).toEqual([]);
+});
+
+test("an answer lost after the person moved on puts the choice after the card shown; choosing it again once the load wrote it shows it saved", async ({
+  page,
+}) => {
+  await walk(page, [file("variant.md", HEDGED)], MEASURED(40));
+  const { first, other } = await claims(page);
+  let down = true,
+    lose = () => {};
+  await loseAnswer(page, () => down, new Promise<void>((r) => (lose = r)));
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toContainText(other);
+  await page.keyboard.press("s");
+  await expect(heading(page)).toContainText("Umbrella Holdings");
+  lose();
+  await expect(railCards(page).nth(2)).toContainText(first);
+  await expect(heading(page)).toContainText("Umbrella Holdings");
+  // Meanwhile the load writes the approval, so its review is gone.
+  await expect
+    .poll(async () => (await releases(page))[0]?.applied?.status)
+    .toBe("written");
+  const [mine] = await releases(page);
+  await page.keyboard.press("s");
+  await expect(heading(page)).toContainText(first);
+  down = false;
+  const again = page.waitForResponse((r) => isBatch(r.request()));
+  await page.keyboard.press("Enter");
+  expect((await (await again).json()).results[0].refused.reason).toContain(
+    "NOT_FOUND",
+  );
+  await expect(progress(page)).toHaveText(
+    "3 of 4 · 1 accepted · 0 changed · 2 skipped",
+  );
+  expect((await releases(page)).map((d) => d.id)).toEqual([mine!.id]);
 });
 
 test("two admins on one card: the second is told who decided it, and their Undo removes nothing, not even their own choice before it", async ({

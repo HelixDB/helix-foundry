@@ -19,14 +19,14 @@ on:
     paths:
       - agent-host/**
       - backend/agent/**
-      - backend/local/**
+      - backend/host/local/**
       - backend/cmd/foundry/**
       - .github/workflows/agent-host.yml
   pull_request:
     paths:
       - agent-host/**
       - backend/agent/**
-      - backend/local/**
+      - backend/host/local/**
       - backend/cmd/foundry/**
       - .github/workflows/agent-host.yml
   workflow_dispatch:

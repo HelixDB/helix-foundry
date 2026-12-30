@@ -1,9 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/web/api";
+import type { FoundryReviewDecision } from "@/shared/wfe";
+import { ApiError, api } from "@/web/api";
 import * as reviews from "@/web/areas/reviews/api";
-import { APPLY_POLL_MS } from "@/web/areas/reviews/model";
-vi.mock("@/web/api", () => ({ api: vi.fn() }));
+import { APPLY_POLL_MS, type Settle } from "@/web/areas/reviews/model";
+vi.mock("@/web/api", async (original) => ({
+  ...(await original<typeof import("@/web/api")>()),
+  api: vi.fn(),
+}));
 const call = vi.mocked(api);
 beforeEach(() => call.mockReset());
 /** The decisions of ws's ontology o, read with `client`'s cache. */
@@ -126,6 +130,132 @@ describe("batch settle", () => {
       }),
     ).toBe("INVALID");
     expect(reviews.refusalReason(undefined)).toBe("INVALID");
+  });
+});
+
+describe("a settle whose answer never came", () => {
+  const held = (n: number): Extract<Settle, { kind: "release" }> => ({
+    kind: "release",
+    reviewId: `r${n}`,
+    docId: "doc",
+    claimKey: `claim${n}`,
+    section: 0,
+    start: n,
+    end: n + 1,
+    link: "signed_with",
+    statement: {
+      subject: { type: "Contract", name: "A" },
+      object: { type: "Customer", name: "B" },
+      props: {},
+    },
+    stored: "{}",
+    hash: `hash${n}`,
+    named: true,
+  });
+  const saved = (n: number, by = "me", hash = `hash${n}`) =>
+    ({
+      id: `d${n}`,
+      kind: "release",
+      type: "",
+      docId: "doc",
+      claimKey: `claim${n}`,
+      claimSection: 0,
+      claimStart: n,
+      claimEnd: n + 1,
+      statementHash: hash,
+      decidedByUserId: by,
+    }) as FoundryReviewDecision;
+  const approve = (n: number) => ({
+    settle: held(n),
+    decision: { release: { statementHash: `hash${n}` } },
+  });
+  const settle = (...ns: number[]) =>
+    reviews.settleAndRead("ws", "o", "me", {
+      loadId: "L",
+      items: ns.map(approve),
+      expectOpen: true,
+    });
+  const lost = new TypeError("Failed to fetch");
+  const refused = (reason: "STALE" | "NOT_FOUND" | "DECIDED" | "INVALID") => ({
+    reviewId: "r1",
+    refused: {
+      reason: `FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_${reason}` as const,
+      message: "no",
+    },
+  });
+
+  it("reads what was saved: the person's own choice is saved, the rest are lost", async () => {
+    call
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce({ decisions: [saved(1)], nextPageToken: "d1" })
+      // Another person's, and the person's own of what the claim said before.
+      .mockResolvedValueOnce({
+        decisions: [saved(2, "them"), saved(3, "me", "before")],
+      });
+    expect(await settle(1, 2, 3)).toEqual([
+      { decision: saved(1) },
+      { lost },
+      { lost },
+    ]);
+    // The settle carries what the backend reads alone.
+    expect(call).toHaveBeenNthCalledWith(
+      1,
+      "/v1/workspaces/ws/foundry/ontologies/o/reviews:batchSettle",
+      {
+        loadId: "L",
+        expectOpen: true,
+        items: [1, 2, 3].map((n) => ({
+          reviewId: `r${n}`,
+          decision: { release: { statementHash: `hash${n}` } },
+        })),
+      },
+    );
+  });
+  it("reads it for a server's error too, and an answer it can't read", async () => {
+    for (const failed of [new ApiError("Request failed", 502), undefined]) {
+      if (failed) call.mockRejectedValueOnce(failed);
+      else call.mockResolvedValueOnce({ results: [] });
+      call.mockResolvedValueOnce({ decisions: [saved(1)] });
+      expect(await settle(1)).toEqual([{ decision: saved(1) }]);
+    }
+  });
+  it("says it is lost when the read fails as well", async () => {
+    call
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(new Error("offline"));
+    expect(await settle(1)).toEqual([{ lost }]);
+  });
+  it("throws what the API refused whole, reading nothing", async () => {
+    const e = new ApiError("another load became current", 400, 9);
+    call.mockRejectedValueOnce(e);
+    await expect(settle(1)).rejects.toBe(e);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it("takes a choice made again as saved when its review has left the load, as the load wrote it", async () => {
+    for (const reason of ["NOT_FOUND", "STALE"] as const) {
+      call
+        .mockResolvedValueOnce({ results: [refused(reason)] })
+        .mockResolvedValueOnce({ decisions: [saved(1)] });
+      expect(await settle(1)).toEqual([{ decision: saved(1) }]);
+      call
+        .mockResolvedValueOnce({ results: [refused(reason)] })
+        .mockResolvedValueOnce({ decisions: [] });
+      expect(await settle(1)).toEqual([{ refused: refused(reason).refused }]);
+    }
+  });
+  it("reads nothing for a choice saved, or refused for what it is", async () => {
+    for (const r of [
+      { reviewId: "r1", decision: saved(1) },
+      refused("DECIDED"),
+      refused("INVALID"),
+    ]) {
+      call.mockReset().mockResolvedValueOnce({ results: [r] });
+      const [answer] = await settle(1);
+      expect(answer).toEqual(
+        "decision" in r ? { decision: r.decision } : { refused: r.refused },
+      );
+      expect(call).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

@@ -710,6 +710,14 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryGraphJobIngest, stored.Phase)
 		assert.Equal(t, 3, stored.Progress.ChunksDone)
+		require.NotNil(t, stored.LastProgressAt)
+
+		require.NoError(t, f.db.UpdateFoundryGraphJob(ctx, jobID, "w2", model.FoundryGraphJobUpdate{
+			Phase: model.FoundryGraphJobIngest, Progress: model.FoundryGraphJobProgress{ChunksDone: 3},
+		}))
+		unchanged, err := f.db.GetFoundryGraphJob(ctx, f.ontology.ID, jobID)
+		require.NoError(t, err)
+		assert.Equal(t, stored.LastProgressAt, unchanged.LastProgressAt, "no new count, no new time")
 	})
 
 	// A retry rewrites what an earlier attempt recorded rather than adding a

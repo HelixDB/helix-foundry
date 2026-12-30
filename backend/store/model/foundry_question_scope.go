@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // QuestionScope is where a question of a version with subgraphs was asked to
@@ -156,7 +156,7 @@ type ThreadScopeRow struct {
 	// Scope is the scope it was sent; nil for none.
 	Scope QuestionScope
 	// Record is its result's `scope` (ask_result.json ScopeRecord) as stored,
-	// for ontologyagent.DecodeAskScopeRecord to read; nil when its result
+	// for engine.DecodeAskScopeRecord to read; nil when its result
 	// has none (no result yet, a whole version's, or from before contract
 	// 4.48.0).
 	Record json.RawMessage

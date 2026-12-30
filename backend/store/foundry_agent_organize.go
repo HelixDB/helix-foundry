@@ -69,8 +69,7 @@ WHERE workspace_id=? AND user_id=? ORDER BY created_at, id`+lock, workspaceID, u
 // never joins a group a delete took away.
 func (s *mysqlDB) UpdateFoundryAgentThread(ctx context.Context, workspaceID, userID, id string, change model.FoundryAgentThreadChange) (
 	*model.FoundryAgentThread, error) {
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if change.GroupID != nil && *change.GroupID != "" {
 			switch _, err := tx.lockFoundryAgentThreadGroup(ctx, workspaceID, userID, *change.GroupID, " FOR SHARE"); {
 			case errors.Is(err, ErrNotFound):
@@ -115,8 +114,7 @@ FROM foundry_agent_threads WHERE id=? AND workspace_id=? AND user_id=? AND princ
 // its case. The caller checks the name (model.FoundryAgentThreadGroup.Name).
 func (s *mysqlDB) CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit int) (*model.FoundryAgentThreadGroup, error) {
 	var out *model.FoundryAgentThreadGroup
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, g.WorkspaceID); err != nil {
 			return err
 		}
@@ -152,8 +150,7 @@ func (s *mysqlDB) CreateFoundryAgentThreadGroup(ctx context.Context, g *model.Fo
 // its case (its own name, in any case, is no conflict).
 func (s *mysqlDB) RenameFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id, name string) (*model.FoundryAgentThreadGroup, error) {
 	var out *model.FoundryAgentThreadGroup
-	err := s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	err := s.withTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
 			return err
 		}
@@ -186,8 +183,7 @@ func (s *mysqlDB) RenameFoundryAgentThreadGroup(ctx context.Context, workspaceID
 // thread of theirs out of it, deleted ones included, in one transaction:
 // ErrNotFound when it isn't theirs.
 func (s *mysqlDB) DeleteFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.withTx(ctx, func(tx *mysqlDB) error {
 		if _, err := tx.lockFoundryAgentThreadGroup(ctx, workspaceID, userID, id, " FOR UPDATE"); err != nil {
 			return err
 		}

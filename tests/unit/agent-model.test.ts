@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { FoundryAgentAction, FoundryAgentHost } from "@/shared/wfe";
+import type {
+  AgentStopReason,
+  FoundryAgentAction,
+  FoundryAgentHost,
+} from "@/shared/wfe";
 import { ApiError } from "@/web/api";
 import {
   EMPTY_STREAM,
@@ -8,6 +12,7 @@ import {
   HELPER_PACKAGE,
   STARTS_WORK,
   STOP_TEXT,
+  stopNote,
   accountText,
   agentRefusal,
   streamWords,
@@ -647,6 +652,26 @@ describe("parseAgentEvent", () => {
     ],
   ])("refuses %s", (_, json) => {
     expect(parseAgentEvent(json)).toBeUndefined();
+  });
+});
+
+describe("stopNote", () => {
+  const ended = (reason: AgentStopReason, ...texts: string[]) => ({
+    ...EMPTY_STREAM,
+    blocks: texts.map((text) => ({ kind: "text" as const, text })),
+    ended: { status: "done" as const, reason },
+  });
+  it("says how a turn ended, once", () => {
+    expect(stopNote(EMPTY_STREAM)).toBeNull();
+    expect(stopNote(ended("answered", "Done."))).toBeNull();
+    expect(stopNote(ended("max_steps", "Half."))).toMatch(/step limit/);
+    expect(stopNote(ended("refusal"))).toBe("The model declined to answer.");
+    expect(stopNote(ended("refusal", "Looking."))).toBe(
+      "The model declined to answer.",
+    );
+    expect(
+      stopNote(ended("refusal", "Looking.", "The model declined to answer.")),
+    ).toBeNull();
   });
 });
 

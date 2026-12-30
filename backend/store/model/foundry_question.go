@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/helixdb/helix-foundry/backend/access"
 	"time"
+
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // FoundryQuestionStatus is where a question is in its life.

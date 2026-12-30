@@ -10,7 +10,7 @@ import (
 
 // Subgraph plans (migrations/20270120000000_foundry_subgraph_drafting.sql):
 // an ordered list of subgraphs drafted one scoped generation (a plan step) at
-// a time. The plan's stored JSON is DraftPlan's; package ontologyplan
+// a time. The plan's stored JSON is DraftPlan's; package draftplan
 // validates, estimates and runs it. Its states and hold reasons are Go
 // enums, which the store writes and reads strictly.
 
@@ -305,7 +305,7 @@ type PlanLeftOut struct {
 }
 
 // DraftPlan is a plan's subgraphs and their sources, as stored
-// (foundry_ontology_plans.plan). Package ontologyplan validates it; the
+// (foundry_ontology_plans.plan). Package draftplan validates it; the
 // store keeps what it is given.
 type DraftPlan struct {
 	Goal    string        `json:"goal"`
