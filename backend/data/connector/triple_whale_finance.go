@@ -92,11 +92,11 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 	}
 	if c.s.Reports {
 		for _, e := range tripleWhaleExtras {
-			reports = append(reports, e.report())
+			reports = append(reports, e.reports()...)
 		}
 	}
 	for _, r := range reports {
-		if !wanted(r.table) {
+		if !wanted(r.table) || c.financeErrors[r.table] != nil {
 			continue
 		}
 		reading := ctx

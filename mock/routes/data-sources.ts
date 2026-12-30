@@ -11224,9 +11224,12 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
   ...(s.reports
     ? (
         [
-          ["creatives", ["channel", "ad_id", "asset_id"]],
+          [
+            "ad_delivery",
+            ["channel", "account_id", "campaign_id", "adset_id", "ad_id"],
+          ],
+          ["creatives", ["asset_type", "channel", "ad_id", "asset_id"]],
           ["keywords", ["channel", "account_id", "adset_id", "keyword_id"]],
-          ["search_terms", ["channel", "account_id", "keyword_id", "query"]],
           [
             "custom_spend",
             [
@@ -11243,18 +11246,6 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
           ["web_analytics", ["landing_page", "device", "country"]],
           ["summary_metrics", ["platform"]],
           ["product_analytics", ["entity", "id"]],
-          [
-            "pixel_keywords",
-            [
-              "channel",
-              "account_id",
-              "campaign_id",
-              "adset_id",
-              "keyword_id",
-              "country",
-              "ms_country",
-            ],
-          ],
         ] as [string, string[]][]
       ).map(([name, keys]) => {
         const key = ["shop_id", "day", ...keys];

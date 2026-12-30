@@ -44,8 +44,10 @@ func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_cou
 // report is the attribution model the query reads, or "" for spend.
 func (r whaleRequest) report() string {
 	for _, e := range tripleWhaleExtras {
-		if strings.Contains(r.Query, e.report().query) {
-			return e.name
+		for _, report := range e.reports() {
+			if strings.Contains(r.Query, report.query) {
+				return e.name
+			}
 		}
 	}
 	if strings.Contains(r.Query, "products_info.") || strings.HasPrefix(r.Query, "SELECT refund_money FROM pixel_orders_table") {
@@ -97,7 +99,12 @@ func (f *fakeWhale) kind(t *testing.T) *tripleWhaleKind {
 		}
 		days := map[string]int{}
 		var rows []string
+		_, asset, ofAsset := strings.Cut(req.Query, "asset_type = '")
+		asset, _, _ = strings.Cut(asset, "'")
 		for _, row := range f.rows[req.report()] {
+			if ofAsset && !strings.Contains(row, `"key_asset_type":"`+asset+`"`) {
+				continue
+			}
 			var fields struct{ Day string }
 			if err := json.Unmarshal([]byte(row), &fields); err != nil {
 				t.Errorf("fixture %s: %v", row, err)
@@ -852,8 +859,10 @@ func whaleExtraRow(t *testing.T, name, set string) string {
 	for _, key := range strings.Fields(e.keys) {
 		row["key_"+key] = ""
 	}
-	for _, field := range e.fields() {
-		if e.summed {
+	for i, field := range e.fields() {
+		if e.summed && i < len(strings.Fields(e.text)) {
+			row["max_"+field] = nil
+		} else if e.summed {
 			row["sum_"+field] = nil
 		} else {
 			row[tripleWhaleColumn(field)] = nil
@@ -874,12 +883,13 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 	set := map[string]string{
 		"keywords":        `{"key_keyword_id":"k1","source_currency":"USD","clicks":"3"}`,
 		"custom_spend":    `{"key_title":"Rent","sum_amount":12.5}`,
-		"summary_metrics": `{"key_platform":"shopify","is_new_customer":1}`,
+		"summary_metrics": `{"key_platform":"shopify","orders":"7"}`,
+		"creatives":       `{"key_asset_type":"video"}`,
 	}
 	for _, e := range tripleWhaleExtras {
 		f.rows[e.name] = []string{whaleExtraRow(t, e.name, cmp.Or(set[e.name], "{}"))}
 	}
-	f.rows["ad_delivery"] = []string{`{"day":"2026-01-31","key_channel":"facebook-ads","key_account_id":"account","key_campaign_id":"campaign","key_adset_id":"adset","key_ad_id":"ad","campaign_name":"Campaign","adset_name":"Ad set","ad_name":"Ad","impressions":"900","clicks":24}`}
+	f.rows["ad_delivery"] = []string{`{"day":"2026-01-31","key_channel":"facebook-ads","key_account_id":"account","key_campaign_id":"campaign","key_adset_id":"adset","key_ad_id":"ad","max_campaign_name":"Campaign","max_adset_name":"Ad set","max_ad_name":"Ad","sum_impressions":"900","sum_clicks":24}`}
 	// A report finer than its key fails alone, identical rows too.
 	f.rows["creatives"] = append(f.rows["creatives"], f.rows["creatives"][0])
 	src := whaleSource("2026-01-31")
@@ -911,23 +921,53 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 		t.Fatalf("wrong ad delivery: %v", delivery)
 	}
 	for name, want := range map[string][]string{
-		"ad_delivery":    {" FROM pixel_joined_tvf WHERE ", " AND model = 'First Click' AND attribution_window = '1_day'", " AND COALESCE(ad_id, '') <> ''", "impressions, clicks"},
-		"creatives":      {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
-		"pixel_keywords": {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
-		"custom_spend":   {"SUM(amount) AS sum_amount", " GROUP BY event_date, COALESCE(toString(channel), ''), "},
-		"keywords":       {"SELECT event_date AS day, ", "currency AS source_currency"},
+		"ad_delivery":  {" FROM pixel_joined_tvf WHERE ", " AND model = 'First Click' AND attribution_window = '1_day'", " AND COALESCE(ad_id, '') <> ''", "MAX(ad_name) AS max_ad_name, SUM(impressions) AS sum_impressions", " GROUP BY event_date, "},
+		"creatives":    {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
+		"custom_spend": {"SUM(amount) AS sum_amount", " GROUP BY event_date, COALESCE(toString(channel), ''), "},
+		"keywords":     {"SELECT event_date AS day, ", "currency AS source_currency"},
 	} {
 		e, _ := tripleWhaleExtraOf(name)
 		for _, part := range want {
-			if query := e.report().query; !strings.Contains(query, part) || strings.Contains(query, "DISTINCT") {
+			if query := e.reports()[0].query; !strings.Contains(query, part) || strings.Contains(query, "DISTINCT") {
 				t.Errorf("%s: no %q in %s", name, part, query)
 			}
 		}
 	}
 	keyword, spend, summary := got["keywords"].whaleRows[0], got["custom_spend"].whaleRows[0], got["summary_metrics"].whaleRows[0]
 	if keyword["source_currency"] != "USD" || keyword["currency"] != "JPY" || keyword["clicks"] != json.Number("3") || keyword["adset_id"] != tripleWhaleNone ||
-		spend["title"] != "Rent" || spend["amount"] != json.Number("12.5") || summary["is_new_customer"] != true {
+		spend["title"] != "Rent" || spend["amount"] != json.Number("12.5") || summary["orders"] != json.Number("7") {
 		t.Fatalf("keyword %v, spend %v, summary %v", keyword, spend, summary)
+	}
+}
+
+// Triple Whale answers for one asset type at a time: creatives holds all
+// three, or keeps what it had when one is refused.
+func TestTripleWhaleCreativesByAssetType(t *testing.T) {
+	src := whaleSource("2026-01-31")
+	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"reports":true}`...)
+	for _, refused := range []bool{false, true} {
+		f := &fakeWhale{rows: map[string][]string{}}
+		for _, asset := range []string{"image", "video", "copy"} {
+			f.rows["creatives"] = append(f.rows["creatives"], whaleExtraRow(t, "creatives", `{"key_asset_type":"`+asset+`"}`))
+		}
+		f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+			if !refused || !strings.Contains(r.Query, "asset_type = 'video'") {
+				return false
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			return true
+		}
+		creatives, spend := &failedWhaleRows{}, &failedWhaleRows{}
+		if err := f.kind(t).read(context.Background(), src, time.Date(2026, 2, 1, 16, 0, 0, 0, time.UTC), 0,
+			map[string]RowWriter{"creatives": creatives, "custom_spend": spend}); err != nil {
+			t.Fatal(err)
+		}
+		if refused && (creatives.why == nil || len(creatives.whaleRows) != 0) || !refused && (creatives.why != nil || len(creatives.whaleRows) != 3) {
+			t.Errorf("refused %v: %d rows, %v", refused, len(creatives.whaleRows), creatives.why)
+		}
+		if spend.why != nil {
+			t.Errorf("refused %v: custom_spend failed too: %v", refused, spend.why)
+		}
 	}
 }
 

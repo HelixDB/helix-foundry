@@ -16,16 +16,17 @@ Independent options, off by default, add full-history reports after the base rep
 
 With `reports` set, these tables are read too, one row per shop and:
 
-- `creatives`: day, channel, ad_id, asset_id.
-- `keywords`: day, channel, account_id, adset_id, keyword_id.
-- `search_terms`: day, channel, account_id, keyword_id, query.
-- `custom_spend`: day, channel, category, title, campaign_id, metric, rate, is_ad_spend, is_recurring.
-- `web_analytics`: day, landing_page, device, country.
-- `summary_metrics`: day, platform.
-- `product_analytics`: day, entity, id.
-- `pixel_keywords`: day, channel, account_id, campaign_id, adset_id, keyword_id, country, ms_country.
+- `ad_delivery`: day, channel, account_id, campaign_id, adset_id, ad_id; impressions and clicks.
+- `creatives`: day, asset_type, channel, ad_id, asset_id; spend, delivery and attributed orders.
+- `keywords`: day, channel, account_id, adset_id, keyword_id; spend, delivery and conversions.
+- `custom_spend`: day, channel, category, title, campaign_id, metric, rate, is_ad_spend, is_recurring; amount.
+- `web_analytics`: day, landing_page, device, country; sessions, page views, bounces and orders.
+- `summary_metrics`: day, platform; spend, sales, refunds and costs.
+- `product_analytics`: day, entity, id; revenue, orders, items sold and ad delivery.
 
-`custom_spend` and `web_analytics` add their numbers up to that grain. The others are read as they are: rows that repeat a key fail that table alone, and the other tables go on. `creatives` and `pixel_keywords` are Triple Attribution with the lifetime window. A report's own `currency` is `source_currency`. The columns are those Triple Whale's data dictionary documents; none was verified against a live account.
+`ad_delivery`, `custom_spend` and `web_analytics` are grouped to that grain: their numbers add up, and a name that changed within the day is the highest in alphabetical order. The others are read as they are: rows that repeat a key fail that table alone, and the other tables go on. `ad_delivery` is First Click with the one-day window, `creatives` Triple Attribution with the lifetime window. Triple Whale answers for one asset type at a time, so `creatives` takes three times the requests, one set each for images, videos and copy. `web_analytics` leaves out visitors: Triple Whale counts them again for each browser and city, so they don't add up. A report's own `currency` is `source_currency`.
+
+A connection test doesn't read these tables. One this account can't read fails alone at the sync.
 
 `currency` is the currency of every amount but the bids in `ad_bids`, which are in the ad account's; `order_currency` only names the one the order was paid in.
 
