@@ -136,6 +136,15 @@ const (
 	// sections a search, in document order, oldest first) or by its set's name, never by the
 	// document's own name.
 	askDocumentText = "To ask about a document added just now, quote its heading or a phrase from it, and name its document set."
+	// citedRowText: a row citation's evidence_id is the step that showed the row, often no
+	// query, so the answer holds no values for it. get_question and HTTP Ask's contract say
+	// how to read them, in these words.
+	citedRowText = `A citation of a table row names the row, not its values, and its evidence_id is the step that showed the row: ` +
+		`queries lists only typed queries, so it may not have that id. ` +
+		`Read the entity the row is about on the question's load_id (the answer's entity citations usually name it): ` +
+		`{"evidence": {"entity": {"type", "id"}, "prop"}} lists the rows that set that property, to match by source, mapping and row_key, ` +
+		`and a query of that entity gives the property's value. ` +
+		`Both show the load as it is now. A caller on source grants reads only the rows it holds, and only of the current load.`
 	// askScopeText is the ask tool's alone: HTTP Ask takes no scope, so it routes (or, where
 	// choosing subgraphs is off, reads all), as a question sent none starting a thread does.
 	askScopeText = "On an ontology with subgraphs (" + toolFoundryGetOntology + "'s current_load.subgraphs), scope picks where the answer reads: " +
@@ -364,7 +373,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish. "+
 			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a workspace limit (questions running at once, or the month's budget). "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
-			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
+			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. "+
+			"For a cited row's values, call "+toolFoundryReadGraph+". "+citedRowText)
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
