@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
 )
@@ -16,6 +17,17 @@ func TestNewLeaseOwner(t *testing.T) {
 		a, b := NewLeaseOwner(worker), NewLeaseOwner(worker)
 		if a == b || len(a) > maxLeaseOwner || a[26] != '@' || !strings.HasSuffix(a, worker[max(0, len(worker)-(maxLeaseOwner-27)):]) {
 			t.Fatalf("owners of %s = %s, %s", worker, a, b)
+		}
+	}
+}
+
+func TestNewLeaseOwnerKeepsWholeRunes(t *testing.T) {
+	for _, suffix := range []string{":1", ":12"} {
+		worker := strings.Repeat("é", 20) + suffix
+		a, b := NewLeaseOwner(worker), NewLeaseOwner(worker)
+		if !utf8.ValidString(a) || len(a) > 63 || a == b ||
+			!strings.HasSuffix(a, strings.Repeat("é", (36-len(suffix))/2)+suffix) {
+			t.Fatalf("owners of %q = %q, %q", worker, a, b)
 		}
 	}
 }
