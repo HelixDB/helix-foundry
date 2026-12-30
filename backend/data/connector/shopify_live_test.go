@@ -109,10 +109,10 @@ func TestShopifyLive(t *testing.T) {
 	}
 	t.Run("lists every table, or why it can't be read", func(t *testing.T) {
 		listed := append(tableNames(d), unavailableNames(d)...)
-		if slices.Sort(listed); !slices.Equal(listed, slices.Sorted(slices.Values(append(shopifyAllTables(), shopifySessions)))) {
+		if slices.Sort(listed); !slices.Equal(listed, slices.Sorted(slices.Values(append(shopifyAllTables(), shopifyReportTables()...)))) {
 			t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
 		}
-		unavailableObjects := slices.DeleteFunc(unavailableNames(d), func(name string) bool { return name == shopifySessions })
+		unavailableObjects := slices.DeleteFunc(unavailableNames(d), func(name string) bool { return slices.Contains(shopifyReportTables(), name) })
 		if want := account.Details.Unavailable; want != nil && !slices.Equal(slices.Sorted(slices.Values(unavailableObjects)), slices.Sorted(slices.Values(want))) {
 			t.Fatalf("unavailable = %v, want %v", d.Unavailable, want)
 		}
@@ -144,8 +144,8 @@ func TestShopifyLive(t *testing.T) {
 		}
 		ids := map[string]map[any]bool{}
 		for name, rows := range full {
-			if name == shopifySessions {
-				continue // aggregate rows are keyed by calendar day, not object ID
+			if slices.Contains(shopifyReportTables(), name) {
+				continue // aggregate rows are keyed by day or month, not object ID
 			}
 			ids[name] = map[any]bool{}
 			for _, row := range rows {
@@ -159,7 +159,8 @@ func TestShopifyLive(t *testing.T) {
 		for _, link := range [][3]string{{"order_lines", "order_id", "orders"}, {"shipping_lines", "order_id", "orders"},
 			{"order_transactions", "order_id", "orders"}, {"refunds", "order_id", "orders"}, {"fulfillments", "order_id", "orders"},
 			{"refund_lines", "order_id", "orders"}, {"returns", "order_id", "orders"}, {"return_lines", "return_id", "returns"},
-			{"product_variants", "product_id", "products"}, {"inventory_levels", "inventory_item_id", "inventory_items"}} {
+			{"product_variants", "product_id", "products"}, {"inventory_levels", "inventory_item_id", "inventory_items"},
+			{shopifyGiftCardTransactions, "gift_card_id", "gift_cards"}} {
 			for _, row := range full[link[0]] {
 				if !ids[link[2]][row[link[1]]] {
 					t.Errorf("%s.%s = %v names no row of %s", link[0], link[1], row[link[1]], link[2])

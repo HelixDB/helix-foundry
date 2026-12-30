@@ -2,11 +2,35 @@ package id
 
 import (
 	"crypto/rand"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
 )
+
+// Each claim's lease owner is its own, fits the row, and keeps the end of the
+// worker's id.
+func TestNewLeaseOwner(t *testing.T) {
+	for _, worker := range []string{"host:1", strings.Repeat("pod-", 30) + "x7k2p:12345"} {
+		a, b := NewLeaseOwner(worker), NewLeaseOwner(worker)
+		if a == b || len(a) > maxLeaseOwner || a[26] != '@' || !strings.HasSuffix(a, worker[max(0, len(worker)-(maxLeaseOwner-27)):]) {
+			t.Fatalf("owners of %s = %s, %s", worker, a, b)
+		}
+	}
+}
+
+func TestNewLeaseOwnerKeepsWholeRunes(t *testing.T) {
+	for _, suffix := range []string{":1", ":12"} {
+		worker := strings.Repeat("é", 20) + suffix
+		a, b := NewLeaseOwner(worker), NewLeaseOwner(worker)
+		if !utf8.ValidString(a) || len(a) > 64 || a == b ||
+			!strings.HasSuffix(a, strings.Repeat("é", (37-len(suffix))/2)+suffix) {
+			t.Fatalf("owners of %q = %q, %q", worker, a, b)
+		}
+	}
+}
 
 // Floor bounds ids by time: an id minted in t's millisecond or later sorts
 // at or above Floor(t), one minted before it below, and times outside the

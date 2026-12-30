@@ -299,6 +299,7 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
+		sync.Reclaimed = sync.StartedAt != nil
 		if sync.StartedAt == nil {
 			sync.StartedAt = &now
 		}
@@ -427,6 +428,12 @@ WHERE id=?`, string(outcome.Status), outcome.Error, outcome.RowsSynced, string(o
 		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET active_key=1, next_attempt_at=NOW(6)
 WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
 			return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
+		}
+		for _, table := range outcome.Settled {
+			if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=synced_at
+WHERE connector_id=? AND table_name=? AND sync_id=? AND reconciled_at IS NULL`, connectorID, table, id); err != nil {
+				return fmt.Errorf("settle connector table %s after sync %s: %w", table, id, err)
+			}
 		}
 		if schedule == "" {
 			return nil
@@ -676,7 +683,7 @@ VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, 
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=COALESCE(VALUES(reconciled_at), reconciled_at), source_scope=VALUES(source_scope)`,
+  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
 			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
 		if err != nil {
@@ -700,20 +707,23 @@ WHERE connector_id=? AND table_name=?`, syncID, reconciled, connectorID, table)
 	})
 }
 
-// SetConnectorTableReconciled records a table's last full read without
-// writing its snapshot, only while workerID still holds syncID's lease
-// (ErrNotFound otherwise); the snapshot and the sync that wrote it stay as
-// they are. A nil at owes the table a reconcile: a sync kept its snapshot
+// SetConnectorTablesReconciled records tables' last full read, of all or of
+// none, without writing their snapshots, only while workerID still holds
+// syncID's lease (ErrNotFound otherwise); each snapshot and the sync that
+// wrote it stay as they are. A nil at owes the table a reconcile: a sync kept its snapshot
 // while the connector's change cursor moved on, or wrote one the source
 // counts more rows than, so the next sync reads it in full. A time is a
 // full read that stopped at a limit then: its next is a reconcile interval
 // away, and reconciled_at after synced_at says the table's last full read
-// stopped at a limit until a sync writes it again.
-func (s *mysqlDB) SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error {
+// stopped at a limit until a sync writes it again. The Unix epoch owes the
+// reconcile too, for a table this sync did read whole.
+func (s *mysqlDB) SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error {
 	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=?
+		for _, table := range tables {
+			if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=?
 WHERE connector_id=? AND table_name=?`, utcPtr(at), connectorID, table); err != nil {
-			return fmt.Errorf("set connector table %s reconciled: %w", table, err)
+				return fmt.Errorf("set connector table %s reconciled: %w", table, err)
+			}
 		}
 		return nil
 	})

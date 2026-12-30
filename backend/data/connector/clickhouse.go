@@ -304,25 +304,32 @@ var clickhouseMaxRow = 64 << 20
 // query runs statement, which ends FORMAT JSONEachRow, binding params as
 // ClickHouse's query parameters ({name:Type} in the statement), and calls
 // each with every row in order: one JSON object, valid only until each
-// returns. A stream that stops short or carries an error after its first
-// rows is an error, so a caller never takes part of a table for all of it.
+// returns. A connection dropped before the answer is asked again (resend);
+// one dropped later isn't, as each has taken rows by then. A stream that
+// stops short or carries an error after its first rows is an error, so a
+// caller never takes part of a table for all of it.
 func (c *clickhouseClient) query(ctx context.Context, statement string, params map[string]string, each func(row []byte) error) error {
 	q := url.Values{}
 	maps.Copy(q, clickhouseOutput)
 	for name, value := range params {
 		q.Set("param_"+name, value)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"?"+q.Encode(), strings.NewReader(statement))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("X-ClickHouse-User", c.settings.User)
-	req.Header.Set("X-ClickHouse-Key", c.password)
-	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-	req.Header.Set("User-Agent", "helix-foundry")
-	res, err := c.http.Do(req)
-	if err != nil {
-		return clickhouseUnreachable(ctx, err)
+	var res *http.Response
+	for attempt := 0; res == nil; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"?"+q.Encode(), strings.NewReader(statement))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("X-ClickHouse-User", c.settings.User)
+		req.Header.Set("X-ClickHouse-Key", c.password)
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		req.Header.Set("User-Agent", "helix-foundry")
+		readOnly(req) // every statement here is a SELECT
+		if res, err = c.http.Do(req); err != nil {
+			if err = resend(ctx, req, attempt, err); err != nil {
+				return clickhouseUnreachable(ctx, err)
+			}
+		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

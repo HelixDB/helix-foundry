@@ -252,14 +252,14 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_TripleWhale:
 		tw := k.TripleWhale
 		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
-		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart()), Campaigns: tw.GetCampaigns()}
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart()), Campaigns: tw.GetCampaigns(), OrderCosts: tw.GetOrderCosts(), AdBids: tw.GetAdBids()}
 	case *foundryv1.ConnectorConfig_Paypal:
 		p := k.Paypal
 		name, secret = "paypal", strings.TrimSpace(p.GetClientSecret())
 		settings = connector.PayPalSettings{ClientID: p.GetClientId(), StartDate: p.GetStartDate(), EndDate: p.GetEndDate()}
 	case *foundryv1.ConnectorConfig_Sevdesk:
 		name, secret = "sevdesk", strings.TrimSpace(k.Sevdesk.GetApiKey())
-		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables()}
+		settings = connector.SevdeskSettings{Tables: k.Sevdesk.GetTables(), Files: k.Sevdesk.GetFiles()}
 	case *foundryv1.ConnectorConfig_Dealhub:
 		d := k.Dealhub
 		name, secret = "dealhub", strings.TrimSpace(d.GetClientSecret())
@@ -308,6 +308,8 @@ func databaseSettings(c *foundryv1.DatabaseConnectorConfig) connector.DatabaseSe
 	}
 	return d
 }
+
+var errUnknownConnectorKind = errors.New("unknown connector kind")
 
 // configToProto rebuilds a config from stored settings alone, so a response
 // can never carry a credential.
@@ -618,7 +620,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &tw); err != nil {
 			return nil, err
 		}
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart, Campaigns: tw.Campaigns}}}, nil
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart, Campaigns: tw.Campaigns, OrderCosts: tw.OrderCosts, AdBids: tw.AdBids}}}, nil
 	case "paypal":
 		var p connector.PayPalSettings
 		if err := json.Unmarshal(settings, &p); err != nil {
@@ -634,6 +636,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{
 			Tables: sv.Tables,
+			Files:  sv.Files,
 		}}}, nil
 	case "dealhub":
 		var d connector.DealhubSettings
@@ -668,7 +671,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Description: sp.Description,
 		}}}, nil
 	}
-	return nil, fmt.Errorf("unknown connector kind %q", kind)
+	return nil, fmt.Errorf("%w %q", errUnknownConnectorKind, kind)
 }
 
 // discoveryToProto is d as the API answers it, with maxRows, the most rows

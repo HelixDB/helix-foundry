@@ -123,7 +123,9 @@ type amazonFakeSettlement struct {
 
 func newAmazonFake(t *testing.T) *amazonFake {
 	t.Helper()
-	now := time.Now().UTC()
+	// Whole seconds, as Amazon's times and a report's range are: an order
+	// between two windows' seconds would be in neither.
+	now := time.Now().UTC().Truncate(time.Second)
 	f := &amazonFake{t: t, denied: map[string]bool{}, limited: map[string]int{}, failing: map[string]int{}, invalid: map[string]int{}, status: map[string]string{},
 		reports: map[string]*amazonFakeReport{}, kioskPages: 1,
 		orders: []amazonOrder{

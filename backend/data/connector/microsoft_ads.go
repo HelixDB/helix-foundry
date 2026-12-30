@@ -421,24 +421,38 @@ func (c *microsoftAdsClient) download(ctx context.Context, target string, start,
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return refused(nil, "Microsoft Ads returned an invalid report download URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return refused(nil, "Microsoft Ads returned an invalid report download URL")
-	}
-	res, err := c.kind.files.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return refused(nil, "Microsoft Ads returned an invalid report download URL")
 		}
-		return refused(nil, "Microsoft Ads report download could not be reached")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return refused(nil, "Microsoft Ads report download failed (HTTP %d)", res.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, microsoftAdsZipLimit+1))
-	if err != nil {
-		return refused(nil, "Microsoft Ads report download was interrupted")
+		res, err := c.kind.files.Do(req)
+		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refused(nil, "Microsoft Ads report download could not be reached")
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return refused(nil, "Microsoft Ads report download failed (HTTP %d)", res.StatusCode)
+		}
+		data, err = io.ReadAll(io.LimitReader(res.Body, microsoftAdsZipLimit+1))
+		res.Body.Close()
+		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refused(nil, "Microsoft Ads report download was interrupted")
+		}
+		break
 	}
 	if len(data) > microsoftAdsZipLimit {
 		return tableLimit(nil, "Microsoft Ads campaign_daily ZIP exceeds 64 MiB")

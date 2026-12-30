@@ -230,6 +230,27 @@ parent, so it needs as many requests as parents times parts; a row it gives in
 two parts fails the read. With one bound it is asked once, from
 `history_start` or through the last day.
 
+Where one sync can't read the whole history, set `backfill_from` instead of
+`history_start`. Use a stable date such as creation date, not a modification
+date. Each sync reads the recent window and at most one earlier slice of up
+to `days` days, even if it is empty. No sync asks for a date before
+`backfill_from`. All configured tables must be selected.
+Size `days` so both windows and their child requests fit in `request_limit`.
+If a single day cannot fit, this definition cannot backfill it. If an outage
+leaves a gap before the recent window, the sync refuses; temporarily raise
+`days` to cover it. The day of a sync isn't over yet and is read again, so
+without `completed_days` `days` must be at least 2.
+
+The cursor advances only after both tables publish. A failed read leaves both
+unchanged. If publication fails after one table, that table can show newer
+rows than the other until a later sync succeeds. That sync reads the same
+recent dates again, also on a later day and in requests of at most `days` days;
+the older slice follows with the sync after it. After the
+floor is reached, only the recent window is read. Updates and deletions to
+older rows are not seen. The child's request can't hold window bounds.
+Saving changed settings or a new credential starts the backfill again from the
+newest slice; the stored rows stay.
+
 Testing a history looks for its newest rows part by part, back from today, in
 at most 24 requests and about 30 seconds. If it has read back to
 `history_start` without a row, the connection is refused unless `allow_empty`
@@ -257,8 +278,11 @@ and holds no number past what a 64-bit float does (about 1.8e308).
 
 Connection testing requests the first root page and at most one child page; with
 `history_start` it asks for the first page of up to 24 parts (above).
-A sync reads every page of the root, then each parent's children, and
-replaces the tables only once it has read them all. It counts one logical
+A sync reads every page of the root, then the children of up to four parents
+at once. If a child request hits a rate limit, all child requests wait for
+it to lift, then continue one at a time for the rest of the read. Under
+`history_start`, a child with both window bounds is always read sequentially.
+The sync replaces the tables only once it has read them all. It counts one logical
 request per root page and per child page across all parents, including
 configured 404s (1,000 by default, `request_limit` up to 10,000), and stops
 before any child when there are more parents than requests left. Native HTTP

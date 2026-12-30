@@ -315,10 +315,10 @@ func (c *m365Client) tokenFor(ctx context.Context, rejected string) (string, err
 // do sends one request to Graph, paced, with the token each attempt holds:
 // target is a path under the Graph root and its query, or a link Graph gave
 // (a nextLink or deltaLink), which must be under the root, so the token is
-// never sent elsewhere. It retries a 429 or a 5xx after Retry-After, and a
-// 401 once, at once, under a new token. A rate limit that outlasts the
-// retries is refused with when to try again; no answer is
-// errM365Unreachable.
+// never sent elsewhere. It retries a 429 or a 5xx after Retry-After, a
+// dropped connection, and a 401 once, at once, under a new token. A rate
+// limit that outlasts the retries is refused with when to try again; no
+// answer is errM365Unreachable.
 func (c *m365Client) do(ctx context.Context, method, target string, payload []byte) (int, http.Header, []byte, error) {
 	return c.send(ctx, method, target, payload, nil)
 }

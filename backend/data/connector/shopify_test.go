@@ -35,11 +35,11 @@ func TestShopifyPrepare(t *testing.T) {
 		{name: "an explicit history start", settings: `{"shop":"acme","history_start":" 2025-01-01 "}`, secret: shopifyTestToken,
 			want: `{"shop":"acme.myshopify.com","history_start":"2025-01-01"}`},
 		{name: "an invalid history start", settings: `{"shop":"acme","history_start":"2024-02-30"}`, secret: shopifyTestToken,
-			err: "the Shopify sessions history start must be a date"},
+			err: "the Shopify reports history start must be a date"},
 		{name: "before Shopify retains sessions", settings: `{"shop":"acme","history_start":"2022-09-30"}`, secret: shopifyTestToken,
-			err: "the Shopify sessions history start must be a date"},
+			err: "the Shopify reports history start must be a date"},
 		{name: "a future history start", settings: `{"shop":"acme","history_start":"9999-12-31"}`, secret: shopifyTestToken,
-			err: "the Shopify sessions history start must be a date"},
+			err: "the Shopify reports history start must be a date"},
 		{name: "a custom domain", settings: `{"shop":"shop.acme.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "http", settings: `{"shop":"http://acme.myshopify.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
 		{name: "a port", settings: `{"shop":"https://acme.myshopify.com:8443"}`, secret: shopifyTestToken, err: "not a custom domain"},
@@ -305,7 +305,7 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := tableNames(d); !slices.Equal(got, shopifyAllTables()) || len(d.Unavailable) != 1 || reasons(d)["daily_sessions"] != shopifyLacks("read_reports") || d.Warnings != nil {
+		if got := tableNames(d); !slices.Equal(got, shopifyAllTables()) || !slices.Equal(unavailableNames(d), shopifyReportTables()) || reasons(d)["daily_sessions"] != shopifyLacks("read_reports") || d.Warnings != nil {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", got, d.Unavailable, d.Warnings)
 		}
 		for name, want := range map[string]int{"shop": 1, "orders": 1, "order_lines": 1, "order_transactions": 1, "locations": 1,
@@ -363,11 +363,11 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := reasons(d); len(got) != len(shopifyOrderTables)+1 || got["refund_lines"] != shopifyProtected {
+		if got := reasons(d); len(got) != len(shopifyOrderTables)+len(shopifyReportTables()) || got["refund_lines"] != shopifyProtected {
 			t.Fatalf("unavailable = %v", got)
 		}
-		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") }) {
-			t.Error("a sync's discovery read previews")
+		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") && !strings.Contains(q, "(first: 1, ") }) {
+			t.Error("a sync's discovery read previews") // the access probes ask for one node
 		}
 		if fks := findTable(t, d, "disputes").ForeignKeys; len(fks) != 0 {
 			t.Errorf("disputes keep a foreign key to unavailable orders: %v", fks)
@@ -380,7 +380,7 @@ func TestShopifyDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := reasons(d); len(got) != 2 || got["customers"] != shopifyProtected {
+		if got := reasons(d); len(got) != 1+len(shopifyReportTables()) || got["customers"] != shopifyProtected {
 			t.Fatalf("unavailable = %v", got)
 		}
 		if fks := findTable(t, d, "orders").ForeignKeys; len(fks) != 0 {
@@ -423,7 +423,9 @@ func TestShopifyDiscover(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := reasons(d)
-				delete(got, "daily_sessions") // covered by the missing read_reports check above
+				for _, report := range shopifyReportTables() { // covered by the missing read_reports check above
+					delete(got, report)
+				}
 				if len(got) < len(c.unavailable) || len(c.unavailable) == 0 && len(got) != 0 {
 					t.Fatalf("unavailable = %v, want %v", got, c.unavailable)
 				}
@@ -446,7 +448,7 @@ func TestShopifyDiscover(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reasons(d); len(got) != 5 || got["payments_balances"] != name || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
+			if got := reasons(d); len(got) != 4+len(shopifyReportTables()) || got["payments_balances"] != name || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
 				t.Errorf("unavailable = %v, want the payments tables: %s", got, name)
 			}
 		}
@@ -834,10 +836,11 @@ func TestShopifySync(t *testing.T) {
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
 			"fulfillments": 1, "fulfillment_lines": 1, "refund_restock_items": 0, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
-			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "gift_card_transactions": 2, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
 			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2,
 			"order_journeys":  2,
-			"purchase_orders": 2, "purchase_order_lines": 3}
+			"purchase_orders": 2, "purchase_order_lines": 3,
+			"inventory_transfers": 1, "inventory_transfer_lines": 1, "inventory_shipment_lines": 1}
 		if fmt.Sprint(counts) != fmt.Sprint(want) {
 			t.Fatalf("rows = %v, want %v", counts, want)
 		}
@@ -930,7 +933,7 @@ func TestShopifySync(t *testing.T) {
 			started = append(started, fmt.Sprint(op.name, " ", op.group))
 		}
 		slices.Sort(started)
-		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_cards false", "inventory false", "order_journeys false", "orders false",
+		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_card_transactions false", "gift_cards false", "inventory false", "inventory_shipment_lines true", "inventory_transfers false", "order_journeys false", "orders false",
 			"products false"}; !slices.Equal(started, want) {
 			t.Fatalf("bulk reads = %v, want %v", started, want)
 		}
@@ -1276,8 +1279,9 @@ func TestShopifyChanges(t *testing.T) {
 				}
 			}
 		}); !slices.Equal(got, []string{"abandoned_checkout_lines: the table is read in full",
-			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full", "gift_cards: the table is read in full",
-			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
+			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full", "gift_card_transactions: the table is read in full", "gift_cards: the table is read in full",
+			"inventory_items: the table is read in full", "inventory_levels: the table is read in full", "inventory_shipment_lines: the table is read in full",
+			"inventory_transfer_lines: the table is read in full", "inventory_transfers: the table is read in full",
 			"locations: the table is read in full", "payments_balances: the table is read in full",
 			"purchase_order_lines: the table is read in full", "purchase_orders: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
@@ -1497,7 +1501,7 @@ func TestShopifyRecentOrders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(d.Unavailable) != 1 || d.Unavailable[0].Name != "daily_sessions" || !slices.Contains(tableNames(d), "refund_lines") || !slices.Equal(d.Warnings, []string{shopifyRecentOrders}) {
+		if !slices.Equal(unavailableNames(d), shopifyReportTables()) || !slices.Contains(tableNames(d), "refund_lines") || !slices.Equal(d.Warnings, []string{shopifyRecentOrders}) {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %q", tableNames(d), d.Unavailable, d.Warnings)
 		}
 	})
@@ -1884,8 +1888,110 @@ func TestShopifyGiftCardsNeedPermission(t *testing.T) {
 			unavailable = append(unavailable, u.Name)
 		}
 	}
-	if want := []string{"gift_cards"}; !slices.Equal(unavailable, want) {
+	if want := []string{"gift_cards", shopifyGiftCardTransactions}; !slices.Equal(unavailable, want) {
 		t.Fatalf("unavailable = %v, want %v", unavailable, want)
+	}
+}
+
+// TestShopifyGiftCardTransactions reads each card's transactions, and shows
+// that what stops them leaves the cards readable.
+func TestShopifyGiftCardTransactions(t *testing.T) {
+	const table = shopifyGiftCardTransactions
+	s := shopifyFullStore(t)
+	k, src := shopifyTestKind(t, s), shopifySource(s)
+	got, err := shopifySync(t, k, src, table)
+	want := []map[string]any{
+		{"id": "gid://shopify/GiftCardCreditTransaction/911", "gift_card_id": "gid://shopify/GiftCard/901", "type": "GiftCardCreditTransaction",
+			"amount": "50.00", "currency_code": "USD", "processed_at": "2026-11-01T00:00:00Z", "created_at": "2026-11-01T00:00:01Z"},
+		{"id": "gid://shopify/GiftCardDebitTransaction/912", "gift_card_id": "gid://shopify/GiftCard/901", "type": "GiftCardDebitTransaction",
+			"amount": "-30.00", "currency_code": "USD", "processed_at": "2026-12-01T00:00:00Z", "created_at": "2026-12-01T00:00:01Z"},
+	}
+	if err != nil || fmt.Sprint(got[table]) != fmt.Sprint(want) {
+		t.Fatalf("rows = %v, %v, want %v", got[table], err, want)
+	}
+	if q := s.started[0].query; len(s.started) != 1 || strings.Contains(q, "note") || strings.Contains(q, "customer") {
+		t.Fatalf("bulk reads = %v", s.started)
+	}
+
+	unavailable := func(want string, set func(*shopifyStore)) {
+		t.Helper()
+		s := shopifyFullStore(t)
+		set(s)
+		d, err := shopifyTestKind(t, s).Discover(t.Context(), shopifySource(s))
+		if err != nil || !slices.Contains(tableNames(d), "gift_cards") {
+			t.Fatalf("tables = %v, %v", tableNames(d), err)
+		}
+		if i := slices.IndexFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == table }); i < 0 || !strings.Contains(d.Unavailable[i].Reason, want) {
+			t.Fatalf("unavailable = %v, want %s: %s", d.Unavailable, table, want)
+		}
+	}
+	unavailable(shopifyLacks("read_gift_card_transactions"), func(s *shopifyStore) {
+		s.scopes = slices.DeleteFunc(slices.Clone(s.scopes), func(scope string) bool { return scope == "read_gift_card_transactions" })
+	})
+	unavailable("Access denied for transactions", func(s *shopifyStore) { s.giftCardTransactions = "ACCESS_DENIED" })
+
+	fails := func(name, want string, set func(*shopifyStore)) {
+		t.Helper()
+		s := shopifyFullStore(t)
+		set(s)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = c.giftCardTransactions(ctx, func(string, map[string]any) error { return nil })
+		if alone := (*TableLimitError)(nil); !errors.As(err, &alone) || !strings.Contains(alone.Message, want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+	fails("slow", "took longer", func(s *shopifyStore) { s.ends[table] = []string{"RUNNING"} })
+	fails("refused", "table "+table, func(s *shopifyStore) { s.ends[table] = []string{"FAILED:ACCESS_DENIED"} })
+	fails("cards missing", "holds 1 of its 2", func(s *shopifyStore) { s.roots[table] = 2 })
+	fails("transactions missing", "holds 3 of its 4", func(s *shopifyStore) { s.objects[table] = 4 })
+	fails("an unknown type", "which Helix doesn't read", func(s *shopifyStore) {
+		s.bulk[table] = shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901"}`,
+			`{"__typename":"GiftCardOtherTransaction","id":"gid://shopify/GiftCardOtherTransaction/913","__parentId":"gid://shopify/GiftCard/901"}`)
+	})
+}
+
+// A bulk read that isn't grouped lists every card before the transactions, which
+// are of three types: each is written under its own card, beside transfers with
+// their lines, and one under anything but a card the read gave is refused.
+func TestShopifyGiftCardTransactionsUngrouped(t *testing.T) {
+	const table = shopifyGiftCardTransactions
+	line := func(typename string, id int, parent string) string {
+		return fmt.Sprintf(`{"__typename":%q,"id":"gid://shopify/%s/%d","__parentId":"gid://shopify/%s"}`, typename, typename, id, parent)
+	}
+	file := func(last string) string {
+		return shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901"}`, `{"__typename":"GiftCard","id":"gid://shopify/GiftCard/902"}`,
+			line("GiftCardCreditTransaction", 911, "GiftCard/901"), line("GiftCardDebitTransaction", 912, "GiftCard/902"),
+			line("GiftCardCashOutTransaction", 913, last))
+	}
+	s := shopifyFullStore(t)
+	s.bulk[table] = file("GiftCard/901")
+	got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), append([]string{table}, shopifyTransferTables...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, row := range got[table] {
+		rows = append(rows, fmt.Sprint(row["type"], " ", row["gift_card_id"]))
+	}
+	if want := []string{"GiftCardCreditTransaction gid://shopify/GiftCard/901", "GiftCardDebitTransaction gid://shopify/GiftCard/902",
+		"GiftCardCashOutTransaction gid://shopify/GiftCard/901"}; !slices.Equal(rows, want) {
+		t.Errorf("%s = %q, want %q", table, rows, want)
+	}
+	for _, name := range shopifyTransferTables {
+		if len(got[name]) != 1 {
+			t.Errorf("%s = %v, want one row", name, got[name])
+		}
+	}
+	for _, parent := range []string{"GiftCard/903", "GiftCardCreditTransaction/911", "InventoryTransfer/901"} {
+		s.bulk[table] = file(parent)
+		if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), table); err == nil || !strings.Contains(err.Error(), "under the wrong parent") {
+			t.Errorf("a transaction under %s: %v, want it refused", parent, err)
+		}
 	}
 }
 

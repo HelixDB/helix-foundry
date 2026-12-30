@@ -67,6 +67,8 @@ func TestTripleWhaleChangesPublication(t *testing.T) {
 				amount = 2
 			}
 			switch {
+			case !control && tripleWhaleFinanceFixture(req.Query, day) != nil:
+				rows = append(rows, tripleWhaleFinanceFixture(req.Query, day))
 			case control:
 				count := 1
 				if lastModel && day == newDay && state == "mismatch" {
@@ -212,6 +214,10 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 		for d, n := range orders {
 			switch {
 			case d < req.Period.StartDate || d > req.Period.EndDate:
+			case !strings.Contains(req.Query, "row_count") && tripleWhaleFinanceFixture(req.Query, d) != nil:
+				rows = append(rows, tripleWhaleFinanceFixture(req.Query, d))
+			case strings.Contains(req.Query, "products_info.") && strings.Contains(req.Query, "row_count"):
+				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, d)))
 			case strings.Contains(req.Query, "pixel_joined_tvf") && strings.Contains(req.Query, "row_count"):
 				rows = append(rows, json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, d)))
 			case strings.Contains(req.Query, "pixel_joined_tvf"):
@@ -283,5 +289,106 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 	}
 	if res, err := run("sync-7"); err != nil || res.Mode != model.ConnectorSyncChanges || len(res.Changed) != 0 || attributed() != 24 {
 		t.Fatalf("followed again: %+v, %v", res, err)
+	}
+}
+
+func tripleWhaleFinanceFixture(query, day string) json.RawMessage {
+	switch {
+	case strings.Contains(query, "products_info."):
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2]}`, day, "order-"+day))
+	case strings.Contains(query, "ad_bid_amount"):
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","bid_adset":"s","bid_ad":"ad","ad_bid":"15","adset_bid":null}`, day))
+	}
+	return nil
+}
+
+func TestTripleWhaleFinancePublication(t *testing.T) {
+	t.Parallel()
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	var status atomic.Int32
+	var failBids atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		row := tripleWhaleFinanceFixture(req.Query, day)
+		code := int(status.Load())
+		if code != 0 && row != nil && failBids.Load() == strings.Contains(req.Query, "ad_bid_amount") {
+			if code == http.StatusRequestTimeout { // no answer in time
+				<-r.Context().Done()
+				return
+			}
+			if code == http.StatusTooManyRequests {
+				w.Header().Set("Retry-After", "3600")
+			}
+			w.WriteHeader(code)
+			return
+		}
+		amount := 1 + code
+		// The report still read answers other figures at every sync.
+		row = json.RawMessage(strings.NewReplacer(`"discount_amount":2`, fmt.Sprintf(`"discount_amount":%d`, amount),
+			`"ad_bid":"15"`, fmt.Sprintf(`"ad_bid":"%d"`, amount)).Replace(string(row)))
+		if len(row) == 0 && strings.Contains(req.Query, "pixel_joined_tvf") {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","amount":%d}`, day, amount))
+		} else if len(row) == 0 {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":"o","channel":"search","order_revenue":%d,"orders_quantity":1,"order_currency":"JPY"}`, day, amount))
+		}
+		if strings.Contains(req.Query, "row_count") {
+			row = json.RawMessage(fmt.Sprintf(`{"day":%q,"row_count":1}`, day))
+		}
+		if err := json.NewEncoder(w).Encode([]json.RawMessage{row}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	endpoints := connector.DefaultEndpoints()
+	endpoints.TripleWhale = server.URL
+	k, err := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{}).Kind("triple_whale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newChangeFixture(t, k, "pro")
+	c := f.store.connectors["conn-1"]
+	c.Kind = "triple_whale"
+	c.Config = json.RawMessage(fmt.Sprintf(`{"shop_id":"example.myshopify.com","currency":"JPY","timezone":"UTC","history_start":%q,"order_costs":true,"ad_bids":true}`, day))
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.snapshotRows(t, "order_costs")) != 1 || len(f.snapshotRows(t, "ad_bids")) != 1 {
+		t.Fatal("missing optional snapshots")
+	}
+	for _, failureCase := range []struct {
+		failed, kept string
+		bids         bool
+	}{
+		{"order_costs", "ad_bids", false}, {"ad_bids", "order_costs", true},
+	} {
+		failBids.Store(failureCase.bids)
+		prior := f.store.tables[failureCase.failed].S3Key
+		for _, code := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusRequestTimeout} {
+			status.Store(int32(code))
+			ctx, cancel := context.Background(), func() {}
+			if code == http.StatusRequestTimeout {
+				ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+			}
+			_, err = f.syncer.Run(ctx, newSync(fmt.Sprintf("sync-%s-%d", failureCase.failed, code)))
+			spent := ctx.Err()
+			cancel()
+			if spent != nil {
+				t.Fatalf("%s: the slow report left no time to publish in", failureCase.failed)
+			}
+			if fl := failure(t, err); !fl.TablesFailed || f.store.tables[failureCase.failed].S3Key != prior || len(f.snapshotRows(t, failureCase.kept)) != 1 {
+				t.Fatalf("%s HTTP %d: %+v", failureCase.failed, code, fl)
+			}
+			for table, value := range map[string]string{"daily_spend": `"amount":%d`, "order_attribution": `"full_order_revenue":%d`,
+				failureCase.kept: map[bool]string{false: `"ad_bid_amount":"%d"`, true: `"discount_amount":%d`}[failureCase.bids]} {
+				if got := strings.Join(f.snapshotRows(t, table), " "); !strings.Contains(got, fmt.Sprintf(value, 1+code)) {
+					t.Fatalf("%s HTTP %d: %s did not publish new rows: %s", failureCase.failed, code, table, got)
+				}
+			}
+		}
 	}
 }

@@ -24,18 +24,18 @@ cloud: aws
 images:
   foundry:
     repository: ghcr.io/helixdb/foundry
-    tag: "0.1.14"
-    digest: sha256:c64562f60449b8b22186ad37b1b33ea3c863c1f0598fdbdae22712c2f1611250
+    tag: "0.1.15"
+    digest: sha256:e9851902ada56775a99f513eb3ed48b6e2fae3c0ea6b779d5711176c0620e6ea
   # The local build of the site (NEXT_PUBLIC_FOUNDRY_MODE=local).
   site:
     repository: ghcr.io/helixdb/foundry-site
-    tag: "0.1.15"
-    digest: sha256:10cfbf9fe9395fce094f091e69e7a58bd219dfe056c410c02ee71c9db958b0c9
+    tag: "0.1.16"
+    digest: sha256:b83cca6aa28000419ec453f7e953cd23d3c5597de80a1eb92e57025f9e52d1ea
   # The team build of the site (NEXT_PUBLIC_FOUNDRY_MODE=team).
   siteTeam:
     repository: ghcr.io/helixdb/foundry-site-team
-    tag: "0.1.15"
-    digest: sha256:257555af40dca7ed0b8266f63bec322639cfe4a1e03a42295b4fb34e47f69280
+    tag: "0.1.16"
+    digest: sha256:7068a2c4ec710226edee0e042edd269a6872ee7caaa2daf0fdae2ff03a2b5fe1
   ontologyAgent:
     repository: ghcr.io/helixdb/ontology-agent
     tag: "0.1.11"

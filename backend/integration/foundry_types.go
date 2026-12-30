@@ -273,9 +273,8 @@ type FoundryVersionOutput struct {
 	// get_version sets it.
 	Tables []FoundryVersionTableOutput `json:"tables,omitempty" jsonschema:"The synced tables its generation drafted from, each with the id (source_id, src_ and 16 hex digits) its definition names the table by, in mappings_toml and at the start of a left_out entry. Only helix_foundry_get_version returns it; absent for a version no generation drafted, one drafted from no synced table, and a caller who can't read its generation."`
 	// LoadRefusal is why create_load refuses the version, the backend's own words; empty
-	// when it would load it. Like the definition, it is set only on a version read whole
-	// (get_version, get_ontology's current_version, set_current_version's result): a listed
-	// version has none whether it would load or not.
+	// when it would load it. A listed version or a version read by a grantee has none
+	// whether it would load or not.
 	LoadRefusal string `json:"load_refusal,omitempty"`
 	// The description keeps this schema an object: an any's schema without one marshals as true,
 	// which some clients refuse.

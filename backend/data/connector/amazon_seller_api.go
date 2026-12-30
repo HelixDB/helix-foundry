@@ -765,7 +765,9 @@ func (c *amazonClient) documentURL(u *url.URL) bool {
 }
 
 // document fetches a report's or query's document (op at path gives its
-// presigned URL) and hands its bytes, uncompressed and as UTF-8, to read.
+// presigned URL) and hands its bytes, uncompressed and as UTF-8, to read. A
+// connection dropped before the answer is asked again (resend); one dropped
+// later isn't, as read has taken rows by then.
 func (c *amazonClient) document(ctx context.Context, op, path string, read func(io.Reader) error) error {
 	var d struct {
 		URL                  string `json:"url"`
@@ -779,13 +781,17 @@ func (c *amazonClient) document(ctx context.Context, op, path string, read func(
 	if err != nil || !c.documentURL(u) {
 		return refused(nil, "Amazon gave a document address that isn't Amazon's; Helix will retry")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return amazonStripURL(err)
-	}
-	res, err := c.k.files.Do(req)
-	if err != nil {
-		return refused(amazonStripURL(err), "could not download an Amazon document; Helix will retry")
+	var res *http.Response
+	for attempt := 0; res == nil; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return amazonStripURL(err)
+		}
+		if res, err = c.k.files.Do(req); err != nil {
+			if err = resend(ctx, req, attempt, err); err != nil {
+				return refused(amazonStripURL(err), "could not download an Amazon document; Helix will retry")
+			}
+		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

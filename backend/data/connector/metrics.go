@@ -24,7 +24,7 @@ var (
 	}, []string{"reason"})
 	cdcResets = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "helix_foundry_cdc_resets_total",
-		Help: "Reads in full a database's log forced, by kind and reason: missing, lost or purged for every table; schema, columns, key, volume or truncate for one.",
+		Help: "Reads in full a database's log forced, by kind and reason: missing, lost or purged for every table; schema, columns, key, volume, truncate or bit values for one.",
 	}, []string{"kind", "reason"})
 	cdcRetainedBytes = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "helix_foundry_cdc_retained_bytes",
