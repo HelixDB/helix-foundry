@@ -1325,6 +1325,10 @@ export type GoogleWorkspaceConnectorConfig = {
 /** v1GoogleDriveFolders: Drive folder ids, a shared drive's id being its top folder's. */
 export type GoogleDriveFolders = {
   folderIds?: string[];
+  // Each folder's PDFs are a document set of their own, each with its own
+  // limit, instead of one set for them all: at most 16 folders. Unset, an
+  // update keeps the stored choice.
+  pdfSetPerFolder?: boolean;
 };
 /** v1DatabuddyConnectorConfig: a Databuddy API key (dbdy_…) with the read:data scope. */
 export type DatabuddyConnectorConfig = {

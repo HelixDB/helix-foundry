@@ -402,6 +402,9 @@ function details(
           : "Every folder",
         mono: !!config.google.driveFolders,
       },
+      ...(config.google.driveFolders?.pdfSetPerFolder
+        ? [{ label: "PDF sets", value: "One for each Drive folder" }]
+        : []),
     );
   if (config && "github" in config) {
     const g = config.github;

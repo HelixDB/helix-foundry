@@ -4334,6 +4334,37 @@ describe("testing and creating", () => {
     expect(scoped.config.google.driveFolders).toEqual({
       folderIds: ["1AbC", "0ADrv"],
     });
+    // A PDF set per folder: said only when on, for at most 16 folders.
+    const perFolder = (folderIds: string[], pdfSetPerFolder: boolean) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          google: {
+            serviceAccountKey: googleKey(),
+            subject,
+            driveFolders: { folderIds, pdfSetPerFolder },
+          },
+        },
+      });
+    const many = Array.from({ length: 17 }, (_, i) => `f${i}`);
+    expect(
+      ok<any>(perFolder(many.slice(1), true)).config.google.driveFolders,
+    ).toEqual({ folderIds: many.slice(1), pdfSetPerFolder: true });
+    expect(ok<any>(perFolder(many, false)).config.google.driveFolders).toEqual({
+      folderIds: many,
+    });
+    expect(
+      test({
+        google: {
+          serviceAccountKey: googleKey(),
+          subject,
+          driveFolders: { folderIds: many, pdfSetPerFolder: true },
+        },
+      }),
+    ).toEqual({
+      status: 400,
+      message:
+        "a PDF set for each folder takes at most 16 Drive folders; name fewer, or keep every folder's PDFs in one set",
+    });
   });
 
   it("lists Slack's tables and says which scope a token lacks, or that the app is in no channel", () => {

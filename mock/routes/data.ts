@@ -2052,7 +2052,8 @@ export const dataRoutes: MockRoute[] = [
             "a connector's kind cannot change; create a new connector",
           );
         // Notion's pages mode left out keeps the stored one, as the WFE's
-        // keepNotionPages does: an older client never widens it unasked.
+        // keepUnset does: an older client never widens it unasked. Nor does
+        // one that doesn't know Google's PDF set per folder change it.
         if (
           c.kind === "notion" &&
           config.notion &&
@@ -2061,6 +2062,14 @@ export const dataRoutes: MockRoute[] = [
         )
           config.notion.pages =
             c.source.settings.notion.pages || "NOTION_PAGES_UNSPECIFIED";
+        if (
+          c.kind === "google" &&
+          config.google?.driveFolders &&
+          config.google.driveFolders.pdfSetPerFolder === undefined &&
+          "google" in c.source.settings
+        )
+          config.google.driveFolders.pdfSetPerFolder =
+            c.source.settings.google.driveFolders?.pdfSetPerFolder;
         if (takesPieces(c.kind)) {
           // UpdateEventSource, under the lock sends take: the description
           // and the text field, each only when sent, and an update that
