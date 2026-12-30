@@ -309,6 +309,8 @@ func databaseSettings(c *foundryv1.DatabaseConnectorConfig) connector.DatabaseSe
 	return d
 }
 
+var errUnknownConnectorKind = errors.New("unknown connector kind")
+
 // configToProto rebuilds a config from stored settings alone, so a response
 // can never carry a credential.
 func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorConfig, error) {
@@ -668,7 +670,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Description: sp.Description,
 		}}}, nil
 	}
-	return nil, fmt.Errorf("unknown connector kind %q", kind)
+	return nil, fmt.Errorf("%w %q", errUnknownConnectorKind, kind)
 }
 
 // discoveryToProto is d as the API answers it, with maxRows, the most rows
