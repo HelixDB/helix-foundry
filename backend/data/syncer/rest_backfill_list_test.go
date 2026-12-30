@@ -334,14 +334,16 @@ func TestRESTBackfillOfAListStopsAtATimeItCannotPass(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	floor := today.AddDate(0, 0, -40)
 	crowd := floor.AddDate(0, 0, 3)
+	var crowded []restTicket
+	for i := range 20 {
+		crowded = append(crowded, restTicket{id: 10 + i, items: 1, at: crowd})
+	}
+	// Asking from a second before that time brings this one again.
+	before := restTicket{id: 9, items: 1, at: crowd.Add(-time.Second / 2)}
 	for name, tickets := range map[string][]restTicket{
-		"tickets of one time": slices.Concat(ticketsEvery(floor, time.Hour, 3), func() (out []restTicket) {
-			for i := range 20 {
-				out = append(out, restTicket{id: 10 + i, items: 1, at: crowd})
-			}
-			return out
-		}()),
-		"one ticket's children": append(ticketsEvery(floor, time.Hour, 3), restTicket{id: 10, items: 40, at: crowd}),
+		"tickets of one time":        slices.Concat(ticketsEvery(floor, time.Hour, 3), crowded),
+		"tickets just after another": slices.Concat(ticketsEvery(floor, time.Hour, 3), []restTicket{before}, crowded),
+		"one ticket's children":      append(ticketsEvery(floor, time.Hour, 3), restTicket{id: 10, items: 40, at: crowd}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			list := &restList{tickets: tickets}
