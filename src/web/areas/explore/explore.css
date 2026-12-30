@@ -349,6 +349,19 @@
     display: none;
   }
 }
+/* Narrower still, the shortcuts are their key alone (?), so the picker keeps
+   its choice and chevron. */
+@media (max-width: 900px) {
+  .ex-top-tools {
+    min-width: 156px;
+  }
+  .ex-top-search {
+    min-width: 84px;
+  }
+  .ex-top-tools .ex-wide-only {
+    display: none;
+  }
+}
 /* A phone keeps the view and pickers on one row, and the search on the
    next. */
 @media (max-width: 800px) {
