@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -154,7 +155,7 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 }
 
 // Discover lists the two tables, and the campaign ones where chosen. A test also reads yesterday's rows of every
-// report, which proves the key, the shop and each query, and counts each
+// report but those of reports, which proves the key, the shop and each query, and counts each
 // table's rows since the history start (EstimatedRows), where Triple Whale
 // answers that in time.
 func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
@@ -249,14 +250,18 @@ func (k *tripleWhaleKind) SyncPass(ctx context.Context, src Source, tables []Tab
 
 // tripleWhaleReport is one query's rows: a table's, of one attribution model
 // for order_attribution. control counts them per day.
-type tripleWhaleReport struct{ table, model, query, control string }
+type tripleWhaleReport struct {
+	table, model, query, control string
+	// earlier is order_costs with only the columns it first had.
+	earlier bool
+}
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
 
 var tripleWhaleReports = []tripleWhaleReport{
 	{"daily_spend", "",
 		"SELECT " + tripleWhaleAccounts + ", SUM(spend) AS amount" + tripleWhaleSpend + tripleWhaleGroups,
-		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day"},
+		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day", false},
 	tripleWhaleAttribution("First Click"),
 	tripleWhaleAttribution("Last Click"),
 	tripleWhaleAttribution("Triple Attribution"),
@@ -268,7 +273,7 @@ func tripleWhaleAttribution(model string) tripleWhaleReport {
 	return tripleWhaleReport{"order_attribution", model,
 		"SELECT event_date AS day, order_id, channel, " + strings.Join(tripleWhaleTouchFields, ", ") +
 			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + from,
-		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date"}
+		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date", false}
 }
 
 // page reads the report's rows from offset, ordered by every column it
@@ -280,6 +285,9 @@ func (r tripleWhaleReport) page(offset int) string {
 		columns = 7
 	case "order_costs":
 		columns = 2 + len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
+		if r.earlier {
+			columns = 2 + tripleWhaleEarlierOrderFields + tripleWhaleEarlierProductFields
+		}
 	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
 	}
@@ -291,6 +299,20 @@ func (r tripleWhaleReport) page(offset int) string {
 		order[i] = strconv.Itoa(i + 1)
 	}
 	return fmt.Sprintf("%s ORDER BY %s LIMIT %d OFFSET %d", r.query, strings.Join(order, ", "), tripleWhalePage, offset)
+}
+
+// sameRow says whether a page starts on the row the last one ended on. A sum
+// of a grouped report may round otherwise each time it is asked; its keys and
+// names may not.
+func (r tripleWhaleReport) sameRow(a, b map[string]any) bool {
+	if e, ok := tripleWhaleExtraOf(r.table); ok && e.summed {
+		a, b = maps.Clone(a), maps.Clone(b)
+		for _, field := range strings.Fields(e.numbers) {
+			delete(a, "sum_"+field)
+			delete(b, "sum_"+field)
+		}
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 // window names the report and days (inclusive) in a refusal.
@@ -474,6 +496,9 @@ type tripleWhaleClient struct {
 	// campaignErr ends the campaign report alone: the other tables go on.
 	campaignErr   error
 	financeErrors map[string]error
+	// earlierCosts is set once Triple Whale didn't answer order_costs' newer
+	// columns: the sync reads the rest without them.
+	earlierCosts bool
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -538,6 +563,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 	if !wanted(r.table) {
 		return nil
 	}
+	if r.table == "order_costs" && c.earlierCosts && !r.earlier {
+		r = tripleWhaleEarlierOrderCosts()
+	}
 	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
 	for read := range tripleWhaleReads {
 		if read > 0 {
@@ -549,6 +577,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		counts, total, err := c.count(ctx, r, first, last)
 		if err != nil {
+			if c.dropNewerCosts(ctx, r, err) {
+				return c.readWindow(ctx, r, start, until, write, wanted)
+			}
 			return err
 		}
 		if days := int(until.Sub(start) / (24 * time.Hour)); total > int64(tripleWhalePage) && days > 1 {
@@ -563,6 +594,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 			continue
 		}
 		if err != nil {
+			if c.dropNewerCosts(ctx, r, err) {
+				return c.readWindow(ctx, r, start, until, write, wanted)
+			}
 			return err
 		}
 		for _, row := range rows {
@@ -572,8 +606,12 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		return nil
 	}
-	return refused(errTripleWhaleMoved, "Triple Whale's %s kept changing while Helix read it, %d times, so Helix kept what it had; Helix will retry",
+	err := refused(errTripleWhaleMoved, "Triple Whale's %s kept changing while Helix read it, %d times, so Helix kept what it had; Helix will retry",
 		r.window(first, last), tripleWhaleReads)
+	if c.dropNewerCosts(ctx, r, err) {
+		return c.readWindow(ctx, r, start, until, write, wanted)
+	}
+	return err
 }
 
 // tableRows counts a table's rows of the days from first up to until, three
@@ -640,7 +678,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			return nil, err
 		}
 		if n := len(inputs); n > 0 {
-			if len(page) == 0 || !reflect.DeepEqual(page[0], inputs[n-1]) {
+			if len(page) == 0 || !r.sameRow(page[0], inputs[n-1]) {
 				return nil, errTripleWhaleMoved
 			}
 			page = page[1:]
@@ -718,9 +756,12 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 				return nil, tripleWhaleUnread(what, "an order without its ID")
 			}
 			row["order_id"] = order
-			for _, field := range tripleWhaleOrderFields {
+			for i, field := range tripleWhaleOrderFields {
 				value, exists := input[field]
 				row[field] = nil
+				if r.earlier && i >= tripleWhaleEarlierOrderFields {
+					continue
+				}
 				if !exists {
 					return nil, tripleWhaleUnread(what, "missing "+field)
 				}
@@ -732,8 +773,12 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					row[field] = amount
 				}
 			}
-			for _, field := range tripleWhaleProductFields {
+			for i, field := range tripleWhaleProductFields {
 				name := "products_" + field
+				if r.earlier && i >= tripleWhaleEarlierProductFields {
+					row[name] = []any{}
+					continue
+				}
 				list, ok := input[name].([]any)
 				if !ok {
 					return nil, tripleWhaleUnread(what, "a product amount that is not an array")

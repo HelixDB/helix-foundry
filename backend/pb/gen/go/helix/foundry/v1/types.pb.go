@@ -8140,7 +8140,7 @@ type TripleWhaleConnectorConfig struct {
 	OrderCosts bool `protobuf:"varint,7,opt,name=order_costs,json=orderCosts,proto3" json:"order_costs,omitempty"`
 	// Also read ad and ad set bids by day.
 	AdBids bool `protobuf:"varint,8,opt,name=ad_bids,json=adBids,proto3" json:"ad_bids,omitempty"`
-	// Also read creative, keyword, custom spend, web, summary and product reports.
+	// Also read ad delivery, creative, keyword, custom spend, web, summary and product reports.
 	Reports bool `protobuf:"varint,9,opt,name=reports,proto3" json:"reports,omitempty"`
 }
 

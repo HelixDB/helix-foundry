@@ -76,7 +76,7 @@ func (e tripleWhaleExtra) report(asset string) tripleWhaleReport {
 	if e.summed {
 		query += " GROUP BY " + strings.Join(groups, ", ")
 	}
-	return tripleWhaleReport{e.name, "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS report GROUP BY day"}
+	return tripleWhaleReport{e.name, "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS report GROUP BY day", false}
 }
 
 func (e tripleWhaleExtra) table() Table {

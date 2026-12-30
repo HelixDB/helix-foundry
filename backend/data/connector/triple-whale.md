@@ -6,9 +6,9 @@ The connector reads one shop through Triple Whale's read-only [SQL API](https://
 
 ## Tables
 
-Independent options, off by default, add full-history reports after the base reports. Each uses one count and one initial page per nonempty month, with extra requests for day splits, paging and retries. Failure of an optional report keeps that table's last snapshot.
+Independent options, off by default, add full-history reports after the base reports. Each uses one count and one initial page per nonempty month, with extra requests for day splits, paging and retries; `creatives` uses three of each, and `order_costs` one more a sync to ask whether the account has `refund_money`. The tables of `reports` share half the time the sync has left when it reaches them. Failure of an optional report keeps that table's last snapshot.
 
-- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees, payment gateway costs, additional revenue, currency rate and `custom_*` values, with per-product discount and unit cost arrays, without touch dimensions. Triple Whale can return multiple order-level costs for the same order. The report still rejects repeated order keys.
+- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees, payment gateway costs, additional revenue, currency rate and `custom_*` values, with per-product discount and unit cost arrays, refunds, without touch dimensions. `cost_of_goods` is left out: Triple Whale can return several for the same order. The report still rejects repeated order keys. If Triple Whale refuses the columns from payment gateway costs on, or answers them twice for an order, the rest of the sync reads the table without them. An empty `refund_money` then means unknown, not no refund.
 - `ad_bids`: one row per shop, account, channel, day, ad set and ad with a bid. `ad_bid_amount` and `adset_bid_amount` are each the day's highest, so where a bid changed within the day they need not have applied together. Bids are in the smallest unit of the ad account's currency, such as cents, and Triple Whale does not convert them to `currency` as it does spend.
 
 - `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
@@ -16,7 +16,7 @@ Independent options, off by default, add full-history reports after the base rep
 
 With `reports` set, these tables are read too, one row per shop and:
 
-- `ad_delivery`: day, channel, account_id, campaign_id, adset_id, ad_id; impressions and clicks.
+- `ad_delivery`: day, channel, account_id, campaign_id, adset_id, ad_id; impressions and clicks. Rows without an ad ID aren't kept, so totals can be below Triple Whale's.
 - `creatives`: day, asset_type, channel, ad_id, asset_id; spend, delivery and attributed orders.
 - `keywords`: day, channel, account_id, adset_id, keyword_id; spend, delivery and conversions.
 - `custom_spend`: day, channel, category, title, campaign_id, metric, rate, is_ad_spend, is_recurring; amount.

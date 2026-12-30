@@ -15,6 +15,10 @@ var (
 	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product", "single_product_cost"}
 )
 
+// The fields above that order_costs had first. A shop whose newer ones Triple
+// Whale doesn't answer keeps the table with these.
+const tripleWhaleEarlierOrderFields, tripleWhaleEarlierProductFields = 5, 2
+
 const tripleWhaleCostsFrom = " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
 	" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
 const tripleWhaleRefundProbe = "SELECT refund_money" + tripleWhaleCostsFrom + " LIMIT 1"
@@ -62,11 +66,32 @@ func tripleWhaleOrderCosts(refunds bool) tripleWhaleReport {
 		}
 		fields = append(fields, field)
 	}
-	for _, field := range tripleWhaleProductFields {
+	return tripleWhaleCosts(fields, tripleWhaleProductFields, false)
+}
+
+func tripleWhaleEarlierOrderCosts() tripleWhaleReport {
+	fields := append([]string{"event_date AS day", "order_id"}, tripleWhaleOrderFields[:tripleWhaleEarlierOrderFields]...)
+	return tripleWhaleCosts(fields, tripleWhaleProductFields[:tripleWhaleEarlierProductFields], true)
+}
+
+func tripleWhaleCosts(fields, products []string, earlier bool) tripleWhaleReport {
+	for _, field := range products {
 		fields = append(fields, "products_info."+field+" AS products_"+field)
 	}
 	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + tripleWhaleCostsFrom
-	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day"}
+	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day", earlier}
+}
+
+// dropNewerCosts says whether to ask a window of order_costs again without
+// its newer columns: they may be what Triple Whale refused, was too slow for
+// or answered twice for one order.
+func (c *tripleWhaleClient) dropNewerCosts(ctx context.Context, r tripleWhaleReport, err error) bool {
+	var limit *RateLimitError
+	if _, alone := oneTables(ctx, err); !alone || r.table != "order_costs" || r.earlier || errors.As(err, &limit) {
+		return false
+	}
+	c.earlierCosts = true
+	return true
 }
 
 // tripleWhaleHighest is a bid column's highest number in SQL. Triple Whale
@@ -79,7 +104,7 @@ func tripleWhaleHighest(column string) string {
 
 var tripleWhaleAdBids = tripleWhaleReport{"ad_bids", "",
 	"SELECT " + tripleWhaleBidKeys + ", " + tripleWhaleHighest("ad_bid_amount") + " AS ad_bid, " + tripleWhaleHighest("adset_bid_amount") + " AS adset_bid" + tripleWhaleBids + tripleWhaleBidGroups,
-	"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleBidKeys + tripleWhaleBids + tripleWhaleBidGroups + ") AS ads GROUP BY day"}
+	"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleBidKeys + tripleWhaleBids + tripleWhaleBidGroups + ") AS ads GROUP BY day", false}
 
 func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.Time,
 	write func(string, map[string]any) error, wanted func(string) bool) error {
@@ -95,14 +120,25 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 			reports = append(reports, e.reports()...)
 		}
 	}
+	bound, extras := ctx, false
 	for _, r := range reports {
+		if _, extra := tripleWhaleExtraOf(r.table); extra && !extras {
+			// However many there are, together they leave half the time that is
+			// left for the campaigns and for storing what was read.
+			extras = true
+			if deadline, ok := ctx.Deadline(); ok {
+				var done context.CancelFunc
+				bound, done = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/2))
+				defer done()
+			}
+		}
 		if !wanted(r.table) || c.financeErrors[r.table] != nil {
 			continue
 		}
-		reading := ctx
+		reading := bound
 		cancel := func() {}
-		if deadline, ok := ctx.Deadline(); ok {
-			reading, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/2))
+		if deadline, ok := bound.Deadline(); ok {
+			reading, cancel = context.WithDeadline(bound, deadline.Add(-time.Until(deadline)/2))
 		}
 		var probeErr error
 		if r.table == "order_costs" && first.Before(until) {
@@ -112,6 +148,8 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 			_, probeErr = c.query(reading, "order_costs refund column", day, day, tripleWhaleRefundProbe)
 			if errors.Is(probeErr, errTripleWhaleRefundUnavailable) {
 				r = tripleWhaleOrderCosts(false)
+				probeErr = nil
+			} else if c.dropNewerCosts(reading, r, probeErr) {
 				probeErr = nil
 			}
 		}

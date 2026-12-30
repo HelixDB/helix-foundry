@@ -669,7 +669,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 			case "bad margin":
 				f.rows["order_costs"][0] = strings.Replace(cost, `"fees":"1"`, `"fees":false`, 1)
 			case "no margin field":
-				f.rows["order_costs"][0] = strings.Replace(cost, `"currency_rate":"1",`, "", 1)
+				f.rows["order_costs"][0] = strings.Replace(cost, `"fees":"1",`, "", 1)
 			case "no account in bid":
 				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_account":"a",`, "", 1)
 			case "no channel in bid":
@@ -845,6 +845,122 @@ func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 				t.Fatalf("%d attribution rows, costs %+v", len(attribution), costs)
 			}
 		})
+	}
+}
+
+// An order_costs that Triple Whale answers only without its newer columns is
+// read without them, from the window it failed on.
+func TestTripleWhaleOrderCostsWithoutNewerColumns(t *testing.T) {
+	const old = `{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]`
+	const newer = `,"payment_gateway_costs":%d,"additional_revenue":0,"currency_rate":0,"custom_expenses":0,"custom_gross_profit":0,"custom_gross_sales":0,"custom_net_revenue":0,"custom_orders_quantity":0,"custom_total_items_quantity":0,"refund_money":null,"products_single_product_cost":[3]}`
+	for _, tc := range []struct {
+		name      string
+		status    int
+		published bool
+	}{
+		{"refused", http.StatusBadRequest, true},
+		{"failed", http.StatusInternalServerError, true},
+		{"answered twice", 0, true},
+		{"rate limited", http.StatusTooManyRequests, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{}}
+			f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+				if r.report() != "order_costs" || strings.HasPrefix(r.Query, "SELECT refund_money") {
+					return false
+				}
+				asked, second := strings.Contains(r.Query, "payment_gateway_costs"), strings.HasPrefix(r.Period.StartDate, "2026-02")
+				if !asked && !second {
+					t.Error("asked for the first month again")
+				}
+				if asked && second && tc.status != 0 {
+					w.WriteHeader(tc.status)
+					return true
+				}
+				day, order, rows := "2026-01-31", "o1", 1
+				if second {
+					day, order = "2026-02-01", "o2"
+					if asked {
+						rows = 2
+					}
+				}
+				if r.control() {
+					fmt.Fprintf(w, `[{"day":%q,"row_count":%d}]`, day, rows)
+					return true
+				}
+				var reply []string
+				for i := range rows {
+					row := fmt.Sprintf(old, day, order) + "}"
+					if asked {
+						row = fmt.Sprintf(old+newer, day, order, i)
+					}
+					reply = append(reply, row)
+				}
+				fmt.Fprintf(w, "[%s]", strings.Join(reply, ","))
+				return true
+			}
+			src := whaleSource("2026-01-31")
+			src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
+			var costs failedWhaleRows
+			if err := f.kind(t).read(context.Background(), src, time.Date(2026, 2, 1, 16, 0, 0, 0, time.UTC), 0,
+				map[string]RowWriter{"order_costs": &costs}); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.published {
+				if costs.why == nil || len(costs.whaleRows) != 0 {
+					t.Fatalf("published: %+v", costs)
+				}
+				return
+			}
+			if costs.why != nil || len(costs.whaleRows) != 2 {
+				t.Fatalf("not published: %+v", costs)
+			}
+			first, second := costs.whaleRows[0], costs.whaleRows[1]
+			if first["payment_gateway_costs"] != json.Number("0") || second["payment_gateway_costs"] != nil ||
+				second["fees"] != json.Number("2") || len(second["products_single_product_cost"].([]any)) != 0 {
+				t.Fatalf("wrong columns: %v, %v", first, second)
+			}
+		})
+	}
+}
+
+// Slow reports share one part of the sync's time, however many there are.
+func TestTripleWhaleSlowReportsLeaveTime(t *testing.T) {
+	c := (&fakeWhale{rows: map[string][]string{}}).kind(t).client(whaleSource("2026-01-31"), TripleWhaleSettings{Reports: true, Timezone: "Asia/Tokyo"})
+	c.http = &http.Client{Transport: whaleWait{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	day := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
+	if err := c.readFinance(ctx, day, day.AddDate(0, 0, 1), func(string, map[string]any) error { return nil }, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if left := time.Until(deadline); left < 1800*time.Millisecond || len(c.financeErrors) != len(tripleWhaleExtras) {
+		t.Fatalf("%s of 4s left, %d of %d tables failed", left, len(c.financeErrors), len(tripleWhaleExtras))
+	}
+}
+
+// whaleWait answers no request before its context ends.
+type whaleWait struct{}
+
+func (whaleWait) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A grouped report's sums may round otherwise on the next page; a changed key
+// still means the rows moved.
+func TestTripleWhalePagesOfSums(t *testing.T) {
+	row := func(page, revenue string) map[string]any {
+		return map[string]any{"day": "2026-01-31", "key_landing_page": page, "sum_order_revenue": json.Number(revenue)}
+	}
+	web, _ := tripleWhaleExtraOf("web_analytics")
+	summary, _ := tripleWhaleExtraOf("summary_metrics")
+	if r := web.reports()[0]; !r.sameRow(row("/a", "1.1"), row("/a", "1.1000000000000001")) || r.sameRow(row("/a", "1.1"), row("/b", "1.1")) {
+		t.Error("web_analytics: wrong page start")
+	}
+	if summary.reports()[0].sameRow(row("/a", "1.1"), row("/a", "1.2")) {
+		t.Error("summary_metrics isn't summed: a changed number is a changed row")
 	}
 }
 

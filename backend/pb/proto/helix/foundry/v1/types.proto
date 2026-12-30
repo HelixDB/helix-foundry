@@ -1057,7 +1057,7 @@ message TripleWhaleConnectorConfig {
   bool order_costs = 7;
   // Also read ad and ad set bids by day.
   bool ad_bids = 8;
-  // Also read creative, keyword, custom spend, web, summary and product reports.
+  // Also read ad delivery, creative, keyword, custom spend, web, summary and product reports.
   bool reports = 9;
 }
 
