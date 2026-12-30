@@ -348,6 +348,31 @@ func TestMetaAdsFullReadResumes(t *testing.T) {
 	}
 }
 
+// TestMetaAdsAddedTablesResume adds two tables to a synced connector and
+// fails the read of the second: the retry keeps the first, which a change
+// read would have read again, so tables that take several attempts finish.
+func TestMetaAdsAddedTablesResume(t *testing.T) {
+	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00"}}
+	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q}`, metaAdsDay(-60)), b)
+	c := f.store.connectors["conn-1"]
+	c.ExcludedTables = []string{"ad_insights_age_gender_daily", "ad_insights_country_daily"}
+	f.run(t, "sync-1")
+	b.took()
+	c.ExcludedTables = nil
+	b.fail = "country"
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); err == nil {
+		t.Fatal("the read did not fail")
+	}
+	if took := strings.Join(b.took(), " "); !strings.Contains(took, "age,gender|") {
+		t.Fatalf("reports = %v", took)
+	}
+	b.fail = ""
+	f.run(t, "sync-2")
+	if took := strings.Join(b.took(), " "); !strings.Contains(took, "country|") || strings.Contains(took, "age,gender|") {
+		t.Fatalf("the retry's reports = %v", took)
+	}
+}
+
 // TestMetaAdsProductInsightsSyncs runs a connector that chose catalog
 // product insights on Pro: the full read reads its table one day a report
 // from the first of the month before today's, and a change read never

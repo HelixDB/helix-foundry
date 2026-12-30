@@ -2957,6 +2957,8 @@ func TestSavingAddedTables(t *testing.T) {
 	for name, tc := range map[string]struct {
 		was, now *foundryv1.ConnectorConfig
 		added    bool
+		// takesNone makes it of a kind that takes no new table into its cursor.
+		takesNone bool
 	}{
 		"a table is no longer left out": {was: stripe("sk_test_x", "customers", "charges"), now: stripe("", "charges"), added: true},
 		"none is left out":              {was: stripe("sk_test_x", "customers"), now: stripe(""), added: true},
@@ -2967,6 +2969,9 @@ func TestSavingAddedTables(t *testing.T) {
 		"a table is chosen with its cursor column": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) {
 			c.Tables, c.CursorColumns["users"] = []string{"users", "events", "orders"}, "id"
 		}), added: true},
+		"a table is chosen, of a kind that takes none in": {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) {
+			c.Tables = append(c.Tables, "users")
+		}), takesNone: true},
 		"every table is chosen":          {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = nil }), added: true},
 		"a table is dropped":             {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = c.Tables[:1] })},
 		"a table is swapped":             {was: mysql("helix", nil), now: mysql("", func(c *foundryv1.DatabaseConnectorConfig) { c.Tables = []string{"orders", "users"} })},
@@ -2991,6 +2996,9 @@ func TestSavingAddedTables(t *testing.T) {
 			for _, k := range s.deps.ConnectorCatalog.Kinds() {
 				if k.Name() == "mysql" {
 					held.Kind, k = k, held
+					if !tc.takesNone {
+						k = addingKind{releasingKind: held}
+					}
 				}
 				kinds = append(kinds, k)
 			}
@@ -3055,6 +3063,13 @@ func TestSavingAddedTables(t *testing.T) {
 			t.Fatalf("syncs = %+v", store.syncs)
 		}
 	})
+}
+
+// addingKind is a releasingKind that takes new tables into its cursor; its
+// change reads are never made.
+type addingKind struct {
+	*releasingKind
+	connector.NewTableFollower
 }
 
 // savedFirst leaves another table out of a connector just before an update

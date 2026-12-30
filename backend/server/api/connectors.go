@@ -259,7 +259,8 @@ func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorR
 // that point elsewhere queue a sync, which replaces the old source's tables,
 // and so do tables left out or synced again (excludedTables): the sync drops
 // a left-out table's rows first. That sync reads every table in full, unless
-// the save only added tables (onlyAddsTables).
+// the save only added tables (onlyAddsTables) to a kind that takes them
+// into its cursor (connector.NewTableFollower).
 // An event source takes a path of its own (updateEventSource).
 //
 // A signed-in connector takes no credential: it is signed in again instead.
@@ -393,11 +394,12 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			} else if !errors.Is(err, foundrystore.ErrNotFound) {
 				return nil, status.Errorf(codes.Internal, "read active sync: %v", err)
 			}
-			// Added tables alone keep where the change reads start: the sync
-			// reads those tables in full and the others' changes, where the
-			// kind can (connector.NewTableFollower). A new credential may read
-			// another account, so it must be the stored one.
-			if (kept || secretless || current.Account != nil) && !moved &&
+			// Added tables alone keep where the change reads start, for a kind
+			// whose sync then reads those tables in full and the others'
+			// changes. A new credential may read another account, so it must
+			// be the stored one.
+			_, takesNew := kind.(connector.NewTableFollower)
+			if takesNew && (kept || secretless || current.Account != nil) && !moved &&
 				onlyAddsTables(current.Config, settings, current.ExcludedTables, excluded) {
 				mode = foundrymodel.ConnectorSyncChanges
 				update.AddsTablesTo = &foundrymodel.ConnectorSelection{Config: current.Config, ExcludedTables: current.ExcludedTables}

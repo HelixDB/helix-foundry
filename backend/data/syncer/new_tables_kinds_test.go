@@ -74,9 +74,6 @@ func TestKindsReadANewTableAlone(t *testing.T) {
 			return hubspotFixture(t, "pro", &hubspotPortal{contacts: map[string]hubspotFake{"101": {"Ada", long}},
 				notes: map[string]hubspotFake{"401": {"<p>Renewal</p>", long}}, archived: map[string]string{}})
 		},
-		"meta_ads": func(t *testing.T) fixture {
-			return metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q}`, metaAdsDay(-60)), &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00"}})
-		},
 		"sevdesk": func(t *testing.T) fixture {
 			b := &sevdeskBooks{lists: map[string][]map[string]any{}}
 			b.put("/Contact", sevdeskRecord("Contact", 5, long, long, map[string]any{"name": "Acme GmbH"}))
