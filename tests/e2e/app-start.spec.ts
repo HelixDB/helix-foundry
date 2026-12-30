@@ -54,6 +54,48 @@ test("the page takes over from its HTML without a mismatch", async ({
   expect(errors).toEqual([]);
 });
 
+test("the frame's bones never go once they show", async ({ page }) => {
+  await signIn(page);
+  // Each answer the frame waits for replaces it: the session's after the
+  // bones show, the workspaces' soon after, and the page's a while later.
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let answered = () => {};
+  const whoami = new Promise<void>((r) => (answered = r));
+  await page.route("**/papi/v1/whoami", async (route) => {
+    await wait(900);
+    await route.continue();
+    answered();
+  });
+  await page.route("**/papi/v1/workspaces?*", async (route) => {
+    await whoami;
+    await wait(150);
+    await route.continue();
+  });
+  await page.route("**/foundry/ontologies", async (route) => {
+    await wait(1200);
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const seen: number[] = ((window as any).bones = []);
+    const look = () => {
+      const bone = document.querySelector(
+        ".hf-shell-skeleton .hf-main .hf-skeleton",
+      );
+      if (bone) seen.push(Number(getComputedStyle(bone).opacity));
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto("/dashboards");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Dashboards" }),
+  ).toBeVisible();
+  const seen: number[] = await page.evaluate(() => (window as any).bones);
+  const shown = seen.indexOf(1);
+  expect(shown).toBeGreaterThan(-1);
+  expect(Math.min(...seen.slice(shown))).toBe(1);
+});
+
 // What the page asked the API for, as it opened.
 function reads(page: Page) {
   const asked: string[] = [];

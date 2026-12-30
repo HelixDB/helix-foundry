@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
-import { Skeleton, SkeletonText } from "../kit";
+import { Skeleton, SkeletonText, readStorage } from "../kit";
+import { SIDEBAR_WIDTH_KEY, storedSidebarWidth } from "./sidebar-width";
 
 // The shell's shape while the app's code, the session, the workspaces and
 // the workspace open are read: the sidebar at this browser's width
@@ -13,22 +14,36 @@ import { Skeleton, SkeletonText } from "../kit";
 export const opensShell = (path: string) =>
   !/^\/(login|workspaces)(\/|$)/.test(path);
 
-// How long the bones on screen have been there, in milliseconds. The main
-// column's: a phone hides the sidebar's, which then animate nothing.
-const shownFor = () =>
-  Number(
-    document
-      .querySelector(".hf-shell-skeleton .hf-main .hf-skeleton")
-      ?.getAnimations?.()[0]?.currentTime,
-  ) || 0;
+// How long the bones on screen have shown, in milliseconds: their skeleton's
+// age as it took over, and its own animation's time since. The main column's:
+// a phone hides the sidebar's, which then animate nothing.
+function shownFor() {
+  const frame = document.querySelector<HTMLElement>(".hf-shell-skeleton"),
+    own = frame
+      ?.querySelector(".hf-main .hf-skeleton")
+      ?.getAnimations?.()[0]?.currentTime;
+  return own === undefined || own === null
+    ? 0
+    : parseFloat(frame!.style.getPropertyValue(AGE)) + Number(own);
+}
+const AGE = "--hf-skeleton-age";
 
 /** `first` is the one in the page's HTML, which React then hydrates as is. */
 export function ShellSkeleton({ first = false }: { first?: boolean }) {
-  const [age] = useState(() => (first ? 0 : shownFor()));
+  // The app's own reads the width kept now, which the reader may have changed
+  // since the page's boot script set it.
+  const [style] = useState(() =>
+    first
+      ? { [AGE]: "0ms" }
+      : {
+          [AGE]: `${shownFor()}ms`,
+          "--hf-sidebar-width": `${storedSidebarWidth(readStorage(SIDEBAR_WIDTH_KEY, ""))}px`,
+        },
+  );
   return (
     <div
       className="hf-shell hf-shell-skeleton"
-      style={{ "--hf-skeleton-age": `${age}ms` } as CSSProperties}
+      style={style as CSSProperties}
       role="status"
       aria-label="Loading Helix Foundry"
     >
