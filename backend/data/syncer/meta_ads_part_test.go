@@ -229,10 +229,15 @@ func TestMetaAdsReadGoesOnInsideATable(t *testing.T) {
 	t.Run("fails as it did when what it read can't be kept", func(t *testing.T) {
 		t.Parallel()
 		b, f := setup(t, "pro")
-		f.syncer.Snapshots = refusingPut{memorySnapshots: f.snapshots, part: country}
+		var given time.Duration
+		f.syncer.Snapshots = refusingPut{memorySnapshots: f.snapshots, part: country, given: &given}
 		fl := b.attempt(t, f, "sync-1", "country|"+third, context.DeadlineExceeded)
 		if !strings.HasPrefix(fl.Message, "the sync ran out of time reading "+country) || len(f.store.replaced) != 0 {
 			t.Fatalf("failure = %+v", fl)
+		}
+		// A stopping worker has 30 s, and records the attempt's end within 17 s of them.
+		if given <= 0 || given > 13*time.Second {
+			t.Fatalf("the upload may take %s", given)
 		}
 		f.syncer.Snapshots = f.snapshots
 		f.run(t, "sync-1")
@@ -250,14 +255,19 @@ func TestMetaAdsReadGoesOnInsideATable(t *testing.T) {
 	})
 }
 
-// refusingPut is a store that takes no object of a table.
+// refusingPut is a store that takes no object of a table, and keeps how long
+// it was given to.
 type refusingPut struct {
 	*memorySnapshots
-	part string
+	part  string
+	given *time.Duration
 }
 
 func (s refusingPut) Put(ctx context.Context, key string, body io.ReadSeeker) error {
 	if strings.Contains(key, s.part) {
+		if at, ok := ctx.Deadline(); ok {
+			*s.given = time.Until(at)
+		}
 		return errors.New("no")
 	}
 	return s.memorySnapshots.Put(ctx, key, body)

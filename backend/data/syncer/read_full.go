@@ -403,9 +403,11 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	return r.publishFull(ctx, table, written, pw)
 }
 
-// keepPartTimeout bounds keeping what a failed read wrote: an attempt that
-// ran out of time still holds its lease for longer than that.
-const keepPartTimeout = 30 * time.Second
+// keepPartTimeout bounds keeping what a failed read wrote. An attempt that
+// ran out of time still holds its lease for longer, and a worker that stops
+// may have 30 seconds in all, the last of which must record the attempt's end:
+// one it doesn't record counts toward the sync's last.
+const keepPartTimeout = 10 * time.Second
 
 // keepPart keeps the rows a read of table wrote before it failed with why,
 // for the sync's next attempt to go on from, once the kind noted how far
