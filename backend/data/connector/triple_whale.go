@@ -334,9 +334,12 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	c := k.client(src, s)
+	c, staging := k.client(src, s), stagingOf(ctx)
 	if err := c.readRange(ctx, first, today,
-		func(table string, row map[string]any) error { return staged[table].write(row) },
+		func(table string, row map[string]any) error {
+			staging.Staged()
+			return staged[table].write(row)
+		},
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
 	}
@@ -408,21 +411,25 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		d := json.NewDecoder(stage.file)
-		d.UseNumber()
-		for {
-			var row map[string]any
-			if err := d.Decode(&row); err == io.EOF {
-				break
-			} else if err != nil {
-				return err
+		if err := staging.Replay(func() error {
+			d := json.NewDecoder(stage.file)
+			d.UseNumber()
+			for {
+				var row map[string]any
+				if err := d.Decode(&row); err == io.EOF {
+					return nil
+				} else if err != nil {
+					return err
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := writers[name].Write(row); err != nil {
+					return err
+				}
 			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := writers[name].Write(row); err != nil {
-				return err
-			}
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

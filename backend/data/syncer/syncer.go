@@ -366,6 +366,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
+	ctx = connector.WithStaging(ctx, r.progress)
 	if wr, ok := kind.(connector.WindowReader); ok {
 		scope, err := wr.Scope(*src)
 		if err != nil {
