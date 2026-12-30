@@ -670,8 +670,9 @@ export function GrantsDialog({
               </ul>
             ) : (
               <p className="wk-note">
-                Nothing yet: no ontology’s current load reads any of what is
-                saved.
+                {savedLimit
+                  ? "Nothing yet: none of the ontologies it’s limited to reads any of what is saved."
+                  : "Nothing yet: no ontology’s current load reads any of what is saved."}
               </p>
             )}
             {lacks.length > 0 && (

@@ -130,7 +130,9 @@ test("a limit to chosen ontologies takes the others away", async ({
   await expect(sources).toContainText("No ontology chosen");
   await chosen.getByRole("checkbox", { name: "Sales graph" }).check();
   await sources.getByRole("button", { name: "Save" }).click();
-  await expect(sources).toContainText("Nothing yet");
+  await expect(sources).toContainText(
+    "Nothing yet: none of the ontologies it’s limited to reads any of what is saved.",
+  );
   await sources.getByRole("button", { name: "Close" }).first().click();
   await expect(page.getByRole("listitem", { name: "Eve Adler" })).toContainText(
     "Reads nothing yet · limited to 1 ontology",
