@@ -1007,7 +1007,11 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	// its document in place, and keeps its read.
 	version, _ := f["version"].(string)
 	shown := sha256.Sum256([]byte(doc.name + "\x00" + doc.owner + "\x00" + doc.link))
-	doc.version = "1|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
+	revision := "1"
+	if f["mimeType"] == googleExcelType {
+		revision = "2" // 1 showed the dates of officeEastAsian as numbers
+	}
+	doc.version = revision + "|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)
 	sizeBytes, _ := strconv.ParseInt(listed, 10, 64)
 	doc.mimeType, _ = f["mimeType"].(string)

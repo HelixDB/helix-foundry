@@ -30,6 +30,7 @@ type metaAdsBusiness struct {
 	spend map[string]string
 	// products is how many catalog products an ad's day has, 2 when 0.
 	products int
+	pixels   map[string][]string
 	// fail is the breakdowns of the reports that fail to start, "" none.
 	fail    string
 	runs    []url.Values
@@ -56,6 +57,14 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			list(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`)
 		case path == "/act_1/insights" && r.Method == http.MethodGet:
 			list()
+		case path == "/act_1/adspixels":
+			var rows []string
+			for _, pixel := range slices.Sorted(maps.Keys(b.pixels)) {
+				rows = append(rows, fmt.Sprintf(`{"id":%q}`, pixel))
+			}
+			list(rows...)
+		case strings.HasSuffix(path, "/stats"):
+			list(b.pixels[strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/stats")]...)
 		case path == "/act_1/campaigns":
 			list(`{"id":"c1","account_id":"1","name":"Spring","effective_status":"ACTIVE"}`)
 		case path == "/act_1/adsets":
@@ -140,6 +149,48 @@ var metaAdsTableNames = []string{"ad_accounts", "ad_actions_daily", "ad_creative
 
 // metaAdsDay is the UTC day days from today.
 func metaAdsDay(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format(time.DateOnly) }
+
+func TestMetaAdsPixelStatsKeepOnlyVisiblePixels(t *testing.T) {
+	old, recent := metaAdsDay(-8)+"T12:00:00+0000", metaAdsDay(-1)+"T12:00:00+0000"
+	hour := func(at string, count int) string {
+		return fmt.Sprintf(`{"start_time":%q,"aggregation":"event","data":[{"value":"PageView","count":%d}]}`, at, count)
+	}
+	b := &metaAdsBusiness{pixels: map[string][]string{
+		"101": {hour(old, 1), hour(recent, 2)},
+		"102": {hour(old, 9)},
+	}}
+	f := metaAdsFixture(t, "free", `{"history_start":"2020-01-01"}`, b)
+	f.run(t, "sync-1")
+	snapshot := func() []string {
+		t.Helper()
+		return lines(t, f.snapshots.objects[f.store.tables["ads_pixel_stats"].S3Key])
+	}
+	if got := snapshot(); len(got) != 3 {
+		t.Fatalf("first snapshot = %v", got)
+	}
+	b.mu.Lock()
+	b.pixels = map[string][]string{"101": {hour(recent, 3)}}
+	b.mu.Unlock()
+	f.run(t, "sync-2")
+	byHour := map[string]int{}
+	for _, line := range snapshot() {
+		var row struct {
+			Pixel string `json:"pixel_id"`
+			Start string `json:"start_time"`
+			Count int    `json:"count"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Pixel != "101" {
+			t.Fatalf("retained invisible pixel %s", row.Pixel)
+		}
+		byHour[row.Start] = row.Count
+	}
+	if want := map[string]int{old: 1, recent: 3}; !maps.Equal(want, byHour) {
+		t.Fatalf("hours = %v, want %v", byHour, want)
+	}
+}
 
 // TestMetaAdsSyncs runs Meta Ads through the syncer on each plan. Free reads
 // every table in full on every sync, and keeps the stored days of the

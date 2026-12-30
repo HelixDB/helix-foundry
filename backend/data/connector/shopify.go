@@ -55,10 +55,11 @@ import (
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
 // they are read in full, every order with them. The scoped ShopifyQL
-// daily_sessions reads the store's complete days from the configured history
-// start.
+// reports (shopify_report.go) read the store's complete days, or months, from
+// the configured history start.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
+	_ Counter      = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
 	_ Targeted     = (*shopifyKind)(nil)
 
@@ -121,7 +122,7 @@ func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional sessions history start and whether to read sales")
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID, plus an optional reports history start and whether to read sales")
 	}
 	shop, err := shopifyShop(s.Shop)
 	if err != nil {
@@ -323,40 +324,44 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
 		d.Tables = append(d.Tables, table)
 	}
-	report := shopifySessionsTable()
-	reason, passing := why[report.Name], false
-	if reason == "" {
-		zone, err := shopifyZone(shop)
-		if err == nil {
-			last := shopifyLastCompleteDay(time.Now(), zone)
-			err = c.sessions(ctx, zone, last.AddDate(0, 0, -1), last, func(_ string, row map[string]any) error {
-				if src.ForSync {
-					return nil
-				}
-				raw, err := json.Marshal(row)
-				if err == nil {
-					report.Preview = append(report.Preview, raw)
-				}
-				return err
-			})
+	refusal, now := "", time.Now()
+	for _, report := range shopifyReportDefs() {
+		reason, passing := why[report.Name], false
+		report.ForeignKeys = slices.DeleteFunc(report.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
+		if reason == "" {
+			zone, err := shopifyZone(shop)
+			if err == nil {
+				last := shopifyLastCompleteDay(now, zone)
+				err = c.readReport(ctx, report.Name, shop, zone, last, last, shopifyPreviewRows, func(_ string, row map[string]any) error {
+					if src.ForSync {
+						return nil
+					}
+					raw, err := json.Marshal(row)
+					if err == nil {
+						report.Preview = append(report.Preview, raw)
+					}
+					return err
+				})
+			}
+			var alone *TableLimitError
+			if errors.As(err, &alone) {
+				reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
+				refusal = shopifyFirst(refusal, reason)
+			} else if err != nil {
+				return Discovery{}, err
+			}
 		}
-		var alone *TableLimitError
-		if errors.As(err, &alone) {
-			reason, passing = strings.TrimPrefix(alone.Message, "table "+report.Name+" can't be synced: "), alone.Passing
-		} else if err != nil {
-			return Discovery{}, err
+		// A sync keeps a report that only failed for now: its read fails it
+		// alone, so even a first sync reports it.
+		if reason == "" || passing && src.ForSync {
+			d.Tables = append(d.Tables, report)
+		} else {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
 		}
-	}
-	// A sync keeps a report that only failed for now: its read fails it
-	// alone, so even a first sync reports it.
-	if reason == "" || passing && src.ForSync {
-		d.Tables = append(d.Tables, report)
-	} else {
-		d.Unavailable = append(d.Unavailable, Unavailable{Name: report.Name, Reason: reason})
 	}
 	if len(d.Tables) == 1 {
-		if why[report.Name] == "" {
-			return Discovery{}, refused(nil, "%s", reason)
+		if refusal != "" {
+			return Discovery{}, refused(nil, "%s", refusal)
 		}
 		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
 			"read_customers, read_products or read_reports to the app's version, release it, then test again")
@@ -515,14 +520,19 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	// nothing to count against.
 	months := map[string]int{}
 	var checked []Shortfaller
-	if op, _ := shopifyOpOf("orders"); c.granted("read_all_orders") {
-		for _, t := range op.tables() {
-			if w, ok := rows[t].(Shortfaller); ok {
-				checked = append(checked, w)
-			}
+	for _, t := range tables {
+		if w, ok := rows[t.Name].(Shortfaller); ok && k.Counts(t.Name) {
+			checked = append(checked, w)
 		}
 	}
-	if len(checked) > 0 {
+	canCount := c.granted("read_all_orders")
+	counted := len(checked) > 0 && canCount
+	if counted {
+		if src.BeforeCount != nil {
+			if err := src.BeforeCount(); err != nil {
+				return tables, err
+			}
+		}
 		plain := write
 		write = func(table string, row map[string]any) error {
 			if at, ok := row["processed_at"].(string); ok && table == "orders" && len(at) >= 7 && row["test"] != true {
@@ -579,18 +589,22 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return tables, err
 		}
 	}
-	if asked[shopifySessions] {
-		now := time.Now().UTC()
-		first, err := c.s.sessionsStart(now)
+	for _, report := range shopifyReportTables() {
+		if !asked[report] {
+			continue
+		}
+		// Every report ends on the day before the pass began, also when
+		// midnight passes while it reads.
+		first, err := c.s.sessionsStart(began.UTC())
 		if err != nil {
 			return tables, err
 		}
 		zone, err := shopifyZone(shop)
 		if err == nil {
-			err = c.sessions(ctx, zone, first, shopifyLastCompleteDay(now, zone), write)
+			err = c.readReport(ctx, report, shop, zone, first, shopifyLastCompleteDay(began, zone), 0, write)
 		}
 		var alone *TableLimitError
-		if w, ok := rows[shopifySessions].(TableFailer); ok && errors.As(err, &alone) {
+		if w, ok := rows[report].(TableFailer); ok && errors.As(err, &alone) {
 			err = w.FailTable(alone)
 		}
 		if err != nil {
@@ -602,11 +616,16 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		return tables, err
 	}
 	// Last, so a slow count takes no table's time.
-	if len(checked) > 0 {
-		if why := c.shortOrders(ctx, began, months); why != "" {
-			for _, w := range checked {
-				w.Short(why)
-			}
+	var why string
+	if counted {
+		why, counted = c.shortOrders(ctx, began, months)
+	}
+	for _, w := range checked {
+		switch {
+		case why != "":
+			w.Short(why)
+		case !counted:
+			w.Uncounted(!canCount)
 		}
 	}
 	return tables, nil

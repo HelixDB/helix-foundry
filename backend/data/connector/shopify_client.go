@@ -433,7 +433,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 			why[t] = shopifyFirst(why[t], shopifyLacks(scope))
 		}
 	}
-	need("read_reports", shopifySessions)
+	need("read_reports", shopifyReportTables()...)
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
