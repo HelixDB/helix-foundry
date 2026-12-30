@@ -1182,6 +1182,17 @@ func TestSyncerMissedDocuments(t *testing.T) {
 		expect(t, f, "transcripts", nil)
 		expect(t, f, "notes", map[string]connector.MissReason{"n1": refused})
 	})
+	t.Run("a table that turns unavailable keeps what its stream missed", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, missing(n1))
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		kind.discovery.Tables = kind.discovery.Tables[1:]
+		kind.discovery.Unavailable = []connector.Unavailable{{Name: "notes", Reason: "the token lost its scope"}}
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n1": refused})
+	})
 	t.Run("the next change read starts where the last ended", func(t *testing.T) {
 		kind, f := changes(t, missing(n1))
 		f.run(t, "sync-1")
