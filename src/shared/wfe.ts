@@ -1383,6 +1383,8 @@ export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
   tables?: string[];
+  // Also read the PDF of each voucher and invoice as a document.
+  files?: boolean;
 };
 /**
  * v1DealhubConnectorConfig: a DealHub CPQ instance: quotes with their line

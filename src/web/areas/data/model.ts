@@ -46,6 +46,7 @@ import type {
   BigQueryConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
+  SevdeskConnectorConfig,
   PowerBIConnectorConfig,
   ShopifyConnectorConfig,
   ClayConnectorConfig,
@@ -2406,9 +2407,14 @@ export type ConnectionForm =
         | "attio"
         | "hubspot"
         | "mollie"
-        | "sevdesk"
         | "apollo";
       apiKey: string;
+    }
+  | {
+      kind: "sevdesk";
+      apiKey: string;
+      // Also read the vouchers' and invoices' PDFs as documents.
+      files?: boolean;
     }
   | {
       kind: "triple_whale";
@@ -3331,6 +3337,10 @@ export function formFromConfig(
         catalogIds: (m.catalogIds || []).join("\n"),
       };
     }
+    case "sevdesk": {
+      const sv = (config as { sevdesk: SevdeskConnectorConfig }).sevdesk;
+      return sv.files ? { ...form, files: true } : form;
+    }
     case "granola":
       return {
         ...form,
@@ -4210,6 +4220,7 @@ export function toConfig(
         sevdesk: {
           apiKey: form.apiKey.trim(),
           ...(tables.length ? { tables } : {}),
+          ...(form.files ? { files: true } : {}),
         },
       };
     case "dealhub":

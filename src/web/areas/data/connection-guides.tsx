@@ -968,15 +968,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Paste it below. Foundry only reads: contacts with their addresses, email
         and phone entries, custom fields, categories and DATEV accounts,
         invoices, credit notes, orders and vouchers with their positions, the
-        documents’ file names (never the files), bank accounts with their
-        balance at each month’s end and their transactions, which documents each
-        transaction was booked against, the rules that mark transactions
-        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
-        tags and the account’s own details (its default currency is the one
-        every accounting sum is in). It syncs at most hourly and keeps its
-        requests that fail to a minimum, since sevdesk may block a token that
-        causes errors. Changed contacts, invoices, orders and vouchers are read
-        at each sync; deletions show at the daily full read.
+        documents’ file names, bank accounts with their balance at each month’s
+        end and their transactions, which documents each transaction was booked
+        against, the rules that mark transactions private, the booking and DATEV
+        accounts, sevdesk’s tax rules, parts, tags and the account’s own details
+        (its default currency is the one every accounting sum is in). It syncs
+        at most hourly and keeps its requests that fail to a minimum, since
+        sevdesk may block a token that causes errors. Changed contacts,
+        invoices, orders and vouchers are read at each sync; deletions show at
+        the daily full read.
       </li>
       <li>
         Archived bank accounts are synced too (status 0), but sevdesk’s list of
@@ -993,6 +993,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         rule by that id (tax_rule_id), so a voucher position reaches its rule
         through its voucher, never by the rule’s name, which may change. sevdesk
         accounts still on bookkeeping system 1.0 have no tax rules.
+      </li>
+      <li>
+        With receipt and invoice files on, Foundry keeps up to the newest 1,000
+        voucher PDFs and the newest 1,000 PDFs of invoices already sent. Each is
+        read as a document once, and again only when it changes. Drafts, other
+        unsent invoices and receipts stored as images are left out.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

@@ -1,7 +1,9 @@
 package syncer
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -311,6 +313,70 @@ func TestSevdeskChosenTables(t *testing.T) {
 	}
 	if got := positions(); !slices.Equal(got, []string{"11 1", "13 1"}) {
 		t.Fatalf("voucher_positions = %v", got)
+	}
+}
+
+// TestSevdeskFilesOfOddRows syncs the files of vouchers and invoices whose
+// fields hold what no document may: a refused document would pause the
+// connection, so each is stored as near as it can be, or left out alone.
+func TestSevdeskFilesOfOddRows(t *testing.T) {
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	pdf := func(text string) any {
+		return map[string]any{"content": base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 " + text))}
+	}
+	b := &sevdeskBooks{lists: map[string][]map[string]any{}, answers: map[string]any{}}
+	day := func(s string) string { return s + "T00:00:00+01:00" }
+	odd := strings.Repeat("ü/", 200)
+	for id, row := range map[int]map[string]any{
+		1:  {"Date": day("2024-02-01"), "title": "RE-1"},
+		2:  {"Date": day("0024-05-03"), "title": "RE-2"},
+		3:  {"Date": day("12024-05-03"), "title": "RE-3"},
+		4:  {"Date": "03.05.12024", "title": "RE-4"},
+		5:  {"Date": day("2024-02-01"), "title": odd},
+		6:  {"Date": day("2024-02-01"), "title": " \n\x00\t "},
+		7:  {"Date": day("2024-02-01"), "title": "RE-7", "version": "Beleg ü"},
+		8:  {"Date": day("2024-02-01"), "title": "RE-8", "version": strings.Repeat("8", 200)},
+		9:  {"Date": day("2024-02-01"), "title": "too large"},
+		10: {"Date": day("2024-02-01"), "title": "empty"},
+	} {
+		doc, path := fmt.Sprint("d", id), fmt.Sprint("/Invoice/", id)
+		invoice := map[string]any{"invoiceDate": row["Date"], "invoiceNumber": row["title"], "status": "200", "sendDate": day("2024-02-02")}
+		if v, ok := row["version"].(string); ok {
+			doc, invoice["update"] = v, v
+		}
+		b.put("/Voucher", sevdeskRecord("Voucher", id, long, long, map[string]any{"voucherDate": row["Date"], "description": row["title"],
+			"document": map[string]any{"id": doc, "objectName": "Document"}}))
+		b.put("/Invoice", sevdeskRecord("Invoice", id, long, long, invoice))
+		content := pdf(fmt.Sprint(id))
+		switch id {
+		case 9:
+			content = pdf(strings.Repeat("9", 2<<10)) // over the fixture's MaxPDFBytes
+		case 10:
+			content = map[string]any{"content": ""}
+		}
+		b.answers["/Document/"+doc+"/download"], b.answers[path+"/getPdf"] = content, content
+		b.answers[path] = []any{sevdeskRecord("Invoice", id, long, long, invoice)}
+	}
+	f := sevdeskFixtureOf(t, "free", `{"tables":["vouchers","invoices"],"files":true}`, b)
+	f.run(t, "sync-1")
+	name := map[string]string{"5": strings.Repeat("ü-", 127) + "ü", "6": "6"}
+	at := map[string]string{"2": "2024-03-01", "3": "2024-03-01", "4": "2024-03-01"}
+	for _, stream := range []string{"voucher_files", "invoice_files"} {
+		held := f.held(t, stream)
+		if ids := slices.Sorted(maps.Keys(held)); !slices.Equal(ids, []string{"1", "2", "3", "4", "5", "6", "7", "8"}) {
+			t.Errorf("%s holds %v", stream, ids)
+			continue
+		}
+		for id, text := range held {
+			doc := f.store.docs[f.liveID(stream, id)]
+			if text != "%PDF-1.7 "+id || doc.Name != cmp.Or(name[id], "RE-"+id) ||
+				doc.Source.At.Format(time.DateOnly) != cmp.Or(at[id], "2024-02-01") {
+				t.Errorf("%s %s: %q named %q at %v", stream, id, text, doc.Name, doc.Source.At)
+			}
+		}
+	}
+	if rows := len(f.snapshotRows(t, "invoices")) + len(f.snapshotRows(t, "vouchers")); rows != 20 {
+		t.Errorf("%d rows stored, want 20", rows)
 	}
 }
 

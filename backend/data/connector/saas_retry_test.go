@@ -636,6 +636,11 @@ func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
 		partial int
 		retries int
 	}{
+		{name: "sevdesk", partial: http.StatusOK, retries: sevdeskServerRetries, read: func(ctx context.Context, client *http.Client, url string) error {
+			c := &sevdeskClient{base: url, http: client, pace: rate.NewLimiter(rate.Inf, 1), serverRetries: sevdeskServerRetries}
+			_, _, err := c.get(ctx, "/Invoice", nil)
+			return err
+		}},
 		{name: "google_ads", partial: http.StatusInternalServerError, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
 			c := &googleAdsClient{kind: &googleAdsKind{base: url, http: client}, token: &oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}}
 			res, err := c.call(ctx, http.MethodPost, "/customers/1/googleAds:searchStream", map[string]string{"query": "SELECT customer.id FROM customer"}, "1")
