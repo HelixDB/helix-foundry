@@ -79,6 +79,12 @@ type shopifyFakeStore struct {
 	// balances is the Shopify Payments balance list, which grants
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
+	// paid are the Shopify Payments balance transactions by number, each
+	// named by its payout's number, "" before it has one, which grant
+	// read_shopify_payments_payouts; nil is an app without it.
+	paid map[int]shopifyObject
+	// lastPaid is the last bulk read of them.
+	lastPaid string
 	// balanceReads counts the reads of the balance list.
 	balanceReads int
 	// shipmentLines are those of one inventory transfer's shipment, JSONL,
@@ -229,6 +235,16 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		if strings.Contains(query, "transactions") && s.giftCards != " " {
 			line("%s", s.giftCards)
 		}
+	case strings.HasPrefix(query, "{ shopifyPaymentsAccount { balanceTransactions"):
+		s.lastPaid = query
+		each(s.paid, func(n int, o shopifyObject) {
+			payout := "null"
+			if o.name != "" {
+				payout = `{"id":"gid://shopify/ShopifyPaymentsPayout/` + o.name + `","status":"PAID"}`
+			}
+			line(`{"__typename":"ShopifyPaymentsBalanceTransaction","id":"gid://shopify/ShopifyPaymentsBalanceTransaction/%d","transactionDate":%q,"associatedPayout":%s}`,
+				n, at(o), payout)
+		})
 	default:
 		t.Errorf("unexpected bulk read %s", query)
 	}
@@ -270,6 +286,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			}
 			if s.balances != "" {
 				data += `,{"handle":"read_shopify_payments_accounts"}`
+			}
+			if s.paid != nil {
+				data += `,{"handle":"read_shopify_payments_payouts"}`
 			}
 			if s.shipmentLines != "" {
 				data += `,{"handle":"read_inventory_transfers"},{"handle":"read_inventory_shipments"}`
@@ -351,6 +370,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"shopifyPaymentsAccount":{"balance":` + s.balances + `}}`
 		case strings.HasPrefix(q, "query Payments "):
 			data = `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`
+		case strings.HasPrefix(q, "query Page($after: String) { shopifyPaymentsAccount { payouts("):
+			data = `{"shopifyPaymentsAccount":{"payouts":{"edges":[]}}}`
 		case strings.HasPrefix(q, "query Running"):
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):
@@ -1780,6 +1801,44 @@ func TestShopifyBalanceHistoryJoins(t *testing.T) {
 	if res.Mode != model.ConnectorSyncChanges || !slices.Equal(res.Changed, []string{table}) || len(f.snapshotRows(t, table)) != 1 {
 		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
 	}
+}
+
+// TestShopifyLatePayout: a balance transaction given its payout 45 days
+// after its date is past the 30 days a change read reads again, and the full
+// read the table is owed each day brings the payout.
+func TestShopifyLatePayout(t *testing.T) {
+	const table = "balance_transactions"
+	s := &shopifyFakeStore{balances: "[]"}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		s.paid = map[int]shopifyObject{1: {"", time.Now()}}
+		// whole says the sync's last read of the transactions had no filter.
+		sync := func(id, payout string, mode model.ConnectorSyncMode, whole bool) {
+			t.Helper()
+			res := f.run(t, id)
+			var row map[string]any
+			if rows := f.snapshotRows(t, table); len(rows) != 1 || json.Unmarshal([]byte(rows[0]), &row) != nil {
+				t.Fatalf("%s: rows = %q", id, rows)
+			}
+			if got := fmt.Sprint(row["payout_id"], " ", row["payout_status"]); res.Mode != mode || got != payout {
+				t.Fatalf("%s: a %s sync, payout %s, want a %s one, %s", id, res.Mode, got, mode, payout)
+			}
+			if last := s.lastPaid; whole != !strings.Contains(last, "processed_at") {
+				t.Fatalf("%s: the last read of the transactions was %s", id, last)
+			}
+		}
+		const none, paid = "<nil> <nil>", "gid://shopify/ShopifyPaymentsPayout/9 PAID"
+		sync("sync-1", none, model.ConnectorSyncFull, true)
+		time.Sleep(45 * 24 * time.Hour)
+		sync("sync-2", none, model.ConnectorSyncChanges, true)
+		s.mu.Lock()
+		s.paid[1] = shopifyObject{"9", s.paid[1].at}
+		s.mu.Unlock()
+		time.Sleep(time.Hour)
+		sync("sync-3", none, model.ConnectorSyncChanges, false)
+		time.Sleep(24 * time.Hour)
+		sync("sync-4", paid, model.ConnectorSyncChanges, true)
+	})
 }
 
 // TestShopifyShipmentLinesFailAlone runs inventory transfers through the
