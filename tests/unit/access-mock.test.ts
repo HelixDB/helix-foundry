@@ -1670,6 +1670,14 @@ describe("mock source grants", () => {
       const seen = await contractsAccess();
       for (const p of [...seen!.readers!, ...seen!.partialReaders!])
         expect(p).not.toEqual(eveP);
+      // She has nothing left there for a change to take.
+      const losses = async () =>
+        (
+          await call("POST", `${A}:preview`, {
+            change: { deleteConnector: "conn_acme_stripe" },
+          })
+        ).body.losses;
+      expect(await losses()).toEqual([]);
       // A save that leaves it out keeps it; a team's grants don't lift it.
       await grant(eveP, [general]);
       const team = (
@@ -1683,6 +1691,11 @@ describe("mock source grants", () => {
       // Named, she reads it again, and what she asked of it is hers.
       await limit(eveP, only(CONTRACTS, SALES));
       expect(await mine()).toEqual([CONTRACTS]);
+      expect(await losses()).toContainEqual({
+        principal: eveP,
+        ontologyId: CONTRACTS,
+        keepsPart: true,
+      });
       expect((await eve("GET", `${O}/questions/${asked}`)).status).toBe(200);
       expect(await named()).toBe(1);
       const lifted = await limit(eveP, { none: {} });
@@ -3161,6 +3174,23 @@ describe("subgraph grants", () => {
     expect((await call("DELETE", AREAS)).status).toBe(200);
     expect(await states()).toEqual([]);
     expect((await me()).subgraphGrants).toBeUndefined();
+  });
+
+  it("isn't told on /me of a subgraph grant its ontology limit leaves out", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const told = async () =>
+      (await me()).subgraphGrants?.map((g) => g.ontologyId);
+    expect(await told()).toEqual([AREAS_ID]);
+    const limit = (ontologyId: string) =>
+      call("PUT", `${A}/grants`, {
+        principal: user("usr_eve"),
+        targets: [],
+        ontologyLimit: { only: { ontologyIds: [ontologyId] } },
+      });
+    expect((await limit("ont_acme_sales")).status).toBe(200);
+    expect(await told()).toBeUndefined();
+    expect((await limit(AREAS_ID)).status).toBe(200);
+    expect(await told()).toEqual([AREAS_ID]);
   });
 
   it("is told only the subgraphs it holds, and picks among them", async () => {
