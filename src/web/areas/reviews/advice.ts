@@ -44,7 +44,8 @@ import {
 //   Batched only when the band is measured: the Wilson lower bound of its
 //   share right at least BATCH_LOWER over at least BATCH_LABELS labels;
 // - majority_value (values): no table value, at least MIN_QUOTES quotes, at
-//   least two thirds of them stating one value. Never batched.
+//   least two thirds of them stating one value. Never batched. A value held
+//   back as unsure has one quote, which a person reads.
 // Otherwise the card says why there is none (NoAdvice), unless the rules
 // abstain where Founder's model may advise (MODEL_WHYS: a name between
 // candidates, a value the documents split on or state too rarely) and the
@@ -104,6 +105,7 @@ export type NoAdvice =
   | "unscored"
   | "mostly_wrong"
   // Values.
+  | "held_value"
   | "values_split"
   | "few_quotes";
 
@@ -593,7 +595,8 @@ export function cardName(card: NameCard): string {
 }
 
 function adviseValue(card: ValueCard): Advice {
-  const { values } = settleOf(card);
+  const { values, held } = settleOf(card);
+  if (held) return none("held_value");
   if (values.length < MIN_QUOTES) return none("few_quotes");
   const counts = new Map<string, { value: StatedValue; n: number }>();
   for (const { value } of values) {

@@ -1516,7 +1516,8 @@ const (
 	// resolve: link its name to one of its candidates, or say it is not in
 	// the data.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RESOLVE FoundryReviewSettle = 1
-	// prop: choose the property's value, or remove it.
+	// prop: choose the property's value, or remove it. Of a value held back,
+	// choose the value read, or another, or reject it by its statement_hash.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_PROP FoundryReviewSettle = 2
 	// release or reject the statement it holds back, by its statement_hash.
 	FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE FoundryReviewSettle = 3
@@ -18992,7 +18993,8 @@ type FoundryReview struct {
 	ReviewKey string `protobuf:"bytes,1,opt,name=review_key,json=reviewKey,proto3" json:"review_key,omitempty"`
 	// Why it is held: unresolved, ambiguous, collision, identifier_conflict,
 	// adjudicated, legal_form, part_name or own_name (a name to resolve);
-	// prop_conflict (documents state a property differently); low_confidence,
+	// prop_conflict (documents state a property differently);
+	// attribute_low_confidence (a property's value held back); low_confidence,
 	// unverified or conflict (a statement held back); or another of the
 	// engine's. A table row's review (row) starts row_: row_dangling (its fact
 	// names an entity the load doesn't hold), row_missing_entity (the entity
@@ -19014,14 +19016,13 @@ type FoundryReview struct {
 	// The entity and property of a prop_conflict or an
 	// attribute_low_confidence review, and the values its documents state:
 	// each that disputes the property, or the one value held back for a person
-	// (scored under the bar, or its passage doesn't name whose it is), which
-	// no decision settles.
+	// (scored under the bar, or its passage doesn't name whose it is).
 	EntityKey string                `protobuf:"bytes,10,opt,name=entity_key,json=entityKey,proto3" json:"entity_key,omitempty"`
 	Prop      string                `protobuf:"bytes,11,opt,name=prop,proto3" json:"prop,omitempty"`
 	Values    []*FoundryReviewValue `protobuf:"bytes,12,rep,name=values,proto3" json:"values,omitempty"`
 	// A held statement: its link, the statement as the load stores it (JSON
 	// with subject, object and props), and the hash a release or reject
-	// binds.
+	// binds. A value held back has a hash too, which a reject of it binds.
 	Link          string `protobuf:"bytes,13,opt,name=link,proto3" json:"link,omitempty"`
 	StatementJson string `protobuf:"bytes,14,opt,name=statement_json,json=statementJson,proto3" json:"statement_json,omitempty"`
 	StatementHash string `protobuf:"bytes,15,opt,name=statement_hash,json=statementHash,proto3" json:"statement_hash,omitempty"`
@@ -19620,12 +19621,12 @@ type FoundryReviewChoice_Resolve struct {
 }
 
 type FoundryReviewChoice_Prop struct {
-	// A value a person chose for a property documents state differently. It
-	// applies to the current load at once: a job sends the load its value
-	// decisions, at no model cost, and the engine holds the value as a
-	// statement of the property from when it was decided, which a document
-	// dated later still beats (FoundryReviewDecision.applied). Later loads
-	// read it too.
+	// A value a person chose for a property documents state differently, or
+	// one a value of which is held back. It applies to the current load at
+	// once: a job sends the load its value decisions, at no model cost, and
+	// the engine holds the value as a statement of the property from when it
+	// was decided, which a document dated later still beats
+	// (FoundryReviewDecision.applied). Later loads read it too.
 	Prop *FoundryPropValue `protobuf:"bytes,3,opt,name=prop,proto3,oneof"`
 }
 
@@ -19656,7 +19657,9 @@ type FoundryReviewChoice_Reject struct {
 	// load, and readers leave it out of what needs review in this load and
 	// every later one while the decision stands. It takes the place of an
 	// approval of the same claim, as an approval takes its place; removing
-	// it lists the claim for review again.
+	// it lists the claim for review again. A value held back
+	// (attribute_low_confidence) is rejected so too, but not while a prop
+	// decision of its property stands: that is removed first.
 	Reject *FoundryRejectChoice `protobuf:"bytes,5,opt,name=reject,proto3,oneof"`
 }
 
@@ -19717,15 +19720,16 @@ func (x *FoundryReleaseChoice) GetStatementHash() string {
 	return ""
 }
 
-// A rejection of the statement a person read: a review that reads otherwise
-// now is refused, as an approval of it would be.
+// A rejection of the statement, or the value held back, a person read: a
+// review that reads otherwise now is refused, as an approval of it would be.
 type FoundryRejectChoice struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
 	// SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit
-	// separator (0x1f) and its stored statement.
+	// separator (0x1f) and its stored statement; of a value held back, of its
+	// type, entity_key, prop and claim_key joined by unit separators.
 	StatementHash string `protobuf:"bytes,1,opt,name=statement_hash,json=statementHash,proto3" json:"statement_hash,omitempty"`
 }
 
@@ -20145,8 +20149,8 @@ func (x *FoundryDecisionApplied) GetTakesBack() bool {
 // release the load may have written (contract 4.16.0): the load's copy
 // becomes a withdraw, listed here, kind withdraw, with what became of it,
 // while that load is current; it is no saved decision, and can't be removed.
-// A reject changes no load: it tells readers which held claims a person said
-// are wrong.
+// A reject changes no load: it tells readers which held claims and values a
+// person said are wrong.
 type FoundryReviewDecision struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -20176,7 +20180,8 @@ type FoundryReviewDecision struct {
 	// rebuild may key the same sentence otherwise, by the statement it read
 	// there (the engine binds a release so from contract 4.14.0). A reader
 	// leaves out of what needs review each review of a held claim that a
-	// reject names so; approving a claim saved under another key approves that
+	// reject names so, and each held value whose hash and place it names;
+	// approving a claim saved under another key approves that
 	// decision again, under the key the review has now, and a reject takes
 	// every approval of the claim back.
 	ClaimKey      *string `protobuf:"bytes,12,opt,name=claim_key,json=claimKey,proto3,oneof" json:"claim_key,omitempty"`

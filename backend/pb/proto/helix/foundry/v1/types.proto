@@ -3391,7 +3391,8 @@ enum FoundryReviewSettle {
   // resolve: link its name to one of its candidates, or say it is not in
   // the data.
   FOUNDRY_REVIEW_SETTLE_RESOLVE = 1;
-  // prop: choose the property's value, or remove it.
+  // prop: choose the property's value, or remove it. Of a value held back,
+  // choose the value read, or another, or reject it by its statement_hash.
   FOUNDRY_REVIEW_SETTLE_PROP = 2;
   // release or reject the statement it holds back, by its statement_hash.
   FOUNDRY_REVIEW_SETTLE_RELEASE = 3;
@@ -3407,7 +3408,8 @@ message FoundryReview {
   string review_key = 1;
   // Why it is held: unresolved, ambiguous, collision, identifier_conflict,
   // adjudicated, legal_form, part_name or own_name (a name to resolve);
-  // prop_conflict (documents state a property differently); low_confidence,
+  // prop_conflict (documents state a property differently);
+  // attribute_low_confidence (a property's value held back); low_confidence,
   // unverified or conflict (a statement held back); or another of the
   // engine's. A table row's review (row) starts row_: row_dangling (its fact
   // names an entity the load doesn't hold), row_missing_entity (the entity
@@ -3429,14 +3431,13 @@ message FoundryReview {
   // The entity and property of a prop_conflict or an
   // attribute_low_confidence review, and the values its documents state:
   // each that disputes the property, or the one value held back for a person
-  // (scored under the bar, or its passage doesn't name whose it is), which
-  // no decision settles.
+  // (scored under the bar, or its passage doesn't name whose it is).
   string entity_key = 10;
   string prop = 11;
   repeated FoundryReviewValue values = 12;
   // A held statement: its link, the statement as the load stores it (JSON
   // with subject, object and props), and the hash a release or reject
-  // binds.
+  // binds. A value held back has a hash too, which a reject of it binds.
   string link = 13;
   string statement_json = 14;
   string statement_hash = 15;
@@ -3512,12 +3513,12 @@ message FoundryReviewChoice {
   reserved 2;
   oneof choice {
     FoundryResolveChoice resolve = 1;
-    // A value a person chose for a property documents state differently. It
-    // applies to the current load at once: a job sends the load its value
-    // decisions, at no model cost, and the engine holds the value as a
-    // statement of the property from when it was decided, which a document
-    // dated later still beats (FoundryReviewDecision.applied). Later loads
-    // read it too.
+    // A value a person chose for a property documents state differently, or
+    // one a value of which is held back. It applies to the current load at
+    // once: a job sends the load its value decisions, at no model cost, and
+    // the engine holds the value as a statement of the property from when it
+    // was decided, which a document dated later still beats
+    // (FoundryReviewDecision.applied). Later loads read it too.
     FoundryPropValue prop = 3;
     // A person's word that what the review holds back holds. It applies to the
     // current load at once: a job replays the claim's document from its saved
@@ -3542,7 +3543,9 @@ message FoundryReviewChoice {
     // load, and readers leave it out of what needs review in this load and
     // every later one while the decision stands. It takes the place of an
     // approval of the same claim, as an approval takes its place; removing
-    // it lists the claim for review again.
+    // it lists the claim for review again. A value held back
+    // (attribute_low_confidence) is rejected so too, but not while a prop
+    // decision of its property stands: that is removed first.
     FoundryRejectChoice reject = 5;
   }
 }
@@ -3555,11 +3558,12 @@ message FoundryReleaseChoice {
   string statement_hash = 1;
 }
 
-// A rejection of the statement a person read: a review that reads otherwise
-// now is refused, as an approval of it would be.
+// A rejection of the statement, or the value held back, a person read: a
+// review that reads otherwise now is refused, as an approval of it would be.
 message FoundryRejectChoice {
   // SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit
-  // separator (0x1f) and its stored statement.
+  // separator (0x1f) and its stored statement; of a value held back, of its
+  // type, entity_key, prop and claim_key joined by unit separators.
   string statement_hash = 1;
 }
 
@@ -3696,8 +3700,8 @@ message FoundryDecisionApplied {
 // release the load may have written (contract 4.16.0): the load's copy
 // becomes a withdraw, listed here, kind withdraw, with what became of it,
 // while that load is current; it is no saved decision, and can't be removed.
-// A reject changes no load: it tells readers which held claims a person said
-// are wrong.
+// A reject changes no load: it tells readers which held claims and values a
+// person said are wrong.
 message FoundryReviewDecision {
   string id = 1;
   // resolve, prop, release or reject; withdraw is an approval taken back
@@ -3724,7 +3728,8 @@ message FoundryReviewDecision {
   // rebuild may key the same sentence otherwise, by the statement it read
   // there (the engine binds a release so from contract 4.14.0). A reader
   // leaves out of what needs review each review of a held claim that a
-  // reject names so; approving a claim saved under another key approves that
+  // reject names so, and each held value whose hash and place it names;
+  // approving a claim saved under another key approves that
   // decision again, under the key the review has now, and a reject takes
   // every approval of the claim back.
   optional string claim_key = 12;
