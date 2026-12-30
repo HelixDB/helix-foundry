@@ -2008,6 +2008,104 @@ func TestNotionConnectorConfig(t *testing.T) {
 	}
 }
 
+// offlineGoogle discovers the files table without dialing Google, and the
+// folders' names as Drive has them when their PDF sets are named by them.
+type offlineGoogle struct{ connector.Kind }
+
+func (k offlineGoogle) Discover(_ context.Context, src connector.Source) (connector.Discovery, error) {
+	d := connector.Discovery{Tables: []connector.Table{{Name: "files", PrimaryKey: []string{"file_id"}}}}
+	if strings.Contains(string(src.Settings), `"pdf_set_per_folder":true`) {
+		d.Settings = json.RawMessage(strings.TrimSuffix(string(src.Settings), "}") + `,"folder_names":{"f1":"Inbox","f2":"Booked"}}`)
+	}
+	return d, nil
+}
+
+// A Google Workspace connector keeps one PDF set unless told otherwise, and
+// an update from a client that doesn't know the choice never changes it.
+func TestGooglePDFSetPerFolder(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	k, err := catalog.Kind("google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := json.Marshal(map[string]string{
+		"type": "service_account", "client_email": "foundry@acme.iam.gserviceaccount.com", "private_key_id": "5c1e0d9f1a2b",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+	})
+	ctx := context.Background()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	s.deps.ConnectorCatalog = connector.NewCatalogOf(offlineGoogle{k})
+	config := func(key string, perFolder *bool, folders ...string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: &foundryv1.GoogleWorkspaceConnectorConfig{
+			ServiceAccountKey: key, Subject: "ada@acme.com", EventDays: 30,
+			DriveFolders: &foundryv1.GoogleDriveFolders{FolderIds: folders, PdfSetPerFolder: perFolder},
+		}}}
+	}
+	const one = `{"subject":"ada@acme.com","event_days":30,"drive_folders":{"folder_ids":["f1","f2"]}}`
+	const each = `{"subject":"ada@acme.com","event_days":30,"drive_folders":{"folder_ids":["f1","f2"],"pdf_set_per_folder":true},"folder_names":{"f1":"Inbox","f2":"Booked"}}`
+	created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Google", Config: config(string(key), nil, "f1", "f2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	if string(store.rows[id].Config) != one || created.GetConnector().GetConfig().GetGoogle().GetDriveFolders().PdfSetPerFolder != nil {
+		t.Fatalf("created %s, shown %v", store.rows[id].Config, created.GetConnector().GetConfig())
+	}
+	on, off := true, false
+	for _, tc := range []struct {
+		name      string
+		perFolder *bool
+		stored    string
+		syncs     int
+	}{
+		{"left out, it stays off", nil, one, 0},
+		{"turned on, every table is read in full", &on, each, 1},
+		{"left out, it stays on", nil, each, 0},
+		{"sent as it is, nothing changes", &on, each, 0},
+		{"turned off", &off, one, 1},
+	} {
+		store.syncs = nil
+		resp, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config("", tc.perFolder, "f1", "f2")})
+		if err != nil || string(store.rows[id].Config) != tc.stored || len(store.syncs) != tc.syncs ||
+			resp.GetConnector().GetConfig().GetGoogle().GetDriveFolders().GetPdfSetPerFolder() != (tc.stored == each) {
+			t.Fatalf("%s: (%v, %v), stored %s, %d syncs", tc.name, resp, err, store.rows[id].Config, len(store.syncs))
+		}
+		if tc.syncs == 1 && store.syncs[0].Mode != foundrymodel.ConnectorSyncFull {
+			t.Fatalf("%s: queued %s", tc.name, store.syncs[0].Mode)
+		}
+	}
+	// Past the folders it takes, it is refused, saving nothing.
+	many := make([]string, 17)
+	for i := range many {
+		many[i] = fmt.Sprintf("f%d", i)
+	}
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: config("", &on, many...)}); status.Code(err) != codes.InvalidArgument ||
+		!strings.Contains(err.Error(), "at most 16 Drive folders") || string(store.rows[id].Config) != one {
+		t.Fatalf("17 folders = %v, stored %s", err, store.rows[id].Config)
+	}
+	// One version can read every set of a connection that names the most.
+	settings := `{"drive_folders":{"folder_ids":["` + strings.Join(many[:16], `","`) + `"],"pdf_set_per_folder":true}}`
+	if sets := len(k.(connector.DocumentKind).Streams(connector.Source{Settings: json.RawMessage(settings)})); sets < 16 || sets > maxDocumentSets {
+		t.Fatalf("a connection of 16 folders has %d sets; a version reads at most %d", sets, maxDocumentSets)
+	}
+	// Reading every file again drops the choice with the folders.
+	all := config("", nil)
+	all.GetGoogle().DriveFolders = nil
+	store.syncs = nil
+	if _, err := s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: all}); err != nil ||
+		string(store.rows[id].Config) != `{"subject":"ada@acme.com","event_days":30}` {
+		t.Fatalf("every file = %v, stored %s", err, store.rows[id].Config)
+	}
+}
+
 // A Convex connector stores its deployment's URL as an https origin and
 // its chosen tables; the deploy key never comes back.
 func TestConvexConnectorConfig(t *testing.T) {

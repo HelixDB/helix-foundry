@@ -313,7 +313,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	var discovery *connector.Discovery
 	settingsChanged, mode := false, foundrymodel.ConnectorSyncFull
 	if req.GetConfig() != nil {
-		config, err := keepNotionPages(current, req.GetConfig())
+		config, err := keepUnset(current, req.GetConfig())
 		if err != nil {
 			return nil, err
 		}
@@ -477,14 +477,17 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	return s.connectorResponse(ctx, stored, discovery)
 }
 
-// keepNotionPages is config with a Notion connection's stored pages choice
-// in it when config leaves it unset, so an update from a client that
-// doesn't know the choice never widens a connection to every shared page.
-// Its tables are config's own, as every kind's are: an update sends the
-// whole choice.
-func keepNotionPages(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
-	notion := config.GetNotion()
-	if notion == nil || notion.Pages != nil || current.Kind != "notion" {
+// keepUnset is config with the connection's stored choice in it where config
+// leaves it unset, so an update from a client that doesn't know the choice
+// never changes it: a Notion connection's pages, which would widen it to
+// every shared page, and a Google Workspace connection's PDF set per folder,
+// which would take its PDFs out of the sets its ontologies read. The rest is
+// config's own, as every kind's is: an update sends the whole choice.
+func keepUnset(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
+	notion, folders := config.GetNotion(), config.GetGoogle().GetDriveFolders()
+	unsetPages := current.Kind == "notion" && notion != nil && notion.Pages == nil
+	unsetPDFSets := current.Kind == "google" && folders != nil && folders.PdfSetPerFolder == nil
+	if !unsetPages && !unsetPDFSets {
 		return config, nil
 	}
 	stored, err := configToProto(current.Kind, current.Config)
@@ -492,7 +495,11 @@ func keepNotionPages(current *foundrymodel.Connector, config *foundryv1.Connecto
 		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", current.ID, err)
 	}
 	config = proto.Clone(config).(*foundryv1.ConnectorConfig)
-	config.GetNotion().Pages = stored.GetNotion().Pages
+	if unsetPages {
+		config.GetNotion().Pages = stored.GetNotion().Pages
+	} else {
+		config.GetGoogle().GetDriveFolders().PdfSetPerFolder = stored.GetGoogle().GetDriveFolders().PdfSetPerFolder
+	}
 	return config, nil
 }
 

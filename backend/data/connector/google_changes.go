@@ -139,7 +139,8 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if prev.Subject != c.settings.Subject || prev.EventDays != c.settings.EventDays {
 		return nil, fmt.Errorf("the google change cursor was taken as %q with %d days of events: %w", prev.Subject, prev.EventDays, ErrCursorExpired)
 	}
-	if (prev.Folders == nil) != (c.settings.Folders == nil) || prev.Folders != nil && !slices.Equal(prev.Folders.IDs, c.settings.Folders.IDs) {
+	if (prev.Folders == nil) != (c.settings.Folders == nil) || prev.Folders != nil && (!slices.Equal(prev.Folders.IDs, c.settings.Folders.IDs) ||
+		prev.Folders.PDFSetPerFolder != c.settings.Folders.PDFSetPerFolder) {
 		return nil, fmt.Errorf("the google change cursor was taken under another Drive folder scope: %w", ErrCursorExpired)
 	}
 	follow := map[string]bool{}
@@ -212,7 +213,9 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // PDF grown past googlePDFMaxBytes, loses the document its stream holds, if
 // Drive's version of it changed; a full read leaves it out. So does a file
 // the Transcripts or PDFs stream holds that is no transcript or PDF now
-// (one named .vtt renamed, or either given another type).
+// (one named .vtt renamed, or either given another type), and, when each
+// folder has a PDF set of its own, a PDF moved to another folder's: it
+// leaves the one set and is downloaded into the other.
 //
 // Under a folder scope, a file is in it when its parent is one of the
 // folders the cursor keeps: one outside it, as one moved out of the folders
@@ -242,7 +245,8 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // listings; one whose token Drive gives again puts them back); when a member
 // drive's own settings changed (its restrictions decide which Docs may be
 // downloaded); without a folder scope, when a folder moves to the trash
-// (Drive doesn't say it reports the files in it); under one, as above; and
+// (Drive doesn't say it reports the files in it); under one, as above, and
+// when the folder whose set a PDF belongs to can't be told (place); and
 // when Drive no longer takes a feed's page
 // token. Every feed then takes a new token before that full read, so the
 // next change read replays nothing it already holds. A drive whose token is
@@ -282,6 +286,12 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 			}
 		}
 	}
+	// others are the streams that may hold a document of a file that is of
+	// another stream now.
+	others := []string{googleTranscriptsStream.Name, googleOfficeStream.Name}
+	for _, stream := range c.settings.pdfStreams() {
+		others = append(others, stream.Name)
+	}
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
 	pending := map[string][]googleDoc{}
@@ -305,11 +315,15 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		if err != nil {
 			return err
 		}
+		if !c.place(doc, f) {
+			reset = "the Drive folder that holds PDF " + id + " can't be told"
+			return errFilesReset
+		}
 		var docs []googleDoc
 		if doc != nil {
 			docs = append(docs, *doc)
 		}
-		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name, googleOfficeStream.Name} {
+		for _, stream := range others {
 			if _, held := w.Held(stream, id); held && (doc == nil || doc.stream != stream) {
 				docs = append(docs, googleDoc{stream: stream, id: id, version: googleNotOfStream, withheld: true})
 			}

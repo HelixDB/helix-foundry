@@ -1589,6 +1589,7 @@ describe("credential forms", () => {
       subject: "",
       eventDays: "90",
       folders: null,
+      pdfSets: true,
     });
   });
 
@@ -1624,6 +1625,7 @@ describe("credential forms", () => {
         subject: " ada@example.com ",
         eventDays: "14",
         folders: null,
+        pdfSets: true,
       }),
     ).toEqual({
       google: {
@@ -1639,8 +1641,8 @@ describe("credential forms", () => {
     });
     // Only these Drive folders: their ids, from ids or links; a blank list
     // is still a scope, which the WFE refuses, never every file.
-    const scoped = (folders: string) =>
-      toConfig({ ...emptyForm("google"), folders } as ConnectionForm);
+    const scoped = (folders: string, pdfSets = true) =>
+      toConfig({ ...emptyForm("google"), folders, pdfSets } as ConnectionForm);
     expect(
       scoped(
         "https://drive.google.com/drive/folders/1AbC?usp=sharing\n0ADrv1, 1AbC",
@@ -1650,8 +1652,12 @@ describe("credential forms", () => {
         serviceAccountKey: "",
         subject: "",
         eventDays: 90,
-        driveFolders: { folderIds: ["1AbC", "0ADrv1"] },
+        driveFolders: { folderIds: ["1AbC", "0ADrv1"], pdfSetPerFolder: true },
       },
+    });
+    // One PDFs set is said, so an edit can turn a set per folder off.
+    expect(scoped("1AbC", false)).toMatchObject({
+      google: { driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: false } },
     });
     expect(scoped(" \n")).toMatchObject({
       google: { driveFolders: { folderIds: [] } },
@@ -1945,8 +1951,10 @@ describe("credential forms", () => {
       ),
     ).toEqual(["1AbC_d-9", "0ADrv1", "1Open", "1Bare", "not", "a", "link"]);
     expect(driveFolderIds(" , \n")).toEqual([]);
-    expect(driveFolders(null)).toEqual({});
-    expect(driveFolders("")).toEqual({ driveFolders: { folderIds: [] } });
+    expect(driveFolders({ folders: null, pdfSets: true })).toEqual({});
+    expect(driveFolders({ folders: "", pdfSets: false })).toEqual({
+      driveFolders: { folderIds: [], pdfSetPerFolder: false },
+    });
     expect(hasCredential(emptyForm("databuddy"))).toBe(false);
     expect(
       hasCredential({
@@ -4527,16 +4535,27 @@ describe("editing a stored connector", () => {
       subject: "ada@example.com",
       eventDays: "14",
       folders: null,
+      pdfSets: false,
     });
-    expect(formFromConfig("google", { google: {} })).toEqual(
-      emptyForm("google"),
-    );
+    // A stored connection keeps its one PDFs set until someone turns a set
+    // per folder on, also when an edit first names folders.
+    expect(formFromConfig("google", { google: {} })).toEqual({
+      ...emptyForm("google"),
+      pdfSets: false,
+    });
     // An edit keeps the folders, one per line; a scope stored empty stays one.
     expect(
       formFromConfig("google", {
         google: { driveFolders: { folderIds: ["1AbC", "0ADrv1"] } },
       }),
-    ).toMatchObject({ folders: "1AbC\n0ADrv1" });
+    ).toMatchObject({ folders: "1AbC\n0ADrv1", pdfSets: false });
+    expect(
+      formFromConfig("google", {
+        google: {
+          driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: true },
+        },
+      }),
+    ).toMatchObject({ folders: "1AbC", pdfSets: true });
     expect(
       formFromConfig("google", { google: { driveFolders: {} } }),
     ).toMatchObject({ folders: "" });
@@ -5430,6 +5449,7 @@ describe("signInConfig", () => {
         subject: "admin@example.com",
         eventDays: "30",
         folders: null,
+        pdfSets: true,
       }),
     ).toEqual({ google: { eventDays: 30 } });
     // Its Drive folders go with it.
@@ -5439,7 +5459,10 @@ describe("signInConfig", () => {
         folders: "1AbC",
       } as ConnectionForm),
     ).toEqual({
-      google: { eventDays: 90, driveFolders: { folderIds: ["1AbC"] } },
+      google: {
+        eventDays: 90,
+        driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: true },
+      },
     });
     for (const kind of [
       "linear",

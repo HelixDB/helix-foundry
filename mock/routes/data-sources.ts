@@ -11,6 +11,7 @@ import type {
   ClayConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
+  GoogleDriveFolders,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
   PowerBIConnectorConfig,
@@ -1844,6 +1845,12 @@ const googleFolders: Record<string, string> = {
   [GOOGLE_DEALS]: GOOGLE_SALES,
   [GOOGLE_BOARD]: "",
 };
+const googleFolderNames: Record<string, string> = {
+  [GOOGLE_SALES]: "Sales",
+  [GOOGLE_DEALS]: "Deals",
+  [GOOGLE_BOARD]: "Board",
+  [GOOGLE_LEGAL]: "Legal",
+};
 
 /**
  * Whether a Google Workspace connection reads the files of `folder`: every
@@ -1852,11 +1859,18 @@ const googleFolders: Record<string, string> = {
  */
 function googleKeeps(s: { driveFolders?: { folderIds?: string[] } }) {
   const chosen = s.driveFolders && new Set(s.driveFolders.folderIds || []);
-  return (folder: string) => {
-    for (let at = folder; at; at = googleFolders[at] || "")
-      if (!chosen || chosen.has(at)) return true;
-    return false;
-  };
+  return (folder: string) =>
+    chosen ? googleNearest(folder, chosen) !== "" : folder !== "";
+}
+
+/**
+ * The nearest folder of `chosen` that holds what is in `folder`: itself, or
+ * the first chosen one above it; "" for none.
+ */
+function googleNearest(folder: string, chosen: ReadonlySet<string>) {
+  let at = folder;
+  while (at && !chosen.has(at)) at = googleFolders[at] || "";
+  return at;
 }
 
 // The Docs in Drive, newest change first, each owned by one of the people
@@ -2167,6 +2181,32 @@ const googlePdfStream: MockStream = {
     "says too_large in document_exclusion.",
   mediaType: "application/pdf",
 };
+/**
+ * The streams of a Google Workspace connection's PDFs, each with the chosen
+ * folder it holds the PDFs of: one for them all ("" is every folder), or
+ * one per folder when each has a set of its own, as google_pdf_sets.go
+ * names and titles them.
+ */
+function googlePdfStreams(
+  chosen: GoogleDriveFolders | undefined,
+): { stream: MockStream; folder: string }[] {
+  if (!chosen?.pdfSetPerFolder)
+    return [{ stream: googlePdfStream, folder: "" }];
+  return (chosen.folderIds || []).map((folder) => {
+    const name = googleFolderNames[folder] || `folder …${folder.slice(-6)}`;
+    return {
+      folder,
+      stream: {
+        ...googlePdfStream,
+        name: `pdfs_${sha(folder, 26)}`,
+        title: `PDFs in ${name}`,
+        description:
+          `The PDFs of the Drive folder ${name} (id ${folder}) and of the folders under it, but those ` +
+          `with a set of their own. ${googlePdfStream.description}`,
+      },
+    };
+  });
+}
 const googleOfficeStream: MockStream = {
   name: "office",
   table: "files",
@@ -3951,9 +3991,11 @@ export function slackAudiences(src: Source): MockAudiences | string {
 
 // Drive's files, as google.go reads them.
 function googleFileStreams(
-  keeps: ReturnType<typeof googleKeeps>,
+  s: { driveFolders?: GoogleDriveFolders },
   syncedAt: string,
 ) {
+  const keeps = googleKeeps(s),
+    named = new Set(s.driveFolders?.folderIds || []);
   return [
     {
       stream: googleOfficeStream,
@@ -3980,10 +4022,15 @@ function googleFileStreams(
           };
         }),
     },
-    {
-      stream: googlePdfStream,
+    ...googlePdfStreams(s.driveFolders).map(({ stream, folder }) => ({
+      stream,
       documents: googlePdfs
-        .filter((p) => !p.withheld && keeps(p.folder))
+        .filter(
+          (p) =>
+            !p.withheld &&
+            keeps(p.folder) &&
+            (!folder || googleNearest(p.folder, named) === folder),
+        )
         .map((p) => {
           const edited = p.name.includes("edited"),
             at = edited ? syncedAt : p.modifiedAt;
@@ -4003,7 +4050,7 @@ function googleFileStreams(
             ),
           };
         }),
-    },
+    })),
   ];
 }
 
@@ -4190,7 +4237,7 @@ export function documentStreams(
             ].join("\n"),
           })),
       },
-      ...googleFileStreams(keeps, syncedAt),
+      ...googleFileStreams(s.google, syncedAt),
     ];
   }
   if ("dealhub" in s)
@@ -13076,7 +13123,7 @@ export function prepare(
     case "google": {
       // Drive folders, as google.go's googleFolderIDs takes them: set, even
       // empty, it is a scope of 1 to 50 Drive ids, trimmed, each once.
-      let driveFolders: { folderIds: string[] } | undefined;
+      let driveFolders: GoogleDriveFolders | undefined;
       if (raw.driveFolders) {
         const ids: string[] = [];
         for (const typed of (raw.driveFolders.folderIds || []) as string[]) {
@@ -13092,7 +13139,16 @@ export function prepare(
             "choose at least one Drive folder, or leave the folders out to read every file the user can open",
           );
         if (ids.length > 50) return invalid("choose at most 50 Drive folders");
-        driveFolders = { folderIds: ids };
+        if (raw.driveFolders.pdfSetPerFolder && ids.length > 16)
+          return invalid(
+            "a PDF set for each folder takes at most 16 Drive folders; name fewer, or keep every folder's PDFs in one set",
+          );
+        driveFolders = {
+          folderIds: ids,
+          ...(raw.driveFolders.pdfSetPerFolder
+            ? { pdfSetPerFolder: true }
+            : {}),
+        };
       }
       const scope = driveFolders ? { driveFolders } : {};
       // Signed in, it reads as the person who signed in: no service account,

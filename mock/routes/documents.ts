@@ -1215,7 +1215,8 @@ export const missedDocuments = (connectorId: string) =>
  * one no longer kept is removed (deleted), with its read. A new PDF (Google
  * Drive's) is read as an upload is (readConnectorPdf): its set's readers
  * hold it while it is read, and read it once that is done. A stream turned
- * off is emptied, and its set kept. A paused set (allowanceOf) takes
+ * off is emptied, and its set kept, as is one the connector no longer has
+ * (a Drive folder's PDFs, no longer named). A paused set (allowanceOf) takes
  * nothing from a sync no person started (`byPerson`): it adds, changes
  * and removes nothing, and the next one with room, or a person's, catches
  * up, since every sync offers the newest. Every ontology whose live or
@@ -1233,7 +1234,25 @@ export function writeConnectorDocuments(
   byPerson = false,
 ) {
   settle(workspaceId);
-  for (const { stream, documents: offered } of streams) {
+  // Emptied by its name alone.
+  const gone: MockStream[] = [...sets.values()].flatMap((s) =>
+    s.connector?.connectorId === connectorId &&
+    !streams.some(({ stream }) => stream.name === s.connector?.stream)
+      ? [
+          {
+            name: s.connector.stream,
+            table: "",
+            title: s.name,
+            description: s.description,
+            mediaType: "text/plain",
+          },
+        ]
+      : [],
+  );
+  for (const { stream, documents: offered } of [
+    ...streams,
+    ...gone.map((stream) => ({ stream, documents: null })),
+  ]) {
     const max = stream.keepNewest ?? knobs.documentsPerStream ?? MAX_PER_STREAM;
     let set = [...sets.values()].find(
       (s) =>

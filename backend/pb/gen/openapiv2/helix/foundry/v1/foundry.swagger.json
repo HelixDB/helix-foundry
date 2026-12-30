@@ -19213,6 +19213,10 @@
             "type": "string"
           },
           "description": "Folder ids, as in a folder's link after /folders/ (a shared drive's id\nis its top folder's), 1 to 50; repeats are dropped."
+        },
+        "pdfSetPerFolder": {
+          "type": "boolean",
+          "description": "Keeps each folder's PDFs in a document set of their own, each with its\nown limit, instead of one set for them all; at most 16 folders then. A\nPDF is in the set of the nearest folder named that holds it. Turning it\non or off moves the PDFs to other sets, as new documents: an ontology\nreads them again once a version of it names those sets. Unset is off for\na new connector, and keeps the stored choice in an update."
         }
       },
       "description": "GoogleDriveFolders are the Drive folders a Google Workspace connector\nreads the files of. Set, it names at least one: an empty list is refused,\nnever read as every folder."

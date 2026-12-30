@@ -39,6 +39,7 @@ import {
   DATABASE_DEFAULTS,
   DEALHUB_HOSTS,
   type DealhubInstance,
+  MAX_DRIVE_PDF_SETS,
   META_ADS_BREAKDOWNS,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
@@ -139,9 +140,12 @@ import {
 // A Google Workspace key is a service account's JSON key, pasted whole:
 // write-only like every credential, so an edit that leaves it blank keeps
 // the stored one. Only these Drive folders keeps Drive's files to the
-// folders named (links or ids) and those under them; changing them reads
-// Drive in full again, which the form says. A Notion test lists each shared database as a table of
-// its own, with its columns and first rows.
+// folders named (links or ids) and those under them, each folder's PDFs in
+// a set of their own (on in a new connection; off in one from before it,
+// until someone turns it on), up to MAX_DRIVE_PDF_SETS folders; changing
+// either reads Drive in full again, which the form says, with what moving
+// the PDFs does to ontologies. A Notion test lists each shared database as
+// a table of its own, with its columns and first rows.
 //
 // A kind that connects by signing in at its provider (`signIn`, hosted:
 // GitHub, Linear, Slack, Notion, PostHog US Cloud, Cal.com, Stripe, Google
@@ -927,18 +931,21 @@ export function ConnectionForm({
     ebayPair =
       form.kind === "ebay" &&
       (!!form.clientSecret.trim() || !!form.refreshToken.trim() || ebaySigning);
-  // An edit that changes the Drive folders reads Drive in full again.
+  // An edit that changes the Drive folders, or which sets hold their PDFs,
+  // reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
+    drive =
+      form.kind === "google" ? driveFolders(form).driveFolders : undefined,
     refolders =
       editing &&
       form.kind === "google" &&
-      JSON.stringify(driveFolders(form.folders)) !==
-        JSON.stringify(
-          storedFolders
-            ? { driveFolders: { folderIds: storedFolders.folderIds || [] } }
-            : {},
-        );
+      JSON.stringify(drive?.folderIds) !==
+        JSON.stringify(storedFolders && (storedFolders.folderIds || [])),
+    resets =
+      editing &&
+      form.kind === "google" &&
+      !!drive?.pdfSetPerFolder !== !!storedFolders?.pdfSetPerFolder;
   const credentialRequired =
       !editing ||
       (form.kind === "slack" && storedApp) ||
@@ -1364,11 +1371,48 @@ export function ConnectionForm({
                 </small>
               </label>
             )}
+            {drive && (
+              <div className="span2 selection-row">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={drive.pdfSetPerFolder}
+                    onChange={(e) =>
+                      change({ pdfSets: e.target.checked } as Partial<Form>)
+                    }
+                  />
+                  <span>
+                    A PDF set for each folder
+                    <small>
+                      Each folder keeps its own newest 1,000 PDFs, so a busy one
+                      doesn’t push out another’s. A PDF goes to the nearest
+                      folder you named above it. Up to {MAX_DRIVE_PDF_SETS}{" "}
+                      folders. Off, one set keeps the newest 1,000 of them all.
+                    </small>
+                  </span>
+                </label>
+              </div>
+            )}
+            {drive?.pdfSetPerFolder &&
+              drive.folderIds.length > MAX_DRIVE_PDF_SETS && (
+                <p className="span2 muted small" role="status">
+                  You named {drive.folderIds.length} folders, and at most{" "}
+                  {MAX_DRIVE_PDF_SETS} can have a PDF set each. Name fewer, or
+                  turn off A PDF set for each folder.
+                </p>
+              )}
             {refolders && (
               <p className="span2 muted small" role="status">
                 {form.folders === null
                   ? `Saving reads Drive again in full: every file ${noKey ? "you" : "that user"} can open, and its documents, join this connection.`
                   : "Saving reads Drive again in full: files outside the folders, and their documents, leave this connection."}
+              </p>
+            )}
+            {resets && (
+              <p className="span2 muted small" role="status">
+                {drive?.pdfSetPerFolder
+                  ? "Saving moves this connection’s PDFs out of its PDFs set and into a new set for each folder. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the new sets. Anyone given only the PDFs set in Settings › Access needs the new ones too."
+                  : "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the PDFs set. Anyone given only a folder’s set in Settings › Access needs the PDFs set too."}
               </p>
             )}
           </>
