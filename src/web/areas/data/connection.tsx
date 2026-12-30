@@ -637,6 +637,11 @@ function details(
         ? [{ label: "History from", value: tw.historyStart }]
         : []),
       { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
+      {
+        label: "Order discounts and fees",
+        value: tw.orderCosts ? "Read" : "Not read",
+      },
+      { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },
     );
   }
   if (config && "klaviyo" in config) {

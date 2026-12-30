@@ -10973,10 +10973,53 @@ const tripleWhaleObjects: ApiObject[] = [
 ];
 
 // triple_whale_campaign.go's tables, read where the connector asks for them.
-const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
-  s.campaigns
+const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
+  ...tripleWhaleObjects,
+  ...(s.orderCosts
     ? [
-        ...tripleWhaleObjects,
+        object(
+          "order_costs",
+          ["shop_id", "order_id"],
+          [
+            "shop_id",
+            "order_id",
+            "day",
+            "currency",
+            "timezone",
+            "discount_amount",
+            "discount_amount_for_shipping",
+            "discount_amount_for_product",
+            "fees",
+            "handling_fees",
+            "products_discount_amount_for_product",
+            "products_net_discount_amount_for_product",
+          ],
+          2460,
+        ),
+      ]
+    : []),
+  ...(s.adBids
+    ? [
+        object(
+          "ad_bids",
+          ["shop_id", "account_id", "channel", "day", "adset_id", "ad_id"],
+          [
+            "shop_id",
+            "account_id",
+            "channel",
+            "day",
+            "adset_id",
+            "ad_id",
+            "timezone",
+            "ad_bid_amount",
+            "adset_bid_amount",
+          ],
+          365,
+        ),
+      ]
+    : []),
+  ...(s.campaigns
+    ? [
         object(
           "campaign_daily",
           ["shop_id", "day", "channel", "account_id", "campaign_id"],
@@ -11012,7 +11055,8 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
           365,
         ),
       ]
-    : tripleWhaleObjects;
+    : []),
+];
 
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
 function dayIn(timeZone: string, daysAgo = 0) {
@@ -11073,6 +11117,8 @@ function prepareTripleWhale(
         timezone,
         historyStart,
         ...(raw.campaigns && { campaigns: true }),
+        ...(raw.orderCosts && { orderCosts: true }),
+        ...(raw.adBids && { adBids: true }),
       },
     },
     secret,

@@ -1462,6 +1462,25 @@ export function ConnectionForm({
                   </small>
                 </span>
               </label>
+              {(
+                [
+                  ["orderCosts", "Order discounts and fees"],
+                  ["adBids", "Ad and ad set bids"],
+                ] as const
+              ).map(([key, label]) => (
+                <label className="checkbox" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={form[key]}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setForm((f) => ({ ...f, [key]: checked }) as Form);
+                      setDirty(true);
+                    }}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
             </div>
           </>
         )}

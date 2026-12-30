@@ -1051,6 +1051,10 @@ message TripleWhaleConnectorConfig {
   // Also read spend, impressions and clicks by campaign and day, two
   // requests a day of history at every sync.
   bool campaigns = 6;
+  // Also read order discounts and fees, one row per order.
+  bool order_costs = 7;
+  // Also read ad and ad set bids by day.
+  bool ad_bids = 8;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.

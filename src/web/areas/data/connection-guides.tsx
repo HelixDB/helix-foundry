@@ -805,7 +805,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         under First Click, Last Click, Linear All and Triple Attribution, up to
         yesterday. It reads no customer details. The optional campaign tables
         add up spend, impressions and clicks only, without attributed orders,
-        and can miss an ad account Triple Whale’s Ads data lacks.
+        and can miss an ad account Triple Whale’s Ads data lacks. Order
+        discounts and fees, and ad bids, can be enabled independently; both are
+        off by default. Google Ads and Meta bids are in cents of the ad
+        account’s own currency, not the one entered here.
       </li>
       <li>
         The four models count the same orders, so compare them and never add

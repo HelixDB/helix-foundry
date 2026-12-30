@@ -1370,6 +1370,8 @@ export type TripleWhaleConnectorConfig = {
   historyStart?: string;
   // Also read spend, impressions and clicks by campaign and day.
   campaigns?: boolean;
+  orderCosts?: boolean;
+  adBids?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
