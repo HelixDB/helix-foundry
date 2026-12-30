@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -50,6 +51,9 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 				return nil, err
 			}
 		}
+	}
+	if pass, ok := r.kind.(connector.ResumablePass); ok && pass.ResumesPass(src) {
+		return r.passTablesWithCursor(ctx, pass, src, tables, followed, pass)
 	}
 	if err := r.readTables(ctx, src, tables, followed); err != nil {
 		return nil, err
@@ -145,13 +149,19 @@ func (r *run) readTables(ctx context.Context, src connector.Source, tables []con
 // that stopped short reads the rest again without it.
 func (r *run) passTables(ctx context.Context, pass connector.PassKind, src connector.Source, tables []connector.Table,
 	followed map[string]bool) error {
+	_, err := r.passTablesWithCursor(ctx, pass, src, tables, followed, nil)
+	return err
+}
+
+func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind, src connector.Source, tables []connector.Table,
+	followed map[string]bool, resume connector.ResumablePass) (json.RawMessage, error) {
 	rows := map[string]connector.RowWriter{}
 	var read []connector.Table
 	for _, table := range tables {
-		if r.done(table.Name, followed[table.Name]) {
+		if resume == nil && r.done(table.Name, followed[table.Name]) {
 			rows[table.Name] = &discard{progress: r.progress}
 			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
@@ -176,7 +186,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		for _, table := range read {
 			w, err := snapshot.NewWriter(r.s.TempDir, r.s.MaxRows, r.s.MaxBytes)
 			if err != nil {
-				return retryable(err)
+				return nil, retryable(err)
 			}
 			open = append(open, w)
 			writers[table.Name] = &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
@@ -185,7 +195,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		// A counted table this sync published owes this read, kept or not,
@@ -211,9 +221,33 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return markErr
 			}
 		}
-		written, err := pass.SyncPass(ctx, passSource, tables, rows, r.docs)
+		var written []connector.Table
+		var retry, cursor json.RawMessage
+		var err error
+		if resume == nil {
+			written, err = pass.SyncPass(ctx, passSource, tables, rows, r.docs)
+		} else {
+			written, retry, cursor, err = resume.ResumePass(ctx, src, tables, rows, r.docs, r.prior)
+			// The cursor is every table's, so one over a limit stops them all.
+			var limit *tableFailure
+			for _, table := range read {
+				if err == nil {
+					err = r.keepRows(ctx, table.Name, writers[table.Name])
+				}
+				if limit == nil {
+					limit = r.limitFailure(table.Name, writers[table.Name].err, tableOverInFull)
+				}
+			}
+			if r.docs.err == nil && (limit != nil || errors.As(err, &limit)) {
+				r.failed = append(r.failed, limit)
+				return nil, r.tablesFailure(true)
+			}
+			if err := r.readFailure(err); err != nil {
+				return nil, err
+			}
+		}
 		if markErr != nil {
-			return markErr
+			return nil, markErr
 		}
 		if !marked {
 			again = nil
@@ -251,14 +285,14 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		}
 		if len(found) > 0 {
 			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, found, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
-				return published(err, "owe tables "+strings.Join(found, ", ")+" a reconcile")
+				return nil, published(err, "owe tables "+strings.Join(found, ", ")+" a reconcile")
 			}
 		}
 		// The kept tables not found short owe nothing again, so a retry that
 		// publishes the rest needn't publish them too.
 		for _, p := range kept {
 			if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, []string{p.TableName}, r.sync.ID, p.ReconciledAt, leaseOwner(r.sync)); err != nil {
-				return published(err, "keep table "+p.TableName)
+				return nil, published(err, "keep table "+p.TableName)
 			}
 		}
 		var over []string
@@ -266,7 +300,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			// The writer that hit a limit names the table that went over it.
 			if limit := r.limitFailure(table.Name, writers[table.Name].err, tableOverInFull); limit != nil && r.docs.err == nil {
 				if err := r.failTable(ctx, limit); err != nil {
-					return err
+					return nil, err
 				}
 				over = append(over, table.Name)
 				done++
@@ -283,7 +317,12 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			continue
 		}
 		if err := r.readFailure(err); err != nil {
-			return err
+			return nil, err
+		}
+		if resume != nil {
+			if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, retry, r.sync.ID, leaseOwner(r.sync)); err != nil {
+				return nil, published(err, "record the read to retry")
+			}
 		}
 		for _, table := range read {
 			got := table
@@ -291,14 +330,14 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				got = written[i]
 			}
 			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
-				return err
+				return nil, err
 			}
 			done++
 			tablesDone()
 		}
-		return nil
+		return cursor, nil
 	}
-	return nil
+	return r.prior, nil
 }
 
 // shortTable records that the source counts more rows of a table than its

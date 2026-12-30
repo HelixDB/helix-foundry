@@ -40,6 +40,7 @@
 //	DocumentKind      some of its tables carry documents
 //	PassKind          its tables and documents come from one read of the source
 //	Counter           holds a pass's tables against its source's count (connector.go)
+//	ResumablePass     a PassKind that reads its history over several syncs
 //	Audienced         reports who the source shares each item with
 //	AudiencesStamped  its audiences carry the time they were read
 //

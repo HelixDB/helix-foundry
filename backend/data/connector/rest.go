@@ -146,7 +146,11 @@ type restWindow struct {
 	CompletedDays bool   `json:"completed_days,omitempty"`
 	// HistoryStart makes every sync read from this date on, days at a time.
 	HistoryStart string `json:"history_start,omitempty"`
+	// BackfillFrom makes each sync also read the days before those the cursor
+	// says were read, down to this date, and keep what earlier syncs read.
+	BackfillFrom string `json:"backfill_from,omitempty"`
 	history      time.Time
+	backfill     time.Time
 	location     *time.Location
 	// Format "rfc3339" writes the bounds as date-times instead of dates.
 	Format string `json:"format,omitempty"`
@@ -266,6 +270,24 @@ func parseRESTSettings(raw json.RawMessage) (restSettings, error) {
 			w.history, err = time.Parse(time.DateOnly, w.HistoryStart)
 			if err != nil || !w.history.Before(w.today()) || !slices.Contains(s.Root.Key, w.Column) {
 				return s, invalid("set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key")
+			}
+		}
+		if w.BackfillFrom != "" {
+			w.backfill, err = time.Parse(time.DateOnly, w.BackfillFrom)
+			// A child's bounds would be one window's, not each parent's.
+			var child restBounds
+			if s.Child != nil {
+				for _, value := range s.Child.Query {
+					child.string(value)
+				}
+				child.body(s.Child.Body)
+			}
+			if err != nil || !w.backfill.Before(w.today()) || w.HistoryStart != "" || child.foundFrom || child.foundTo {
+				return s, invalid("set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child")
+			}
+			// Today is read again tomorrow, which a window of today alone can't.
+			if w.Days == 1 && !w.CompletedDays {
+				return s, invalid("window.backfill_from needs window.days of at least 2, or completed_days")
 			}
 		}
 	}
@@ -676,6 +698,44 @@ func (k *restKind) SyncDocuments(ctx context.Context, src Source, table Table, w
 }
 
 func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
+	return k.syncPass(ctx, src, tables, writers, nil)
+}
+
+func (*restKind) ResumesPass(src Source) bool {
+	s, err := parseRESTSettings(src.Settings)
+	return err == nil && s.Window != nil && s.Window.BackfillFrom != ""
+}
+
+// restBackfillCursor is the range of dates read. Saving the connection drops
+// it, so it is always one of the present definition.
+type restBackfillCursor struct {
+	Lower time.Time `json:"lower"`
+	Upper time.Time `json:"upper"`
+	// Retry is where the recent window began of a sync that may have published
+	// only one of its tables; the next one reads from there again.
+	Retry time.Time `json:"retry,omitzero"`
+}
+
+func (k *restKind) ResumePass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, _ DocumentWriter, prior json.RawMessage) (written []Table, retry, next json.RawMessage, err error) {
+	state := restBackfillCursor{}
+	if len(prior) > 0 {
+		if err := json.Unmarshal(prior, &state); err != nil {
+			return nil, nil, nil, invalid("invalid REST history cursor")
+		}
+	}
+	again := state
+	if written, err = k.syncPass(ctx, src, tables, writers, &state); err != nil {
+		return nil, nil, nil, err
+	}
+	again.Retry, state.Retry = state.Retry, time.Time{}
+	if retry, err = json.Marshal(again); err != nil {
+		return nil, nil, nil, err
+	}
+	next, err = json.Marshal(state)
+	return written, retry, next, err
+}
+
+func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, writers map[string]RowWriter, state *restBackfillCursor) ([]Table, error) {
 	s, err := parseRESTSettings(src.Settings)
 	if err != nil {
 		return nil, err
@@ -685,7 +745,20 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 	if s.Child != nil {
 		child = writers[s.Child.Name]
 	}
+	if state != nil && (root == nil || s.Child != nil && child == nil) {
+		return nil, invalid("REST history needs all of its tables in the sync")
+	}
 	r := k.read(src, s)
+	if state != nil {
+		// Saving the connection drops a retry, so no row may be older than what
+		// a backfill that starts again comes past.
+		if r.from.Before(s.Window.backfill) {
+			r.from = s.Window.backfill
+		}
+		if !state.Retry.IsZero() && state.Retry.Before(r.from) {
+			r.from = state.Retry
+		}
+	}
 	// A read with a history_start holds all there is, so it keeps no older row.
 	if s.Window != nil && s.Window.HistoryStart == "" {
 		if root != nil {
@@ -716,7 +789,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 		key  restRow
 	}
 	var parents []parentRow
-	err = r.walkRoot(ctx, func(row restRow) error {
+	err = r.walkRoot(ctx, state, func(row restRow) error {
 		if err := r.checkDate(row); err != nil {
 			return err
 		}
@@ -779,7 +852,7 @@ func (k *restKind) SyncPass(ctx context.Context, src Source, tables []Table, wri
 			})
 		}
 		if sliced {
-			return r.parts(end, walk)
+			return r.parts(s.Window.history, end, walk)
 		}
 		return walk()
 	}
@@ -869,6 +942,8 @@ type restRead struct {
 	budget int
 	// sliced is a read of a history in parts, any of which may hold no rows.
 	sliced bool
+	// unproven is set once a part held no rows without declaring so.
+	unproven bool
 	// testing is a test's read, which judges the definition (misfit).
 	testing bool
 	// fields holds the names the rows of each table of plain objects held
@@ -906,6 +981,7 @@ func restBudgetExhausted() error {
 // none), so an API that hides every row from a credential can't empty the
 // tables.
 func (r *restRead) checkEmpty(total int) error {
+	r.unproven = r.unproven || total != 0
 	if total == 0 || r.sliced || r.settings.AllowEmpty {
 		return nil
 	}
@@ -990,16 +1066,60 @@ func (r *restRead) checkDate(row restRow) error {
 	return nil
 }
 
-// walkRoot walks the root: at once, or from history_start on in parts of at
-// most the window's days.
-func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error {
+// walkRoot reads the recent window and at most one historical slice.
+func (r *restRead) walkRoot(ctx context.Context, state *restBackfillCursor, emit func(restRow) error) error {
 	s := r.settings
+	if state != nil {
+		w := s.Window
+		from, to := r.from, r.to
+		lower := state.Lower
+		if lower.IsZero() || from.Before(lower) {
+			lower = from
+		}
+		if !state.Upper.IsZero() && from.After(state.Upper) {
+			return invalid("REST recent window no longer overlaps its last sync; raise window.days to cover the gap")
+		}
+		// A retry's window is longer than the API may take at once, and the
+		// older slice waits for the next sync to leave it the requests.
+		again := from.Before(to.AddDate(0, 0, -w.Days))
+		if again {
+			if err := r.walkParts(ctx, from, emit); err != nil {
+				return err
+			}
+		} else if err := r.walk(ctx, s.Root, s.Root.Path, emit); err != nil {
+			return err
+		}
+		if !again && lower.After(w.backfill) {
+			r.from, r.to = lower.AddDate(0, 0, -w.Days), lower
+			if r.from.Before(w.backfill) {
+				r.from = w.backfill
+			}
+			r.sliced = true
+			if err := r.walk(ctx, s.Root, s.Root.Path, emit); err != nil {
+				return err
+			}
+			lower = r.from
+			r.sliced = false
+			r.from, r.to = from, to
+		}
+		// The source may still add rows to today, so that day isn't read yet.
+		if !w.CompletedDays {
+			to = to.AddDate(0, 0, -1)
+		}
+		state.Lower, state.Upper, state.Retry = lower, to, from
+		return nil
+	}
 	if s.Window == nil || s.Window.HistoryStart == "" {
 		return r.walk(ctx, s.Root, s.Root.Path, emit)
 	}
-	rows, end := 0, r.to
+	return r.walkParts(ctx, s.Window.history, emit)
+}
+
+// walkParts reads the root from start on in parts, which may not all be empty.
+func (r *restRead) walkParts(ctx context.Context, start time.Time, emit func(restRow) error) error {
+	s, rows := r.settings, 0
 	r.sliced = true
-	if err := r.parts(end, func() error {
+	if err := r.parts(start, r.to, func() error {
 		return r.walk(ctx, s.Root, s.Root.Path, func(row restRow) error {
 			rows++
 			return emit(row)
@@ -1008,17 +1128,17 @@ func (r *restRead) walkRoot(ctx context.Context, emit func(restRow) error) error
 		return err
 	}
 	r.sliced = false
-	if rows == 0 {
+	if rows == 0 && (r.unproven || s.Window.HistoryStart != "") {
 		return r.checkEmpty(-1)
 	}
 	return nil
 }
 
-// parts calls read for each span of at most window.days days from
-// history_start up to end.
-func (r *restRead) parts(end time.Time, read func() error) error {
+// parts calls read for each span of at most window.days days from start up
+// to end.
+func (r *restRead) parts(start, end time.Time, read func() error) error {
 	w := r.settings.Window
-	for start := w.history; start.Before(end); start = r.to {
+	for ; start.Before(end); start = r.to {
 		r.from, r.to = start, start.AddDate(0, 0, w.Days)
 		if r.to.After(end) {
 			r.to = end
