@@ -204,7 +204,8 @@ storing partial rows.
 A window rereads the last 1–366 calendar days, even on a manual full sync.
 It defaults to UTC including today. Set `completed_days` to omit the current
 day. The lower bound is `{from}`; set the upper bound as exclusive `{to}`
-or inclusive `{through}`. Bounds must occupy whole query values or JSON
+or inclusive `{through}`; only a list that takes no upper bound leaves it out
+([below](#lists-that-take-only-a-start-date)). Bounds must occupy whole query values or JSON
 strings. The configured output date must be in the requested window. With
 an explicit IANA `timezone`, use date-only output (YYYY-MM-DD); the default
 UTC mode also accepts RFC 3339 timestamps.
@@ -250,6 +251,70 @@ floor is reached, only the recent window is read. Updates and deletions to
 older rows are not seen. The child's request can't hold window bounds.
 Saving changed settings or a new credential starts the backfill again from the
 newest slice; the stored rows stay.
+
+### Lists that take only a start date
+
+Many APIs give the rows changed or created since a time and take no end
+(`updated_after=`). Leave `{to}` and `{through}` out of the request and set
+`backfill_from`:
+
+```json
+{
+  "url": "https://helpdesk.example",
+  "auth": "bearer",
+  "request_limit": 5000,
+  "root": {
+    "name": "tickets",
+    "path": "/api/v1/tickets",
+    "rows": "data",
+    "key": ["id"],
+    "query": { "updated_after": "{from}", "sort": "updated_at", "order": "asc", "limit": "100" },
+    "cursor_path": "next",
+    "cursor_param": "cursor"
+  },
+  "child": {
+    "name": "messages",
+    "path": "/api/v1/tickets/{id}/messages",
+    "rows": "data",
+    "key": ["id"]
+  },
+  "window": {
+    "days": 7,
+    "column": "updated_at",
+    "format": "rfc3339",
+    "backfill_from": "2024-01-01"
+  }
+}
+```
+
+- The list must come ordered by the window's `column`, oldest first; ask for
+  that order in `query`. A row dated before the one above it fails the read,
+  and so does one without a time. A modification time works as well as a
+  creation date: a row that changes later comes again and replaces the stored
+  one.
+- Each sync reads one slice, oldest first, of as many rows as `request_limit`
+  reads with all their children. The next goes on from the time of the first
+  row left out, and reads the rows of that time again. New rows show once the
+  slices reach them.
+- Once nothing older than the last `days` days is left, a sync reads those
+  days only, as above, and they must fit in `request_limit`. Rows from before
+  them stay. Set `allow_empty` if they may hold no rows. After an outage longer
+  than `days`, slices go on from the last day read.
+- `{from}` is a second before the time to go on from, or a day before it
+  without `format`, for APIs that leave out the exact time they are asked for.
+  It is never before `backfill_from`.
+- Rows of one time that take more requests than `request_limit`, children
+  included, stop the backfill with an error that says so. So do more than 64 MB
+  of children under one row.
+- Page with a cursor or `next_link`, or leave paging out if one answer holds
+  every row. A cursor or link must go on after the last row given: one that
+  counts rows, as numbered and offset pages do, skips a row when an earlier one
+  changes or is deleted, so `page_param` and `offset_param` are refused here.
+- `completed_days` needs an upper bound and is refused too.
+- Slices keep stored rows the source no longer returns; only the last `days`
+  days drop them. Testing the connection reads the first page from
+  `backfill_from` on. Saving changed settings or a new credential starts again
+  from there, and the stored rows stay.
 
 Testing a history looks for its newest rows part by part, back from today, in
 at most 24 requests and about 30 seconds. If it has read back to
@@ -302,7 +367,8 @@ A failed read leaves the last one in place. What happens next depends on why:
   a wrong page number, a date outside the window, or no rows.
 - **Automatic syncs pause until you change the connection** when only an edit
   fixes it: a rejected credential, a row without its key, projected column or
-  window date, a value nested too deep, or a `request_limit` the read outgrew.
+  window date, a list with only a start date that is out of order, a value
+  nested too deep, or a `request_limit` the read outgrew.
 
 A table over the size limit (the most rows or bytes one table may hold) keeps
 its last read, and the sync's failure names it and the limit. The other table

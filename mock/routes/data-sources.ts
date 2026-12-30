@@ -12246,6 +12246,7 @@ type RestStream = {
   total_rows?: string;
   query?: Record<string, string>;
   body?: unknown;
+  pagination?: { page_param?: string; offset_param?: string };
 };
 type RestDefinition = {
   url: string;
@@ -12368,6 +12369,12 @@ function restTablesError(d: RestDefinition) {
   if (emptyKeys) return emptyKeys;
   if (d.window?.format && d.window.format !== "rfc3339")
     return "set a REST window format to rfc3339, or leave it out for dates";
+  if (restEndless(d)) {
+    if (d.window?.completed_days)
+      return "window.completed_days needs a {to} or {through} bound in the REST root query or body";
+    if (d.root.pagination?.page_param || d.root.pagination?.offset_param)
+      return "a REST root with {from} alone needs cursor or next_link pagination: numbered and offset pages can skip a row when another changes";
+  }
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
   if (!restBackfillFromOk(d))
@@ -12404,6 +12411,16 @@ function restHistoryStartOk({ window, root }: RestDefinition) {
   if (!since) return true;
   return (
     restPastDate(since, window.timezone) && root.key.includes(window.column)
+  );
+}
+
+// A root that asks from {from} on, with no end, which only a backfill takes.
+function restEndless({ window, root }: RestDefinition) {
+  const bounds = JSON.stringify([Object.values(root.query ?? {}), root.body]);
+  return (
+    !!window?.backfill_from &&
+    bounds.includes('"{from}"') &&
+    !/"\{(?:to|through)\}"/.test(bounds)
   );
 }
 

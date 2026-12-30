@@ -354,6 +354,32 @@ describe("testing and creating", () => {
       ).toEqual({ status: 400, message });
   });
 
+  it("takes a REST root with {from} alone for a backfill by cursor", () => {
+    const test = (window: object, root: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig({
+          ...helpdesk,
+          root: { ...helpdesk.root, query: { since: "{from}" }, ...root },
+          window: {
+            days: 5,
+            column: "id",
+            backfill_from: "2024-01-01",
+            ...window,
+          },
+        }),
+      });
+    ok(test({}));
+    expect(refusal(test({ completed_days: true })).message).toMatch(
+      /^window.completed_days needs a \{to\} or \{through\}/,
+    );
+    const numbered = { pagination: { page_param: "page" } };
+    expect(refusal(test({}, numbered)).message).toMatch(
+      /needs cursor or next_link pagination/,
+    );
+    const query = { since: "{from}", until: "{through}" };
+    ok(test({ completed_days: true }, { ...numbered, query }));
+  });
+
   it("refuses a REST source that denies, limits or shows nothing", () => {
     const test = (credential: string, definition: object = helpdesk) =>
       call("POST", `${base()}/connectors:test`, {
