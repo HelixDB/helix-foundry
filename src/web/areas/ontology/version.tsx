@@ -14,7 +14,6 @@ import {
   Page,
   PageHeader,
   RelativeTime,
-  SkeletonText,
   StatusBadge,
   TabPanel,
   Tabs,
@@ -51,6 +50,7 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { isLive, ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
+import { SchemaSkeleton } from "./suggested-ontology";
 import {
   canStage,
   draftStorageKey,
@@ -231,7 +231,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
           eyebrow="Ontology version"
           loading={{ meta: true, actions: true }}
         />
-        <SkeletonText lines={6} />
+        <SchemaSkeleton />
       </Page>
     );
   if (!v || !r)
@@ -358,6 +358,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         setSubgraph={setSubgraph}
         against={against}
         generation={generation.data?.generation}
+        drafting={!!generationId && generation.isPending}
       />
     </Page>
   );
@@ -372,11 +373,14 @@ function VersionTabs({
   subgraph,
   setSubgraph,
   generation,
+  drafting,
 }: {
   r: Read;
   v: OntologyVersion;
   // The generation that made the version, once read.
   generation?: OntologyGeneration | null;
+  // It is being read.
+  drafting: boolean;
   sources: Sources;
   against?: ComparedWith;
   // An agent draft as the chosen subgraph shows it; the draft itself for all.
@@ -476,7 +480,7 @@ function VersionTabs({
     return (
       <>
         <TabPanel id="graph" value={tab}>
-          <VersionChanges version={v} against={against} />
+          <VersionChanges version={v} against={against} pending={drafting} />
           <GraphView
             graph={r.graph}
             sources={sources}
@@ -516,7 +520,7 @@ function VersionTabs({
       )}
       <TabPanel id="graph" value={tab}>
         <AgentSummary bundle={bundle} onQuestions={() => setTab("questions")} />
-        <VersionChanges version={v} against={against} />
+        <VersionChanges version={v} against={against} pending={drafting} />
         {bundle.ontology.ok ? (
           <GraphView
             graph={whole}
