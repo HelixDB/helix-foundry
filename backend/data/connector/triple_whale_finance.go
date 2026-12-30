@@ -9,9 +9,7 @@ import (
 
 var (
 	// Triple Whale can return several order-level costs for the same order.
-	tripleWhaleOrderFields = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees",
-		"payment_gateway_costs", "additional_revenue", "currency_rate", "custom_expenses",
-		"custom_gross_profit", "custom_gross_sales", "custom_net_revenue", "custom_orders_quantity", "custom_total_items_quantity", "refund_money"}
+	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", "refund_money"}
 	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product", "single_product_cost"}
 )
 

@@ -29,7 +29,7 @@ var tripleWhaleExtras = []tripleWhaleExtra{
 		summed: true, numbers: "sessions session_page_views bounces time_on_site orders_quantity order_revenue",
 	},
 	{name: "summary_metrics", from: "summary_metrics_tvf", keys: "platform",
-		numbers: "spend custom_ad_spend gross_product_sales net_revenue orders new_customer_orders new_customer_revenue " +
+		numbers: "spend gross_product_sales net_revenue orders new_customer_orders new_customer_revenue " +
 			"total_refunded_price cost_of_goods shipping_costs payment_gateway_costs",
 	},
 	// Without customers: a day's count changes with the days asked for.
