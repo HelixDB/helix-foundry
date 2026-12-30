@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -309,57 +308,17 @@ func (c *powerbiClient) do(ctx context.Context, method, path string, payload []b
 // 5xx after Retry-After, and a 401 once, at once, under a new token. A rate
 // limit that outlasts the retries is refused with when to try again.
 func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limiter, method, target string, payload []byte) (int, http.Header, []byte, error) {
-	rejected := ""
-	for attempt := 0; ; attempt++ {
-		if err := pace.Wait(ctx); err != nil {
-			return 0, nil, nil, err
-		}
-		token, err := app.tokenFor(ctx, rejected)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Accept", "application/json")
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		status, header, body, err := func() (int, http.Header, []byte, error) {
-			res, err := c.k.http.Do(req)
-			if err != nil {
-				return 0, nil, nil, err
-			}
-			defer res.Body.Close()
-			body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
-			return res.StatusCode, res.Header, body, err
-		}()
-		switch {
-		case ctx.Err() != nil:
-			return 0, nil, nil, ctx.Err()
-		case err != nil:
-			return 0, nil, nil, refused(err, "could not reach Power BI; try again")
-		case status == http.StatusUnauthorized && rejected == "":
-			rejected = token
-			continue
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
-			select {
-			case <-ctx.Done():
-				return 0, nil, nil, ctx.Err()
-			case <-time.After(retryBackoff(attempt, header.Get("Retry-After"))):
-			}
-			continue
-		case status == http.StatusTooManyRequests:
+	return entraCall{
+		http: c.k.http, app: app, pace: pace, refreshOnce: true,
+		unreachable: func(err error) error { return refused(err, "could not reach Power BI; try again") },
+		throttled: func(header http.Header) error {
 			when := "in a minute"
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, nil, refused(rateLimitOf(header), "Power BI is limiting this app's requests; try again %s", when)
-		}
-		return status, header, body, nil
-	}
+			return refused(rateLimitOf(header), "Power BI is limiting this app's requests; try again %s", when)
+		},
+	}.send(ctx, method, target, payload)
 }
 
 // powerbiSays is what Power BI's error answer says: a DAX error's details

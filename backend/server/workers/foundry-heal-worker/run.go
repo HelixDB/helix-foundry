@@ -12,6 +12,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/server/workers/kit"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -155,31 +156,21 @@ func (r *runner) run(ctx context.Context, due model.FoundryHealDue) {
 // refused (the run is no longer running) marks it lost and cancels the run.
 func (r *runner) renew(ctx context.Context, cancel context.CancelFunc, id string) (lost *atomic.Bool, stop func()) {
 	lost = &atomic.Bool{}
-	done := make(chan struct{})
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		ticker := time.NewTicker(r.cfg.Lease / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				switch err := r.db.RenewFoundryHealRun(ctx, id, r.cfg.Lease); {
-				case errors.Is(err, store.ErrNotFound):
-					lost.Store(true)
-					cancel()
-					return
-				case err != nil && ctx.Err() == nil:
-					log.From(ctx).Warn("renew heal run failed", "run", id, "err", err)
-				}
+	held := kit.Lease{
+		Every:  r.cfg.Lease / 3,
+		Gone:   store.ErrNotFound,
+		Failed: "renew heal run failed",
+		Attrs:  []any{"run", id},
+		Renew: func(ctx context.Context) error {
+			err := r.db.RenewFoundryHealRun(ctx, id, r.cfg.Lease)
+			if err != nil && !errors.Is(err, store.ErrNotFound) && ctx.Err() != nil {
+				// The run was stopping: not a failed renewal.
+				return nil
 			}
-		}
-	}()
-	return lost, func() { close(done); <-stopped }
+			return err
+		},
+	}.Hold(ctx, func() { lost.Store(true); cancel() })
+	return lost, func() { held() }
 }
 
 // audit pages Audit over due's load: its documents with reviews by id,

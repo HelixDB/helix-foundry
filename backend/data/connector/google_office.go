@@ -686,7 +686,8 @@ func officeShowsOf(id int, formats map[int]string) officeShows {
 
 // officeHasDay reports a date format that shows a day or a year.
 func officeHasDay(id int, formats map[int]string) bool {
-	return id >= 14 && id <= 17 || id == 22 || strings.ContainsAny(officeLetters(formats[id]), "dy")
+	return id >= 14 && id <= 17 || id == 22 || officeEastAsian(id, formats) && id != 32 && id != 33 ||
+		strings.ContainsAny(officeLetters(formats[id]), "dy")
 }
 
 // officeCode is a number format in lower case without its literals: quoted
@@ -738,5 +739,15 @@ func officeElapsed(id int, formats map[int]string) bool {
 // officeDate reports a number format that shows a date or time: a built-in
 // one, or a custom one with a day, year or hour.
 func officeDate(id int, formats map[int]string) bool {
-	return id >= 14 && id <= 22 || id >= 45 && id <= 47 || strings.ContainsAny(officeLetters(formats[id]), "dyh")
+	return id >= 14 && id <= 22 || id >= 45 && id <= 47 || officeEastAsian(id, formats) ||
+		strings.ContainsAny(officeLetters(formats[id]), "dyh")
+}
+
+// officeEastAsian reports a built-in date or time format whose code depends on
+// the language of the Excel showing it, so the file names it by id alone
+// (ISO/IEC 29500-1, 18.8.30). 32 and 33 are times in every language listed;
+// some others are a time in one and a date in another, and show both.
+func officeEastAsian(id int, formats map[int]string) bool {
+	_, own := formats[id]
+	return !own && (id >= 27 && id <= 36 || id >= 50 && id <= 58)
 }

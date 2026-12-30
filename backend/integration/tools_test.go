@@ -1285,6 +1285,7 @@ func TestGetVersionNamesNoTablesForAGrantee(t *testing.T) {
 	assert.Zero(t, backend.generations, "a grantee's read asks for no generation")
 	assert.Empty(t, got.Version.Tables)
 	out := mustJSON(t, got)
+	assert.NotContains(t, out, `"load_refusal"`)
 	assert.NotContains(t, out, "salaries")
 	assert.NotContains(t, out, "left_out")
 	assert.NotContains(t, out, `"tables"`)

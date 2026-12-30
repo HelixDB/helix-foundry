@@ -144,6 +144,51 @@ func TestGetContextTellsAGranteeWithNoLoadNothingMore(t *testing.T) {
 	assert.Empty(t, backend.read)
 }
 
+func TestGetContextDoesNotInferLoadRefusalForAGrantee(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rules   map[string]any
+		refused bool
+	}{
+		{name: "no rules", rules: map[string]any{"count": 0, "evaluated": 0}},
+		{name: "one evaluated rule", rules: map[string]any{"count": 1, "evaluated": 1}},
+		{name: "no recorded evaluation", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version := bundle(t, "version-1", "[types.Account]\n", nil)
+			version.GenerationId = "generation-1"
+			if tc.rules != nil {
+				rules, err := structpb.NewValue(tc.rules)
+				require.NoError(t, err)
+				version.Definition.Fields["rules"] = rules
+			}
+			backend := &contextBackend{
+				ontology: &foundryv1.FoundryOntology{Id: "ontology-1", CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: "load-1"}},
+				loads:    map[string]*foundryv1.FoundryLoad{"load-1": {Id: "load-1", VersionId: version.Id}},
+				versions: map[string]*foundryv1.OntologyVersion{version.Id: version},
+			}
+			s := &Service{Foundry: backend}
+			input := OntologyInput{WorkspaceID: "workspace-1", OntologyID: "ontology-1"}
+			full, _, err := s.GetFoundryContext(context.Background(), reader(), &Call{}, input)
+			require.NoError(t, err)
+			require.NotNil(t, full.Version)
+			if tc.refused {
+				assert.Equal(t, "this draft records no evaluation of its rules; generate it again", full.Version.LoadRefusal)
+				return
+			}
+			assert.Empty(t, full.Version.LoadRefusal)
+
+			// GetOntologyVersion strips rules from the same version for a grantee.
+			delete(version.Definition.Fields, "rules")
+			restricted, _, err := s.GetFoundryContext(context.Background(), grantKey(), &Call{}, input)
+			require.NoError(t, err)
+			require.NotNil(t, restricted.Version)
+			assert.Equal(t, full.Version.ID, restricted.Version.ID)
+			assert.Empty(t, restricted.Version.LoadRefusal)
+		})
+	}
+}
+
 // A schema past get_version's cap would crowd out the agent's context: it is refused with where to open it.
 func TestGetContextRefusesASchemaPastTheCap(t *testing.T) {
 	backend := &contextBackend{

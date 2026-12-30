@@ -362,14 +362,8 @@ func (c *Config) localName(name string) string {
 func (c *Config) validateRoles(roles Roles) error {
 	f := c.Foundry
 	if roles.Read {
-		r := f.Read
-		switch {
-		case r.GRPC.Listen == "" || r.HTTP.Listen == "":
-			return fmt.Errorf("foundry.read grpc.listen and http.listen must be set when 'foundry-read' is in services")
-		case r.AgentAddr == "":
-			return fmt.Errorf("foundry.read.agent_addr must be set when 'foundry-read' is in services")
-		case !loopback(r.AgentAddr):
-			return fmt.Errorf("foundry.read.agent_addr must be a loopback address, not %q: model keys reach the agent in plaintext", r.AgentAddr)
+		if err := c.validateReadService(); err != nil {
+			return err
 		}
 	}
 	if roles.Events {
@@ -383,102 +377,27 @@ func (c *Config) validateRoles(roles Roles) error {
 		}
 	}
 	if roles.HealWorker && f.Heal.Enabled {
-		g := f.Graph
-		switch err := f.Heal.Validate(); {
-		case err != nil:
+		if err := c.validateHealWorker(); err != nil {
 			return err
-		case g.Agent.Addr == "" || !loopback(g.Agent.Addr):
-			return fmt.Errorf("foundry.graph.agent.addr must be a loopback address when 'foundry-heal-worker' is in tasks: it audits on the graph worker's sidecar")
-		case g.HelixTimeoutSecs < 1:
-			return fmt.Errorf("foundry.graph.helix_timeout_secs must be positive when 'foundry-heal-worker' is in tasks")
 		}
 	}
 	if roles.SyncWorker {
-		s := f.Sync
-		switch {
-		case s.HTTP.Listen == "":
-			return fmt.Errorf("foundry.sync.http.listen must be set when 'foundry-sync-worker' is in tasks")
-		case s.DataBucket == "":
-			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-sync-worker' is in tasks")
-		case !f.Connectors.Enabled():
-			return fmt.Errorf("foundry.connectors keys must be set when 'foundry-sync-worker' is in tasks")
-		case s.PollInterval <= 0 || s.Lease <= 0 || s.Timeout <= 0 || s.MaxAttempts < 1 || s.MaxRowsPerTable < 1:
-			return fmt.Errorf("foundry.sync poll_interval, lease, timeout, max_attempts and max_rows_per_table must be positive")
-		case s.Concurrency < 1 || s.MaxRunningPerWorkspace < 1:
-			return fmt.Errorf("foundry.sync concurrency and max_running_per_workspace must be positive")
-		case s.SchedulePoll <= 0 || s.ScheduleBatch < 1 || s.RefreshPoll <= 0 || s.ReplacedSnapshotGrace <= 0 || s.ChangeRetention <= 0:
-			return fmt.Errorf("foundry.sync schedule_poll, schedule_batch, refresh_poll, replaced_snapshot_grace and change_retention must be positive")
+		if err := c.validateSyncWorker(); err != nil {
+			return err
 		}
 	}
 	if roles.DocumentWorker {
-		w := f.Documents.Worker
-		switch {
-		case f.Sync.DataBucket == "":
-			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-document-worker' is in tasks")
-		case w.PollInterval <= 0 || w.Timeout <= 0 || w.RetryBackoff <= 0 || w.MaxPages < 1:
-			return fmt.Errorf("foundry.documents.worker poll_interval, timeout, retry_backoff and max_pages must be positive")
-		case w.Lease < 30*time.Second:
-			// Renewed every third of it; shorter would lapse on a slow renewal and read a file twice.
-			return fmt.Errorf("foundry.documents.worker.lease must be at least 30s")
+		if err := c.validateDocumentWorker(); err != nil {
+			return err
 		}
 	}
 	if roles.OntologyWorker {
-		o := f.Ontology
-		limits := o.Agent.Limits
-		switch {
-		case o.HTTP.Listen == "":
-			return fmt.Errorf("foundry.ontology.http.listen must be set when 'foundry-ontology-worker' is in tasks")
-		case f.Sync.DataBucket == "":
-			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-ontology-worker' is in tasks")
-		case o.PollInterval <= 0 || o.Lease <= 0 || o.Timeout <= 0 || o.MaxAttempts < 1:
-			return fmt.Errorf("foundry.ontology poll_interval, lease, timeout and max_attempts must be positive")
-		case o.Agent.Addr == "" || o.Agent.WorkDir == "":
-			return fmt.Errorf("foundry.ontology.agent addr and work_dir must be set when 'foundry-ontology-worker' is in tasks")
-		case !loopback(o.Agent.Addr):
-			return fmt.Errorf("foundry.ontology.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", o.Agent.Addr)
-		case limits.MaxUSD <= 0 || limits.MaxSteps < 1 || limits.MaxWallSecs < 1:
-			return fmt.Errorf("foundry.ontology.agent.limits must be positive")
-		case o.Agent.MaxWorkBytes <= 0 || o.Agent.CacheKeepBytes < 0:
-			return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
-		case o.Timeout < time.Duration(limits.MaxWallSecs)*time.Second+AgentAttemptMargin:
-			return fmt.Errorf("foundry.ontology.timeout %s must be at least agent.limits.max_wall_secs %ds plus %s for downloads and the call's tail",
-				o.Timeout, limits.MaxWallSecs, AgentAttemptMargin)
+		if err := c.validateOntologyWorker(); err != nil {
+			return err
 		}
 	}
 	if roles.GraphWorker {
-		g := f.Graph
-		switch {
-		case g.HTTP.Listen == "":
-			return fmt.Errorf("foundry.graph.http.listen must be set when 'foundry-graph-worker' is in tasks")
-		case f.Sync.DataBucket == "":
-			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-graph-worker' is in tasks")
-		case g.Agent.Addr == "" || g.Agent.WorkDir == "":
-			return fmt.Errorf("foundry.graph.agent addr and work_dir must be set when 'foundry-graph-worker' is in tasks")
-		case !loopback(g.Agent.Addr):
-			return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
-		case g.Agent.MaxWorkBytes <= 0 || g.Agent.CacheKeepBytes < 0:
-			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
-		case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
-			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
-		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
-			return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
-		case g.Lease < g.GraphRetryFloor() || g.RetryBackoff < g.GraphRetryFloor():
-			// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
-			// renewals), and a retry reads the store once a write that timed out has committed or not.
-			return c.graphFloorError(g)
-		case g.MaxJobUSD <= 0 || g.MonthlyUSD <= g.MaxJobUSD:
-			// Work no person started stops max_job_usd short of the month: at or below it, none would run.
-			return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")
-		case g.RebuildEvery <= 0:
-			return fmt.Errorf("foundry.graph.rebuild_every must be positive")
-		case g.RetainLoads < 1:
-			return fmt.Errorf("foundry.graph.retain_loads must be at least 1: the current load is always kept")
-		case g.DeleteBatch < 1 || g.DeleteBatch > 5000:
-			return fmt.Errorf("foundry.graph.delete_batch must be 1 to 5000, the ontology agent's limit")
-		case f.Enrichment.MaxPeople < 1 || int64(f.Enrichment.MaxPeople) > math.MaxUint32:
-			return fmt.Errorf("foundry.enrichment.max_people must be 1 to %d", uint32(math.MaxUint32))
-		}
-		if err := g.LoadRateLimit.validate(); err != nil {
+		if err := c.validateGraphWorker(); err != nil {
 			return err
 		}
 	}
@@ -496,21 +415,8 @@ func (c *Config) validateRoles(roles Roles) error {
 		}
 	}
 	if roles.AskWorker {
-		a := f.Ask
-		switch {
-		case a.HTTP.Listen == "":
-			return fmt.Errorf("foundry.ask.http.listen must be set when 'foundry-ask-worker' is in tasks")
-		case a.Agent.Addr == "":
-			return fmt.Errorf("foundry.ask.agent.addr must be set when 'foundry-ask-worker' is in tasks")
-		case !loopback(a.Agent.Addr):
-			return fmt.Errorf("foundry.ask.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", a.Agent.Addr)
-		case a.PollInterval <= 0 || a.Lease <= 0 || a.Concurrency < 1 || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Defer <= 0:
-			return fmt.Errorf("foundry.ask poll_interval, lease, concurrency, max_attempts, retry_backoff and defer must be positive")
-		case a.HelixTimeoutSecs < 1:
-			return fmt.Errorf("foundry.ask.helix_timeout_secs must be positive")
-		case a.Lease < 2*time.Duration(a.HelixTimeoutSecs)*time.Second:
-			// An attempt stops reading a Helix timeout before its lease could lapse; the rest is its time between renewals.
-			return fmt.Errorf("foundry.ask.lease %s must be at least twice helix_timeout_secs (%ds)", a.Lease, a.HelixTimeoutSecs)
+		if err := c.validateAskWorker(); err != nil {
+			return err
 		}
 	}
 	if roles.API {
@@ -531,12 +437,8 @@ func (c *Config) validateRoles(roles Roles) error {
 		}
 	}
 	if roles.AgentWorker && f.Agent.Enabled {
-		a := f.Agent
-		switch {
-		case a.HTTP.Listen == "":
-			return fmt.Errorf("foundry.agent.http.listen must be set when 'foundry-agent-worker' is in tasks")
-		case a.PollInterval <= 0 || a.Lease < 30*time.Second || a.Concurrency < 1 || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Defer <= 0:
-			return fmt.Errorf("foundry.agent poll_interval, concurrency, max_attempts, retry_backoff and defer must be positive, and lease at least 30s")
+		if err := c.validateAgentWorker(); err != nil {
+			return err
 		}
 	}
 	// The API checks a user's limits when they send; the worker when it claims.
@@ -561,13 +463,8 @@ func (c *Config) validateRoles(roles Roles) error {
 		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-slack-worker' is in tasks and foundry.slack.feed is on: it holds the feeds' day mirror")
 	}
 	if roles.AutomationWorker && f.Automations.Enabled {
-		a := f.Automations
-		switch {
-		case a.HTTP.Listen == "":
-			return fmt.Errorf("foundry.automations.http.listen must be set when 'foundry-automation-worker' is in tasks")
-		case a.PollInterval <= 0 || a.Lease < MinAutomationLease || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Settle <= 0 || a.WatchEvery <= 0 ||
-			a.WatchBatch < 1 || a.FailureBackoff <= 0 || a.StepWait <= 0:
-			return fmt.Errorf("foundry.automations poll_interval, max_attempts, retry_backoff, settle, watch_every, watch_batch, failure_backoff and step_wait must be positive, and lease at least %s (twice an action step's timeout)", MinAutomationLease)
+		if err := c.validateAutomationWorker(); err != nil {
+			return err
 		}
 	}
 	// The API reads and saves the setting; the workers and foundry-read
@@ -594,16 +491,209 @@ func (c *Config) validateRoles(roles Roles) error {
 		return fmt.Errorf("foundry.ontology.concurrency must be positive")
 	}
 	if roles.EnrichmentWorker {
-		if f.Sync.DataBucket == "" {
-			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-enrichment-worker' is in tasks")
-		}
-		if f.Graph.Lease <= 0 {
-			// The sweep deletes a step's whole layout a graph lease past its end, once an attempt that lost its job has stopped writing it.
-			return fmt.Errorf("foundry.graph.lease must be positive when 'foundry-enrichment-worker' is in tasks")
-		}
-		if err := f.Enrichment.validate(); err != nil {
+		if err := c.validateEnrichmentWorker(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateReadService checks what the role needs set for foundry-read: its listeners and its agent sidecar.
+func (c *Config) validateReadService() error {
+	f := c.Foundry
+	r := f.Read
+	switch {
+	case r.GRPC.Listen == "" || r.HTTP.Listen == "":
+		return fmt.Errorf("foundry.read grpc.listen and http.listen must be set when 'foundry-read' is in services")
+	case r.AgentAddr == "":
+		return fmt.Errorf("foundry.read.agent_addr must be set when 'foundry-read' is in services")
+	case !loopback(r.AgentAddr):
+		return fmt.Errorf("foundry.read.agent_addr must be a loopback address, not %q: model keys reach the agent in plaintext", r.AgentAddr)
+	}
+	return nil
+}
+
+// validateHealWorker checks what the role needs set for the heal worker: its own settings and the graph worker's sidecar it audits on.
+func (c *Config) validateHealWorker() error {
+	f := c.Foundry
+	g := f.Graph
+	switch err := f.Heal.Validate(); {
+	case err != nil:
+		return err
+	case g.Agent.Addr == "" || !loopback(g.Agent.Addr):
+		return fmt.Errorf("foundry.graph.agent.addr must be a loopback address when 'foundry-heal-worker' is in tasks: it audits on the graph worker's sidecar")
+	case g.HelixTimeoutSecs < 1:
+		return fmt.Errorf("foundry.graph.helix_timeout_secs must be positive when 'foundry-heal-worker' is in tasks")
+	}
+	return nil
+}
+
+// validateSyncWorker checks what the role needs set for the sync worker: its listener, the data bucket, the connector keys and its timings.
+func (c *Config) validateSyncWorker() error {
+	f := c.Foundry
+	s := f.Sync
+	switch {
+	case s.HTTP.Listen == "":
+		return fmt.Errorf("foundry.sync.http.listen must be set when 'foundry-sync-worker' is in tasks")
+	case s.DataBucket == "":
+		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-sync-worker' is in tasks")
+	case !f.Connectors.Enabled():
+		return fmt.Errorf("foundry.connectors keys must be set when 'foundry-sync-worker' is in tasks")
+	case s.PollInterval <= 0 || s.Lease <= 0 || s.Timeout <= 0 || s.MaxAttempts < 1 || s.MaxRowsPerTable < 1:
+		return fmt.Errorf("foundry.sync poll_interval, lease, timeout, max_attempts and max_rows_per_table must be positive")
+	case s.Concurrency < 1 || s.MaxRunningPerWorkspace < 1:
+		return fmt.Errorf("foundry.sync concurrency and max_running_per_workspace must be positive")
+	case s.SchedulePoll <= 0 || s.ScheduleBatch < 1 || s.RefreshPoll <= 0 || s.ReplacedSnapshotGrace <= 0 || s.ChangeRetention <= 0:
+		return fmt.Errorf("foundry.sync schedule_poll, schedule_batch, refresh_poll, replaced_snapshot_grace and change_retention must be positive")
+	}
+	return nil
+}
+
+// validateDocumentWorker checks what the role needs set for the document worker: the data bucket and its timings.
+func (c *Config) validateDocumentWorker() error {
+	f := c.Foundry
+	w := f.Documents.Worker
+	switch {
+	case f.Sync.DataBucket == "":
+		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-document-worker' is in tasks")
+	case w.PollInterval <= 0 || w.Timeout <= 0 || w.RetryBackoff <= 0 || w.MaxPages < 1:
+		return fmt.Errorf("foundry.documents.worker poll_interval, timeout, retry_backoff and max_pages must be positive")
+	case w.Lease < 30*time.Second:
+		// Renewed every third of it; shorter would lapse on a slow renewal and read a file twice.
+		return fmt.Errorf("foundry.documents.worker.lease must be at least 30s")
+	}
+	return nil
+}
+
+// validateOntologyWorker checks what the role needs set for the ontology worker: its listener, the data bucket, its timings and its agent sidecar.
+func (c *Config) validateOntologyWorker() error {
+	f := c.Foundry
+	o := f.Ontology
+	limits := o.Agent.Limits
+	switch {
+	case o.HTTP.Listen == "":
+		return fmt.Errorf("foundry.ontology.http.listen must be set when 'foundry-ontology-worker' is in tasks")
+	case f.Sync.DataBucket == "":
+		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-ontology-worker' is in tasks")
+	case o.PollInterval <= 0 || o.Lease <= 0 || o.Timeout <= 0 || o.MaxAttempts < 1:
+		return fmt.Errorf("foundry.ontology poll_interval, lease, timeout and max_attempts must be positive")
+	case o.Agent.Addr == "" || o.Agent.WorkDir == "":
+		return fmt.Errorf("foundry.ontology.agent addr and work_dir must be set when 'foundry-ontology-worker' is in tasks")
+	case !loopback(o.Agent.Addr):
+		return fmt.Errorf("foundry.ontology.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", o.Agent.Addr)
+	case limits.MaxUSD <= 0 || limits.MaxSteps < 1 || limits.MaxWallSecs < 1:
+		return fmt.Errorf("foundry.ontology.agent.limits must be positive")
+	case o.Agent.MaxWorkBytes <= 0 || o.Agent.CacheKeepBytes < 0:
+		return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
+	case o.Timeout < time.Duration(limits.MaxWallSecs)*time.Second+AgentAttemptMargin:
+		return fmt.Errorf("foundry.ontology.timeout %s must be at least agent.limits.max_wall_secs %ds plus %s for downloads and the call's tail",
+			o.Timeout, limits.MaxWallSecs, AgentAttemptMargin)
+	}
+	return nil
+}
+
+// validateGraphWorker checks what the role needs set for the graph worker: its listener, the data bucket, its agent sidecar, its timings, budgets and retention.
+func (c *Config) validateGraphWorker() error {
+	f := c.Foundry
+	g := f.Graph
+	switch {
+	case g.HTTP.Listen == "":
+		return fmt.Errorf("foundry.graph.http.listen must be set when 'foundry-graph-worker' is in tasks")
+	case f.Sync.DataBucket == "":
+		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-graph-worker' is in tasks")
+	case g.Agent.Addr == "" || g.Agent.WorkDir == "":
+		return fmt.Errorf("foundry.graph.agent addr and work_dir must be set when 'foundry-graph-worker' is in tasks")
+	case !loopback(g.Agent.Addr):
+		return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
+	case g.Agent.MaxWorkBytes <= 0 || g.Agent.CacheKeepBytes < 0:
+		return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
+	case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
+		return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
+	case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
+		return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
+	case g.Lease < g.GraphRetryFloor() || g.RetryBackoff < g.GraphRetryFloor():
+		// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
+		// renewals), and a retry reads the store once a write that timed out has committed or not.
+		return c.graphFloorError(g)
+	case g.MaxJobUSD <= 0 || g.MonthlyUSD <= g.MaxJobUSD:
+		// Work no person started stops max_job_usd short of the month: at or below it, none would run.
+		return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")
+	case g.RebuildEvery <= 0:
+		return fmt.Errorf("foundry.graph.rebuild_every must be positive")
+	case g.RetainLoads < 1:
+		return fmt.Errorf("foundry.graph.retain_loads must be at least 1: the current load is always kept")
+	case g.DeleteBatch < 1 || g.DeleteBatch > 5000:
+		return fmt.Errorf("foundry.graph.delete_batch must be 1 to 5000, the ontology agent's limit")
+	case f.Enrichment.MaxPeople < 1 || int64(f.Enrichment.MaxPeople) > math.MaxUint32:
+		return fmt.Errorf("foundry.enrichment.max_people must be 1 to %d", uint32(math.MaxUint32))
+	}
+	if err := g.LoadRateLimit.validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateAskWorker checks what the role needs set for the ask worker: its listener, its agent sidecar and its timings.
+func (c *Config) validateAskWorker() error {
+	f := c.Foundry
+	a := f.Ask
+	switch {
+	case a.HTTP.Listen == "":
+		return fmt.Errorf("foundry.ask.http.listen must be set when 'foundry-ask-worker' is in tasks")
+	case a.Agent.Addr == "":
+		return fmt.Errorf("foundry.ask.agent.addr must be set when 'foundry-ask-worker' is in tasks")
+	case !loopback(a.Agent.Addr):
+		return fmt.Errorf("foundry.ask.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", a.Agent.Addr)
+	case a.PollInterval <= 0 || a.Lease <= 0 || a.Concurrency < 1 || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Defer <= 0:
+		return fmt.Errorf("foundry.ask poll_interval, lease, concurrency, max_attempts, retry_backoff and defer must be positive")
+	case a.HelixTimeoutSecs < 1:
+		return fmt.Errorf("foundry.ask.helix_timeout_secs must be positive")
+	case a.Lease < 2*time.Duration(a.HelixTimeoutSecs)*time.Second:
+		// An attempt stops reading a Helix timeout before its lease could lapse; the rest is its time between renewals.
+		return fmt.Errorf("foundry.ask.lease %s must be at least twice helix_timeout_secs (%ds)", a.Lease, a.HelixTimeoutSecs)
+	}
+	return nil
+}
+
+// validateAgentWorker checks what the role needs set for the agent worker: its listener and its timings.
+func (c *Config) validateAgentWorker() error {
+	f := c.Foundry
+	a := f.Agent
+	switch {
+	case a.HTTP.Listen == "":
+		return fmt.Errorf("foundry.agent.http.listen must be set when 'foundry-agent-worker' is in tasks")
+	case a.PollInterval <= 0 || a.Lease < 30*time.Second || a.Concurrency < 1 || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Defer <= 0:
+		return fmt.Errorf("foundry.agent poll_interval, concurrency, max_attempts, retry_backoff and defer must be positive, and lease at least 30s")
+	}
+	return nil
+}
+
+// validateAutomationWorker checks what the role needs set for the automation worker: its listener and its timings.
+func (c *Config) validateAutomationWorker() error {
+	f := c.Foundry
+	a := f.Automations
+	switch {
+	case a.HTTP.Listen == "":
+		return fmt.Errorf("foundry.automations.http.listen must be set when 'foundry-automation-worker' is in tasks")
+	case a.PollInterval <= 0 || a.Lease < MinAutomationLease || a.MaxAttempts < 1 || a.RetryBackoff <= 0 || a.Settle <= 0 || a.WatchEvery <= 0 ||
+		a.WatchBatch < 1 || a.FailureBackoff <= 0 || a.StepWait <= 0:
+		return fmt.Errorf("foundry.automations poll_interval, max_attempts, retry_backoff, settle, watch_every, watch_batch, failure_backoff and step_wait must be positive, and lease at least %s (twice an action step's timeout)", MinAutomationLease)
+	}
+	return nil
+}
+
+// validateEnrichmentWorker checks what the role needs set for the enrichment worker: the data bucket, the graph lease its sweep waits out, and its own settings.
+func (c *Config) validateEnrichmentWorker() error {
+	f := c.Foundry
+	if f.Sync.DataBucket == "" {
+		return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-enrichment-worker' is in tasks")
+	}
+	if f.Graph.Lease <= 0 {
+		// The sweep deletes a step's whole layout a graph lease past its end, once an attempt that lost its job has stopped writing it.
+		return fmt.Errorf("foundry.graph.lease must be positive when 'foundry-enrichment-worker' is in tasks")
+	}
+	if err := f.Enrichment.validate(); err != nil {
+		return err
 	}
 	return nil
 }

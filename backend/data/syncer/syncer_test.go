@@ -195,11 +195,11 @@ func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.Connector
 	}
 	if prev, ok := m.tables[t.TableName]; ok {
 		t.ChangeSeq = prev.ChangeSeq
+		if prev.ReconciledAt != nil && t.ReconciledAt == nil {
+			m.reconciles = append(m.reconciles, t.TableName)
+		}
 		if prev.S3Key != t.S3Key {
 			m.replaced = append(m.replaced, prev.S3Key)
-		}
-		if t.ReconciledAt == nil {
-			t.ReconciledAt = prev.ReconciledAt
 		}
 	}
 	if batch != nil {
@@ -208,7 +208,14 @@ func (m *memoryStore) UpsertConnectorTable(_ context.Context, t *model.Connector
 		m.batches[t.TableName] = append(m.batches[t.TableName], batch)
 	}
 	m.tables[t.TableName] = t
-	return nil
+	return m.failStep("stored " + t.TableName)
+}
+
+// finish settles res's tables, as a terminal FinishConnectorSync does.
+func (m *memoryStore) finish(res Result) {
+	for _, table := range res.Settled {
+		m.tables[table].ReconciledAt = &m.tables[table].SyncedAt
+	}
 }
 
 func (m *memoryStore) ListConnectorChangeBatches(_ context.Context, _, syncID string) ([]*model.ConnectorChangeBatch, error) {
@@ -233,20 +240,22 @@ func (m *memoryStore) TouchConnectorTable(_ context.Context, _, table, syncID st
 	if reconciled {
 		t.ReconciledAt = &now
 	}
-	return nil
+	return m.failStep("stored " + table)
 }
 
-func (m *memoryStore) SetConnectorTableReconciled(_ context.Context, _, table, _ string, at *time.Time, workerID string) error {
+func (m *memoryStore) SetConnectorTablesReconciled(_ context.Context, _ string, tables []string, _ string, at *time.Time, workerID string) error {
 	if workerID != m.leaseOwner {
 		return foundrystore.ErrNotFound
 	}
-	m.tables[table].ReconciledAt = at
-	if at == nil {
-		m.reconciles = append(m.reconciles, table)
-	} else {
-		m.stopped = append(m.stopped, table)
+	for _, table := range tables {
+		m.tables[table].ReconciledAt = at
 	}
-	return nil
+	if at == nil {
+		m.reconciles = append(m.reconciles, tables...)
+	} else {
+		m.stopped = append(m.stopped, tables...)
+	}
+	return m.failStep("owed " + tables[0])
 }
 
 func (m *memoryStore) PruneConnectorTables(_ context.Context, _, _ string, keep []string, _, workerID string) ([]string, error) {
@@ -987,6 +996,8 @@ func TestSyncerWrittenTables(t *testing.T) {
 		kind := &fakeKind{discovery: discovery, rows: rows}
 		f := newFakeFixture(t, kind, `{}`)
 		f.store.tables["orders"] = storedTable("orders", "orders-key", "sync-1")
+		read := time.Now()
+		f.store.tables["orders"].ReconciledAt = &read // as every full read stores it
 		f.store.tables["items"] = storedTable("items", "items-key", "sync-0")
 		res, err := f.syncer.Run(context.Background(), f.sync)
 		if err != nil {

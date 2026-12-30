@@ -340,7 +340,8 @@ func syncedTableToProto(t *foundrymodel.ConnectorTable) (*foundryv1.SyncedTable,
 		Name: t.TableName, RowCount: t.RowCount, SyncedAt: timestamppb.New(t.SyncedAt), SyncId: t.SyncID,
 		Columns: d.GetColumns(), PrimaryKey: d.GetPrimaryKey(), ForeignKeys: d.GetForeignKeys(),
 	}
-	if t.ReconciledAt != nil {
+	// A table that owes a full read has none, or the Unix epoch (syncer failTable).
+	if t.ReconciledAt != nil && t.ReconciledAt.Unix() > 0 {
 		out.ReconciledAt = timestamppb.New(*t.ReconciledAt)
 	}
 	return out, nil

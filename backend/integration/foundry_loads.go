@@ -305,6 +305,10 @@ func storedVersion(v *foundryv1.OntologyVersion) *foundrymodel.OntologyVersion {
 }
 
 func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition bool) FoundryVersionOutput {
+	return s.foundryVersion(workspaceID, ontologyID, v, withDefinition, false)
+}
+
+func (s *Service) foundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition, grantee bool) FoundryVersionOutput {
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
 		GenerationID: v.GetGenerationId(), Current: v.GetIsCurrent(), CreatedAt: protoTimestamp(v.GetCreatedAt()),
@@ -353,6 +357,14 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	}
 	// AsMap turns the numbers JSON can't hold into strings, so the definition always encodes.
 	raw, _ := json.Marshal(definition)
+	if withDefinition {
+		out.Definition, out.definitionBytes = definition, len(raw)
+	}
+	// The API withholds rule evaluation from grantees, so their definition cannot tell us
+	// whether create_load would refuse the stored version.
+	if grantee {
+		return out
+	}
 	stored := &foundrymodel.OntologyVersion{ID: v.GetId(), Format: foundrymodel.OntologyFormatFoundryV1, Definition: raw}
 	if out.Format == "agent_bundle" {
 		stored.Format = foundrymodel.OntologyFormatAgentBundle
@@ -366,9 +378,6 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 		refusal = "Foundry can't read this version's definition"
 	}
 	out.LoadRefusal = refusal
-	if withDefinition {
-		out.Definition, out.definitionBytes = definition, len(raw)
-	}
 	return out
 }
 

@@ -107,7 +107,7 @@ func (r *run) spaced(table string) bool {
 // with a coverage floor (connector.FullReadFloor) that waits after a failure
 // still misses the periods it was to read, so the sync reports it as a gap.
 func (r *run) waits(table string) bool {
-	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull {
+	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
 		return false
 	}
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]
