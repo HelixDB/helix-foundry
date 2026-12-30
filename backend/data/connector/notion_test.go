@@ -2015,6 +2015,9 @@ func TestNotionDocuments(t *testing.T) {
 			if err != nil || len(sink.rows) != 2 || !slices.Equal(docs.putNames(), []string{"pages pg_2"}) || len(docs.drops) != 0 {
 				t.Fatalf("SyncPass = %v, rows = %v, puts = %v, drops = %v", err, sink.rows, docs.putNames(), docs.drops)
 			}
+			if want := map[string]MissReason{"pg_1": MissRefused}; !maps.Equal(docs.missed, want) {
+				t.Fatalf("missed %v, want %v", docs.missed, want)
+			}
 		})
 	}
 	t.Run("refuses a secret revoked between pages", func(t *testing.T) {
@@ -2079,5 +2082,6 @@ type onlyDocs struct{ id string }
 func (d *onlyDocs) Want(_, id, _ string) bool                   { return id == d.id }
 func (d *onlyDocs) Put(context.Context, string, Document) error { return nil }
 func (d *onlyDocs) Drop(string, string) error                   { return nil }
+func (d *onlyDocs) Missed(string, string, MissReason) error     { return nil }
 func (d *onlyDocs) Held(string, string) (string, bool)          { return "", false }
 func (d *onlyDocs) Paused(string) bool                          { return false }

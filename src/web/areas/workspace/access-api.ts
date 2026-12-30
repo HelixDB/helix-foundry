@@ -16,7 +16,7 @@ import type {
   SetFoundryMemberRestrictedResponse,
 } from "../../../shared/wfe";
 import { api } from "../../api";
-import type { Principal, SubgraphRef } from "./access-model";
+import type { Principal } from "./access-model";
 
 // Settings › Access's WFE calls, and restricted mode's: the workspace's
 // grants, teams and restricted members, who reads what through them, what
@@ -66,27 +66,20 @@ export const keysQuery = (ws: string) => ({
 });
 
 /**
- * Replaces a principal's grants (none takes them all away), and sets its
- * Usage permission (`workflows` on the wire) when `workflows` is given.
- * `subgraphs` replaces its subgraph grants only when given (an empty list
- * takes them all away): a save that didn't touch them leaves them out, so
- * they stay as they are.
+ * Replaces a principal's grants (none takes them all away), and sets what
+ * `also` names: its Usage (`workflows` on the wire) and Sync status
+ * permissions, its ontology limit, and its subgraph grants (no refs takes
+ * them all away). What a save leaves out stays as it is.
  */
 export const setGrants = (
   ws: string,
   principal: Principal,
   targets: FoundryAccessTarget[],
-  workflows?: boolean,
-  subgraphs?: readonly SubgraphRef[],
+  also: Omit<SetFoundryAccessGrantsRequest, "principal" | "targets"> = {},
 ) =>
   api<SetFoundryAccessGrantsResponse>(
     `${access(ws)}/grants`,
-    {
-      principal,
-      targets,
-      workflows,
-      ...(subgraphs && { subgraphGrants: { refs: [...subgraphs] } }),
-    } satisfies SetFoundryAccessGrantsRequest,
+    { principal, targets, ...also } satisfies SetFoundryAccessGrantsRequest,
     "PUT",
   );
 

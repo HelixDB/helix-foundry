@@ -174,6 +174,16 @@ describe("papi allowlist", () => {
     expect(findPapiRoute("POST", `${load}/x:reload`)).toBeUndefined();
   });
 
+  // Continuing a load that failed or stopped at its budget: one POST on it.
+  it("reaches a load's continue through one route", () => {
+    const O = "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}";
+    const load = "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1";
+    expect(findPapiRoute("POST", `${load}:retry`)?.path).toBe(
+      `${O}/loads/{id}:retry`,
+    );
+    expect(findPapiRoute("GET", `${load}:retry`)).toBeUndefined();
+  });
+
   it("matches one segment per parameter and nothing else", () => {
     expect(findPapiRoute("GET", "/v1/whoami")?.path).toBe("/v1/whoami");
     expect(findPapiRoute("get", "/v1/workspaces/ws_1")?.path).toBe(

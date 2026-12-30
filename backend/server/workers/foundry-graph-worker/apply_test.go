@@ -2,6 +2,7 @@ package foundrygraphworker
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ func TestApply(t *testing.T) {
 		if req.Reload != "diff" || req.Load != "load-0" || req.RequestID != "job-4" || len(req.Sources) != 1 {
 			t.Fatalf("ingest request = %s", ingests[0])
 		}
-		if pins := h.store.pins["job-4"]; len(pins) != 1 || pins[0] != firstPin {
+		if pins := h.store.pins["job-4"]; !reflect.DeepEqual(pins, []model.FoundryLoadSource{firstPin}) {
 			t.Fatalf("pins = %+v: the finish records them as the load's position", pins)
 		}
 		if got := testutil.ToFloat64(applies.WithLabelValues("done")) - doneBefore; got != 1 {

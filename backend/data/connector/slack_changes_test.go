@@ -688,7 +688,7 @@ func TestSlackChanges(t *testing.T) {
 		saved := slackHeldBytes
 		slackHeldBytes = 1000
 		t.Cleanup(func() { slackHeldBytes = saved })
-		h := &slackHeldRows{w: newSlackChanges(&granolaDocs{}), rows: map[string]map[string][]map[string]any{}}
+		h := &slackHeldRows{w: newSlackChanges(&granolaDocs{}), staging: unnoted{}, rows: map[string]map[string][]map[string]any{}}
 		row := map[string]any{"channel_id": "C1", "day": "2026-10-29", "text": "", "attached_text": strings.Repeat("a", 1000)}
 		if err := h.Write(row); err != nil || !h.through {
 			t.Fatalf("Write = %v, holding %d bytes, through %v", err, h.bytes, h.through)

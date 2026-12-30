@@ -112,6 +112,9 @@ var cardsOf = map[string][]any{
 				Statement: `{"subject":{"type":"Contract","name":"MSA"},"object":{"type":"Customer"}}`}},
 		agent.SettleDisplay{Ontology: sales, Decision: agent.DecisionDisplay{Kind: agent.DecisionReject},
 			Review: integration.FoundryReviewOutput{Settle: "release", Statement: `{"props":{}}`, Quote: "We promise support."}},
+		agent.SettleDisplay{Ontology: sales, Decision: agent.DecisionDisplay{Kind: agent.DecisionReject},
+			Review: integration.FoundryReviewOutput{Settle: "prop", Reason: "attribute_low_confidence", Type: "Customer", EntityKey: "scus_1", Prop: "currency",
+				Quote: "maybe billed in GBP", Values: []integration.FoundryReviewValueOutput{{Value: "GBP"}}}},
 		// A name the load already links another way: the choice is the next load's.
 		linked(settle(agent.DecisionDisplay{Kind: agent.DecisionLink, EntityKey: "scus_1", Candidate: true}), "legal_form"),
 	},

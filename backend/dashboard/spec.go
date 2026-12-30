@@ -92,6 +92,24 @@ func (s Spec) Rows() [][]string {
 	return out
 }
 
+// Only is s with the tiles keep keeps, each row without the rest and no row
+// left empty.
+func (s Spec) Only(keep func(Tile) bool) Spec {
+	out := Spec{layout: [][]string{}}
+	kept := map[string]bool{}
+	for _, t := range s.tiles {
+		if keep(t) {
+			out.tiles, kept[t.ID] = append(out.tiles, t), true
+		}
+	}
+	for _, row := range s.layout {
+		if row = slices.DeleteFunc(slices.Clone(row), func(id string) bool { return !kept[id] }); len(row) > 0 {
+			out.layout = append(out.layout, row)
+		}
+	}
+	return out
+}
+
 // NewTargets are the tiles of s that read an ontology or load from's tile of
 // the same id doesn't: tiles new to s, and tiles moved to another ontology
 // or load. What a tile reads is checked when it is first given; a tile kept

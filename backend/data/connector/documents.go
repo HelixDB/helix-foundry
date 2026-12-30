@@ -137,6 +137,66 @@ type Document struct {
 	Text []byte
 }
 
+// MissReason is why a document the source has could not be read.
+type MissReason string
+
+const (
+	// MissRefused: the source answered, without the document.
+	MissRefused MissReason = "refused"
+	// MissUnanswered: the source didn't answer.
+	MissUnanswered MissReason = "unanswered"
+	// MissSkipped: it wasn't asked for, as too many before it failed.
+	MissSkipped MissReason = "skipped"
+	// MissUndated: the source gives no time to keep it by.
+	MissUndated MissReason = "undated"
+)
+
+// Text is the reason in words that follow "couldn't be read: ", source being
+// the kind's name.
+func (r MissReason) Text(source string) string {
+	switch r {
+	case MissRefused:
+		return source + " refused the download or sent nothing"
+	case MissUnanswered:
+		return source + " didn't answer"
+	case MissSkipped:
+		return "Helix stopped asking after others failed"
+	case MissUndated:
+		return source + " gives no usable date"
+	}
+	return "the read failed"
+}
+
+// MissedDocuments are the documents of a connector that its syncs could not
+// read, by stream and external id, until a sync reads them or a full read no
+// longer finds them.
+type MissedDocuments map[string]map[string]MissReason
+
+// missedDocuments is the field of a change cursor that holds them. A kind's
+// own cursor never uses the name, and ignores it.
+const missedDocuments = "missed_documents"
+
+// MissedDocumentsOf are the documents cursor says were missed; empty for a
+// cursor that says none.
+func MissedDocumentsOf(cursor json.RawMessage) MissedDocuments {
+	var c struct {
+		Missed MissedDocuments `json:"missed_documents"`
+	}
+	if json.Unmarshal(cursor, &c) != nil || c.Missed == nil {
+		return MissedDocuments{}
+	}
+	return c.Missed
+}
+
+// KeepMissedDocuments is cursor, a JSON object or none, keeping missed in
+// place of those it keeps. One left with nothing else is no cursor.
+func KeepMissedDocuments(cursor json.RawMessage, missed MissedDocuments) json.RawMessage {
+	if len(missed) == 0 {
+		return keepField(cursor, missedDocuments, nil)
+	}
+	return keepField(cursor, missedDocuments, encodeJSON(missed))
+}
+
 // DocumentWriter takes one read's documents. Like a RowWriter, it is used
 // by one goroutine at a time.
 type DocumentWriter interface {
@@ -154,6 +214,10 @@ type DocumentWriter interface {
 	// its owner no longer lets anyone export). The stream holds none for
 	// externalID once the read publishes, whatever its row.
 	Drop(stream, externalID string) error
+	// Missed says a document Want said yes to could not be read, in place of
+	// its Put: the stream keeps what it holds of it, and the connection says
+	// how many were missed and why (MissedDocuments).
+	Missed(stream, externalID string, why MissReason) error
 	// Held is the version of the document the stream holds for externalID,
 	// from its live index; no I/O. ok is false when it holds none.
 	Held(stream, externalID string) (version string, ok bool)
@@ -179,6 +243,10 @@ func (noDocuments) Put(_ context.Context, stream string, doc Document) error {
 }
 
 func (noDocuments) Drop(stream, externalID string) error {
+	return &DocumentError{Stream: stream, ExternalID: externalID, Reason: "Want did not say yes to it"}
+}
+
+func (noDocuments) Missed(stream, externalID string, _ MissReason) error {
 	return &DocumentError{Stream: stream, ExternalID: externalID, Reason: "Want did not say yes to it"}
 }
 

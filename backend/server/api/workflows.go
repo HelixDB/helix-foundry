@@ -366,6 +366,14 @@ func (s *Service) trackedRun(ctx context.Context, workspaceID, ontologyID, ref s
 		case !on:
 			return nil, errWorkflowsOff
 		}
+		// A send names a run of any ontology, which g's limit may leave out.
+		limit, limitErr := s.sourceReads(ctx).Limit(ctx, g.WorkspaceID, g.Principal)
+		switch {
+		case limitErr != nil:
+			return nil, status.Errorf(codes.Internal, "read the ontology limit: %v", limitErr)
+		case err == nil && !limit.Allows(r.OntologyID):
+			return nil, notFound
+		}
 	}
 	by, own := ownRunsOnly(ctx)
 	switch {
