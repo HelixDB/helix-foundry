@@ -232,6 +232,137 @@ func TestMollieSettlementRead(t *testing.T) {
 	}
 }
 
+func TestMollieReadsOwnScopeStreams(t *testing.T) {
+	ctx := context.Background()
+	rows := map[string][2]string{
+		"/v2/disputes":                   {"disputes", `{"id":"dsp_a","mode":"live","status":"open","amount":{"value":"4.25","currency":"EUR"},"paymentId":"tr_a","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","responseDueBefore":"2026-01-09T00:00:00Z","reason":{"code":"4855","description":"synthetic dispute"}}`},
+		"/v2/payouts":                    {"payouts", `{"id":"payout_a","balanceId":"bal_a","completedAt":"2026-01-09T00:00:00Z","description":"x"}`},
+		"/v2/unmatched-credit-transfers": {"unmatched-credit-transfers", `{"id":"uct_a","status":"unmatched","profileId":"pfl_a","amount":{"value":"6.75","currency":"EUR"},"createdAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-09T00:00:00Z","paymentIds":["tr_a"],"source":{"format":"iban","iban":"x"}}`},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permissions" {
+			fmt.Fprint(w, `{"_embedded":{"permissions":[{"id":"disputes.read","granted":true},{"id":"payouts.read","granted":true},{"id":"unmatched-credit-transfers.read","granted":true}]},"_links":{}}`)
+			return
+		}
+		row, ok := rows[r.URL.Path]
+		if !ok {
+			t.Errorf("unexpected Mollie path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{"next":null}}`, row[0], row[1])
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	src := Source{Secret: "synthetic"}
+	d, err := k.Discover(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]any{}
+	for _, table := range d.Tables {
+		w := new(mollieTestRows)
+		if _, err := k.Sync(ctx, src, table, w); err != nil {
+			t.Fatal(err)
+		}
+		got[table.Name] = w.rows[0]
+	}
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+	want := map[string]map[string]any{
+		"disputes":                   {"id": "dsp_a", "mode": "live", "status": "open", "amount_value": json.Number("4.25"), "amount_currency": "EUR", "payment_id": "tr_a", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855", "reason_description": "synthetic dispute"},
+		"payouts":                    {"id": "payout_a", "balance_id": "bal_a", "completed_at": "2026-01-09T00:00:00Z"},
+		"unmatched_credit_transfers": {"id": "uct_a", "status": "unmatched", "profile_id": "pfl_a", "amount_value": json.Number("6.75"), "amount_currency": "EUR", "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-09T00:00:00Z", "payment_ids": raw(`["tr_a"]`), "source_format": "iban"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows: %#v", got)
+	}
+}
+
+func TestMollieOffersEachStreamByItsOwnScope(t *testing.T) {
+	for scope, table := range map[string]string{
+		"disputes.read": "disputes", "payouts.read": "payouts",
+		"unmatched-credit-transfers.read": "unmatched_credit_transfers",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"_embedded":{"permissions":[{"id":%q,"granted":true}]},"_links":{}}`, scope)
+		}))
+		k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+		d, err := k.Discover(context.Background(), Source{Secret: "synthetic"})
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tables) != 1 || d.Tables[0].Name != table {
+			t.Fatalf("%s offers %#v", scope, d.Tables)
+		}
+	}
+}
+
+// Fields the source inventory excludes stay in the fixtures and must not appear.
+func TestMollieProjectsNestedFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := func(key, row string) {
+			fmt.Fprintf(w, `{"_embedded":{%q:[%s]},"_links":{"next":null}}`, key, row)
+		}
+		switch r.URL.Path {
+		case "/v2/profiles":
+			page("profiles", `{"id":"pfl_a"}`)
+		case "/v2/payments":
+			page("payments", `{"id":"tr_a","captureMode":"manual","authorizedAt":"2026-01-02T03:04:05+00:00","dueDate":"2026-01-09","countryCode":"DE",`+
+				`"metadata":{"k":"v"},"lines":[{"sku":"x"}],"statusReason":{"code":"c","message":"m"},"billingAddress":{"city":"Berlin"},`+
+				`"details":{"dueDate":"2026-01-09","failureReason":"r","vouchers":[{"issuer":"i"}],"shippingAddress":{"country":"DE"},"cardSecurity":"3ds"}}`)
+		case "/v2/balances":
+			page("balances", `{"id":"bal_a","transferFrequency":"daily","transferDestination":{"type":"bank-account","bankAccount":"DE00"},"transferThreshold":{"value":"5.00","currency":"EUR"}}`)
+		case "/v2/refunds":
+			page("refunds", `{"id":"re_a","externalReference":{"type":"acquirer-reference","id":"x1"},"metadata":"m"}`)
+		case "/v2/payments/tr_a/captures":
+			page("captures", `{"id":"cpt_a","shipmentId":"shp_a","metadata":"m"}`)
+		case "/v2/balances/bal_a/transactions":
+			page("balance_transactions", `{"id":"baltr_a","context":{"feeType":"payment-fee"}}`)
+		case "/v2/invoices":
+			page("invoices", `{"id":"inv_a","lines":[{"count":1}]}`)
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	k := kindOf(t, NewCatalog(Endpoints{Mollie: server.URL + "/v2"}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mollie")
+	read := func(name string) map[string]any {
+		t.Helper()
+		w := new(mollieTestRows)
+		if _, err := k.Sync(t.Context(), Source{Secret: "synthetic"}, Table{Name: name}, w); err != nil || len(w.rows) != 1 {
+			t.Fatalf("%s: %v, %v", name, w.rows, err)
+		}
+		got, err := json.Marshal(w.rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row map[string]any
+		if err := json.Unmarshal(got, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	for name, want := range map[string]string{
+		"payments": `{"id":"tr_a","profile_id":"pfl_a","authorized_at":"2026-01-02T03:04:05+00:00","due_date":"2026-01-09","country_code":"DE",` +
+			`"status_reason_code":"c","details_due_date":"2026-01-09","details_failure_reason":"r"}`,
+		"balances": `{"id":"bal_a","transfer_frequency":"daily","transfer_destination_type":"bank-account",` +
+			`"transfer_threshold_value":5.00,"transfer_threshold_currency":"EUR"}`,
+		"invoices":             `{"id":"inv_a"}`,
+		"refunds":              `{"id":"re_a","profile_id":"pfl_a","external_reference_id":"x1","external_reference_type":"acquirer-reference"}`,
+		"captures":             `{"id":"cpt_a","payment_id":"tr_a","shipment_id":"shp_a"}`,
+		"balance_transactions": `{"id":"baltr_a","balance_id":"bal_a","context_fee_type":"payment-fee"}`,
+	} {
+		var expected map[string]any
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if row := read(name); !reflect.DeepEqual(row, expected) {
+			t.Errorf("%s: %#v", name, row)
+		}
+	}
+}
+
 // A short Retry-After is waited out; one longer than a retry sleeps goes to
 // the sync worker, which tries again once the limit lifts.
 func TestMollieHonoursRetryAfter(t *testing.T) {
@@ -265,6 +396,16 @@ func TestMollieHonoursRetryAfter(t *testing.T) {
 		var limit *RateLimitError
 		if !errors.As(err, &refusal) || !errors.As(err, &limit) || time.Until(limit.Until).Round(time.Minute) != 10*time.Minute {
 			t.Fatalf("error = %v", err)
+		}
+	}
+}
+
+func TestMollieValueKeepsRealNulls(t *testing.T) {
+	for _, typ := range []string{"string", "number", "boolean", "array"} {
+		for _, data := range []string{"", "null"} {
+			if value, ok := mollieValue(json.RawMessage(data), typ); value != nil || !ok {
+				t.Errorf("%s %q = %v, %v", typ, data, value, ok)
+			}
 		}
 	}
 }

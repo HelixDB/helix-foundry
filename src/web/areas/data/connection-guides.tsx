@@ -704,14 +704,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
         <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
-        , <code>read_locations</code>, <code>read_discounts</code>,{" "}
-        <code>read_gift_cards</code> and, for Shopify Payments,{" "}
+        , <code>read_inventory_transfers</code>,{" "}
+        <code>read_inventory_shipments</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code>, <code>read_gift_cards</code>,{" "}
+        <code>read_gift_card_transactions</code> and, for Shopify Payments,{" "}
         <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
         each payout’s bank account). Gift cards also need an app user who may
-        view gift cards. Tables whose scope the app lacks aren’t read.
+        view gift cards, and inventory transfers one who may view products.
+        Tables whose scope the app lacks aren’t read.
       </li>
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}
@@ -754,21 +757,28 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
         by the day it happened); customers; products, variants and inventory;
-        purchase orders; abandoned checkouts; discounts; gift cards; locations;
-        and Shopify Payments payouts, balance transactions and disputes. The
-        payments_balances table shows the current balance per currency; each
-        sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
-        complete days in the store’s time zone, starting at Sessions history
-        start (two years back if blank), and counts human sessions with browser
-        activity (Shopify tells bots apart only from 7 October 2025, so earlier
-        days may include them); every sync reads that whole history again.
-        Shopify requires <code>read_reports</code> and Level 2 protected
-        customer data access even though this report reads only aggregate
-        session counts. Foundry doesn’t read fulfillment orders’ lines yet. A
-        table holds up to 2,000,000 rows hosted, and as many as a local
-        install’s <code>foundry.sync.max_rows_per_table</code> allows: sales,
-        then order lines, reach the cap first. Uninstall the app to revoke
-        Foundry’s access.
+        purchase orders; inventory transfers with their lines and their
+        shipments’ lines; abandoned checkouts; discounts; gift cards with their
+        transactions; locations; and Shopify Payments payouts, balance
+        transactions and disputes. The payments_balances table shows the current
+        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete days in the store’s
+        time zone, starting at Reports history start (two years back if blank),
+        and counts human sessions with browser activity (Shopify tells bots
+        apart only from 7 October 2025, so earlier days may include them); every
+        sync reads that whole history again. From the same day,{" "}
+        <code>daily_sales</code> holds Shopify’s own sales figures by day,
+        channel and shipping country (a refund or edit counts on the day it
+        happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
+        <code>monthly_inventory</code> each item’s stock, value, units sold and
+        days out of stock over all locations for each complete month. Shopify
+        requires <code>read_reports</code> and Level 2 protected customer data
+        access even though these reports read only aggregates. Foundry doesn’t
+        read fulfillment orders’ lines yet. A table holds up to 2,000,000 rows
+        hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: sales, then order
+        lines, reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),
@@ -800,7 +810,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         under First Click, Last Click, Linear All and Triple Attribution, up to
         yesterday. It reads no customer details. The optional campaign tables
         add up spend, impressions and clicks only, without attributed orders,
-        and can miss an ad account Triple Whale’s Ads data lacks.
+        and can miss an ad account Triple Whale’s Ads data lacks. Order
+        discounts and fees, and ad bids, can be enabled independently; both are
+        off by default. Google Ads and Meta bids are in cents of the ad
+        account’s own currency, not the one entered here.
       </li>
       <li>
         The four models count the same orders, so compare them and never add
@@ -963,15 +976,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Paste it below. Foundry only reads: contacts with their addresses, email
         and phone entries, custom fields, categories and DATEV accounts,
         invoices, credit notes, orders and vouchers with their positions, the
-        documents’ file names (never the files), bank accounts with their
-        balance at each month’s end and their transactions, which documents each
-        transaction was booked against, the rules that mark transactions
-        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
-        tags and the account’s own details (its default currency is the one
-        every accounting sum is in). It syncs at most hourly and keeps its
-        requests that fail to a minimum, since sevdesk may block a token that
-        causes errors. Changed contacts, invoices, orders and vouchers are read
-        at each sync; deletions show at the daily full read.
+        documents’ file names, bank accounts with their balance at each month’s
+        end and their transactions, which documents each transaction was booked
+        against, the rules that mark transactions private, the booking and DATEV
+        accounts, sevdesk’s tax rules, parts, tags and the account’s own details
+        (its default currency is the one every accounting sum is in). It syncs
+        at most hourly and keeps its requests that fail to a minimum, since
+        sevdesk may block a token that causes errors. Changed contacts,
+        invoices, orders and vouchers are read at each sync; deletions show at
+        the daily full read.
       </li>
       <li>
         Archived bank accounts are synced too (status 0), but sevdesk’s list of
@@ -988,6 +1001,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         rule by that id (tax_rule_id), so a voucher position reaches its rule
         through its voucher, never by the rule’s name, which may change. sevdesk
         accounts still on bookkeeping system 1.0 have no tax rules.
+      </li>
+      <li>
+        With receipt and invoice files on, Foundry keeps up to the newest 1,000
+        voucher PDFs and the newest 1,000 PDFs of invoices already sent. Each is
+        read as a document once, and again only when it changes. Drafts, other
+        unsent invoices and receipts stored as images are left out.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

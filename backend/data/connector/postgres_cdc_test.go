@@ -150,6 +150,54 @@ UPDATE customers SET email = 'new@b.c' WHERE id = 1; DELETE FROM customers WHERE
 			t.Fatalf("upserts = %v, deletes = %v", log.upserts["customers"], log.deletes["customers"])
 		}
 	})
+	// A key column's type carries its length: cast to a bare CHAR or BIT, a key
+	// is cut to one character and finds no row.
+	t.Run("finds a row by a key with a length", func(t *testing.T) {
+		schema, publication, connectorID := postgresCDCFixture(t, "")
+		seedPostgres(t, schema, `CREATE TABLE stock (sku CHAR(4), shelf BIT(3), n INT, PRIMARY KEY (sku, shelf));
+INSERT INTO stock VALUES ('AB12', '101', 1), ('AB', '011', 2); CREATE PUBLICATION `+publication+` FOR TABLE stock`)
+		src, discovered := postgresTestSource(t, postgresCDCSettings(schema, publication), "helix", connectorID)
+		tables := postgresFollowed(src, discovered, CaptureLog)
+		start, err := k.Start(ctx, src, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.Close()
+		seedPostgres(t, schema, "UPDATE stock SET n = 9 WHERE sku = 'AB12'; DELETE FROM stock WHERE sku = 'AB'")
+		log := newPostgresChangeLog()
+		if _, err := k.Changes(ctx, src, tables, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		if want := postgresFullRead(t, src, "stock"); !slices.Equal(log.upserts["stock"], want) || !slices.Equal(log.deletes["stock"], []string{`{"shelf":"011","sku":"AB  "}`}) {
+			t.Fatalf("upserts = %v, want %v; deletes = %v", log.upserts["stock"], want, log.deletes["stock"])
+		}
+	})
+	// A key logged before its column was narrowed no longer fits it: cast to
+	// the length now, it would be cut or rounded to another row's key, or fail
+	// the read on every retry.
+	t.Run("deletes a row by a key logged before its column was narrowed", func(t *testing.T) {
+		schema, publication, connectorID := postgresCDCFixture(t, "")
+		seedPostgres(t, schema, `CREATE TABLE codes (code VARCHAR(8) PRIMARY KEY); INSERT INTO codes VALUES ('ABCDEF'), ('ABC');
+CREATE TABLE rates (rate NUMERIC(8,2) PRIMARY KEY); INSERT INTO rates VALUES (1.25), (1), (123456.5);
+CREATE PUBLICATION `+publication+` FOR TABLE codes, rates`)
+		src, discovered := postgresTestSource(t, postgresCDCSettings(schema, publication), "helix", connectorID)
+		tables := postgresFollowed(src, discovered, CaptureLog)
+		start, err := k.Start(ctx, src, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.Close()
+		seedPostgres(t, schema, `DELETE FROM codes WHERE code = 'ABCDEF'; ALTER TABLE codes ALTER COLUMN code TYPE VARCHAR(3);
+DELETE FROM rates WHERE rate <> 1; ALTER TABLE rates ALTER COLUMN rate TYPE NUMERIC(3,0)`)
+		log := newPostgresChangeLog()
+		if _, err := k.Changes(ctx, src, tables, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(log.deletes["rates"])
+		if !slices.Equal(log.deletes["codes"], []string{`{"code":"ABCDEF"}`}) || !slices.Equal(log.deletes["rates"], []string{`{"rate":1.25}`, `{"rate":123456.50}`}) {
+			t.Fatalf("deletes = %v", log.deletes)
+		}
+	})
 	// The stream does not carry a TOASTed value an update left alone; the row
 	// fetched by key does, so the snapshot keeps it.
 	t.Run("keeps a large value an update did not touch", func(t *testing.T) {

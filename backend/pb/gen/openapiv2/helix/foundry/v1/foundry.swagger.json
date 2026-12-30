@@ -21725,6 +21725,10 @@
             "type": "string"
           },
           "description": "Tables to sync, such as vouchers and voucher_positions; empty means\nevery table. A test and every sync ask sevdesk for these lists alone."
+        },
+        "files": {
+          "type": "boolean",
+          "description": "Also read the PDF of each voucher and invoice as a document."
         }
       },
       "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), the tax rules\ndocuments name by id, parts and tags."
@@ -21756,7 +21760,7 @@
         },
         "historyStart": {
           "type": "string",
-          "description": "First day of daily_sessions in the store's time zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
+          "description": "First day of the ShopifyQL reports (daily_sessions, daily_sales,\ndaily_sales_taxes; monthly_inventory from that day's month) in the store's\ntime zone, YYYY-MM-DD. Blank\ndefaults to two years before the day the connector is saved. It does not bound other tables."
         },
         "sales": {
           "type": "boolean",
@@ -22038,6 +22042,14 @@
         "campaigns": {
           "type": "boolean",
           "description": "Also read spend, impressions and clicks by campaign and day, two\nrequests a day of history at every sync."
+        },
+        "orderCosts": {
+          "type": "boolean",
+          "description": "Also read order discounts and fees, one row per order."
+        },
+        "adBids": {
+          "type": "boolean",
+          "description": "Also read ad and ad set bids by day."
         }
       },
       "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."

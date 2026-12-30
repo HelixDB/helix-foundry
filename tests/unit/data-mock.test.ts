@@ -1618,6 +1618,16 @@ describe("testing and creating", () => {
       ),
     ).toEqual(["1460", "9840", undefined, undefined]);
 
+    const finance = tested(tw({ orderCosts: true, adBids: true }));
+    expect(finance.config.tripleWhale).toMatchObject({
+      orderCosts: true,
+      adBids: true,
+    });
+    expect(keys(finance)).toMatchObject({
+      order_costs: "shop_id+order_id",
+      ad_bids: "shop_id+account_id+channel+day+adset_id+ad_id",
+    });
+
     const made = create(tw(), "Example (Triple Whale)");
     expect(made.secretHint).toBe("…a1b2");
     syncOf(made.id);
@@ -1680,11 +1690,32 @@ describe("testing and creating", () => {
       call("GET", `${base()}/connectors/${id}`),
     ).connector;
     // Every column the backend's tables declare, and no other.
-    const source = ["paypal.go", "paypal_reporting.go"]
+    const source = ["paypal.go", "paypal_reporting.go", "paypal_fields.go"]
       .map((file) => readFileSync(`backend/data/connector/${file}`, "utf8"))
       .join("\n");
     const declared = [...source.matchAll(/\{Name: "([a-z_]+)", Type/g)].map(
       (m) => m[1]!,
+    );
+    // Columns paypal_fields.go builds from its Go lists.
+    const quoted = (text: string) =>
+      [...text.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+    const goList = (name: string) =>
+      quoted(
+        source.match(
+          new RegExp(`var ${name} = \\[\\]string\\{([^}]*)\\}`),
+        )![1]!,
+      );
+    const bare = quoted(
+      source.match(/func paypalMoneyColumns[\s\S]*?case ([^:]+):/)![1]!,
+    );
+    declared.push(
+      ...goList("paypalTransactionStrings"),
+      ...goList("paypalTransactionMoney").flatMap((name) => [
+        bare.includes(name) ? name : `${name}_amount`,
+        `${name}_currency_code`,
+      ]),
+      ...goList("paypalDisputeLists"),
+      ...goList("paypalDisputeObjects"),
     );
     expect(declared).toContain("invoice_id");
     expect(
@@ -2474,6 +2505,15 @@ describe("testing and creating", () => {
       expect.stringContaining(
         "daily_sessions: the app lacks the read_reports scope",
       ),
+      expect.stringContaining(
+        "daily_sales: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales_taxes: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "monthly_inventory: the app lacks the read_reports scope",
+      ),
     ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
@@ -2499,9 +2539,13 @@ describe("testing and creating", () => {
       "inventory_levels",
       "purchase_orders",
       "purchase_order_lines",
+      "inventory_transfers",
+      "inventory_transfer_lines",
+      "inventory_shipment_lines",
       "locations",
       "discounts",
       "gift_cards",
+      "gift_card_transactions",
       "payments_balances",
       "payouts",
       "balance_transactions",
@@ -2547,7 +2591,12 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(lacking("noall")).toEqual([
+      "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
+    ]);
     expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
     expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
@@ -2565,6 +2614,9 @@ describe("testing and creating", () => {
       "payouts",
       "balance_transactions",
       "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2586,7 +2638,20 @@ describe("testing and creating", () => {
       "abandoned_checkout_lines",
       "customers",
       "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
     ]);
+    expect(
+      tested(app("withreports"))
+        .discovery.tables.find(
+          (t: { name: string }) => t.name === "monthly_inventory",
+        )
+        .foreignKeys.map(
+          (f: { column: string; referencedTable: string }) =>
+            `${f.column}>${f.referencedTable}`,
+        ),
+    ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
@@ -2594,6 +2659,15 @@ describe("testing and creating", () => {
       "disputes: the store doesn't use Shopify Payments",
       expect.stringContaining(
         "daily_sessions: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales_taxes: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "monthly_inventory: the app lacks the read_reports scope",
       ),
     ]);
     // A table it can't read takes the links to it away.

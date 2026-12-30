@@ -46,7 +46,8 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
 	rows := result.Rows
 	if err == nil {
-		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}
+		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode,
+			Settled: result.Settled}
 		if result.Pushed == nil {
 			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 				Generation: result.AccountGeneration}
@@ -105,7 +106,8 @@ func (t *Task) syncOutcome(ctx context.Context, sync *model.ConnectorSync, resul
 		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 			Generation: result.AccountGeneration}
 	}
-	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule}
+	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule,
+		Settled: result.Settled}
 }
 
 // pushedNext schedules a pushed connector by what waits beyond the cursor

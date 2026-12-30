@@ -433,7 +433,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 			why[t] = shopifyFirst(why[t], shopifyLacks(scope))
 		}
 	}
-	need("read_reports", shopifySessions)
+	need("read_reports", shopifyReportTables()...)
 	need("read_orders", shopifyOrderTables...)
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
@@ -442,14 +442,30 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
+	need("read_inventory_transfers", shopifyTransferTables...)
+	need("read_inventory_shipments", shopifyShipmentLines)
 	need("read_discounts", "discounts")
-	need("read_gift_cards", "gift_cards")
+	need("read_gift_cards", "gift_cards", shopifyGiftCardTransactions)
+	need("read_gift_card_transactions", shopifyGiftCardTransactions)
 	if !c.granted("read_shopify_payments") {
 		need("read_shopify_payments_accounts", "payments_balances", "payouts", "balance_transactions", "disputes")
 	}
 	need("read_shopify_payments_payouts", "payouts", "balance_transactions")
 	need("read_shopify_payments_disputes", "disputes")
 	return why
+}
+
+// optional is protected for a query one table alone needs: Shopify's own
+// refusal is that table's, while an outage passes, and the test or sync is
+// tried again.
+func (c *shopifyClient) optional(ctx context.Context, query string) (string, error) {
+	reason, err := c.protected(ctx, query)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) {
+		if why, alone := oneTables(ctx, err); alone {
+			return why, nil
+		}
+	}
+	return reason, err
 }
 
 // protected reads one node of query: why Shopify withholds the tables it

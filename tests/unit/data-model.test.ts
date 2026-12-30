@@ -3735,6 +3735,8 @@ describe("credential forms", () => {
       timezone: "",
       historyStart: "",
       campaigns: false,
+      orderCosts: false,
+      adBids: false,
     });
     const form: ConnectionForm = {
       kind: "triple_whale",
@@ -3744,6 +3746,8 @@ describe("credential forms", () => {
       timezone: " America/New_York ",
       historyStart: "2025-01-01",
       campaigns: false,
+      orderCosts: false,
+      adBids: false,
     };
     const stored = {
       tripleWhale: {
@@ -3770,12 +3774,13 @@ describe("credential forms", () => {
       ...empty,
       ...stored.tripleWhale,
     });
-    expect(toConfig({ ...form, campaigns: true })).toMatchObject({
-      tripleWhale: { campaigns: true },
+    const enabled = { campaigns: true, orderCosts: true, adBids: true };
+    expect(toConfig({ ...form, ...enabled })).toMatchObject({
+      tripleWhale: enabled,
     });
     expect(
-      formFromConfig("triple_whale", { tripleWhale: { campaigns: true } }),
-    ).toMatchObject({ campaigns: true });
+      formFromConfig("triple_whale", { tripleWhale: enabled }),
+    ).toMatchObject(enabled);
     expect(formFromConfig("triple_whale", { tripleWhale: {} })).toEqual(empty);
     expect(hasCredential(empty)).toBe(false);
     expect(hasCredential(form)).toBe(true);

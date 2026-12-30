@@ -638,7 +638,7 @@ func TestFailTable(t *testing.T) {
 			t.Errorf("%s: %v, kept %v", name, err, w.err)
 		}
 	}
-	if err := (discard{}).FailTable(why); err != nil {
+	if err := (&discard{}).FailTable(why); err != nil {
 		t.Errorf("a table already published: %v", err)
 	}
 }

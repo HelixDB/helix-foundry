@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -202,6 +203,15 @@ type PassKind interface {
 	// SyncPass writes each table's rows to rows[table.Name] and offers the
 	// documents of on streams' tables to docs. It returns the tables as written.
 	SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter) ([]Table, error)
+}
+
+// ResumablePass uses the connector cursor for an opt-in full read. The
+// syncer stores retry before the first table publishes, for a sync that
+// publishes only some of them, and next after every table did.
+type ResumablePass interface {
+	PassKind
+	ResumesPass(src Source) bool
+	ResumePass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter, prior json.RawMessage) (written []Table, retry, next json.RawMessage, err error)
 }
 
 // DocumentError is a kind bug: a malformed id, version or time, empty text, a Put
