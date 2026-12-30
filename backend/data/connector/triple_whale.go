@@ -934,6 +934,10 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		}
 		// Vendor text can echo SQL, shop identifiers or credentials.
 		if json.Unmarshal(raw, &reply) == nil {
+			if sql == tripleWhaleRefundProbe && status == http.StatusBadRequest &&
+				strings.Contains(reply.Message, "Code: 47.") && strings.Contains(reply.Message, "refund_money") {
+				return nil, errTripleWhaleRefundUnavailable
+			}
 			if code := tripleWhaleVendorCode.FindStringSubmatch(reply.Message); code != nil {
 				why += ", code " + code[1]
 			} else if strings.Contains(reply.Message, "Code: 47.") {

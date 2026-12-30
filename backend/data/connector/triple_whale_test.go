@@ -48,7 +48,7 @@ func (r whaleRequest) report() string {
 			return e.name
 		}
 	}
-	if strings.Contains(r.Query, "products_info.") {
+	if strings.Contains(r.Query, "products_info.") || strings.HasPrefix(r.Query, "SELECT refund_money FROM pixel_orders_table") {
 		return "order_costs"
 	}
 	if strings.Contains(r.Query, "ad_bid_amount") {
@@ -86,6 +86,10 @@ func (f *fakeWhale) kind(t *testing.T) *tripleWhaleKind {
 		f.requests = append(f.requests, req)
 		f.mu.Unlock()
 		if f.before != nil && f.before(w, req) {
+			return
+		}
+		if strings.HasPrefix(req.Query, "SELECT refund_money FROM pixel_orders_table") {
+			fmt.Fprint(w, `[]`)
 			return
 		}
 		days := map[string]int{}
@@ -604,9 +608,9 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 
 func TestTripleWhaleFinanceReports(t *testing.T) {
 	const day = "2026-01-31"
-	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"cost_of_goods":"12.34","payment_gateway_costs":0.5,"additional_revenue":null,"currency_rate":"1","custom_expenses":null,"custom_gross_profit":null,"custom_gross_sales":null,"custom_net_revenue":null,"custom_orders_quantity":1,"custom_total_items_quantity":2,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null],"products_single_product_cost":["3.5",null]}`
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"cost_of_goods":"12.34","payment_gateway_costs":0.5,"additional_revenue":null,"currency_rate":"1","custom_expenses":null,"custom_gross_profit":null,"custom_gross_sales":null,"custom_net_revenue":null,"custom_orders_quantity":1,"custom_total_items_quantity":2,"refund_money":"12.50","products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null],"products_single_product_cost":["3.5",null]}`
 	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
-	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "bad margin", "no margin field", "missing bids", "invalid bid", "absent bid", "no bid",
+	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "bad margin", "no margin field", "missing refund", "missing bids", "invalid bid", "absent bid", "no bid",
 		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "padded bid", "padded ad set bid", "empty account"} {
 		t.Run(variant, func(t *testing.T) {
 			f := &fakeWhale{rows: map[string][]string{
@@ -642,6 +646,22 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				f.rows["ad_bids"][0] = strings.Replace(bid, `"15"`, "null", 1)
 			}
 			f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+				if strings.HasPrefix(r.Query, "SELECT refund_money FROM pixel_orders_table") {
+					if variant == "missing refund" {
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, `{"message":"Code: 47. Unknown identifier: refund_money"}`)
+					} else {
+						fmt.Fprint(w, `[{"refund_money":"12.50"}]`)
+					}
+					return true
+				}
+				if variant == "missing refund" && r.report() == "order_costs" && !r.control() {
+					if !strings.Contains(r.Query, "NULL AS refund_money") {
+						t.Error("order costs still selected the unavailable refund column")
+					}
+					fmt.Fprintf(w, "[%s]", strings.Replace(cost, `"refund_money":"12.50"`, `"refund_money":null`, 1))
+					return true
+				}
 				if r.report() != "ad_bids" {
 					return false
 				}
@@ -725,6 +745,15 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 				!reflect.DeepEqual(costs.whaleRows[0]["products_net_discount_amount_for_product"], []any{json.Number("1"), json.Number("1.5"), nil}) {
 				t.Fatalf("costs not published: %+v", costs)
 			}
+			if len(costs.whaleRows) == 1 {
+				var want any = json.Number("12.50")
+				if variant == "missing refund" {
+					want = nil
+				}
+				if actual, exists := costs.whaleRows[0]["refund_money"]; !exists || actual != want {
+					t.Fatalf("refund_money = %v (present %v), want %v", actual, exists, want)
+				}
+			}
 			if strings.HasSuffix(variant, " bid") || variant == "missing bids" {
 				if bids.why == nil || len(bids.whaleRows) != 0 {
 					t.Fatalf("%s published: %+v", variant, bids)
@@ -740,7 +769,7 @@ func TestTripleWhaleFinanceReports(t *testing.T) {
 // a table may hold, fails order_costs alone.
 func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 	cost := func(day, order string) string {
-		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"cost_of_goods":0,"payment_gateway_costs":0,"additional_revenue":0,"currency_rate":0,"custom_expenses":0,"custom_gross_profit":0,"custom_gross_sales":0,"custom_net_revenue":0,"custom_orders_quantity":0,"custom_total_items_quantity":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_single_product_cost":[1]}`, day, order)
+		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"cost_of_goods":0,"payment_gateway_costs":0,"additional_revenue":0,"currency_rate":0,"custom_expenses":0,"custom_gross_profit":0,"custom_gross_sales":0,"custom_net_revenue":0,"custom_orders_quantity":0,"custom_total_items_quantity":0,"refund_money":null,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_single_product_cost":[1]}`, day, order)
 	}
 	for _, tc := range []struct {
 		name, second string
@@ -809,6 +838,7 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 	for _, e := range tripleWhaleExtras {
 		f.rows[e.name] = []string{whaleExtraRow(t, e.name, cmp.Or(set[e.name], "{}"))}
 	}
+	f.rows["ad_delivery"] = []string{`{"day":"2026-01-31","key_channel":"facebook-ads","key_account_id":"account","key_campaign_id":"campaign","key_adset_id":"adset","key_ad_id":"ad","campaign_name":"Campaign","adset_name":"Ad set","ad_name":"Ad","impressions":"900","clicks":24}`}
 	// A report finer than its key fails alone, identical rows too.
 	f.rows["creatives"] = append(f.rows["creatives"], f.rows["creatives"][0])
 	src := whaleSource("2026-01-31")
@@ -830,7 +860,17 @@ func TestTripleWhaleExtraReports(t *testing.T) {
 			t.Fatalf("%s: %+v", name, rows)
 		}
 	}
+	if got["ad_delivery"] == nil || len(got["ad_delivery"].whaleRows) != 1 {
+		t.Fatal("ad_delivery did not publish an ad-day row")
+	}
+	delivery := got["ad_delivery"].whaleRows[0]
+	if delivery["campaign_id"] != "campaign" || delivery["adset_id"] != "adset" || delivery["ad_id"] != "ad" ||
+		delivery["campaign_name"] != "Campaign" || delivery["adset_name"] != "Ad set" || delivery["ad_name"] != "Ad" ||
+		delivery["impressions"] != json.Number("900") || delivery["clicks"] != json.Number("24") {
+		t.Fatalf("wrong ad delivery: %v", delivery)
+	}
 	for name, want := range map[string][]string{
+		"ad_delivery":    {" FROM pixel_joined_tvf WHERE ", " AND model = 'First Click' AND attribution_window = '1_day'", " AND COALESCE(ad_id, '') <> ''", "impressions, clicks"},
 		"creatives":      {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
 		"pixel_keywords": {" AND model = 'Triple Attribution' AND attribution_window = 'lifetime'"},
 		"custom_spend":   {"SUM(amount) AS sum_amount", " GROUP BY event_date, COALESCE(toString(channel), ''), "},

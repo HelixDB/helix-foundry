@@ -2,6 +2,12 @@ package connector
 
 // Columns are those each table's page in Triple Whale's data dictionary documents.
 var tripleWhaleExtras = []tripleWhaleExtra{
+	// Pixel Joined already has one row per ad and day. Keep its delivery
+	// counters intact, and use the same fixed model and window as daily_spend.
+	{name: "ad_delivery", from: "pixel_joined_tvf", keys: "channel account_id campaign_id adset_id ad_id",
+		filter: " AND model = 'First Click' AND attribution_window = '1_day' AND COALESCE(ad_id, '') <> ''",
+		text:   "campaign_name adset_name ad_name", numbers: "impressions clicks",
+	},
 	{name: "creatives", from: "creatives_table", keys: "channel ad_id asset_id",
 		filter: " AND model = 'Triple Attribution' AND attribution_window = 'lifetime'",
 		text: "creative_id ad_copy ad_image_url ad_title ad_type " +

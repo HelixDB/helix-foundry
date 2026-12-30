@@ -10,9 +10,15 @@ import (
 var (
 	tripleWhaleOrderFields = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees",
 		"cost_of_goods", "payment_gateway_costs", "additional_revenue", "currency_rate", "custom_expenses",
-		"custom_gross_profit", "custom_gross_sales", "custom_net_revenue", "custom_orders_quantity", "custom_total_items_quantity"}
+		"custom_gross_profit", "custom_gross_sales", "custom_net_revenue", "custom_orders_quantity", "custom_total_items_quantity", "refund_money"}
 	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product", "single_product_cost"}
 )
+
+const tripleWhaleCostsFrom = " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
+	" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
+const tripleWhaleRefundProbe = "SELECT refund_money" + tripleWhaleCostsFrom + " LIMIT 1"
+
+var errTripleWhaleRefundUnavailable = errors.New("Triple Whale does not expose refund_money")
 
 const tripleWhaleBids = " FROM pixel_joined_tvf WHERE " + tripleWhaleDateFilter +
 	" AND model = 'First Click' AND attribution_window = '1_day' AND COALESCE(ad_id, '') <> ''" +
@@ -47,14 +53,18 @@ func tripleWhaleFinanceTables(s TripleWhaleSettings) []Table {
 	return tables
 }
 
-func tripleWhaleOrderCosts() tripleWhaleReport {
+func tripleWhaleOrderCosts(refunds bool) tripleWhaleReport {
 	fields := []string{"event_date AS day", "order_id"}
-	fields = append(fields, tripleWhaleOrderFields...)
+	for _, field := range tripleWhaleOrderFields {
+		if field == "refund_money" && !refunds {
+			field = "NULL AS refund_money"
+		}
+		fields = append(fields, field)
+	}
 	for _, field := range tripleWhaleProductFields {
 		fields = append(fields, "products_info."+field+" AS products_"+field)
 	}
-	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
-		" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
+	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + tripleWhaleCostsFrom
 	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day"}
 }
 
@@ -74,7 +84,7 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 	write func(string, map[string]any) error, wanted func(string) bool) error {
 	var reports []tripleWhaleReport
 	if c.s.OrderCosts {
-		reports = append(reports, tripleWhaleOrderCosts())
+		reports = append(reports, tripleWhaleOrderCosts(true))
 	}
 	if c.s.AdBids {
 		reports = append(reports, tripleWhaleAdBids)
@@ -93,6 +103,17 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 		if deadline, ok := ctx.Deadline(); ok {
 			reading, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/2))
 		}
+		var probeErr error
+		if r.table == "order_costs" && first.Before(until) {
+			// Check support before writing any window so the whole read uses the
+			// same projection. A missing field is unknown, not a zero refund.
+			day := until.AddDate(0, 0, -1).Format(time.DateOnly)
+			_, probeErr = c.query(reading, "order_costs refund column", day, day, tripleWhaleRefundProbe)
+			if errors.Is(probeErr, errTripleWhaleRefundUnavailable) {
+				r = tripleWhaleOrderCosts(false)
+				probeErr = nil
+			}
+		}
 		seen := map[string]bool{}
 		for start := first; start.Before(until); {
 			next := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC)
@@ -100,17 +121,20 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 				next = until
 			}
 			var writeErr error
-			err := c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
-				if table == "order_costs" {
-					order := row["order_id"].(string)
-					if seen[order] {
-						return refused(nil, "Triple Whale returned conflicting costs for an order")
+			err := probeErr
+			if err == nil {
+				err = c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
+					if table == "order_costs" {
+						order := row["order_id"].(string)
+						if seen[order] {
+							return refused(nil, "Triple Whale returned conflicting costs for an order")
+						}
+						seen[order] = true
 					}
-					seen[order] = true
-				}
-				writeErr = write(table, row)
-				return writeErr
-			}, wanted)
+					writeErr = write(table, row)
+					return writeErr
+				}, wanted)
+			}
 			if writeErr != nil {
 				cancel()
 				return writeErr
