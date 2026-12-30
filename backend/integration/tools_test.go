@@ -1109,6 +1109,12 @@ func TestGetLoadCountsTheRowsItLeftOut(t *testing.T) {
 	left := get(many)["rows_left_out"].(map[string]any)
 	assert.Equal(t, 30.0, left["count"], "the count is every mapping's")
 	assert.Len(t, left["mappings"], maxRowsLeftOutMappings)
+
+	tools, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryGetLoad })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Contains(t, tools.Tools[i].Description, "rows_left_out counts the rows, or parts of rows, of its tables it couldn't write")
 }
 
 // versionBackend answers get_version with one version, and with its generation (generationErr
