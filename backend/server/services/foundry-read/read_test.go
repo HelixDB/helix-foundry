@@ -590,6 +590,7 @@ func TestWorkspaceLimitWaits(t *testing.T) {
 				t.Fatalf("admitted %d, then %d", first, second)
 			}
 			time.Sleep(time.Second)
+			synctest.Wait()
 			if len(l.slots) != 0 {
 				t.Fatalf("%d workspaces kept once every call ended", len(l.slots))
 			}
