@@ -1,11 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runQuery } from "../../../mock/graph/query";
 import { MockGraph, type LoadGraph } from "../../../mock/graph/store";
 import type {
   DatabaseQueryResult,
   DynamicQueryRequest,
 } from "@/web/areas/explore/database-query";
-import { EXPLORER_LIMITS } from "@/web/areas/explore/explorer/lib/queries";
+import {
+  buildLabelCountsRequest,
+  EXPLORER_LIMITS,
+} from "@/web/areas/explore/explorer/lib/queries";
+import {
+  createRequestLimiter,
+  pacingFor,
+} from "@/web/areas/explore/explorer/lib/request-limiter";
 import {
   candidateShares,
   chooseSeeds,
@@ -15,12 +22,14 @@ import {
   moreRing,
   newSeedingState,
   planRing,
+  ringBatches,
   ringSides,
   SEEDING,
   seedView,
   type SeedingIO,
   type VersionLayout,
 } from "@/web/areas/explore/explorer/lib/seeding";
+import { mergeNode } from "@/web/areas/explore/explorer/lib/graph-store";
 import type { SeedProbe } from "@/web/areas/explore/explorer/lib/queries";
 import type {
   GraphEdge,
@@ -43,6 +52,15 @@ const LAYOUT: VersionLayout = {
   ],
 };
 const L1: Scope = { id: "L1" };
+/** What a load's counts said its rows hold: every property. */
+const EVERYTHING = { keys: null, heavyKeys: [] };
+/** Reads its first view with the counts' answer already in. */
+const view = (io: SeedingIO, state = newSeedingState(), layout = LAYOUT) =>
+  seedView(io, state, {
+    scope: L1,
+    layout,
+    shape: Promise.resolve(EVERYTHING),
+  });
 
 /** The shop, written by one load; `customers` hubs with their orders and invoices. */
 function shop(g: LoadGraph, customers = 6, ordersEach = 6) {
@@ -89,14 +107,22 @@ function harness(db: MockGraph) {
         elapsedMs: 0,
       } satisfies DatabaseQueryResult;
     },
-    place: async (seeds) => {
-      steps.push(`place:${seeds.length}`);
-      for (const n of seeds) nodes.set(n.id, n);
+    place: (dots) => {
+      steps.push(`place:${dots.length}`);
+      for (const n of dots) nodes.set(n.id, n);
     },
-    merge: (graph) => {
+    merge: (graph, leave = []) => {
       steps.push("merge");
-      const added = (graph.nodes ?? []).filter((n) => !nodes.has(n.id));
-      for (const n of added) nodes.set(n.id, n);
+      const joined = new Set(
+        (graph.edges ?? []).flatMap((e) => [e.source, e.target]),
+      );
+      const gone = new Set(
+        leave.map((n) => n.id).filter((id) => !joined.has(id)),
+      );
+      for (const id of gone) nodes.delete(id);
+      const rows = (graph.nodes ?? []).filter((n) => !gone.has(n.id));
+      const added = rows.filter((n) => !nodes.has(n.id));
+      for (const n of rows) nodes.set(n.id, mergeNode(nodes.get(n.id), n));
       for (const e of graph.edges ?? [])
         if (nodes.has(e.source) && nodes.has(e.target)) edges.set(e.id, e);
       return added;
@@ -180,15 +206,10 @@ describe("a load's first view", () => {
 
     const { io, nodes, edges, requests, steps } = harness(db);
     const state = newSeedingState();
-    const outcome = await seedView(io, state, {
-      scope: L1,
-      layout: LAYOUT,
-      holding: new Set(LAYOUT.types),
-      shape: { keys: null, heavyKeys: [] },
-    });
+    const outcome = await view(io, state);
     expect(outcome).toEqual({ kind: "seeded" });
 
-    // Seeds go on the canvas before anything else lands.
+    // The first dots go on the canvas before anything else lands.
     expect(steps[0]).toMatch(/^place:\d+$/);
     expect(steps.length).toBeGreaterThan(1);
 
@@ -225,6 +246,9 @@ describe("a load's first view", () => {
           );
       }
 
+    // The first dots' rows are read whole once the counts say what they hold.
+    for (const n of nodes.values()) expect(n.complete).toBe(true);
+
     // Connects are planned from counted edges, within the edge budget, and
     // edges are counted only for nodes probed small.
     const connects = requests.filter(
@@ -247,9 +271,12 @@ describe("a load's first view", () => {
       for (const [, id] of JSON.stringify(r).matchAll(/"ids":\[(\d+)\]/g))
         expect(state.probes.get(Number(id))).toBeDefined();
 
-    // Sizes are probed a few nodes at a time.
-    const probed = requests.map(probedNodes).filter((n) => n > 0);
-    expect(probed.length).toBeGreaterThan(1);
+    // Sizes are probed a few nodes at a time, the candidates' in one read.
+    const [candidates, ...probed] = requests
+      .map(probedNodes)
+      .filter((n) => n > 0);
+    expect(candidates).toBeLessThanOrEqual(SEEDING.candidates);
+    expect(probed.length).toBeGreaterThan(0);
     for (const n of probed) expect(n).toBeLessThanOrEqual(SEEDING.probeBatch);
 
     // Show more reads the next ring, still inside the load.
@@ -269,16 +296,14 @@ describe("a load's first view", () => {
   });
 
   it("starts with no seeds when no hub type holds anything, and never reads around a large node", async () => {
-    const db = new MockGraph();
-    const { io } = harness(db);
-    expect(
-      await seedView(io, newSeedingState(), {
-        scope: L1,
-        layout: LAYOUT,
-        holding: new Set(),
-        shape: { keys: null, heavyKeys: [] },
-      }),
-    ).toEqual({ kind: "none" });
+    const { io, requests } = harness(new MockGraph());
+    expect(await view(io)).toEqual({ kind: "none" });
+    expect(requests).toHaveLength(1);
+    // A version without types asks nothing.
+    expect(await view(io, newSeedingState(), { types: [], links: [] })).toEqual(
+      { kind: "none" },
+    );
+    expect(requests).toHaveLength(1);
 
     const big: SeedProbe = {
       out: EXPLORER_LIMITS.degreeThreshold + 1,
@@ -317,7 +342,7 @@ describe("a load's first view", () => {
     const all = [1, 2, 3, 5, 6].map((id) => node(id));
     expect(
       planRing(all, probes, new Set(), LAYOUT, 8, 100).map((r) => r.dbId),
-    ).toEqual([2]);
+    ).toEqual([2, 6]);
     expect(connectable(all, probes)).toEqual([2]);
     // The connect budget counts edges, not neighbors.
     expect(connectable([node(2)], probes, 3)).toEqual([]);
@@ -366,13 +391,6 @@ describe("a load's first view", () => {
 });
 
 describe("a load's first view when reads go wrong", () => {
-  const shape = { keys: null, heavyKeys: [] };
-  const opts = {
-    scope: L1,
-    layout: LAYOUT,
-    holding: new Set(LAYOUT.types),
-    shape,
-  };
   /** The harness, its reads cut off (null) or failed from the nth on. */
   function cut(db: MockGraph, n: number, how: "stale" | "fail") {
     const h = harness(db);
@@ -404,7 +422,7 @@ describe("a load's first view when reads go wrong", () => {
   it("stops quietly when a newer boot takes over, at any step", async () => {
     for (let n = 1; n <= 6; n++) {
       const { io } = cut(shopDb(), n, "stale");
-      expect(await seedView(io, newSeedingState(), opts), `read ${n}`).toEqual({
+      expect(await view(io), `read ${n}`).toEqual({
         kind: "stale",
       });
     }
@@ -412,36 +430,38 @@ describe("a load's first view when reads go wrong", () => {
     const db = shopDb();
     const later = cut(db, 1000, "stale");
     const state = newSeedingState();
-    expect(await seedView(later.io, state, opts)).toEqual({ kind: "seeded" });
+    expect(await view(later.io, state)).toEqual({ kind: "seeded" });
     let reads = 0;
     later.io.read = async () => {
       reads += 1;
       return null;
     };
-    expect(await moreRing(later.io, state, LAYOUT, shape, 100)).toBeNull();
+    expect(await moreRing(later.io, state, LAYOUT, EVERYTHING, 100)).toBeNull();
     expect(reads).toBe(1);
   });
 
   it("fails the first view only when its first read fails; later failures are reported", async () => {
     const first = cut(shopDb(), 1, "fail");
-    expect(await seedView(first.io, newSeedingState(), opts)).toMatchObject({
+    expect(await view(first.io)).toMatchObject({
       kind: "failed",
       failure: { message: "boom" },
     });
     // The probes failing leaves sizes unknown: no seed is small, so the
-    // candidates stand alone and nothing is read around them.
+    // dots stand alone and nothing is read around them.
     const probes = cut(shopDb(), 2, "fail");
-    expect(await seedView(probes.io, newSeedingState(), opts)).toEqual({
+    expect(await view(probes.io)).toEqual({
       kind: "seeded",
     });
-    expect(probes.steps).toEqual([`place:${SEEDING.seeds}`]);
+    expect(probes.steps).toEqual([`place:${SEEDING.seeds}`, "merge"]);
+    expect(probes.nodes.size).toBe(SEEDING.seeds);
+    expect(probes.edges.size).toBe(0);
     // A ring failing is reported, and the view keeps what it has.
     const clean = harness(shopDb());
-    await seedView(clean.io, newSeedingState(), opts);
+    await view(clean.io);
     const ringAt =
       clean.requests.findIndex((r) => JSON.stringify(r).includes('"ring_')) + 1;
     const ring = cut(shopDb(), ringAt, "fail");
-    expect(await seedView(ring.io, newSeedingState(), opts)).toEqual({
+    expect(await view(ring.io)).toEqual({
       kind: "seeded",
     });
     expect(ring.failures[0]).toMatch(/^Load the neighbors of/);
@@ -458,10 +478,12 @@ describe("a load's first view when reads go wrong", () => {
         : result;
     };
     const state = newSeedingState();
-    expect(await seedView(h.io, state, opts)).toEqual({ kind: "seeded" });
+    expect(await view(h.io, state)).toEqual({ kind: "seeded" });
     // One batch for the candidates, one for the first ring.
     expect(h.requests.filter((r) => probedNodes(r) > 0)).toHaveLength(2);
-    expect(state.probes.size).toBeLessThanOrEqual(2 * SEEDING.probeBatch);
+    expect(state.probes.size).toBeLessThanOrEqual(
+      SEEDING.candidates + SEEDING.probeBatch,
+    );
     // The seeds come from the probed candidates, and only probed nodes
     // were read around.
     for (const id of state.expanded) expect(state.probes.has(id)).toBe(true);
@@ -471,9 +493,250 @@ describe("a load's first view when reads go wrong", () => {
     const db = new MockGraph();
     shop(db.view("L2"));
     const { io } = harness(db);
-    expect(await seedView(io, newSeedingState(), opts)).toEqual({
+    expect(await view(io)).toEqual({
       kind: "none",
     });
+  });
+});
+
+/** A clock that jumps to the next timer once nothing else is left to run. */
+function jumpingClock() {
+  let now = 0;
+  const timers: { at: number; run: () => void }[] = [];
+  return {
+    now: () => now,
+    setTimeout: (run: () => void, ms: number) => {
+      timers.push({ at: now + ms, run });
+    },
+    async until<T>(task: Promise<T>): Promise<T> {
+      let done = false;
+      void task.finally(() => {
+        done = true;
+      });
+      while (!done) {
+        for (let i = 0; i < 50; i += 1) await Promise.resolve();
+        if (done) break;
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers.shift();
+        if (!next) throw new Error("nothing left to wait for");
+        now = Math.max(now, next.at);
+        next.run();
+      }
+      return task;
+    },
+  };
+}
+
+describe("what the first view waits for", () => {
+  const names = {
+    explorer_labels: "counts",
+    explorer_seed_candidates: "candidates",
+    explorer_seed_probe: "probe",
+    explorer_ring: "ring",
+    explorer_edge_count: "edge counts",
+    explorer_connect: "connect",
+  } as Record<string, string>;
+
+  /**
+   * The Explorer's boot as useExplorerGraph runs it, the counts sent first
+   * and the seeding beside them, through the limiter, every answer at once:
+   * what is left is what the pacing makes it wait.
+   */
+  async function boot(limit?: { requestsPerSecond: number; burst: number }) {
+    const db = new MockGraph();
+    shop(db.view("L1"), 20, 6);
+    const h = harness(db),
+      clock = jumpingClock(),
+      limiter = createRequestLimiter(pacingFor(limit), clock),
+      sent: string[] = [],
+      at: Record<string, { ms: number; answered: number }> = {};
+    let answered = 0;
+    const { read, place, merge } = h.io;
+    h.io.read = async (title, request) => {
+      const release = await limiter.acquire({ automatic: true });
+      sent.push(names[request.query_name ?? ""] ?? title);
+      const result = await read(title, request);
+      answered += 1;
+      release?.();
+      return result;
+    };
+    h.io.place = (dots) => {
+      at.dots = { ms: clock.now(), answered };
+      place(dots);
+    };
+    h.io.merge = (graph, leave) => {
+      const added = merge(graph, leave);
+      if (h.edges.size && !at.links) at.links = { ms: clock.now(), answered };
+      return added;
+    };
+    const counts = h.io.read(
+      "Count nodes and edges by label",
+      buildLabelCountsRequest(
+        {
+          nodes: [...LAYOUT.types],
+          edges: LAYOUT.links.map((l) => l.name),
+        },
+        { scope: L1, probeRows: 2 },
+      ),
+    );
+    const outcome = await clock.until(
+      seedView(h.io, newSeedingState(), {
+        scope: L1,
+        layout: LAYOUT,
+        shape: counts.then(() => EVERYTHING),
+      }),
+    );
+    expect(outcome).toEqual({ kind: "seeded" });
+    return { ...h, sent, at };
+  }
+
+  it("is the candidates for its dots, and one probe and one ring more for its links", async () => {
+    const { sent } = await boot();
+    expect(sent.slice(0, 5)).toEqual([
+      "counts",
+      "candidates",
+      "probe",
+      "ring",
+      "probe",
+    ]);
+    expect(sent.at(-1)).toBe("connect");
+  });
+
+  it("is nothing for its dots at any limit, and 2 s for its links at 1 a second, none at 5", async () => {
+    // The nth request waits (n - burst) / rate: links are the 4th.
+    expect((await boot({ requestsPerSecond: 1, burst: 2 })).at).toEqual({
+      dots: { ms: 0, answered: 2 },
+      links: { ms: 2000, answered: 4 },
+    });
+    expect((await boot()).at.links!.ms).toBe(2000);
+    expect((await boot({ requestsPerSecond: 5, burst: 10 })).at).toEqual({
+      dots: { ms: 0, answered: 2 },
+      links: { ms: 0, answered: 4 },
+    });
+  });
+
+  it("reads the first dots with only what names them, before the counts are in", async () => {
+    const db = new MockGraph();
+    shop(db.view("L1"));
+    const h = harness(db);
+    let counted: (shape: typeof EVERYTHING) => void = () => {};
+    const outcome = seedView(h.io, newSeedingState(), {
+      scope: L1,
+      layout: { ...LAYOUT, nameKeys: { Customer: ["customer_name"] } },
+      shape: new Promise((resolve) => {
+        counted = resolve;
+      }),
+    });
+    await vi.waitFor(() => expect(h.requests).toHaveLength(2));
+    expect(h.steps).toEqual([`place:${SEEDING.seeds}`]);
+    const asked = JSON.stringify(h.requests[0]);
+    expect(asked).toContain('"customer_name"');
+    expect(asked).not.toContain("value_map");
+    expect([...h.nodes.values()].every((n) => !n.complete)).toBe(true);
+    // The ring waits for what the counts say the rows hold.
+    counted(EVERYTHING);
+    expect(await outcome).toEqual({ kind: "seeded" });
+  });
+
+  it("goes no further once the counts end the boot", async () => {
+    const db = new MockGraph();
+    shop(db.view("L1"));
+    const h = harness(db);
+    expect(
+      await seedView(h.io, newSeedingState(), {
+        scope: L1,
+        layout: LAYOUT,
+        shape: Promise.resolve(null),
+      }),
+    ).toEqual({ kind: "stale" });
+    expect(h.steps).toEqual([`place:${SEEDING.seeds}`]);
+  });
+});
+
+describe("the first dots", () => {
+  /** Customers without an order first, so the first dots drawn aren't the seeds. */
+  function sparse() {
+    const db = new MockGraph(),
+      g = db.view("L1");
+    for (let i = 0; i < 12; i++)
+      g.addNode("Customer", { entity_key: `lone${i}`, name: `Lone ${i}` });
+    shop(g, 4, 3);
+    return db;
+  }
+
+  it("leave for the seeds as the first links land, those that stay unmoved in the store", async () => {
+    const h = harness(sparse());
+    let dots: GraphNode[] = [];
+    const { place, merge } = h.io;
+    h.io.place = (nodes) => {
+      dots = nodes;
+      place(nodes);
+    };
+    const canvases: number[] = [];
+    h.io.merge = (graph, leave) => {
+      const added = merge(graph, leave);
+      canvases.push(h.nodes.size);
+      return added;
+    };
+    expect(await view(h.io)).toEqual({ kind: "seeded" });
+    const lone = (n: GraphNode) =>
+      String(n.properties.entity_key).startsWith("lone");
+    expect(dots.some(lone)).toBe(true);
+    // Never an empty canvas on the way, and no dot without a link after it.
+    expect(Math.min(...canvases)).toBeGreaterThan(0);
+    expect([...h.nodes.values()].some(lone)).toBe(false);
+  });
+
+  it("are probed alone when the candidates are too much for one probe", async () => {
+    const h = harness(sparse());
+    const read = h.io.read;
+    h.io.read = async (title, request) =>
+      probedNodes(request) > SEEDING.probeBatch
+        ? {
+            ok: false,
+            kind: "database",
+            status: 408,
+            code: "query_timeout",
+            message: "too slow",
+            elapsedMs: 30_000,
+          }
+        : read(title, request);
+    expect(await view(h.io)).toEqual({ kind: "seeded" });
+    expect(h.edges.size).toBeGreaterThan(0);
+  });
+
+  it("stay, saying what they lack, when the first ring fails", async () => {
+    const h = harness(sparse());
+    h.io.failed = () => {};
+    const read = h.io.read;
+    h.io.read = async (title, request) =>
+      request.query_name === "explorer_ring"
+        ? {
+            ok: false,
+            kind: "database",
+            status: 500,
+            code: null,
+            message: "boom",
+            elapsedMs: 0,
+          }
+        : read(title, request);
+    const state = newSeedingState();
+    expect(
+      await seedView(h.io, state, {
+        scope: L1,
+        layout: LAYOUT,
+        shape: Promise.resolve({
+          keys: ["name", "entity_key", "tier"],
+          heavyKeys: ["bio"],
+        }),
+      }),
+    ).toEqual({ kind: "seeded" });
+    const seeds = [...h.nodes.values()];
+    expect(seeds.length).toBeGreaterThan(0);
+    for (const n of seeds)
+      expect(n.omitted).toEqual(expect.arrayContaining(["tier", "bio"]));
+    // "Show more" can still read around those with links.
+    expect(state.frontier.length).toBeGreaterThan(0);
   });
 });
 
@@ -529,6 +792,22 @@ describe("planning", () => {
       3,
     );
     expect(seeds.map((n) => n.dbId)).toEqual([2, 4, 1]);
+  });
+
+  it("splits a ring's reads by the neighbors they look up", () => {
+    const probes = new Map<number, SeedProbe>(
+      [1, 2, 3, 4].map((id) => [id, { out: 0, in: 0, linked: 2000 }]),
+    );
+    probes.set(5, { out: 0, in: 0, linked: 9000 });
+    const ring = [1, 2, 3, 4, 5].map((dbId) => ({ dbId }));
+    expect(ringBatches(ring, probes).map((b) => b.map((n) => n.dbId))).toEqual([
+      [1, 2],
+      [3, 4],
+      [5],
+    ]);
+    const many = Array.from({ length: 120 }, (_, i) => ({ dbId: i + 100 }));
+    expect(ringBatches(many, probes).map((b) => b.length)).toEqual([100, 20]);
+    expect(ringBatches([], probes)).toEqual([]);
   });
 
   it("stops a ring at its budget", () => {

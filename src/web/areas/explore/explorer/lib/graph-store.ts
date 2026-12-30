@@ -1047,6 +1047,14 @@ export interface ExplorerState {
   schemas: LabelSchema[];
   /** The fetch shape every node request uses; extended (never rebuilt) as full nodes reveal keys. */
   shape: NodeFetchShape;
+  /**
+   * How far the load's first view is: its dots may show already while
+   * "drawing"; "linked" once its first links have landed (or can't);
+   * "settled" once nothing of it is left to read, however it ended. What
+   * can wait for it (a linked node's own reads, the late label counts)
+   * does, since they take turns with its requests.
+   */
+  firstView: "drawing" | "linked" | "settled";
   sample: {
     status: OpStatus;
     /** Not everything is on the canvas. */
@@ -1084,6 +1092,7 @@ export function initialExplorerState(
     overview: { status: "idle", stats: null, error: null },
     schemas: [],
     shape: fallbackShape(),
+    firstView: "drawing",
     sample: { status: "idle", truncated: false, light: false, error: null },
     store: EMPTY_STORE,
     labelPages: {},
@@ -1109,6 +1118,7 @@ export type ExplorerAction =
       stage?: "labels" | "sample";
     }
   | { type: "boot/empty" }
+  | { type: "first-view"; at: "linked" | "settled" }
   | { type: "overview/loading" }
   | { type: "overview/loaded"; stats: LabelStats }
   /** Counts for labels seen after the boot, folded into the current stats. */
@@ -1263,8 +1273,9 @@ export function explorerReducer(
       };
     }
     case "boot/failed":
+      // The first dots may have landed before the counts said the database can't be read.
       return {
-        ...state,
+        ...forgetNodes(state, EMPTY_STORE),
         phase:
           action.noAccess || action.failure.kind === "forbidden"
             ? "no-access"
@@ -1272,6 +1283,10 @@ export function explorerReducer(
         bootError: action.failure,
         bootFailedAt: action.stage ?? "labels",
       };
+    case "first-view":
+      return state.firstView === action.at || state.firstView === "settled"
+        ? state
+        : { ...state, firstView: action.at };
     case "boot/empty":
       return {
         ...state,

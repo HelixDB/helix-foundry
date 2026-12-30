@@ -32,7 +32,7 @@ import {
 } from "./explorer/DatabaseExplorer";
 import type { GraphNode, LabelExclusion } from "./explorer/lib/types";
 import { entityRow } from "./model";
-import { groupsOf, isInternal, readable } from "./naming";
+import { groupsOf, isInternal, readable, typeNamingKeys } from "./naming";
 import { useTenantReads } from "./tenant-reads";
 import { ExplorerTop } from "./top-bar";
 import { useNaming } from "./use-naming";
@@ -119,8 +119,16 @@ function LoadExplorer({
     enabled: !!versionId,
   });
   const layout = useMemo(
-    () => versionLayout(version.data?.version),
-    [version.data],
+    () => ({
+      ...versionLayout(version.data?.version),
+      nameKeys: Object.fromEntries(
+        [...naming.types.values()].map((t) => [
+          t.name,
+          typeNamingKeys(naming, t),
+        ]),
+      ),
+    }),
+    [version.data, naming],
   );
   // A local build has no members or billing to send anyone to.
   const links = useMemo(

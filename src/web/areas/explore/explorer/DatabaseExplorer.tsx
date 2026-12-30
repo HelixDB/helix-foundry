@@ -393,6 +393,7 @@ export function DatabaseExplorer({
     // The gateway's rate limit applies to the WFE broker; an injected transport (tests, a local
     // harness) has none to stay under.
     pacing: injectedExecute ? false : undefined,
+    inUse: (id) => selectedRef.current?.id === id,
   });
   const { state, visible, labels } = explorer;
   // The operations are stable callbacks; depending on them (not on `explorer`, which changes with every
@@ -406,7 +407,7 @@ export function DatabaseExplorer({
     hideNodes,
     dismissNotice: dismissExplorerNotice,
   } = explorer;
-  const { store } = state;
+  const { store, firstView } = state;
   const storeRef = useRef(store);
   const pinnedRef = useRef(state.pinned);
   useLayoutEffect(() => {
@@ -575,6 +576,8 @@ export function DatabaseExplorer({
       }, DEEP_LINK_SETTLE_MS);
       return;
     }
+    // The first links come first: this read would take one of their turns.
+    if (firstView === "drawing") return;
     deepLink.current = "loading";
     deepLinkTarget.current = id;
     void loadNodeById(dbId).then((loaded) => {
@@ -584,7 +587,7 @@ export function DatabaseExplorer({
       select({ kind: "node", id: loaded });
       focusSoon(loaded);
     });
-  }, [state.phase, loadNodeById, revealNode, select, focusSoon]);
+  }, [state.phase, firstView, loadNodeById, revealNode, select, focusSoon]);
 
   // A loaded deep link is selected when the node lands, not after its neighbors have loaded too.
   useEffect(() => {
@@ -629,8 +632,9 @@ export function DatabaseExplorer({
     onSelectNodeRef.current?.(selectedNode ?? null);
   }, [selectedNode?.id]);
   const { revealIdentity } = explorer;
+  const followable = state.phase === "ready" && firstView !== "drawing";
   useEffect(() => {
-    if (!focus || state.phase !== "ready") return;
+    if (!focus || !followable) return;
     let live = true;
     void revealIdentity(focus.label, focus.property, focus.value).then((id) => {
       if (!live || !id) return;
@@ -640,7 +644,7 @@ export function DatabaseExplorer({
     return () => {
       live = false;
     };
-  }, [focus?.seq, state.phase === "ready"]);
+  }, [focus?.seq, followable]);
 
   // How the drawn graph hangs together: its connected groups and the nodes
   // with no edge drawn (on the canvas element, for tests and support, as is
@@ -1165,6 +1169,11 @@ export function DatabaseExplorer({
   const stats = state.overview.stats;
   const phase = state.phase;
   const booting = phase === "idle" || phase === "loading";
+  // The boot's counts are still out: its first dots may show before them.
+  const counting =
+    !stats &&
+    (booting ||
+      (state.overview.status === "loading" && !state.pending.has("overview")));
   const activity = pendingLabel(state.pending);
   /** No access or billing paused: nothing here can be queried. */
   const blocked =
@@ -1229,6 +1238,7 @@ export function DatabaseExplorer({
     });
     if (
       phase === "ready" &&
+      !counting &&
       state.sample.truncated &&
       !sampleNoticeDismissed &&
       store.nodes.size > 0
@@ -1249,6 +1259,7 @@ export function DatabaseExplorer({
     state.notices,
     state.sample.truncated,
     phase,
+    counting,
     sampleNoticeDismissed,
     store.nodes.size,
     stats,
@@ -1276,9 +1287,7 @@ export function DatabaseExplorer({
     <LabelRail
       nodeLabels={labels.nodes}
       edgeLabels={labels.edges}
-      loading={
-        booting && labels.nodes.length === 0 && labels.edges.length === 0
-      }
+      loading={counting}
       countsFailed={state.overview.status === "error"}
       countsRetrying={state.pending.has("overview")}
       onRetryCounts={explorer.retryOverview}
@@ -1348,7 +1357,7 @@ export function DatabaseExplorer({
         }))
       }
       touch={coarse || viewport === "mobile"}
-      booting={booting}
+      counting={counting}
       onCollapse={onClose}
       collapseIcon={closeIcon}
     />

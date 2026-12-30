@@ -170,6 +170,8 @@ export interface UseExplorerGraphOptions {
    * counted, loaded, searched or expanded over. Changing it reboots.
    */
   exclude?: LabelExclusion;
+  /** Whether a node is one the reader is on (selected): the first view's dots don't leave under them. */
+  inUse?: (nodeId: string) => boolean;
 }
 
 export type ExpandDirection = "both" | "out" | "in";
@@ -1252,18 +1254,35 @@ export function useExplorerGraph(
         const result = await run(title, request);
         return result && alive() ? result : null;
       },
-      place: (seeds) =>
-        placeSample(
-          {
-            kind: "loaded",
-            graph: { nodes: seeds, edges: [] },
-            truncated: true,
-            light: false,
-          },
-          true,
-        ),
-      merge: (graph) => {
-        const merge = mergeInto(graph);
+      place: (dots) =>
+        dispatch({
+          type: "sample/loaded",
+          merge: admit({ nodes: dots }),
+          truncated: true,
+          light: false,
+        }),
+      merge: (graph, leave) => {
+        const { store, pinned, expansions } = stateRef.current;
+        const joined = new Set(
+          [...store.edges.values(), ...(graph.edges ?? [])].flatMap((edge) => [
+            edge.source,
+            edge.target,
+          ]),
+        );
+        const taken = (id: string) =>
+          joined.has(id) ||
+          pinned.has(id) ||
+          [...expansions.keys()].some((key) => key.startsWith(`${id}|`)) ||
+          !!optionsRef.current.inUse?.(id);
+        const gone = new Set(
+          (leave ?? []).map((n) => n.id).filter((id) => !taken(id)),
+        );
+        if (gone.size) dispatch({ type: "nodes/remove", ids: [...gone] });
+        const merge = mergeInto({
+          ...graph,
+          nodes: graph.nodes?.filter((n) => !gone.has(n.id)),
+        });
+        if (leave) dispatch({ type: "first-view", at: "linked" });
         const fresh = new Set(merge.addedNodes);
         return (graph.nodes ?? []).filter((n) => fresh.has(n.id));
       },
@@ -1283,38 +1302,39 @@ export function useExplorerGraph(
           failure,
         }),
     }),
-    [dispatch, mergeInto, notify, placeSample, run],
+    [admit, dispatch, mergeInto, notify, run],
   );
 
   /**
-   * A load's first view (./lib/seeding.ts): seeds from the hub types on the
-   * canvas at once, a ring around them, a second while the budget lasts,
-   * then the edges among them. When no hub type holds anything in the load,
-   * a sample of the load's labels instead.
+   * A load's first view (./lib/seeding.ts), beside the labels' counts:
+   * dots from the hub types on the canvas at once, a ring around the seeds
+   * among them, a second while the budget lasts, then the edges among
+   * them. When no hub type holds anything in the load, a sample of the
+   * load's labels instead. `counts` is what the counts found, null when
+   * they end the boot.
    */
   const seedFirstView = useCallback(
     async (
-      stats: LabelStats | null,
-      shape: NodeFetchShape,
+      counts: Promise<{
+        stats: LabelStats | null;
+        shape: NodeFetchShape;
+      } | null>,
       alive: () => boolean,
     ): Promise<void> => {
       const { scope, layout } = optionsRef.current;
       seedingRef.current = newSeedingState();
       setCanShowMore(false);
-      const holding = new Set(
-        (stats?.nodeLabels ?? [])
-          .filter((entry) => entry.count !== 0)
-          .map((entry) => entry.label),
-      );
+      // What was put on the canvas before the first view landed.
+      const earlier = [...stateRef.current.store.nodes.keys()];
       const outcome = layout
         ? await seedView(seedingIO(alive), seedingRef.current, {
             scope,
             layout,
-            holding,
-            shape,
+            shape: counts.then((found) => found && found.shape),
           })
         : ({ kind: "none" } as const);
-      if (!alive()) return;
+      const found = await counts;
+      if (!found || !alive()) return;
       if (outcome.kind === "failed") {
         if (haltsBoot(outcome.failure))
           dispatch({
@@ -1327,16 +1347,22 @@ export function useExplorerGraph(
       }
       if (outcome.kind === "seeded") {
         setCanShowMore(seedingRef.current.frontier.length > 0);
+        if (earlier.length) await connectNew(earlier);
         return;
       }
       if (outcome.kind === "stale") return;
-      const sample = await loadSampleWith(stats, shape);
+      if (found.stats?.nodeLabels.length === 0) {
+        if (!stateRef.current.store.nodes.size)
+          dispatch({ type: "boot/empty" });
+        return;
+      }
+      const sample = await loadSampleWith(found.stats, found.shape);
       if (!sample || !alive()) return;
       if (sample.kind === "failed")
         dispatch({ type: "sample/failed", failure: sample.failure });
       else await placeSample(sample, sample.truncated);
     },
-    [dispatch, loadSampleWith, placeSample, seedingIO],
+    [connectNew, dispatch, loadSampleWith, placeSample, seedingIO],
   );
 
   const showMore = useCallback(async () => {
@@ -1417,7 +1443,8 @@ export function useExplorerGraph(
   /**
    * The first view: the load's labels (its version's types and links, and
    * Foundry's own when shown), counted in the load from their bitmaps with
-   * their properties probed in one request, then seeded from its hub types.
+   * their properties probed in one request, and beside it the seeding from
+   * its hub types.
    * Nothing here reads the whole graph; a gateway refusing queries or a
    * timeout on these cheap requests stops the boot right away.
    */
@@ -1442,35 +1469,33 @@ export function useExplorerGraph(
     const { layout, exclude } = optionsRef.current;
     const labels = loadLabels(layout, exclude);
     dispatch({ type: "overview/loading" });
-    const counted = await countLabels(labels, { probe: true });
-    if (!counted || !alive()) return;
-    let stats: LabelStats | null = null;
-    let shape = fallbackShape();
-    if (counted.kind === "failed") {
-      dispatch({ type: "overview/failed", failure: counted.failure });
-      if (counted.halt) {
+    dispatch({ type: "sample/loading" });
+    const counting = async () => {
+      const counted = await countLabels(labels, { probe: true });
+      if (!counted || !alive()) return null;
+      if (counted.kind === "failed") {
+        dispatch({ type: "overview/failed", failure: counted.failure });
+        if (!counted.halt) return { stats: null, shape: fallbackShape() };
+        // Nothing else of this boot is worth sending, or showing.
+        generationRef.current += 1;
+        abortAll();
         dispatch({
           type: "boot/failed",
           failure: counted.failure,
           stage: "labels",
         });
-        return;
+        return null;
       }
-    } else {
-      stats = counted.stats;
       markCounted(countedLabels(labels));
-      dispatch({ type: "overview/loaded", stats });
-      if (counted.probe) {
-        dispatch({ type: "schema/loaded", ...counted.probe });
-        shape = counted.probe.shape;
-      }
-      if (stats.nodeLabels.length === 0) {
-        dispatch({ type: "boot/empty" });
-        return;
-      }
-    }
-    dispatch({ type: "sample/loading" });
-    await seedFirstView(stats, shape, alive);
+      dispatch({ type: "overview/loaded", stats: counted.stats });
+      if (!counted.probe)
+        return { stats: counted.stats, shape: fallbackShape() };
+      dispatch({ type: "schema/loaded", ...counted.probe });
+      return { stats: counted.stats, shape: counted.probe.shape };
+    };
+    await seedFirstView(counting(), alive);
+    // However it ended: what waited for it goes on (a newer boot has its own).
+    if (alive()) dispatch({ type: "first-view", at: "settled" });
   }, [abortAll, countLabels, dispatch, markCounted, seedFirstView]);
 
   // Boot on mount and whenever the database, the load, its version or read
@@ -1541,8 +1566,10 @@ export function useExplorerGraph(
       const current = stateRef.current;
       const generation = generationRef.current;
       await seedFirstView(
-        current.overview.stats,
-        current.shape,
+        Promise.resolve({
+          stats: current.overview.stats,
+          shape: current.shape,
+        }),
         () => generation === generationRef.current,
       );
     });
@@ -2591,9 +2618,16 @@ export function useExplorerGraph(
   // after a backoff, a few times at most.
   const phase = state.phase;
   const overviewStatus = overview.status;
+  // The first view's own requests come before these.
+  const settled = state.firstView === "settled";
   const catalog = options.indexes;
   useEffect(() => {
-    if (phase !== "ready" || overviewStatus !== "ready" || lateBusyRef.current)
+    if (
+      !settled ||
+      phase !== "ready" ||
+      overviewStatus !== "ready" ||
+      lateBusyRef.current
+    )
       return;
     const fromCatalog = shownLabels(indexLabels(catalog), exclusion);
     const pick = (
@@ -2678,6 +2712,7 @@ export function useExplorerGraph(
     }, LATE_COUNT_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [
+    settled,
     phase,
     overviewStatus,
     catalog,
