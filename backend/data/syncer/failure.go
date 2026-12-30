@@ -113,6 +113,9 @@ func (f *tableFailure) passing() bool {
 // after a failure that may pass.
 const soonAgain = time.Hour
 
+// longAgo is a last full read that every reconcile interval has passed.
+var longAgo = time.Unix(0, 0).UTC()
+
 // failTable records that a table failed this attempt alone and keeps its
 // snapshot, if it has one, so it is neither dropped nor emptied. The
 // cursor the sync stores may be past what that snapshot holds, so a table
@@ -125,13 +128,18 @@ const soonAgain = time.Hour
 //   - a full read that stopped at the limit records that read
 //     (reconciled_at, after the snapshot's synced_at: overLimit), so its
 //     next is a reconcile interval away, and a pushed table, never
-//     reconciled, isn't read in full again;
+//     reconciled, isn't read in full again. One this sync owes a full
+//     read keeps owing it (owes): the next sync's read says the same;
 //   - changes that took the table over the limit owe a reconcile, which
 //     says whether it still is, unless its last full read already stopped
 //     at the limit: its snapshot then waits for that interval, missing
 //     what changed meanwhile, as it misses what is past the limit. A
 //     pushed table has no interval: the first merge that fits again owes
 //     it a reconcile (mergeTable), which reads those changes back.
+//
+// A table an earlier attempt of this sync published whole owes its reconcile
+// as one last read longAgo, since nil would call it short (owes). A pushed
+// table, which only nil has read in full (readMode), is never short.
 //
 // A followed table with no snapshot can't fail alone: nothing stored would
 // say the cursor covers it, so every later sync would read the whole
@@ -158,15 +166,18 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		return nil
 	}
 	r.keep(p)
+	_, pushed := r.kind.(connector.Pushed)
 	var at *time.Time
 	switch {
-	case f.cause == tableOverInFull:
+	case f.cause == tableOverInFull && !r.owes(f.table):
 		now := r.s.now()
 		at = &now
 	case f.cause == tableOverInMerge && overLimit(p):
 		return nil
+	case p.SyncID == r.sync.ID && p.ReconciledAt != nil && !pushed:
+		at = &longAgo
 	}
-	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, f.table, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
+	if err := r.s.DB.SetConnectorTablesReconciled(ctx, r.sync.ConnectorID, []string{f.table}, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
 		return published(err, "set table "+f.table+"'s reconcile")
 	}
 	return nil

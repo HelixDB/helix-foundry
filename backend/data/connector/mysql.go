@@ -259,9 +259,8 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 	if err != nil {
 		return connectFailure(err)
 	}
-	names := mysqlColumnNames(columns[table])
 	readAll := func() error {
-		return sqlRows(ctx, conn, mysqlRowSelect(table, names), nil, func(r *sql.Rows) error {
+		return sqlRows(ctx, conn, mysqlRowSelect(table, columns[table]), nil, func(r *sql.Rows) error {
 			var row []byte
 			if err := r.Scan(&row); err != nil {
 				return err
@@ -290,21 +289,13 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 		// No unique key to page by: one read, which a server's result cap may refuse.
 		return readAll()
 	}
-	return mysqlPages(ctx, conn, table, names, key, "", nil, w.WriteJSON)
+	return mysqlPages(ctx, conn, table, columns[table], key, "", nil, w.WriteJSON)
 }
 
 // mysqlRowSelect reads each row of table as MySQL encodes it in JSON. Change
 // reads fetch rows with it too, so a row's bytes match its full read.
-func mysqlRowSelect(table string, columns []string) string {
+func mysqlRowSelect(table string, columns []mysqlColumn) string {
 	return "SELECT " + mysqlRowObject(columns) + " FROM " + mysqlIdentifier(table)
-}
-
-func mysqlColumnNames(columns []mysqlColumn) []string {
-	names := make([]string, len(columns))
-	for i, c := range columns {
-		names[i] = c.Name
-	}
-	return names
 }
 
 func mysqlIdentifier(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }

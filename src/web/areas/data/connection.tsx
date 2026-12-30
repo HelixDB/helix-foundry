@@ -212,6 +212,8 @@ function details(
       },
     );
   }
+  if (config && "sevdesk" in config && config.sevdesk.files)
+    items.push({ label: "Documents", value: "Receipt and invoice PDFs" });
   if (config && "granola" in config)
     items.push({
       label: "Documents",
@@ -637,6 +639,11 @@ function details(
         ? [{ label: "History from", value: tw.historyStart }]
         : []),
       { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
+      {
+        label: "Order discounts and fees",
+        value: tw.orderCosts ? "Read" : "Not read",
+      },
+      { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },
     );
   }
   if (config && "klaviyo" in config) {

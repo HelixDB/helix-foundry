@@ -142,13 +142,17 @@ const (
 // ConnectorSync is one run copying a connector's tables to S3, and the
 // leased job the sync worker claims. A connector has at most one live sync.
 type ConnectorSync struct {
-	ID                string
-	ConnectorID       string
-	WorkspaceID       string
-	Status            ConnectorSyncStatus
-	LeaseOwner        *string
-	LeaseUntil        *time.Time
-	Attempts          int
+	ID          string
+	ConnectorID string
+	WorkspaceID string
+	Status      ConnectorSyncStatus
+	LeaseOwner  *string
+	LeaseUntil  *time.Time
+	Attempts    int
+	// Reclaimed is set by a claim of a sync an earlier attempt began, also
+	// one its stopping worker gave back, which Attempts doesn't count. It
+	// isn't stored.
+	Reclaimed         bool
 	NextAttemptAt     time.Time
 	Error             *string
 	RowsSynced        *int64
@@ -181,6 +185,9 @@ type ConnectorSyncOutcome struct {
 	Schedule *ConnectorScheduleOutcome
 	// Mode, on a terminal outcome, is how the sync read; empty keeps the mode it was queued with.
 	Mode ConnectorSyncMode
+	// Settled, on a terminal outcome, are the tables the sync published that
+	// owe no reconcile any more: they count as read in full when it wrote them.
+	Settled []string
 }
 
 // ConnectorScheduleOutcome is the connector's schedule after a sync: the next

@@ -2758,7 +2758,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     form.getByLabel("Client secret or access token", { exact: true }),
   ).toBeVisible();
   await form.getByLabel("Client ID", { exact: true }).fill("abc123");
-  await form.getByLabel(/^Sessions history start/).fill("2025-01-01");
+  await form.getByLabel(/^Reports history start/).fill("2025-01-01");
   const key = form.getByLabel("Client secret", { exact: true });
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -2783,6 +2783,9 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
     /daily_sessions: the app lacks the read_reports scope/,
+    /daily_sales: the app lacks the read_reports scope/,
+    /daily_sales_taxes: the app lacks the read_reports scope/,
+    /monthly_inventory: the app lacks the read_reports scope/,
   ]);
   await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
     "only the orders of the last 60 days",

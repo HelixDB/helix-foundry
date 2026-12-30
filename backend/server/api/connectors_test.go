@@ -138,6 +138,16 @@ func (s *connectorStore) GetActiveConnectorSync(_ context.Context, workspaceID, 
 	return nil, foundrystore.ErrNotFound
 }
 
+func (s *connectorStore) ListConnectors(_ context.Context, workspaceID string) ([]*foundrymodel.Connector, error) {
+	var out []*foundrymodel.Connector
+	for _, c := range s.rows {
+		if c.WorkspaceID == workspaceID {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (s *connectorStore) ListConnectorSyncs(_ context.Context, workspaceID, connectorID string, limit int) ([]*foundrymodel.ConnectorSync, error) {
 	var out []*foundrymodel.ConnectorSync
 	for i := len(s.syncs) - 1; i >= 0 && len(out) < limit; i-- {
@@ -285,6 +295,33 @@ var (
 	freePlan = &stubFoundryPlans{}
 	proPlan  = &stubFoundryPlans{status: held("pro")}
 )
+
+func TestListConnectorsWithUnknownStoredKind(t *testing.T) {
+	s, store, _ := connectorService(t, "", freePlan)
+	store.rows["known"] = &foundrymodel.Connector{ID: "known", WorkspaceID: "ws-1", Kind: "stripe", Name: "Billing"}
+	store.rows["unknown"] = &foundrymodel.Connector{
+		ID: "unknown", WorkspaceID: "ws-1", Kind: "future_kind", Name: "Future",
+		Config: json.RawMessage(`{"private_setting":"synthetic-value"}`), ExcludedTables: []string{"private_table"},
+	}
+	response, err := s.ListConnectors(context.Background(), &foundryv1.ListConnectorsRequest{WorkspaceId: "ws-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.GetConnectors()) != 2 {
+		t.Fatalf("got %d connectors, want 2", len(response.GetConnectors()))
+	}
+	listed := make(map[string]*foundryv1.Connector)
+	for _, item := range response.GetConnectors() {
+		listed[item.GetId()] = item
+	}
+	if listed["known"].GetConfig().GetStripe() == nil {
+		t.Fatal("the known connector lost its typed configuration")
+	}
+	unknown := listed["unknown"]
+	if unknown.GetKind() != "future_kind" || unknown.GetName() != "Future" || unknown.GetConfig() != nil {
+		t.Fatal("the unknown connector must retain its identity without exposing configuration")
+	}
+}
 
 func TestFoundryConnectorRPCs(t *testing.T) {
 	ctx := context.Background()

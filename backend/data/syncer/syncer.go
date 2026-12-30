@@ -42,7 +42,7 @@ type store interface {
 	ConnectorTableTwins(ctx context.Context, names []string) (map[string]string, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
-	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
+	SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
@@ -149,6 +149,9 @@ type Result struct {
 	Mode model.ConnectorSyncMode
 	// Changed are the tables whose content the sync changed.
 	Changed []string
+	// Settled are the tables that owe no reconcile once the sync's end is
+	// stored, though still short (shortTable) or never counted (publishFull).
+	Settled []string
 	// SyncEverySeconds is the connector's own interval: nil the plan's, 0 manual only.
 	SyncEverySeconds *int
 	// AccountGeneration is the account generation the sync read the
@@ -554,6 +557,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	if audienced, ok := kind.(connector.Audienced); ok {
 		s.storeAudiences(ctx, c, audienced, *src)
 	}
+	res.Settled = r.settle
 	if len(r.failed) > 0 {
 		f := r.tablesFailure(false)
 		f.Message = strings.Join(append(r.short, f.Message), "; ")
@@ -675,6 +679,8 @@ type run struct {
 	tried, tries map[string]connector.FullReadTry
 	// progress records that the source gives rows, through every row writer.
 	progress *progress
+	// settle becomes Result.Settled.
+	settle []string
 }
 
 func (r *run) result(res Result) Result {
@@ -687,14 +693,32 @@ func (r *run) result(res Result) Result {
 	return res
 }
 
+// owes reports a table an earlier attempt of this sync wrote that still owes
+// a full read, as one published short of its source, or without its count,
+// does (publishFull). No
+// attempt may end the sync as a success over it, so only a full read that
+// finds nothing missing, or the sync's stored end (Result.Settled), clears it,
+// and none of its reads waits (waits).
+// A table its kind doesn't count is never known short (connector.Counter).
+func (r *run) owes(table string) bool {
+	p := r.previous[table]
+	return r.counts(table) && p != nil && p.SyncID == r.sync.ID && p.ReconciledAt == nil
+}
+
+func (r *run) counts(table string) bool {
+	counter, ok := r.kind.(connector.Counter)
+	return ok && counter.Counts(table)
+}
+
 // done reports a table this sync already wrote on an earlier attempt, which
-// is not read again. A followed table is read again, since this attempt's
-// cursor is later than the one the earlier attempt read up to, unless the
-// read resumes at that attempt's cursor (resume). A table of a read at one snapshot
-// of its source is kept too, though it shows the earlier attempt's moment
-// rather than the rest's (readTables).
+// is not read again, unless it still owes a full read (owes). A followed table
+// is read again, since this attempt's cursor is later than the one the
+// earlier attempt read up to, unless the read resumes at that attempt's cursor
+// (resume). A table of a read at one snapshot of its source is kept too,
+// though it shows the earlier attempt's moment rather than the rest's
+// (readTables).
 func (r *run) done(table string, followed bool) bool {
-	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID {
+	if p := r.previous[table]; (!followed || r.resumed[table]) && p != nil && p.SyncID == r.sync.ID && !r.owes(table) {
 		r.keep(p)
 		return true
 	}

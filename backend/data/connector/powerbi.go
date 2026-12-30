@@ -305,8 +305,9 @@ func (c *powerbiClient) do(ctx context.Context, method, path string, payload []b
 
 // send sends one request to target, a URL of the API app signs in to,
 // paced by pace, with the token each attempt holds. It retries a 429 or a
-// 5xx after Retry-After, and a 401 once, at once, under a new token. A rate
-// limit that outlasts the retries is refused with when to try again.
+// 5xx after Retry-After, a dropped connection, and a 401 once, at once, under
+// a new token. A rate limit that outlasts the retries is refused with when to
+// try again.
 func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limiter, method, target string, payload []byte) (int, http.Header, []byte, error) {
 	return entraCall{
 		http: c.k.http, app: app, pace: pace, refreshOnce: true,

@@ -451,6 +451,9 @@ const mollieScopes = new Map([
   ["balances", "balances.read"],
   ["balance_transactions", "balances.read"],
   ["invoices", "invoices.read"],
+  ["disputes", "disputes.read"],
+  ["payouts", "payouts.read"],
+  ["unmatched_credit_transfers", "unmatched-credit-transfers.read"],
 ]);
 const mollieLinks: Record<string, string[]> = {
   settlements: ["balance_id", "invoice_id"],
@@ -463,6 +466,8 @@ const mollieLinks: Record<string, string[]> = {
   refunds: ["payment_id", "settlement_id"],
   chargebacks: ["payment_id", "settlement_id"],
   balance_transactions: ["balance_id"],
+  disputes: ["payment_id"],
+  payouts: ["balance_id"],
 };
 const mollieObjects: ApiObject[] = Array.from(mollieScopes.keys(), (name) => ({
   name,
@@ -4304,8 +4309,7 @@ export function documentStreams(
         ]
       : [];
   }
-  if ("microsoft365" in s) return m365Documents(src, syncedAt);
-  if (!("granola" in s)) return [];
+  if (!("granola" in s)) return fileDocuments(src, syncedAt);
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
     stream,
@@ -7693,9 +7697,34 @@ const shopifyObjects: [
       ["inventory_item_id", "inventory_items"],
     ],
   ],
+  [
+    "inventory_transfers",
+    14,
+    [
+      ["origin_location_id", "locations"],
+      ["destination_location_id", "locations"],
+    ],
+  ],
+  [
+    "inventory_transfer_lines",
+    52,
+    [
+      ["transfer_id", "inventory_transfers"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
+  [
+    "inventory_shipment_lines",
+    47,
+    [
+      ["transfer_id", "inventory_transfers"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
   ["locations", 2, []],
   ["discounts", 12, []],
   ["gift_cards", 26, [["order_id", "orders"]]],
+  ["gift_card_transactions", 41, [["gift_card_id", "gift_cards"]]],
   ["payments_balances", 2, []],
   ["payouts", 180, []],
   [
@@ -7712,6 +7741,57 @@ const shopifyObjects: [
 const shopifyTables = (): ApiObject[] => [
   ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
   object("daily_sessions", "day", ["day", "sessions"], 2),
+  object(
+    "daily_sales",
+    ["day", "sales_channel", "shipping_country_code"],
+    [
+      "day",
+      "sales_channel",
+      "shipping_country_code",
+      "orders",
+      "gross_sales",
+      "discounts",
+      "sales_reversals",
+      "net_sales",
+      "shipping_charges",
+      "duties",
+      "additional_fees",
+      "taxes",
+      "total_sales",
+      "currency_code",
+    ],
+    2,
+  ),
+  object(
+    "daily_sales_taxes",
+    ["day", "sales_channel", "tax_country", "tax_name", "tax_rate"],
+    [
+      "day",
+      "sales_channel",
+      "tax_country",
+      "tax_name",
+      "tax_rate",
+      "sales_taxes",
+      "currency_code",
+    ],
+    2,
+  ),
+  object(
+    "monthly_inventory",
+    ["month", "inventory_item_id"],
+    [
+      "month",
+      "inventory_item_id",
+      "starting_inventory_units",
+      "ending_inventory_units",
+      "inventory_units_sold",
+      "days_in_stock",
+      "days_out_of_stock",
+      "ending_inventory_value",
+      "currency_code",
+    ],
+    2,
+  ),
 ];
 const shopifyOrderTables = [
   "orders",
@@ -7727,6 +7807,13 @@ const shopifyOrderTables = [
   "sales",
   "returns",
   "return_lines",
+];
+
+const shopifyReportTables = [
+  "daily_sessions",
+  "daily_sales",
+  "daily_sales_taxes",
+  "monthly_inventory",
 ];
 
 const shopifyProtectedTables = [
@@ -7796,7 +7883,7 @@ function shopifyStoreSettings(
     historyStart > isoDay(today)
   )
     return invalid(
-      "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
+      "the Shopify reports history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
     );
   return { shop, historyStart };
 }
@@ -7873,12 +7960,13 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
       "disputes",
     );
   if (!secret.includes("withreports"))
-    lack(shopifyLacks("read_reports"), "daily_sessions");
+    lack(shopifyLacks("read_reports"), ...shopifyReportTables);
   else if (secret.includes("noprotected"))
-    lack(
-      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
-      "daily_sessions",
-    );
+    for (const table of shopifyReportTables)
+      lack(
+        `Shopify denied the ${table.replaceAll("_", " ")} report: it requires read_reports and Level 2 protected customer data access`,
+        table,
+      );
   return why;
 }
 
@@ -7923,12 +8011,15 @@ function discoverShopify(
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables().filter((t) => t.name !== "sales" || s.sales),
-    Object.fromEntries(
-      shopifyObjects.map(([name, , links]) => [
-        name,
-        links.map(([column, table]) => fk(column, table, "id")),
-      ]),
-    ),
+    {
+      ...Object.fromEntries(
+        shopifyObjects.map(([name, , links]) => [
+          name,
+          links.map(([column, table]) => fk(column, table, "id")),
+        ]),
+      ),
+      monthly_inventory: [fk("inventory_item_id", "inventory_items", "id")],
+    },
     (name) => !why.has(name),
     (name) => why.get(name) || "",
   );
@@ -10931,10 +11022,53 @@ const tripleWhaleObjects: ApiObject[] = [
 ];
 
 // triple_whale_campaign.go's tables, read where the connector asks for them.
-const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
-  s.campaigns
+const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
+  ...tripleWhaleObjects,
+  ...(s.orderCosts
     ? [
-        ...tripleWhaleObjects,
+        object(
+          "order_costs",
+          ["shop_id", "order_id"],
+          [
+            "shop_id",
+            "order_id",
+            "day",
+            "currency",
+            "timezone",
+            "discount_amount",
+            "discount_amount_for_shipping",
+            "discount_amount_for_product",
+            "fees",
+            "handling_fees",
+            "products_discount_amount_for_product",
+            "products_net_discount_amount_for_product",
+          ],
+          2460,
+        ),
+      ]
+    : []),
+  ...(s.adBids
+    ? [
+        object(
+          "ad_bids",
+          ["shop_id", "account_id", "channel", "day", "adset_id", "ad_id"],
+          [
+            "shop_id",
+            "account_id",
+            "channel",
+            "day",
+            "adset_id",
+            "ad_id",
+            "timezone",
+            "ad_bid_amount",
+            "adset_bid_amount",
+          ],
+          365,
+        ),
+      ]
+    : []),
+  ...(s.campaigns
+    ? [
         object(
           "campaign_daily",
           ["shop_id", "day", "channel", "account_id", "campaign_id"],
@@ -10970,7 +11104,8 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] =>
           365,
         ),
       ]
-    : tripleWhaleObjects;
+    : []),
+];
 
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
 function dayIn(timeZone: string, daysAgo = 0) {
@@ -11031,6 +11166,8 @@ function prepareTripleWhale(
         timezone,
         historyStart,
         ...(raw.campaigns && { campaigns: true }),
+        ...(raw.orderCosts && { orderCosts: true }),
+        ...(raw.adBids && { adBids: true }),
       },
     },
     secret,
@@ -11089,6 +11226,39 @@ const paypalObjects: ApiObject[] = [
       "paypal_reference_id",
       "paypal_reference_id_type",
       "invoice_id",
+      "cart_items",
+      "paypal_invoice_id",
+      "tax_inclusive",
+      "incentive_details",
+      "bank_reference_id",
+      "instrument_type",
+      "instrument_sub_type",
+      "payment_method_type",
+      "protection_eligibility",
+      "custom_field",
+      "payment_tracking_id",
+      "credit_term",
+      "annual_percentage_rate",
+      "discount_amount",
+      "discount_currency_code",
+      "sales_tax_amount",
+      "sales_tax_currency_code",
+      "shipping_amount",
+      "shipping_currency_code",
+      "shipping_discount_amount",
+      "shipping_discount_currency_code",
+      "shipping_tax_amount",
+      "shipping_tax_currency_code",
+      "insurance_amount",
+      "insurance_currency_code",
+      "tip_amount",
+      "tip_currency_code",
+      "other_amount",
+      "other_currency_code",
+      "credit_transactional_fee",
+      "credit_transactional_fee_currency_code",
+      "credit_promotional_fee",
+      "credit_promotional_fee_currency_code",
     ],
     3,
   ),
@@ -11126,6 +11296,20 @@ const paypalObjects: ApiObject[] = [
       "outcome_code",
       "amount_refunded",
       "refund_currency_code",
+      "buyer_response_due_date",
+      "external_reason_code",
+      "outcome_reason",
+      "disputed_transactions",
+      "adjudications",
+      "messages",
+      "evidences",
+      "supporting_info",
+      "extensions",
+      "offer",
+      "refund_details",
+      "allowed_response_options",
+      "seller_response_due_date",
+      "fund_movements",
     ],
     2,
   ),
@@ -11746,6 +11930,43 @@ function discoverSevdesk(
     : d;
 }
 
+/** The documents of the kinds that read files, none for any other. */
+function fileDocuments(src: Source, syncedAt: string) {
+  const s = src.settings;
+  if ("microsoft365" in s) return m365Documents(src, syncedAt);
+  return "sevdesk" in s ? sevdeskDocuments(s.sevdesk, syncedAt) : [];
+}
+
+// sevdesk_files.go's streams, each with the files of three rows.
+function sevdeskDocuments(
+  { files, tables }: { files?: boolean; tables?: string[] },
+  syncedAt: string,
+): { stream: MockStream; documents: MockSourceDocument[] }[] {
+  if (!files) return [];
+  return [
+    ["voucher_files", "vouchers", "Voucher receipts", "Receipt"],
+    ["invoice_files", "invoices", "Invoice PDFs", "Invoice"],
+  ]
+    .filter(([, table]) => !tables?.length || tables.includes(table))
+    .map(([name, table, title, row]) => ({
+      stream: {
+        name,
+        table,
+        title,
+        description: `The PDF of each row of ${table}, under the row's id.`,
+        mediaType: "application/pdf" as const,
+      },
+      documents: [1, 2, 3].map((n) => ({
+        externalId: String(n),
+        version: `2-${n}`,
+        at: syncedAt,
+        title: `${row} ${n}`,
+        url: "",
+        text: textPdf([[`${row} ${n}`]]),
+      })),
+    }));
+}
+
 // ---------------------------------------------------------------- DealHub
 
 // A DealHub instance's quotes (dealhub.go): every 6th quote from the 1st
@@ -12049,6 +12270,8 @@ type RestStream = {
   columns?: string[];
   project?: Record<string, string>;
   total_rows?: string;
+  query?: Record<string, string>;
+  body?: unknown;
 };
 type RestDefinition = {
   url: string;
@@ -12063,6 +12286,7 @@ type RestDefinition = {
     timezone?: string;
     completed_days?: boolean;
     history_start?: string;
+    backfill_from?: string;
     format?: string;
   };
 };
@@ -12077,7 +12301,10 @@ const restFields = {
     "name path method rows key empty_keys columns cursor_path cursor_param query body project pagination total_rows skip_missing".split(
       " ",
     ),
-  window: "days column timezone completed_days history_start format".split(" "),
+  window:
+    "days column timezone completed_days history_start backfill_from format".split(
+      " ",
+    ),
 };
 const restColumnsOf = (t: RestStream) =>
   t.project && Object.keys(t.project).length
@@ -12169,6 +12396,14 @@ function restTablesError(d: RestDefinition) {
     return "set a REST window format to rfc3339, or leave it out for dates";
   if (!restHistoryStartOk(d))
     return "set window.history_start to a past date (YYYY-MM-DD) and put the window column in root.key";
+  if (!restBackfillFromOk(d))
+    return "set window.backfill_from to a past date (YYYY-MM-DD), without history_start or window bounds in the child";
+  if (
+    d.window?.backfill_from &&
+    d.window.days === 1 &&
+    !d.window.completed_days
+  )
+    return "window.backfill_from needs window.days of at least 2, or completed_days";
 }
 
 // rest.go's checks of empty_keys; a child is keyed by its parent's key too.
@@ -12194,10 +12429,27 @@ function restHistoryStartOk({ window, root }: RestDefinition) {
   const since = window?.history_start;
   if (!since) return true;
   return (
-    /^\d{4}-\d{2}-\d{2}$/.test(since) &&
-    !!new Date(since + "T00:00Z").toJSON()?.startsWith(since) &&
-    since < (dayIn(window.timezone || "UTC") || "") &&
-    root.key.includes(window.column)
+    restPastDate(since, window.timezone) && root.key.includes(window.column)
+  );
+}
+
+function restBackfillFromOk({ window, child }: RestDefinition) {
+  const since = window?.backfill_from;
+  if (!since) return true;
+  return (
+    !window.history_start &&
+    restPastDate(since, window.timezone) &&
+    !/\{(?:from|to|through)\}/.test(
+      JSON.stringify([Object.values(child?.query ?? {}), child?.body]),
+    )
+  );
+}
+
+function restPastDate(date: string, timezone?: string) {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !!new Date(date + "T00:00Z").toJSON()?.startsWith(date) &&
+    date < (dayIn(timezone || "UTC") || "")
   );
 }
 
@@ -13194,7 +13446,12 @@ export function prepare(
         .filter((n) => chosen.includes(n));
       return {
         kind,
-        settings: { sevdesk: tables.length ? { tables } : {} },
+        settings: {
+          sevdesk: {
+            ...(tables.length ? { tables } : {}),
+            ...(raw.files === true ? { files: true } : {}),
+          },
+        },
         secret: token,
         workspaceId,
       };

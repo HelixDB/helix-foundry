@@ -196,7 +196,7 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, identity *Identity
 	if err != nil {
 		return GetFoundryOntologyOutput{}, 0, FoundryError(err)
 	}
-	current := s.FoundryVersion(ws, id, version.GetVersion(), false)
+	current := s.foundryVersion(ws, id, version.GetVersion(), false, true)
 	out.CurrentVersion = &current
 	// Projected to what the grantee holds, as its current_version is: one that holds part of
 	// the load is told only the subgraphs its subgraph grants give, and picks among those (the
@@ -254,7 +254,7 @@ func (s *Service) GetFoundryVersion(
 	if err != nil {
 		return GetFoundryVersionOutput{}, 0, FoundryError(err)
 	}
-	version := s.FoundryVersion(input.WorkspaceID, input.OntologyID, response.GetVersion(), true)
+	version := s.foundryVersion(input.WorkspaceID, input.OntologyID, response.GetVersion(), true, identity.IsGrantee != nil && identity.IsGrantee(ctx))
 	// A definition already past the cap is refused as it is: its tables aren't read.
 	if version.definitionBytes <= maxFoundryDefinitionBytes {
 		s.nameVersionTables(ctx, identity, input, &version)

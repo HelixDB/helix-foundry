@@ -644,18 +644,18 @@ func (c *googleClient) tokenRefusal(api googleAPI, answer *oauth2.RetrieveError)
 
 // get sends one GET of target, a path and query, under api's token through
 // hc, paced, with the token each attempt holds. It retries what
-// fetchWithHeader retries, a 429 or a 5xx, and a 403 for a rate limit or a
-// quota (googleLimits), which Google sends without Retry-After; a 401 is
-// retried once, at once, under a new token. A rate limit that outlasts the
-// retries is refused with when to try again, so the sync retries rather than
-// failing for good; a request Google gave no answer to is refused as
-// errUnreachable.
+// fetchWithHeader retries, a 429, a 5xx or a dropped connection, and a 403
+// for a rate limit or a quota (googleLimits), which Google sends without
+// Retry-After; a 401 is retried once, at once, under a new token. A rate
+// limit that outlasts the retries is refused with when to try again, so the
+// sync retries rather than failing for good; a request Google gave no answer
+// to is refused as errUnreachable.
 func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, target string) (int, []byte, error) {
 	return c.getRetrying(ctx, hc, api, target, maxRetries, maxPageBytes)
 }
 
-// getRetrying is get, trying a 5xx again at most serverRetries times and
-// reading at most limit bytes of the answer.
+// getRetrying is get, trying a 5xx or a dropped connection again at most
+// serverRetries times and reading at most limit bytes of the answer.
 func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int, limit int64) (int, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
@@ -684,6 +684,14 @@ func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api goo
 		case ctx.Err() != nil:
 			return 0, nil, ctx.Err()
 		case err != nil:
+			if attempt < serverRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+				if ctx.Err() != nil {
+					return 0, nil, ctx.Err()
+				}
+			}
 			return 0, nil, refused(fmt.Errorf("%w: %w", errUnreachable, err), "could not reach Google; try again")
 		}
 		reasons, _ := googleError(body)
@@ -1010,7 +1018,11 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	// its document in place, and keeps its read.
 	version, _ := f["version"].(string)
 	shown := sha256.Sum256([]byte(doc.name + "\x00" + doc.owner + "\x00" + doc.link))
-	doc.version = "1|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
+	revision := "1"
+	if f["mimeType"] == googleExcelType {
+		revision = "2" // 1 showed the dates of officeEastAsian as numbers
+	}
+	doc.version = revision + "|" + raw + "|" + version + "|" + hex.EncodeToString(shown[:8])
 	listed, _ := f["size"].(string)
 	sizeBytes, _ := strconv.ParseInt(listed, 10, 64)
 	doc.mimeType, _ = f["mimeType"].(string)

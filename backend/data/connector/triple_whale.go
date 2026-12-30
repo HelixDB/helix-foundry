@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"reflect"
@@ -65,6 +66,10 @@ var tripleWhalePage = 10_000
 // minute. Tests raise it.
 var tripleWhalePace = rate.Limit(8)
 
+// tripleWhaleInteractiveTimeout bounds a query a person waits on: the site
+// gives up on the answer after 60 seconds. Tests shorten it.
+var tripleWhaleInteractiveTimeout = 30 * time.Second
+
 const (
 	// tripleWhaleDays are the days before a table was sized that a change read reads again.
 	tripleWhaleDays = 90
@@ -97,7 +102,9 @@ type TripleWhaleSettings struct {
 	Timezone     string `json:"timezone"`
 	HistoryStart string `json:"history_start"`
 	// Campaigns adds the campaign tables, read in full at every sync.
-	Campaigns bool `json:"campaigns,omitempty"`
+	Campaigns  bool `json:"campaigns,omitempty"`
+	OrderCosts bool `json:"order_costs,omitempty"`
+	AdBids     bool `json:"ad_bids,omitempty"`
 }
 
 type tripleWhaleKind struct {
@@ -168,6 +175,7 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 	if settings.Campaigns {
 		tables = append(tables, tripleWhaleCampaignTables()...)
 	}
+	tables = append(tables, tripleWhaleFinanceTables(settings)...)
 	for i, t := range tables {
 		var key []Column
 		for _, name := range t.PrimaryKey {
@@ -193,7 +201,7 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 		defer cancel()
 		for i := range tables {
 			// A hint only: the reads above proved the connection.
-			if strings.HasPrefix(tables[i].Name, tripleWhaleCampaignPrefix) {
+			if tables[i].Name != "daily_spend" && tables[i].Name != "order_attribution" {
 				continue
 			}
 			if rows, err := c.tableRows(counting, tables[i].Name, first, today); err == nil {
@@ -261,7 +269,12 @@ func tripleWhaleAttribution(model string) tripleWhaleReport {
 // selects: rows that tie are the same row, so pages of one report line up.
 func (r tripleWhaleReport) page(offset int) string {
 	columns := 4
-	if r.model != "" {
+	switch r.table {
+	case "ad_bids":
+		columns = 7
+	case "order_costs":
+		columns = 2 + len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
+	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
 	}
 	order := make([]string, columns)
@@ -372,7 +385,23 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 			}
 		}
 	}
+	for table, failure := range c.financeErrors {
+		failer, ok := writers[table].(TableFailer)
+		if !ok {
+			return failure
+		}
+		over := staged[table].over()
+		delete(staged, table)
+		if err := failer.FailTable(&TableLimitError{Message: failure.Error(), Err: failure, Passing: !over}); err != nil {
+			return err
+		}
+	}
 	for name, stage := range staged {
+		if name == "order_costs" || name == "ad_bids" {
+			if err := keepUnwrittenBefore(writers[name], first, "day"); err != nil {
+				return err
+			}
+		}
 		if err := stage.buffer.Flush(); err != nil {
 			return err
 		}
@@ -434,7 +463,8 @@ type tripleWhaleClient struct {
 	pacer     *rate.Limiter
 	s         TripleWhaleSettings
 	// campaignErr ends the campaign report alone: the other tables go on.
-	campaignErr error
+	campaignErr   error
+	financeErrors map[string]error
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -456,6 +486,9 @@ func (c *tripleWhaleClient) readRange(ctx context.Context, first, until time.Tim
 			}
 		}
 		start = next
+	}
+	if err := c.readFinance(ctx, first, until, write, wanted); err != nil {
+		return err
 	}
 	// In three quarters of the time left, so a slow report leaves time to publish.
 	reading := ctx
@@ -625,6 +658,84 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			return nil, errTripleWhaleMoved
 		}
 		row := map[string]any{"shop_id": c.s.ShopID, "day": day, "currency": c.s.Currency, "timezone": c.s.Timezone}
+		if r.table == "ad_bids" {
+			delete(row, "currency")
+			account, channel := tripleWhaleID(input["spend_account"]), tripleWhaleID(input["spend_channel"])
+			adset, ad := tripleWhaleID(input["bid_adset"]), tripleWhaleID(input["bid_ad"])
+			if ad == "" {
+				return nil, tripleWhaleUnread(what, "an ad without its ID")
+			}
+			// The query answers "" for none: anything else unread would be a wrong key.
+			for from, id := range map[string]string{"spend_account": account, "spend_channel": channel, "bid_adset": adset} {
+				if id == "" && input[from] != "" {
+					return nil, tripleWhaleUnread(what, "missing or invalid "+from)
+				}
+			}
+			row["account_id"], row["channel"] = cmp.Or(account, tripleWhaleNone), cmp.Or(channel, tripleWhaleNone)
+			row["adset_id"], row["ad_id"] = cmp.Or(adset, tripleWhaleNone), ad
+			row["ad_bid_amount"], row["adset_bid_amount"] = nil, nil
+			for from, to := range map[string]string{"ad_bid": "ad_bid_amount", "adset_bid": "adset_bid_amount"} {
+				value, exists := input[from]
+				if !exists {
+					return nil, tripleWhaleUnread(what, "missing "+to)
+				}
+				if value != nil {
+					bid := tripleWhaleID(value)
+					if !tripleWhaleCampaignMoney.MatchString(bid) {
+						return nil, tripleWhaleUnread(what, "invalid "+to)
+					}
+					row[to] = bid
+				}
+			}
+			// The report asks only for ads with a bid.
+			if row["ad_bid_amount"] == nil && row["adset_bid_amount"] == nil {
+				return nil, tripleWhaleUnread(what, "an ad without a bid")
+			}
+			key, _ := json.Marshal([]any{day, row["account_id"], row["channel"], row["adset_id"], ad}) // strings always encode
+			rows = append(rows, stored{key: string(key), row: row})
+			continue
+		}
+		if r.table == "order_costs" {
+			order := tripleWhaleID(input["order_id"])
+			if order == "" {
+				return nil, tripleWhaleUnread(what, "an order without its ID")
+			}
+			row["order_id"] = order
+			for _, field := range tripleWhaleOrderFields {
+				value, exists := input[field]
+				row[field] = nil
+				if !exists {
+					return nil, tripleWhaleUnread(what, "missing "+field)
+				}
+				if value != nil {
+					amount, ok := tripleWhaleNumber(value)
+					if !ok {
+						return nil, tripleWhaleUnread(what, "invalid "+field)
+					}
+					row[field] = amount
+				}
+			}
+			for _, field := range tripleWhaleProductFields {
+				name := "products_" + field
+				list, ok := input[name].([]any)
+				if !ok {
+					return nil, tripleWhaleUnread(what, "a product discount that is not an array")
+				}
+				for i, value := range list {
+					if value == nil {
+						continue
+					}
+					amount, ok := tripleWhaleNumber(value)
+					if !ok {
+						return nil, tripleWhaleUnread(what, "a product discount that is not a number")
+					}
+					list[i] = amount
+				}
+				row[name] = list
+			}
+			rows = append(rows, stored{key: order, row: row})
+			continue
+		}
 		if r.model == "" {
 			account, channel := tripleWhaleID(input["spend_account"]), tripleWhaleID(input["spend_channel"])
 			amount, ok := tripleWhaleNumber(input["amount"])
@@ -709,7 +820,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 		if r.model != "" {
 			s.row["touch_key"] = fmt.Sprintf("%s:%d", s.key, seen[s.key])
 		} else if seen[s.key] > 0 {
-			return nil, tripleWhaleUnread(what, "an ad account twice in a day")
+			return nil, tripleWhaleUnread(what, "the same report key twice")
 		}
 		seen[s.key]++
 		out[i] = s.row
@@ -745,16 +856,25 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 }
 
 // query runs sql over the days first to last (inclusive) for the report
-// what names. Its refusals never carry what Triple Whale answered.
+// what names. One that times out is sent once more, so that a slow query
+// doesn't cost a sync the windows it has read; not where a person waits
+// (Interactive). Its refusals never carry what Triple Whale answered.
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
 	body, err := json.Marshal(map[string]any{"shopId": c.s.ShopID, "currency": c.s.Currency, "query": sql,
 		"period": map[string]string{"startDate": first, "endDate": last}})
 	if err != nil {
 		return nil, err
 	}
+	client := c.http
+	_, waiting := ctx.Value(interactiveKey{}).(time.Time)
+	if waiting {
+		short := *client
+		short.Timeout = tripleWhaleInteractiveTimeout
+		client = &short
+	}
 	// The pacer gives up before the deadline does: Triple Whale was never asked.
 	var unpaced error
-	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
+	build := func() (*http.Request, error) {
 		if unpaced = c.pacer.Wait(ctx); unpaced != nil {
 			return nil, unpaced
 		}
@@ -766,7 +886,16 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		req.Header.Set("x-api-key", c.key)
 		readOnly(req)
 		return req, nil
-	})
+	}
+	status, header, raw, err := fetchWithHeader(ctx, client, build)
+	var timeout net.Error
+	if !waiting && ctx.Err() == nil && unpaced == nil && errors.As(err, &timeout) && timeout.Timeout() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryBackoff(0, "")):
+			status, header, raw, err = fetchWithHeader(ctx, client, build)
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()

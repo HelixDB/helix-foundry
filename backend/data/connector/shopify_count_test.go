@@ -8,10 +8,12 @@ import (
 
 type shortSink struct {
 	rowSink
-	why string
+	why       string
+	uncounted bool
 }
 
 func (s *shortSink) Short(why string) { s.why = why }
+func (s *shortSink) Uncounted(bool)   { s.uncounted = true }
 
 // A full read of orders is held against Shopify's count, month by month.
 func TestShopifyOrdersCount(t *testing.T) {
@@ -45,8 +47,8 @@ func TestShopifyOrdersCount(t *testing.T) {
 				map[string]RowWriter{"orders": sink}, noDocuments{}); err != nil {
 				t.Fatal(err)
 			}
-			if len(sink.rows) != 2 || sink.why != tc.want {
-				t.Errorf("%d rows, why = %q, want %q", len(sink.rows), sink.why, tc.want)
+			if uncounted := name == "a count that fails"; len(sink.rows) != 2 || sink.why != tc.want || sink.uncounted != uncounted {
+				t.Errorf("%d rows, why = %q, want %q, uncounted %t", len(sink.rows), sink.why, tc.want, sink.uncounted)
 			}
 		})
 	}

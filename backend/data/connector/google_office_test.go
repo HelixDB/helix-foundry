@@ -445,6 +445,67 @@ func TestGoogleOfficeFormats(t *testing.T) {
 	}
 }
 
+// Excel in Chinese, Japanese and Korean saves its own date formats as an id
+// alone, with no format code in the file.
+func TestGoogleOfficeEastAsianFormats(t *testing.T) {
+	for _, c := range []struct{ id, format, value, want string }{
+		{id: "27", value: "46000", want: "2025-12-09"},
+		{id: "31", value: "46000", want: "2025-12-09"},
+		{id: "36", value: "46000", want: "2025-12-09"},
+		{id: "50", value: "46000", want: "2025-12-09"},
+		{id: "58", value: "46000", want: "2025-12-09"},
+		{id: "32", value: "0.5", want: "12:00"},
+		{id: "33", value: "46000.5", want: "12:00"},
+		// A time in Chinese, a date in Japanese and Korean: nothing of the value is lost.
+		{id: "55", value: "0.5", want: "12:00"},
+		{id: "55", value: "46000", want: "2025-12-09"},
+		{id: "55", value: "46000.5", want: "2025-12-09 12:00"},
+		{id: "26", value: "46000", want: "46000"},
+		{id: "37", value: "46000", want: "46000"},
+		{id: "49", value: "46000", want: "46000"},
+		{id: "59", value: "46000", want: "46000"},
+		// The file's own code wins, an empty one too.
+		{id: "31", format: `formatCode="0.00"`, value: "46000", want: "46000"},
+		{id: "31", format: `formatCode=""`, value: "46000", want: "46000"},
+	} {
+		formats := ""
+		if c.format != "" {
+			formats = `<numFmts><numFmt numFmtId="` + c.id + `" ` + c.format + `/></numFmts>`
+		}
+		book := officeZip(t, map[string]string{
+			"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/></sheets></workbook>`,
+			"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="s.xml"/></Relationships>`,
+			"xl/styles.xml":              `<styleSheet>` + formats + `<cellXfs><xf numFmtId="` + c.id + `"/></cellXfs></styleSheet>`,
+			"xl/s.xml":                   `<worksheet><row><c s="0"><v>` + c.value + `</v></c></row></worksheet>`,
+		})
+		z, err := zip.NewReader(strings.NewReader(book), int64(len(book)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &officeOutput{}
+		if err := sheetText(context.Background(), z, out); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimPrefix(strings.TrimSpace(out.text.String()), "## S\n\n"); got != c.want {
+			t.Errorf("format %s %s shows %s as %q, want %q", c.id, c.format, c.value, got, c.want)
+		}
+	}
+}
+
+// An Excel file read before its built-in date formats were is offered at a new
+// version, so the next full read replaces its text; other files keep theirs.
+func TestGoogleOfficeExcelRevision(t *testing.T) {
+	for mimeType, want := range map[string]string{googleExcelType: "2|", googleSheetType: "1|", googleWordType: "1|", googlePDFType: "1|"} {
+		_, doc, err := googleFile("f", map[string]any{"mimeType": mimeType, "size": "9", "modifiedTime": "2026-11-01T08:00:00Z", "version": "1"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(doc.version, want) {
+			t.Errorf("%s version = %q, want prefix %q", mimeType, doc.version, want)
+		}
+	}
+}
+
 func TestGoogleOfficeUnpackedLimit(t *testing.T) {
 	book := officeBook(`<c t="inlineStr"><is><t>kept</t></is></c>`, map[string]string{
 		"xl/workbook.xml":            `<workbook><sheets><sheet name="S" id="rId1"/><sheet name="Big" id="rId2"/></sheets></workbook>`,

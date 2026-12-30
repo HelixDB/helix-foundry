@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +42,12 @@ func (r whaleRequest) control() bool { return strings.Contains(r.Query, "row_cou
 
 // report is the attribution model the query reads, or "" for spend.
 func (r whaleRequest) report() string {
+	if strings.Contains(r.Query, "products_info.") {
+		return "order_costs"
+	}
+	if strings.Contains(r.Query, "ad_bid_amount") {
+		return "ad_bids"
+	}
 	if strings.Contains(r.Query, "pixel_joined_tvf") {
 		return ""
 	}
@@ -51,6 +59,7 @@ func (r whaleRequest) report() string {
 type fakeWhale struct {
 	rows     map[string][]string
 	replyCap int
+	mu       sync.Mutex // guards requests while a query that timed out is asked again
 	requests []whaleRequest
 	// before, when set, may answer a request itself (true) or change the rows.
 	before func(w http.ResponseWriter, r whaleRequest) bool
@@ -67,7 +76,9 @@ func (f *fakeWhale) kind(t *testing.T) *tripleWhaleKind {
 		if strings.Contains(req.Query, "linear_weight") {
 			t.Errorf("asked for a column Pixel Orders doesn't document: %s", req.Query)
 		}
+		f.mu.Lock()
 		f.requests = append(f.requests, req)
+		f.mu.Unlock()
 		if f.before != nil && f.before(w, req) {
 			return
 		}
@@ -581,6 +592,219 @@ func TestTripleWhaleFullHistoryBudget(t *testing.T) {
 	for _, r := range f.requests {
 		if day := r.Period.StartDate; !strings.HasSuffix(day, "-01") || day[:7] != r.Period.EndDate[:7] {
 			t.Errorf("not a calendar month: %+v", r.Period)
+		}
+	}
+}
+
+func TestTripleWhaleFinanceReports(t *testing.T) {
+	const day = "2026-01-31"
+	const cost = `{"day":"2026-01-31","order_id":"o1","discount_amount":2.5,"discount_amount_for_shipping":0,"discount_amount_for_product":2.5,"fees":"1","handling_fees":null,"products_discount_amount_for_product":[1,1.5],"products_net_discount_amount_for_product":["1",1.5,null]}`
+	const bid = `{"day":"2026-01-31","spend_channel":"search","spend_account":"a","bid_adset":"s","bid_ad":"x","ad_bid":"15","adset_bid":null}`
+	for _, variant := range []string{"default", "enabled", "bad discount", "object discount", "missing bids", "invalid bid", "absent bid", "no bid",
+		"no account in bid", "no channel in bid", "null ad set in bid", "colliding bid", "hidden bid", "hidden ad set bid", "padded bid", "padded ad set bid", "empty account"} {
+		t.Run(variant, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{
+				"First Click": {whaleTouch(day, "o1", "a", "10", "1")},
+				"order_costs": {cost}, "ad_bids": {bid},
+			}}
+			if variant == "bad discount" {
+				f.rows["order_costs"][0] = strings.Replace(cost, "[1,1.5]", "1", 1)
+			}
+			switch variant {
+			case "object discount":
+				f.rows["order_costs"][0] = strings.Replace(cost, "[1,1.5]", `[1,{"email":"x"}]`, 1)
+			case "no account in bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_account":"a",`, "", 1)
+			case "no channel in bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_channel":"search",`, "", 1)
+			case "null ad set in bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"bid_adset":"s"`, `"bid_adset":null`, 1)
+			case "colliding bid":
+				f.rows["ad_bids"] = []string{strings.Replace(bid, `"spend_account":"a"`, `"spend_account":""`, 1),
+					strings.Replace(bid, `"spend_account":"a"`, `"spend_account":"(none)"`, 1)}
+			case "empty account":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"spend_account":"a"`, `"spend_account":""`, 1)
+			case "invalid bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"15"`, "false", 1)
+			case "absent bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `,"adset_bid":null`, "", 1)
+			case "no bid":
+				f.rows["ad_bids"][0] = strings.Replace(bid, `"15"`, "null", 1)
+			}
+			f.before = func(w http.ResponseWriter, r whaleRequest) bool {
+				if r.report() != "ad_bids" {
+					return false
+				}
+				if variant == "missing bids" {
+					w.WriteHeader(http.StatusBadRequest)
+					return true
+				}
+				if r.control() {
+					return false
+				}
+				unread := "bad"
+				if strings.HasPrefix(variant, "padded ") {
+					unread = "\t9"
+				}
+				for column, hidden := range map[string]bool{"ad_bid_amount": variant == "hidden bid" || variant == "padded bid",
+					"adset_bid_amount": variant == "hidden ad set bid" || variant == "padded ad set bid"} {
+					if got := whaleHighest(t, r.Query, column, "9", "15"); got != "15" {
+						t.Errorf("%s: 9 and 15 answer %s", column, got)
+					}
+					if hidden {
+						answer := strings.Replace(bid, `"adset_bid":null`, `"adset_bid":"15"`, 1)
+						field := strings.TrimSuffix(column, "_amount")
+						fmt.Fprintf(w, "[%s]", strings.Replace(answer, fmt.Sprintf(`"%s":"15"`, field),
+							fmt.Sprintf(`"%s":%q`, field, whaleHighest(t, r.Query, column, unread, "15")), 1))
+						return true
+					}
+				}
+				return false
+			}
+			k := f.kind(t)
+			src := whaleSource(day)
+			src.ForSync = true
+			if variant != "default" {
+				src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true,"ad_bids":true}`...)
+			}
+			discovery, err := k.Discover(context.Background(), src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attribution whaleRows
+			var costs, bids failedWhaleRows
+			writers := map[string]RowWriter{"order_attribution": &attribution}
+			for _, table := range discovery.Tables {
+				switch table.Name {
+				case "order_costs":
+					writers[table.Name] = &costs
+				case "ad_bids":
+					writers[table.Name] = &bids
+				}
+			}
+			if err := k.read(context.Background(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0, writers); err != nil {
+				t.Fatal(err)
+			}
+			if len(attribution) != 1 || attribution[0]["discount_amount"] != nil {
+				t.Fatalf("attribution changed: %v", attribution)
+			}
+			var optional bool
+			for _, req := range f.requests {
+				switch req.report() {
+				case "order_costs", "ad_bids":
+					optional = true
+				default:
+					if optional {
+						t.Fatal("base query after optional reports")
+					}
+				}
+			}
+			if variant == "default" {
+				if optional || len(discovery.Tables) != 2 {
+					t.Fatal("optional tables on by default")
+				}
+				return
+			}
+			if strings.HasSuffix(variant, " discount") {
+				if costs.why == nil || len(costs.whaleRows) != 0 {
+					t.Fatalf("invalid discount published: %+v", costs)
+				}
+			} else if costs.why != nil || len(costs.whaleRows) != 1 || costs.whaleRows[0]["discount_amount"] != json.Number("2.5") ||
+				!reflect.DeepEqual(costs.whaleRows[0]["products_net_discount_amount_for_product"], []any{json.Number("1"), json.Number("1.5"), nil}) {
+				t.Fatalf("costs not published: %+v", costs)
+			}
+			if strings.HasSuffix(variant, " bid") || variant == "missing bids" {
+				if bids.why == nil || len(bids.whaleRows) != 0 {
+					t.Fatalf("%s published: %+v", variant, bids)
+				}
+			} else if bids.why != nil || len(bids.whaleRows) != 1 || bids.whaleRows[0]["ad_bid_amount"] != "15" {
+				t.Fatalf("bids not published: %+v", bids)
+			}
+		})
+	}
+}
+
+// An order's costs are one row, so an order in two months, or more orders than
+// a table may hold, fails order_costs alone.
+func TestTripleWhaleOrderCostsRefused(t *testing.T) {
+	cost := func(day, order string) string {
+		return fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":0,"handling_fees":0,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1]}`, day, order)
+	}
+	for _, tc := range []struct {
+		name, second string
+		maxRows      int64
+		passing      bool
+	}{
+		{"an order in two months", "o1", 0, true},
+		{"over the table's limit", "o2", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeWhale{rows: map[string][]string{
+				"First Click": {whaleTouch("2026-01-31", "o1", "a", "10", "1")},
+				"order_costs": {cost("2026-01-31", "o1"), cost("2026-02-01", tc.second)},
+			}}
+			src := whaleSource("2026-01-31")
+			src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
+			src.Limits.MaxRows = tc.maxRows
+			var attribution whaleRows
+			var costs failedWhaleRows
+			if err := f.kind(t).read(context.Background(), src, time.Date(2026, 2, 1, 16, 0, 0, 0, time.UTC), 0,
+				map[string]RowWriter{"order_attribution": &attribution, "order_costs": &costs}); err != nil {
+				t.Fatal(err)
+			}
+			if len(attribution) != 1 || costs.why == nil || costs.why.Passing != tc.passing || len(costs.whaleRows) != 0 {
+				t.Fatalf("%d attribution rows, costs %+v", len(attribution), costs)
+			}
+		})
+	}
+}
+
+// whaleHighest is the value a bids query's argMax picks for column, ranked as
+// Triple Whale's SQL ranks it: text that is no number is 0, or first of all
+// where the query checks it.
+func whaleHighest(t *testing.T, query, column string, values ...string) string {
+	t.Helper()
+	i := strings.Index(query, "argMax("+column+",")
+	if i < 0 || !strings.Contains(query[i:], "toFloat64OrZero(") {
+		t.Fatalf("%s must compare numerically: %s", column, query)
+	}
+	rank, _, _ := strings.Cut(query[i:], " AS ")
+	checked := regexp.MustCompile(`^argMax\(\w+, if\(match\(.*, '([^']+)'\), toFloat64OrZero\(.*\), inf\)\)$`).FindStringSubmatch(rank)
+	best, top := "", math.Inf(-1)
+	for _, value := range values {
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			n = 0
+		}
+		text := value
+		if strings.Contains(rank, "trimBoth(") {
+			text = strings.Trim(value, " ") // ClickHouse trims spaces alone
+		}
+		if checked != nil && !regexp.MustCompile(checked[1]).MatchString(text) {
+			n = math.Inf(1)
+		}
+		if n > top {
+			best, top = value, n
+		}
+	}
+	return best
+}
+
+// Every bid the row check refuses outranks a readable one, so none is hidden.
+func TestTripleWhaleUnreadableBidsRankFirst(t *testing.T) {
+	for _, value := range []string{"", "bad", "nan", "inf", "-inf", "\t9", " 9", "9\n", "1e999", "0x20", "1.", ".5", "1_000", "1,5", "15 EUR", "+1"} {
+		if tripleWhaleCampaignMoney.MatchString(value) {
+			t.Errorf("%q reads as a bid", value)
+		}
+		for _, column := range []string{"ad_bid_amount", "adset_bid_amount"} {
+			if got := whaleHighest(t, tripleWhaleAdBids.query, column, value, "15"); got != value {
+				t.Errorf("%s: %q hidden by %s", column, value, got)
+			}
+		}
+	}
+	for _, value := range []string{"0", "-1", "14.5", "1e1"} {
+		if got := whaleHighest(t, tripleWhaleAdBids.query, "ad_bid_amount", value, "15"); got != "15" {
+			t.Errorf("%q outranks 15", value)
 		}
 	}
 }

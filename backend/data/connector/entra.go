@@ -155,9 +155,10 @@ type entraCall struct {
 }
 
 // send sends one request to target with the token each attempt holds. It
-// retries a 429 or a 5xx after Retry-After, and a 401 once, at once, under a
-// new token. A rate limit that outlasts the retries is refused (throttled);
-// no answer is unreachable.
+// retries a 429 or a 5xx after Retry-After, a dropped connection (resend),
+// and a 401 once, at once, under a new token: every request only reads. A
+// rate limit that outlasts the retries is refused (throttled); no answer is
+// unreachable.
 func (c entraCall) send(ctx context.Context, method, target string, payload []byte) (int, http.Header, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
@@ -180,6 +181,7 @@ func (c entraCall) send(ctx context.Context, method, target string, payload []by
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		readOnly(req)
 		status, header, body, err := func() (int, http.Header, []byte, error) {
 			res, err := c.http.Do(req)
 			if err != nil {
@@ -193,6 +195,12 @@ func (c entraCall) send(ctx context.Context, method, target string, payload []by
 		case ctx.Err() != nil:
 			return 0, nil, nil, ctx.Err()
 		case err != nil:
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return 0, nil, nil, ctx.Err()
+			}
 			return 0, nil, nil, c.unreachable(err)
 		case status == http.StatusUnauthorized && rejected == "" && (c.refreshOnce || attempt < maxRetries):
 			rejected = token
