@@ -569,6 +569,26 @@ func (s *mysqlDB) GetFoundryLoad(ctx context.Context, ontologyID, id string) (*m
 WHERE l.id=? AND l.ontology_id=?`, id, ontologyID))
 }
 
+// ListFoundryLoadsByID returns, by id, those of the loads that exist,
+// deleted ones too; naming none reads nothing.
+func (s *mysqlDB) ListFoundryLoadsByID(ctx context.Context, ids []string) (map[string]*model.FoundryLoad, error) {
+	if len(ids) == 0 {
+		return map[string]*model.FoundryLoad{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryLoadColumns+foundryLoadFrom+`
+WHERE l.id IN (`+idPlaceholders(len(ids))+`)`, toAnySlice(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, func(row rowScanner) (string, *model.FoundryLoad, error) {
+		load, err := scanFoundryLoad(row)
+		if err != nil {
+			return "", nil, err
+		}
+		return load.ID, load, nil
+	})
+}
+
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
 // first. Retention keeps them few: the current load, one to roll back to and
 // the newest others up to foundry.graph.retain_loads (retainFoundryLoads),

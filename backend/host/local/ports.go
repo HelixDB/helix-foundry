@@ -22,6 +22,7 @@ type Directory interface {
 	Workspace(ctx context.Context, id string) (directory.Workspace, error)
 	Project(ctx context.Context, id string) (directory.Project, error)
 	Tenant(ctx context.Context, id string) (directory.Tenant, error)
+	TenantsByID(ctx context.Context, ids []string) ([]directory.Tenant, error)
 }
 
 var _ Directory = (*directory.Store)(nil)
@@ -41,10 +42,34 @@ func (d Databases) Get(ctx context.Context, tenantID string) (ports.Database, er
 	if err != nil {
 		return ports.Database{}, err
 	}
+	return database(t), nil
+}
+
+// queryLimit is the rate an install gives every database's readers. No
+// gateway stands before its HelixDB, and the directory's reads have no limit
+// of their own, so this only keeps one open page from asking of the machine
+// more than it can read at once: the rate of the largest hosted plan.
+var queryLimit = ports.QueryLimit{RequestsPerSecond: 20, Burst: 40}
+
+func (d Databases) List(ctx context.Context, tenantIDs []string) (map[string]ports.Database, error) {
+	tenants, err := d.Directory.TenantsByID(ctx, tenantIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]ports.Database, len(tenants))
+	for _, t := range tenants {
+		db, limit := database(t), queryLimit
+		db.QueryLimit = &limit
+		out[t.ID] = db
+	}
+	return out, nil
+}
+
+func database(t directory.Tenant) ports.Database {
 	return ports.Database{
 		TenantID: t.ID, WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID, Name: t.Name,
 		Deleted: t.DeletedAt != nil, Retired: t.Status == directory.StatusDeleted,
-	}, nil
+	}
 }
 
 // Live is the database unless it is absent or deleted (NotFound) or its

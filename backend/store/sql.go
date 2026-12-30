@@ -87,6 +87,21 @@ func idPlaceholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
+// mapRows scans every row of rows with scan into a map by the key scan
+// returns, then closes rows.
+func mapRows[T any](rows *sql.Rows, scan func(rowScanner) (string, T, error)) (map[string]T, error) {
+	defer rows.Close()
+	out := map[string]T{}
+	for rows.Next() {
+		key, v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = v
+	}
+	return out, rows.Err()
+}
+
 func toAnySlice(ids []string) []any {
 	out := make([]any, len(ids))
 	for i, id := range ids {

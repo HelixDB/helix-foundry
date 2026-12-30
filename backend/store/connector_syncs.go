@@ -182,6 +182,30 @@ func (s *mysqlDB) GetConnectorSync(ctx context.Context, workspaceID, id string) 
 FROM connector_syncs WHERE id=? AND workspace_id=?`, id, workspaceID))
 }
 
+// ListLatestConnectorSyncs returns, by connector, the newest sync of each of
+// the workspace's connectors named that has one; naming none reads nothing.
+// Each newest is one entry of connector_syncs_history_idx, however many
+// syncs the connector has had.
+func (s *mysqlDB) ListLatestConnectorSyncs(ctx context.Context, workspaceID string, connectorIDs []string) (map[string]*model.ConnectorSync, error) {
+	if len(connectorIDs) == 0 {
+		return map[string]*model.ConnectorSync{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorSyncColumns+`
+FROM (SELECT (SELECT n.id FROM connector_syncs n WHERE n.connector_id = c.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS latest_id
+      FROM connectors c WHERE c.workspace_id=? AND c.id IN (`+idPlaceholders(len(connectorIDs))+`)) latest
+JOIN connector_syncs ON connector_syncs.id = latest.latest_id`, append([]any{workspaceID}, toAnySlice(connectorIDs)...)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, func(row rowScanner) (string, *model.ConnectorSync, error) {
+		sync, err := scanConnectorSync(row)
+		if err != nil {
+			return "", nil, err
+		}
+		return sync.ConnectorID, sync, nil
+	})
+}
+
 // ListConnectorSyncs returns a connector's syncs, newest first.
 func (s *mysqlDB) ListConnectorSyncs(ctx context.Context, workspaceID, connectorID string, limit int) ([]*model.ConnectorSync, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+connectorSyncColumns+`
@@ -980,6 +1004,24 @@ func (s *mysqlDB) ListConnectorChangeBatches(ctx context.Context, workspaceID, s
 WHERE b.workspace_id=? AND b.sync_id=? ORDER BY b.table_name`, workspaceID, syncID)
 }
 
+// ListChangeBatchesOfSyncs returns, by sync, the batches each of the
+// workspace's syncs named recorded, by table; naming none reads nothing.
+func (s *mysqlDB) ListChangeBatchesOfSyncs(ctx context.Context, workspaceID string, syncIDs []string) (map[string][]*model.ConnectorChangeBatch, error) {
+	out := map[string][]*model.ConnectorChangeBatch{}
+	if len(syncIDs) == 0 {
+		return out, nil
+	}
+	batches, err := s.queryChangeBatches(ctx, "SELECT "+changeBatchColumns+` FROM connector_change_batches b
+WHERE b.workspace_id=? AND b.sync_id IN (`+idPlaceholders(len(syncIDs))+`) ORDER BY b.table_name`, append([]any{workspaceID}, toAnySlice(syncIDs)...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range batches {
+		out[b.SyncID] = append(out[b.SyncID], b)
+	}
+	return out, nil
+}
+
 // ListConnectorChangeBatchesAfter returns the table's batches numbered after
 // afterSeq up to toSeq, by seq, through the table's unique seq key.
 func (s *mysqlDB) ListConnectorChangeBatchesAfter(ctx context.Context, workspaceID, connectorID, table string, afterSeq, toSeq int64) (
@@ -1064,16 +1106,28 @@ WHERE id=? AND status='running' AND lease_owner=? FOR UPDATE`, syncID, workerID)
 	return nil
 }
 
+// ListConnectorTables returns a connector's synced tables, by name.
 func (s *mysqlDB) ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error) {
+	tables, err := s.ListTablesOfConnectors(ctx, workspaceID, []string{connectorID})
+	return tables[connectorID], err
+}
+
+// ListTablesOfConnectors returns, by connector, the synced tables of each of
+// the workspace's connectors named, by name; naming none reads nothing.
+func (s *mysqlDB) ListTablesOfConnectors(ctx context.Context, workspaceID string, connectorIDs []string) (map[string][]*model.ConnectorTable, error) {
+	out := map[string][]*model.ConnectorTable{}
+	if len(connectorIDs) == 0 {
+		return out, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
   content_digest, change_seq, reconciled_at, source_scope
-FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_name`, connectorID, workspaceID)
+FROM connector_tables WHERE connector_id IN (`+idPlaceholders(len(connectorIDs))+`) AND workspace_id=? ORDER BY table_name`,
+		append(toAnySlice(connectorIDs), workspaceID)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*model.ConnectorTable
 	for rows.Next() {
 		var t model.ConnectorTable
 		var columns, primaryKey, foreignKeys string
@@ -1086,7 +1140,7 @@ FROM connector_tables WHERE connector_id=? AND workspace_id=? ORDER BY table_nam
 		if reconciled.Valid {
 			t.ReconciledAt = &reconciled.Time
 		}
-		out = append(out, &t)
+		out[t.ConnectorID] = append(out[t.ConnectorID], &t)
 	}
 	return out, rows.Err()
 }

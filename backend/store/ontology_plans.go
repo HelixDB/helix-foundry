@@ -114,6 +114,47 @@ func (s *mysqlDB) LiveOntologyPlan(ctx context.Context, ontologyID string) (*mod
 FROM foundry_ontology_plans WHERE live_key=?`, ontologyID))
 }
 
+// ListLiveOntologyPlans returns, by ontology, the live plan
+// (LiveOntologyPlan) of each of ontologyIDs that has one; naming none reads
+// nothing.
+func (s *mysqlDB) ListLiveOntologyPlans(ctx context.Context, ontologyIDs []string) (map[string]*model.OntologyPlan, error) {
+	if len(ontologyIDs) == 0 {
+		return map[string]*model.OntologyPlan{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+ontologyPlanColumns+`
+FROM foundry_ontology_plans WHERE live_key IN (`+idPlaceholders(len(ontologyIDs))+`)`, toAnySlice(ontologyIDs)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, func(row rowScanner) (string, *model.OntologyPlan, error) {
+		p, err := scanOntologyPlan(row)
+		if err != nil {
+			return "", nil, err
+		}
+		return p.OntologyID, p, nil
+	})
+}
+
+// ListPlanStepEntries returns, by plan, the entry (of the plan's Entries)
+// the newest step of each of planIDs drafts (ListPlanSteps' last); a plan
+// with no step is left out, and naming none reads nothing.
+func (s *mysqlDB) ListPlanStepEntries(ctx context.Context, planIDs []string) (map[string]int, error) {
+	if len(planIDs) == 0 {
+		return map[string]int{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT newest.plan_id, JSON_EXTRACT(g.input, '$.plan.entry')
+FROM (SELECT p.id AS plan_id,
+        (SELECT n.id FROM foundry_ontology_generations n WHERE n.plan_id = p.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS step_id
+      FROM foundry_ontology_plans p WHERE p.id IN (`+idPlaceholders(len(planIDs))+`)) newest
+JOIN foundry_ontology_generations g ON g.id = newest.step_id`, toAnySlice(planIDs)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, func(row rowScanner) (planID string, entry int, err error) {
+		return planID, entry, row.Scan(&planID, &entry)
+	})
+}
+
 // UpdateOntologyPlan replaces a proposed plan's subgraphs and estimate if
 // its revision is still edit.Revision, and returns it as stored.
 // ErrConflict means it moved on (another edit, a confirm, a cancel);

@@ -71,12 +71,30 @@ func (s *connectorStore) CancelConnectorSync(_ context.Context, workspaceID, id 
 	return nil, foundrystore.ErrNotFound
 }
 
-func (s *connectorStore) ListConnectorChangeBatches(_ context.Context, workspaceID, syncID string) ([]*foundrymodel.ConnectorChangeBatch, error) {
-	var out []*foundrymodel.ConnectorChangeBatch
+func (s *connectorStore) ListChangeBatchesOfSyncs(_ context.Context, workspaceID string, syncIDs []string) (map[string][]*foundrymodel.ConnectorChangeBatch, error) {
+	out := map[string][]*foundrymodel.ConnectorChangeBatch{}
 	for _, b := range s.batches {
-		if b.WorkspaceID == workspaceID && b.SyncID == syncID {
-			out = append(out, b)
+		if b.WorkspaceID == workspaceID && slices.Contains(syncIDs, b.SyncID) {
+			out[b.SyncID] = append(out[b.SyncID], b)
 		}
+	}
+	return out, nil
+}
+
+func (s *connectorStore) ListLatestConnectorSyncs(ctx context.Context, workspaceID string, connectorIDs []string) (map[string]*foundrymodel.ConnectorSync, error) {
+	out := map[string]*foundrymodel.ConnectorSync{}
+	for _, id := range connectorIDs {
+		if syncs, _ := s.ListConnectorSyncs(ctx, workspaceID, id, 1); len(syncs) > 0 {
+			out[id] = syncs[0]
+		}
+	}
+	return out, nil
+}
+
+func (s *connectorStore) ListTablesOfConnectors(ctx context.Context, workspaceID string, connectorIDs []string) (map[string][]*foundrymodel.ConnectorTable, error) {
+	out := map[string][]*foundrymodel.ConnectorTable{}
+	for _, id := range connectorIDs {
+		out[id], _ = s.ListConnectorTables(ctx, workspaceID, id)
 	}
 	return out, nil
 }
