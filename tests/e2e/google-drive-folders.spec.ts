@@ -123,7 +123,7 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
   await expect(edit.getByText(/Saving moves/)).toHaveCount(0);
   await perFolder.uncheck();
   await expect(edit.getByText(/Saving moves/)).toHaveText(
-    "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the new sets. Anyone given only a PDF set in Settings › Access needs the new ones too.",
+    "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the PDFs set. Anyone given only a folder’s set in Settings › Access needs the PDFs set too.",
   );
   await perFolder.check();
   await expect(edit.getByText(/Saving moves/)).toHaveCount(0);

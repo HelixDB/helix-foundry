@@ -1411,12 +1411,8 @@ export function ConnectionForm({
             {resets && (
               <p className="span2 muted small" role="status">
                 {drive?.pdfSetPerFolder
-                  ? "Saving moves this connection’s PDFs out of its PDFs set and into a new set for each folder."
-                  : "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set."}{" "}
-                Ontologies that read these PDFs lose them when they next load or
-                refresh, until you draft a version that reads the new sets.
-                Anyone given only a PDF set in Settings › Access needs the new
-                ones too.
+                  ? "Saving moves this connection’s PDFs out of its PDFs set and into a new set for each folder. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the new sets. Anyone given only the PDFs set in Settings › Access needs the new ones too."
+                  : "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the PDFs set. Anyone given only a folder’s set in Settings › Access needs the PDFs set too."}
               </p>
             )}
           </>
