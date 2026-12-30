@@ -5514,6 +5514,47 @@ describe("testing and creating", () => {
     ).toBe("Databricks connectors need Foundry Pro");
   });
 
+  // A catalog with metric views lists their definitions as three tables of
+  // their own names, chosen beside the catalog's own and never warned of.
+  it("lists a Databricks workspace's metric views", () => {
+    const test = (extra: object = {}) =>
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: {
+            databricks: {
+              workspaceUrl: "https://dbc-1.cloud.databricks.com",
+              warehouseId: "abcdef0123456789",
+              catalogs: ["metrics"],
+              token: { token: "dapi0123456789abcdef" },
+              ...extra,
+            },
+          },
+        }),
+      ).discovery;
+    const all = test();
+    expect(all.tables.slice(-3).map((t: any) => t.name)).toEqual([
+      "metric_views",
+      "metric_view_measures",
+      "metric_view_dimensions",
+    ]);
+    expect(
+      all.tables.find((t: any) => t.name === "metric_view_measures"),
+    ).toMatchObject({
+      primaryKey: ["metric_view", "name"],
+      foreignKeys: [
+        {
+          column: "metric_view",
+          referencedTable: "metric_views",
+          referencedColumn: "name",
+        },
+      ],
+    });
+    expect(all.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    expect(
+      test({ tables: ["Metric_Views", "metric_view_measures"] }).warnings,
+    ).toEqual([]);
+  });
+
   // SAP HANA takes SAP HANA Cloud Central's endpoint, folds names as SAP
   // HANA does, refuses No TLS for SAP HANA Cloud, and has its own words for
   // a refused login (a rejected credential), a user whose initial password
