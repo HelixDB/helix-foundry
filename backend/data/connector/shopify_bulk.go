@@ -107,6 +107,7 @@ func shopifyDayAfter(field string) func(time.Time) string {
 
 // shopifyRecent is how far back payouts and balance transactions are read
 // again: a pending one is paid within days, and nothing marks the change.
+// One that changes later is read again by the daily reconcile.
 const shopifyRecent = 30 * 24 * time.Hour
 
 // shopifyAgreementFields are what an agreement selects: its reason and
