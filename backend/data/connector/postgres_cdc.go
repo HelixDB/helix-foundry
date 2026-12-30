@@ -565,12 +565,15 @@ func (l *postgresLog) fetchBatch(ctx context.Context, conn *pgx.Conn, query, tab
 }
 
 // fetchQuery reads rows by primary key from text arrays, one per key column.
-// The key is cast to the column's own type, length included (a bare CHAR is
-// CHAR(1)), so the lookup uses the key's index and the key's JSON matches the
-// row's. Empty when a key column is gone.
+// The key is cast to the column's own type, so the lookup uses the key's
+// index and the key's JSON matches the row's. The type is named without a
+// length (-1, not NULL, which names CHAR and BIT as one character long): the
+// column may have been narrowed since the key was logged, and a cast to its
+// length now would cut, round or refuse the key. Empty when a key column is
+// gone.
 func fetchQuery(ctx context.Context, conn *pgx.Conn, schema string, t Table) (string, error) {
 	types := map[string]string{}
-	err := pgRows(ctx, conn, `SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+	err := pgRows(ctx, conn, `SELECT attname, format_type(atttypid, -1) FROM pg_attribute
 WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped`, []any{pgx.Identifier{schema, t.Name}.Sanitize()},
 		func(r pgx.Rows) error {
 			var name, typ string
