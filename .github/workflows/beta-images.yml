@@ -1,0 +1,133 @@
+# The beta: dev's images, published once dev has had no push for two hours, so
+# an hour of merges is one build, as the moving tag :beta and, for good, as
+# :beta-<the commit's first 12 digits>, of ghcr.io/helixdb/foundry, foundry-site
+# and foundry-site-team. local/beta.env runs them (local/README.md, "The beta").
+# They are built and started as a release's are, by the same workflows; CI's
+# other tests of the commit don't hold them back.
+#
+# The wait is the wait timer of the repository's `beta` environment (Settings ›
+# Environments, 120 minutes), which holds no runner. Each push's run waits its
+# own two hours, then ends there if a later push has one. An admin starts a
+# waiting run at once from its page.
+#
+# The three move one right after another, so a site doesn't run beside another
+# commit's API: none is tagged until all are built and started, and until the
+# ontology agent local/beta.env names speaks the agent contract the backend was
+# built with. A contract change on dev therefore needs its agent published and
+# named there; until then this fails and :beta stays at the last three that work.
+#
+# Neither :latest nor a version is ever written here: those are releases'.
+name: Beta images
+
+on:
+  push:
+    branches: [dev]
+    # What neither image holds. Not every *.md: the sample company's documents
+    # are the site's.
+    paths-ignore:
+      - "**/README.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "deploy/**"
+      - "tests/**"
+
+permissions:
+  contents: read
+
+jobs:
+  quiet:
+    name: Wait for dev to go quiet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: beta
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      # The agent to run beside, or nothing when a later push has its own run.
+      image: ${{ steps.pick.outputs.image }}
+    steps:
+      - id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/beta-images.yml/runs?branch=dev&event=push&per_page=1" --jq '.workflow_runs[0].run_number')
+          [[ "$newest" =~ ^[0-9]+$ ]] || { echo "GitHub named no run of this workflow" >&2; exit 1; }
+          if ((newest > GITHUB_RUN_NUMBER)); then
+            echo "Run $newest is of a later push: it publishes the beta" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.newest.outputs.yes
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: local/beta.env
+          sparse-checkout-cone-mode: false
+      - id: pick
+        if: steps.newest.outputs.yes
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/^FOUNDRY_AGENT_IMAGE=//p' local/beta.env)
+          [[ "$image" == ghcr.io/helixdb/ontology-agent:*@sha256:* ]] || { echo "local/beta.env must name the ontology agent by tag and digest" >&2; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+  # A called workflow may ask for no more than its caller grants, its skipped
+  # jobs included: their publish jobs, a release's alone, write packages.
+  backend:
+    name: Backend
+    needs: [quiet]
+    if: needs.quiet.outputs.image
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/foundry-image.yml
+    with:
+      agent_image: ${{ needs.quiet.outputs.image }}
+      beta: true
+
+  site:
+    name: Site
+    needs: [quiet]
+    if: needs.quiet.outputs.image
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/site-image.yml
+    with:
+      beta: true
+
+  publish:
+    name: Publish the beta
+    needs: [backend, site]
+    # One at a time. publish-beta.sh keeps an older commit, as a re-run's is,
+    # from moving :beta back.
+    concurrency:
+      group: beta-images
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: scripts/publish-beta.sh
+          sparse-checkout-cone-mode: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tested-image-*
+          path: tested-images
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          scripts/publish-beta.sh ghcr.io/helixdb "$GITHUB_SHA" tested-images
