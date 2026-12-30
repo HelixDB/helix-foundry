@@ -790,6 +790,37 @@ describe("mock source grants", () => {
       ).toBeUndefined();
     });
 
+    it("is told of the days and shortfalls of the tables it reads alone", async () => {
+      const { load } = await loaded();
+      const short = {
+        period: "2026-08",
+        countedTable: "customers",
+        sourceCount: "12",
+        readCount: "0",
+      };
+      Object.assign(config, {
+        loadCoverage: {
+          customers: {
+            coveredFrom: "2026-07-01",
+            coveredThrough: "2026-11-30",
+            short: [short, { ...short, countedTable: "invoices" }],
+          },
+          invoices: { coveredFrom: "2026-01-01", coveredThrough: "2026-11-30" },
+        },
+      });
+      await grant(user("usr_eve"), [customersTable]);
+      const sources = (await eve("GET", `${O}/loads/${load}`)).body.load
+        .sources as wfe.FoundryLoadSource[];
+      expect(sources).toHaveLength(1);
+      expect(sources[0]).toMatchObject({
+        table: "customers",
+        coveredFrom: "2026-07-01",
+        coveredThrough: "2026-11-30",
+        short: [short, { period: "2026-08" }],
+      });
+      expect(sources[0]!.short![1]).toEqual({ period: "2026-08" });
+    });
+
     it("reads only what it holds, and can't filter or count the rest", async () => {
       Object.assign(config, { invoiceOnlyCustomers: 90 });
       const { load } = await loaded();

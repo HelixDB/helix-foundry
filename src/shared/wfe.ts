@@ -4614,6 +4614,24 @@ export type FoundryLoadSource = {
   // The sync that wrote it, and when it finished; unset when not recorded.
   syncId?: string;
   syncedAt?: string | null;
+  // The first and last days (YYYY-MM-DD, both included) Helix asked the
+  // source for, not a promise that the source had delivered everything by
+  // then. Both empty when unknown.
+  coveredFrom?: string;
+  coveredThrough?: string;
+  // The periods its source counted more rows of than Helix read.
+  short?: FoundryLoadShortfall[];
+};
+
+/** v1FoundryLoadShortfall: a period a table is short of rows in. */
+export type FoundryLoadShortfall = {
+  // "2026-10", or "before 2026-10".
+  period?: string;
+  // The table whose rows were counted, and (int64) how many the source has
+  // and Helix read; all unset for a grantee who can't read that table.
+  countedTable?: string;
+  sourceCount?: string;
+  readCount?: string;
 };
 
 /**
