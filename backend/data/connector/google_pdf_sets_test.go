@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 )
 
 // googlePerFolder is googleSource reading only folders, with a PDF set for each.
@@ -186,6 +189,20 @@ func TestGooglePDFSets(t *testing.T) {
 			t.Fatalf("Discover = (%s, %v)", d.Settings, err)
 		}
 	})
+	t.Run("goes by the id Drive gives a folder named by its alias root", func(t *testing.T) {
+		routes := googleProbed(t)
+		routes["/drive/v3/files/root"] = googleFolderRoute(t, googleTreeRoot)
+		routes["/drive/v3/files/0Amy"] = googleFolderRoute(t, googleTreeRoot)
+		routes["/drive/v3/files/top"] = googleFolderRoute(t, `,"name":"Inbox"`)
+		// Named by both, it is one folder.
+		src := googlePerFolder("top", "root", "0Amy")
+		for _, src.ForSync = range []bool{false, true} {
+			d, err := googleAt(t, &googleWorkspace{routes: routes}).Discover(ctx, src)
+			if err != nil || names(t, d) != "map[0Amy:My Drive top:Inbox]" || !strings.Contains(string(d.Settings), `"folder_ids":["top","0Amy"]`) {
+				t.Fatalf("Discover = (%s, %v)", d.Settings, err)
+			}
+		}
+	})
 	t.Run("asks for no names with one set", func(t *testing.T) {
 		routes := googleProbed(t)
 		routes["/drive/v3/files/top"] = googleFolderRoute(t, `,"name":"Inbox"`)
@@ -194,6 +211,9 @@ func TestGooglePDFSets(t *testing.T) {
 		}
 	})
 }
+
+// googleTreeRoot is googleTree's My Drive itself, which Drive also calls root.
+const googleTreeRoot = `{"id":"0Amy","name":"My Drive","mimeType":"` + googleFolderType + `"}`
 
 // googlePDFTree is googleTree's My Drive with a PDF in each folder: Top
 // holds Sub, which holds Deep, and Other is beside Top. One PDF, from when
@@ -244,6 +264,101 @@ func TestGooglePDFSetsFullRead(t *testing.T) {
 				t.Fatalf("puts = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// My Drive's own folder, named by Drive's alias root, keeps the PDFs in it
+// through a full read and the change reads after it, with a set for each
+// folder or one for them all.
+func TestGooglePDFSetsOfMyDrive(t *testing.T) {
+	ctx := context.Background()
+	files := []Table{{Name: "files"}}
+	for name, tc := range map[string]struct {
+		src  Source
+		puts string // the one set said as the first folder's
+	}{
+		"a set for each folder": {googlePerFolder("root", "sub"), "[docs docOther docs docTop pdfs:root pBoth pdfs:root pOther pdfs:root pTop pdfs:sub pDeep pdfs:sub pSub]"},
+		"one set":               {googleScoped("root", "sub"), "[docs docOther docs docTop pdfs:root pBoth pdfs:root pOther pdfs:root pTop pdfs:root pDeep pdfs:root pSub]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes := googlePDFTreeRoutes(t)
+			maps.Copy(routes, googleProbed(t))
+			tree, about := googleTreeRoute(t, map[string][]string{"user": googlePDFTree()}), routes["/drive/v3/files"]
+			routes["/drive/v3/files"] = func(r *http.Request) (int, string) {
+				if r.URL.Query().Get("q") == "" {
+					return about(r)
+				}
+				return tree(r)
+			}
+			routes["/drive/v3/files/root"] = googleFolderRoute(t, googleTreeRoot)
+			routes["/drive/v3/files/0Amy"] = googleFolderRoute(t, googleTreeRoot)
+			routes["/drive/v3/files/pNew"] = func(*http.Request) (int, string) { return http.StatusOK, "%PDF-1.7 new" }
+			routes["/drive/v3/drives"] = googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`})
+			routes["/drive/v3/changes/startPageToken"] = googleStartRoute(t, map[string]string{"": "100"})
+			routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{"": {"100": `{"changes":[{"fileId":"pNew","file":` +
+				googleChangeFile("pNew", "application/pdf", "2026-10-29T08:00:00Z", "5", `,"parents":["0Amy"],"size":"9"`) + `}],"newStartPageToken":"101"}`}})
+			k, src := googleAt(t, &googleWorkspace{routes: routes}), tc.src
+			src.ForSync = true
+			d, err := k.Discover(ctx, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// As a sync goes on from what Discover settled.
+			if d.Settings != nil {
+				src.Settings = d.Settings
+			}
+			start, err := k.Start(ctx, src, files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs := &granolaDocs{want: map[string]bool{"docs": true}}
+			for _, s := range googlePDFStreamsOf(src) {
+				docs.want[s.Name] = true
+			}
+			if _, err := k.SyncPass(ctx, src, files, map[string]RowWriter{"files": &rowSink{}}, docs); err != nil {
+				t.Fatal(err)
+			}
+			if got := googleNamed(src, []string{"root", "sub"}, docs.putNames()); !samePairs(got, tc.puts) {
+				t.Fatalf("puts = %s, want %s", got, tc.puts)
+			}
+			changes := &googleChanges{}
+			if _, err := k.Changes(ctx, src, files, start.Cursor, changes); err != nil {
+				t.Fatal(err)
+			}
+			if got := googleNamed(src, []string{"root", "sub"}, changes.offers); !strings.Contains(got, "pdfs:root pNew ") || len(changes.resets) != 0 {
+				t.Fatalf("offers = %s, resets = %v", got, changes.resets)
+			}
+		})
+	}
+}
+
+// A PDF in none of the folders the read listed, as one whose folder is
+// moved as it goes, is in no set, and the log says so once.
+func TestGooglePDFSetsUnplaced(t *testing.T) {
+	routes := googlePDFTreeRoutes(t)
+	tree := routes["/drive/v3/files"]
+	routes["/drive/v3/files"] = func(r *http.Request) (int, string) {
+		status, body := tree(r)
+		return status, strings.NewReplacer(`"parents":["sub"],"modified`, `"parents":["moved"],"modified`,
+			`"parents":["deep"],"modified`, `"parents":["moved"],"modified`).Replace(body)
+	}
+	var logs bytes.Buffer
+	src := googlePerFolder("top")
+	docs := &granolaDocs{want: map[string]bool{googlePDFStreamsOf(src)[0].Name: true}}
+	sink := &rowSink{}
+	if _, err := googleAt(t, &googleWorkspace{routes: routes}).SyncPass(log.Into(context.Background(), log.NewWith(&logs, "json", "info")),
+		src, []Table{{Name: "files"}}, map[string]RowWriter{"files": sink}, docs); err != nil {
+		t.Fatal(err)
+	}
+	if got := googleNamed(src, []string{"top"}, docs.putNames()); !samePairs(got, "[pdfs:top pTop]") {
+		t.Fatalf("puts = %s", got)
+	}
+	// Their rows stay.
+	if n := len(slices.DeleteFunc(sink.rows, func(r map[string]any) bool { return r["parent_id"] != "moved" })); n != 2 {
+		t.Fatalf("%d rows of the PDFs left out", n)
+	}
+	if said := logs.String(); strings.Count(said, "PDFs are left out of the read") != 1 || !strings.Contains(said, `"pdfs":2,"first":"pSub"`) {
+		t.Fatalf("logs = %s", said)
 	}
 }
 

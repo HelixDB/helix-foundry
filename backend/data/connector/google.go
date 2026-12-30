@@ -386,7 +386,18 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 			return Discovery{}, missing[0]
 		}
 		if c.settings.pdfSets() {
+			// A folder's set goes by the id Drive gives it, by which the
+			// files it holds name it.
 			named := c.settings
+			named.Folders = &GoogleFolders{PDFSetPerFolder: true}
+			for _, id := range c.settings.Folders.IDs {
+				if i := slices.IndexFunc(roots, func(r googleRoot) bool { return r.named == id }); i >= 0 {
+					id = roots[i].id
+				}
+				if !slices.Contains(named.Folders.IDs, id) {
+					named.Folders.IDs = append(named.Folders.IDs, id)
+				}
+			}
 			if named.FolderNames, err = c.folderNames(ctx, roots); err != nil {
 				return Discovery{}, err
 			}
@@ -408,12 +419,15 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	return d, nil
 }
 
-// googleRoot is a chosen Drive folder the user can read: its id, the
-// shared drive it is in ("" for none: My Drive, or shared with the user),
-// whose listing lists what it holds, and the folder as Drive shows it.
+// googleRoot is a chosen Drive folder the user can read: the id the
+// settings name it by, the id Drive gives it (another only for Drive's
+// alias root, My Drive's own folder, which no file names as its parent),
+// the shared drive it is in ("" for none: My Drive, or shared with the
+// user), whose listing lists what it holds, and the folder as Drive shows
+// it.
 type googleRoot struct {
-	id, drive string
-	file      map[string]any
+	named, id, drive string
+	file             map[string]any
 }
 
 // roots are the settings' folders the user can read, in their order, and
@@ -452,7 +466,11 @@ func (c *googleClient) roots(ctx context.Context) (roots []googleRoot, missing [
 			missing = append(missing, refused(nil, "Drive folder %s is in the trash; restore it, or leave it out of the folders", id))
 		default:
 			drive, _ := folder["driveId"].(string)
-			roots = append(roots, googleRoot{id: id, drive: drive, file: folder})
+			root := googleRoot{named: id, id: id, drive: drive, file: folder}
+			if own, _ := folder["id"].(string); own != "" {
+				root.id = own
+			}
+			roots = append(roots, root)
 		}
 	}
 	return roots, missing, nil
@@ -1083,11 +1101,13 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 // whole, it offers each Doc's, transcript's and PDF's document, newest
 // first (googleExporter). A withheld one, or one the scope leaves out, is
 // not offered, so the read, always in full, removes what its stream holds
-// of it. Each row's folder_path comes from the folders the read lists
+// of it. Nor is a PDF whose folder's set can't be told (place), which the
+// log says. Each row's folder_path comes from the folders the read lists
 // (googlePaths): a scope's walk lists a file's folders before it, and a
 // read without one lists every folder first (index).
 func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWriter) error {
 	var listed []googleDoc
+	var unplaced []string // the PDFs whose folder can't be told
 	seen := map[string]bool{}
 	c.paths = newGooglePaths(nil, nil)
 	write := func(id string, f map[string]any) error {
@@ -1105,9 +1125,12 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 		if err := w.Write(row); err != nil {
 			return err
 		}
-		// A PDF whose folder can't be told gets no document in this read.
-		if err == nil && doc != nil && !doc.withheld && c.place(doc, f) {
+		switch {
+		case err != nil || doc == nil || doc.withheld:
+		case c.place(doc, f):
 			listed = append(listed, *doc)
+		default:
+			unplaced = append(unplaced, id)
 		}
 		return err
 	}
@@ -1138,6 +1161,10 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 				return err
 			}
 		}
+	}
+	if len(unplaced) > 0 {
+		log.From(ctx).Warn("google: PDFs are left out of the read, as the Drive folder that holds each can't be told",
+			"pdfs", len(unplaced), "first", unplaced[0])
 	}
 	// The syncer keeps the first documents offered up to its cap.
 	slices.SortStableFunc(listed, func(a, b googleDoc) int { return b.modified.Compare(a.modified) })
