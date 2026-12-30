@@ -1,5 +1,12 @@
 import type { Page } from "@playwright/test";
-import { expect, loadContracts, mock, signIn, test } from "./support/mock";
+import {
+  expect,
+  loadContracts,
+  mock,
+  readName,
+  signIn,
+  test,
+} from "./support/mock";
 
 // The Explorer's layout, opened from an ontology's Explorer link: a slim bar
 // over the view; the graph's labels and Records' types in its own panel
@@ -101,6 +108,39 @@ test("puts the labels beside the sidebar and the overview down the right", async
   expect(new Set(reads)).toEqual(
     new Set(["POST /v1/databases:query-read 200"]),
   );
+});
+
+test("keeps its bar to one row, what the canvas holds cut short first", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const bar = page.locator(".ex-top"),
+    stats = bar.locator(".ex-bar-stats");
+  for (const width of [1440, 1200, 1120, 1024, 860]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(X);
+    // The tools arrive with the version, and the counts with the first view:
+    // neither moves what is under the bar.
+    await expect(bar).toBeVisible();
+    const height = Math.round((await bar.boundingBox())!.height);
+    await expect(graph(page)).toBeVisible({ timeout: 15_000 });
+    await expect(
+      bar.getByRole("button", { name: "Reload from the database" }),
+    ).toBeInViewport({ ratio: 1 });
+    expect(Math.round((await bar.boundingBox())!.height)).toBe(height);
+    expect(
+      (await bar
+        .getByRole("combobox", { name: "Jump to a node" })
+        .boundingBox())!.width,
+    ).toBeGreaterThan(80);
+    // Nothing of the bar runs past its edge.
+    expect(
+      await bar.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    if (width > 1100)
+      await expect(stats).toHaveAttribute("title", /nodes · .* edges$/);
+  }
 });
 
 test("puts Records' types beside the sidebar, and the load meanwhile", async ({
@@ -262,4 +302,27 @@ test("widens the inspector by its edge only as far as leaves the canvas its leas
   await expect(edge).toHaveAttribute("aria-valuenow", String(widest));
   await edge.dblclick();
   await expect(edge).toHaveAttribute("aria-valuenow", "360");
+});
+
+test("draws its first dots with its first two reads, then the links", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const sent: string[] = [];
+  await page.route("**/databases:query-read", async (route) => {
+    sent.push(readName(route.request()));
+    await route.continue();
+  });
+  await page.goto(X);
+  await expect(graph(page)).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => sent.length).toBeGreaterThanOrEqual(4);
+  // The labels' counts and the candidates go together: the dots need no more.
+  // One probe and the ring around the seeds are the first links.
+  expect(sent.slice(0, 4)).toEqual([
+    "explorer_labels",
+    "explorer_seed_candidates",
+    "explorer_seed_probe",
+    "explorer_ring",
+  ]);
 });

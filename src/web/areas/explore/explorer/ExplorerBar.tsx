@@ -49,23 +49,15 @@ function Actions({
   ExplorerBarProps,
   "stats" | "onRefresh" | "refreshing" | "onShortcuts"
 >) {
+  const held =
+    stats &&
+    `${countText(stats.nodes, stats.totalNodes, "node", stats.atLeast?.nodes)} · ${countText(stats.edges, stats.totalEdges, "edge", stats.atLeast?.edges)}`;
   return (
     <>
-      {stats && (
-        <span className="ex-bar-stats" aria-live="polite">
-          {countText(
-            stats.nodes,
-            stats.totalNodes,
-            "node",
-            stats.atLeast?.nodes,
-          )}{" "}
-          ·{" "}
-          {countText(
-            stats.edges,
-            stats.totalEdges,
-            "edge",
-            stats.atLeast?.edges,
-          )}
+      {held && (
+        // Cut short where the bar has no room for it: the title has it whole.
+        <span className="ex-bar-stats" aria-live="polite" title={held}>
+          {held}
         </span>
       )}
       <button

@@ -229,12 +229,13 @@
 }
 
 /* The slim bar, as Ask's: the view and the pickers (the title is for
-   screen readers: the rail says where this is), then the graph's tools,
-   which wrap under them when the row is full. */
+   screen readers: the rail says where this is), then the graph's tools. One
+   row, whatever the tools come to hold: what the canvas holds is cut short
+   first, then the search, then the way back's name and the pickers; past
+   that the lead scrolls sideways, as on a phone. */
 .ex-top {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px var(--hf-space-2);
   min-height: 52px;
@@ -244,13 +245,26 @@
 }
 .ex-top-lead {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* Room for its controls' focus rings, which scrolling would clip. */
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.ex-top-back {
+.ex-top-lead > * {
+  flex: none;
+}
+.ex-top-lead > .ex-top-back {
+  flex: 0 1 auto;
+  min-width: 72px;
   max-width: 220px;
+}
+.ex-top-lead > .ex-load-picker {
+  flex: 0 1 auto;
+  min-width: 128px;
 }
 .ex-top-back > span {
   white-space: nowrap;
@@ -265,11 +279,12 @@
 }
 .ex-top-tools {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  min-width: 0;
+  /* The search at its narrowest and the tools' buttons. */
+  min-width: min(256px, 60%);
 }
 .ex-top-search {
   flex: 1 1 140px;
@@ -278,47 +293,47 @@
   margin-right: 6px;
 }
 .ex-top-tools .ex-bar-stats {
-  flex: none;
+  flex: 0 1000 auto;
 }
 /* What the page says about its load, under the bar. */
 .ex-top + .on-card {
   margin: var(--hf-space-2) var(--hf-space-3) 0;
 }
-/* A phone keeps the view and pickers on one row that scrolls sideways,
-   and the search on the next. */
+.ex-top-lead[data-more="end"] {
+  mask-image: linear-gradient(to left, transparent, var(--hf-text) 28px);
+}
+.ex-top-lead[data-more="start"] {
+  mask-image: linear-gradient(to right, transparent, var(--hf-text) 28px);
+}
+.ex-top-lead[data-more="start end"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--hf-text) 28px,
+    var(--hf-text) calc(100% - 28px),
+    transparent
+  );
+}
+/* A phone keeps the view and pickers on one row, and the search on the
+   next. */
 @media (max-width: 800px) {
   .ex-top {
+    flex-wrap: wrap;
     padding: 6px var(--hf-space-2);
   }
   .ex-top-lead {
-    flex-wrap: nowrap;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
+    max-width: calc(100% + 8px);
   }
-  .ex-top-lead > * {
+  .ex-top-lead > .ex-load-picker {
     flex: none;
-  }
-  .ex-top-lead[data-more="end"] {
-    mask-image: linear-gradient(to left, transparent, var(--hf-text) 28px);
-  }
-  .ex-top-lead[data-more="start"] {
-    mask-image: linear-gradient(to right, transparent, var(--hf-text) 28px);
-  }
-  .ex-top-lead[data-more="start end"] {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      var(--hf-text) 28px,
-      var(--hf-text) calc(100% - 28px),
-      transparent
-    );
   }
   /* The way back is its arrow alone (still named by the ontology), so the
      view and the load fit beside it. */
-  .ex-top .ex-top-back {
+  .ex-top-lead > .ex-top-back {
+    flex: none;
     justify-content: center;
     width: 28px;
+    min-width: 0;
     padding: 0;
   }
   .ex-top-back > span {
