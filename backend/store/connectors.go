@@ -470,16 +470,34 @@ VALUES (?, ?, ?, 'queued', 1, ?, 'changes')`, id.New(), c.id, c.workspaceID, str
 // full, when the identity changed).
 func (s *mysqlDB) UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error {
 	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		var value any
-		if cursor != nil {
-			value = string(cursor)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE connectors SET change_cursor=CAST(? AS JSON) WHERE id=? AND account_generation=?`,
-			value, connectorID, generation); err != nil {
-			return fmt.Errorf("update connector %s cursor: %w", connectorID, err)
-		}
-		return nil
+		return updateConnectorCursor(ctx, tx, connectorID, generation, cursor)
 	})
+}
+
+// KeepConnectorReadPart stores cursor as UpdateConnectorCursor does, one that
+// names the object at s3Key, what a failed read of a table left for the
+// sync's next attempt (connector.FullReadPart), and records the object for
+// the sweep to delete once the grace has passed, whatever becomes of the sync.
+func (s *mysqlDB) KeepConnectorReadPart(ctx context.Context, workspaceID, connectorID string, generation int, cursor json.RawMessage,
+	s3Key, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		if err := updateConnectorCursor(ctx, tx, connectorID, generation, cursor); err != nil {
+			return err
+		}
+		return recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, s3Key)
+	})
+}
+
+func updateConnectorCursor(ctx context.Context, tx *sql.Tx, connectorID string, generation int, cursor json.RawMessage) error {
+	var value any
+	if cursor != nil {
+		value = string(cursor)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE connectors SET change_cursor=CAST(? AS JSON) WHERE id=? AND account_generation=?`,
+		value, connectorID, generation); err != nil {
+		return fmt.Errorf("update connector %s cursor: %w", connectorID, err)
+	}
+	return nil
 }
 
 // ListStrandedConnectorCursors lists connectors of kinds whose change cursor

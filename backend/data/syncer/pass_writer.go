@@ -51,6 +51,49 @@ type passWriter struct {
 	keptColumns map[string]bool
 	// progress notes each row the source gave (run.progress).
 	progress *progress
+	// stored are the rows of the table's last snapshot
+	// (connector.StoredReader); part and partNote what an earlier attempt of
+	// the sync read of the table, and note how far this one is
+	// (connector.PartKeeper). Each is nil when there is none.
+	stored, part   *storedRows
+	partNote, note json.RawMessage
+}
+
+func (w *passWriter) EachStored(fn func(row []byte) error) error { return w.stored.each(fn) }
+
+func (w *passWriter) Part() json.RawMessage { return w.partNote }
+
+func (w *passWriter) EachPartRow(fn func(row []byte) error) error { return w.part.each(fn) }
+
+func (w *passWriter) NotePart(note json.RawMessage) { w.note = note }
+
+// storedRows are the rows of the object at key, copied to a local file when
+// first read.
+type storedRows struct {
+	ctx       context.Context
+	s         *Syncer
+	key, path string
+}
+
+// each calls fn with every row; nil has none.
+func (o *storedRows) each(fn func(row []byte) error) error {
+	if o == nil {
+		return nil
+	}
+	if o.path == "" {
+		path, err := snapshot.Download(o.ctx, o.s.Snapshots, o.key, o.s.TempDir)
+		if err != nil {
+			return err
+		}
+		o.path = path
+	}
+	return snapshot.EachRow(o.path, fn)
+}
+
+func (o *storedRows) close() {
+	if o.path != "" {
+		_ = os.Remove(o.path) // best-effort: scratch file
+	}
 }
 
 // Short keeps what the source counts beyond this read (connector.Shortfaller).

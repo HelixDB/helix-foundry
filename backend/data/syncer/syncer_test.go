@@ -305,6 +305,14 @@ func (m *memoryStore) UpdateConnectorCursor(_ context.Context, connectorID strin
 	return nil
 }
 
+func (m *memoryStore) KeepConnectorReadPart(ctx context.Context, _, connectorID string, generation int, cursor json.RawMessage, s3Key, syncID, workerID string) error {
+	if err := m.UpdateConnectorCursor(ctx, connectorID, generation, cursor, syncID, workerID); err != nil {
+		return err
+	}
+	m.replaced = append(m.replaced, s3Key)
+	return nil
+}
+
 func (m *memoryStore) ClearConnectorCursor(_ context.Context, connectorID string, cursor json.RawMessage) error {
 	if c := m.connectors[connectorID]; bytes.Equal(c.ChangeCursor, cursor) {
 		c.ChangeCursor = nil

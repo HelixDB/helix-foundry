@@ -55,10 +55,10 @@
 // # What a kind writes to
 //
 // Sync is handed a RowWriter and a change read a ChangeWriter. A kind that
-// needs more asks the writer for it the same way: RowKeeper, TableFailer,
-// Shortfaller, UnwrittenKeeper and WindowKeeper (connector.go),
-// VersionedWriter and ColumnWriter (changes.go), DocumentWriter
-// (documents.go). The syncer implements all of them.
+// needs more asks the writer for it the same way: RowKeeper, StoredReader,
+// PartKeeper, TableFailer, Shortfaller, UnwrittenKeeper and WindowKeeper
+// (connector.go), VersionedWriter and ColumnWriter (changes.go),
+// DocumentWriter (documents.go). The syncer implements all of them.
 //
 // # Shared code
 //

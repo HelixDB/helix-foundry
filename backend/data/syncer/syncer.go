@@ -46,6 +46,7 @@ type store interface {
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
+	KeepConnectorReadPart(ctx context.Context, workspaceID, connectorID string, generation int, cursor json.RawMessage, s3Key, syncID, workerID string) error
 	SourceAudienceRead(ctx context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error)
 	ReplaceSourceAudiences(ctx context.Context, workspaceID, connectorID string, readAt time.Time, a connector.Audiences) error
 	RecordSourceAudienceProblem(ctx context.Context, workspaceID, connectorID string, at time.Time, problem string) error
@@ -480,6 +481,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	r.followed = followed
 	cursor := c.ChangeCursor
+	r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
 	res.Mode = model.ConnectorSyncFull
 	var expired error
 	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, isPushed) == model.ConnectorSyncChanges {
@@ -488,15 +490,14 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		case errors.Is(err, connector.ErrCursorExpired):
 			expired = err
 		case err != nil:
-			return r.result(res), err
+			return r.result(res), r.tablesLeft(err, tables)
 		default:
 			cursor, res.Mode = next, model.ConnectorSyncChanges
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
-		r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
-			return r.result(res), err
+			return r.result(res), r.tablesLeft(err, tables)
 		}
 		cursor = connector.KeepLastReset(cursor, c.ChangeCursor, expired)
 		// A kind that reads one read behind keeps the bound of the cursor
@@ -666,8 +667,9 @@ type run struct {
 	short []string
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
-	// prior is the connector's cursor before a full read, under generation,
-	// and resumed the followed tables an earlier attempt read, kept now.
+	// prior is the connector's cursor as stored until the sync's end, under
+	// generation, and resumed the followed tables an earlier attempt read,
+	// kept now.
 	prior      json.RawMessage
 	generation int
 	resumed    map[string]bool

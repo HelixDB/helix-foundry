@@ -257,21 +257,10 @@ func FullReadTries(cursor json.RawMessage) map[string]FullReadTry {
 // KeepFullReadTries is cursor, a JSON object or none, keeping tries in
 // place of those it keeps. One left with nothing else is no cursor.
 func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) json.RawMessage {
-	fields := map[string]json.RawMessage{}
-	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
-		return cursor
+	if len(tries) == 0 {
+		return keepField(cursor, fullReadTries, nil)
 	}
-	_, kept := fields[fullReadTries]
-	delete(fields, fullReadTries)
-	switch {
-	case len(tries) > 0:
-		fields[fullReadTries] = encodeJSON(tries)
-	case !kept:
-		return cursor
-	case len(fields) == 0:
-		return nil
-	}
-	return encodeJSON(fields)
+	return keepField(cursor, fullReadTries, encodeJSON(tries))
 }
 
 // WindowReader reads some days of its daily tables again, apart from the
@@ -329,15 +318,59 @@ func FullReadResumeOf(cursor json.RawMessage) *FullReadResume {
 // KeepFullReadResume is cursor, a JSON object or none, keeping resume in
 // place of what it keeps. One left with nothing else is no cursor.
 func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.RawMessage {
+	if resume == nil {
+		return keepField(cursor, fullReadResume, nil)
+	}
+	return keepField(cursor, fullReadResume, encodeJSON(resume))
+}
+
+// FullReadPart is what an attempt read of a table before it failed
+// (PartKeeper): the sync, the table, the object that holds the rows and the
+// kind's note of them. The sweep deletes the object after a while.
+type FullReadPart struct {
+	SyncID string          `json:"sync_id"`
+	Table  string          `json:"table"`
+	Key    string          `json:"key"`
+	Note   json.RawMessage `json:"note"`
+}
+
+// fullReadPart is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadPart = "full_read_part"
+
+// FullReadPartOf is the part of a table cursor keeps, if any.
+func FullReadPartOf(cursor json.RawMessage) *FullReadPart {
+	var c struct {
+		Part *FullReadPart `json:"full_read_part"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
+		return nil
+	}
+	return c.Part
+}
+
+// KeepFullReadPart is cursor, a JSON object or none, keeping part in place
+// of the one it keeps. One left with nothing else is no cursor.
+func KeepFullReadPart(cursor json.RawMessage, part *FullReadPart) json.RawMessage {
+	if part == nil {
+		return keepField(cursor, fullReadPart, nil)
+	}
+	return keepField(cursor, fullReadPart, encodeJSON(part))
+}
+
+// keepField is cursor, a JSON object or none, with value as its field name,
+// or without that field when value is nil. One left with nothing else is no
+// cursor.
+func keepField(cursor json.RawMessage, name string, value json.RawMessage) json.RawMessage {
 	fields := map[string]json.RawMessage{}
 	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
 		return cursor
 	}
-	_, kept := fields[fullReadResume]
-	delete(fields, fullReadResume)
+	_, kept := fields[name]
+	delete(fields, name)
 	switch {
-	case resume != nil:
-		fields[fullReadResume] = encodeJSON(resume)
+	case value != nil:
+		fields[name] = value
 	case !kept:
 		return cursor
 	case len(fields) == 0:
