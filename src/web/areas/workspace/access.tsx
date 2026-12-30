@@ -67,7 +67,9 @@ import {
   holdsEverything,
   leftOutBy,
   leftOutText,
+  limitable,
   missingText,
+  ontologyLimitOf,
   principalKey,
   readings,
   readsText,
@@ -89,6 +91,7 @@ import {
   sourceState,
   sourceTree,
   syncedFrom,
+  syncStatusOn,
   targetsOf,
   toggle,
   workflowsOffBy,
@@ -123,7 +126,10 @@ import { errorText } from "../../api";
 // Everyone else sees what they saw before. Ontologies says who each is shared
 // with. Each principal's Usage permission, on unless turned off here, lets
 // it see the use cases of what it reads and record their runs: every run of an
-// ontology it reads all of, else only its own. A connection whose source
+// ontology it reads all of, else only its own. An agent's key may also have
+// the Sync status permission (which connections synced and how it went), and
+// a key or a restricted member may be limited to chosen ontologies, of those
+// its sources give. A connection whose source
 // reports its own permissions (Slack's channel membership) gives the
 // restricted only what the source shares with their email, its tables' rows
 // included; Source
@@ -180,6 +186,7 @@ export function useAccessData(id: string) {
   const failed = access.error || connectors.error || sets.error;
   return {
     access,
+    ontologies,
     connectors,
     sets,
     members,
@@ -209,7 +216,14 @@ export function readsLine(data: AccessData, principal: Principal) {
       subgraphGrantsOf(access.subgraphGrants || [], principal),
       data.names.ontology,
     );
-  return by ? `${reads} · ${by}` : reads;
+  const limit = ontologyLimitOf(access, principal);
+  return [
+    reads,
+    by,
+    limit && `limited to ${plural(limit.length, "ontology", "ontologies")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // What being restricted takes, said wherever saving restricts someone:
@@ -427,7 +441,8 @@ export function SourcePicker({
  * A principal's sources: the workspace's connections (each with its tables
  * and the sets its syncs write), the sets people made and People
  * enrichment, saved as one PUT; then the ontologies its grants (a member's
- * teams' too) cover, and what each other one lacks.
+ * teams' too) cover, what each other one lacks, and its permissions: Usage,
+ * a key's Sync status, and which ontologies it is limited to.
  */
 export function GrantsDialog({
   data,
@@ -445,6 +460,8 @@ export function GrantsDialog({
   const access = data.access.data || {},
     saved = grantsOf(access.grants || [], principal),
     savedWorkflows = workflowsOn(access, principal),
+    savedSyncStatus = syncStatusOn(access, principal),
+    savedLimit = ontologyLimitOf(access, principal),
     offBy = workflowsOffBy(access, principal);
   // Its subgraph grants: those picked one by one, and the picks whose used
   // subgraphs go with them ("Also grant the subgraphs it uses").
@@ -456,6 +473,9 @@ export function GrantsDialog({
     [picks, setPicks] = useState<SubgraphRef[]>(savedRefs),
     [alsoUses, setAlsoUses] = useState<Set<string>>(new Set()),
     [workflows, setWorkflows] = useState(savedWorkflows),
+    [syncStatus, setSyncStatus] = useState(savedSyncStatus),
+    // The ontologies it is limited to; undefined while none limits it.
+    [limit, setLimit] = useState(savedLimit),
     [pending, setPending] = useState(false),
     [confirming, setConfirming] = useState(false),
     [error, setError] = useState("");
@@ -478,8 +498,18 @@ export function GrantsDialog({
     addsRefs = refs.some(
       (r) => !savedRefs.some((x) => subgraphKey(x) === subgraphKey(r)),
     );
+  // Sources are the limit: giving them restricts whoever isn't yet, so say so first.
+  // A subgraph grant restricts as a source grant does.
+  const holds = chosen.length > 0 || refs.length > 0;
+  const canLimit = limitable(access, principal, holds),
+    limitKey = (ids?: readonly string[]) => ids && [...ids].sort().join(),
+    limitChanged = canLimit && limitKey(limit) !== limitKey(savedLimit);
   const dirty =
-    key(chosen) !== key(saved) || workflows !== savedWorkflows || refsChanged;
+    key(chosen) !== key(saved) ||
+    workflows !== savedWorkflows ||
+    syncStatus !== savedSyncStatus ||
+    limitChanged ||
+    refsChanged;
   const teams =
     principal.kind === "KIND_USER"
       ? (access.teams || []).filter((t) =>
@@ -493,14 +523,17 @@ export function GrantsDialog({
     setPending(true);
     setError("");
     try {
-      await setGrants(
-        id,
-        principal,
-        targetsOf(chosen, owners),
-        workflows !== savedWorkflows ? workflows : undefined,
-        // Sent only when changed: left out, they stay as they are.
-        refsChanged ? refs : undefined,
-      );
+      // Sent only when changed: left out, they stay as they are.
+      await setGrants(id, principal, targetsOf(chosen, owners), {
+        ...(workflows !== savedWorkflows && { workflows }),
+        ...(syncStatus !== savedSyncStatus && { syncStatus }),
+        ...(limitChanged && {
+          ontologyLimit: limit
+            ? { only: { ontologyIds: limit } }
+            : { none: {} },
+        }),
+        ...(refsChanged && { subgraphGrants: { refs } }),
+      });
       if (refsChanged && refs.length)
         trackEvent("subgraph_access_saved", {
           count: subgraphCount(refs.length),
@@ -515,9 +548,6 @@ export function GrantsDialog({
       setPending(false);
     }
   };
-  // Sources are the limit: giving them restricts whoever isn't yet, so say so first.
-  // A subgraph grant restricts as a source grant does.
-  const holds = chosen.length > 0 || refs.length > 0;
   const restricting = holds
       ? newlyRestricted(access, data.people, principal)
       : [],
@@ -688,7 +718,80 @@ export function GrantsDialog({
                   </span>
                 </label>
               </li>
+              {principal.kind === "KIND_SERVICE_CREDENTIAL" && (
+                <li>
+                  <label className="checkbox wk-access-source">
+                    <input
+                      type="checkbox"
+                      checked={syncStatus}
+                      onChange={() => setSyncStatus((on) => !on)}
+                    />
+                    <span>
+                      Sync status
+                      <small>
+                        {" "}
+                        · when the connections chosen whole last synced and what
+                        went wrong; it starts and changes no sync
+                      </small>
+                    </span>
+                  </label>
+                </li>
+              )}
+              {canLimit && (
+                <li>
+                  <label className="checkbox wk-access-source">
+                    <input
+                      type="checkbox"
+                      checked={!!limit}
+                      disabled={!data.ontologies.data}
+                      onChange={() =>
+                        setLimit(
+                          limit
+                            ? undefined
+                            : savedLimit || reads.map((r) => r.ontologyId),
+                        )
+                      }
+                    />
+                    <span>
+                      Only chosen ontologies
+                      <small>
+                        {" "}
+                        · of those its sources give, never one made later
+                      </small>
+                    </span>
+                  </label>
+                  {limit && (
+                    <ul aria-label="Chosen ontologies">
+                      {(data.ontologies.data?.ontologies || []).map((o) => (
+                        <li key={o.id}>
+                          <SourceCheck
+                            state={limit.includes(o.id) ? "chosen" : "off"}
+                            onToggle={() =>
+                              setLimit(
+                                limit.includes(o.id)
+                                  ? limit.filter((x) => x !== o.id)
+                                  : [...limit, o.id],
+                              )
+                            }
+                          >
+                            {data.names.ontology(o.id)}
+                          </SourceCheck>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              )}
             </ul>
+            {canLimit &&
+              limit &&
+              !data.ontologies.data?.ontologies?.some((o) =>
+                limit.includes(o.id),
+              ) && (
+                <p className="wk-note">
+                  No ontology chosen: it can’t read any.
+                </p>
+              )}
             {offBy.length > 0 && (
               <p className="wk-note">
                 Off for them anyway while {offBy.map((t) => t.name).join(", ")}{" "}

@@ -106,6 +106,60 @@ async function asEve(browser: Browser) {
   return page;
 }
 
+test("a limit to chosen ontologies takes the others away", async ({
+  page,
+  browser,
+}) => {
+  await mock.configure({ loadStepMs: 200 });
+  await signIn(page);
+  await uploadAndLoadContract(page);
+  await shareWithEve(page);
+  const sources = await openSources(page, "people", "Eve Adler");
+  // It starts on what she reads; a key's permission isn't hers to have.
+  await expect(
+    sources.getByRole("checkbox", { name: /^Sync status/ }),
+  ).toHaveCount(0);
+  await sources
+    .getByRole("checkbox", { name: /^Only chosen ontologies/ })
+    .check();
+  const chosen = sources.getByRole("list", { name: "Chosen ontologies" });
+  await expect(
+    chosen.getByRole("checkbox", { name: "Customer contracts" }),
+  ).toBeChecked();
+  await chosen.getByRole("checkbox", { name: "Customer contracts" }).uncheck();
+  await expect(sources).toContainText("No ontology chosen");
+  await chosen.getByRole("checkbox", { name: "Sales graph" }).check();
+  await sources.getByRole("button", { name: "Save" }).click();
+  await expect(sources).toContainText("Nothing yet");
+  await sources.getByRole("button", { name: "Close" }).first().click();
+  await expect(page.getByRole("listitem", { name: "Eve Adler" })).toContainText(
+    "Reads nothing yet · limited to 1 ontology",
+  );
+
+  const eve = await asEve(browser);
+  await eve.goto(O);
+  await expect(eve.getByText("Customer contracts")).toHaveCount(0);
+  await eve.context().close();
+
+  // A key's Sync status is kept, beside its own limit.
+  const key = await openSources(page, "agents", "Support agent");
+  await key.getByRole("checkbox", { name: /^Stripe/ }).check();
+  await key.getByRole("checkbox", { name: /^Sync status/ }).check();
+  await key.getByRole("checkbox", { name: /^Only chosen ontologies/ }).check();
+  await key.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByText("Saved what Support agent can read."),
+  ).toBeVisible();
+  await page.reload();
+  const again = await openSources(page, "agents", "Support agent");
+  await expect(
+    again.getByRole("checkbox", { name: /^Sync status/ }),
+  ).toBeChecked();
+  await expect(
+    again.getByRole("checkbox", { name: /^Only chosen ontologies/ }),
+  ).toBeChecked();
+});
+
 test("an agent's key reads the ontologies its sources cover", async ({
   page,
 }) => {
