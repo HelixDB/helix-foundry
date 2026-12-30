@@ -3,11 +3,13 @@ package foundryread
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc"
@@ -201,6 +203,11 @@ func (s *store) Get(_ context.Context, id string) (ports.Database, error) {
 	return ports.Database{}, foundrystore.ErrNotFound
 }
 
+// List is the API's alone: nothing here lists databases.
+func (*store) List(context.Context, []string) (map[string]ports.Database, error) {
+	return nil, errors.New("unexpected list of databases")
+}
+
 func (s *store) Live(ctx context.Context, id string) (ports.Database, error) { return s.Get(ctx, id) }
 
 func (s *store) Endpoint(_ context.Context, id, path string) (string, error) {
@@ -376,8 +383,8 @@ func TestRead(t *testing.T) {
 		}
 		h.reader.limit.mu.Lock()
 		defer h.reader.limit.mu.Unlock()
-		if len(h.reader.limit.running) != 0 {
-			t.Fatalf("slots still taken: %v", h.reader.limit.running)
+		if len(h.reader.limit.slots) != 0 {
+			t.Fatalf("slots still taken: %v", h.reader.limit.slots)
 		}
 	})
 
@@ -408,8 +415,8 @@ func TestRead(t *testing.T) {
 			if requests, _ := h.agent.calls(); len(requests) != 0 {
 				t.Fatalf("%s: agent read %d times", name, len(requests))
 			}
-			if len(h.reader.limit.running) != 0 {
-				t.Fatalf("%s: slots still taken: %v", name, h.reader.limit.running)
+			if len(h.reader.limit.slots) != 0 {
+				t.Fatalf("%s: slots still taken: %v", name, h.reader.limit.slots)
 			}
 		}
 	})
@@ -521,20 +528,21 @@ func TestReadBudget(t *testing.T) {
 }
 
 func TestWorkspaceLimit(t *testing.T) {
+	ctx := context.Background()
 	l := newWorkspaceLimit(1)
-	release, ok := l.acquire("ws-1")
+	release, ok := l.acquire(ctx, "ws-1", 0)
 	if !ok {
 		t.Fatal("first acquire refused")
 	}
-	if _, ok := l.acquire("ws-1"); ok {
+	if _, ok := l.acquire(ctx, "ws-1", 0); ok {
 		t.Fatal("second acquire admitted")
 	}
 	release()
 	release() // a second release frees nothing more
-	if _, ok := l.acquire("ws-1"); !ok {
+	if _, ok := l.acquire(ctx, "ws-1", 0); !ok {
 		t.Fatal("acquire after release refused")
 	}
-	if _, ok := l.acquire("ws-1"); ok {
+	if _, ok := l.acquire(ctx, "ws-1", 0); ok {
 		t.Fatal("a double release freed two slots")
 	}
 	defer func() {
@@ -543,4 +551,70 @@ func TestWorkspaceLimit(t *testing.T) {
 		}
 	}()
 	newWorkspaceLimit(0)
+}
+
+// A call past the limit takes the first slot that comes free while it may
+// wait, in the order calls came, and leaves nothing behind when none does.
+func TestWorkspaceLimitWaits(t *testing.T) {
+	hold := func(t *testing.T, l *workspaceLimit, workspaceID string) (release func()) {
+		t.Helper()
+		release, ok := l.acquire(context.Background(), workspaceID, 0)
+		if !ok {
+			t.Fatal("no slot")
+		}
+		return release
+	}
+
+	t.Run("for a slot, in turn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newWorkspaceLimit(1)
+			release := hold(t, l, "ws-1")
+			admitted := make(chan int, 2)
+			for turn := range 2 {
+				go func() {
+					release, ok := l.acquire(context.Background(), "ws-1", 2*time.Second)
+					if !ok {
+						t.Error("refused while a slot came free")
+						return
+					}
+					admitted <- turn
+					time.Sleep(500 * time.Millisecond)
+					release()
+				}()
+				synctest.Wait()
+			}
+			hold(t, l, "ws-2")() // another workspace's calls wait for none of these
+			time.Sleep(time.Second)
+			release()
+			if first, second := <-admitted, <-admitted; first != 0 || second != 1 {
+				t.Fatalf("admitted %d, then %d", first, second)
+			}
+			time.Sleep(time.Second)
+			if len(l.slots) != 0 {
+				t.Fatalf("%d workspaces kept once every call ended", len(l.slots))
+			}
+		})
+	})
+
+	t.Run("no longer than it may", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newWorkspaceLimit(1)
+			release := hold(t, l, "ws-1")
+			start := time.Now()
+			if _, ok := l.acquire(context.Background(), "ws-1", 2*time.Second); ok || time.Since(start) != 2*time.Second {
+				t.Fatalf("admitted = %t after %s", ok, time.Since(start))
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			start = time.Now()
+			if _, ok := l.acquire(ctx, "ws-1", 2*time.Second); ok || time.Since(start) != time.Second {
+				t.Fatalf("admitted = %t %s after its call's deadline", ok, time.Since(start))
+			}
+			release()
+			hold(t, l, "ws-1")()
+			if len(l.slots) != 0 {
+				t.Fatalf("%d workspaces kept once every call ended", len(l.slots))
+			}
+		})
+	})
 }
