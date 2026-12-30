@@ -117,9 +117,12 @@ func (c *tripleWhaleClient) follow(ctx context.Context, table string, since, unt
 // and says whether it leaves a hundredth of each limit free: the syncer's own
 // read comes minutes later and may find a few rows more.
 func (c *tripleWhaleClient) fits(ctx context.Context, limits Limits, table string, first, until time.Time) (bool, error) {
-	stage := tripleWhaleStage{limits: limits, buffer: bufio.NewWriter(io.Discard)}
+	stage, staging := tripleWhaleStage{limits: limits, buffer: bufio.NewWriter(io.Discard)}, stagingOf(ctx)
 	err := c.readRange(ctx, first, until,
-		func(_ string, row map[string]any) error { return stage.write(row) },
+		func(_ string, row map[string]any) error {
+			staging.Staged()
+			return stage.write(row)
+		},
 		func(t string) bool { return t == table && !stage.over() })
 	return (limits.MaxRows <= 0 || stage.rows <= limits.MaxRows-limits.MaxRows/100) &&
 		(limits.MaxBytes <= 0 || stage.size <= limits.MaxBytes-limits.MaxBytes/100), err

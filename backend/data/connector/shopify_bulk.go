@@ -333,7 +333,10 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines boo
 		}
 	}
 	for range bulk {
+		// Nothing arrives until Shopify has prepared one of the reads left.
+		waited := reportWait(ctx)
 		f := <-results
+		waited()
 		if f.err != nil {
 			return nil, f.err
 		}

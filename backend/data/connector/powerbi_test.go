@@ -949,6 +949,21 @@ func TestPowerBISync(t *testing.T) {
 			}
 		}
 	})
+	t.Run("says while it waits for Fabric to export a model's definition", func(t *testing.T) {
+		for name, end := range map[string]func(m *pbiModel){
+			"given":        func(*pbiModel) {},
+			"failed":       func(m *pbiModel) { m.definitionFails = true },
+			"never ending": func(m *pbiModel) { m.definitionRuns = true },
+		} {
+			f, k := newPowerBIFake(t)
+			end(f.models[powerbiTestWS][0])
+			var waits []bool
+			ctx := WithReportWait(context.Background(), func(waiting bool) { waits = append(waits, waiting) })
+			if _, err := k.Sync(ctx, powerbiSource(), Table{Name: powerbiMeasuresTable}, &pbiRows{}); err != nil || !slices.Equal(waits, []bool{true, false}) {
+				t.Fatalf("%s: Sync = %v, waits %v", name, err, waits)
+			}
+		}
+	})
 	t.Run("fails the measures when Fabric fails the read itself", func(t *testing.T) {
 		f, k := newPowerBIFake(t)
 		f.models[powerbiTestWS][0].definition = http.StatusServiceUnavailable

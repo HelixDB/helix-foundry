@@ -1072,6 +1072,71 @@ func TestShopifyBulkReads(t *testing.T) {
 	}
 }
 
+// arriving is a rowSink that calls on before each row.
+type arriving struct {
+	*rowSink
+	on func()
+}
+
+func (a arriving) Write(row map[string]any) error {
+	a.on()
+	return a.rowSink.Write(row)
+}
+
+// A bulk read says it waits only while Shopify prepares every read left, so
+// one that is ready first never hides that the rest are not.
+func TestShopifyBulkWait(t *testing.T) {
+	read := func(t *testing.T, s *shopifyStore) ([]bool, error) {
+		t.Helper()
+		k := shopifyTestKind(t, s)
+		var waits []bool
+		ctx := WithReportWait(context.Background(), func(waiting bool) {
+			waits = append(waits, waiting)
+		})
+		var tables []Table
+		rows := map[string]RowWriter{}
+		for _, name := range []string{"customers", "products"} {
+			tables = append(tables, shopifyTableNamed(name).table())
+			rows[name] = arriving{rowSink: &rowSink{}, on: func() {
+				if len(waits) == 0 || waits[len(waits)-1] {
+					t.Errorf("a row arrived while it waited: %v", waits)
+				}
+			}}
+		}
+		_, err := k.SyncPass(ctx, shopifySource(s), tables, rows, noDocuments{})
+		return waits, err
+	}
+	t.Run("until each read's rows arrive", func(t *testing.T) {
+		if waits, err := read(t, shopifyFullStore(t)); err != nil || !slices.Equal(waits, []bool{true, false, true, false}) {
+			t.Fatalf("err = %v, waits = %v", err, waits)
+		}
+	})
+	t.Run("until a read fails", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.ends["customers"], s.ends["products"] = []string{"FAILED:ACCESS_DENIED"}, []string{"FAILED:ACCESS_DENIED"}
+		if waits, err := read(t, s); err == nil || !slices.Equal(waits, []bool{true, false}) {
+			t.Fatalf("err = %v, waits = %v", err, waits)
+		}
+	})
+	t.Run("until it is cancelled", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		k := shopifyTestKind(t, s)
+		shopifyPollFast, shopifyPollSlow = time.Hour, time.Hour // Shopify never finishes; restored with the kind's
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var waits []bool
+		ctx = WithReportWait(ctx, func(waiting bool) {
+			waits = append(waits, waiting)
+			cancel()
+		})
+		_, err := k.SyncPass(ctx, shopifySource(s), []Table{shopifyTableNamed("customers").table()},
+			map[string]RowWriter{"customers": &rowSink{}}, noDocuments{})
+		if !errors.Is(err, context.Canceled) || !slices.Equal(waits, []bool{true, false}) {
+			t.Fatalf("err = %v, waits = %v", err, waits)
+		}
+	})
+}
+
 // shopifyChanges is a ChangeWriter that logs what a change read writes.
 type shopifyChanges struct {
 	noDocuments
