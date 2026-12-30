@@ -202,6 +202,29 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// StoredReader is the RowWriter of a table read in full that can give the
+// rows of the table's last snapshot.
+type StoredReader interface {
+	// EachStored calls fn with each row of the last snapshot, as stored; with
+	// none, it calls it never.
+	EachStored(fn func(row []byte) error) error
+}
+
+// PartKeeper is the RowWriter of a table read in full that lets a retry of
+// the same sync go on inside the table. When a read fails, the rows it wrote
+// are kept with its last note, and the next attempt's writer gives both. What
+// a note says is the kind's own: the rows may go on past it, as those of a
+// page after it do, so the kind takes only the ones its note covers.
+type PartKeeper interface {
+	// Part is the note an earlier attempt left, nil when it left none.
+	Part() json.RawMessage
+	// EachPartRow calls fn with each row that attempt wrote. An error of
+	// reading them (they are deleted after a while) means there is no part.
+	EachPartRow(fn func(row []byte) error) error
+	// NotePart notes how far the rows written so far go, in place of the last note.
+	NotePart(note json.RawMessage)
+}
+
 // TableFailer is the RowWriter of a table a PassKind reads beside others,
 // which the kind tells that this table alone can't be read this time: the
 // rows written are dropped, the table keeps its last snapshot, and the pass

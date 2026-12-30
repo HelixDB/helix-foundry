@@ -368,3 +368,37 @@ func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.Raw
 	}
 	return keepField(cursor, fullReadResume, encodeJSON(resume))
 }
+
+// FullReadPart is what an attempt read of a table before it failed
+// (PartKeeper): the sync, the table, the object that holds the rows and the
+// kind's note of them. The sweep deletes the object after a while.
+type FullReadPart struct {
+	SyncID string          `json:"sync_id"`
+	Table  string          `json:"table"`
+	Key    string          `json:"key"`
+	Note   json.RawMessage `json:"note"`
+}
+
+// fullReadPart is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadPart = "full_read_part"
+
+// FullReadPartOf is the part of a table cursor keeps, if any.
+func FullReadPartOf(cursor json.RawMessage) *FullReadPart {
+	var c struct {
+		Part *FullReadPart `json:"full_read_part"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
+		return nil
+	}
+	return c.Part
+}
+
+// KeepFullReadPart is cursor, a JSON object or none, keeping part in place
+// of the one it keeps. One left with nothing else is no cursor.
+func KeepFullReadPart(cursor json.RawMessage, part *FullReadPart) json.RawMessage {
+	if part == nil {
+		return keepField(cursor, fullReadPart, nil)
+	}
+	return keepField(cursor, fullReadPart, encodeJSON(part))
+}

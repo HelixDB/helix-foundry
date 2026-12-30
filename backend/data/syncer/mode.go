@@ -23,7 +23,8 @@ import (
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, takesNew, pushed bool) model.ConnectorSyncMode {
 	// Helix's own fields alone say nothing of where a change read starts.
-	bare := connector.KeepMissedDocuments(connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil), nil)
+	bare := connector.KeepFullReadPart(connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil), nil)
+	bare = connector.KeepMissedDocuments(bare, nil)
 	if sync.Mode == model.ConnectorSyncFull || bare == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
 	}
