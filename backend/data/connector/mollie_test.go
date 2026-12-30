@@ -235,9 +235,9 @@ func TestMollieSettlementRead(t *testing.T) {
 func TestMollieReadsOwnScopeStreams(t *testing.T) {
 	ctx := context.Background()
 	rows := map[string][2]string{
-		"/v2/disputes":                   {"disputes", `{"id":"dsp_a","paymentId":"tr_a","responseDueBefore":"2026-01-09T00:00:00Z","reason":{"code":"4855"}}`},
+		"/v2/disputes":                   {"disputes", `{"id":"dsp_a","mode":"live","status":"open","amount":{"value":"4.25","currency":"EUR"},"paymentId":"tr_a","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","responseDueBefore":"2026-01-09T00:00:00Z","reason":{"code":"4855","description":"synthetic dispute"}}`},
 		"/v2/payouts":                    {"payouts", `{"id":"payout_a","balanceId":"bal_a","completedAt":"2026-01-09T00:00:00Z","description":"x"}`},
-		"/v2/unmatched-credit-transfers": {"unmatched-credit-transfers", `{"id":"uct_a","paymentIds":["tr_a"],"source":{"format":"iban","iban":"x"}}`},
+		"/v2/unmatched-credit-transfers": {"unmatched-credit-transfers", `{"id":"uct_a","status":"unmatched","profileId":"pfl_a","amount":{"value":"6.75","currency":"EUR"},"createdAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-09T00:00:00Z","paymentIds":["tr_a"],"source":{"format":"iban","iban":"x"}}`},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v2/permissions" {
@@ -269,9 +269,9 @@ func TestMollieReadsOwnScopeStreams(t *testing.T) {
 	}
 	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
 	want := map[string]map[string]any{
-		"disputes":                   {"id": "dsp_a", "payment_id": "tr_a", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855"},
+		"disputes":                   {"id": "dsp_a", "mode": "live", "status": "open", "amount_value": json.Number("4.25"), "amount_currency": "EUR", "payment_id": "tr_a", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "response_due_before": "2026-01-09T00:00:00Z", "reason_code": "4855", "reason_description": "synthetic dispute"},
 		"payouts":                    {"id": "payout_a", "balance_id": "bal_a", "completed_at": "2026-01-09T00:00:00Z"},
-		"unmatched_credit_transfers": {"id": "uct_a", "payment_ids": raw(`["tr_a"]`), "source_format": "iban"},
+		"unmatched_credit_transfers": {"id": "uct_a", "status": "unmatched", "profile_id": "pfl_a", "amount_value": json.Number("6.75"), "amount_currency": "EUR", "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-09T00:00:00Z", "payment_ids": raw(`["tr_a"]`), "source_format": "iban"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows: %#v", got)
