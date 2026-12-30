@@ -710,10 +710,15 @@ func (q *leaseQueue) FinishConnectorSync(ctx context.Context, id, owner string, 
 // nor ends the sync.
 func TestReclaimedByItsOwnWorker(t *testing.T) {
 	q := &leaseQueue{queue: newQueue(), down: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	published, resume, lost := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	task := newTask(q.queue, func(ctx context.Context, s *model.ConnectorSync) (syncer.Result, error) {
+	task := newTask(q.queue, func(attempt context.Context, s *model.ConnectorSync) (syncer.Result, error) {
 		if s.Attempts == 1 {
-			<-resume
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return syncer.Result{}, ctx.Err()
+			}
 			err := q.publish(*s.LeaseOwner, "short")
 			lost <- err
 			return syncer.Result{Rows: 1}, err
@@ -722,16 +727,22 @@ func TestReclaimedByItsOwnWorker(t *testing.T) {
 			return syncer.Result{}, err
 		}
 		close(published)
-		<-ctx.Done() // still running as the first attempt goes on
+		<-attempt.Done() // still running as the first attempt goes on
 		return syncer.Result{Rows: 2}, nil
 	})
+	defer func() {
+		cancel()
+		task.running.Wait()
+	}()
 	task.queue, task.slots = q, make(chan struct{}, 3) // drain blocks with none free
 	task.cfg.Timeout = time.Second
 	for reclaimed := false; !reclaimed; {
-		task.drain(context.Background())
+		task.drain(ctx)
 		select {
 		case <-published:
 			reclaimed = true
+		case <-ctx.Done():
+			t.Fatal("the second attempt did not publish")
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -739,8 +750,13 @@ func TestReclaimedByItsOwnWorker(t *testing.T) {
 	q.down = false
 	q.mu.Unlock()
 	close(resume)
-	if err := <-lost; !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("the first attempt's publish = %v, want ErrNotFound", err)
+	select {
+	case err := <-lost:
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("the first attempt's publish = %v, want ErrNotFound", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the first attempt did not report its publish result")
 	}
 	task.running.Wait()
 	if q.attempts != 2 || q.finishes != 1 || q.table != "whole" || q.outcomes["s1"].RowsSynced == nil || *q.outcomes["s1"].RowsSynced != 2 {
