@@ -289,6 +289,17 @@ func TestListConnectorsReadsBatchesOnlyOnAHostWithAPISources(t *testing.T) {
 	}
 }
 
+// A connector says how many documents its syncs could not read and why, and
+// nothing when they read them all.
+func TestConnectorSaysItsMissedDocuments(t *testing.T) {
+	s := &Service{}
+	assert.Nil(t, s.FoundryConnector("workspace-1", &foundryv1.Connector{Id: "sevdesk-1"}).MissedDocuments)
+	out := s.FoundryConnector("workspace-1", &foundryv1.Connector{Id: "sevdesk-1", MissedDocuments: []*foundryv1.ConnectorMissedDocuments{
+		{Stream: "voucher_files", Count: 3, Reason: "sevdesk didn't answer"},
+	}})
+	assert.Equal(t, []FoundryMissedDocumentsOutput{{Stream: "voucher_files", Count: 3, Reason: "sevdesk didn't answer"}}, out.MissedDocuments)
+}
+
 // piecesBackend answers a list of an API source's pieces, keeping the request.
 type piecesBackend struct {
 	foundryv1.FoundryServiceClient

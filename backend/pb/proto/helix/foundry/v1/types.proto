@@ -975,7 +975,7 @@ message SevdeskConnectorConfig {
   // Tables to sync, such as vouchers and voucher_positions; empty means
   // every table. A test and every sync ask sevdesk for these lists alone.
   repeated string tables = 2;
-  // Also read the PDF of each voucher and invoice as a document.
+  // Also read the PDF of each voucher and each sent invoice as a document.
   bool files = 3;
 }
 
@@ -1155,6 +1155,19 @@ message Connector {
   ConnectorAccount account = 13;
   // Set for a Slack connection through Helix's Slack app, or switching to it.
   ConnectorSlackStatus slack_status = 14;
+  // Documents its last syncs could not read, until one does.
+  repeated ConnectorMissedDocuments missed_documents = 15;
+}
+
+// ConnectorMissedDocuments counts one stream's documents that the source has
+// and a connector's syncs could not read, for one reason. The stream keeps
+// what it held of them.
+message ConnectorMissedDocuments {
+  // As in FoundryDocumentSetConnector.stream.
+  string stream = 1;
+  int32 count = 2;
+  // In words that follow "couldn't be read: ".
+  string reason = 3;
 }
 
 // ConnectorSlackStatus is how a Slack connection through Helix's Slack app

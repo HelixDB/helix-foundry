@@ -1281,7 +1281,7 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 	}
 	if doc.mimeType == googleSheetType && e.stalled >= googleSheetGivenUp {
 		googleDocsSkipped.Inc()
-		return nil
+		return e.docs.Missed(doc.stream, doc.id, MissSkipped)
 	}
 	start := time.Now()
 	text, err := read(ctx, doc)
@@ -1292,7 +1292,7 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 			return err
 		}
 		googleDocsSkipped.Inc()
-		return nil
+		return e.docs.Missed(doc.stream, doc.id, MissUnanswered)
 	}
 	e.failed = 0
 	switch {

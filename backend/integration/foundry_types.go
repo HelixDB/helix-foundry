@@ -928,6 +928,8 @@ type FoundryConnectorOutput struct {
 	Name     string               `json:"name"`
 	Tables   []FoundryTableOutput `json:"tables"`
 	LastSync *FoundrySyncOutput   `json:"last_sync,omitempty"`
+	// MissedDocuments counts the documents its syncs could not read, until one does.
+	MissedDocuments []FoundryMissedDocumentsOutput `json:"missed_documents,omitempty" jsonschema:"Documents the source has that its syncs could not read, counted by document set and reason; absent when none. An older copy of one stays readable. A later sync tries them again and clears those it reads: tell the user, and don't take the set as complete."`
 	// ManualOnly says the user chose to sync it only when asked: nothing syncs it on a schedule,
 	// and an agent starts no sync of it the user didn't ask for.
 	ManualOnly bool `json:"manual_only,omitempty" jsonschema:"True when the user chose to sync this connector only when asked: nothing syncs it on a schedule, its first sync included. Never start a sync of it the user didn't ask for."`
@@ -936,6 +938,13 @@ type FoundryConnectorOutput struct {
 	Account *FoundryConnectorAccountOutput `json:"account,omitempty"`
 	// EventSource is set exactly for an API source (kind events).
 	EventSource *FoundryEventSourceOutput `json:"event_source,omitempty"`
+}
+
+// FoundryMissedDocumentsOutput counts one stream's documents a connector could not read, for one reason.
+type FoundryMissedDocumentsOutput struct {
+	Stream string `json:"stream" jsonschema:"Which of the connector's document sets: its connector's stream."`
+	Count  int32  `json:"count"`
+	Reason string `json:"reason"`
 }
 
 // FoundryConnectorAccountOutput is a signed-in connector's account, without its label: the
