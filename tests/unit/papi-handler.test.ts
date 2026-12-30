@@ -405,6 +405,31 @@ describe("the /papi BFF", () => {
     expect(hung).toHaveBeenCalledTimes(1);
   });
 
+  it("ends a graph read at the WFE once its browser has gone, and nothing else", async () => {
+    const upstreamSignal = async (path: string) => {
+      const gone = new AbortController();
+      const { upstream } = await call(path, {
+        method: "POST",
+        body: "{}",
+        signal: gone.signal,
+      });
+      const { signal } = upstream.mock.calls[0]![1]!;
+      expect(signal!.aborted).toBe(false);
+      gone.abort();
+      return signal!.aborted;
+    };
+    const load = "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1";
+    expect(await upstreamSignal(`${load}:read`)).toBe(true);
+    expect(await upstreamSignal("/v1/databases:query-read")).toBe(true);
+    // A write may be half done, and a scan's deep read is paid for.
+    expect(await upstreamSignal(`${load}:cancel`)).toBe(false);
+    expect(
+      await upstreamSignal(
+        "/v1/workspaces/ws_1/foundry/documents/doc_1:deep-read",
+      ),
+    ).toBe(false);
+  });
+
   it("answers its own error when the retry after a refresh fails", async () => {
     const upstream = vi
       .fn()

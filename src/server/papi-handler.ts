@@ -131,6 +131,12 @@ function pick(headers: Headers, allowed: Set<string>) {
 // that and still frees the function when the WFE hangs.
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
+// The POSTs that only read a load's graph, each holding one of the few reads
+// its workspace runs at once: one whose browser has gone is ended at the WFE
+// too, so it doesn't keep the next page's waiting. Everything else runs on,
+// since a write may be half done.
+const GRAPH_READ = /:(?:query-)?read$/;
+
 function relay(upstream: Response) {
   const headers = pick(upstream.headers, RESPONSE_HEADERS);
   headers.set("Cache-Control", "no-store");
@@ -157,6 +163,7 @@ async function forward(
   target.search = new URL(request.url).search;
   const headers = pick(request.headers, REQUEST_HEADERS);
   headers.set("Authorization", `Bearer ${accessToken}`);
+  const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
   try {
     return relay(
       await deps.fetch(target, {
@@ -165,7 +172,9 @@ async function forward(
         body,
         redirect: "manual",
         cache: "no-store",
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: GRAPH_READ.test(path)
+          ? AbortSignal.any([request.signal, timeout])
+          : timeout,
       }),
     );
   } catch (error) {
