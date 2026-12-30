@@ -130,23 +130,13 @@ func (t *Task) Stop(ctx context.Context) error {
 // claim claims due steps while a slot is free, and runs each beside the
 // others until it ends or hands over.
 func (t *Task) claim(ctx context.Context) {
-	for ctx.Err() == nil {
-		select {
-		case t.slots <- struct{}{}:
-		default:
-			return
-		}
+	kit.Drain(ctx, t.slots, &t.running, "claim foundry enrichment step failed", func(ctx context.Context) (func(context.Context), error) {
 		leased := t.now()
 		step, err := t.steps.Claim(ctx)
 		if err != nil || step == nil {
-			<-t.slots
-			if err != nil {
-				log.From(ctx).Error("claim foundry enrichment step failed", "err", err)
-			}
-			return
+			return nil, err
 		}
-		t.running.Go(func() {
-			defer func() { <-t.slots }()
+		return func(ctx context.Context) {
 			defer func() {
 				// The step's lease lapses and another claim resumes it.
 				if r := recover(); r != nil {
@@ -156,8 +146,8 @@ func (t *Task) claim(ctx context.Context) {
 			if err := t.steps.Run(ctx, step, leased); err != nil {
 				log.From(ctx).Warn("foundry enrichment step attempt failed; it is claimed again", "load", step.LoadID, "err", err)
 			}
-		})
-	}
+		}, nil
+	})
 }
 
 // sweep deletes the files ended steps no longer need and moves purges on,
