@@ -459,7 +459,7 @@ function OntologyOverview() {
           !setup && <SchemaSkeleton />
         )}
         <VersionsSection />
-        <LoadsSection />
+        <LoadsSection placed={settled} />
       </div>
     </Page>
   );

@@ -1319,7 +1319,12 @@ type Pending =
   | { kind: "cancel"; load: FoundryLoad }
   | { kind: "promote"; load: FoundryLoad };
 
-export function LoadsSection() {
+export function LoadsSection({
+  placed,
+}: {
+  // What stands above it is in, so where it is is where it stays.
+  placed: boolean;
+}) {
   const { id, role, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
@@ -1332,7 +1337,7 @@ export function LoadsSection() {
   ];
   // Below the schema, out of sight of most visits: what costs reads for
   // each load (its version, whole, and its counts from the ontology's
-  // database) waits until the section comes near the screen, and then stays.
+  // database) waits until the section, in its place, comes near the screen.
   const section = useRef<HTMLDivElement>(null),
     shown = !!loads.data?.loads?.length,
     [near, setNear] = useState(
@@ -1340,7 +1345,7 @@ export function LoadsSection() {
     );
   useEffect(() => {
     const el = section.current;
-    if (near || !el) return;
+    if (near || !placed || !el) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) setNear(true);
@@ -1349,7 +1354,7 @@ export function LoadsSection() {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [near, shown]);
+  }, [near, placed, shown]);
   const versions = useQueries({
     queries: versionIds.map((v) => ({
       ...ontologyQueries.version(id, o, v),
