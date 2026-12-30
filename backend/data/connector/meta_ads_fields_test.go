@@ -137,7 +137,7 @@ func TestMetaAdsRefusedFields(t *testing.T) {
 	})
 	t.Run("a token, a limit, a block and an outage are never the fields'", func(t *testing.T) {
 		for _, e := range []struct{ status, code int }{{400, 190}, {400, 102}, {400, 368}, {400, 4}, {400, 17}, {400, 32}, {400, 613}, {400, 80000},
-			{400, 80002}, {403, 80004}, {500, 1}, {500, 2}, {503, 0}, {500, 100}, {500, 200}} {
+			{400, 80002}, {403, 80004}, {500, 2}, {503, 0}, {500, 100}, {500, 200}} {
 			for table, field := range metaNewer {
 				f, before := metaFieldsFake(t), 0
 				f.refuse = func(path string, q url.Values) (int, string) {
@@ -201,6 +201,44 @@ func TestMetaAdsRefusedFields(t *testing.T) {
 			t.Fatalf("rows %v, err %v", sink.rows, err)
 		}
 	})
+}
+
+// TestMetaAdsHeavyFields: a table whose newer fields make its shortest page,
+// or one object, too heavy for Meta is read with the fields before them; one
+// too heavy without them too fails as it did.
+func TestMetaAdsHeavyFields(t *testing.T) {
+	metaClock(t)
+	src := metaSource(`{"history_start":"2026-11-01"}`)
+	for table, field := range metaNewer {
+		for _, before := range []bool{true, false} {
+			var want, got rowSink
+			if _, err := metaFieldsFake(t).serve().Sync(context.Background(), src, Table{Name: table}, &want); err != nil {
+				t.Fatal(err)
+			}
+			f := metaFieldsFake(t)
+			var limits []string
+			f.refuse = func(path string, q url.Values) (int, string) {
+				switch {
+				case asks(q, field):
+					limits = append(limits, q.Get("limit"))
+				case before || !asks(q, "name") && !asks(q, "title") || table != "ad_accounts" && path == "/me/adaccounts":
+					return 0, ""
+				}
+				return http.StatusInternalServerError, metaError(1, 0, "Please reduce the amount of data you're asking for, then retry your request")
+			}
+			_, err := f.serve().Sync(context.Background(), src, Table{Name: table}, &got)
+			if before && (err != nil || !reflect.DeepEqual(got.rows, want.rows)) || !before && !strings.Contains(metaRefusal(err), "Please reduce the amount of data") {
+				t.Fatalf("%s (before=%t): rows = %v, want %v, err %v", table, before, got.rows, want.rows, err)
+			}
+			steps := []string{"500", "250", "125", "62", "31", "15"}
+			if table == "ad_creatives" {
+				steps = []string{"50", "25", ""}
+			}
+			if limits = slices.Compact(limits); !slices.Equal(limits, steps) {
+				t.Fatalf("%s: asked for %s by %q, want %q", table, field, limits, steps)
+			}
+		}
+	}
 }
 
 // TestMetaAdsHeavyCreatives: a page of creatives Meta finds too heavy is

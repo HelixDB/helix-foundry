@@ -1909,8 +1909,9 @@ func (c *metaAdsClient) accountRefusal(err error, account, what string) error {
 }
 
 // get reads one answer of a GET of path into out. One Meta refuses for its
-// fields is asked for again without its table's newer ones, and its answer to
-// that is the read's: a table that synced before them syncs without them.
+// fields, or still finds too heavy at a listing's shortest page or for one
+// object, is asked for again without its table's newer fields, and its answer
+// to that is the read's: a table that synced before them syncs without them.
 func (c *metaAdsClient) get(ctx context.Context, path string, query url.Values, out any) error {
 	fields, newer := query.Get("fields"), metaAdsInvoiceNewer
 	if i := slices.IndexFunc(metaAdsObjects, func(o metaAdsObject) bool { return o.newer != "" && strings.Contains(fields, o.newer) }); i >= 0 {
@@ -1922,7 +1923,9 @@ func (c *metaAdsClient) get(ctx context.Context, path string, query url.Values, 
 	}
 	var refusal *metaAdsError
 	if !slices.Contains(c.refused, newer) {
-		if err := c.call(ctx, http.MethodGet, path, query, out); !errors.As(err, &refusal) || !refusal.ofFields() {
+		err := c.call(ctx, http.MethodGet, path, query, out)
+		limit, _ := strconv.Atoi(query.Get("limit"))
+		if !errors.As(err, &refusal) || !refusal.ofFields() && (limit >= metaAdsShortPage || !metaAdsTooMuchAtOnce(err)) {
 			return err
 		}
 	}
