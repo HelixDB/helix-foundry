@@ -445,13 +445,18 @@ func TestKeptRowErrors(t *testing.T) {
 	}
 	result := json.RawMessage(`{"status":"done","report":{"mappings":[` +
 		`{"mapping":"people","source":"src_1","create":` + pass(9, long, "b", "c", "d") + `,"resolve":` + pass(1, "e") + `},` +
-		`{"mapping":"offices","source":"src_2","create":` + pass(0) + `,"resolve":` + pass(0) + `}]}}`)
+		`{"mapping":"offices","source":"src_2","create":` + pass(0) + `,"resolve":` + pass(0) + `},` +
+		`{"mapping":"visits","source":"src_3","create":` + pass(0) + `,"resolve":` + pass(2, "f") + `}]}}`)
 	read := func(kept json.RawMessage) *AuditRows {
 		t.Helper()
 		return IngestRowErrors(json.RawMessage(`{"ingest":{"status":"done","report":` + string(kept) + `}}`))
 	}
-	rows := read(KeptRowErrors(result, 3))
-	if rows == nil || len(rows.RowErrors) != 2 {
+	kept := KeptRowErrors(result, 3)
+	if strings.Contains(string(kept), "offices") {
+		t.Fatalf("kept a mapping that left nothing out: %s", kept)
+	}
+	rows := read(kept)
+	if rows == nil || len(rows.RowErrors) != 3 || rows.RowErrors[2].Mapping != "visits" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	if e := rows.RowErrors[0]; e.Mapping != "people" || e.Count != 9 || len(e.Examples) != 3 ||
