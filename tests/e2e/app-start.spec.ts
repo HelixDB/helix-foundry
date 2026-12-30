@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, mock, signIn, test } from "./support/mock";
+import { expect, loadContracts, mock, signIn, test } from "./support/mock";
 
 // How a page starts: the frame in its HTML, the reads and the token made
 // ready beside the session, and the other pages' code once it has rendered.
@@ -100,6 +100,30 @@ test("reads what the page needs beside the workspaces, once", async ({
     ).toHaveLength(1);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   }
+});
+
+test("a link to the overview's loads waits for what shows above them", async ({
+  page,
+}) => {
+  await mock.configure({ loadStepMs: 100 });
+  await signIn(page);
+  await loadContracts(page);
+  const open = async () => {
+    await page.goto("/ontology/ont_acme_contracts#loads");
+    await expect(
+      page.getByRole("link", { name: "Ask your own question" }),
+    ).toBeAttached();
+    await expect(page.getByRole("grid", { name: "Loads" })).toBeInViewport();
+  };
+  await page.goto("/dashboards");
+  await open();
+  // The questions say whether the setup, above the loads, still shows.
+  await page.route("**/ontologies/ont_acme_contracts/questions*", async (r) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await r.continue();
+  });
+  await page.goto("/dashboards");
+  await open();
 });
 
 test("tabs share one CSRF token, ready before the first change", async ({
