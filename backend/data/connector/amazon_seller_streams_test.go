@@ -330,15 +330,17 @@ func TestAmazonSellerStreams(t *testing.T) {
 		}
 		f.lost = nil
 	})
-	t.Run("a month whose second request meets the rate limit is a gap like one cancelled twice", func(t *testing.T) {
-		defer func() { f.limitSecond = ""; delete(f.status, amazonStorageFees) }()
-		f.limitSecond = amazonStorageFees
+	t.Run("a cancelled month is requested once a read, and the next table is read", func(t *testing.T) {
+		defer delete(f.status, amazonStorageFees)
 		k := f.kind()
 		src := amazonTestSource(k, t, extra)
 		f.reports, f.cancelFirst = map[string]*amazonFakeReport{}, amazonStorageFees // one month; the others are read
 		sink := &unreadSink{rowSink: &rowSink{}}
 		if _, err := k.Sync(context.Background(), src, Table{Name: "storage_fees"}, sink); err != nil || len(sink.gaps) != 1 || len(sink.rows) == 0 {
 			t.Fatalf("gaps = %v, rows = %v, err = %v", sink.gaps, sink.rows, err)
+		}
+		if want := len(amazonMonths(month.AddDate(0, -2, 0), now)); len(f.reports) != want {
+			t.Fatalf("%d reports requested; want one for each of %d months", len(f.reports), want)
 		}
 		// Every month: a change read keeps the gap and goes on to the next table.
 		f.reports, f.status[amazonStorageFees] = map[string]*amazonFakeReport{}, "CANCELLED"

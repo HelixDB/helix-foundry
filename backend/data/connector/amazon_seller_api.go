@@ -639,11 +639,12 @@ func (s amazonReportSpec) outcome(id, status string) string {
 
 // reports requests specs and writes each one's rows in order. A cancelled
 // report is ambiguous: Amazon may have found no data or cancelled it before
-// processing. Retry just that spec once; a second cancellation is never
-// evidence that the spec holds no rows, nor is a rate limit on the second
-// request, which counts the same. A spec still without a report then
-// goes to unread and the others are read on; with no unread, or when none
-// could be read and one of them failed, it is the read's error.
+// processing, so it is never evidence that the spec holds no rows. It isn't
+// requested again here, since each request spends a scarce createReport slot:
+// the next sync asks for it. One that failed is requested once more. A spec
+// still without a report then goes to unread and the others are read on; with
+// no unread, or when none could be read and one of them failed, it is the
+// read's error.
 func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error, unread func(amazonReportSpec, string)) error {
 	ids, made := make([]string, len(specs)), 0
 	read, failure := false, error(nil)
@@ -664,7 +665,6 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 		id := ids[i]
 		var doc string
 		var err, priorFailure error
-		limited := false // a cancelled report couldn't be requested again for now
 		for attempt := 1; attempt <= 2; attempt++ {
 			var status string
 			doc, status, err = c.awaitReport(ctx, spec, id)
@@ -682,11 +682,14 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 				break
 			}
 			message := "amazon: report ended without a document"
-			if status == "CANCELLED" && attempt == 2 {
+			if status == "CANCELLED" {
 				message = "amazon: ended without a report, emptiness not verified"
 			}
 			log.From(ctx).Warn(message, "status", status, "report_type", spec.Type, "report_id", id,
 				"marketplace_ids", spec.Marketplaces, "start", spec.Start, "end_exclusive", spec.End, "attempt", attempt)
+			if status == "CANCELLED" {
+				break
+			}
 			if attempt == 1 {
 				if err := amazonSleep(ctx, amazonPoll); err != nil {
 					return err
@@ -694,8 +697,6 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 				first := spec.outcome(id, status)
 				id, err = c.createReport(ctx, spec)
 				if err != nil {
-					var limit *RateLimitError
-					limited = status == "CANCELLED" && errors.As(err, &limit)
 					err = refused(err, "%s, and it could not be requested again: %v", first, err)
 					break
 				}
@@ -707,8 +708,6 @@ func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, ea
 			switch {
 			case ctx.Err() != nil || errors.As(err, &auth):
 				return err
-			case limited: // says no more of the period than a second cancellation
-				err = &FullReadGap{Message: reason(err)}
 			case err != nil:
 				failure = err
 			case priorFailure != nil:
