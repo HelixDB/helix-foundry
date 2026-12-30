@@ -229,6 +229,22 @@ func TestMetaAdsAccountObjects(t *testing.T) {
 		}
 		return sink.rows
 	}
+	t.Run("writes an account's images before the next account's are read", func(t *testing.T) {
+		metaClock(t)
+		f := newMetaFake(t)
+		metaAccountObjects(f)
+		var sink rowSink
+		var before int
+		f.refuse = func(path string, _ url.Values) (int, string) {
+			if path == "/act_2/adimages" {
+				before = len(sink.rows)
+			}
+			return 0, ""
+		}
+		if _, err := f.serve().Sync(ctx, metaSource(settings), Table{Name: "ad_images"}, &sink); err != nil || before == 0 || len(sink.rows) != before+1 {
+			t.Fatalf("%d of %d images written before the second account, err %v", before, len(sink.rows), err)
+		}
+	})
 	t.Run("writes each account's objects, a shared one once per account", func(t *testing.T) {
 		metaClock(t)
 		f := newMetaFake(t)

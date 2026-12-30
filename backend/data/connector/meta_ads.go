@@ -242,7 +242,7 @@ var metaAdsObjects = []metaAdsObject{
 			{"business_street2", "business_street2", "string"}, {"business_zip", "business_zip", "string"}, {"default_dsa_beneficiary", "default_dsa_beneficiary", "string"},
 			{"default_dsa_payor", "default_dsa_payor", "string"}, {"existing_customers", "existing_customers", ""}, {"failed_delivery_checks", "failed_delivery_checks", ""},
 			{"fb_entity", "fb_entity", "number"}, {"is_attribution_spec_system_default", "is_attribution_spec_system_default", ""}, {"is_personal", "is_personal", "number"},
-			{"is_prepay_account", "is_prepay_account", ""}, {"is_tax_id_required", "is_tax_id_required", ""}, {"min_campaign_group_spend_cap", "min_campaign_group_spend_cap", "string"},
+			{"is_prepay_account", "is_prepay_account", ""}, {"is_tax_id_required", "is_tax_id_required", ""}, {"min_campaign_group_spend_cap", "min_campaign_group_spend_cap", "money"},
 			{"offsite_clo_signal_status", "offsite_clo_signal_status", "number"}, {"opportunity_score", "opportunity_score", "number"}, {"opportunity_score_weight", "opportunity_score_weight", "number"},
 			{"tax_id_status", "tax_id_status", "number"}, {"tax_id_type", "tax_id_type", "string"}}},
 	{name: "campaigns", edge: "campaigns",
@@ -1108,8 +1108,10 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		}
 		return table, nil
 	}
-	images := map[string]map[string]any{}
 	for _, a := range accounts {
+		// An image's id names its account, so each account's are written
+		// once it is read, never every account's held at once.
+		images := map[string]map[string]any{}
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
 		if o.name == "ad_images" {
 			write = func(raw map[string]any) error {
@@ -1137,10 +1139,10 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		if err != nil {
 			return table, c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
 		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(images)) {
-		if err := w.Write(images[id]); err != nil {
-			return table, err
+		for _, id := range slices.Sorted(maps.Keys(images)) {
+			if err := w.Write(images[id]); err != nil {
+				return table, err
+			}
 		}
 	}
 	return table, nil

@@ -584,6 +584,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 	t.Run("reads balances and caps in the account's own money", func(t *testing.T) {
 		f := newMetaFake(t)
 		f.accounts[0]["balance"], f.accounts[1]["currency"], f.accounts[1]["balance"] = "12345", "JPY", "12345"
+		f.accounts[0]["min_campaign_group_spend_cap"], f.accounts[1]["min_campaign_group_spend_cap"] = "10000", "10000"
 		issues := []any{map[string]any{"error_summary": "Disapproved"}}
 		f.objects["1/adsets"] = []map[string]any{{"id": "s1", "account_id": "1", "daily_spend_cap": "5000", "issues_info": issues}}
 		f.objects["2/adsets"] = []map[string]any{{"id": "s2", "account_id": "2", "daily_spend_cap": "5000"}}
@@ -595,7 +596,8 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		if _, err := k.Sync(ctx, src, Table{Name: "ad_sets"}, &sets); err != nil {
 			t.Fatal(err)
 		}
-		if accounts.rows[0]["balance"] != 123.45 || accounts.rows[1]["balance"] != 12345.0 || accounts.rows[0]["min_daily_budget"] != nil {
+		if accounts.rows[0]["balance"] != 123.45 || accounts.rows[1]["balance"] != 12345.0 || accounts.rows[0]["min_daily_budget"] != nil ||
+			accounts.rows[0]["min_campaign_group_spend_cap"] != 100.0 || accounts.rows[1]["min_campaign_group_spend_cap"] != 10000.0 {
 			t.Errorf("accounts = %v", accounts.rows)
 		}
 		if sets.rows[0]["daily_spend_cap"] != 50.0 || sets.rows[1]["daily_spend_cap"] != 5000.0 || fmt.Sprint(sets.rows[0]["issues_info"]) != fmt.Sprint(issues) {
