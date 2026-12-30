@@ -11,6 +11,8 @@
 #                      with :latest), from the default branch, refusing a
 #                      version that is already published in either, or a build
 #                      whose helper pin (agent-host) is not on npm
+#   workflow_call      the same build and start for a beta, whose images it
+#                      leaves for beta-images.yml to publish
 #
 # The hosted site is built by Vercel, not here.
 name: Site image
@@ -42,12 +44,18 @@ on:
         type: string
         required: false
         default: ""
+  workflow_call:
+    inputs:
+      beta:
+        description: "Leave the tested images in the run's artifacts"
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-image-${{ github.ref }}
+  group: site-image-${{ inputs.beta && 'beta' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -88,7 +96,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
           cache-from: type=gha,scope=foundry-site-${{ matrix.mode }}-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=foundry-site-${{ matrix.mode }}-${{ matrix.architecture }}
+          # A beta only reads the cache: one for every push to dev would evict
+          # what pull requests read.
+          cache-to: ${{ !inputs.beta && format('type=gha,mode=max,scope=foundry-site-{0}-{1}', matrix.mode, matrix.architecture) || '' }}
       # The image's own health check fetches /, which the site serves without
       # its API. The team build is started on loopback http, as the e2e runs it.
       - name: Start it
@@ -108,10 +118,10 @@ jobs:
           curl -fsS -o /dev/null http://localhost:3000/
           docker rm -f site
       - name: Save the tested image
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        if: inputs.beta || inputs.release_version != ''
         run: docker save "$CI_IMAGE" | gzip > image-${{ matrix.mode }}-${{ matrix.architecture }}.tar.gz
       - name: Upload the tested image
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        if: inputs.beta || inputs.release_version != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tested-image-${{ matrix.mode }}-${{ matrix.architecture }}
