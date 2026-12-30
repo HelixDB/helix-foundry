@@ -901,6 +901,8 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 	if w := s.Window; w != nil && root != nil {
 		last := w.instant(end.AddDate(0, 0, -1))
 		switch {
+		case state != nil && w.endless:
+			// Said once its children are read, which may end its slice (settle).
 		case state != nil:
 			coversKeeping(root, w.instant(state.Lower), last, time.Time{})
 		case w.HistoryStart != "":
@@ -1017,6 +1019,16 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 		if err := r.settle(state); err != nil {
 			return nil, err
 		}
+		w, last := s.Window, end.AddDate(0, 0, -1)
+		if r.slice != nil && !r.slice.next.IsZero() {
+			// It left rows of the day it goes on from.
+			next := state.Upper
+			if w.Format != "" {
+				next = next.In(w.location)
+			}
+			last = next.AddDate(0, 0, -1)
+		}
+		covers(root, w.instant(w.backfill), w.instant(last))
 	}
 	return r.withFields(tables), nil
 }

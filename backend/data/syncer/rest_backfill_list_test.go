@@ -143,6 +143,7 @@ func (l *restList) change(id int, at time.Time) {
 type restListSync struct {
 	fixture
 	list    *restList
+	floor   time.Time
 	limit   int
 	childed bool
 	failed  bool
@@ -170,7 +171,7 @@ func (l *restList) connect(t *testing.T, floor time.Time, limit int, child bool,
 	  "root":{"name":"tickets","path":"/tickets","rows":"data","key":["id"],"query":{"since":"{from}"},%s%s},%s
 	  "window":{"days":5,"column":"updated_at","backfill_from":%q,%s}}`, limit, total, pages, items, floor.Format(time.DateOnly), window))
 	f.syncer.MaxRows = 1000
-	return &restListSync{fixture: f, list: l, limit: limit, childed: child}
+	return &restListSync{fixture: f, list: l, floor: floor, limit: limit, childed: child}
 }
 
 func (s *restListSync) run(t *testing.T) error {
@@ -187,7 +188,33 @@ func (s *restListSync) run(t *testing.T) error {
 		require.LessOrEqual(t, s.list.requests, s.limit)
 	}
 	s.failed = err != nil
+	if err == nil {
+		s.covers(t)
+	}
 	return err
+}
+
+// covers checks that every ticket of the days the table says it covers is
+// stored, from the backfill's first day on.
+func (s *restListSync) covers(t *testing.T) {
+	t.Helper()
+	days := s.store.tables["tickets"].Coverage.Days
+	if days == nil {
+		return
+	}
+	require.Equal(t, s.floor.Format(time.DateOnly), days.From)
+	stored := map[int]bool{}
+	for _, row := range s.snapshotRows(t, "tickets") {
+		var id int
+		if _, err := fmt.Sscanf(row, `{"id":%d,`, &id); err == nil {
+			stored[id] = true
+		}
+	}
+	for _, ticket := range s.list.tickets {
+		if day := ticket.at.In(s.list.zone).Format(time.DateOnly); day >= days.From && day <= days.Through {
+			require.True(t, stored[ticket.id], "ticket %d of %s is missing from %+v", ticket.id, day, days)
+		}
+	}
 }
 
 // limitTo sets the connection's request_limit.
@@ -289,8 +316,16 @@ func TestRESTBackfillOfAListWithoutAnEnd(t *testing.T) {
 			require.NotEmpty(t, first)
 			require.Less(t, len(first), 36)
 			require.Contains(t, first, list.row(list.tickets[0]), "oldest first")
+			// It covers the days before the one it stopped in, then all to today.
+			stopped := regexp.MustCompile(`"upper":"([0-9-]{10})T`).FindStringSubmatch(s.cursor())
+			require.NotNil(t, stopped, s.cursor())
+			upper, err := time.Parse(time.DateOnly, stopped[1])
+			require.NoError(t, err)
+			require.NotNil(t, s.store.tables["tickets"].Coverage.Days)
+			require.Equal(t, upper.AddDate(0, 0, -1).Format(time.DateOnly), s.store.tables["tickets"].Coverage.Days.Through)
 			s.settle(t)
 			s.holds(t)
+			require.Equal(t, today.Format(time.DateOnly), s.store.tables["tickets"].Coverage.Days.Through)
 			require.Greater(t, s.syncs, 2)
 			require.Equal(t, floor.Format(time.RFC3339), list.asked[0])
 
@@ -669,6 +704,7 @@ func TestRESTBackfillOfAListByDates(t *testing.T) {
 			s.settle(t)
 			s.holds(t)
 			require.Greater(t, s.syncs, 2)
+			require.Equal(t, today.Format(time.DateOnly), s.store.tables["tickets"].Coverage.Days.Through)
 		})
 	}
 }
