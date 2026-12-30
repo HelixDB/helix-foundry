@@ -316,6 +316,10 @@ Many APIs give the rows changed or created since a time and take no end
   every row. A cursor or link must go on after the last row given: one that
   counts rows, as numbered and offset pages do, skips a row when an earlier one
   changes or is deleted, so `page_param` and `offset_param` are refused here.
+- An answer with no next page is taken as the end of the list, and later syncs
+  don't look before the recent window again. If the API stops at a number of
+  rows without saying so, set `total_rows` where it gives a total, so a short
+  list fails.
 - `completed_days` needs an upper bound and is refused too.
 - Slices keep stored rows the source no longer returns; only the last `days`
   days drop them. Testing the connection reads the first page from
