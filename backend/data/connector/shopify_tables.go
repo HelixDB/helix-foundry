@@ -203,8 +203,9 @@ var shopifyDiscountFields = func() string {
 	return b.String()
 }()
 
-// shopifyTable is one table: its columns, keyed by id, its foreign keys,
-// its Version column, and the scopes the app needs to read it.
+// shopifyTable is one table: its columns, keyed by id unless key names
+// others, its foreign keys, its Version column, and the scopes the app needs
+// to read it.
 type shopifyTable struct {
 	name    string
 	columns []shopifyColumn
@@ -214,13 +215,19 @@ type shopifyTable struct {
 	// (an order's transactions), "" for a table of nodes of its own;
 	// parent is then the column its parent's id goes in.
 	list, parent string
+	// key are the columns a row is told by when it isn't id: a row that lacks
+	// one, or repeats another's, is refused (shopifyRouter.emit).
+	key []string
 }
 
 // table is the Table Discover lists: every column, every row holding it.
 func (t shopifyTable) table() Table {
 	table := Table{Name: t.name, PrimaryKey: []string{"id"}, ForeignKeys: slices.Clone(t.fks), Version: t.version, Dense: true}
+	if t.key != nil {
+		table.PrimaryKey = slices.Clone(t.key)
+	}
 	for _, c := range t.columns {
-		table.Columns = append(table.Columns, Column{Name: c.name, Type: c.typ, Nullable: c.name != "id"})
+		table.Columns = append(table.Columns, Column{Name: c.name, Type: c.typ, Nullable: !slices.Contains(table.PrimaryKey, c.name)})
 	}
 	return table
 }
@@ -488,7 +495,15 @@ var shopifyTables = []shopifyTable{
 			// nest one under variants, which sit under products.
 			shopifyStr("barcode", "barcode"), shopifyStr("price", "price"), shopifyStr("compare_at_price", "compareAtPrice"),
 			shopifyStr("inventory_item_id", "inventoryItem.id"), shopifyStr("unit_cost", "inventoryItem.unitCost.amount"),
+			// Whether it can only be bought with components: a bundle's variant,
+			// also one an app puts together at checkout, which lists none.
+			shopifyBool("requires_components", "requiresComponents"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt")}},
+	{name: shopifyVariantComponents, key: []string{"product_variant_id", "component_variant_id"},
+		fks: []ForeignKey{foreignKey("product_variant_id", "product_variants", "id"),
+			foreignKey("component_variant_id", "product_variants", "id")},
+		columns: []shopifyColumn{shopifyParent("product_variant_id"), shopifyStr("component_variant_id", "productVariant.id"),
+			shopifyNum("quantity", "quantity")}},
 	{name: "inventory_items",
 		columns: []shopifyColumn{shopifyID, shopifyStr("sku", "sku"), shopifyBool("tracked", "tracked"),
 			shopifyStr("unit_cost", "unitCost.amount"), shopifyStr("country_code_of_origin", "countryCodeOfOrigin"),

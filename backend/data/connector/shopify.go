@@ -23,12 +23,12 @@ import (
 // shipping lines, transactions, refunds, refunds to the line (the refund
 // and return agreements' sales), every agreement's sales when asked to
 // (ShopifySettings.Sales), returns, fulfillments and their lines, and first
-// and last visits; its abandoned checkouts; customers; products, variants
-// and inventory; purchase orders; inventory transfers and their shipments'
-// lines; discounts; gift cards with their transactions; locations; and Shopify
-// Payments balances, payouts, balance transactions and disputes, as far as the app's
-// access scopes and protected customer data access allow. It keeps no
-// documents.
+// and last visits; its abandoned checkouts; customers; products, variants,
+// the components of bundles, and inventory; purchase orders; inventory
+// transfers and their shipments' lines; discounts; gift cards with their
+// transactions; locations; and Shopify Payments balances, payouts, balance
+// transactions and disputes, as far as the app's access scopes and protected
+// customer data access allow. It keeps no documents.
 //
 // The large tables come from bulk operations (shopify_bulk.go): one JSONL
 // file per group, which Shopify writes without the paging cap (25,000) or

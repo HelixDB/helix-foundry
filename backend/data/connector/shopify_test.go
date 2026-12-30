@@ -195,7 +195,9 @@ func TestShopifyTablesAndQueries(t *testing.T) {
 			"inventory":            "",
 			"locations":            "",
 			"discounts":            "",
-			"disputes":             "",
+			// Read in full: its own filter isn't one of when it changed.
+			"product_variant_components": "",
+			"disputes":                   "",
 		} {
 			if got := (shopifyRead{op: op(name), since: at}).filter(); got != want {
 				t.Errorf("%s's filter = %q, want %q", name, got, want)
@@ -412,7 +414,8 @@ func TestShopifyDiscover(t *testing.T) {
 				"disputes": shopifyLacks("read_shopify_payments_disputes")}},
 			{name: "read_products alone", scopes: append(without("write_products"), "read_products")},
 			{name: "no products", scopes: without("write_products"), unavailable: map[string]string{
-				"products": shopifyLacks("read_products"), "product_variants": shopifyLacks("read_products")}},
+				"products": shopifyLacks("read_products"), "product_variants": shopifyLacks("read_products"),
+				"product_variant_components": shopifyLacks("read_products")}},
 			{name: "no inventory, locations or discounts", scopes: without("read_inventory", "read_locations", "read_discounts"),
 				unavailable: map[string]string{"inventory_items": "read_inventory", "inventory_levels": "read_inventory",
 					"locations": shopifyLacks("read_locations"), "discounts": shopifyLacks("read_discounts")}},
@@ -837,7 +840,7 @@ func TestShopifySync(t *testing.T) {
 			counts[name] = len(rows)
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
-			"fulfillments": 1, "fulfillment_lines": 1, "refund_restock_items": 0, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
+			"fulfillments": 1, "fulfillment_lines": 1, "refund_restock_items": 0, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1, "product_variant_components": 1,
 			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "gift_card_transactions": 2, "payments_balances": 2, "payments_balance_history": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
 			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2,
 			"order_journeys":  2,
@@ -919,7 +922,9 @@ func TestShopifySync(t *testing.T) {
 		check("customers", 0, map[string]any{"legacy_id": "7", "email": "ada@example.com", "email_marketing_state": "SUBSCRIBED",
 			"number_of_orders": 3, "amount_spent": "90.00"})
 		check("product_variants", 0, map[string]any{"product_id": "gid://shopify/Product/100", "inventory_item_id": "gid://shopify/InventoryItem/200",
-			"unit_cost": "4.00", "price": "15.00"})
+			"unit_cost": "4.00", "price": "15.00", "requires_components": true})
+		check("product_variant_components", 0, map[string]any{"product_variant_id": "gid://shopify/ProductVariant/101",
+			"component_variant_id": "gid://shopify/ProductVariant/102", "quantity": 2})
 		check("inventory_levels", 0, map[string]any{"inventory_item_id": "gid://shopify/InventoryItem/200", "location_id": "gid://shopify/Location/5",
 			"available": 7, "on_hand": 9, "committed": nil})
 		check("locations", 1, map[string]any{"id": "gid://shopify/Location/6", "is_active": false, "is_fulfillment_service": true})
@@ -936,7 +941,7 @@ func TestShopifySync(t *testing.T) {
 		}
 		slices.Sort(started)
 		if want := []string{"abandoned_checkouts false", "adjustments true", "balance_transactions false", "customers false", "gift_card_transactions false", "gift_cards false", "inventory false", "inventory_shipment_lines true", "inventory_transfers false", "order_journeys false", "orders false",
-			"products false"}; !slices.Equal(started, want) {
+			"product_variant_components false", "products false"}; !slices.Equal(started, want) {
 			t.Fatalf("bulk reads = %v, want %v", started, want)
 		}
 	})
@@ -1285,6 +1290,7 @@ func TestShopifyChanges(t *testing.T) {
 			"inventory_items: the table is read in full", "inventory_levels: the table is read in full", "inventory_shipment_lines: the table is read in full",
 			"inventory_transfer_lines: the table is read in full", "inventory_transfers: the table is read in full",
 			"locations: the table is read in full", "payments_balance_history: the table is read in full", "payments_balances: the table is read in full",
+			"product_variant_components: the table is read in full",
 			"purchase_order_lines: the table is read in full", "purchase_orders: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
 		}

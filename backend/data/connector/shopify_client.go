@@ -438,7 +438,7 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
 	need("read_orders", shopifyCheckoutTables...)
-	need("read_products", "products", "product_variants")
+	need("read_products", "products", "product_variants", shopifyVariantComponents)
 	need("read_inventory", "inventory_items", "inventory_levels")
 	need("read_locations", "locations")
 	need("read_inventory_purchase_orders", shopifyPurchaseTables...)
@@ -634,7 +634,8 @@ func (c *shopifyClient) previews(ctx context.Context, tables []Table, shop shopi
 		}
 		r := newShopifyRouter(op, add)
 		_, r.lines = index[shopifyFulfillmentLines]
-		if err := c.paged(ctx, op, "", true, r.route); err != nil {
+		// A table read apart goes without a preview rather than fail the test.
+		if err := c.paged(ctx, op, "", true, r.route); err != nil && (!op.apart || ctx.Err() != nil) {
 			return err
 		}
 		if err := c.fulfillmentLines(ctx, r.fulfillments, add); err != nil {
@@ -654,12 +655,16 @@ func (c *shopifyClient) checkEmpty(ctx context.Context, op shopifyOp) error {
 	var data map[string]struct {
 		Edges []json.RawMessage `json:"edges"`
 	}
-	err := c.graphql(ctx, "query Probe { "+op.root.field+"(first: 1) { edges { node { id } } } }", nil, &data)
+	args := "first: 1"
+	if op.root.args != "" {
+		args += ", " + op.root.args
+	}
+	err := c.graphql(ctx, "query Probe { "+op.root.field+"("+args+") { edges { node { id } } } }", nil, &data)
 	if err != nil {
 		return err
 	}
 	if len(data[op.root.field].Edges) > 0 {
-		return refused(nil, "Shopify's bulk read of the store's %s found none while the store has some; Helix will retry", op.root.field)
+		return refused(nil, "Shopify's bulk read of the store's %s found none while the store has some; Helix will retry", op.name)
 	}
 	return nil
 }

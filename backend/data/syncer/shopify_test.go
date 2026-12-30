@@ -102,9 +102,16 @@ type shopifyFakeStore struct {
 	// lostTransactions are counted by the gift cards' bulk reads, though
 	// their files lack them.
 	lostTransactions int
+	// components are the bundles': "variant component" to its quantity, 0 one
+	// that names no variant. Each variant has its product's number.
+	components map[string]int
+	// deniedComponents refuses the app the read of them.
+	deniedComponents bool
+	// bundled gives the variants' requiresComponents, else left out.
+	bundled bool
 }
 
-// shopifySince is the time a read's filter starts at, zero for none.
+// shopifySince is the time a read's change filter starts at, zero for none.
 func shopifySince(t *testing.T, query string) time.Time {
 	_, rest, ok := strings.Cut(query, "query: ")
 	if !ok {
@@ -114,7 +121,10 @@ func shopifySince(t *testing.T, query string) time.Time {
 	if err := json.NewDecoder(strings.NewReader(rest)).Decode(&filter); err != nil {
 		t.Errorf("filter of %s: %v", query, err)
 	}
-	_, at, _ := strings.Cut(filter, ":>='")
+	_, at, changed := strings.Cut(filter, ":>='")
+	if !changed {
+		return time.Time{}
+	}
 	at = strings.TrimSuffix(at, "'")
 	if day, err := time.Parse(time.DateOnly, at); err == nil {
 		return day
@@ -218,10 +228,31 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		each(s.customers, func(n int, o shopifyObject) {
 			line(`{"__typename":"Customer","id":"gid://shopify/Customer/%d","firstName":%q,"updatedAt":%q}`, n, o.name, at(o))
 		})
+	case strings.HasPrefix(query, `{ products(query: "has_variant_with_components:true")`):
+		written := map[string]bool{}
+		for _, pair := range slices.Sorted(maps.Keys(s.components)) {
+			bundle, component, _ := strings.Cut(pair, " ")
+			if !written[bundle] {
+				written[bundle] = true
+				line(`{"__typename":"Product","id":"gid://shopify/Product/%s"}`, bundle)
+				line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%s","__parentId":"gid://shopify/Product/%s"}`, bundle, bundle)
+			}
+			variant := `{"id":"gid://shopify/ProductVariant/` + component + `"}`
+			if s.components[pair] == 0 {
+				variant = "null"
+			}
+			line(`{"__typename":"ProductVariantComponent","id":"gid://shopify/ProductVariantComponent/%s%s","quantity":%d,"productVariant":%s,"__parentId":"gid://shopify/ProductVariant/%s"}`,
+				bundle, component, s.components[pair], variant, bundle)
+		}
 	case strings.HasPrefix(query, "{ products"):
 		each(s.products, func(n int, o shopifyObject) {
 			line(`{"__typename":"Product","id":"gid://shopify/Product/%d","title":%q,"updatedAt":%q}`, n, o.name, at(o))
-			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d","__parentId":"gid://shopify/Product/%d"}`, n, n)
+			requires := ""
+			if s.bundled {
+				requires = fmt.Sprintf(`"requiresComponents":%t,`, slices.ContainsFunc(slices.Collect(maps.Keys(s.components)),
+					func(pair string) bool { return strings.HasPrefix(pair, fmt.Sprint(n, " ")) }))
+			}
+			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d",%s"__parentId":"gid://shopify/Product/%d"}`, n, requires, n)
 		})
 	case strings.HasPrefix(query, "{ inventoryTransfers") && strings.Contains(query, "shipments"):
 		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1"}`)
@@ -352,6 +383,12 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
+		case strings.HasPrefix(q, `query Page($after: String) { products(first: 1, after: $after, query: "has_variant_with_components:true")`):
+			if s.deniedComponents {
+				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Access denied for productVariantComponents field.","extensions":{"code":"ACCESS_DENIED"}}]}`))
+				return
+			}
+			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Page($after: String) { inventoryTransfers(first: 1, "):
 			data = `{"inventoryTransfers":{"edges":[]}}`
 		case strings.HasPrefix(q, "query OrdersCount"):
@@ -378,7 +415,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):
 			query, _ := body.Variables["query"].(string)
-			if _, filter, ok := strings.Cut(query, "query: "); ok {
+			if _, filter, ok := strings.Cut(query, "query: "); ok && strings.Contains(filter, ":>=") {
 				s.filters = append(s.filters, filter[:strings.Index(filter, ")")])
 			}
 			s.files = append(s.files, s.file(t, query))
@@ -504,7 +541,7 @@ func TestShopifySyncs(t *testing.T) {
 				}
 			}
 		})
-		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_journeys", "order_lines", "order_transactions", "orders", "product_variants", "products",
+		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_journeys", "order_lines", "order_transactions", "orders", "product_variant_components", "product_variants", "products",
 			"refund_lines", "refund_restock_items", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}
@@ -1992,4 +2029,119 @@ func TestShopifyGiftCardTransactionsFailAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestShopifyBundles takes a store's bundles through the syncer. A connection
+// that synced before they were read takes them up at its next sync, with no
+// other table's rows moved, and a component added, changed or taken out shows
+// at the next one, though its product's updated_at never moves. Components
+// that can't be read keep their last rows, and the variants publish.
+func TestShopifyBundles(t *testing.T) {
+	const table = "product_variant_components"
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			long := time.Now().Add(-48 * time.Hour)
+			s := &shopifyFakeStore{products: map[int]shopifyObject{1: {"Gift set", long}, 2: {"Mug", long}, 3: {"Cap", long}},
+				components: map[string]int{"1 2": 2, "1 3": 1}}
+			f := shopifyFixture(t, code, s)
+			set := func(components map[string]int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.components = components
+			}
+			want := func(rows ...string) {
+				t.Helper()
+				var got []string
+				if f.store.tables[table].RowCount > 0 {
+					for _, raw := range f.snapshotRows(t, table) {
+						got = append(got, strings.NewReplacer("gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
+					}
+				}
+				if slices.Sort(got); !slices.Equal(got, rows) {
+					t.Fatalf("components = %q, want %q", got, rows)
+				}
+				if got := f.snapshotRows(t, "product_variants"); len(got) != 3 {
+					t.Fatalf("product_variants = %v, want 3", got)
+				}
+			}
+			row := func(bundle, component, quantity int) string {
+				return fmt.Sprintf("{component_variant_id:%d,product_variant_id:%d,quantity:%d}", component, bundle, quantity)
+			}
+			sync := func(id string, changed bool) {
+				t.Helper()
+				res := f.run(t, id)
+				if follows := id != "sync-1" && code == "pro"; follows != (res.Mode == model.ConnectorSyncChanges) {
+					t.Fatalf("%s: mode = %s", id, res.Mode)
+				}
+				if id != "sync-1" && !slices.Equal(res.Changed, map[bool][]string{true: {table}}[changed]) {
+					t.Fatalf("%s: changed = %v, the components among them: want %v", id, res.Changed, changed)
+				}
+			}
+			sync("sync-1", true)
+			delete(f.store.tables, table)
+			sync("sync-joins", true)
+			want(row(1, 2, 2), row(1, 3, 1))
+			sync("sync-same", false)
+			set(map[string]int{"1 2": 5, "3 2": 1})
+			sync("sync-edited", true)
+			want(row(1, 2, 5), row(3, 2, 1))
+
+			for name, broken := range map[string]func(){
+				"denied":     func() { s.deniedComponents = true },
+				"no variant": func() { s.components = map[string]int{"1 2": 7, "1 3": 0} },
+			} {
+				s.mu.Lock()
+				broken()
+				s.products[4] = shopifyObject{"Bowl", time.Now()}
+				s.mu.Unlock()
+				_, err := f.syncer.Run(context.Background(), newSync("sync-"+name))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, table) || strings.Contains(fl.Message, "product_variants") {
+					t.Fatalf("%s: %+v", name, fl)
+				}
+				if got := f.snapshotRows(t, "product_variants"); len(got) != 4 {
+					t.Fatalf("%s: product_variants = %v, want 4", name, got)
+				}
+				s.mu.Lock()
+				s.deniedComponents, s.components = false, map[string]int{"1 2": 5, "3 2": 1}
+				delete(s.products, 4)
+				s.events = []string{"PRODUCT 4"}
+				s.mu.Unlock()
+				f.run(t, "sync-after-"+name)
+				want(row(1, 2, 5), row(3, 2, 1))
+			}
+
+			set(nil)
+			sync("sync-none", true)
+			want()
+			sync("sync-still-none", false)
+		})
+	}
+}
+
+// TestShopifyRequiresComponents: a variant stored before the column was read
+// holds null through change reads, which leave its unchanged product out, and
+// the full read a day later fills it in.
+func TestShopifyRequiresComponents(t *testing.T) {
+	s := &shopifyFakeStore{components: map[string]int{"1 2": 2}}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		s.products = map[int]shopifyObject{1: {"Gift set", time.Now()}, 2: {"Mug", time.Now()}}
+		sync := func(id, bundle, mug string) {
+			t.Helper()
+			f.run(t, id)
+			rows := f.snapshotRows(t, "product_variants")
+			if len(rows) != 2 || !strings.Contains(rows[0], `"requires_components":`+bundle) || !strings.Contains(rows[1], `"requires_components":`+mug) {
+				t.Fatalf("%s: rows = %q, want %s and %s", id, rows, bundle, mug)
+			}
+		}
+		time.Sleep(48 * time.Hour)
+		sync("sync-1", "null", "null")
+		s.mu.Lock()
+		s.bundled = true
+		s.mu.Unlock()
+		time.Sleep(time.Hour)
+		sync("sync-2", "null", "null")
+		time.Sleep(25 * time.Hour)
+		sync("sync-3", "true", "false")
+	})
 }
