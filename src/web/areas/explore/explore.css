@@ -279,7 +279,9 @@
 }
 .ex-top-tools {
   display: flex;
-  flex: 1 1000 auto;
+  /* So much more than the lead's that it gives way alone: a share of a pixel
+     would cut the lead's names short. */
+  flex: 1 100000 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
@@ -314,6 +316,39 @@
     transparent
   );
 }
+/* With less room beside the section's panel, the way back is its arrow alone
+   (still named by the ontology) and the load's picker its choice (still named
+   Load), so the view and the load fit whole. */
+@media (max-width: 1100px) {
+  .ex-top-lead > .ex-top-back {
+    flex: none;
+    justify-content: center;
+    width: 28px;
+    min-width: 0;
+    padding: 0;
+  }
+  .ex-top-back > span,
+  .ex-top-lead .is-compact-label .hf-filter-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ex-top-lead > .ex-load-picker {
+    min-width: 88px;
+  }
+  .ex-top-tools {
+    min-width: 212px;
+  }
+  .ex-top-search {
+    min-width: 96px;
+  }
+  .ex-top-search .ex-field-kbd {
+    display: none;
+  }
+}
 /* A phone keeps the view and pickers on one row, and the search on the
    next. */
 @media (max-width: 800px) {
@@ -326,22 +361,6 @@
   }
   .ex-top-lead > .ex-load-picker {
     flex: none;
-  }
-  /* The way back is its arrow alone (still named by the ontology), so the
-     view and the load fit beside it. */
-  .ex-top-lead > .ex-top-back {
-    flex: none;
-    justify-content: center;
-    width: 28px;
-    min-width: 0;
-    padding: 0;
-  }
-  .ex-top-back > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
   .ex-top-search {
     flex: 1;

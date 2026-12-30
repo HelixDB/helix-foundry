@@ -120,7 +120,7 @@ test("keeps its bar to one row, what the canvas holds cut short first", async ({
   await loadContracts(page);
   const bar = page.locator(".ex-top"),
     stats = bar.locator(".ex-bar-stats");
-  for (const width of [1440, 1200, 1120, 1024, 860]) {
+  for (const width of [1440, 1200, 1120, 1024, 900, 860]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(X);
     // The tools arrive with the version, and the counts with the first view:
@@ -141,6 +141,13 @@ test("keeps its bar to one row, what the canvas holds cut short first", async ({
     expect(
       await bar.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(0);
+    // Nor is the load past what scrolls, until there is no more to give up.
+    if (width > 860)
+      expect(
+        await bar
+          .locator(".ex-top-lead")
+          .evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(0);
     if (width > 1100)
       await expect(stats).toHaveAttribute("title", /nodes · .* edges$/);
   }
