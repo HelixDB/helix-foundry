@@ -799,7 +799,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		&microsoftAdsKind{base: endpoints.MicrosoftAds, login: endpoints.MicrosoftLogin, http: saas, files: guard.HTTPClient(), pollEvery: 10 * time.Second},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
-		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
+		// A month's attribution report may take longer than 30 seconds to send.
+		&tripleWhaleKind{base: endpoints.TripleWhale, http: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&paypalKind{base: endpoints.PayPal, http: saas},
 		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
