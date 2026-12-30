@@ -1048,7 +1048,7 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			if _, baseErr := c.accounts(ctx, s, metaAdsAccountFields); baseErr != nil {
 				return table, baseErr
 			}
-			return table, &TableLimitError{Err: err, Message: "Meta refused the extended ad account projection"}
+			return table, &TableLimitError{Err: err, Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, c.refusal(err, "the ad accounts"))}
 		}
 		return table, err
 	}
@@ -1134,7 +1134,11 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			err = c.list(ctx, "/act_"+a.id+"/"+o.edge, o.query(metaAdsPage), write)
 		}
 		if err != nil {
-			return table, c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
+			refusal := c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
+			if metaAdsFieldRefused(err) {
+				return table, &TableLimitError{Err: refusal, Message: fmt.Sprintf("table %s can't be synced: %s", table.Name, refusal)}
+			}
+			return table, refusal
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(images)) {
@@ -1143,6 +1147,14 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		}
 	}
 	return table, nil
+}
+
+// metaAdsFieldRefused says Meta refused a request's parameters (100 without a
+// subcode), as it does for a field it doesn't give this account: the account
+// itself was read, so it fails the table that asks for the field alone.
+func metaAdsFieldRefused(err error) bool {
+	var e *metaAdsError
+	return errors.As(err, &e) && e.Status == http.StatusBadRequest && e.Code == 100 && e.Subcode == 0
 }
 
 func metaAdsImageNewer(candidate, previous map[string]any) bool {

@@ -34,6 +34,7 @@ type metaAdsBusiness struct {
 	// fail is the breakdowns of the reports that fail to start, "" none.
 	fail              string
 	denyAccountFields bool
+	denyField         string // refused wherever a request asks for it
 	badAccountToken   bool
 	campaignName      string
 	runs              []url.Values
@@ -59,6 +60,9 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 		case path == "/act_1" && b.badAccountToken && strings.Contains(r.Form.Get("fields"), "is_personal"):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"code":190,"message":"Expired token"}}`))
+		case b.denyField != "" && strings.Contains(r.Form.Get("fields"), b.denyField):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":100,"message":"Tried accessing nonexisting field (%s)"}}`, b.denyField)
 		case (path == "/me/adaccounts" || path == "/act_1") && b.denyAccountFields && strings.Contains(r.Form.Get("fields"), "is_personal"):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"code":100,"message":"Tried accessing nonexisting field (is_personal) on node type (AdAccount)"}}`))
@@ -280,6 +284,35 @@ func TestMetaAdsAccountProjectionFailureKeepsSnapshot(t *testing.T) {
 	var auth *connector.AuthError
 	if !errors.As(err, &auth) || failure(t, err).TablesFailed {
 		t.Fatalf("expected a typed connector-wide auth error: %v", err)
+	}
+}
+
+// TestMetaAdsRefusedFieldFailsItsTableAlone refuses one field of a table every
+// other table is read after: the table keeps its snapshot, named with Meta's
+// reason, and the others, the insights too, publish.
+func TestMetaAdsRefusedFieldFailsItsTableAlone(t *testing.T) {
+	for table, field := range map[string]string{"campaigns": "topline_id", "ad_sets": "value_rule_set_id", "ads": "display_sequence",
+		"ad_creatives": "source_instagram_media_id"} {
+		t.Run(table, func(t *testing.T) {
+			day := metaAdsDay(-1)
+			b := &metaAdsBusiness{spend: map[string]string{day: "1.50"}}
+			f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
+			f.run(t, "sync-1")
+			old := f.store.tables[table].S3Key
+			b.mu.Lock()
+			b.denyField, b.spend[day] = field, "2.25"
+			b.mu.Unlock()
+			_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+			if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(err.Error(), "table "+table+" can't be synced") || !strings.Contains(err.Error(), field) {
+				t.Fatalf("wanted a failure of %s naming %s, got %v", table, field, err)
+			}
+			if a := f.store.tables[table]; a.S3Key != old || a.SyncID != "sync-1" {
+				t.Fatalf("snapshot replaced: %+v", a)
+			}
+			if f.store.tables["ad_insights_daily"].SyncID != "sync-2" || !strings.Contains(strings.Join(f.snapshotRows(t, "ad_insights_daily"), "\n"), `"spend":2.25`) {
+				t.Fatal("ad_insights_daily did not publish fresh rows")
+			}
+		})
 	}
 }
 
