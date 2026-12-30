@@ -350,7 +350,7 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
   -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_CONNECTOR","connectorId":"CONNECTOR_ID"}],"workflows":false,"syncStatus":true}'
 ```
 
-With its own token the key then lists the connections its grants hold in full (as for Syncs), each with its name, kind and newest sync, and reads their syncs: status, times, rows, what changed in each table and why one failed.
+With its own token the key then lists the connections its grants hold in full (as for Syncs), each with its name, kind and newest sync, and reads their syncs: status, times, rows, what changed in each table and why one failed, in the words the connection's page shows, which may name the table, folder or schema at fault.
 
 ```sh
 curl --fail-with-body "http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors" -H "Authorization: Bearer $FOUNDRY_STATUS_TOKEN"
