@@ -594,8 +594,7 @@ func TestNotionNaming(t *testing.T) {
 		want := "[{page_id string false []} {url string true []} {created_at string false []} {last_edited_at string false []} " +
 			"{due string true []} {due_end__2e7d2c03 string true []} {due_end__18ac3e73 string true []} {page_id__ca978112 string true []} " +
 			"{url__3e23e816 string true []} {unicode_name array true []} {property__cd0aa985 number true []} {property__252f10c8 boolean true []} " +
-			"{due_end__18ac3e73_hrefs array true []} {due_end__18ac3e73_mentions array true []} {page_id__ca978112_hrefs array true []} " +
-			"{page_id__ca978112_mentions array true []}]"
+			"{due_end__18ac3e73_hrefs array true []} {page_id__ca978112_hrefs array true []}]"
 		if got := fmt.Sprint(findTable(t, d, "projects").Columns); got != want {
 			t.Fatalf("columns = %s\nwant %s", got, want)
 		}
@@ -604,7 +603,7 @@ func TestNotionNaming(t *testing.T) {
 		schema := `{"Notes":{"id":"txt","type":"rich_text"},"Notes Hrefs":{"id":"old","type":"number"}}`
 		d := discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema))
 		col := findTable(t, d, "projects").Columns[4:]
-		if len(col) != 4 || col[0].Name != "notes" || col[1].Name != "notes_hrefs" ||
+		if len(col) != 3 || col[0].Name != "notes" || col[1].Name != "notes_hrefs" ||
 			col[1].Type != "number" || !strings.HasPrefix(col[2].Name, "notes_hrefs__") || col[2].Type != "array" {
 			t.Fatalf("columns = %v", col)
 		}
@@ -615,7 +614,7 @@ func TestNotionNaming(t *testing.T) {
 		two := `{"Due date":{"id":"c","type":"date"},"Due Date":{"id":"d","type":"rich_text"}}`
 		for schema, want := range map[string]string{
 			one: "[due_date due_date_end]",
-			two: "[due_date__18ac3e73 due_date__2e7d2c03 due_date_end due_date__18ac3e73_hrefs due_date__18ac3e73_mentions]",
+			two: "[due_date__18ac3e73 due_date__2e7d2c03 due_date_end due_date__18ac3e73_hrefs]",
 		} {
 			var names []string
 			for _, c := range findTable(t, discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema)), "projects").Columns[4:] {
@@ -735,10 +734,7 @@ func TestNotionValues(t *testing.T) {
 		"{edited string true []} {editor string true []} {email string true []} {first  true []} {flag  true []} {label  true []} {name string true []} " +
 		"{names  true []} {notes string true []} {owners array true []} {pending  true []} {phone string true []} {projects array true []} " +
 		"{renewal string true []} {renewal_end string true []} {score  true []} {seq  true []} {site string true []} {stage string true []} " +
-		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []} " +
-		"{broken_end string true []} {first_end string true []} {flag_end string true []} {label_end string true []} {names_end string true []} " +
-		"{notes_hrefs array true []} {notes_mentions array true []} {pending_end string true []} {score_end string true []} {total_end string true []} " +
-		"{when_end string true []}]"
+		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []} {notes_hrefs array true []}]"
 	if fmt.Sprint(written.Columns) != columns || !written.Dense || !slices.Equal(written.PrimaryKey, []string{"page_id"}) {
 		t.Fatalf("table = %+v\nwant columns %s", written, columns)
 	}
@@ -753,10 +749,7 @@ func TestNotionValues(t *testing.T) {
 		"score": 16, "label": "Ready", "flag": false, "when": "2026-09-15T09:00:00.000+02:00", "broken": nil, "total": 8,
 		"first": "2026-01-02", "names": []any{"Alpha", "x", "y"}, "pending": nil, "creator": "usr_ada", "editor": "usr_bot",
 		"created": "2026-01-05T09:00:00Z", "edited": "2026-01-06T09:30:00Z", "ticket": "TASK-42", "seq": 7, "docs": []any{"Brief.pdf"},
-		"broken_end": nil, "first_end": "2026-01-03", "flag_end": nil, "label_end": nil, "names_end": nil,
-		"notes_hrefs":    []any{"https://example.test/evidence"},
-		"notes_mentions": []any{map[string]any{"type": "page", "id": "pg"}, map[string]any{"type": "user", "id": "usr"}},
-		"pending_end":    nil, "score_end": nil, "total_end": nil, "when_end": "2026-09-16T09:00:00.000+02:00",
+		"notes_hrefs": []any{"https://example.test/evidence"},
 	}
 	if fmt.Sprint(sink.rows[0]) != fmt.Sprint(want) {
 		t.Errorf("full row = %v\nwant %v", sink.rows[0], want)

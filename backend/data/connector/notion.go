@@ -1183,7 +1183,7 @@ type notionSource struct {
 // notionColumn is a property's column: rows give its value under the
 // property's id, and a date's end goes to a column of its own.
 type notionColumn struct {
-	id, name, end, hrefs, mentions string
+	id, name, end, hrefs string
 }
 
 func (s notionSource) path() string { return "/v1/data_sources/" + url.PathEscape(s.id) + "/query" }
@@ -1357,28 +1357,23 @@ func notionSources(listed []notionListed) []notionSource {
 			computed, _ := json.Marshal(p.computed) // decoded JSON always encodes
 			fmt.Fprintf(schema, "%q %q %q %q %s\n", p.id, p.kind, col.name, col.end, computed)
 		}
-		// Allocate additions after the old names so a projection cannot rename
-		// an existing column, including a user property named e.g. Notes Hrefs.
-		add := func(base, suffix, id, typ string) string {
-			name := strings.TrimRight(base[:min(len(base), maxNotionName-len(suffix))], "_") + suffix
+		// Allocate links after the existing columns so a user property named
+		// e.g. Notes Hrefs keeps its name.
+		for i, p := range properties {
+			if p.kind != "rich_text" {
+				continue
+			}
+			const suffix = "_hrefs"
+			col := &s.columns[i]
+			name := strings.TrimRight(col.name[:min(len(col.name), maxNotionName-len(suffix))], "_") + suffix
 			if columns[name] {
-				name = notionSuffixed(columns, name, id+suffix)
+				name = notionSuffixed(columns, name, p.id+suffix)
 			} else {
 				columns[name] = true
 			}
-			s.table.Columns = append(s.table.Columns, Column{Name: name, Type: typ, Nullable: true})
-			fmt.Fprintf(schema, "projection %q %q %q\n", id, name, typ)
-			return name
-		}
-		for i, p := range properties {
-			col := &s.columns[i]
-			switch p.kind {
-			case "rich_text":
-				col.hrefs = add(col.name, "_hrefs", p.id, "array")
-				col.mentions = add(col.name, "_mentions", p.id, "array")
-			case "formula", "rollup":
-				col.end = add(col.name, "_end", p.id, "string")
-			}
+			col.hrefs = name
+			s.table.Columns = append(s.table.Columns, Column{Name: name, Type: "array", Nullable: true})
+			fmt.Fprintf(schema, "projection %q %q %q\n", p.id, name, "array")
 		}
 		s.schema = hex.EncodeToString(schema.Sum(nil)[:8])
 		sources[i] = s
@@ -1491,7 +1486,7 @@ func (s notionSource) row(p notionPage, item map[string]any) (row map[string]any
 			row[col.end] = end
 		}
 		if col.hrefs != "" {
-			row[col.hrefs], row[col.mentions] = notionRichTextLinks(v["rich_text"])
+			row[col.hrefs] = notionField(v["rich_text"], "href")
 		}
 		if shown, _ := v["people"].([]any); v["has_more"] == true || v["type"] == "people" && len(shown) >= notionShownReferences {
 			more = append(more, col)
@@ -1596,7 +1591,8 @@ func notionValue(v map[string]any) (value, end any) {
 	case "formula", "rollup":
 		result, _ := inner.(map[string]any)
 		if result["type"] != "array" {
-			return notionValue(result)
+			value, _ := notionValue(result)
+			return value, nil
 		}
 		// A rollup that shows its pages' values: each one's plain value, lists flattened.
 		items, _ := result["array"].([]any)
@@ -1617,29 +1613,6 @@ func notionValue(v map[string]any) (value, end any) {
 		return values, nil
 	}
 	return nil, nil
-}
-
-// notionRichTextLinks preserves links and typed page/user references without
-// replacing the property's plain text or copying a mentioned user's profile.
-func notionRichTextLinks(value any) (hrefs, mentions any) {
-	items, _ := value.([]any)
-	var refs []any
-	for _, item := range items {
-		text, _ := item.(map[string]any)
-		mention, _ := text["mention"].(map[string]any)
-		kind, _ := mention["type"].(string)
-		if text["type"] != "mention" || (kind != "page" && kind != "user") {
-			continue
-		}
-		ref, _ := mention[kind].(map[string]any)
-		if id, _ := ref["id"].(string); id != "" {
-			refs = append(refs, map[string]any{"type": kind, "id": id})
-		}
-	}
-	if len(refs) != 0 {
-		mentions = refs
-	}
-	return notionField(value, "href"), mentions
 }
 
 // notionField is each listed object's field, or null when none has it.
