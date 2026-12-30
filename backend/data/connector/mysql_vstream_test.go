@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 
 	binlogdatapb "github.com/planetscale/vitess-types/gen/vitess/binlogdata/v22"
 	querypb "github.com/planetscale/vitess-types/gen/vitess/query/v22"
+	vtgatepb "github.com/planetscale/vitess-types/gen/vitess/vtgate/v22"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -44,6 +47,25 @@ func vitessKind(t *testing.T, host string) *mysqlKind {
 		return &vtgateTarget{Addr: fmt.Sprintf("%s:%d", host, testVitessGRPCPort), Plaintext: true}
 	}
 	return k
+}
+
+// stillVTGate is a vtgate of database, one shard to which nothing commits:
+// each VStream sends the position the last one did.
+func stillVTGate(t *testing.T, database string) func(DatabaseSettings) *vtgateTarget {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+		return stream.SendMsg(&vtgatepb.VStreamResponse{Events: []*binlogdatapb.VEvent{{Type: binlogdatapb.VEventType_VGTID,
+			Vgtid: &binlogdatapb.VGtid{ShardGtids: []*binlogdatapb.ShardGtid{{Keyspace: database, Shard: "-", Gtid: "MySQL56/3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"}}}}}})
+	}))
+	go func() { _ = server.Serve(listener) }() // ends with Stop
+	t.Cleanup(server.Stop)
+	return func(DatabaseSettings) *vtgateTarget {
+		return &vtgateTarget{Addr: listener.Addr().String(), Plaintext: true}
+	}
 }
 
 // vitessSource is a CDC source over the test keyspace.
@@ -433,7 +455,7 @@ func TestVStreamEvents(t *testing.T) {
 	columns := []mysqlColumn{{Name: "id", DataType: "int"}, {Name: "v", DataType: "text"}}
 	read := func() (*mysqlBinlogRead, *mysqlChangeLog) {
 		log := &mysqlChangeLog{}
-		return newMySQLKeyRead(nil, "ks", log, []Table{{Name: "t", PrimaryKey: []string{"id"}}}, map[string][]mysqlColumn{"t": columns}), log
+		return newMySQLKeyRead(nil, "ks", log, []Table{{Name: "t", PrimaryKey: []string{"id"}}}, map[string][]mysqlColumn{"t": columns}, mysqlCursorVersion), log
 	}
 	row := func(values ...string) *querypb.Row {
 		r := &querypb.Row{}
@@ -477,7 +499,7 @@ func TestVStreamEvents(t *testing.T) {
 	t.Run("follows an empty string key", func(t *testing.T) {
 		log := &mysqlChangeLog{}
 		r := newMySQLKeyRead(nil, "ks", log, []Table{{Name: "tags", PrimaryKey: []string{"name"}}},
-			map[string][]mysqlColumn{"tags": {{Name: "name", DataType: "varchar", Charset: "utf8mb4"}}})
+			map[string][]mysqlColumn{"tags": {{Name: "name", DataType: "varchar", Charset: "utf8mb4"}}}, mysqlCursorVersion)
 		fields := map[string]*vstreamFields{}
 		r.vstreamFields(fields, &binlogdatapb.FieldEvent{TableName: "ks.tags", Fields: []*querypb.Field{{Name: "name"}}})
 		err := r.vstreamRows(ctx, fields, &binlogdatapb.RowEvent{TableName: "ks.tags",
