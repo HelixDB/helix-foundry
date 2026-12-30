@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1107,8 +1108,14 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		}
 		return table, nil
 	}
+	images := map[string]metaAdsImageVersion{}
 	for _, a := range accounts {
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
+		if o.name == "ad_images" {
+			write = func(raw map[string]any) error {
+				return addMetaAdsImage(images, metaAdsRow(*o, raw, a.fields))
+			}
+		}
 		switch o.name {
 		case "ad_accounts":
 			err = write(a.fields)
@@ -1121,7 +1128,64 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			return table, c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
 		}
 	}
+	// Validate all winners before writing any image rows.
+	for _, image := range images {
+		if image.conflict {
+			return table, fmt.Errorf("meta ads: conflicting image versions have equal creation times")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(images)) {
+		if err := w.Write(images[id].row); err != nil {
+			return table, err
+		}
+	}
 	return table, nil
+}
+
+type metaAdsImageVersion struct {
+	row      map[string]any
+	conflict bool
+}
+
+func addMetaAdsImage(images map[string]metaAdsImageVersion, row map[string]any) error {
+	id := metaAdsText(row["image_id"])
+	if id == "" {
+		return fmt.Errorf("meta ads: image has no id")
+	}
+	previous, ok := images[id]
+	if !ok {
+		images[id] = metaAdsImageVersion{row: row}
+		return nil
+	}
+	if reflect.DeepEqual(previous.row, row) {
+		return nil
+	}
+	for _, field := range []string{"account_id", "hash"} {
+		if metaAdsText(row[field]) == "" || row[field] != previous.row[field] {
+			return fmt.Errorf("meta ads: image id refers to conflicting account or hash")
+		}
+	}
+	parse := func(row map[string]any) (time.Time, error) {
+		value := metaAdsText(row["created_time"])
+		t, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			t, err = time.Parse("2006-01-02T15:04:05-0700", value)
+		}
+		return t, err
+	}
+	old, errOld := parse(previous.row)
+	next, errNext := parse(row)
+	if errOld != nil || errNext != nil {
+		return fmt.Errorf("meta ads: conflicting image versions require valid creation times")
+	}
+	switch {
+	case next.After(old):
+		images[id] = metaAdsImageVersion{row: row}
+	case next.Equal(old):
+		previous.conflict = true
+		images[id] = previous
+	}
+	return nil
 }
 
 // creatives writes the creatives of an account's ads, each once, read with
