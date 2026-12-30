@@ -107,8 +107,13 @@ func TestMetaAdsReadGoesOnInsideATable(t *testing.T) {
 			}
 			b.took()
 			f.run(t, "sync-1")
-			if got := reportsOf(b.took(), "country"); !slices.Equal(got, []string{third + ".." + metaAdsDay(-25), last + ".." + metaAdsDay(0)}) {
+			took := b.took()
+			if got := reportsOf(took, "country"); !slices.Equal(got, []string{third + ".." + metaAdsDay(-25), last + ".." + metaAdsDay(0)}) {
 				t.Fatalf("reports = %v", got)
+			}
+			// The table it finished stays kept beside the one it didn't.
+			if got := reportsOf(took, "age,gender"); len(got) != 0 {
+				t.Fatalf("read again: %v", got)
 			}
 			same(t, f)
 			// What the attempt left goes: the cursor drops it and the sweep has it.
@@ -163,6 +168,11 @@ func TestMetaAdsReadGoesOnInsideATable(t *testing.T) {
 		before := string(f.store.connectors["conn-1"].ChangeCursor)
 		fl := b.attempt(t, f, "sync-2", "country|"+third, context.DeadlineExceeded)
 		if !strings.HasSuffix(fl.Message, "Helix will retry; keep older data: "+country) {
+			t.Fatalf("failure = %+v", fl)
+		}
+		// Out of time again before it reads a table: those the sync read count.
+		fl = b.attempt(t, f, "sync-2", "|", context.DeadlineExceeded)
+		if _, older, _ := strings.Cut(fl.Message, "; keep older data: "); !strings.Contains(older, country) || strings.Contains(older, "campaigns") {
 			t.Fatalf("failure = %+v", fl)
 		}
 		b.took()
