@@ -1218,7 +1218,13 @@ describe("explorerReducer label counts", () => {
       failure,
       stage: "labels",
     });
-    expect(labels).toMatchObject({ phase: "error", bootFailedAt: "labels" });
+    // Nothing of its first view is still to come, so what waits for that (the
+    // late label counts, a linked node) goes on once the canvas recovers.
+    expect(labels).toMatchObject({
+      phase: "error",
+      bootFailedAt: "labels",
+      firstView: "settled",
+    });
     const sample = explorerReducer(initialExplorerState(), {
       type: "sample/failed",
       failure,

@@ -79,6 +79,7 @@ export function InOntology({
       <TenantReadsProvider
         key={ontology.id}
         database={ontologyDatabase(ontology)}
+        queryLimit={ontology.queryLimit}
       >
         {children}
       </TenantReadsProvider>

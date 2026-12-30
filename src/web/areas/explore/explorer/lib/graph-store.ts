@@ -1047,6 +1047,14 @@ export interface ExplorerState {
   schemas: LabelSchema[];
   /** The fetch shape every node request uses; extended (never rebuilt) as full nodes reveal keys. */
   shape: NodeFetchShape;
+  /**
+   * How far the load's first view is: its dots may show already while
+   * "drawing"; "linked" once its first links have landed (or can't);
+   * "settled" once nothing of it is left to read, however it ended. What
+   * can wait for it (a linked node's own reads, the late label counts)
+   * does, since they take turns with its requests.
+   */
+  firstView: "drawing" | "linked" | "settled";
   sample: {
     status: OpStatus;
     /** Not everything is on the canvas. */
@@ -1074,6 +1082,30 @@ export interface ExplorerState {
 
 export const ACTIVITY_LIMIT = 50;
 
+/**
+ * The state as it rests with nothing in flight, for a graph kept to come
+ * back to: requests under way when it was left are cancelled, and what they
+ * would have said is asked again when it is wanted.
+ */
+export function restingState(state: ExplorerState): ExplorerState {
+  const rest = (status: OpStatus): OpStatus =>
+    status === "loading" ? "ready" : status;
+  return {
+    ...state,
+    overview: { ...state.overview, status: rest(state.overview.status) },
+    sample: { ...state.sample, status: rest(state.sample.status) },
+    labelPages: Object.fromEntries(
+      Object.entries(state.labelPages).map(([label, page]) => [
+        label,
+        page.status === "loading" ? { ...page, status: "idle" as const } : page,
+      ]),
+    ),
+    degreeStatus: new Map(),
+    pending: new Map(),
+    activity: state.activity.filter((entry) => entry.elapsedMs !== null),
+  };
+}
+
 export function initialExplorerState(
   hiddenLabels: Iterable<string> = [],
 ): ExplorerState {
@@ -1084,6 +1116,7 @@ export function initialExplorerState(
     overview: { status: "idle", stats: null, error: null },
     schemas: [],
     shape: fallbackShape(),
+    firstView: "drawing",
     sample: { status: "idle", truncated: false, light: false, error: null },
     store: EMPTY_STORE,
     labelPages: {},
@@ -1109,6 +1142,7 @@ export type ExplorerAction =
       stage?: "labels" | "sample";
     }
   | { type: "boot/empty" }
+  | { type: "first-view"; at: "linked" | "settled" }
   | { type: "overview/loading" }
   | { type: "overview/loaded"; stats: LabelStats }
   /** Counts for labels seen after the boot, folded into the current stats. */
@@ -1263,15 +1297,22 @@ export function explorerReducer(
       };
     }
     case "boot/failed":
+      // The first dots may have landed before the counts said the database can't be read.
       return {
-        ...state,
+        ...forgetNodes(state, EMPTY_STORE),
         phase:
           action.noAccess || action.failure.kind === "forbidden"
             ? "no-access"
             : "error",
         bootError: action.failure,
         bootFailedAt: action.stage ?? "labels",
+        // Over: a canvas that recovers (a label page) waits for nothing of it.
+        firstView: "settled",
       };
+    case "first-view":
+      return state.firstView === action.at || state.firstView === "settled"
+        ? state
+        : { ...state, firstView: action.at };
     case "boot/empty":
       return {
         ...state,

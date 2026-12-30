@@ -596,8 +596,11 @@ test("hides Foundry's own records in the Explorer until they're shown", async ({
   await expect(labels).toContainText("signed_with");
   for (const hidden of ["FoundryDocument", "FoundryMention", "FOUNDRY_"])
     await expect(labels).not.toContainText(hidden);
-  // Every node and edge of the labels shown is on the canvas: not a sample.
-  await expect(page.getByText(/Showing a sample/)).toHaveCount(0);
+  // What the canvas says the load holds is its contract, 64 customers and 65
+  // invoices, and their links.
+  await expect(page.locator(".ex-bar-stats")).toHaveText(
+    /^\d+ of 130 nodes · \d+ of 67 edges$/,
+  );
   // The contract mentions Globex: the search finds the customer, never a
   // mention of it.
   const search = page.getByRole("combobox", { name: "Jump to a node" });

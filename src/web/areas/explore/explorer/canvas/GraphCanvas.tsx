@@ -14,6 +14,7 @@ import { cn } from "../ui";
 import { subscribeFont } from "../../../../shell/font";
 import { subscribeTheme } from "../../../../shell/theme";
 import { CANVAS_THEME } from "../lib/theme";
+import type { CanvasSnapshot } from "../lib/kept-graphs";
 import type { GraphData, GraphNode, Selection } from "../lib/types";
 import { drawScene, FrameScratch, type SceneInput } from "./draw";
 import {
@@ -60,6 +61,8 @@ export interface GraphCanvasHandle {
   exportPng(): Promise<Blob | null>;
   /** Client coordinates of a node, for anchoring menus. */
   screenPositionOf(id: string): { x: number; y: number } | null;
+  /** The layout and camera as they are, to start from later; null before the canvas had a size. */
+  snapshot(): CanvasSnapshot | null;
 }
 
 export interface GraphCanvasProps {
@@ -85,6 +88,8 @@ export interface GraphCanvasProps {
   onPinnedChange: (nodeId: string, pinned: boolean) => void;
   ariaLabel: string;
   className?: string;
+  /** What an earlier canvas of this graph showed: the first graph starts there, with no layout run or fit. */
+  start?: CanvasSnapshot | null;
   handleRef?: Ref<GraphCanvasHandle>;
 }
 
@@ -235,7 +240,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const menuKeyAtRef = useRef(-Infinity);
   /** Auto-fit of the first graph: armed while empty, waits for the layout to settle, then done. */
   const fitRef = useRef<{ state: "idle" | "settling" | "done"; since: number }>(
-    { state: "idle", since: 0 },
+    { state: props.start ? "done" : "idle", since: 0 },
   );
   /** Camera moves asked for while the canvas had no size; they run, in order, on the first real resize. */
   const pendingCameraRef = useRef<CameraOp[]>([]);
@@ -312,11 +317,12 @@ export function GraphCanvas(props: GraphCanvasProps) {
       // The first size: start with the world origin in the middle, unless a
       // queued move sets the whole view anyway.
       if (!shown && (pending.length === 0 || pending[0].kind === "zoom")) {
+        const { start } = propsRef.current;
         view.set(
           centerOn(
-            { x: 0, y: 0 },
+            start?.center ?? { x: 0, y: 0 },
             { width, height },
-            view.transformRef.current.scale,
+            start?.scale ?? view.transformRef.current.scale,
           ),
         );
       }
@@ -361,6 +367,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       return screenToWorld(view.transformRef.current, width / 2, height / 2);
     },
     onSync: (result) => handlersRef.current.afterSync(result),
+    start: props.start,
   });
 
   // ---- Derived per-graph data -------------------------------------------
@@ -1392,6 +1399,18 @@ export function GraphCanvas(props: GraphCanvasProps) {
     return { x: rect.left + s.x, y: rect.top + s.y };
   }
 
+  function snapshot(): CanvasSnapshot | null {
+    if (!shownRef.current) return null;
+    const { width, height } = shownRef.current,
+      to = view.destination();
+    return {
+      positions: layout.positions(),
+      alpha: layout.alpha(),
+      center: screenToWorld(to, width / 2, height / 2),
+      scale: to.scale,
+    };
+  }
+
   // Native listeners and the imperative handle are bound once and call
   // through this ref, so parent re-renders never tear them down mid-gesture.
   const handlers = {
@@ -1411,6 +1430,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
     runCamera,
     exportPng,
     screenPositionOf,
+    snapshot,
     markInteracted,
   };
   const handlersRef = useRef(handlers);
@@ -1439,6 +1459,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       },
       exportPng: () => handlersRef.current.exportPng(),
       screenPositionOf: (id) => handlersRef.current.screenPositionOf(id),
+      snapshot: () => handlersRef.current.snapshot(),
     }),
     [layout, requestFrame],
   );
