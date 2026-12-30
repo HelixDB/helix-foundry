@@ -68,7 +68,8 @@ type DatabricksSettings struct {
 	// Schemas limits the read of their catalogs to these; a catalog none
 	// is chosen in is read whole.
 	Schemas []string `json:"schemas,omitempty"`
-	// Tables limits the sync to these; empty means every table.
+	// Tables limits the sync to these; empty means every table. A metric
+	// views' table (databricksMetricTables) goes by its own name.
 	Tables []string `json:"tables,omitempty"`
 	// CursorColumns maps a table to the column its application updates on
 	// every write; a change read reads only rows past its last value.
@@ -98,6 +99,9 @@ type databricksKind struct {
 
 	mu     sync.Mutex
 	tokens map[[32]byte]databricksToken
+	// metrics are the metric views each sync under way described
+	// (describedMetrics).
+	metrics map[[sha256.Size]byte]*databricksMetrics
 }
 
 // newDatabricksKind dials the workspace and its result links through guard.
@@ -107,10 +111,11 @@ func newDatabricksKind(base string, guard Guard) *databricksKind {
 	files := guard.Transport()
 	files.ResponseHeaderTimeout = time.Minute
 	return &databricksKind{
-		tokens: map[[32]byte]databricksToken{},
-		base:   base,
-		http:   &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects},
-		files:  &http.Client{Transport: files, Timeout: 30 * time.Minute, CheckRedirect: noRedirects},
+		tokens:  map[[32]byte]databricksToken{},
+		metrics: map[[sha256.Size]byte]*databricksMetrics{},
+		base:    base,
+		http:    &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects},
+		files:   &http.Client{Transport: files, Timeout: 30 * time.Minute, CheckRedirect: noRedirects},
 	}
 }
 
@@ -190,7 +195,15 @@ func (k *databricksKind) Prepare(src Source) (json.RawMessage, error) {
 			return nil, invalid("schema %s is in catalog %s, which is not chosen", schema, catalog)
 		}
 	}
-	if s.Tables, err = databricksNames(within(s.Tables, 3), 3); err != nil {
+	var metrics, tables []string
+	for _, t := range s.Tables {
+		if name := strings.ToLower(strings.TrimSpace(t)); databricksMetricTable(name) {
+			metrics = append(metrics, name)
+		} else {
+			tables = append(tables, t)
+		}
+	}
+	if s.Tables, err = databricksNames(within(tables, 3), 3); err != nil {
 		return nil, err
 	}
 	for _, t := range s.Tables {
@@ -198,6 +211,8 @@ func (k *databricksKind) Prepare(src Source) (json.RawMessage, error) {
 			return nil, err
 		}
 	}
+	slices.Sort(metrics)
+	s.Tables = append(s.Tables, slices.Compact(metrics)...)
 	cursors := map[string]string{}
 	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
 		column := databricksColumnName(s.CursorColumns[table])
@@ -247,6 +262,21 @@ func (s DatabricksSettings) schemasOf(catalog string) []string {
 		}
 	}
 	return out
+}
+
+// scope limits a read of catalog's information_schema, its relation named c,
+// to the chosen schemas: a condition to append and its parameters.
+func (s DatabricksSettings) scope(catalog string) (string, []databricksParam) {
+	schemas := s.schemasOf(catalog)
+	if len(schemas) == 0 {
+		return "", nil
+	}
+	markers, params := make([]string, len(schemas)), make([]databricksParam, len(schemas))
+	for i, name := range schemas {
+		params[i] = databricksParam{Name: "s" + strconv.Itoa(i), Value: name}
+		markers[i] = ":" + params[i].Name
+	}
+	return " AND c.table_schema IN (" + strings.Join(markers, ", ") + ")", params
 }
 
 // databricksHost is the workspace's host from its URL or the host alone:
@@ -398,15 +428,15 @@ func (k *databricksKind) Target(settings json.RawMessage) (string, error) {
 // column, so no sync reads a table in full (but a reconcile). Discover
 // refuses a cursor column on a table without a primary key, which a change
 // read can't follow, so a cursor column here always names a keyed table.
+// The metric views' tables scan nothing, so beside followed tables they
+// don't hold the connector back; alone they don't need syncing more often.
 func (k *databricksKind) MinInterval(src Source) time.Duration {
 	var s DatabricksSettings
 	if err := json.Unmarshal(src.Settings, &s); err != nil || len(s.Tables) == 0 {
 		return databricksMinInterval
 	}
-	for _, t := range s.Tables {
-		if s.CursorColumns[t] == "" {
-			return databricksMinInterval
-		}
+	if len(s.CursorColumns) == 0 || slices.ContainsFunc(s.Tables, func(t string) bool { return s.CursorColumns[t] == "" && !databricksMetricTable(t) }) {
+		return databricksMinInterval
 	}
 	return 0
 }
@@ -776,7 +806,15 @@ func (c *databricksClient) query(ctx context.Context, statement string, params [
 		return c.query(ctx, statement, params, databricksInline, each)
 	}
 	if status != http.StatusOK {
-		return databricksRefusal(status, out, c.settings.ClientID == "")
+		err := databricksRefusal(status, out, c.settings.ClientID == "")
+		// A request refused as malformed, or for a scope the token leaves
+		// out, is refused for its statement; any other 403 (a token, the
+		// warehouse, an IP access list) is the connection's.
+		if says := strings.ToLower(string(out)); status == http.StatusBadRequest && !strings.Contains(says, "warehouse") ||
+			status == http.StatusForbidden && strings.Contains(says, "required scopes") {
+			return &databricksStatementError{err}
+		}
+		return err
 	}
 	var st databricksStatement
 	if err := json.Unmarshal(out, &st); err != nil {
@@ -826,7 +864,11 @@ func (c *databricksClient) query(ctx context.Context, statement string, params [
 			c.mu.Unlock()
 			return c.query(ctx, statement, params, databricksInline, each)
 		}
-		return databricksFailed(message, disposition == databricksInline && c.inlineOnly())
+		err := databricksFailed(message, disposition == databricksInline && c.inlineOnly())
+		if databricksFinalRE.MatchString(message) {
+			return &databricksStatementError{err}
+		}
+		return err
 	case "CANCELED":
 		return refused(nil, "Databricks cancelled the statement (an admin, or the warehouse's statement timeout); Helix will retry")
 	default:
@@ -864,6 +906,20 @@ func (c *databricksClient) query(ctx context.Context, statement string, params [
 	}
 	return nil
 }
+
+// databricksStatementError is a statement Databricks refused for what it
+// asks, which it would refuse again: an object the principal may not read, a
+// view that no longer resolves. An outage or a rate limit is never one.
+type databricksStatementError struct{ err error }
+
+func (e *databricksStatementError) Error() string { return e.err.Error() }
+func (e *databricksStatementError) Unwrap() error { return e.err }
+
+// databricksFinalRE is what a failed statement's message says when the
+// statement itself was refused: an SQLSTATE of a syntax, name or access error
+// (42) or of a feature the runtime lacks (0A), or, where Databricks leaves
+// the SQLSTATE out, one of those errors' classes. Anything else may pass.
+var databricksFinalRE = regexp.MustCompile(`SQLSTATE: ?(42|0A)|PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|(TABLE_OR_VIEW|SCHEMA|CATALOG)_NOT_FOUND|PARSE_SYNTAX_ERROR`)
 
 // inlineOnly reports whether the workspace refused external links.
 func (c *databricksClient) inlineOnly() bool {
@@ -1168,7 +1224,8 @@ func databricksValue(col Column, v *string) (any, error) {
 var databricksIntegerRE = regexp.MustCompile(`^-?\d+$`)
 
 // databricksTableTypes are the information_schema table types a SELECT
-// reads; a metric view, say, isn't one.
+// reads. A METRIC_VIEW isn't one: its measures have no value until a query
+// groups them, so only its definition is read (databricks_metrics.go).
 const databricksTableTypes = "'MANAGED', 'EXTERNAL', 'VIEW', 'MATERIALIZED_VIEW', 'STREAMING_TABLE', 'FOREIGN', 'MANAGED_SHALLOW_CLONE', 'EXTERNAL_SHALLOW_CLONE'"
 
 // Discover lists the tables of the chosen catalogs (and schemas) the
@@ -1184,17 +1241,7 @@ func (k *databricksKind) Discover(ctx context.Context, src Source) (Discovery, e
 	tables := newTableSet()
 	seenSchemas, seenCatalogs := map[string]bool{}, map[string]bool{}
 	for _, catalog := range s.Catalogs {
-		scope, params := "", []databricksParam(nil)
-		for _, name := range s.schemasOf(catalog) {
-			params = append(params, databricksParam{Name: "s" + strconv.Itoa(len(params)), Value: name})
-		}
-		if len(params) > 0 {
-			markers := make([]string, len(params))
-			for i, p := range params {
-				markers[i] = ":" + p.Name
-			}
-			scope = " AND c.table_schema IN (" + strings.Join(markers, ", ") + ")"
-		}
+		scope, params := s.scope(catalog)
 		schema := databricksIdent(catalog) + ".information_schema"
 		if err := c.query(ctx, `SELECT c.table_schema, c.table_name, c.column_name, c.full_data_type, c.is_nullable
 FROM `+schema+`.columns c JOIN `+schema+`.tables t
@@ -1258,9 +1305,43 @@ ORDER BY 1, 2, 3, 5`, nil, databricksInline, func(_ []databricksColumn, row []*s
 				"(ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY, on NOT NULL columns) or remove its cursor column", table)
 		}
 	}
-	d, err := tables.discovery(s.Tables)
+	d, err := tables.discovery(slices.DeleteFunc(slices.Clone(s.Tables), databricksMetricTable))
 	if err != nil {
 		return Discovery{}, err
+	}
+	// A sync that reads none of the metric views' tables doesn't look for any.
+	if chosen := slices.ContainsFunc(s.Tables, databricksMetricTable); chosen || len(s.Tables) == 0 || !src.ForSync {
+		if src.ForSync {
+			k.forgetMetrics(src)
+		}
+		views, err := c.metricViews(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, v := range views {
+			catalog, rest, _ := strings.Cut(v.name, ".")
+			schema, _, _ := strings.Cut(rest, ".")
+			seenSchemas[catalog+"."+schema], seenCatalogs[catalog] = true, true
+		}
+		// Chosen tables stay listed, empty, once the last metric view goes.
+		if len(views) > 0 || chosen {
+			d.Tables = append(d.Tables, databricksMetricTables...)
+		}
+		if len(views) > 0 && !src.ForSync {
+			// A test says so when a definition can't be read; one stands for
+			// all, and never keeps the other tables from connecting.
+			v := views[0]
+			if err := c.describe(ctx, v); err != nil {
+				why, alone := oneTables(ctx, err)
+				if !alone {
+					return Discovery{}, err
+				}
+				v.problem = why
+			}
+			if v.problem != "" {
+				d.Warnings = append(d.Warnings, fmt.Sprintf("Helix couldn't read the definition of metric view %s: %s", v.name, v.problem))
+			}
+		}
 	}
 	for _, schema := range s.Schemas {
 		if !seenSchemas[schema] {
@@ -1275,7 +1356,7 @@ ORDER BY 1, 2, 3, 5`, nil, databricksInline, func(_ []databricksColumn, row []*s
 	if !src.ForSync {
 		var full []string
 		for _, t := range d.Tables {
-			if (len(s.Tables) == 0 || slices.Contains(s.Tables, t.Name)) && s.CursorColumns[t.Name] == "" {
+			if (len(s.Tables) == 0 || slices.Contains(s.Tables, t.Name)) && s.CursorColumns[t.Name] == "" && !databricksMetricTable(t.Name) {
 				full = append(full, t.Name)
 			}
 		}
@@ -1298,8 +1379,12 @@ func databricksColumnOf(t Table, name string) (Column, bool) {
 }
 
 // Sync reads every row of one table in one statement, its result's chunks
-// downloaded in order.
+// downloaded in order; a metric views' table comes from their definitions.
 func (k *databricksKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	if databricksMetricTable(table.Name) {
+		// The connection's own tables never wait on a metric view.
+		return table, tableAlone(ctx, table.Name, k.syncMetrics(ctx, src, table.Name, w))
+	}
 	c, err := k.client(src)
 	if err != nil {
 		return table, err

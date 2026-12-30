@@ -21,9 +21,10 @@ import (
 // the syncer does: Prepare, Discover on a stopped warehouse, Start, a full
 // read of every table of the test's into a snapshot (one large enough to
 // come in several chunks of external links), changes made through the
-// Statement Execution API, a change read that sees them, a table dropped
-// under a sync, and the refusals of a wrong secret and token, a warehouse,
-// a catalog that doesn't exist and one the principal holds no grant on. It
+// Statement Execution API, a change read that sees them, a metric view's
+// definition and a view over it at one grain, a table dropped under a sync,
+// and the refusals of a wrong secret and token, a warehouse, a catalog that
+// doesn't exist and one the principal holds no grant on. It
 // runs only when FOUNDRY_LIVE_DATABRICKS holds the workspace's credentials
 // as JSON:
 //
@@ -163,6 +164,11 @@ func TestDatabricksLive(t *testing.T) {
 			t.Cleanup(func() {
 				stop, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer cancel()
+				for _, view := range []string{prefix + "_daily", prefix + "_kpis"} {
+					if err := run(stop, "DROP VIEW IF EXISTS "+qualified(view)); err != nil {
+						t.Errorf("drop %s: %v", view, err)
+					}
+				}
 				for _, table := range []string{typed, people, seq, big} {
 					if err := run(stop, "DROP TABLE IF EXISTS "+qualified(table)); err != nil {
 						t.Errorf("drop %s: %v", table, err)
@@ -316,6 +322,44 @@ func TestDatabricksLive(t *testing.T) {
 						t.Errorf("%s: the change read of row %s has %s = %s, want %s (all: %v)", table, id, column, row[column], want, upserts)
 					}
 				}
+			}
+
+			// A metric view of the big table: its definition through the read-only
+			// credential, never a value; and a view of it at one grain, whose
+			// distinct counts are that grain's and don't add up to the whole.
+			kpis, daily := prefix+"_kpis", prefix+"_daily"
+			exec("CREATE VIEW " + qualified(kpis) + " WITH METRICS LANGUAGE YAML AS $$\nversion: 1.1\nsource: " + name(big) + "\nfilter: id < 10\n" +
+				"dimensions:\n  - name: half\n    expr: id % 2\nmeasures:\n  - name: thirds\n    expr: COUNT(DISTINCT id % 3)\n    comment: Distinct remainders\n$$")
+			exec("CREATE VIEW " + qualified(daily) + " AS SELECT half, MEASURE(thirds) AS thirds FROM " + qualified(kpis) + " GROUP BY half")
+			d, err = kind.Discover(ctx, synced)
+			if err != nil {
+				t.Fatalf("Discover with a metric view: %v", err)
+			}
+			defined := map[string]map[string]any{}
+			for _, table := range databricksMetricTables {
+				rows := &dbxMapRows{}
+				if _, err := kind.Sync(ctx, synced, findTable(t, d, table.Name), rows); err != nil {
+					t.Fatalf("Sync %s: %v", table.Name, err)
+				}
+				for _, row := range rows.rows {
+					if row["name"] == name(kpis) || row["metric_view"] == name(kpis) {
+						defined[table.Name] = row
+					}
+				}
+			}
+			t.Logf("the metric view's definition: %v", defined)
+			if v := defined[databricksMetricViewsTable]; v["problem"] != nil || v["source"] != name(big) || v["filter"] != "id < 10" {
+				t.Errorf("%s = %v", kpis, v)
+			}
+			if m := defined[databricksMeasuresTable]; m["expression"] != "COUNT(DISTINCT id % 3)" || m["description"] != "Distinct remainders" || m["data_type"] != "BIGINT" {
+				t.Errorf("%s's measure = %v", kpis, m)
+			}
+			if m := defined[databricksDimensionsTable]; m["name"] != "half" || m["expression"] != "id % 2" {
+				t.Errorf("%s's dimension = %v", kpis, m)
+			}
+			values := &mysqlRawRows{}
+			if _, err := kind.Sync(ctx, synced, findTable(t, d, name(daily)), values); err != nil || len(values.rows) != 2 {
+				t.Errorf("Sync %s = %v, %v", daily, dbxRows(values), err)
 			}
 
 			// A table dropped under a sync: a change read that still follows it
