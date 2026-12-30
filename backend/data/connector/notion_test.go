@@ -595,7 +595,7 @@ func TestNotionNaming(t *testing.T) {
 			"{due string true []} {due_end__2e7d2c03 string true []} {due_end__18ac3e73 string true []} {page_id__ca978112 string true []} " +
 			"{url__3e23e816 string true []} {unicode_name array true []} {property__cd0aa985 number true []} {property__252f10c8 boolean true []} " +
 			"{due_end__18ac3e73_hrefs array true []} {due_end__18ac3e73_mentions array true []} {page_id__ca978112_hrefs array true []} " +
-			"{page_id__ca978112_mentions array true []} {place object true []} {verify object true []}]"
+			"{page_id__ca978112_mentions array true []}]"
 		if got := fmt.Sprint(findTable(t, d, "projects").Columns); got != want {
 			t.Fatalf("columns = %s\nwant %s", got, want)
 		}
@@ -701,9 +701,8 @@ func TestNotionValues(t *testing.T) {
 		"Seq":{"id":"sq","type":"unique_id","unique_id":{"prefix":null,"number":7}},
 		"Docs":{"id":"dc","type":"files","files":[{"name":"Brief.pdf","type":"external","external":{"url":"https://x"}},{"name":"","type":"file"}]},
 		"Send":{"id":"bt","type":"button","button":{}},
-		"Check":{"id":"vf","type":"verification","verification":{"state":"verified","date":{"start":"2026-01-02T00:00:00Z","end":null},
-			"verified_by":{"id":"usr","name":"Not projected"}}},
-		"Where":{"id":"pl","type":"place","place":{"lat":0,"lon":2,"name":"Example","address":null,"aws_place_id":null,"google_place_id":"example-id"}}}`
+		"Check":{"id":"vf","type":"verification","verification":{"state":"verified"}},
+		"Where":{"id":"pl","type":"place","place":{"lat":1,"lon":2}}}`
 	empty := `{
 		"Name":{"id":"title","type":"title","title":[]},
 		"Amount":{"id":"am","type":"number","number":null},
@@ -739,7 +738,7 @@ func TestNotionValues(t *testing.T) {
 		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []} " +
 		"{broken_end string true []} {first_end string true []} {flag_end string true []} {label_end string true []} {names_end string true []} " +
 		"{notes_hrefs array true []} {notes_mentions array true []} {pending_end string true []} {score_end string true []} {total_end string true []} " +
-		"{when_end string true []} {check object true []} {where object true []}]"
+		"{when_end string true []}]"
 	if fmt.Sprint(written.Columns) != columns || !written.Dense || !slices.Equal(written.PrimaryKey, []string{"page_id"}) {
 		t.Fatalf("table = %+v\nwant columns %s", written, columns)
 	}
@@ -758,8 +757,6 @@ func TestNotionValues(t *testing.T) {
 		"notes_hrefs":    []any{"https://example.test/evidence"},
 		"notes_mentions": []any{map[string]any{"type": "page", "id": "pg"}, map[string]any{"type": "user", "id": "usr"}},
 		"pending_end":    nil, "score_end": nil, "total_end": nil, "when_end": "2026-09-16T09:00:00.000+02:00",
-		"check": map[string]any{"state": "verified", "date": map[string]any{"start": "2026-01-02T00:00:00Z", "end": nil}, "verified_by_id": "usr"},
-		"where": map[string]any{"lat": 0, "lon": 2, "name": "Example", "address": nil, "aws_place_id": nil, "google_place_id": "example-id"},
 	}
 	if fmt.Sprint(sink.rows[0]) != fmt.Sprint(want) {
 		t.Errorf("full row = %v\nwant %v", sink.rows[0], want)

@@ -127,8 +127,7 @@ var (
 // notionTypes are the property types a data source's table has a column
 // for, and the JSON type of its values; a formula's and a rollup's follow
 // their result, and a unique id's its prefix, so they have none.
-// Place and verification are projected separately after the existing columns.
-// Buttons and unknown types have no column.
+// Verification, button, place and any type Notion adds later have no column.
 var notionTypes = map[string]string{
 	"title": "string", "rich_text": "string", "number": "number", "checkbox": "boolean",
 	"select": "string", "status": "string", "multi_select": "array", "date": "string",
@@ -1319,17 +1318,13 @@ func notionSources(listed []notionListed) []notionSource {
 			id, kind, name string
 			computed       any // a formula's, rollup's or unique id's settings
 		}
-		var properties, objects []property
+		var properties []property
 		claims := map[string]int{}
 		for _, name := range slices.Sorted(maps.Keys(l.properties)) {
 			schema, _ := l.properties[name].(map[string]any)
 			p := property{name: cmp.Or(notionSlug(name), "property")}
 			p.kind, _ = schema["type"].(string)
 			p.id, _ = schema["id"].(string)
-			if p.kind == "place" || p.kind == "verification" {
-				objects = append(objects, p)
-				continue
-			}
 			if _, ok := notionTypes[p.kind]; !ok {
 				continue
 			}
@@ -1384,11 +1379,6 @@ func notionSources(listed []notionListed) []notionSource {
 			case "formula", "rollup":
 				col.end = add(col.name, "_end", p.id, "string")
 			}
-		}
-		for _, p := range objects {
-			// Include the vendor kind in the fingerprint: both use object columns.
-			fmt.Fprintf(schema, "object %q %q\n", p.id, p.kind)
-			s.columns = append(s.columns, notionColumn{id: p.id, name: add(p.name, "", p.id, "object")})
 		}
 		s.schema = hex.EncodeToString(schema.Sum(nil)[:8])
 		sources[i] = s
@@ -1593,18 +1583,6 @@ func notionValue(v map[string]any) (value, end any) {
 			return nil, nil
 		}
 		return t.UTC().Format(time.RFC3339), nil
-	case "place":
-		place, _ := inner.(map[string]any)
-		if place != nil {
-			return map[string]any{"lat": place["lat"], "lon": place["lon"], "name": place["name"],
-				"address": place["address"], "aws_place_id": place["aws_place_id"], "google_place_id": place["google_place_id"]}, nil
-		}
-	case "verification":
-		verification, _ := inner.(map[string]any)
-		if verification != nil {
-			user, _ := verification["verified_by"].(map[string]any)
-			return map[string]any{"state": verification["state"], "date": verification["date"], "verified_by_id": user["id"]}, nil
-		}
 	case "unique_id":
 		id, _ := inner.(map[string]any)
 		n, ok := id["number"].(float64)
