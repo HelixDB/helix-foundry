@@ -1330,8 +1330,31 @@ export function LoadsSection() {
   const versionIds = [
     ...new Set(rows.flatMap((l) => (l.versionId ? [l.versionId] : []))),
   ];
+  // Below the schema, out of sight of most visits: what costs reads for
+  // each load (its version, whole, and its counts from the ontology's
+  // database) waits until the section comes near the screen, and then stays.
+  const section = useRef<HTMLDivElement>(null),
+    shown = !!loads.data?.loads?.length,
+    [near, setNear] = useState(
+      () => typeof IntersectionObserver === "undefined",
+    );
+  useEffect(() => {
+    const el = section.current;
+    if (near || !el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setNear(true);
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [near, shown]);
   const versions = useQueries({
-    queries: versionIds.map((v) => ontologyQueries.version(id, o, v)),
+    queries: versionIds.map((v) => ({
+      ...ontologyQueries.version(id, o, v),
+      enabled: near,
+    })),
   });
   const versionOf = (l: FoundryLoad) =>
     versions[versionIds.indexOf(l.versionId || "")]?.data?.version;
@@ -1347,7 +1370,8 @@ export function LoadsSection() {
   // and the ontology's current version, which a reload may move it to.
   const currentVersion = useQuery({
     ...ontologyQueries.version(id, o, ontology.currentVersionId || ""),
-    enabled: !!currentLoad?.subgraphs?.length && !!ontology.currentVersionId,
+    enabled:
+      near && !!currentLoad?.subgraphs?.length && !!ontology.currentVersionId,
   }).data?.version;
   const loadVersionOf = currentLoad ? versionOf(currentLoad) : undefined;
   const layout = useMemo(
@@ -1384,7 +1408,7 @@ export function LoadsSection() {
   const failed = !loads.data && !!loads.error;
   if (!failed && !rows.length) return null;
   return (
-    <div id="loads">
+    <div id="loads" ref={section}>
       <Section
         id="on-loads"
         title="Data loads"
@@ -1498,7 +1522,12 @@ export function LoadsSection() {
                   type: "integer",
                   sortable: false,
                   render: (l) => (
-                    <CountCell load={l} version={versionOf(l)} what="nodes" />
+                    <CountCell
+                      load={l}
+                      // One in the cache already would count at once.
+                      version={near ? versionOf(l) : undefined}
+                      what="nodes"
+                    />
                   ),
                 },
                 {
@@ -1508,7 +1537,11 @@ export function LoadsSection() {
                   type: "integer",
                   sortable: false,
                   render: (l) => (
-                    <CountCell load={l} version={versionOf(l)} what="facts" />
+                    <CountCell
+                      load={l}
+                      version={near ? versionOf(l) : undefined}
+                      what="facts"
+                    />
                   ),
                 },
                 {
