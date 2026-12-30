@@ -49,7 +49,7 @@ func (k *sevdeskKind) Streams(src Source) []Stream {
 type sevdeskFile struct {
 	id, version, title, path string
 	query                    url.Values
-	at                       time.Time
+	at                       time.Time // zero when the row holds no usable one
 }
 
 // sevdeskFiles collects the files that table's rows name.
@@ -97,15 +97,18 @@ func (f *sevdeskFiles) add(row map[string]any) {
 		file.query = url.Values{"download": {"true"}, "preventSendBy": {"true"}}
 		file.title, day = str("invoice_number"), str("invoice_date")
 	}
-	for _, v := range []string{day, str("created_at")} {
+	// The row's own day may be a slip of a hand (0024-05-03, 12024-05-03),
+	// and one document of a year outside 1000 to 9999 fails the whole sync.
+	// An invoice here always has a send date.
+	for _, v := range []string{day, str("created_at"), str("send_date")} {
+		if len(v) > 10 && v[10] >= '0' && v[10] <= '9' {
+			continue // a year of five digits
+		}
 		for _, layout := range []string{time.DateOnly, "02.01.2006"} {
-			if at, err := time.Parse(layout, v[:min(len(v), len(layout))]); err == nil && file.at.IsZero() && (f.stream != sevdeskVoucherFiles.Name || at.Year() >= 1000) {
+			if at, err := time.Parse(layout, v[:min(len(v), len(layout))]); err == nil && file.at.IsZero() && at.Year() >= 1000 {
 				file.at = at
 			}
 		}
-	}
-	if file.at.IsZero() {
-		return
 	}
 	// A new title or date is a new version, or the document keeps the old one.
 	meta := sha256.Sum256([]byte(file.title + "\x00" + day))
@@ -169,8 +172,9 @@ func (f *sevdeskFiles) gone(id string) {
 	f.files = append(f.files, sevdeskFile{id: id, version: "none"})
 }
 
-// offer visits the newest files first. An unreadable file keeps any held
-// copy. Even after downloads stop, Want marks the rest for retention.
+// offer visits the newest files first. An unreadable file, or one with no
+// usable time, keeps any held copy. Even after downloads stop, Want marks
+// the rest for retention.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	// An invoice may be a draft again by the time a wait is over, so getPdf
@@ -180,13 +184,13 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 	if invoices {
 		files.once, files.http = true, unrepeated(c.http)
 	}
-	failed, missed, skipped := 0, 0, 0
+	failed, missed, skipped, undated := 0, 0, 0, 0
 	defer func() {
 		if f.unsent > 0 {
 			slog.InfoContext(ctx, "sevdesk invoices without a PDF, as drafts or never sent", "stream", f.stream, "unsent", f.unsent)
 		}
-		if missed+skipped > 0 {
-			slog.WarnContext(ctx, "sevdesk files not downloaded", "stream", f.stream, "failed", missed, "skipped", skipped)
+		if missed+skipped+undated > 0 {
+			slog.WarnContext(ctx, "sevdesk files not downloaded", "stream", f.stream, "failed", missed, "skipped", skipped, "undated", undated)
 		}
 	}()
 	for _, file := range f.files {
@@ -204,6 +208,10 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		}
 		// Want comes first: it counts toward the stream's cap, cached or not.
 		if !docs.Want(f.stream, file.id, file.version) {
+			continue
+		}
+		if file.at.IsZero() {
+			undated++
 			continue
 		}
 		seen := sha256.Sum256([]byte(c.key + " " + f.stream + " " + file.path + " " + file.version))

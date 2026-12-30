@@ -243,7 +243,7 @@ func TestSevdeskInvoiceFileNotResent(t *testing.T) {
 			defer srv.Close()
 			k := sevdeskTestKind(t, srv.URL)
 			k.http = srv.Client()
-			files := &sevdeskFiles{stream: sevdeskInvoiceFiles.Name, files: []sevdeskFile{{id: "4", version: "1", path: "/Invoice/4/getPdf"}}}
+			files := &sevdeskFiles{stream: sevdeskInvoiceFiles.Name, files: []sevdeskFile{{id: "4", version: "1", path: "/Invoice/4/getPdf", at: time.Now()}}}
 			if err := k.client(Source{Secret: sevdeskTestToken}).offer(context.Background(), files, &sevdeskDocs{}); err != nil {
 				t.Fatal(err)
 			}
@@ -436,11 +436,62 @@ type sevdeskChangeDocs struct {
 	sevdeskChanges
 }
 
-func TestSevdeskVoucherFileDateFallback(t *testing.T) {
+// A row's own day may be one no document can have, and one such document
+// ends the whole sync, so its file takes a time sevdesk set instead.
+func TestSevdeskFileDates(t *testing.T) {
+	const created, sent = "2024-05-04T10:00:00+02:00", "2024-05-06T10:00:00+02:00"
+	for _, tc := range []struct{ name, day, created, voucher, invoice string }{
+		{"its own day", "2024-05-03", created, "2024-05-03", "2024-05-03"},
+		{"a German day", "03.05.2024", created, "2024-05-03", "2024-05-03"},
+		{"no day", "", created, "2024-05-04", "2024-05-04"},
+		{"a year before 1000", "0024-05-03", created, "2024-05-04", "2024-05-04"},
+		{"a German year before 1000", "03.05.0024", created, "2024-05-04", "2024-05-04"},
+		{"a year over 9999", "12024-05-03T00:00:00+02:00", created, "2024-05-04", "2024-05-04"},
+		{"a German year over 9999", "03.05.12024", created, "2024-05-04", "2024-05-04"},
+		{"no usable creation either", "0024-05-03", "0000-00-00 00:00:00", "", "2024-05-06"},
+		{"nothing but the send date", "", "", "", "2024-05-06"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for table, want := range map[string]string{"vouchers": tc.voucher, "invoices": tc.invoice} {
+				files := sevdeskFilesOf(table)
+				row := map[string]any{"id": "1", "created_at": tc.created, "voucher_date": tc.day, "document_id": "11"}
+				if table == "invoices" {
+					row = map[string]any{"id": "1", "created_at": tc.created, "invoice_date": tc.day, "status": "200", "send_date": sent}
+				}
+				files.add(row)
+				if len(files.files) != 1 {
+					t.Fatalf("%s: files %+v, want one", table, files.files)
+				}
+				if at := files.files[0].at; want == "" && !at.IsZero() || want != "" && at.Format(time.DateOnly) != want {
+					t.Errorf("%s: at %v, want %q", table, at, want)
+				}
+			}
+		})
+	}
+}
+
+// A file with no usable time is asked for nothing and said in the log, and
+// the stream keeps the copy it holds.
+func TestSevdeskFileWithoutTime(t *testing.T) {
+	a := newSevdeskAccount(t)
+	a.files = map[string]string{"/Document/11/download": "%PDF-1.7"}
 	files := sevdeskFilesOf("vouchers")
-	files.add(map[string]any{"id": "1", "document_id": "11", "voucher_date": "0024-05-03", "created_at": "2024-05-04T10:00:00+02:00"})
-	if len(files.files) != 1 || files.files[0].at.Format(time.DateOnly) != "2024-05-04" {
-		t.Fatalf("files = %+v", files.files)
+	files.add(map[string]any{"id": "1", "document_id": "11", "voucher_date": "0024-05-03"})
+	files.add(map[string]any{"id": "2", "document_id": "11", "voucher_date": "2024-05-03"})
+	var logs bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(before)
+	docs := &sevdeskDocs{held: map[string]string{"1": "old"}}
+	if err := sevdeskTestKind(t, a.serve()).client(Source{Secret: sevdeskTestToken}).offer(context.Background(), files, docs); err != nil {
+		t.Fatal(err)
+	}
+	// Want is what has a full read keep the held copy.
+	if !slices.Equal(docs.wanted, []string{"2", "1"}) || !slices.Equal(docs.put, []string{"2"}) || len(docs.dropped) != 0 || a.requests("/Document/11/download") != 1 {
+		t.Errorf("wanted %v, put %v, dropped %v", docs.wanted, docs.put, docs.dropped)
+	}
+	if !strings.Contains(logs.String(), "undated=1") {
+		t.Errorf("log %s, want undated=1", logs.String())
 	}
 }
 
