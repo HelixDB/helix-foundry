@@ -7,29 +7,40 @@ import type {
   OntologyQuery,
   QueryOutput,
 } from "../../../shared/wfe";
-import { Button, Skeleton } from "../../kit";
+import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { UnfilledNote } from "../explore/derived";
 import { entityId } from "../explore/model";
-import { namingOf, type Naming } from "../explore/naming";
-import { AskVisual } from "../ontology/ask-visual";
+import { namingOf } from "../explore/naming";
+import { AskVisual, AskVisualWait } from "../ontology/ask-visual";
 import { withLoad } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
 import { ontologyQueries } from "../ontology/queries";
+import { returnsColumns, tileGlyph, tileLimit } from "./model";
 
 // One tile of a dashboard: its query's output drawn as the Analyst draws an
 // answer's visual (ask-visual.tsx: a figure, a chart with its table a
 // toggle away, or the table), titled by the tile and shown as it asks, an
-// entity it names a link to its page in the load the tile read. A tile
-// that has nothing to draw says why in its place.
+// entity it names a link to its page in the load the tile read. Until it is
+// read, its frame and title stand over a placeholder as tall as what it will
+// draw. A tile that has nothing to draw says why in its place.
+
+/** The load a tile reads, with the version it is read at when it is its ontology's current one. */
+export type TileLoad = {
+  ontologyId: string;
+  loadId: string;
+  versionId?: string;
+};
 
 /** What a tile has to show, as the page read it. */
 export type TileState =
-  | { kind: "waiting" }
+  // Its load isn't known until the ontologies are read.
+  | { kind: "waiting"; from?: TileLoad }
   // Its ontology has no current load.
   | { kind: "unloaded" }
   // Its ontology is deleted, or the viewer can't open it.
   | { kind: "gone" }
+  // `retry` when reading it again may work.
   | { kind: "failed"; message: string; retry?: () => void }
   | {
       kind: "drawn";
@@ -37,90 +48,48 @@ export type TileState =
       query: OntologyQuery;
       // Rules the answer rests on that checked an empty field.
       unfilled: Unfilled[];
-      ontologyId: string;
-      loadId: string;
-      // What it drew before a new read (a new load, an edited tile), shown
-      // until the read lands.
+      from: TileLoad;
+      // An earlier drawing (of the load before, or one whose refresh failed),
+      // shown while its read is made again.
       reading: boolean;
     };
-
-const HEIGHT = 248;
-
-/**
- * Whether an output has columns of entities or their props: only then is
- * the load's version read, to link its entities and head its columns.
- */
-const hasColumns = (o: QueryOutput) =>
-  o.kind === "rows" ||
-  o.kind === "group_count" ||
-  o.kind === "grouped_aggregate";
 
 /**
  * How a tile names what its load holds: where an entity opens (its page,
  * reading that load; its id says whether the type is keyed) and the load's
- * version's naming, which heads its columns. The version is read only for
- * a tile with columns.
+ * version's naming, which heads its columns. The version is read only for a
+ * tile whose query returns columns, beside the tile's own read; the loads
+ * are listed only for a load that isn't its ontology's current one.
  */
-function useLoadNaming(
-  ontologyId: string,
-  loadId: string,
-  enabled: boolean,
-): { href: (r: EntityRef) => string | undefined; naming: Naming } {
+function useLoadNaming(from: TileLoad | undefined, columns: boolean) {
   const { id: ws } = useWorkspace();
+  const { ontologyId = "", loadId = "", versionId: current } = from ?? {};
   const loads = useQuery({
     ...ontologyQueries.loads(ws, ontologyId),
-    enabled,
+    enabled: columns && !!from && !current,
   });
   const versionId =
-    loads.data?.loads?.find((l) => l.id === loadId)?.versionId || "";
+    current || loads.data?.loads?.find((l) => l.id === loadId)?.versionId || "";
   const version = useQuery({
     ...ontologyQueries.version(ws, ontologyId, versionId),
-    enabled: enabled && !!versionId,
+    enabled: columns && !!versionId,
   });
-  const naming = useMemo(() => namingOf(version.data?.version), [version.data]);
-  return {
-    naming,
-    href: (r) => {
-      const t = naming.types.get(r.type);
-      if (!t) return undefined;
-      const id = entityId(
-        t.key.length
-          ? { type: r.type, key: r.id }
-          : { type: r.type, name: r.id },
-      );
-      return withLoad(ontologyPaths.entity(ontologyId, id), loadId);
-    },
-  };
-}
-
-function Drawn({
-  tile,
-  state,
-  actions,
-}: {
-  tile: DashboardTile;
-  state: Extract<TileState, { kind: "drawn" }>;
-  actions?: ReactNode;
-}) {
-  const { href, naming } = useLoadNaming(
-    state.ontologyId,
-    state.loadId,
-    hasColumns(state.output),
-  );
-  return (
-    <>
-      <AskVisual
-        busy={state.reading}
-        output={state.output}
-        query={state.query}
-        hint={{ kind: tile.visual.kind, title: tile.title }}
-        href={href}
-        naming={naming}
-        actions={actions}
-      />
-      <UnfilledNote unfilled={state.unfilled} />
-    </>
-  );
+  return useMemo(() => {
+    const naming = namingOf(version.data?.version);
+    return {
+      naming,
+      href: (r: EntityRef) => {
+        const t = naming.types.get(r.type);
+        if (!t) return undefined;
+        const id = entityId(
+          t.key.length
+            ? { type: r.type, key: r.id }
+            : { type: r.type, name: r.id },
+        );
+        return withLoad(ontologyPaths.entity(ontologyId, id), loadId);
+      },
+    };
+  }, [version.data, ontologyId, loadId]);
 }
 
 /** Why a tile has nothing to draw, in words. */
@@ -143,15 +112,37 @@ export function Tile({
   state: TileState;
   actions?: ReactNode;
 }) {
+  const { href, naming } = useLoadNaming(
+    state.kind === "drawn" || state.kind === "waiting" ? state.from : undefined,
+    returnsColumns(tile.query),
+  );
   switch (state.kind) {
     case "drawn":
-      return <Drawn tile={tile} state={state} actions={actions} />;
-    case "waiting":
       return (
-        <div role="status" aria-label={`Reading ${tile.title}`}>
-          <Skeleton className="ak-visual-wait" width="100%" height={HEIGHT} />
-        </div>
+        <>
+          <AskVisual
+            busy={state.reading}
+            output={state.output}
+            query={state.query}
+            hint={{ kind: tile.visual.kind, title: tile.title }}
+            href={href}
+            naming={naming}
+            actions={actions}
+          />
+          <UnfilledNote unfilled={state.unfilled} />
+        </>
       );
+    case "waiting": {
+      const glyph = tileGlyph(tile);
+      return (
+        <AskVisualWait
+          title={tile.title}
+          as={glyph === "bar" || glyph === "line" ? "chart" : glyph}
+          limit={tileLimit(tile.query)}
+          actions={actions}
+        />
+      );
+    }
     default:
       return (
         <figure className="ak-visual db-tile-note" aria-label={tile.title}>

@@ -16,7 +16,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { FOUNDER } from "../../../shared/deployment";
+import { FOUNDER, LOCAL } from "../../../shared/deployment";
 import type {
   DashboardSpec,
   DashboardTile,
@@ -37,16 +37,18 @@ import {
   RelativeTime,
   Select,
   Skeleton,
-  SkeletonText,
   Tag,
   cx,
   formatDate,
+  savingData,
 } from "../../kit";
 import { ApiError, errorText } from "../../api";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { ontologyPaths } from "../ontology/paths";
 import { ontologyQueries } from "../ontology/queries";
 import { parseQuery, queryText } from "../ontology/ask-model";
+import { loadAskChart } from "../ontology/ask-visual";
+import { myAccessQuery } from "../workspace/access-api";
 import {
   MAX_DESCRIPTION,
   MAX_NAME,
@@ -56,7 +58,7 @@ import {
   dashboardRefusal,
   linkState,
   linkText,
-  loadReads,
+  mayDrawCharts,
   movesOf,
   parseSpec,
   tileRows,
@@ -73,10 +75,12 @@ import {
   updateDashboard,
 } from "./queries";
 import { ShareDialog, ShareMenu, sharing } from "./publish";
-import { Tile, type TileState } from "./tile";
+import { tileFailure } from "./tile-reads";
+import { Tile, type TileLoad, type TileState } from "./tile";
 
 // /dashboards/:dashboardId: a dashboard's tiles in their rows, each read by
-// the viewer through its load's :read (the tiles of one load in one call),
+// the viewer through its load's :read and drawn as its read lands (a few
+// tiles a request, the first rows first: tile-reads.ts),
 // and what the viewer may do with it, as the WFE says (canEdit, canPin,
 // canPublish, canUnpublish, canDelete): Edit its name, description and
 // tiles (retitle, show as, arrange, remove, and see the read each makes),
@@ -102,6 +106,8 @@ type Draft = {
   titles: Record<string, string>;
 };
 
+type Drawn = Extract<TileState, { kind: "drawn" }>;
+
 const SHOW_AS: { value: VisualKind | ""; label: string }[] = [
   { value: "", label: "As its result suits" },
   { value: "table", label: "Table" },
@@ -117,10 +123,21 @@ const MOVES: { to: Direction; label: string; icon: typeof ArrowUp }[] = [
   { to: "down", label: "Move down", icon: ArrowDown },
 ];
 
-/** The tiles' reads, and each tile's state from them. */
+/**
+ * The tiles' reads, the first rows' first, and each tile's state from them.
+ * `refresh` is the reads that failed under tiles still drawn, for the page's
+ * RefreshFailed: its error, and all of them again.
+ */
 function useTileStates(spec: DashboardSpec | undefined) {
   const { id: ws } = useWorkspace();
   const ontologies = useQuery(ontologyQueries.list(ws));
+  // What the viewer's grants hold, read again on coming back to the page:
+  // nothing read before it changed is shown after.
+  const { data: access } = useQuery({ ...myAccessQuery(ws), enabled: !LOCAL });
+  const held = useMemo(
+    () => (access?.grantee || access?.hasGrants ? JSON.stringify(access) : ""),
+    [access],
+  );
   const byId = useMemo(
     () =>
       new Map<string, FoundryOntology>(
@@ -128,86 +145,100 @@ function useTileStates(spec: DashboardSpec | undefined) {
       ),
     [ontologies.data],
   );
-  const tiles = spec?.tiles || [];
-  // A tile of an ontology the list doesn't hold is gone; the rest read.
-  const present = ontologies.data
-    ? tiles.filter((t) => byId.has(t.ontology_id))
-    : tiles;
-  const { reads, unloaded } = loadReads(present, (o) =>
-    ontologies.data ? (byId.get(o)?.currentLoad?.id ?? null) : undefined,
+  // A tile of an ontology the list doesn't hold, or of one with no current
+  // load, reads nothing.
+  const reads = (spec ? tileRows(spec).flat() : []).flatMap(
+    (tile): { tile: DashboardTile; from: TileLoad }[] => {
+      const current = byId.get(tile.ontology_id)?.currentLoad,
+        loadId = tile.load.kind === "pinned" ? tile.load.load_id : current?.id;
+      return byId.has(tile.ontology_id) && loadId
+        ? [
+            {
+              tile,
+              from: {
+                ontologyId: tile.ontology_id,
+                loadId,
+                versionId:
+                  current?.id === loadId ? current.versionId : undefined,
+              },
+            },
+          ]
+        : [];
+    },
   );
   const results = useQueries({
-    queries: reads.map((r) => dashboardQueries.read(ws, r)),
+    queries: reads.map((r) =>
+      dashboardQueries.tile(ws, r.tile, r.from.loadId, held),
+    ),
   });
-  // What each tile last drew. A new current load, or a tile edited, added
-  // or removed, is a new read (useQueries gives it an observer of its own,
-  // with no earlier data to hold): until it lands, a tile of the same
-  // ontology keeps its drawing, rather than going back to a skeleton.
-  const lastDrawn = useRef(
-    new Map<string, Extract<TileState, { kind: "drawn" }>>(),
-  );
+  // What each tile last drew, and of what: a new current load is a new read
+  // (a query of its own, with no earlier data to hold), and until it lands
+  // the tile keeps its drawing rather than going back to a placeholder. Only
+  // the same query of the same ontology under the same grants is kept, and
+  // nothing once a read is refused.
+  const lastDrawn = useRef(new Map<string, { of: string; drawn: Drawn }>());
+  const drawingOf = (t: DashboardTile) =>
+    JSON.stringify([t.ontology_id, t.query, held]);
   useEffect(() => {
-    const ids = new Set(tiles.map((t) => t.id));
+    const ids = new Set(spec?.tiles.map((t) => t.id));
     for (const id of lastDrawn.current.keys())
       if (!ids.has(id)) lastDrawn.current.delete(id);
-    reads.forEach((read, i) => {
-      const data = results[i]?.data;
-      if (!data) return;
-      for (const t of read.tiles) {
-        const d = data.get(t.id);
-        if (d?.kind === "drawn")
-          lastDrawn.current.set(t.id, {
-            kind: "drawn",
-            output: d.output,
-            query: d.query,
-            unfilled: d.unfilled,
-            ontologyId: read.ontologyId,
-            loadId: read.loadId,
-            reading: false,
-          });
-      }
+    reads.forEach(({ tile, from }, i) => {
+      const { data, error } = results[i]!;
+      if (error && !tileFailure(error).transient)
+        lastDrawn.current.delete(tile.id);
+      else if (data)
+        lastDrawn.current.set(tile.id, {
+          of: drawingOf(tile),
+          drawn: { ...data, from, reading: false },
+        });
     });
   });
-  return (t: DashboardTile): TileState => {
-    // A list that failed before it was ever read (a refetch that fails
-    // keeps the last list).
-    if (!ontologies.data)
-      return ontologies.isError
-        ? {
-            kind: "failed",
-            message: errorText(ontologies.error),
-            retry: () => void ontologies.refetch(),
-          }
-        : { kind: "waiting" };
-    if (!byId.has(t.ontology_id)) return { kind: "gone" };
-    if (unloaded.includes(t.id)) return { kind: "unloaded" };
-    const i = reads.findIndex((r) => r.tiles.some((x) => x.id === t.id));
-    const read = reads[i],
-      result = results[i];
-    if (!read || !result || result.isPending) {
-      const kept = lastDrawn.current.get(t.id);
-      return kept?.ontologyId === t.ontology_id
-        ? { ...kept, reading: true }
-        : { kind: "waiting" };
-    }
-    if (result.isError)
+  const kept = new Map<string, Drawn>();
+  const unrefreshed: { error: Error; refetch: () => unknown }[] = [];
+  reads.forEach(({ tile, from }, i) => {
+    const { data, error, refetch, isFetching } = results[i]!,
+      last = lastDrawn.current.get(tile.id),
+      drawn = data
+        ? { ...data, from, reading: !!error && isFetching }
+        : last?.of === drawingOf(tile)
+          ? { ...last.drawn, reading: isFetching }
+          : undefined;
+    if (!drawn || (error && !tileFailure(error).transient)) return;
+    kept.set(tile.id, drawn);
+    if (error) unrefreshed.push({ error, refetch });
+  });
+  return {
+    refresh: {
+      error: unrefreshed[0]?.error ?? null,
+      refetch: () => unrefreshed.forEach((r) => void r.refetch()),
+    },
+    stateOf: (t: DashboardTile): TileState => {
+      // A list that failed before it was ever read (a refetch that fails
+      // keeps the last list).
+      if (!ontologies.data)
+        return ontologies.isError
+          ? {
+              kind: "failed",
+              message: errorText(ontologies.error),
+              retry: () => void ontologies.refetch(),
+            }
+          : { kind: "waiting" };
+      if (!byId.has(t.ontology_id)) return { kind: "gone" };
+      const i = reads.findIndex((r) => r.tile.id === t.id),
+        read = reads[i],
+        result = results[i];
+      if (!read || !result) return { kind: "unloaded" };
+      const drawn = kept.get(t.id);
+      if (drawn) return drawn;
+      if (!result.error) return { kind: "waiting", from: read.from };
+      const { message, transient } = tileFailure(result.error);
       return {
         kind: "failed",
-        message: errorText(result.error),
-        retry: () => void result.refetch(),
+        message,
+        retry: transient ? () => void result.refetch() : undefined,
       };
-    const drawn = result.data.get(t.id);
-    if (!drawn || drawn.kind === "failed")
-      return { kind: "failed", message: drawn?.message || "no answer" };
-    return {
-      kind: "drawn",
-      output: drawn.output,
-      query: drawn.query,
-      unfilled: drawn.unfilled,
-      ontologyId: read.ontologyId,
-      loadId: read.loadId,
-      reading: false,
-    };
+    },
   };
 }
 
@@ -222,7 +253,12 @@ export function DashboardPage() {
     () => (d ? parseSpec(d.specJson || "") : undefined),
     [d],
   );
-  const stateOf = useTileStates(spec);
+  const { stateOf, refresh } = useTileStates(spec);
+  // A chart's code loads beside its read, not after it.
+  const charts = !!spec && mayDrawCharts(spec);
+  useEffect(() => {
+    if (charts && !savingData()) loadAskChart().catch(() => {});
+  }, [charts]);
   const [draft, setDraft] = useState<Draft | null>(null),
     [saving, setSaving] = useState(false),
     [error, setError] = useState(""),
@@ -250,7 +286,12 @@ export function DashboardPage() {
             actions: true,
           }}
         />
-        <SkeletonText lines={6} />
+        <div className="db-grid" role="status" aria-label="Loading">
+          <div className="db-row db-row--2">
+            <Skeleton className="ak-visual-wait" width="100%" height={340} />
+            <Skeleton className="ak-visual-wait" width="100%" height={340} />
+          </div>
+        </div>
       </Page>
     );
   }
@@ -443,7 +484,15 @@ export function DashboardPage() {
         meta={editing ? undefined : meta}
         actions={actions}
       />
-      <RefreshFailed query={read} />
+      <RefreshFailed
+        query={{
+          error: read.error ?? refresh.error,
+          refetch: () => {
+            if (read.error) void read.refetch();
+            refresh.refetch();
+          },
+        }}
+      />
       {draft && (
         <section className="db-edit-head" aria-label="Name and description">
           <label className="hf-field">

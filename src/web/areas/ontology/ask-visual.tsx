@@ -28,6 +28,8 @@ import type {
   VisualKind,
 } from "../../../shared/wfe";
 import {
+  CHART_AXIS,
+  CHART_PLOT,
   cellText,
   chartHeight,
   visualPlan,
@@ -43,15 +45,23 @@ import {
 // links to its page, reading the question's load. Every value renders as
 // text, a document's in a muted style, never as markup or a link of its own.
 
+/**
+ * The charts' code, a download of its own: loaded when the first chart draws,
+ * or ahead of it by a page that knows one may (never as a module loads: an
+ * area's code is loaded early for everyone, area-loaders.ts).
+ */
+export const loadAskChart = () => import("./ask-chart");
 const AskChart = lazy(() =>
-  import("./ask-chart").then((m) => ({ default: m.AskChart })),
+  loadAskChart().then((m) => ({ default: m.AskChart })),
 );
 
 // A chart's bars beyond these are left to the table.
 export const MAX_BARS = 15;
 const PREVIEW = 8,
   HEAD = 36,
-  ROW = 34;
+  ROW = 34,
+  // Show more rows' bar, under a table with more than the preview.
+  FOOT = 45;
 
 type Href = (r: EntityRef) => string | undefined;
 type Row = Record<string, VisualCell>;
@@ -165,6 +175,63 @@ function ResultTable({
         ) : undefined
       }
     />
+  );
+}
+
+/**
+ * A visual whose output is still being read: its frame, title and actions as
+ * they will be, over a placeholder as tall as what it is expected to draw (a
+ * table's by its query's limit), so the page around it holds still when it
+ * lands. A result may still draw as something else than asked.
+ */
+export function AskVisualWait({
+  title,
+  as,
+  limit = Infinity,
+  actions,
+}: {
+  title: string;
+  as: "figure" | "chart" | "table";
+  limit?: number;
+  actions?: ReactNode;
+}) {
+  const more = limit > PREVIEW;
+  return (
+    <figure className="ak-visual" aria-label={title} aria-busy>
+      <div className="ak-visual-head">
+        <div className="ak-visual-title">{title}</div>
+        {(as === "chart" || actions) && (
+          <div className="ak-visual-actions">
+            {as === "chart" && <Skeleton width={116} height={34} />}
+            {actions}
+          </div>
+        )}
+      </div>
+      <div
+        role="status"
+        aria-label={`Reading ${title}`}
+        className={as === "figure" ? "ak-figure" : undefined}
+      >
+        {as === "figure" ? (
+          <Skeleton className="ak-figure-value" width={96} />
+        ) : (
+          <Skeleton
+            className="ak-visual-wait"
+            width="100%"
+            height={
+              as === "chart"
+                ? CHART_PLOT + CHART_AXIS
+                : HEAD + Math.min(limit, PREVIEW) * ROW + (more ? FOOT : 0) + 2
+            }
+          />
+        )}
+      </div>
+      {as !== "figure" && (
+        <div className="ak-visual-foot">
+          <Skeleton width={128} />
+        </div>
+      )}
+    </figure>
   );
 }
 

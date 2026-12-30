@@ -5,20 +5,24 @@ import {
   MAX_TILES,
   NEW_DASHBOARD_PROMPT,
   SHARE_TOKEN,
+  TILES_A_READ,
   applyEdit,
   dashboardName,
   dashboardRefusal,
   libraryDashboards,
   linkState,
   linkText,
-  loadReads,
+  mayDrawCharts,
   movesOf,
   parseSnapshot,
   parseSpec,
   previewRows,
   publishBlockText,
+  returnsColumns,
+  tileBatches,
   tileDraw,
   tileGlyph,
+  tileLimit,
   tileRows,
   tileTitle,
   workspaceLink,
@@ -28,7 +32,7 @@ import { parseQuery } from "@/web/areas/ontology/ask-model";
 
 // A dashboard as the page reads it (src/web/areas/dashboards/model.ts): a
 // spec taken only when it keeps the backend's rules, every edit keeping
-// them too, the tiles' reads one a load, each tile's drawing, the
+// them too, the requests its tiles' reads go in, each tile's drawing, the
 // dashboards' refusals, and a public snapshot read without trust.
 
 const COUNT = { start: { type: "Invoice" }, return: { count: {} } };
@@ -391,32 +395,105 @@ describe("applyEdit", () => {
   });
 });
 
-describe("loadReads", () => {
-  it("reads each load once, its tiles together, and says which wait or have none", () => {
-    const tiles = [
-      tile("t1"),
-      tile("t2", { ontology_id: "ont_2" }),
-      tile("t3"),
-      tile("t4", { load: { kind: "pinned", load_id: "load_old" } }),
-      tile("t5", { ontology_id: "ont_3" }),
-      tile("t6", { ontology_id: "ont_4" }),
-    ];
-    const current: Record<string, string | null | undefined> = {
-      ont_1: "load_1",
-      ont_2: "load_2",
-      ont_3: null,
-      ont_4: undefined,
-    };
-    const { reads, unloaded, waiting } = loadReads(tiles, (o) => current[o]);
+describe("tileBatches", () => {
+  const ask = (n: number, loadId = "load_1", ontologyId = "ont_1") => ({
+    ws: "ws_1",
+    ontologyId,
+    loadId,
+    n,
+  });
+  const numbers = (batches: { n: number }[][]) =>
+    batches.map((b) => b.map((t) => t.n));
+
+  it("sends a full dashboard of one load a few tiles at a time, in order", () => {
+    const tiles = Array.from({ length: MAX_TILES }, (_, i) => ask(i));
+    const batches = tileBatches(tiles);
+    expect(batches).toHaveLength(MAX_TILES / TILES_A_READ);
+    expect(batches.flat()).toEqual(tiles);
+    expect(numbers(tileBatches([ask(1)]))).toEqual([[1]]);
+    expect(tileBatches([])).toEqual([]);
+  });
+
+  it("never mixes loads, and starts each before any goes on", () => {
     expect(
-      reads.map((r) => [r.ontologyId, r.loadId, r.tiles.map((t) => t.id)]),
-    ).toEqual([
-      ["ont_1", "load_1", ["t1", "t3"]],
-      ["ont_2", "load_2", ["t2"]],
-      ["ont_1", "load_old", ["t4"]],
+      numbers(
+        tileBatches([
+          ask(1),
+          ask(2),
+          ask(3),
+          ask(4),
+          ask(5),
+          ask(6, "load_old"),
+          ask(7, "load_1", "ont_2"),
+        ]),
+      ),
+    ).toEqual([[1, 2, 3, 4], [6], [7], [5]]);
+  });
+});
+
+describe("what a tile's spec says before it is read", () => {
+  const query = (ret: object) =>
+    ({ start: { type: "Invoice" }, return: ret }) as DashboardTile["query"];
+  const rows = query({ rows: { columns: [{ at: 0 }], limit: 5 } }),
+    groups = query({ group_count: { at: 0, prop: "status" } }),
+    grouped = query({
+      aggregate: {
+        fn: "sum",
+        at: 0,
+        prop: "amount",
+        group_by: { at: 0, prop: "status" },
+        limit: 3,
+      },
+    }),
+    total = query({ aggregate: { fn: "sum", at: 0, prop: "amount" } }),
+    count = query({ count: {} });
+
+  it("tells the queries that return columns", () => {
+    expect([rows, groups, grouped, total, count].map(returnsColumns)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
     ]);
-    expect(unloaded).toEqual(["t5"]);
-    expect(waiting).toEqual(["t6"]);
+    expect(returnsColumns("nope" as never)).toBe(false);
+    expect(returnsColumns({ return: 1 } as never)).toBe(false);
+  });
+
+  it("reads its own limit", () => {
+    expect([rows, groups, grouped, count].map(tileLimit)).toEqual([
+      5,
+      undefined,
+      3,
+      undefined,
+    ]);
+    expect(tileLimit(null as never)).toBeUndefined();
+  });
+
+  it("says whether a chart may be drawn", () => {
+    const spec = (...tiles: DashboardTile[]): DashboardSpec => ({
+      v: 1,
+      tiles,
+      layout: { rows: tiles.map((t) => [t.id]) },
+    });
+    expect(mayDrawCharts(spec())).toBe(false);
+    expect(
+      mayDrawCharts(
+        spec(
+          tile("t1", { query: count, visual: { kind: "bar" } }),
+          tile("t2", { query: rows }),
+          tile("t3", { query: groups, visual: { kind: "table" } }),
+        ),
+      ),
+    ).toBe(false);
+    expect(mayDrawCharts(spec(tile("t1"), tile("t2", { query: groups })))).toBe(
+      true,
+    );
+    expect(
+      mayDrawCharts(
+        spec(tile("t1", { query: rows, visual: { kind: "line" } })),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -469,6 +546,7 @@ describe("tileDraw", () => {
   it("says why there is nothing to draw", () => {
     expect(tileDraw(undefined, COUNT as never)).toEqual({
       kind: "failed",
+      code: "invalid",
       message: "The read had no result.",
     });
     expect(
@@ -479,7 +557,11 @@ describe("tileDraw", () => {
         },
         COUNT as never,
       ),
-    ).toEqual({ kind: "failed", message: "`x` is no property" });
+    ).toEqual({
+      kind: "failed",
+      code: "invalid",
+      message: "`x` is no property",
+    });
     for (const value of [
       { kind: "entity", result: groups },
       { kind: "query", result: { kind: "rows", rows: "<table>" } },
@@ -489,6 +571,27 @@ describe("tileDraw", () => {
       expect(tileDraw({ ok: true, value }, { nope: 1 } as never).kind).toBe(
         "failed",
       );
+  });
+});
+
+describe("a tile stopped by a limit", () => {
+  const failed = (message: string) =>
+    tileDraw(
+      { ok: false, error: { code: "budget", message, limit: 5000 } },
+      COUNT as never,
+    );
+  it("tells the request's time running out from a query past its budget", () => {
+    expect(failed("the evaluation ran past its deadline")).toEqual({
+      kind: "failed",
+      code: "time",
+      message: "it ran out of time.",
+    });
+    const deep = "the read needs more Rounds than its budget of 64";
+    expect(failed(deep)).toEqual({
+      kind: "failed",
+      code: "budget",
+      message: deep,
+    });
   });
 });
 
