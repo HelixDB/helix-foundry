@@ -1033,6 +1033,7 @@ func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[st
 		return nil, err
 	}
 	if status == http.StatusAccepted {
+		defer reportWait(ctx)()
 		operation := header.Get("x-ms-operation-id")
 		if !entraGUIDRE.MatchString(strings.ToLower(operation)) {
 			return nil, fmt.Errorf("powerbi %s: Fabric named no operation (%q)", what, operation)

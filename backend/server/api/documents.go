@@ -292,6 +292,9 @@ func (s *Service) ListFoundryDocuments(ctx context.Context, req *foundryv1.ListF
 			if err := s.granteeDocuments(ctx, g, byID); err != nil {
 				return nil, err
 			}
+			if err := s.limitedDocuments(ctx, g, byID); err != nil {
+				return nil, err
+			}
 		}
 		resp := &foundryv1.ListFoundryDocumentsResponse{}
 		for _, id := range ids {

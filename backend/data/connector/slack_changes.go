@@ -132,7 +132,7 @@ func (k *slackKind) Changes(ctx context.Context, src Source, tables []Table, cur
 			return nil, fmt.Errorf("decode slack change cursor's day %q of channel %s: %w", day, id, ErrCursorExpired)
 		}
 	}
-	held := &slackHeldRows{w: w, rows: map[string]map[string][]map[string]any{}}
+	held := &slackHeldRows{w: w, staging: stagingOf(ctx), rows: map[string]map[string][]map[string]any{}}
 	dayRows := &slackDayRows{w: w, table: "channel_days"}
 	p, err := k.pass(ctx, src, tables, map[string]RowWriter{"messages": held, "channel_days": dayRows}, w)
 	if err != nil {
@@ -262,7 +262,7 @@ func (k *slackKind) Changes(ctx context.Context, src Source, tables []Table, cur
 			return nil, err
 		}
 	}
-	if err := held.flush(dayRows.rewrite); err != nil {
+	if err := held.staging.Replay(func() error { return held.flush(dayRows.rewrite) }); err != nil {
 		return nil, err
 	}
 	if err := p.channelDays(ctx); err != nil {
@@ -382,6 +382,7 @@ func slackMemberChanges(w ChangeWriter, prev map[string]string, joined []slackCh
 // then stay, as a full read's do.
 type slackHeldRows struct {
 	w       ChangeWriter
+	staging Staging
 	from    string
 	rows    map[string]map[string][]map[string]any
 	bytes   int
@@ -393,11 +394,12 @@ func (h *slackHeldRows) Write(row map[string]any) error {
 	day, _ := row["day"].(string)
 	text, _ := row["text"].(string)
 	attached, _ := row["attached_text"].(string)
-	switch {
-	case day < h.from:
-		return nil
-	case h.through:
+	if h.through && day >= h.from {
 		return h.w.Upsert("messages", row)
+	}
+	h.staging.Staged()
+	if day < h.from {
+		return nil
 	}
 	if h.rows[channel] == nil {
 		h.rows[channel] = map[string][]map[string]any{}
@@ -407,7 +409,7 @@ func (h *slackHeldRows) Write(row map[string]any) error {
 		return nil
 	}
 	h.through = true
-	return h.flush(nil)
+	return h.staging.Replay(func() error { return h.flush(nil) })
 }
 
 // WriteJSON holds a row the source encoded; the pass writes maps.

@@ -68,6 +68,14 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
 	}
+	statusOn, err := s.deps.DB.ListFoundryAccessSyncStatusOn(ctx, req.GetWorkspaceId(), nil)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the Sync status permission: %v", err)
+	}
+	limits, err := s.deps.DB.ListFoundryAccessOntologyLimits(ctx, req.GetWorkspaceId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the ontology limits: %v", err)
+	}
 	resp := &foundryv1.ListFoundryAccessResponse{RestrictedUserIds: restricted, SubgraphGrants: subgraphGrantsToProto(snap.States()),
 		SubgraphGrantsOn: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs}
 	for _, p := range off {
@@ -75,6 +83,12 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	}
 	for _, p := range on {
 		resp.SyncsOn = append(resp.SyncsOn, principalToProto(p))
+	}
+	for _, p := range statusOn {
+		resp.SyncStatusOn = append(resp.SyncStatusOn, principalToProto(p))
+	}
+	for _, l := range limits {
+		resp.OntologyLimits = append(resp.OntologyLimits, ontologyLimitToProto(l))
 	}
 	for _, t := range teams {
 		resp.Teams = append(resp.Teams, teamToProto(t))
@@ -103,6 +117,7 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 		for _, p := range principals {
 			// A team reads as no one in any source: each member reads as themselves.
 			switch grants := readAs[p]; {
+			case !grants.ReadsOntology(ontologyID):
 			case grants.Covers(l.Inputs):
 				out.Readers = append(out.Readers, principalToProto(p))
 			case grants.Reaches(l.Inputs):
@@ -117,10 +132,10 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	return resp, nil
 }
 
-// SetFoundryAccessGrants replaces a principal's grants, and sets its Workflows
-// and Syncs permissions when the request names them; only a service credential
-// may have Syncs on. Authz has checked the caller manages the workspace's
-// members.
+// SetFoundryAccessGrants replaces a principal's grants, and sets its Workflows,
+// Syncs and Sync status permissions and its ontology limit when the request
+// names them; only a service credential may have Syncs or Sync status on.
+// Authz has checked the caller manages the workspace's members.
 func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.SetFoundryAccessGrantsRequest) (*foundryv1.SetFoundryAccessGrantsResponse, error) {
 	if req.GetWorkspaceId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
@@ -131,6 +146,9 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	}
 	if req.GetSyncs() && principal.Kind != access.PrincipalServiceCredential {
 		return nil, status.Error(codes.InvalidArgument, "only a service credential may have the Syncs permission")
+	}
+	if req.GetSyncStatus() && principal.Kind != access.PrincipalServiceCredential {
+		return nil, status.Error(codes.InvalidArgument, "only a service credential may have the Sync status permission")
 	}
 	if len(req.GetTargets()) > maxGrantsPerPrincipal {
 		return nil, status.Errorf(codes.InvalidArgument, "a principal holds at most %d grants", maxGrantsPerPrincipal)
@@ -152,6 +170,9 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 		if refs, err = subgraphRefsOf(req.GetSubgraphGrants().GetRefs()); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.checkOntologyLimit(ctx, req.GetWorkspaceId(), principal, req.GetOntologyLimit(), len(targets)+len(refs) > 0); err != nil {
+		return nil, err
 	}
 	// Only what's new has to confine them: taking some away is always allowed,
 	// also from someone given raw access since.
@@ -216,8 +237,23 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 				return err
 			}
 		}
+		if req.SyncStatus != nil {
+			if err := tx.SetFoundryAccessSyncStatus(ctx, req.GetWorkspaceId(), principal, req.GetSyncStatus(), byUser(ctx)); err != nil {
+				return err
+			}
+		}
 		if err := tx.SetFoundryAccessGrants(ctx, req.GetWorkspaceId(), principal, targets, byUser(ctx)); err != nil {
 			return err
+		}
+		switch limit := req.GetOntologyLimit().GetLimit().(type) {
+		case *foundryv1.FoundryOntologyLimit_None:
+			if err := tx.UnlimitFoundryAccessOntologies(ctx, req.GetWorkspaceId(), principal); err != nil {
+				return err
+			}
+		case *foundryv1.FoundryOntologyLimit_Only_:
+			if err := tx.LimitFoundryAccessOntologies(ctx, req.GetWorkspaceId(), principal, limit.Only.GetOntologyIds(), byUser(ctx)); err != nil {
+				return err
+			}
 		}
 		if req.SubgraphGrants == nil {
 			return nil
@@ -244,12 +280,24 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
 	}
+	statusOn, err := s.deps.DB.ListFoundryAccessSyncStatusOn(ctx, req.GetWorkspaceId(), []access.Principal{principal})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the Sync status permission: %v", err)
+	}
+	limits, err := s.deps.DB.ListFoundryAccessOntologyLimits(ctx, req.GetWorkspaceId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the ontology limits: %v", err)
+	}
 	// The principal's subgraph grants as they read now.
 	snap, err := sourceaccess.ReadSnapshot(ctx, s.deps.DB, req.GetWorkspaceId(), []access.Principal{principal})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read grants: %v", err)
 	}
-	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0, Syncs: len(on) > 0, SubgraphGrants: subgraphGrantsToProto(snap.States())}
+	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0, Syncs: len(on) > 0, SyncStatus: len(statusOn) > 0,
+		SubgraphGrants: subgraphGrantsToProto(snap.States())}
+	if i := slices.IndexFunc(limits, func(l foundrymodel.FoundryAccessOntologyLimit) bool { return l.Principal == principal }); i >= 0 {
+		resp.OntologyLimit = ontologyLimitToProto(limits[i])
+	}
 	for _, gr := range grants {
 		resp.Grants = append(resp.Grants, grantToProto(gr))
 	}
@@ -287,7 +335,8 @@ func (s *Service) checkGrantee(ctx context.Context, workspaceID string, principa
 	return false, nil
 }
 
-// GetMyFoundryAccess says what the caller reads through grants: as a
+// GetMyFoundryAccess says what the caller reads through grants, an ontology
+// its limit leaves out never named: as a
 // grantee, or as the host's caller holding grants of its own (a member the
 // front end sends on as a grantee where its own permissions fall short).
 func (s *Service) GetMyFoundryAccess(ctx context.Context, req *foundryv1.GetMyFoundryAccessRequest) (*foundryv1.GetMyFoundryAccessResponse, error) {
@@ -348,7 +397,8 @@ func (s *Service) GetMyFoundryAccess(ctx context.Context, req *foundryv1.GetMyFo
 		OntologyIds: slices.Sorted(maps.Keys(loads)), Workflows: workflows}
 	if grantee {
 		// Its own and its teams', each with its principal: never another's.
-		resp.SubgraphGrants = subgraphGrantsToProto(states)
+		resp.SubgraphGrants = subgraphGrantsToProto(slices.DeleteFunc(slices.Clone(states),
+			func(g sourceaccess.SubgraphGrantState) bool { return !grants.ReadsOntology(g.Grant.Ref.OntologyID) }))
 		for _, item := range grants.VisibleItems() {
 			resp.SourceItems = append(resp.SourceItems, &foundryv1.FoundrySourceItem{ConnectorId: item.ConnectorID, ItemKey: item.Item})
 		}
@@ -501,6 +551,9 @@ func (s *Service) PreviewFoundryAccessChange(ctx context.Context, req *foundryv1
 		for _, p := range principals {
 			// Whoever read it whole and no longer would, and whoever read part of it and would read none.
 			then, later := narrowed[p].then, narrowed[p].next
+			if !then.ReadsOntology(ontologyID) {
+				continue
+			}
 			if then.Covers(was) && !later.Covers(now) || then.Reaches(was) && !later.Reaches(now) {
 				resp.Losses = append(resp.Losses, &foundryv1.FoundryAccessLoss{Principal: principalToProto(p), OntologyId: ontologyID,
 					KeepsPart: later.Reaches(now)})

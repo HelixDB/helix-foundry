@@ -53,9 +53,10 @@ func (d *dealhubFirst) Put(_ context.Context, _ string, doc Document) error {
 	return nil
 }
 
-func (d *dealhubFirst) Drop(string, string) error          { return nil }
-func (d *dealhubFirst) Held(string, string) (string, bool) { return "", false }
-func (d *dealhubFirst) Paused(string) bool                 { return false }
+func (d *dealhubFirst) Drop(string, string) error               { return nil }
+func (d *dealhubFirst) Missed(string, string, MissReason) error { return nil }
+func (d *dealhubFirst) Held(string, string) (string, bool)      { return "", false }
+func (d *dealhubFirst) Paused(string) bool                      { return false }
 
 func TestDealhubLive(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_DEALHUB")

@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -32,9 +33,20 @@ type metaAdsBusiness struct {
 	products int
 	pixels   map[string][]string
 	// fail is the breakdowns of the reports that fail to start, "" none.
-	fail    string
-	runs    []url.Values
-	reports []string // "<breakdowns>|<since>..<until>", as started
+	fail string
+	// hang is the start of a report ("<breakdowns>|<since>") whose rows
+	// never come, once: stop is called instead.
+	hang string
+	stop func()
+	// actions are the actions of a day's rows in place of a purchase, and
+	// none the days Meta returns with no delivery.
+	actions map[string]string
+	none    map[string]bool
+	// denyField is refused with denial wherever a request asks for it, or of denyPath alone.
+	denyField, denial, denyPath string
+	name                        string // every object's, a name of its own when empty
+	runs                        []url.Values
+	reports                     []string // "<breakdowns>|<since>..<until>", as started
 }
 
 func (b *metaAdsBusiness) serve(t *testing.T) string {
@@ -53,6 +65,13 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			_, _ = w.Write([]byte(`{"id":"42","name":"Foundry reader"}`))
 		case path == "/me/permissions":
 			list(`{"permission":"ads_read","status":"granted"}`)
+		case b.denyField != "" && strings.HasPrefix(path, b.denyPath) && slices.Contains(strings.FieldsFunc(r.Form.Get("fields"), func(r rune) bool { return strings.ContainsRune(",{}", r) }), b.denyField):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(b.denial))
+		case path == "/act_1":
+			_, _ = fmt.Fprintf(w, `{"account_id":"1","id":"act_1","name":%q,"currency":"EUR"}`, cmp.Or(b.name, "Shop"))
+		case path == "/cr1":
+			_, _ = fmt.Fprintf(w, `{"id":"cr1","account_id":"1","name":%q}`, cmp.Or(b.name, "Hero"))
 		case path == "/me/adaccounts":
 			list(`{"account_id":"1","id":"act_1","name":"Shop","currency":"EUR"}`)
 		case path == "/act_1/insights" && r.Method == http.MethodGet:
@@ -66,11 +85,11 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 		case strings.HasSuffix(path, "/stats"):
 			list(b.pixels[strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/stats")]...)
 		case path == "/act_1/campaigns":
-			list(`{"id":"c1","account_id":"1","name":"Spring","effective_status":"ACTIVE"}`)
+			list(fmt.Sprintf(`{"id":"c1","account_id":"1","name":%q,"effective_status":"ACTIVE"}`, cmp.Or(b.name, "Spring")))
 		case path == "/act_1/adsets":
-			list(`{"id":"s1","campaign_id":"c1","account_id":"1","name":"Women"}`)
+			list(fmt.Sprintf(`{"id":"s1","campaign_id":"c1","account_id":"1","name":%q}`, cmp.Or(b.name, "Women")))
 		case path == "/act_1/ads":
-			list(`{"id":"a1","adset_id":"s1","campaign_id":"c1","account_id":"1","creative":{"id":"cr1"},"name":"Hero"}`)
+			list(fmt.Sprintf(`{"id":"a1","adset_id":"s1","campaign_id":"c1","account_id":"1","creative":{"id":"cr1"},"name":%q}`, cmp.Or(b.name, "Hero")))
 		case path == "/":
 			_, _ = w.Write([]byte(`{"cr1":{"id":"cr1","account_id":"1","name":"Hero","body":"Shop now"}}`))
 		case path == "/act_1/insights" && b.fail != "" && r.PostForm.Get("breakdowns") == b.fail:
@@ -88,13 +107,26 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			form := b.runs[n-7001]
 			var span struct{ Since, Until string }
 			_ = json.Unmarshal([]byte(form.Get("time_range")), &span)
+			if b.hang != "" && strings.HasPrefix(form.Get("breakdowns")+"|"+span.Since, b.hang) {
+				b.hang = ""
+				b.stop()
+				<-r.Context().Done()
+				return
+			}
 			var rows []string
 			for _, day := range slices.Sorted(maps.Keys(b.spend)) {
 				if day < span.Since || day > span.Until {
 					continue
 				}
+				impressions, actions := "100", `{"action_type":"omni_purchase","value":"2","7d_click":"2"}`
+				if a, ok := b.actions[day]; ok {
+					actions = a
+				}
+				if b.none[day] {
+					impressions = "0"
+				}
 				row := fmt.Sprintf(`"account_id":"1","campaign_id":"c1","adset_id":"s1","ad_id":"a1","date_start":%q,"date_stop":%q,`+
-					`"spend":%q,"impressions":"100","actions":[{"action_type":"omni_purchase","value":"2","7d_click":"2"}]`, day, day, b.spend[day])
+					`"spend":%q,"impressions":%q,"actions":[%s]`, day, day, b.spend[day], impressions, actions)
 				switch form.Get("breakdowns") {
 				case "age,gender":
 					row += `,"age":"25-34","gender":"female"`
@@ -281,6 +313,50 @@ func TestMetaAdsSyncs(t *testing.T) {
 	})
 }
 
+// TestMetaAdsRefusedFieldsKeepSyncing refuses a newer field of a table that
+// synced: its next sync publishes it fresh without its newer columns, and the
+// others, the insights too. A refusal of the fields before them still fails
+// the sync, as an expired token does.
+func TestMetaAdsRefusedFieldsKeepSyncing(t *testing.T) {
+	for table, c := range map[string]struct{ field, refusal string }{
+		"ad_accounts":  {"is_personal", `{"error":{"code":100,"message":"Tried accessing nonexisting field (is_personal)"}}`},
+		"campaigns":    {"boosted_object_id", `{"error":{"code":200,"message":"Permissions error"}}`},
+		"ad_sets":      {"value_rule_set_id", `{"error":{"code":10,"message":"Application does not have permission for this action"}}`},
+		"ads":          {"bid_type", `{"error":{"code":100,"error_subcode":3191001,"message":"Missing permission"}}`},
+		"ad_creatives": {"source_instagram_media_id", `{"error":{"code":100,"message":"Tried accessing nonexisting field"}}`},
+	} {
+		t.Run(table, func(t *testing.T) {
+			day := metaAdsDay(-1)
+			b := &metaAdsBusiness{spend: map[string]string{day: "1.50"}}
+			f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
+			f.run(t, "sync-1")
+			b.mu.Lock()
+			b.denyField, b.denial, b.name, b.spend[day] = c.field, c.refusal, "Renamed", "2.25"
+			b.mu.Unlock()
+			f.run(t, "sync-2")
+			if rows := f.snapshotRows(t, table); len(rows) != 1 || !strings.Contains(rows[0], `"name":"Renamed"`) || !strings.Contains(rows[0], fmt.Sprintf(`%q:null`, c.field)) {
+				t.Fatalf("rows = %v", rows)
+			}
+			if f.store.tables["ad_insights_daily"].SyncID != "sync-2" || !strings.Contains(strings.Join(f.snapshotRows(t, "ad_insights_daily"), "\n"), `"spend":2.25`) {
+				t.Fatal("ad_insights_daily did not publish fresh rows")
+			}
+		})
+	}
+	for _, c := range []struct {
+		field, refusal string
+		rejected       bool
+	}{{"name", `{"error":{"code":200,"message":"Permissions error"}}`, false}, {"boosted_object_id", `{"error":{"code":190,"message":"Expired token"}}`, true}} {
+		day := metaAdsDay(-1)
+		b := &metaAdsBusiness{spend: map[string]string{day: "1.50"}, denyPath: "/act_1/campaigns", denyField: c.field, denial: c.refusal}
+		f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
+		_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+		var auth *connector.AuthError
+		if fl := failure(t, err); fl.TablesFailed || errors.As(err, &auth) != c.rejected {
+			t.Fatalf("%s: wanted a failure of the whole sync, got %+v", c.refusal, fl)
+		}
+	}
+}
+
 // TestMetaAdsBreakdownSyncs runs a connector that chose the region
 // breakdown on Pro: its table is read in full with the others, each
 // region of an ad's day a row, and a change read reads its last 30 days
@@ -345,6 +421,31 @@ func TestMetaAdsFullReadResumes(t *testing.T) {
 	}
 	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("mode = %s", res.Mode)
+	}
+}
+
+// TestMetaAdsAddedTablesResume adds two tables to a synced connector and
+// fails the read of the second: the retry keeps the first, which a change
+// read would have read again, so tables that take several attempts finish.
+func TestMetaAdsAddedTablesResume(t *testing.T) {
+	b := &metaAdsBusiness{spend: map[string]string{metaAdsDay(-25): "3.00"}}
+	f := metaAdsFixture(t, "pro", fmt.Sprintf(`{"history_start":%q}`, metaAdsDay(-60)), b)
+	c := f.store.connectors["conn-1"]
+	c.ExcludedTables = []string{"ad_insights_age_gender_daily", "ad_insights_country_daily"}
+	f.run(t, "sync-1")
+	b.took()
+	c.ExcludedTables = nil
+	b.fail = "country"
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); err == nil {
+		t.Fatal("the read did not fail")
+	}
+	if took := strings.Join(b.took(), " "); !strings.Contains(took, "age,gender|") {
+		t.Fatalf("reports = %v", took)
+	}
+	b.fail = ""
+	f.run(t, "sync-2")
+	if took := strings.Join(b.took(), " "); !strings.Contains(took, "country|") || strings.Contains(took, "age,gender|") {
+		t.Fatalf("the retry's reports = %v", took)
 	}
 }
 

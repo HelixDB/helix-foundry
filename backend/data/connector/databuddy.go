@@ -243,8 +243,10 @@ func (k *databuddyKind) Sync(ctx context.Context, src Source, table Table, w Row
 		if from, err = k.occurrenceStart(ctx, src.Secret, sites, from, now); err != nil {
 			return table, err
 		}
+		covers(w, databuddyDayOf(from), now)
 		return table, k.occurrences(ctx, src.Secret, sites, from, now, w.Write)
 	}
+	covers(w, databuddyDayOf(from), now)
 	for _, site := range sites {
 		if err := k.rows(ctx, src.Secret, t, databuddyText(site["id"]), from, now, w.Write); err != nil {
 			return table, err

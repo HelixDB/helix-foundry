@@ -113,3 +113,42 @@ func TestFullReadTries(t *testing.T) {
 		}
 	}
 }
+
+// TestMissedDocuments keeps missed documents in a cursor beside every other
+// field, and leaves a cursor that keeps none as it is.
+func TestMissedDocuments(t *testing.T) {
+	missed := MissedDocuments{"files": {"1": MissRefused, "2": MissSkipped}}
+	for cursor, bare := range map[string]string{"": "", `{}`: "", `{"since":12345678901234567890}`: `{"since":12345678901234567890}`} {
+		kept := KeepMissedDocuments(json.RawMessage(cursor), missed)
+		if got := MissedDocumentsOf(kept); len(got) != 1 || !maps.Equal(got["files"], missed["files"]) {
+			t.Fatalf("%q keeps %v", cursor, got)
+		}
+		tries := map[string]FullReadTry{"orders": {Soon: true}}
+		if got := MissedDocumentsOf(KeepFullReadTries(kept, tries)); len(got["files"]) != 2 {
+			t.Fatalf("%q keeps %v beside the tries", cursor, got)
+		}
+		for _, none := range []MissedDocuments{nil, {}} {
+			if got := KeepMissedDocuments(kept, none); string(got) != bare {
+				t.Fatalf("%q without them is %q", cursor, got)
+			}
+		}
+	}
+	for _, cursor := range []string{"", `{"since":1}`, `[1]`, `not json`, `{"missed_documents":7,"since":1}`} {
+		if got := MissedDocumentsOf(json.RawMessage(cursor)); got == nil || len(got) != 0 {
+			t.Fatalf("%q keeps %v", cursor, got)
+		}
+	}
+	for _, cursor := range []string{"", `{ "since": 1 }`, `[1]`} {
+		if got := KeepMissedDocuments(json.RawMessage(cursor), nil); string(got) != cursor {
+			t.Fatalf("%q became %q", cursor, got)
+		}
+	}
+	for reason, want := range map[MissReason]string{
+		MissRefused: "sevdesk refused the download or sent nothing", MissUnanswered: "sevdesk didn't answer",
+		MissSkipped: "Helix stopped asking after others failed", MissUndated: "sevdesk gives no usable date", "newer": "the read failed",
+	} {
+		if got := reason.Text("sevdesk"); got != want {
+			t.Errorf("%s reads %q, want %q", reason, got, want)
+		}
+	}
+}

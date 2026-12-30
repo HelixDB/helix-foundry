@@ -295,8 +295,10 @@ func Settles(in Input) bool {
 	case reviewcards.KindName:
 		return settlesName(in.Review)
 	case reviewcards.KindValue:
+		// A value held back is a person's to read: the rules leave it to no
+		// model (Why).
 		_, ok := settlesValue(in.Review)
-		return ok
+		return ok || in.Review.HoldsValue()
 	}
 	return false
 }

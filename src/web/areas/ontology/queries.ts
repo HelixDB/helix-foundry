@@ -21,6 +21,7 @@ import type {
   ListOntologyVersionsResponse,
   LoadResponse,
   ReloadFoundryLoadRequest,
+  RetryLoadRequest,
   OntologyGeneration,
   OntologyGenerationResponse,
   OntologyPlan,
@@ -455,6 +456,34 @@ export const createLoad = async (
     r.load.id,
   );
   watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
+  return r;
+};
+
+/**
+ * Continues `load`, which failed or stopped at its budget, in place: what it
+ * wrote stays, and a new job writes the rest. The same client token
+ * continues it once.
+ */
+export const continueLoad = async (
+  ws: string,
+  o: string,
+  load: FoundryLoad,
+  clientToken: string,
+) => {
+  const body: RetryLoadRequest = { clientToken };
+  const r = await api<LoadResponse>(
+    `${at(ws, o)}/loads/${enc(load.id)}:retry`,
+    body,
+  ).catch((e: unknown) => {
+    trackEvent("load_continue_refused", { reason: refusalOf(e) });
+    throw e;
+  });
+  const failed = load.status === "failed";
+  trackEvent("load_continued", { status: failed ? "failed" : "partial" });
+  // A failed load's end is this browser's to report from now on; a partial
+  // one's has been.
+  if (failed) jobStarted({ job: "load" }, load.id, false);
+  watchJob(ws, { kind: "load", ontologyId: o, id: load.id });
   return r;
 };
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
@@ -78,6 +79,16 @@ type shopifyFakeStore struct {
 	// balances is the Shopify Payments balance list, which grants
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
+	// paid are the Shopify Payments balance transactions by number, each
+	// named by its payout's number, "" before it has one, which grant
+	// read_shopify_payments_payouts; nil is an app without it.
+	paid map[int]shopifyObject
+	// lastPaid is the last bulk read of them.
+	lastPaid string
+	// shop is the store's number, 1 when zero.
+	shop int
+	// balanceReads counts the reads of the balance list.
+	balanceReads int
 	// shipmentLines are those of one inventory transfer's shipment, JSONL,
 	// which grants the transfer scopes; "" is an app without them, " " a
 	// shipment without any.
@@ -91,9 +102,16 @@ type shopifyFakeStore struct {
 	// lostTransactions are counted by the gift cards' bulk reads, though
 	// their files lack them.
 	lostTransactions int
+	// components are the bundles': "variant component" to its quantity, 0 one
+	// that names no variant. Each variant has its product's number.
+	components map[string]int
+	// deniedComponents refuses the app the read of them.
+	deniedComponents bool
+	// bundled gives the variants' requiresComponents, else left out.
+	bundled bool
 }
 
-// shopifySince is the time a read's filter starts at, zero for none.
+// shopifySince is the time a read's change filter starts at, zero for none.
 func shopifySince(t *testing.T, query string) time.Time {
 	_, rest, ok := strings.Cut(query, "query: ")
 	if !ok {
@@ -103,7 +121,10 @@ func shopifySince(t *testing.T, query string) time.Time {
 	if err := json.NewDecoder(strings.NewReader(rest)).Decode(&filter); err != nil {
 		t.Errorf("filter of %s: %v", query, err)
 	}
-	_, at, _ := strings.Cut(filter, ":>='")
+	_, at, changed := strings.Cut(filter, ":>='")
+	if !changed {
+		return time.Time{}
+	}
 	at = strings.TrimSuffix(at, "'")
 	if day, err := time.Parse(time.DateOnly, at); err == nil {
 		return day
@@ -207,10 +228,31 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		each(s.customers, func(n int, o shopifyObject) {
 			line(`{"__typename":"Customer","id":"gid://shopify/Customer/%d","firstName":%q,"updatedAt":%q}`, n, o.name, at(o))
 		})
+	case strings.HasPrefix(query, `{ products(query: "has_variant_with_components:true")`):
+		written := map[string]bool{}
+		for _, pair := range slices.Sorted(maps.Keys(s.components)) {
+			bundle, component, _ := strings.Cut(pair, " ")
+			if !written[bundle] {
+				written[bundle] = true
+				line(`{"__typename":"Product","id":"gid://shopify/Product/%s"}`, bundle)
+				line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%s","__parentId":"gid://shopify/Product/%s"}`, bundle, bundle)
+			}
+			variant := `{"id":"gid://shopify/ProductVariant/` + component + `"}`
+			if s.components[pair] == 0 {
+				variant = "null"
+			}
+			line(`{"__typename":"ProductVariantComponent","id":"gid://shopify/ProductVariantComponent/%s%s","quantity":%d,"productVariant":%s,"__parentId":"gid://shopify/ProductVariant/%s"}`,
+				bundle, component, s.components[pair], variant, bundle)
+		}
 	case strings.HasPrefix(query, "{ products"):
 		each(s.products, func(n int, o shopifyObject) {
 			line(`{"__typename":"Product","id":"gid://shopify/Product/%d","title":%q,"updatedAt":%q}`, n, o.name, at(o))
-			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d","__parentId":"gid://shopify/Product/%d"}`, n, n)
+			requires := ""
+			if s.bundled {
+				requires = fmt.Sprintf(`"requiresComponents":%t,`, slices.ContainsFunc(slices.Collect(maps.Keys(s.components)),
+					func(pair string) bool { return strings.HasPrefix(pair, fmt.Sprint(n, " ")) }))
+			}
+			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d",%s"__parentId":"gid://shopify/Product/%d"}`, n, requires, n)
 		})
 	case strings.HasPrefix(query, "{ inventoryTransfers") && strings.Contains(query, "shipments"):
 		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1"}`)
@@ -226,6 +268,16 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		if strings.Contains(query, "transactions") && s.giftCards != " " {
 			line("%s", s.giftCards)
 		}
+	case strings.HasPrefix(query, "{ shopifyPaymentsAccount { balanceTransactions"):
+		s.lastPaid = query
+		each(s.paid, func(n int, o shopifyObject) {
+			payout := "null"
+			if o.name != "" {
+				payout = `{"id":"gid://shopify/ShopifyPaymentsPayout/` + o.name + `","status":"PAID"}`
+			}
+			line(`{"__typename":"ShopifyPaymentsBalanceTransaction","id":"gid://shopify/ShopifyPaymentsBalanceTransaction/%d","transactionDate":%q,"associatedPayout":%s}`,
+				n, at(o), payout)
+		})
 	default:
 		t.Errorf("unexpected bulk read %s", query)
 	}
@@ -234,7 +286,7 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 
 func (s *shopifyFakeStore) serve(t *testing.T) string {
 	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if n, ok := strings.CutPrefix(r.URL.Path, "/bulk/"); ok {
@@ -260,13 +312,16 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
-			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
+			data = `{"shop":{"id":"gid://shopify/Shop/` + strconv.Itoa(max(s.shop, 1)) + `","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
 			if s.reports {
 				data += `,{"handle":"read_reports"}`
 			}
 			if s.balances != "" {
 				data += `,{"handle":"read_shopify_payments_accounts"}`
+			}
+			if s.paid != nil {
+				data += `,{"handle":"read_shopify_payments_payouts"}`
 			}
 			if s.shipmentLines != "" {
 				data += `,{"handle":"read_inventory_transfers"},{"handle":"read_inventory_shipments"}`
@@ -328,6 +383,12 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
+		case strings.HasPrefix(q, `query Page($after: String) { products(first: 1, after: $after, query: "has_variant_with_components:true")`):
+			if s.deniedComponents {
+				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Access denied for productVariantComponents field.","extensions":{"code":"ACCESS_DENIED"}}]}`))
+				return
+			}
+			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Page($after: String) { inventoryTransfers(first: 1, "):
 			data = `{"inventoryTransfers":{"edges":[]}}`
 		case strings.HasPrefix(q, "query OrdersCount"):
@@ -344,14 +405,17 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			query, _ := body.Variables["query"].(string)
 			data = fmt.Sprintf(`{"ordersCount":{"count":%d,"precision":%q}}`, s.count(t, query), precision)
 		case strings.HasPrefix(q, "query PaymentsBalances "):
+			s.balanceReads++
 			data = `{"shopifyPaymentsAccount":{"balance":` + s.balances + `}}`
 		case strings.HasPrefix(q, "query Payments "):
 			data = `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`
+		case strings.HasPrefix(q, "query Page($after: String) { shopifyPaymentsAccount { payouts("):
+			data = `{"shopifyPaymentsAccount":{"payouts":{"edges":[]}}}`
 		case strings.HasPrefix(q, "query Running"):
 			data = `{"bulkOperations":{"nodes":[]}}`
 		case strings.HasPrefix(q, "mutation Run"):
 			query, _ := body.Variables["query"].(string)
-			if _, filter, ok := strings.Cut(query, "query: "); ok {
+			if _, filter, ok := strings.Cut(query, "query: "); ok && strings.Contains(filter, ":>=") {
 				s.filters = append(s.filters, filter[:strings.Index(filter, ")")])
 			}
 			s.files = append(s.files, s.file(t, query))
@@ -417,6 +481,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 		}
 		_, _ = w.Write([]byte(`{"data":` + data + `}`))
 	}))
+	// No connection outlives its answer, so a synctest clock moves between syncs.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
 	t.Cleanup(server.Close)
 	return server.URL
 }
@@ -474,7 +541,7 @@ func TestShopifySyncs(t *testing.T) {
 				}
 			}
 		})
-		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_journeys", "order_lines", "order_transactions", "orders", "product_variants", "products",
+		if want := []string{"abandoned_checkout_lines", "abandoned_checkouts", "customers", "fulfillment_lines", "fulfillments", "order_journeys", "order_lines", "order_transactions", "orders", "product_variant_components", "product_variants", "products",
 			"refund_lines", "refund_restock_items", "refunds", "shipping_lines", "shop"}; !slices.Equal(tables, want) {
 			t.Fatalf("tables = %v, want %v", tables, want)
 		}
@@ -1642,6 +1709,211 @@ func TestShopifyBalancesFailAlone(t *testing.T) {
 	}
 }
 
+// TestShopifyBalanceHistory syncs over several days on one moved clock: the
+// day's last amount of each currency replaces the ones before it, earlier
+// days stay through change reads and full reads alike, a day without a sync
+// has no row, nor has a currency the answer leaves out, and a read that
+// fails leaves the history as it was. payments_balances stays what the last
+// read said.
+func TestShopifyBalanceHistory(t *testing.T) {
+	const table, current = "payments_balance_history", "payments_balances"
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{balances: `[{"amount":"10.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`}
+			f := shopifyFixture(t, code, s)
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+				at := func(day, hour int) {
+					time.Sleep(time.Until(start.AddDate(0, 0, day-1).Add(time.Duration(hour-9) * time.Hour)))
+				}
+				set := func(balances string) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					s.balances = balances
+				}
+				rows := func(name string) []string {
+					t.Helper()
+					var out []string
+					if stored := f.store.tables[name]; stored == nil || stored.RowCount == 0 {
+						return nil
+					}
+					for _, raw := range f.snapshotRows(t, name) {
+						var r map[string]any
+						if err := json.Unmarshal([]byte(raw), &r); err != nil {
+							t.Fatal(err)
+						}
+						if day, ok := r["day"]; ok && r["id"] != fmt.Sprint(day, ":", r["currency_code"]) {
+							t.Fatalf("a row of %s is keyed %v", name, r)
+						}
+						out = append(out, fmt.Sprint(r["id"], " ", r["amount"]))
+					}
+					slices.Sort(out)
+					return out
+				}
+				want := func(changed bool, res Result, history []string, now ...string) {
+					t.Helper()
+					if got := rows(table); !slices.Equal(got, history) {
+						t.Fatalf("history = %q, want %q", got, history)
+					}
+					if got := rows(current); !slices.Equal(got, now) {
+						t.Fatalf("balances = %q, want %q", got, now)
+					}
+					if slices.Contains(res.Changed, table) != changed {
+						t.Fatalf("changed = %v, the history among them: want %v", res.Changed, changed)
+					}
+				}
+				const big = "EUR 9007199254740993.01"
+				first := []string{"2026-11-01:" + big, "2026-11-01:USD 10.00"}
+
+				at(1, 9)
+				want(true, f.run(t, "sync-1"), first, big, "USD 10.00")
+				if s.balanceReads != 1 {
+					t.Fatalf("the balances were read %d times, want once for both tables", s.balanceReads)
+				}
+				// The same amounts later that day change nothing.
+				at(1, 15)
+				want(false, f.run(t, "sync-2"), first, big, "USD 10.00")
+				// A new amount that day takes the day's row's place.
+				set(`[{"amount":"0.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`)
+				at(1, 23)
+				first[1] = "2026-11-01:USD 0.00"
+				want(true, f.run(t, "sync-3"), first, big, "USD 0.00")
+				if b := f.store.batches[table]; len(b) != 2 || b[1].Updates != 1 || b[1].Inserts != 0 || b[1].Deletes != 0 {
+					t.Fatalf("the new amount's batch: %+v", b[len(b)-1])
+				}
+				// The next UTC day has rows of its own, though no amount moved.
+				at(2, 0)
+				second := append(slices.Clone(first), "2026-11-02:"+big, "2026-11-02:USD 0.00")
+				res := f.run(t, "sync-4")
+				want(true, res, second, big, "USD 0.00")
+				if slices.Contains(res.Changed, current) {
+					t.Fatalf("the same balances changed %v", res.Changed)
+				}
+				// A currency the answer leaves out has no row on day 4, and
+				// keeps the days it was read; day 3 had no sync.
+				set(`[{"amount":"-7.255","currencyCode":"USD"}]`)
+				at(4, 9)
+				fourth := append(slices.Clone(second), "2026-11-04:USD -7.255")
+				want(true, f.run(t, "sync-5"), fourth, "USD -7.255")
+				// One left out later that day keeps the day's row, and none
+				// has a row the day after.
+				set("[]")
+				at(4, 15)
+				want(false, f.run(t, "sync-6"), fourth)
+				at(5, 9)
+				want(false, f.run(t, "sync-7"), fourth)
+				// Reads Shopify answers badly, and one it takes the scope from.
+				for i, bad := range []string{"null", `[{"amount":"1.00","currencyCode":"USD"},{"amount":"NaN","currencyCode":"EUR"}]`, ""} {
+					set(bad)
+					at(6+i, 9)
+					res, err := f.syncer.Run(context.Background(), newSync(fmt.Sprint("sync-bad-", i)))
+					fl := failure(t, err)
+					if fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table+" ") || !strings.Contains(fl.Message, "table "+current+" ") {
+						t.Fatalf("balances %q: %+v", bad, fl)
+					}
+					want(false, res, fourth)
+				}
+				// A full read after all that keeps every day, too.
+				set(`[{"amount":"3.10","currencyCode":"USD"}]`)
+				at(9, 9)
+				full := newSync("sync-full")
+				full.Mode = model.ConnectorSyncFull
+				res, err := f.syncer.Run(context.Background(), full)
+				if err != nil || res.Mode != model.ConnectorSyncFull {
+					t.Fatalf("mode = %s, %v", res.Mode, err)
+				}
+				want(true, res, append(slices.Clone(fourth), "2026-11-09:USD 3.10"), "USD 3.10")
+			})
+		})
+	}
+}
+
+// A connection moved to another store keeps none of the first store's days,
+// and the new store's days stay from then on.
+func TestShopifyBalanceHistoryOtherStore(t *testing.T) {
+	const table = "payments_balance_history"
+	s := &shopifyFakeStore{balances: `[{"amount":"10.00","currencyCode":"USD"},{"amount":"20.00","currencyCode":"EUR"}]`}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		f.run(t, "sync-1")
+		if got := len(f.snapshotRows(t, table)); got != 2 {
+			t.Fatalf("%d rows, want 2", got)
+		}
+		s.mu.Lock()
+		s.shop, s.balances = 2, `[{"amount":"3.00","currencyCode":"USD"}]`
+		s.mu.Unlock()
+		for i, id := range []string{"sync-2", "sync-3"} {
+			moved := newSync(id)
+			moved.Mode = model.ConnectorSyncFull
+			if _, err := f.syncer.Run(context.Background(), moved); err != nil {
+				t.Fatal(err)
+			}
+			got := f.snapshotRows(t, table)
+			for _, row := range got {
+				if !strings.Contains(row, `"shop_id":"gid://shopify/Shop/2"`) {
+					t.Fatalf("%s: another store's row: %s", id, row)
+				}
+			}
+			if len(got) != i+1 {
+				t.Fatalf("%s: rows = %q, want %d", id, got, i+1)
+			}
+			time.Sleep(24 * time.Hour)
+		}
+	})
+}
+
+// A connection that synced before the history was read takes it up at its
+// next sync, a change read, with no other table's rows moved.
+func TestShopifyBalanceHistoryJoins(t *testing.T) {
+	const table = "payments_balance_history"
+	s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, balances: `[{"amount":"12.50","currencyCode":"EUR"}]`}
+	f := shopifyFixture(t, "pro", s)
+	f.run(t, "sync-1")
+	delete(f.store.tables, table)
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges || !slices.Equal(res.Changed, []string{table}) || len(f.snapshotRows(t, table)) != 1 {
+		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+	}
+}
+
+// TestShopifyLatePayout: a balance transaction given its payout 45 days
+// after its date is past the 30 days a change read reads again, and the full
+// read the table is owed each day brings the payout.
+func TestShopifyLatePayout(t *testing.T) {
+	const table = "balance_transactions"
+	s := &shopifyFakeStore{balances: "[]"}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		s.paid = map[int]shopifyObject{1: {"", time.Now()}}
+		// whole says the sync's last read of the transactions had no filter.
+		sync := func(id, payout string, mode model.ConnectorSyncMode, whole bool) {
+			t.Helper()
+			res := f.run(t, id)
+			var row map[string]any
+			if rows := f.snapshotRows(t, table); len(rows) != 1 || json.Unmarshal([]byte(rows[0]), &row) != nil {
+				t.Fatalf("%s: rows = %q", id, rows)
+			}
+			if got := fmt.Sprint(row["payout_id"], " ", row["payout_status"]); res.Mode != mode || got != payout {
+				t.Fatalf("%s: a %s sync, payout %s, want a %s one, %s", id, res.Mode, got, mode, payout)
+			}
+			if last := s.lastPaid; whole != !strings.Contains(last, "processed_at") {
+				t.Fatalf("%s: the last read of the transactions was %s", id, last)
+			}
+		}
+		const none, paid = "<nil> <nil>", "gid://shopify/ShopifyPaymentsPayout/9 PAID"
+		sync("sync-1", none, model.ConnectorSyncFull, true)
+		time.Sleep(45 * 24 * time.Hour)
+		sync("sync-2", none, model.ConnectorSyncChanges, true)
+		s.mu.Lock()
+		s.paid[1] = shopifyObject{"9", s.paid[1].at}
+		s.mu.Unlock()
+		time.Sleep(time.Hour)
+		sync("sync-3", none, model.ConnectorSyncChanges, false)
+		time.Sleep(24 * time.Hour)
+		sync("sync-4", paid, model.ConnectorSyncChanges, true)
+	})
+}
+
 // TestShopifyShipmentLinesFailAlone runs inventory transfers through the
 // syncer: shipment lines that can't be read keep their last rows while the
 // orders and transfers publish, and ones that didn't change leave no change.
@@ -1757,4 +2029,119 @@ func TestShopifyGiftCardTransactionsFailAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestShopifyBundles takes a store's bundles through the syncer. A connection
+// that synced before they were read takes them up at its next sync, with no
+// other table's rows moved, and a component added, changed or taken out shows
+// at the next one, though its product's updated_at never moves. Components
+// that can't be read keep their last rows, and the variants publish.
+func TestShopifyBundles(t *testing.T) {
+	const table = "product_variant_components"
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			long := time.Now().Add(-48 * time.Hour)
+			s := &shopifyFakeStore{products: map[int]shopifyObject{1: {"Gift set", long}, 2: {"Mug", long}, 3: {"Cap", long}},
+				components: map[string]int{"1 2": 2, "1 3": 1}}
+			f := shopifyFixture(t, code, s)
+			set := func(components map[string]int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.components = components
+			}
+			want := func(rows ...string) {
+				t.Helper()
+				var got []string
+				if f.store.tables[table].RowCount > 0 {
+					for _, raw := range f.snapshotRows(t, table) {
+						got = append(got, strings.NewReplacer("gid://shopify/ProductVariant/", "", `"`, "").Replace(raw))
+					}
+				}
+				if slices.Sort(got); !slices.Equal(got, rows) {
+					t.Fatalf("components = %q, want %q", got, rows)
+				}
+				if got := f.snapshotRows(t, "product_variants"); len(got) != 3 {
+					t.Fatalf("product_variants = %v, want 3", got)
+				}
+			}
+			row := func(bundle, component, quantity int) string {
+				return fmt.Sprintf("{component_variant_id:%d,product_variant_id:%d,quantity:%d}", component, bundle, quantity)
+			}
+			sync := func(id string, changed bool) {
+				t.Helper()
+				res := f.run(t, id)
+				if follows := id != "sync-1" && code == "pro"; follows != (res.Mode == model.ConnectorSyncChanges) {
+					t.Fatalf("%s: mode = %s", id, res.Mode)
+				}
+				if id != "sync-1" && !slices.Equal(res.Changed, map[bool][]string{true: {table}}[changed]) {
+					t.Fatalf("%s: changed = %v, the components among them: want %v", id, res.Changed, changed)
+				}
+			}
+			sync("sync-1", true)
+			delete(f.store.tables, table)
+			sync("sync-joins", true)
+			want(row(1, 2, 2), row(1, 3, 1))
+			sync("sync-same", false)
+			set(map[string]int{"1 2": 5, "3 2": 1})
+			sync("sync-edited", true)
+			want(row(1, 2, 5), row(3, 2, 1))
+
+			for name, broken := range map[string]func(){
+				"denied":     func() { s.deniedComponents = true },
+				"no variant": func() { s.components = map[string]int{"1 2": 7, "1 3": 0} },
+			} {
+				s.mu.Lock()
+				broken()
+				s.products[4] = shopifyObject{"Bowl", time.Now()}
+				s.mu.Unlock()
+				_, err := f.syncer.Run(context.Background(), newSync("sync-"+name))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, table) || strings.Contains(fl.Message, "product_variants") {
+					t.Fatalf("%s: %+v", name, fl)
+				}
+				if got := f.snapshotRows(t, "product_variants"); len(got) != 4 {
+					t.Fatalf("%s: product_variants = %v, want 4", name, got)
+				}
+				s.mu.Lock()
+				s.deniedComponents, s.components = false, map[string]int{"1 2": 5, "3 2": 1}
+				delete(s.products, 4)
+				s.events = []string{"PRODUCT 4"}
+				s.mu.Unlock()
+				f.run(t, "sync-after-"+name)
+				want(row(1, 2, 5), row(3, 2, 1))
+			}
+
+			set(nil)
+			sync("sync-none", true)
+			want()
+			sync("sync-still-none", false)
+		})
+	}
+}
+
+// TestShopifyRequiresComponents: a variant stored before the column was read
+// holds null through change reads, which leave its unchanged product out, and
+// the full read a day later fills it in.
+func TestShopifyRequiresComponents(t *testing.T) {
+	s := &shopifyFakeStore{components: map[string]int{"1 2": 2}}
+	f := shopifyFixture(t, "pro", s)
+	synctest.Test(t, func(t *testing.T) {
+		s.products = map[int]shopifyObject{1: {"Gift set", time.Now()}, 2: {"Mug", time.Now()}}
+		sync := func(id, bundle, mug string) {
+			t.Helper()
+			f.run(t, id)
+			rows := f.snapshotRows(t, "product_variants")
+			if len(rows) != 2 || !strings.Contains(rows[0], `"requires_components":`+bundle) || !strings.Contains(rows[1], `"requires_components":`+mug) {
+				t.Fatalf("%s: rows = %q, want %s and %s", id, rows, bundle, mug)
+			}
+		}
+		time.Sleep(48 * time.Hour)
+		sync("sync-1", "null", "null")
+		s.mu.Lock()
+		s.bundled = true
+		s.mu.Unlock()
+		time.Sleep(time.Hour)
+		sync("sync-2", "null", "null")
+		time.Sleep(25 * time.Hour)
+		sync("sync-3", "true", "false")
+	})
 }

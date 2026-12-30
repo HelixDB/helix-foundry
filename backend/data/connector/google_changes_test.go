@@ -23,6 +23,7 @@ type googleDocs struct {
 	puts   []Document
 	drops  []string
 	seen   map[string]bool
+	missed map[string]MissReason
 }
 
 func (d *googleDocs) Want(stream, id, version string) bool {
@@ -42,6 +43,14 @@ func (d *googleDocs) Put(_ context.Context, _ string, doc Document) error {
 
 func (d *googleDocs) Drop(_, id string) error {
 	d.drops = append(d.drops, id)
+	return nil
+}
+
+func (d *googleDocs) Missed(_, id string, why MissReason) error {
+	if d.missed == nil {
+		d.missed = map[string]MissReason{}
+	}
+	d.missed[id] = why
 	return nil
 }
 

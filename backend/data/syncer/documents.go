@@ -31,7 +31,7 @@ import (
 
 var syncDocuments = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_sync_documents_total",
-	Help: "Connector documents by kind and what a sync did with each: added, replaced, updated, kept, over_cap, outside_window, paused, dropped, removed, expired (left the source's retention) or truncated.",
+	Help: "Connector documents by kind and what a sync did with each: added, replaced, updated, kept, over_cap, outside_window, paused, dropped, removed, expired (left the source's retention), missed (it could not be read) or truncated.",
 }, []string{"kind", "outcome"})
 
 // documentStore holds documents' bytes (document.Store).
@@ -67,6 +67,8 @@ type documents struct {
 	// (failTable: unavailable): prune leaves their sets as they are, as the
 	// table keeps its snapshot.
 	kept map[string]bool
+	// missed are the connector's MissedDocuments, as its cursor keeps them.
+	missed connector.MissedDocuments
 	// sets are the connector's sets when the attempt began.
 	sets []*model.FoundryDocumentSet
 	// systemOnly is set when the kind has an allowance (Syncer.Allowances):
@@ -87,15 +89,16 @@ type stream struct {
 	held map[string]model.ConnectorDocument
 	// pause is what the stream does this attempt under its kind's allowance.
 	pause pauseState
-	// reading is how its table is being read; offers, seen, wanted and
-	// dropped are that read's: the offers counted against the cap, the ids
-	// offered within it, those Want said yes to that Put has not taken, and
-	// those the kind took back with Drop.
+	// reading is how its table is being read; offers, seen, wanted, dropped
+	// and missed are that read's: the offers counted against the cap, the ids
+	// offered within it, those Want said yes to that Put has not taken, those
+	// the kind took back with Drop, and why it could not read others.
 	reading readMode
 	offers  int
 	seen    map[string]bool
 	wanted  map[string]bool
 	dropped map[string]bool
+	missed  map[string]connector.MissReason
 	batch   batch
 }
 
@@ -159,7 +162,8 @@ func (b *batch) empty() bool { return len(b.add)+len(b.update)+len(b.remove)+len
 // A kind with no streams has none. For a kind with an allowance, it then
 // decides which streams pause (pause).
 func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*documents, error) {
-	d := &documents{r: r, streams: map[string]*stream{}, tables: map[string][]*stream{}, kept: map[string]bool{}}
+	d := &documents{r: r, streams: map[string]*stream{}, tables: map[string][]*stream{}, kept: map[string]bool{},
+		missed: connector.MissedDocumentsOf(r.connector.ChangeCursor)}
 	kind, ok := r.kind.(connector.DocumentKind)
 	if !ok {
 		return d, nil
@@ -337,6 +341,7 @@ func (d *documents) begin(ctx context.Context, table string, mode readMode) erro
 			return err
 		}
 		s.reading, s.offers, s.seen, s.wanted, s.dropped = mode, 0, map[string]bool{}, map[string]bool{}, map[string]bool{}
+		s.missed = map[string]connector.MissReason{}
 	}
 	return nil
 }
@@ -574,6 +579,25 @@ func (d *documents) Drop(name, externalID string) error {
 	return nil
 }
 
+// Missed takes back a document Want said yes to that could not be read:
+// finish keeps the one held and says why it is missed.
+func (d *documents) Missed(name, externalID string, why connector.MissReason) error {
+	if d.err != nil {
+		return d.err
+	}
+	s, err := d.reading(name)
+	if err != nil {
+		return d.fail(err)
+	}
+	if !s.wanted[externalID] {
+		return d.fail(&connector.DocumentError{Stream: name, ExternalID: externalID, Reason: "Want did not say yes to it"})
+	}
+	delete(s.wanted, externalID)
+	s.missed[externalID] = why
+	d.count("missed", 1)
+	return nil
+}
+
 func (d *documents) Held(name, externalID string) (string, bool) {
 	s := d.streams[name]
 	if s == nil {
@@ -735,6 +759,11 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 				return err
 			}
 		}
+		if s.pause != paused && s.reading != discarding {
+			if err := d.miss(ctx, s); err != nil {
+				return err
+			}
+		}
 		if s.pause == catchingUp && s.reading == readingFull {
 			sync := d.r.sync
 			if err := d.r.s.DB.ClearFoundryDocumentSetSkipped(ctx, sync.WorkspaceID, s.setID, sync.ID, leaseOwner(sync)); err != nil {
@@ -742,7 +771,7 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 			}
 			s.pause = unpaused
 		}
-		s.reading, s.offers, s.seen, s.wanted, s.dropped = notReading, 0, nil, nil, nil
+		s.reading, s.offers, s.seen, s.wanted, s.dropped, s.missed = notReading, 0, nil, nil, nil, nil
 	}
 	return nil
 }
@@ -761,11 +790,43 @@ func (d *documents) leftOut(ctx context.Context, s *stream, over int64) error {
 	return nil
 }
 
+// miss records the documents the stream's read could not read, when that
+// changed: a full read's in place of those before it, a change read's
+// beside those it did not offer again. It is stored as the read ends, since
+// a retry doesn't read a published table again.
+func (d *documents) miss(ctx context.Context, s *stream) error {
+	missed := s.missed
+	if s.reading == readingChanges {
+		for externalID, why := range d.missed[s.Name] {
+			if !s.seen[externalID] {
+				missed[externalID] = why
+			}
+		}
+	}
+	if maps.Equal(missed, d.missed[s.Name]) {
+		return nil
+	}
+	delete(d.missed, s.Name)
+	if len(missed) > 0 {
+		d.missed[s.Name] = missed
+	}
+	// A second read of this attempt starts from these.
+	c := d.r.connector
+	c.ChangeCursor = connector.KeepMissedDocuments(c.ChangeCursor, d.missed)
+	if err := d.r.storeCursor(ctx, d.r.cursor, "record the documents "+s.Name+" missed"); err != nil {
+		return d.fail(err)
+	}
+	return nil
+}
+
 // prune empties the connector's sets that this sync writes no stream of:
 // the stream was turned off, or its table is no longer synced. Each set
 // stays, so turning the stream on again fills the same one. A paused
 // stream is written, so its set stays as it is, and so does a kept one's.
 func (d *documents) prune(ctx context.Context) error {
+	maps.DeleteFunc(d.missed, func(name string, _ map[string]connector.MissReason) bool {
+		return d.streams[name] == nil && !d.kept[name]
+	})
 	for _, set := range d.sets {
 		if d.streams[set.Owner.Stream] != nil || d.kept[set.Owner.Stream] {
 			continue

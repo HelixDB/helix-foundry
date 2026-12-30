@@ -204,6 +204,8 @@ var permissions = map[string][]permission{
 	foundry("DeleteFoundryLoad"):                     {permOntology, permQueryWrite},
 	// As creating or deleting a load: it stops a load a job is writing.
 	foundry("CancelFoundryLoad"): {permOntology, permQueryWrite},
+	// As creating a load: it writes one on.
+	foundry("RetryFoundryLoad"): {permOntology, permQueryWrite},
 	// As creating a load: it writes the current load in place.
 	foundry("ReloadFoundryLoad"):         {permOntology, permQueryWrite},
 	foundry("AskFoundryQuestion"):        {permRead, permQueryRead},

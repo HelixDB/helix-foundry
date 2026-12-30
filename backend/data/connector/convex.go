@@ -527,7 +527,7 @@ func convexType(raw json.RawMessage) (typ, ref string, nullable bool) {
 func (k *convexKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	if src.convex != nil {
 		if spool, ok := src.convex.tables[table.Name]; ok {
-			return table, spool.replay(table.Name, w)
+			return table, stagingOf(ctx).Replay(func() error { return spool.replay(table.Name, w) })
 		}
 	}
 	c, err := k.client(src)
@@ -541,7 +541,7 @@ func (k *convexKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 	defer read.close()
 	// A read of one table lets none go: a table past the read's limits is
 	// past its own.
-	return table, read.tables[table.Name].replay(table.Name, w)
+	return table, stagingOf(ctx).Replay(func() error { return read.tables[table.Name].replay(table.Name, w) })
 }
 
 // convexCursor is where a change read starts: the data sync's cursor, the
@@ -665,6 +665,7 @@ func (c *convexClient) read(ctx context.Context, tables []string) (*convexRead, 
 		}
 		read.tables[name] = spool
 	}
+	staging := stagingOf(ctx)
 	next, err := c.stream(ctx, "", tables, func(page *convexPage) error {
 		for _, t := range page.truncates {
 			if t.Component == "" {
@@ -681,6 +682,7 @@ func (c *convexClient) read(ctx context.Context, tables []string) (*convexRead, 
 				read.drop(e.Table, e.ID)
 				return nil
 			}
+			staging.Staged()
 			return read.put(e.Table, e.ID, e.Value)
 		})
 	})
