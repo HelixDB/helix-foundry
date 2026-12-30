@@ -756,7 +756,8 @@ export function GrantsDialog({
                       Only chosen ontologies
                       <small>
                         {" "}
-                        · of those its sources give, never one made later
+                        · it reads no other, whatever its sources hold, nor one
+                        made later
                       </small>
                     </span>
                   </label>
