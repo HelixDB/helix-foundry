@@ -2818,7 +2818,7 @@ message FoundryLoad {
   // that took; an update in place doesn't change it. Unset until its tables
   // are in, and when their rows weren't counted. Only GetFoundryLoad fills
   // it, and never for a grantee.
-  FoundryLoadRowsLeftOut rows_left_out = 21;
+  FoundryLoadRowsLeftOut rows_left_out = 22;
 }
 
 // FoundryLoadRowsLeftOut is the rows, or parts of rows, a load couldn't
