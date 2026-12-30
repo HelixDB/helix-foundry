@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	src := metaSource(`{"history_start":"2025-01-01","ad_account_ids":["1","2"],"monthly_invoices":true}`)
 	f.accounts[1]["business"] = f.accounts[0]["business"]
 	const edge = "GET /77/business_invoices"
-	first := metaReply{status: http.StatusOK, body: `{"data":[{"id":"301","invoice_id":"INV-001","ad_account_ids":["1"],"invoice_date":"2026-11-30","billing_period":"NOV-2026","amount":"119.90","billed_amount_details":{"net":"100.00"},"payment_term":"30 days","currency":"EUR","due_date":"2026-12-31","amount_due":{"amount":"0.00","currency":"EUR"}}],"paging":{"next":"ignored","cursors":{"after":"next-invoice"}}}`}
+	first := metaReply{status: http.StatusOK, body: `{"data":[{"id":"301","invoice_id":"INV-001","ad_account_ids":["1"],"invoice_date":"2026-11-30","billing_period":"NOV-2026","amount":"119.90","currency":"EUR","due_date":"2026-12-31","amount_due":{"amount":"0.00","currency":"EUR"}}],"paging":{"next":"ignored","cursors":{"after":"next-invoice"}}}`}
 	second := metaReply{status: http.StatusOK, body: `{"data":[{"id":"399","ad_account_ids":["1","3"],"amount":"99.99"},{"id":"400","amount":"12.34"}]}`}
 	credit := metaReply{status: http.StatusOK, body: `{"data":[{"id":"302","invoice_id":"CM-001","ad_account_ids":["1","2"],"amount":"-10.00","currency":"EUR"}]}`}
 	k := f.serve()
@@ -29,11 +28,6 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 	table := findTable(t, discovery, "ad_invoices")
 	if !slices.Equal(table.PrimaryKey, []string{"invoice_node_id"}) || len(table.Preview) != 2 {
 		t.Fatalf("invoice schema or preview: %#v", table)
-	}
-	for _, name := range []string{"advertiser_name", "billed_amount_details", "entity", "liability_type", "payment_term"} {
-		if !slices.ContainsFunc(table.Columns, func(col Column) bool { return col.Name == name && col.Nullable }) {
-			t.Errorf("invoice column %s must be nullable", name)
-		}
 	}
 	var sink rowSink
 	for range 2 {
@@ -52,22 +46,13 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 			inv["currency"] != "EUR" || inv["amount"] != "119.90" || inv["due_date"] != "2026-12-31" ||
 			inv["amount_due"] != "0.00" || inv["amount_due_currency"] != "EUR" || inv["type"] != "INV" ||
 			cm["type"] != "CM" || cm["amount"] != "-10.00" || cm["amount_due"] != nil || cm["due_date"] != nil ||
-			cm["account_id"] != nil || !slices.Equal(cmAccounts, []any{"1", "2"}) ||
-			inv["payment_term"] != "30 days" || metaAdsField(inv, "billed_amount_details.net") != "100.00" ||
-			cm["payment_term"] != nil || cm["billed_amount_details"] != nil {
+			cm["account_id"] != nil || !slices.Equal(cmAccounts, []any{"1", "2"}) {
 			t.Fatalf("invoice = %+v, credit = %+v", inv, cm)
 		}
 	}
 	f.mu.Lock()
 	paged := slices.ContainsFunc(f.calls, func(call string) bool {
-		_, raw, ok := strings.Cut(call, "?")
-		if !ok || !strings.HasPrefix(call, edge+"?") {
-			return false
-		}
-		query, _ := url.ParseQuery(raw)
-		fields := strings.Split(query.Get("fields"), ",")
-		return slices.Contains(fields, "payment_term") && slices.Contains(fields, "billed_amount_details") &&
-			strings.Contains(call, "after=next-invoice") &&
+		return strings.HasPrefix(call, edge+"?") && strings.Contains(call, "after=next-invoice") &&
 			strings.Contains(call, "issue_start_date=2025-01-01") && strings.Contains(call, "type=INV")
 	})
 	f.mu.Unlock()
@@ -75,15 +60,14 @@ func TestMetaAdsMonthlyInvoices(t *testing.T) {
 		t.Fatal("invoice paging did not carry the cursor, invoice type and history bound")
 	}
 
-	denied := metaReply{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}
-	f.replies[edge] = []metaReply{first, denied, denied}
+	f.replies[edge] = []metaReply{first, {status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
 	if _, err := k.Sync(ctx, src, table, &rowSink{}); err == nil || !strings.Contains(err.Error(), "billing permission required") {
 		t.Fatalf("later page's refusal must fail the full read: %v", err)
 	}
 
 	for _, forSync := range []bool{false, true} {
 		src.ForSync = forSync
-		f.replies[edge] = []metaReply{denied, denied}
+		f.replies[edge] = []metaReply{{status: http.StatusBadRequest, body: metaError(200, 0, "billing permission required")}}
 		d, err := k.Discover(ctx, src)
 		if err != nil || !slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool {
 			return u.Name == table.Name && strings.Contains(u.Reason, "billing permission required")

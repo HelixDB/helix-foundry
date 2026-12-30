@@ -13,8 +13,8 @@ import (
 )
 
 // metaNewer is one of the newer fields each table asks for.
-var metaNewer = map[string]string{"ad_accounts": "is_personal", "campaigns": "topline_id", "ad_sets": "value_rule_set_id",
-	"ads": "display_sequence", "ad_creatives": "template_url_spec", "ad_images": "original_width", "ad_videos": "universal_video_id",
+var metaNewer = map[string]string{"ad_accounts": "is_personal", "campaigns": "boosted_object_id", "ad_sets": "value_rule_set_id",
+	"ads": "bid_type", "ad_creatives": "template_url_spec", "ad_images": "original_width", "ad_videos": "description",
 	"ads_pixels": "valid_entries", "ads_pixel_stats": "valid_entries"}
 
 // metaFieldsFake is two accounts with every table the newer fields are of,
@@ -176,29 +176,6 @@ func TestMetaAdsRefusedFields(t *testing.T) {
 					t.Fatalf("%s (ForSync=%t): unavailable %v, err %v", table, forSync, d.Unavailable, err)
 				}
 			}
-		}
-	})
-	t.Run("monthly invoices fall back too", func(t *testing.T) {
-		src := metaSource(`{"history_start":"2026-11-01","ad_account_ids":["1"],"monthly_invoices":true}`)
-		f := metaFieldsFake(t)
-		f.refuse = func(path string, q url.Values) (int, string) {
-			switch {
-			case path != "/77/business_invoices":
-				return 0, ""
-			case asks(q, "payment_term"):
-				return http.StatusBadRequest, metaError(100, 0, "Tried accessing nonexisting field (payment_term)")
-			}
-			return http.StatusOK, `{"data":[{"id":"30` + map[string]string{"INV": "1", "CM": "2"}[q.Get("type")] + `","ad_account_ids":["1"],"amount":"119.90"}]}`
-		}
-		k := f.serve()
-		d, err := k.Discover(ctx, src)
-		if err != nil || len(d.Unavailable) != 0 {
-			t.Fatalf("unavailable %v, err %v", d.Unavailable, err)
-		}
-		var sink rowSink
-		if _, err := k.Sync(ctx, src, findTable(t, d, "ad_invoices"), &sink); err != nil || len(sink.rows) != 2 || sink.rows[0]["amount"] != "119.90" ||
-			sink.rows[0]["payment_term"] != nil {
-			t.Fatalf("rows %v, err %v", sink.rows, err)
 		}
 	})
 }

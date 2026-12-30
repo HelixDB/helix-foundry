@@ -544,9 +544,8 @@ func TestMetaAdsDiscover(t *testing.T) {
 
 func TestMetaAdsOmitsRefusedProjections(t *testing.T) {
 	for table, fields := range map[string][]string{
-		"ad_sets":   {"full_funnel_exploration_mode", "special_ad_categories"},
-		"ads":       {"placement", "special_ad_categories"},
-		"ad_videos": {"audio_isrc", "copyright", "copyright_monitoring_status", "is_reference_only", "music_video_copyright"},
+		"ad_sets": {"full_funnel_exploration_mode", "special_ad_categories"},
+		"ads":     {"placement", "special_ad_categories"},
 	} {
 		obj := metaAdsObjectOf(table)
 		for _, field := range fields {

@@ -13,14 +13,6 @@ import (
 
 const metaAdsInvoiceTableName = "ad_invoices"
 
-// metaAdsInvoiceNewer are the invoices' newer fields, as a metaAdsObject's.
-const metaAdsInvoiceNewer = ",billed_amount_details,advertiser_name,entity,liability_type,payment_term"
-
-var metaAdsInvoiceTextFields = []string{
-	"invoice_date", "billing_period", "amount", "currency", "due_date", "payment_status",
-	"advertiser_name", "entity", "liability_type", "payment_term",
-}
-
 var errMetaAdsNoInvoiceBusiness = errors.New("monthly invoices need a configured Meta ad account linked to a business")
 
 func metaAdsInvoiceTable() Table {
@@ -34,10 +26,10 @@ func metaAdsInvoiceTable() Table {
 			{Name: "business_id", Type: "string"},
 			{Name: "ad_account_ids", Type: "array"},
 			{Name: "type", Type: "string"},
-			{Name: "billed_amount_details", Nullable: true},
 		},
 	}
-	for _, name := range slices.Concat([]string{"account_id", "invoice_number", "amount_due", "amount_due_currency"}, metaAdsInvoiceTextFields) {
+	for _, name := range []string{"account_id", "invoice_number", "invoice_date", "billing_period", "amount", "currency",
+		"due_date", "amount_due", "amount_due_currency", "payment_status"} {
 		t.Columns = append(t.Columns, Column{Name: name, Type: "string", Nullable: true})
 	}
 	return t
@@ -63,7 +55,7 @@ func (c *metaAdsClient) invoices(ctx context.Context, accounts []metaAdsAccount,
 		path := "/" + business + "/business_invoices"
 		for _, kind := range []string{"INV", "CM"} {
 			query := url.Values{
-				"fields":           {"id,invoice_id,ad_account_ids,invoice_date,billing_period,amount,currency,due_date,amount_due,payment_status" + metaAdsInvoiceNewer},
+				"fields":           {"id,invoice_id,ad_account_ids,invoice_date,billing_period,amount,currency,due_date,amount_due,payment_status"},
 				"type":             {kind},
 				"issue_start_date": {start.Format(time.DateOnly)},
 				"issue_end_date":   {metaAdsDay(metaAdsNow()).AddDate(0, 0, 1).Format(time.DateOnly)},
@@ -94,16 +86,15 @@ func (c *metaAdsClient) invoices(ctx context.Context, accounts []metaAdsAccount,
 				seen[id] = true
 				row := map[string]any{
 					"invoice_node_id": id, "business_id": business, "ad_account_ids": accountIDs, "type": kind, "account_id": nil,
-					"invoice_number":        metaAdsTextOrNil(raw["invoice_id"]),
-					"billed_amount_details": raw["billed_amount_details"],
-					"amount_due":            metaAdsTextOrNil(metaAdsField(raw, "amount_due.amount")),
-					"amount_due_currency":   metaAdsTextOrNil(metaAdsField(raw, "amount_due.currency")),
+					"invoice_number":      metaAdsTextOrNil(raw["invoice_id"]),
+					"amount_due":          metaAdsTextOrNil(metaAdsField(raw, "amount_due.amount")),
+					"amount_due_currency": metaAdsTextOrNil(metaAdsField(raw, "amount_due.currency")),
 				}
 				if len(accountIDs) == 1 {
 					row["account_id"] = accountIDs[0]
 				}
 				// Keep the decimal text and date strings exactly as Meta sent them.
-				for _, field := range metaAdsInvoiceTextFields {
+				for _, field := range []string{"invoice_date", "billing_period", "amount", "currency", "due_date", "payment_status"} {
 					row[field] = metaAdsTextOrNil(raw[field])
 				}
 				return write(row)

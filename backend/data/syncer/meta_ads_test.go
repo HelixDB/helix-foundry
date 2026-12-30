@@ -299,9 +299,9 @@ func TestMetaAdsSyncs(t *testing.T) {
 func TestMetaAdsRefusedFieldsKeepSyncing(t *testing.T) {
 	for table, c := range map[string]struct{ field, refusal string }{
 		"ad_accounts":  {"is_personal", `{"error":{"code":100,"message":"Tried accessing nonexisting field (is_personal)"}}`},
-		"campaigns":    {"topline_id", `{"error":{"code":200,"message":"Permissions error"}}`},
+		"campaigns":    {"boosted_object_id", `{"error":{"code":200,"message":"Permissions error"}}`},
 		"ad_sets":      {"value_rule_set_id", `{"error":{"code":10,"message":"Application does not have permission for this action"}}`},
-		"ads":          {"display_sequence", `{"error":{"code":100,"error_subcode":3191001,"message":"Missing permission"}}`},
+		"ads":          {"bid_type", `{"error":{"code":100,"error_subcode":3191001,"message":"Missing permission"}}`},
 		"ad_creatives": {"source_instagram_media_id", `{"error":{"code":100,"message":"Tried accessing nonexisting field"}}`},
 	} {
 		t.Run(table, func(t *testing.T) {
@@ -324,7 +324,7 @@ func TestMetaAdsRefusedFieldsKeepSyncing(t *testing.T) {
 	for _, c := range []struct {
 		field, refusal string
 		rejected       bool
-	}{{"name", `{"error":{"code":200,"message":"Permissions error"}}`, false}, {"topline_id", `{"error":{"code":190,"message":"Expired token"}}`, true}} {
+	}{{"name", `{"error":{"code":200,"message":"Permissions error"}}`, false}, {"boosted_object_id", `{"error":{"code":190,"message":"Expired token"}}`, true}} {
 		day := metaAdsDay(-1)
 		b := &metaAdsBusiness{spend: map[string]string{day: "1.50"}, denyPath: "/act_1/campaigns", denyField: c.field, denial: c.refusal}
 		f := metaAdsFixture(t, "free", fmt.Sprintf(`{"history_start":%q,"ad_account_ids":["1"]}`, day), b)
