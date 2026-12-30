@@ -1303,7 +1303,7 @@ describe("the rows a load left out", () => {
       }),
     ).toEqual({
       title: "1,203 rows were left out, whole or in part",
-      text: "plans: 1,200, sites: 3. Everything else in its tables loaded.",
+      text: "plans: 1,200, sites: 3. Counted when the tables were first loaded, not at later updates.",
       examples: [
         why("plans", 1)[0],
         why("sites", 1)[0],
@@ -1320,7 +1320,7 @@ describe("the rows a load left out", () => {
     }));
     expect(loadRowsLeftOut({ rowsLeftOut: { count: "7", mappings } })).toEqual({
       title: "7 rows were left out, whole or in part",
-      text: "m0: 1, m1: 1, m2: 1, m3: 1, m4: 1 and 2 more mappings. Everything else in its tables loaded.",
+      text: "m0: 1, m1: 1, m2: 1, m3: 1, m4: 1 and 2 more mappings. Counted when the tables were first loaded, not at later updates.",
       examples: [],
     });
     expect(
