@@ -103,6 +103,21 @@ type ColumnWriter interface {
 	Columns(table string, columns []Column)
 }
 
+// FullReadTeller is a ChangeWriter that says which tables their sync reads
+// in full once Changes returns, whatever it writes of them: those due for a
+// reconcile, and new ones. A kind may then ask its source for none of such a
+// table's changes, as long as the cursor it returns starts that table's next
+// read no later than it would have.
+type FullReadTeller interface {
+	ReadsInFull(table string) bool
+}
+
+// readsInFull reports a table w's sync reads in full anyway (FullReadTeller).
+func readsInFull(w ChangeWriter, table string) bool {
+	teller, ok := w.(FullReadTeller)
+	return ok && teller.ReadsInFull(table)
+}
+
 // deleteVersion deletes key as of version where w can compare versions.
 func deleteVersion(w ChangeWriter, table string, key map[string]any, version any) error {
 	if vw, ok := w.(VersionedWriter); ok {
@@ -180,6 +195,16 @@ func (next columnCursor) behind(prev columnCursor, seen bool) columnCursor {
 type KeylessFollower interface {
 	ChangeReader
 	FollowsKeyless()
+}
+
+// NewTableFollower is a ChangeReader whose Changes takes a table the cursor
+// doesn't know into the cursor it returns, which then covers every change to
+// that table since before Changes returned, and still follows the others. So
+// a table added to a connection is read in full alone, after the change
+// read. A new table of any other kind makes the sync read every one in full.
+type NewTableFollower interface {
+	ChangeReader
+	FollowsNewTables()
 }
 
 // Releaser is a kind that holds something on the source between change

@@ -75,6 +75,11 @@ func TestMetaAdsChanges(t *testing.T) {
 		if string(next) != string(cursor("2026-12-14", "ad_insights_daily")) {
 			t.Fatalf("next = %s", next)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, k, src, daily, cursor("2026-12-13", "ad_insights_daily")); got != string(next) || len(f.reports("")) != 2 {
+			t.Fatalf("read in full: next = %s, reports %v", got, f.reports(""))
+		}
 	})
 	t.Run("reads from the day before an older cursor's", func(t *testing.T) {
 		f, k := setup(t)

@@ -41,7 +41,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
-		columns: map[string][]connector.Column{}}
+		columns: map[string][]connector.Column{}, full: reconcile}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
 	if r.docs.err != nil {
@@ -168,8 +168,12 @@ type changeSets struct {
 	sets     map[string]*snapshot.ChangeSet
 	resets   map[string]bool
 	columns  map[string][]connector.Column
-	err      error
+	// full are the tables the sync reads in full after the change read.
+	full map[string]bool
+	err  error
 }
+
+var _ connector.FullReadTeller = (*changeSets)(nil)
 
 // The events kind declares its columns through it, by a type assertion: a
 // change read of an event source refuses a writer that is not one.
@@ -216,6 +220,8 @@ func (c *changeSets) DeleteWhere(table, column string, value any) error {
 }
 
 func (c *changeSets) Reset(table, _ string) { c.resets[table] = true }
+
+func (c *changeSets) ReadsInFull(table string) bool { return c.full[table] }
 
 func (c *changeSets) Columns(table string, columns []connector.Column) {
 	c.columns[table] = slices.Clone(columns)

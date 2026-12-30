@@ -186,7 +186,7 @@ func (k *bigqueryKind) cursorChanges(ctx context.Context, src Source, tables []T
 		next.Tables[t.Name] = cursor
 		param, readable := bigqueryParamOf(kind, old.After)
 		switch {
-		case w == nil:
+		case w == nil || readsInFull(w, t.Name):
 		case len(t.PrimaryKey) == 0:
 			w.Reset(t.Name, "no primary key")
 		case !seen || old.Column != column:

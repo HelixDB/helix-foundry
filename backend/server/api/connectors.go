@@ -258,7 +258,9 @@ func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorR
 // are tested before saving; a blank credential keeps the stored one. Settings
 // that point elsewhere queue a sync, which replaces the old source's tables,
 // and so do tables left out or synced again (excludedTables): the sync drops
-// a left-out table's rows first.
+// a left-out table's rows first. That sync reads every table in full, unless
+// the save only added tables (onlyAddsTables) to a kind that takes them
+// into its cursor (connector.NewTableFollower).
 // An event source takes a path of its own (updateEventSource).
 //
 // A signed-in connector takes no credential: it is signed in again instead.
@@ -309,7 +311,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		update.Name = &name
 	}
 	var discovery *connector.Discovery
-	settingsChanged := false
+	settingsChanged, mode := false, foundrymodel.ConnectorSyncFull
 	if req.GetConfig() != nil {
 		config, err := keepNotionPages(current, req.GetConfig())
 		if err != nil {
@@ -392,7 +394,16 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			} else if !errors.Is(err, foundrystore.ErrNotFound) {
 				return nil, status.Errorf(codes.Internal, "read active sync: %v", err)
 			}
-			if err := s.releaseOld(ctx, kind, keyring, current, src.Secret, moved); err != nil {
+			// Added tables alone keep where the change reads start, for a kind
+			// whose sync then reads those tables in full and the others'
+			// changes. A new credential may read another account, so it must
+			// be the stored one.
+			_, takesNew := kind.(connector.NewTableFollower)
+			if takesNew && (kept || secretless || current.Account != nil) &&
+				onlyAddsTables(current.Config, settings, current.ExcludedTables, excluded) {
+				mode = foundrymodel.ConnectorSyncChanges
+				update.AddsTablesTo = &foundrymodel.ConnectorSelection{Config: current.Config, ExcludedTables: current.ExcludedTables}
+			} else if err := s.releaseOld(ctx, kind, keyring, current, src.Secret, moved); err != nil {
 				return nil, err
 			}
 		}
@@ -442,15 +453,15 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		return nil, err
 	}
 	// AlreadyExists is a sync queued since the check above. It may read only a
-	// window, so the full read is asked for as a follow-up, which that sync or
+	// window, so the read is asked for as a follow-up, which that sync or
 	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, mode)
 		if status.Code(err) == codes.AlreadyExists {
 			err = nil
 			if !foundrymodel.TakesPieces(stored.Kind) {
 				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
-					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: mode}
 				if userID := actor(ctx).UserID; userID != "" {
 					sync.RequestedByUserID = &userID
 				}
@@ -595,6 +606,42 @@ func sameJSON(a, b json.RawMessage) bool {
 		return false
 	}
 	return reflect.DeepEqual(av, bv)
+}
+
+// onlyAddsTables reports new settings and left-out tables under which a
+// connector syncs every table it did, as it did, and more: its own list
+// (none is every table) grew, or fewer are left out, and nothing else
+// changed but the cursor columns of tables that list didn't hold. Settings
+// it can't compare so are another change.
+func onlyAddsTables(was, now json.RawMessage, wasExcluded, nowExcluded []string) bool {
+	type choice struct {
+		Tables        []string          `json:"tables"`
+		CursorColumns map[string]string `json:"cursor_columns"`
+		CursorFields  map[string]string `json:"cursor_fields"`
+	}
+	var old, next choice
+	var oldRest, nextRest map[string]any
+	if json.Unmarshal(was, &old) != nil || json.Unmarshal(now, &next) != nil ||
+		json.Unmarshal(was, &oldRest) != nil || json.Unmarshal(now, &nextRest) != nil {
+		return false
+	}
+	for _, field := range []string{"tables", "cursor_columns", "cursor_fields"} {
+		delete(oldRest, field)
+		delete(nextRest, field)
+	}
+	every := len(old.Tables) == 0
+	for _, columns := range []map[string]string{old.CursorColumns, next.CursorColumns, old.CursorFields, next.CursorFields} {
+		maps.DeleteFunc(columns, func(table, _ string) bool { return !every && !slices.Contains(old.Tables, table) })
+	}
+	if !maps.Equal(old.CursorColumns, next.CursorColumns) || !maps.Equal(old.CursorFields, next.CursorFields) || !reflect.DeepEqual(oldRest, nextRest) {
+		return false
+	}
+	lacks := func(tables, of []string) bool {
+		return slices.ContainsFunc(of, func(t string) bool { return !slices.Contains(tables, t) })
+	}
+	fewer := len(next.Tables) > 0 && (every || lacks(next.Tables, old.Tables)) || lacks(wasExcluded, nowExcluded)
+	more := !every && (len(next.Tables) == 0 || lacks(old.Tables, next.Tables)) || lacks(nowExcluded, wasExcluded)
+	return more && !fewer
 }
 
 func (s *Service) DeleteConnector(ctx context.Context, req *foundryv1.DeleteConnectorRequest) (*emptypb.Empty, error) {
