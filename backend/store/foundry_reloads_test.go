@@ -912,14 +912,15 @@ func TestListReplacedSnapshotsGoesByKey(t *testing.T) {
 		most, sweepable int
 	}{
 		// The page and an entry past it, then an ontology, its load and its
-		// version each: no source.
-		"no ontology is split": {snapshotFleet{workspaces: 20, ontologies: 40, tables: 5, replaced: 400}, 4_000, page},
+		// version each: no source. Then an ontology, its current load and the
+		// loads since it, for those that failed.
+		"no ontology is split": {snapshotFleet{workspaces: 20, ontologies: 40, tables: 5, replaced: 400}, 6_000, page},
 		// Beside those, five sources of each of the 200 split ontologies.
 		"a page of kept snapshots": {snapshotFleet{workspaces: 20, ontologies: 40, split: 4, tables: 5, replaced: 400, pinned: 300}, 6_000, 0},
 		// However many wait behind the page, it reads none of them.
 		"a long list": {snapshotFleet{workspaces: 1, ontologies: 1, tables: 5, replaced: 5_000}, 1_000, page},
 		// Only the page's workspaces' ontologies are read.
-		"ontologies of other workspaces": {snapshotFleet{workspaces: 800, ontologies: 1, split: 4, tables: 5, replaced: 200}, 2_500, page},
+		"ontologies of other workspaces": {snapshotFleet{workspaces: 800, ontologies: 1, split: 4, tables: 5, replaced: 200}, 3_500, page},
 	} {
 		t.Run(name, func(t *testing.T) {
 			test.fleet.seed(t)

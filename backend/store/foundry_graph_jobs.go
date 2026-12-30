@@ -16,7 +16,8 @@ import (
 const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, client_token, lease_owner,
        lease_until, attempts, next_attempt_at, error, report, chunks_done, documents_done, documents_total, usd_micros,
        input_tokens, output_tokens, requested_by_user_id, created_at, started_at, finished_at, sources,
-       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at, last_progress_at`
+       indexes_pending_since, subgraphs, remap_from_version_id, graph_touched_at, last_progress_at,
+       COALESCE(JSON_EXTRACT(report, '$.continuable') = CAST('true' AS JSON), FALSE)`
 
 // insertFoundryGraphJob inserts job as queued. The caller holds the
 // ontology's lock and has checked no job of it is live. ErrConflict means
@@ -24,35 +25,40 @@ const foundryGraphJobColumns = `id, workspace_id, ontology_id, version_id, load_
 //
 // A reload (Kind FoundryGraphJobReload, with its Reload) is inserted with
 // the snapshots it reads (Sources), pinned as it is queued; no other kind
-// may carry a Reload, and only a reload is inserted with Sources.
+// may carry a Reload. A load job that continues a load (Continues) is
+// inserted with the snapshots and the report of the job it goes on from. No
+// other job is inserted with either.
 func (s *mysqlDB) insertFoundryGraphJob(ctx context.Context, job *model.FoundryGraphJob) error {
 	if (job.Kind == model.FoundryGraphJobReload) != (job.Reload != nil) {
 		return fmt.Errorf("foundry graph job %s is a %s with reload=%t", job.ID, job.Kind, job.Reload != nil)
 	}
-	var sources, subgraphs, remapFrom any
+	var sources, report, subgraphs, remapFrom any
+	if (job.Reload != nil || job.Continues()) && len(job.Sources) > 0 {
+		pins, err := json.Marshal(job.Sources)
+		if err != nil {
+			return err
+		}
+		sources = string(pins)
+	}
+	if job.Continues() {
+		report = nullJSON(job.Report)
+	}
 	if job.Reload != nil {
 		names, err := json.Marshal(job.Reload.Subgraphs())
 		if err != nil {
 			return err
 		}
 		subgraphs = string(names)
-		if len(job.Sources) > 0 {
-			pins, err := json.Marshal(job.Sources)
-			if err != nil {
-				return err
-			}
-			sources = string(pins)
-		}
 		if from, ok := job.Reload.RemapFrom(); ok {
 			remapFrom = from
 		}
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_load_jobs
   (id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, active_key, client_token, requested_by_user_id,
-   sources, subgraphs, remap_from_version_id)
-VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?, CAST(? AS JSON), CAST(? AS JSON), ?)`,
+   sources, report, subgraphs, remap_from_version_id)
+VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?)`,
 		job.ID, job.WorkspaceID, job.OntologyID, job.VersionID, job.LoadID, string(job.Kind), string(job.Phase), job.ClientToken,
-		job.RequestedByUserID, sources, subgraphs, remapFrom)
+		job.RequestedByUserID, sources, report, subgraphs, remapFrom)
 	if isDuplicateKey(err) {
 		return ErrConflict
 	}
@@ -128,6 +134,13 @@ FROM foundry_load_jobs WHERE ontology_id=? AND kind=? ORDER BY created_at DESC, 
 func (s *mysqlDB) GetFoundryGraphJob(ctx context.Context, ontologyID, id string) (*model.FoundryGraphJob, error) {
 	return scanFoundryGraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
 FROM foundry_load_jobs WHERE id=? AND ontology_id=?`, id, ontologyID))
+}
+
+// GetFoundryLoadJob returns the newest load job of a load of the ontology:
+// the one that created it, or the last to continue it (RetryFoundryLoad).
+func (s *mysqlDB) GetFoundryLoadJob(ctx context.Context, ontologyID, loadID string) (*model.FoundryGraphJob, error) {
+	return scanFoundryGraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
+FROM foundry_load_jobs WHERE load_id=? AND kind='load' AND ontology_id=? ORDER BY created_at DESC, id DESC LIMIT 1`, loadID, ontologyID))
 }
 
 func (s *mysqlDB) GetFoundryGraphJobByClientToken(ctx context.Context, ontologyID, clientToken string) (*model.FoundryGraphJob, error) {
@@ -554,6 +567,8 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		return "", fmt.Errorf("foundry graph job outcome %q holds sets back, which only a budget stop does", outcome.Status)
 	case outcome.GraphUntouched && (outcome.RetryAt != nil || outcome.IngestDone || outcome.Status != model.FoundryGraphJobFailed):
 		return "", fmt.Errorf("foundry graph job outcome %q is untouched, which only a failure before Ingest is", outcome.Status)
+	case outcome.Continuable && (outcome.RetryAt != nil || outcome.Status != model.FoundryGraphJobFailed):
+		return "", fmt.Errorf("foundry graph job outcome %q is continuable, which only a failure is", outcome.Status)
 	case outcome.RetryAt != nil:
 	case outcome.Uncounted:
 		return "", fmt.Errorf("foundry graph job outcome %q is uncounted but not a retry", outcome.Status)
@@ -668,6 +683,12 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET status=?, active_key=NULL, finished_at=NOW(6), `+
 			attempt+` WHERE id=?`, append(append([]any{string(outcome.Status)}, attemptArgs...), jobID)...); err != nil {
 			return err
+		}
+		if outcome.Continuable && job.Kind == model.FoundryGraphJobLoad {
+			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs
+SET report=JSON_SET(COALESCE(report, JSON_OBJECT()), '$.continuable', CAST('true' AS JSON)) WHERE id=?`, jobID); err != nil {
+				return err
+			}
 		}
 		// An apply that left the load's tables behind hands the refresh to a full
 		// load, while the load it was for is still current; that load's own end
@@ -965,6 +986,7 @@ func scanFoundryGraphJob(scanner rowScanner) (*model.FoundryGraphJob, error) {
 		&leaseOwner, &leaseUntil, &job.Attempts, &job.NextAttemptAt, &errText, &report, &p.ChunksDone, &p.DocumentsDone,
 		&p.DocumentsTotal, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &requestedBy, &job.CreatedAt, &startedAt,
 		&finishedAt, &sources, &indexesPendingSince, &subgraphs, &remapFrom, &graphTouchedAt, &lastProgressAt,
+		&job.Continuable,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
