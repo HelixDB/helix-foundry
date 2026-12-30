@@ -6,7 +6,7 @@ import (
 )
 
 func TestMetaAdsImageVersions(t *testing.T) {
-	for _, scenario := range []string{"older_first", "newer_first", "identical_tie", "conflicting_tie", "different_hash"} {
+	for _, scenario := range []string{"older_first", "newer_first", "identical_tie", "conflicting_tie", "different_hash", "foreign_account", "equivalent_time"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newMetaFake(t)
 			old := map[string]any{"id": "image-1", "account_id": "1", "hash": "h1", "created_time": "2025-01-01T00:00:00+0000", "url_128": "old"}
@@ -18,13 +18,17 @@ func TestMetaAdsImageVersions(t *testing.T) {
 				old = newer
 			case "conflicting_tie":
 				old["created_time"] = "2025-01-01T02:00:00+0100"
+			case "foreign_account":
+				old["account_id"], newer["account_id"] = "2", "2"
+			case "equivalent_time":
+				old["created_time"], old["url_128"] = "2025-01-01T02:00:00+0100", "new"
 			case "different_hash":
 				old["hash"] = "other"
 			}
 			f.objects["1/adimages"] = []map[string]any{old, {"id": "image-2", "account_id": "1", "hash": "h2"}, newer}
 			var sink rowSink
 			_, err := f.serve().Sync(context.Background(), metaSource(`{"history_start":"2024-12-14"}`), Table{Name: "ad_images"}, &sink)
-			if scenario == "conflicting_tie" || scenario == "different_hash" {
+			if scenario == "conflicting_tie" || scenario == "different_hash" || scenario == "foreign_account" {
 				if err == nil || len(sink.rows) != 0 {
 					t.Fatal("ambiguous image identity/version must fail before writing")
 				}

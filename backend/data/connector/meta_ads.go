@@ -1113,7 +1113,11 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
 		if o.name == "ad_images" {
 			write = func(raw map[string]any) error {
-				return addMetaAdsImage(images, metaAdsRow(*o, raw, a.fields))
+				row := metaAdsRow(*o, raw, a.fields)
+				if metaAdsText(row["account_id"]) != a.id {
+					return fmt.Errorf("meta ads: image account does not match the requested edge")
+				}
+				return addMetaAdsImage(images, row)
 			}
 		}
 		switch o.name {
@@ -1182,7 +1186,16 @@ func addMetaAdsImage(images map[string]metaAdsImageVersion, row map[string]any) 
 	case next.After(old):
 		images[id] = metaAdsImageVersion{row: row}
 	case next.Equal(old):
-		previous.conflict = true
+		// Compare the instant, not its spelling; preserve an original provider row.
+		original := row["created_time"]
+		row["created_time"] = previous.row["created_time"]
+		same := reflect.DeepEqual(previous.row, row)
+		row["created_time"] = original
+		if !same {
+			previous.conflict = true
+		} else if metaAdsText(original) < metaAdsText(previous.row["created_time"]) {
+			previous.row = row
+		}
 		images[id] = previous
 	}
 	return nil
