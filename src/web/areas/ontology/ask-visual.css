@@ -19,6 +19,10 @@
   margin: 4px 0;
   border-radius: var(--hf-radius-lg);
 }
+/* Within a visual's frame (AskVisualWait), it stands for the drawing. */
+.ak-visual .ak-visual-wait {
+  margin: 0;
+}
 .ak-visual-head {
   display: flex;
   flex-wrap: wrap;
