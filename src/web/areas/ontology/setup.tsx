@@ -120,8 +120,9 @@ import { useSampleOntology } from "./use-sample-ontology";
 /**
  * A version newer than the current one, or the first draft with none
  * current, waiting to be reviewed: Review, and Make current for those who
- * may once the current version is read. Lists leave definitions out, so it
- * reads the version for Make current's checks.
+ * may once the current version is read. Drawn from the versions list, which
+ * leaves definitions out: the version read whole is for Make current's
+ * checks alone, whose button waits for it in its place.
  */
 export function ReadyToReview({
   versionId,
@@ -131,10 +132,14 @@ export function ReadyToReview({
   // The current version, once read.
   current?: OntologyVersion | null;
 }) {
-  const { id } = useWorkspace(),
+  const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology();
-  const version = useQuery(ontologyQueries.version(id, o, versionId)).data
-    ?.version;
+  const listed = useQuery(ontologyQueries.versions(id, o)).data?.versions?.find(
+      (x) => x.id === versionId,
+    ),
+    read = useQuery(ontologyQueries.version(id, o, versionId)),
+    whole = read.data?.version,
+    version = whole ?? listed;
   if (!version) return null;
   const currentId = ontology.currentVersionId || "";
   return (
@@ -159,13 +164,20 @@ export function ReadyToReview({
           <ButtonLink size="sm" to={paths.version(o, version.id)}>
             Review
           </ButtonLink>
-          {(current || !currentId) && (
+          {whole && (current || !currentId) ? (
             <MakeCurrent
-              version={version}
+              version={whole}
               currentId={currentId}
               variant="secondary"
               size="sm"
             />
+          ) : (
+            canManage(role) &&
+            !read.isError && (
+              <Button size="sm" disabled>
+                Make current
+              </Button>
+            )
           )}
         </span>
       }

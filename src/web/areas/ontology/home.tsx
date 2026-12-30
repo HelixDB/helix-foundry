@@ -10,7 +10,6 @@ import {
   PageHeader,
   Panel,
   RelativeTime,
-  SkeletonText,
   SourceLogo,
   StatusBadge,
   Tag,
@@ -61,6 +60,7 @@ import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology, useOntologySetup } from "./scope";
 import { ReadyToReview, SetupFlow } from "./setup";
 import { useSources } from "./sources";
+import { SchemaSkeleton } from "./suggested-ontology";
 import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
 import { VersionsSection } from "./versions";
 import { errorText } from "../../api";
@@ -198,7 +198,7 @@ function SharedOntologyHome() {
           }
         />
       ) : (
-        <SkeletonText lines={6} />
+        <SchemaSkeleton />
       )}
     </Page>
   );
@@ -416,7 +416,7 @@ function OntologyOverview() {
         <ReviewNotice key={o} />
         {current.data && <RefreshFailed query={current} />}
         {currentId && current.isPending ? (
-          <SkeletonText lines={6} />
+          <SchemaSkeleton />
         ) : currentId && !current.data ? (
           <EmptyState
             icon={Shapes}
@@ -456,7 +456,7 @@ function OntologyOverview() {
             />
           </section>
         ) : (
-          !setup && <SkeletonText lines={6} />
+          !setup && <SchemaSkeleton />
         )}
         <VersionsSection />
         <LoadsSection />
