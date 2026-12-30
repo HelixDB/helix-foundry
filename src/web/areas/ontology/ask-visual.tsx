@@ -197,7 +197,7 @@ export function AskVisualWait({
 }) {
   const more = limit > PREVIEW;
   return (
-    <figure className="ak-visual" aria-label={title} aria-busy>
+    <figure className="ak-visual" aria-label={title}>
       <div className="ak-visual-head">
         <div className="ak-visual-title">{title}</div>
         {(as === "chart" || actions) && (
@@ -221,7 +221,7 @@ export function AskVisualWait({
             height={
               as === "chart"
                 ? CHART_PLOT + CHART_AXIS
-                : HEAD + Math.min(limit, PREVIEW) * ROW + (more ? FOOT : 0) + 2
+                : HEAD + Math.min(limit, PREVIEW) * ROW + (more ? FOOT : 0) + 1
             }
           />
         )}
