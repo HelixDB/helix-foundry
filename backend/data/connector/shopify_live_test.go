@@ -159,7 +159,8 @@ func TestShopifyLive(t *testing.T) {
 		for _, link := range [][3]string{{"order_lines", "order_id", "orders"}, {"shipping_lines", "order_id", "orders"},
 			{"order_transactions", "order_id", "orders"}, {"refunds", "order_id", "orders"}, {"fulfillments", "order_id", "orders"},
 			{"refund_lines", "order_id", "orders"}, {"returns", "order_id", "orders"}, {"return_lines", "return_id", "returns"},
-			{"product_variants", "product_id", "products"}, {"inventory_levels", "inventory_item_id", "inventory_items"}} {
+			{"product_variants", "product_id", "products"}, {"inventory_levels", "inventory_item_id", "inventory_items"},
+			{shopifyGiftCardTransactions, "gift_card_id", "gift_cards"}} {
 			for _, row := range full[link[0]] {
 				if !ids[link[2]][row[link[1]]] {
 					t.Errorf("%s.%s = %v names no row of %s", link[0], link[1], row[link[1]], link[2])

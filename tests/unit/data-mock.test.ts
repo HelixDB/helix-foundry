@@ -2509,6 +2509,7 @@ describe("testing and creating", () => {
       "locations",
       "discounts",
       "gift_cards",
+      "gift_card_transactions",
       "payments_balances",
       "payouts",
       "balance_transactions",

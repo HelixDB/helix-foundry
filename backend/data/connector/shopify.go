@@ -24,7 +24,7 @@ import (
 // and return agreements' sales), every agreement's sales when asked to
 // (ShopifySettings.Sales), returns, fulfillments and their lines, and first
 // and last visits; its abandoned checkouts; customers; products, variants
-// and inventory; purchase orders; discounts; gift cards; locations; and Shopify Payments
+// and inventory; purchase orders; discounts; gift cards with their transactions; locations; and Shopify Payments
 // balances, payouts, balance transactions and disputes, as far as the app's
 // access scopes and protected customer data access allow. It keeps no
 // documents.
@@ -250,16 +250,9 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 	}
 	if why[shopifyRefundRestockItems] == "" {
-		reason, err := c.protected(ctx, "orders(first: 1) { nodes { refunds(first: 1) { refundLineItems(first: 1) "+shopifyRefundLineFields+" } } }")
+		reason, err := c.optional(ctx, "orders(first: 1) { nodes { refunds(first: 1) { refundLineItems(first: 1) "+shopifyRefundLineFields+" } } }")
 		if err != nil {
-			// Only Shopify's own refusal is this table's: an outage passes, and
-			// the test or sync is tried again.
-			if qe := (*shopifyQueryError)(nil); !errors.As(err, &qe) {
-				return Discovery{}, err
-			}
-			if reason, _ = oneTables(ctx, err); reason == "" {
-				return Discovery{}, err
-			}
+			return Discovery{}, err
 		}
 		why[shopifyRefundRestockItems] = reason
 	}
@@ -287,6 +280,14 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			return Discovery{}, err
 		}
 		why["gift_cards"] = reason
+		why[shopifyGiftCardTransactions] = shopifyFirst(why[shopifyGiftCardTransactions], reason)
+	}
+	if why[shopifyGiftCardTransactions] == "" {
+		reason, err := c.optional(ctx, "giftCards(first: 1) { edges { node { id transactions(first: 1) { edges { node { id } } } } } }")
+		if err != nil {
+			return Discovery{}, err
+		}
+		why[shopifyGiftCardTransactions] = reason
 	}
 	var customer shopifyNode
 	if why["customers"] == "" {
@@ -529,7 +530,7 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 	began := time.Now()
 	var reads []shopifyRead
 	for _, op := range shopifyOps {
-		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
+		if op.name != shopifyGiftCardTransactions && slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
 			reads = append(reads, shopifyRead{op: op})
 		}
 	}
@@ -558,6 +559,16 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		err := c.refundItems(ctx, refunds, write)
 		var alone *TableLimitError
 		if w, ok := rows[shopifyRefundRestockItems].(TableFailer); ok && errors.As(err, &alone) {
+			err = w.FailTable(alone)
+		}
+		if err != nil {
+			return tables, err
+		}
+	}
+	if asked[shopifyGiftCardTransactions] {
+		err := c.giftCardTransactions(ctx, write)
+		var alone *TableLimitError
+		if w, ok := rows[shopifyGiftCardTransactions].(TableFailer); ok && errors.As(err, &alone) {
 			err = w.FailTable(alone)
 		}
 		if err != nil {
