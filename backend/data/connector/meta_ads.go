@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1108,16 +1107,21 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		}
 		return table, nil
 	}
-	images := map[string]metaAdsImageVersion{}
+	images := map[string]map[string]any{}
 	for _, a := range accounts {
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
 		if o.name == "ad_images" {
 			write = func(raw map[string]any) error {
 				row := metaAdsRow(*o, raw, a.fields)
-				if metaAdsText(row["account_id"]) != a.id {
-					return fmt.Errorf("meta ads: image account does not match the requested edge")
+				id := metaAdsText(row["image_id"])
+				if id == "" {
+					return w.Write(row)
 				}
-				return addMetaAdsImage(images, row)
+				previous, exists := images[id]
+				if !exists || metaAdsImageNewer(row, previous) {
+					images[id] = row
+				}
+				return nil
 			}
 		}
 		switch o.name {
@@ -1132,43 +1136,15 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 			return table, c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
 		}
 	}
-	// Validate all winners before writing any image rows.
-	for _, image := range images {
-		if image.conflict {
-			return table, fmt.Errorf("meta ads: conflicting image versions have equal creation times")
-		}
-	}
 	for _, id := range slices.Sorted(maps.Keys(images)) {
-		if err := w.Write(images[id].row); err != nil {
+		if err := w.Write(images[id]); err != nil {
 			return table, err
 		}
 	}
 	return table, nil
 }
 
-type metaAdsImageVersion struct {
-	row      map[string]any
-	conflict bool
-}
-
-func addMetaAdsImage(images map[string]metaAdsImageVersion, row map[string]any) error {
-	id := metaAdsText(row["image_id"])
-	if id == "" {
-		return fmt.Errorf("meta ads: image has no id")
-	}
-	previous, ok := images[id]
-	if !ok {
-		images[id] = metaAdsImageVersion{row: row}
-		return nil
-	}
-	if reflect.DeepEqual(previous.row, row) {
-		return nil
-	}
-	for _, field := range []string{"account_id", "hash"} {
-		if metaAdsText(row[field]) == "" || row[field] != previous.row[field] {
-			return fmt.Errorf("meta ads: image id refers to conflicting account or hash")
-		}
-	}
+func metaAdsImageNewer(candidate, previous map[string]any) bool {
 	parse := func(row map[string]any) (time.Time, error) {
 		value := metaAdsText(row["created_time"])
 		t, err := time.Parse(time.RFC3339Nano, value)
@@ -1177,28 +1153,9 @@ func addMetaAdsImage(images map[string]metaAdsImageVersion, row map[string]any) 
 		}
 		return t, err
 	}
-	old, errOld := parse(previous.row)
-	next, errNext := parse(row)
-	if errOld != nil || errNext != nil {
-		return fmt.Errorf("meta ads: conflicting image versions require valid creation times")
-	}
-	switch {
-	case next.After(old):
-		images[id] = metaAdsImageVersion{row: row}
-	case next.Equal(old):
-		// Compare the instant, not its spelling; preserve an original provider row.
-		original := row["created_time"]
-		row["created_time"] = previous.row["created_time"]
-		same := reflect.DeepEqual(previous.row, row)
-		row["created_time"] = original
-		if !same {
-			previous.conflict = true
-		} else if metaAdsText(original) < metaAdsText(previous.row["created_time"]) {
-			previous.row = row
-		}
-		images[id] = previous
-	}
-	return nil
+	old, oldErr := parse(previous)
+	next, nextErr := parse(candidate)
+	return oldErr == nil && nextErr == nil && next.After(old)
 }
 
 // creatives writes the creatives of an account's ads, each once, read with
