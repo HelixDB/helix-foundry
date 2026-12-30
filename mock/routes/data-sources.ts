@@ -7555,11 +7555,12 @@ function serviceAccount(
 // A Shopify store, as shopify.go reads it through the GraphQL Admin API with
 // a Dev Dashboard app's Client ID and secret, or a custom app's Admin API
 // access token: its tables in shopify.go's order, each keyed by id (a
-// global id), with their links and rows.
+// global id) unless it names its key, with their links and rows.
 const shopifyObjects: [
   name: string,
   rows: number,
   links: [column: string, table: string][],
+  key?: string[],
 ][] = [
   ["shop", 1, []],
   ["orders", 1240, [["customer_id", "customers"]]],
@@ -7653,6 +7654,15 @@ const shopifyObjects: [
       ["inventory_item_id", "inventory_items"],
     ],
   ],
+  [
+    "product_variant_components",
+    17,
+    [
+      ["product_variant_id", "product_variants"],
+      ["component_variant_id", "product_variants"],
+    ],
+    ["product_variant_id", "component_variant_id"],
+  ],
   ["inventory_items", 133, []],
   [
     "inventory_levels",
@@ -7714,7 +7724,9 @@ const shopifyObjects: [
   ["disputes", 3, [["order_id", "orders"]]],
 ];
 const shopifyTables = (): ApiObject[] => [
-  ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
+  ...shopifyObjects.map(([name, rows, , key = ["id"]]) =>
+    object(name, key, [], rows),
+  ),
   object("daily_sessions", "day", ["day", "sessions"], 2),
   object(
     "daily_sales",

@@ -2521,6 +2521,7 @@ describe("testing and creating", () => {
       "customers",
       "products",
       "product_variants",
+      "product_variant_components",
       "inventory_items",
       "inventory_levels",
       "purchase_orders",
@@ -2538,7 +2539,16 @@ describe("testing and creating", () => {
       "balance_transactions",
       "disputes",
     ]);
-    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["id"]));
+    // Each keyed by id, but a bundle's components, by their two variants.
+    const { product_variant_components, ...others } = keys(all);
+    expect(product_variant_components).toBe(
+      "product_variant_id+component_variant_id",
+    );
+    expect(new Set(Object.values(others))).toEqual(new Set(["id"]));
+    expect(links(all, "product_variant_components")).toEqual([
+      "product_variant_id>product_variants.id",
+      "component_variant_id>product_variants.id",
+    ]);
     expect(links(all, "order_lines")).toEqual([
       "order_id>orders.id",
       "product_id>products.id",
