@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
 )
@@ -36,18 +37,22 @@ func Floor(t time.Time) string {
 	return u.String()
 }
 
-// maxLeaseOwner is the longest lease owner a leased row keeps (lease_owner).
+// maxLeaseOwner keeps the owner within the lease_owner column's byte budget.
 const maxLeaseOwner = 64
 
 // NewLeaseOwner returns a lease owner for one claim by a worker: a fresh ULID
 // before workerID, cut to what a row keeps. A claim fenced on it is fenced
 // against the same process's other claims too, as against another process.
 func NewLeaseOwner(workerID string) string {
-	owner := New() + "@" + workerID
-	if len(owner) > maxLeaseOwner { // keep the ULID, and the end of host:pid that tells pods apart
-		owner = owner[:27] + owner[len(owner)-(maxLeaseOwner-27):]
+	prefix := New() + "@"
+	if start := len(prefix) + len(workerID) - maxLeaseOwner; start > 0 {
+		// Keep the end of host:pid without cutting a UTF-8 rune.
+		for start < len(workerID) && !utf8.RuneStart(workerID[start]) {
+			start++
+		}
+		workerID = workerID[start:]
 	}
-	return owner
+	return prefix + workerID
 }
 
 // NewWorkerID returns host:pid, identifying this process.
