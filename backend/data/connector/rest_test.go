@@ -732,6 +732,67 @@ func TestRESTEmptyKeyPart(t *testing.T) {
 	}
 }
 
+func TestRESTPageBoundaryOverlap(t *testing.T) {
+	const a = `{"id":1,"value":"a"}`
+	const b = `{"id":2,"value":"b"}`
+	const c = `{"id":3,"value":"c"}`
+	const d = `{"id":4,"value":"d"}`
+	const e = `{"id":5,"value":"e"}`
+	const f = `{"id":6,"value":"f"}`
+	const first = a + "," + b + "," + c + "," + d + "," + e
+	for _, tc := range []struct {
+		name, second, third string
+		disabled            bool
+		want                []string
+	}{
+		{name: "four row suffix", second: b + "," + c + "," + d + "," + e + "," + f, want: []string{a, b, c, d, e, f}},
+		{name: "one row suffix", second: e + "," + f, want: []string{a, b, c, d, e, f}},
+		{name: "no overlap", second: f, want: []string{a, b, c, d, e, f}},
+		{name: "changed row", second: b + `,{"id":3,"value":"changed"},` + d + "," + e + "," + f},
+		{name: "repeat after new row", second: e + "," + f + "," + e},
+		{name: "repeat inside the overlap", second: e + "," + e + "," + f},
+		{name: "skipped end of suffix", second: b + "," + c + "," + f},
+		{name: "partial suffix at end of read", second: b + "," + c},
+		{name: "repeat from older page", second: e + "," + f, third: a},
+		{name: "overlap disabled", second: e + "," + f, disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch page := req.URL.Query().Get("cursor"); page {
+				case "":
+					_, _ = io.WriteString(w, `{"data":[`+first+`],"has_more":true,"next":"second"}`)
+				case "second":
+					if tc.third != "" {
+						_, _ = io.WriteString(w, `{"data":[`+tc.second+`],"has_more":true,"next":"third"}`)
+					} else {
+						_, _ = io.WriteString(w, `{"data":[`+tc.second+`],"has_more":false}`)
+					}
+				case "third":
+					_, _ = io.WriteString(w, `{"data":[`+tc.third+`],"has_more":false}`)
+				default:
+					t.Errorf("unexpected cursor %q", page)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+			kind := &restKind{http: server.Client()}
+			src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL +
+				`","auth":"bearer","root":{"name":"rows","path":"/rows","rows":"data","key":["id"],
+				"pagination":{"cursor_params":{"cursor":"next"},"has_more":"has_more",
+				"allow_boundary_overlap":` + strconv.FormatBool(!tc.disabled) + `}}}`)}
+			var rows []string
+			_, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}, rowsInto(&rows))
+			if tc.want == nil {
+				if err == nil || !strings.Contains(err.Error(), "it repeats a row key") {
+					t.Fatalf("err = %v, want repeated key error", err)
+				}
+			} else if err != nil || !reflect.DeepEqual(rows, tc.want) {
+				t.Fatalf("stored %q, err = %v, want %q", rows, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRESTDiscoveryIndexesTopLevelArray(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "\n  "+`[{"data":[{"values":[1]}]}]`)

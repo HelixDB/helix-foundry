@@ -1162,15 +1162,16 @@ func (s restStream) ranged() bool {
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {
 	var cursor url.Values
-	var previous, last restRow
+	var previous []restRow
 	var totalPages, totalRows int
 	overlap := stream.Pagination != nil && stream.Pagination.AllowBoundaryOverlap
+	equalRows := func(a, b restRow) bool {
+		return maps.EqualFunc(a, b, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
+	}
 	cursors, keys := map[string]bool{}, map[[16]byte]bool{}
 	for number := 1; ; number++ {
-		first := true
+		var current, remaining []restRow
 		page, err := r.page(ctx, stream, path, number, cursor, func(row restRow) error {
-			boundary := first && overlap
-			first = false
 			values := make(map[string]any, len(stream.Key))
 			for _, col := range stream.Key {
 				values[col] = row[col]
@@ -1180,14 +1181,26 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 				return invalid("REST response has an invalid key")
 			}
 			if keys[key] {
-				if boundary && maps.EqualFunc(previous, row, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
-					return nil
+				if overlap && len(current) == 0 {
+					// A leading repeat must start an exact suffix of the previous page.
+					start := slices.IndexFunc(previous, func(prior restRow) bool { return equalRows(prior, row) })
+					if start >= 0 {
+						remaining = previous[start:]
+					}
 				}
+				if len(remaining) == 0 || !equalRows(remaining[0], row) {
+					return restChanged(stream.Name, "it repeats a row key")
+				}
+				remaining = remaining[1:]
+				current = append(current, row)
+				return nil
+			}
+			if len(remaining) != 0 {
 				return restChanged(stream.Name, "it repeats a row key")
 			}
 			keys[key] = true
 			if overlap {
-				last = maps.Clone(row) // A child writer may add parent columns.
+				current = append(current, maps.Clone(row)) // A child writer may add parent columns.
 			}
 			return emit(row)
 		})
@@ -1201,7 +1214,10 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 		} else if page.totalPages != totalPages {
 			return restChanged(stream.Name, "its total page count changed")
 		}
-		previous = last
+		if len(remaining) != 0 {
+			return restChanged(stream.Name, "it repeats a row key")
+		}
+		previous = current
 		if totalRows >= 0 && (len(keys) > totalRows || !page.more && len(keys) != totalRows) {
 			return restChanged(stream.Name, "its total row count does not match its rows")
 		}
