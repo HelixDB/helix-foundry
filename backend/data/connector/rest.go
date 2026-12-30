@@ -189,6 +189,10 @@ func (w *restWindow) askFrom(at time.Time) time.Time {
 	return at
 }
 
+// unread is where a sync up to to of an endless root begins to be read again:
+// the source may still add rows to its last day.
+func (w *restWindow) unread(to time.Time) time.Time { return w.keepBefore(to.AddDate(0, 0, -1)) }
+
 // ParseRowTime reads a date-time of a row, with the offset as RFC 3339 writes
 // it or without its colon (+0000), as PayPal does.
 func ParseRowTime(text string) (time.Time, error) {
@@ -637,14 +641,11 @@ func (k *restKind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	}
 	// Probe one root page and (if there is a parent) one child page.
 	r := k.read(src, s)
-	if w := s.Window; w != nil && w.endless {
-		r.since = w.askFrom(w.keepBefore(w.backfill)) // the first sync's page
-	}
 	r.testing = true
 	// A sync asks for every part of a history, more than a test looks at.
 	if w := s.Window; w != nil && w.HistoryStart != "" {
 		if days := int(r.to.Sub(w.history) / (24 * time.Hour)); (days+w.Days-1)/w.Days > r.budget {
-			return Discovery{}, restBudgetExhausted()
+			return Discovery{}, errRESTBudget
 		}
 	}
 	var parent restRow
@@ -752,8 +753,8 @@ type restBackfillCursor struct {
 // first. It takes as many as the sync's requests bring with their children,
 // and its end is the time of the earliest row it left.
 type restSlice struct {
-	// from is what earlier syncs read all rows before.
-	from time.Time
+	// first is the time of the first row the list gave.
+	first time.Time
 	// next is the time of the earliest row left, zero while there is none.
 	next time.Time
 	// parents and bytes are the rows held until their children are read.
@@ -854,7 +855,10 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 			return err
 		}
 		slice := r.slice
-		if slice != nil && r.last.Before(slice.from) {
+		if slice != nil && slice.first.IsZero() {
+			slice.first = r.last
+		}
+		if s.Window != nil && s.Window.endless && r.last.Before(r.start) {
 			return nil // an earlier sync read it, with its children
 		}
 		held := slice != nil && child != nil
@@ -871,7 +875,7 @@ func (k *restKind) syncPass(ctx context.Context, src Source, tables []Table, wri
 			return nil
 		}
 		if len(parents) >= r.budget {
-			return restBudgetExhausted()
+			return errRESTBudget
 		}
 		target, err := restChildPath(*s.Child, s.Root.Key, row)
 		if err != nil {
@@ -1018,23 +1022,23 @@ func (r *restRead) resume(state *restBackfillCursor) {
 		start = state.Retry
 	}
 	if window := w.keepBefore(r.from); start.Before(window) {
-		r.slice = &restSlice{from: start}
+		r.slice = &restSlice{}
 	} else {
 		start = window
 	}
-	r.since = w.askFrom(start)
-	state.Retry = start
+	r.since, r.start, state.Retry = w.askFrom(start), start, start
 }
 
 // settle moves state to what a sync of an endless root read.
 func (r *restRead) settle(state *restBackfillCursor) error {
 	w := r.settings.Window
-	// The source may still add rows to today, so that day isn't read yet.
-	state.Lower, state.Upper = w.backfill, w.keepBefore(r.to.AddDate(0, 0, -1))
+	state.Lower, state.Upper = w.backfill, w.unread(r.to)
 	if r.slice == nil || r.slice.next.IsZero() {
 		return nil
 	}
-	if !r.slice.next.After(r.slice.from) {
+	// The next slice would stop where this one does. Nor do rows of one time
+	// alone show that the oldest come first.
+	if !r.slice.next.After(r.start) || !r.slice.next.After(r.slice.first) {
 		return invalid("the backfill of REST table %s can't get past one time in its window column %s: the rows of that time, or their children, take more requests than a sync has; raise request_limit (at most %d)", r.settings.Root.Name, w.Column, restMaxPageBudget)
 	}
 	// A row may be dated ahead, and days not read yet come before it.
@@ -1095,10 +1099,11 @@ type restRead struct {
 	src      Source
 	settings restSettings
 	from, to time.Time
-	// since is what an endless root is asked from, and last the time of the
-	// latest row it gave. slice is a backfill's part of it, nil once settled.
-	since, last time.Time
-	slice       *restSlice
+	// since is what an endless root is asked from, start the time earlier syncs
+	// read all its rows before, and last that of the latest row it gave. slice
+	// is a backfill's part of it, nil once settled.
+	since, start, last time.Time
+	slice              *restSlice
 	// mu guards budget, the token and, with the writers, each row, while
 	// children are read at once.
 	mu        *sync.Mutex
@@ -1139,8 +1144,6 @@ func (r *restRead) misfit(table, what string) error {
 }
 
 var errRESTBudget = invalid("REST page budget exhausted before the read finished; raise request_limit (at most %d) or read less", restMaxPageBudget)
-
-func restBudgetExhausted() error { return errRESTBudget }
 
 // checkEmpty refuses a root without a row, given its declared total (-1 for
 // none), so an API that hides every row from a credential can't empty the
@@ -1186,7 +1189,7 @@ func (k *restKind) read(src Source, s restSettings) restRead {
 			r.from = s.Window.history
 		}
 		if s.Window.endless {
-			r.since = s.Window.askFrom(s.Window.keepBefore(r.from))
+			r.since = s.Window.keepBefore(s.Window.backfill) // as a first sync
 		}
 	}
 	return r
@@ -1218,9 +1221,7 @@ func (r *restRead) checkDate(row restRow) error {
 	}
 	date := restScalar(row[window.Column])
 	at, err := time.Parse(time.DateOnly, date)
-	if err == nil && window.endless {
-		at = window.keepBefore(at)
-	}
+	dated := err == nil
 	from, to := r.from, r.to
 	if err != nil && window.Format != "" {
 		at, err = ParseRowTime(date)
@@ -1232,7 +1233,10 @@ func (r *restRead) checkDate(row restRow) error {
 		return invalid("REST table %s has a row without a date in its window column %s", r.settings.Root.Name, window.Column)
 	}
 	if window.endless {
-		from = r.since
+		if from = r.since; dated {
+			// A date's rows may be from any time of that day.
+			at, from = window.keepBefore(at), window.keepBefore(from)
+		}
 	}
 	if at.Before(from) || !window.endless && !at.Before(to) {
 		return restAgain(r.settings.Root.Name, "has a row dated outside the window it was asked for")
@@ -1365,12 +1369,8 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 				if err := r.checkDate(row); err != nil {
 					return err
 				}
-				if at, ok := times[key]; ok && r.last.After(at) {
-					// It changed since it was read. The next sync reads it here.
-					if r.slice != nil {
-						r.slice.leave(r.last)
-					}
-					return nil
+				if at, ok := times[key]; ok && r.last.After(at) && !r.last.Before(r.settings.Window.unread(r.to)) {
+					return nil // It changed since it was read, and the next sync reads it again.
 				}
 				times[key] = r.last
 			}
@@ -1455,7 +1455,7 @@ func (r *restRead) page(ctx context.Context, s restStream, path string, number i
 	}
 	r.mu.Unlock()
 	if spentBudget {
-		return page, restBudgetExhausted()
+		return page, errRESTBudget
 	}
 	bounds := restBounds{from: r.from.Format(time.DateOnly), to: r.to.Format(time.DateOnly), through: r.to.AddDate(0, 0, -1).Format(time.DateOnly)}
 	if w := r.settings.Window; w != nil && w.Format != "" {

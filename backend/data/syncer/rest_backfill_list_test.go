@@ -36,8 +36,9 @@ type restList struct {
 	// layout is how a ticket's time is written, in zone.
 	layout string
 	zone   *time.Location
-	// after leaves out the tickets of the very time asked for.
-	after bool
+	// after leaves out the tickets of the very time asked for, and byDay takes
+	// that time's date alone.
+	after, byDay bool
 	// order replaces the list's own.
 	order func(a, b restTicket) int
 	// onPage runs before each page of tickets is served.
@@ -48,7 +49,9 @@ type restList struct {
 	total, links bool
 	// asked is what each read of the list was asked from, and requests how
 	// many a sync made.
-	asked    []string
+	asked []string
+	// opened are the tickets whose children were read.
+	opened   []int
 	pages    int
 	requests int
 }
@@ -68,6 +71,7 @@ func (l *restList) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		l.opened = append(l.opened, id)
 		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
 		for n := from; n < l.tickets[i].items && n < from+l.itemSize; n++ {
 			rows = append(rows, fmt.Sprintf(`{"id":%d,"version":%d}`, n+1, l.tickets[i].version))
@@ -89,6 +93,10 @@ func (l *restList) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+	}
+	if l.byDay {
+		y, m, d := from.In(l.zone).Date()
+		from = time.Date(y, m, d, 0, 0, 0, 0, l.zone)
 	}
 	order := l.order
 	if order == nil {
@@ -395,6 +403,27 @@ func TestRESTBackfillRefusesAListOutOfOrder(t *testing.T) {
 	}
 }
 
+// Newest first, a first sync may come past no more than the rows of one day,
+// which look in order. Its position would leave out all older rows.
+func TestRESTBackfillRefusesAListOfOneTimeSoFar(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	floor := today.AddDate(0, 0, -40)
+	for _, child := range []bool{true, false} {
+		list := &restList{layout: time.DateOnly, order: func(a, b restTicket) int {
+			return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.id, b.id))
+		}}
+		for i := range 60 {
+			list.tickets = append(list.tickets, restTicket{id: i + 1, items: 1, at: today.AddDate(0, 0, -i/30)})
+		}
+		s := list.connect(t, floor, 6, child, `"timezone":"UTC"`)
+		s.refuses(t, "s1", "can't get past one time in its window column updated_at", true)
+		require.Empty(t, s.cursor())
+		s.limitTo(300)
+		s.refuses(t, "s2", "oldest first", true)
+		require.Empty(t, s.cursor())
+	}
+}
+
 func TestRESTBackfillOfAListNeedsEveryTime(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	floor := today.AddDate(0, 0, -40)
@@ -496,12 +525,13 @@ func TestRESTBackfillOfAListKeepsItsPlace(t *testing.T) {
 	s.settle(t)
 	s.holds(t)
 
-	// The same once settled, retried on a later day.
+	// The same once settled, retried once the window has left that ticket.
 	list.tickets = append(list.tickets, restTicket{id: 70, items: 1, at: today.AddDate(0, 0, -4)})
 	db.failChild = true
 	require.ErrorContains(t, s.run(t), "child publish interrupted")
 	db.failChild = false
-	moveBackfillBack(t, s.store.connectors["conn-1"], 2)
+	moveBackfillBack(t, s.store.connectors["conn-1"], 6)
+	list.tickets[20].at = today.AddDate(0, 0, -10)
 	require.NoError(t, s.run(t))
 	s.holds(t)
 }
@@ -525,6 +555,61 @@ func TestRESTBackfillOfAListGoesOnAfterAnOutage(t *testing.T) {
 	s.holds(t)
 }
 
+// A position never goes past today, even where the next row is dated ahead: the
+// days between aren't read yet.
+func TestRESTBackfillOfAListWithRowsDatedAhead(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	floor := today.AddDate(0, 0, -40)
+	list := &restList{tickets: ticketsEvery(floor.Add(time.Hour), 24*time.Hour, 10)}
+	for i := range 5 {
+		list.tickets = append(list.tickets, restTicket{id: 50 + i, items: 1, at: today.AddDate(1, 0, i)})
+	}
+	s := list.connect(t, floor, 8, true, `"format":"rfc3339"`)
+	require.NoError(t, s.run(t))
+	require.NoError(t, s.run(t))
+	require.Contains(t, s.snapshotRows(t, "tickets"), list.row(list.tickets[10]))
+	require.NotContains(t, s.snapshotRows(t, "tickets"), list.row(list.tickets[11]))
+	moveBackfillBack(t, s.store.connectors["conn-1"], 29)
+	for i := range 20 {
+		list.tickets = append(list.tickets, restTicket{id: 100 + i, items: 1, at: today.AddDate(0, 0, -29).Add(time.Duration(i) * 30 * time.Hour)})
+	}
+	s.limitTo(20)
+	s.settle(t)
+	s.holds(t)
+}
+
+// Saving the connection starts the backfill again, which leaves the stored
+// rows it hasn't come to, also those of the recent window.
+func TestRESTBackfillOfAListStartsAgain(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	floor := today.AddDate(0, 0, -20)
+	list := &restList{tickets: ticketsEvery(floor.Add(time.Hour), 24*time.Hour, 20)}
+	s := list.connect(t, floor, 12, true, `"format":"rfc3339"`)
+	s.settle(t)
+	s.store.connectors["conn-1"].ChangeCursor = nil
+	require.NoError(t, s.run(t))
+	require.NotContains(t, s.cursor(), today.Format(time.DateOnly))
+	s.holds(t)
+	s.settle(t)
+	s.holds(t)
+}
+
+// A key the list gives twice from before today is no change made meanwhile:
+// neither row is dropped in silence.
+func TestRESTBackfillOfAListRefusesAKeyOfTwoTimes(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for name, age := range map[string]int{"in a slice": 20, "in the recent window": 2} {
+		t.Run(name, func(t *testing.T) {
+			start := today.AddDate(0, 0, -age)
+			list := &restList{tickets: ticketsEvery(start, time.Hour, 5)}
+			list.tickets[4].id = 1
+			s := list.connect(t, start, 30, false, `"format":"rfc3339"`)
+			s.refuses(t, "s1", "it repeats a row key", false)
+			require.Empty(t, s.cursor())
+		})
+	}
+}
+
 // Dates and timezones the window takes name the same position to the source.
 func TestRESTBackfillOfAListByDates(t *testing.T) {
 	newYork, err := time.LoadLocation("America/New_York")
@@ -532,20 +617,21 @@ func TestRESTBackfillOfAListByDates(t *testing.T) {
 	for name, c := range map[string]struct {
 		layout, window string
 		zone           *time.Location
-		after          bool
+		after, byDay   bool
 	}{
-		"dates":               {time.DateOnly, `"timezone":"UTC"`, time.UTC, false},
-		"dates elsewhere":     {time.DateOnly, `"timezone":"America/New_York"`, newYork, false},
-		"dates as date-times": {time.DateOnly, `"timezone":"America/New_York","format":"rfc3339"`, newYork, false},
-		"times by date":       {time.RFC3339Nano, `"completed_days":false`, time.UTC, false},
-		"times elsewhere":     {"2006-01-02T15:04:05-0700", `"timezone":"America/New_York","format":"rfc3339"`, newYork, false},
-		"times after a date":  {time.RFC3339Nano, `"completed_days":false`, time.UTC, true},
+		"dates":               {time.DateOnly, `"timezone":"UTC"`, time.UTC, false, false},
+		"dates elsewhere":     {time.DateOnly, `"timezone":"America/New_York"`, newYork, false, false},
+		"dates as date-times": {time.DateOnly, `"timezone":"America/New_York","format":"rfc3339"`, newYork, false, false},
+		"dates by day":        {time.DateOnly, `"timezone":"America/New_York","format":"rfc3339"`, newYork, false, true},
+		"times by date":       {time.RFC3339Nano, `"completed_days":false`, time.UTC, false, false},
+		"times elsewhere":     {"2006-01-02T15:04:05-0700", `"timezone":"America/New_York","format":"rfc3339"`, newYork, false, false},
+		"times after a date":  {time.RFC3339Nano, `"completed_days":false`, time.UTC, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			y, m, d := time.Now().In(c.zone).Date()
 			today := time.Date(y, m, d, 0, 0, 0, 0, c.zone)
 			floor := today.AddDate(0, 0, -30)
-			list := &restList{layout: c.layout, zone: c.zone, after: c.after}
+			list := &restList{layout: c.layout, zone: c.zone, after: c.after, byDay: c.byDay}
 			for i := range 24 {
 				at := floor.Add(time.Duration(i) * 27 * time.Hour).Add(time.Hour)
 				if c.layout == time.DateOnly {
@@ -560,6 +646,20 @@ func TestRESTBackfillOfAListByDates(t *testing.T) {
 			require.Greater(t, s.syncs, 2)
 		})
 	}
+}
+
+// By date the recent window is asked for from the day before, whose tickets
+// were read and need no more requests.
+func TestRESTBackfillOfAListOpensNoTicketBeforeItsWindow(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	list := &restList{layout: time.DateOnly, tickets: ticketsEvery(today.AddDate(0, 0, -9), 24*time.Hour, 10)}
+	s := list.connect(t, today.AddDate(0, 0, -20), 30, true, `"timezone":"UTC"`)
+	s.settle(t)
+	list.asked, list.opened = nil, nil
+	require.NoError(t, s.run(t))
+	require.Equal(t, []string{today.AddDate(0, 0, -5).Format(time.DateOnly)}, list.asked)
+	require.ElementsMatch(t, []int{6, 7, 8, 9, 10}, list.opened)
+	s.holds(t)
 }
 
 // Whatever the pages, times, children and changes, the tables end as the

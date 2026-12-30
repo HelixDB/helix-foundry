@@ -268,7 +268,12 @@ Many APIs give the rows changed or created since a time and take no end
     "path": "/api/v1/tickets",
     "rows": "data",
     "key": ["id"],
-    "query": { "updated_after": "{from}", "sort": "updated_at", "order": "asc", "limit": "100" },
+    "query": {
+      "updated_after": "{from}",
+      "sort": "updated_at",
+      "order": "asc",
+      "limit": "100"
+    },
     "cursor_path": "next",
     "cursor_param": "cursor"
   },
@@ -289,7 +294,8 @@ Many APIs give the rows changed or created since a time and take no end
 
 - The list must come ordered by the window's `column`, oldest first; ask for
   that order in `query`. A row dated before the one above it fails the read,
-  and so does one without a time. A modification time works as well as a
+  and so does one without a time. Foundry checks only the rows it reads, so be
+  sure the API keeps to that order. A modification time works as well as a
   creation date: a row that changes later comes again and replaces the stored
   one.
 - Each sync reads one slice, oldest first, of as many rows as `request_limit`
