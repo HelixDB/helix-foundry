@@ -8602,18 +8602,12 @@ const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
     fk("campaign_id", "campaigns", "id"),
     fk("audience_id", "campaign_audiences", "id"),
   ],
-  campaign_variations: [
-    fk("message_id", "campaign_messages", "id"),
-    fk("template_id", "templates", "id"),
-  ],
+  campaign_variations: [fk("message_id", "campaign_messages", "id")],
   campaign_message_stats: [
     fk("campaign_message_id", "campaign_messages", "id"),
   ],
   flow_actions: [fk("flow_id", "flows", "id")],
-  flow_messages: [
-    fk("flow_action_id", "flow_actions", "id"),
-    fk("template_id", "templates", "id"),
-  ],
+  flow_messages: [fk("flow_action_id", "flow_actions", "id")],
   flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
   flow_message_monthly: [fk("flow_message_id", "flow_messages", "id")],
   events: [

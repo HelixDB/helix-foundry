@@ -444,6 +444,11 @@ func TestKlaviyoDiscover(t *testing.T) {
 			!slices.Contains(events.ForeignKeys, foreignKey("attributed_campaign_id", "campaign_messages", "id")) {
 			t.Fatalf("events = %+v", events)
 		}
+		for _, name := range []string{"campaign_variations", "flow_messages"} {
+			if slices.ContainsFunc(findTable(t, d, name).ForeignKeys, func(k ForeignKey) bool { return k.ReferencedTable == "templates" }) {
+				t.Fatalf("%s links templates, whose list leaves some out", name)
+			}
+		}
 		if m := findTable(t, d, "list_members"); !slices.Equal(m.PrimaryKey, []string{"list_id", "profile_id"}) || len(m.ForeignKeys) != 2 {
 			t.Fatalf("list_members = %+v", m)
 		}

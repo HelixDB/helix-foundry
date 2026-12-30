@@ -1466,10 +1466,8 @@ describe("testing and creating", () => {
       mapped_metrics: "id",
       tracking_settings: "id",
     });
-    expect(links(all, "campaign_variations")).toContain(
-      "template_id>templates.id",
-    );
-    expect(links(all, "flow_messages")).toContain("template_id>templates.id");
+    for (const table of ["campaign_variations", "flow_messages"])
+      expect(links(all, table)).not.toContain("template_id>templates.id");
     expect(
       tested({ klaviyo: { apiKey: key("notemplates") } }).discovery.unavailable,
     ).toContain(

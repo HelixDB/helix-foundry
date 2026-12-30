@@ -379,7 +379,7 @@ var klaviyoTables = func() []klaviyoTable {
 			[]ForeignKey{foreignKey("campaign_id", "campaigns", "id"), foreignKey("audience_id", "campaign_audiences", "id")}},
 		{"campaign_variations", id, klaviyoColumns(id, append([]string{"message_id", "name", "channel", "subject", "preview_text",
 			"from_email", "from_label", "template_id", "body", "created", "updated"}, klaviyoVariationDetails...)...), needs(klaviyoCampaigns),
-			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id"), foreignKey("template_id", "templates", "id")}},
+			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id")}},
 		{"campaign_message_stats", []string{"campaign_message_id", "send_channel"},
 			klaviyoColumns([]string{"campaign_message_id", "send_channel"}, append([]string{"campaign_id"}, stats...)...),
 			needs(klaviyoCampaigns), []ForeignKey{foreignKey("campaign_message_id", "campaign_messages", "id")}},
@@ -389,7 +389,7 @@ var klaviyoTables = func() []klaviyoTable {
 			needs(klaviyoFlows), []ForeignKey{foreignKey("flow_id", "flows", "id")}},
 		{"flow_messages", id, klaviyoColumns(id, "flow_action_id", "flow_id", "name", "channel", "subject", "preview_text",
 			"from_email", "from_label", "template_id", "created", "updated"), needs(klaviyoFlows),
-			[]ForeignKey{foreignKey("flow_action_id", "flow_actions", "id"), foreignKey("template_id", "templates", "id")}},
+			[]ForeignKey{foreignKey("flow_action_id", "flow_actions", "id")}},
 		{"flow_message_daily", []string{"flow_message_id", "send_channel", "date"},
 			klaviyoColumns([]string{"flow_message_id", "send_channel", "date"}, append([]string{"flow_id"},
 				klaviyoNumbers(klaviyoStatistics)...)...), needs(klaviyoFlows),
@@ -574,12 +574,12 @@ type klaviyoAccount struct {
 	row      map[string]any
 }
 
-// klaviyoProbes are the listings Discover asks for a page of, by the scope
-// each proves.
 const klaviyoTemplatePath = "/api/templates"
 
 var klaviyoTemplateFields = url.Values{"fields[template]": {"html,text,name,created,updated"}}
 
+// klaviyoProbes are the listings Discover asks for a page of, by the scope
+// each proves.
 var klaviyoProbes = map[klaviyoScope]string{
 	klaviyoTemplates:        klaviyoTemplatePath + "?" + klaviyoTemplateFields.Encode(),
 	klaviyoForms:            "/api/forms",
@@ -1095,9 +1095,9 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 	return invalid("Klaviyo has no table %q", table)
 }
 
-// listMembers writes every list's members who joined after since (zero:
-// all of them). A list deleted while it is read is skipped: its rows
-// leave with the read.
+// templates writes the templates Klaviyo lists. The list leaves out some that
+// a flow message or a campaign variation names and that Klaviyo serves by id,
+// so no table declares its template_id a foreign key.
 func (r klaviyoRead) templates(ctx context.Context) error {
 	query := url.Values{"fields[template]": klaviyoTemplateFields["fields[template]"], "page[size]": {fmt.Sprint(min(10, klaviyoPageCap))}}
 	return r.c.list(ctx, klaviyoTemplatePath, query, func(p klaviyoPage) error {
@@ -1242,6 +1242,9 @@ func klaviyoTrackingRow(r klaviyoResource) map[string]any {
 	return row
 }
 
+// listMembers writes every list's members who joined after since (zero:
+// all of them). A list deleted while it is read is skipped: its rows
+// leave with the read.
 func (r klaviyoRead) listMembers(ctx context.Context, since time.Time) error {
 	var lists []string
 	err := r.c.list(ctx, "/api/lists", nil, func(p klaviyoPage) error {
