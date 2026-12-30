@@ -77,6 +77,9 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "set_current_load", doc: "{load_id}: a ready or partial load, a staged one included, becomes the one the Explorer, Records and questions read."},
 	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing), a staged one included, and deletes what it wrote so far; the current load and version stay as they are. " +
 		"The current load, or one no job is writing, is refused."},
+	{name: "retry_load", doc: "{load_id}: continues a load that stopped, in the same load: what it wrote stays and isn't written again, and the new job has a budget of its own. " +
+		"A failed load goes on from the synced data it started from and becomes current when it is ready; a partial one reads the documents its budget left. " +
+		"Only a load whose continuable is true; the refusal of any other says why, and create_load then starts a new one."},
 	{name: "reload_subgraphs", doc: "{load_id, subgraphs, version_id}: brings 1 to 16 subgraphs of the ontology's current load up to their tables' newest sync in place, " +
 		"every other table as the load holds it, then reads the documents the load waits for; a person's, not an agent key's. Only where helix_foundry_get_load lists the load's subgraphs: " +
 		"each says its tables_behind, documents_waiting and why it is blocked, if it is. A subgraph that shares a table with another (shared_with) diffs that one's rows of it too. " +

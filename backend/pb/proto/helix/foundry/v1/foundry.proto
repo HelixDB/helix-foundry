@@ -651,6 +651,13 @@ service FoundryService {
     };
   }
 
+  rpc RetryFoundryLoad(RetryFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:retry"
+      body: "*"
+    };
+  }
+
   // Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
   // behind foundry.graph.remap_in_place): brings subgraphs of the current
   // load up to date in place.
@@ -1970,6 +1977,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN = 126;
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED = 127;
   FOUNDRY_AUDIT_ACTION_LOAD_RELOADED = 128;
+  FOUNDRY_AUDIT_ACTION_LOAD_RETRIED = 129;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -3224,6 +3232,25 @@ message CancelFoundryLoadRequest {
   string workspace_id = 1;
   string ontology_id = 2;
   string id = 3;
+}
+
+// RetryFoundryLoadRequest continues a load that stopped, in the same load:
+// what it wrote stays and isn't written again. A failed load is written on
+// from the snapshots of the synced tables it started from, at its version
+// and with the review decisions it was created with, and becomes current as
+// any load does; a partial one reads the documents its budget left, serving
+// meanwhile. The new job has a budget of its own and counts to the
+// workspace's month. FAILED_PRECONDITION says why a load can't be continued:
+// one that was refused for good (its mappings don't fit its tables, its
+// tables or version are gone), one another load took the place of, one
+// neither failed nor partial, a month already spent, or a load or extract of
+// the ontology queued or running.
+message RetryFoundryLoadRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string id = 3;
+  // Makes the request idempotent: the same token returns the same load.
+  string client_token = 4;
 }
 
 // ReloadFoundryLoadRequest brings subgraphs of the ontology's current load

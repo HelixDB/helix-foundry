@@ -1750,7 +1750,8 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2084,7 +2085,8 @@
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
               "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+              "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -5828,6 +5830,56 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceReloadFoundryLoadBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:retry": {
+      "post": {
+        "operationId": "FoundryService_RetryFoundryLoad",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryLoadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceRetryFoundryLoadBody"
             }
           }
         ],
@@ -9964,6 +10016,16 @@
       "type": "object",
       "description": "ResumeFoundryAutomationRequest makes the owner's paused automation active\nagain, from now. One waiting for approval is FAILED_PRECONDITION, reason\nFOUNDRY_AUTOMATION_UNAPPROVED."
     },
+    "FoundryServiceRetryFoundryLoadBody": {
+      "type": "object",
+      "properties": {
+        "clientToken": {
+          "type": "string",
+          "description": "Makes the request idempotent: the same token returns the same load."
+        }
+      },
+      "description": "RetryFoundryLoadRequest continues a load that stopped, in the same load:\nwhat it wrote stays and isn't written again. A failed load is written on\nfrom the snapshots of the synced tables it started from, at its version\nand with the review decisions it was created with, and becomes current as\nany load does; a partial one reads the documents its budget left, serving\nmeanwhile. The new job has a budget of its own and counts to the\nworkspace's month. FAILED_PRECONDITION says why a load can't be continued:\none that was refused for good (its mappings don't fit its tables, its\ntables or version are gone), one another load took the place of, one\nneither failed nor partial, a month already spent, or a load or extract of\nthe ontology queued or running."
+    },
     "FoundryServiceReviseOntologyVersionBody": {
       "type": "object",
       "properties": {
@@ -13409,7 +13471,8 @@
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_UPDATED",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN",
         "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED",
-        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+        "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -15732,6 +15795,10 @@
         "remapVersionId": {
           "type": "string",
           "description": "The ontology's current version, when this is the current load, its\nversion differs, both declare subgraphs and moving a load in place is on\n(foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id\nremaps the load. Unset otherwise, and for a grantee."
+        },
+        "continuable": {
+          "type": "boolean",
+          "description": "Whether RetryFoundryLoad may continue it: it failed for a reason that may\npass and no other load took its place, or it is partial with no job of\nits own queued or running. The call checks the rest (its synced tables\nare still there, the month's budget, the ontology's live job). False for a\ngrantee."
         }
       },
       "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (at the end of the job that made a new load\ncurrent, the one it replaced; at any other job's end, the newest) and the\nnewest others, five in all, and deletes the rest in the background."

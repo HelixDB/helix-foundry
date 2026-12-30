@@ -1046,6 +1046,12 @@
         "settings"
       ]
     },
+    "FoundryService_RetryFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
     "FoundryService_ReviseOntologyVersion": {
       "need": "edit",
       "areas": [

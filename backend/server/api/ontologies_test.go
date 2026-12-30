@@ -772,6 +772,36 @@ func (s *foundryStore) CancelFoundryLoad(ctx context.Context, _, ontologyID, loa
 	return nil
 }
 
+// RetryFoundryLoad stands for the store's: a failed load whose job may be
+// continued is written on by a job of its own, a partial one read on. The
+// store's own tests cover the rest it refuses.
+func (s *foundryStore) RetryFoundryLoad(ctx context.Context, job *foundrymodel.FoundryGraphJob) error {
+	for _, j := range s.jobs {
+		if j.OntologyID == job.OntologyID && j.ClientToken != nil && *j.ClientToken == *job.ClientToken {
+			return foundrystore.ErrConflict
+		}
+	}
+	l := s.load(job.LoadID)
+	if l == nil || l.OntologyID != job.OntologyID {
+		return foundrystore.ErrNotFound
+	}
+	if l.Status != foundrymodel.FoundryLoadFailed && l.Status != foundrymodel.FoundryLoadPartial {
+		return foundrystore.FoundryLoadNotContinuable
+	}
+	if _, err := s.GetActiveFoundryGraphJob(ctx, job.OntologyID); err == nil {
+		return foundrystore.ErrConflict
+	}
+	copied := *job
+	copied.VersionID, copied.Status, copied.CreatedAt = l.VersionID, foundrymodel.FoundryGraphJobQueued, time.Now()
+	copied.Kind, copied.Phase = foundrymodel.FoundryGraphJobExtract, foundrymodel.FoundryGraphJobDocuments
+	if l.Status == foundrymodel.FoundryLoadFailed {
+		l.Status, l.FinishedAt = foundrymodel.FoundryLoadWriting, nil
+		copied.Kind, copied.Phase = foundrymodel.FoundryGraphJobLoad, foundrymodel.FoundryGraphJobProvisioning
+	}
+	s.jobs = append(s.jobs, &copied)
+	return nil
+}
+
 func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
 	if s.tokenMisses > 0 {
 		s.tokenMisses--
@@ -2625,6 +2655,151 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 		if _, err := s.CancelFoundryLoad(ctx, &foundryv1.CancelFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: "x"}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's ontology: %v", err)
+		}
+	})
+
+	retry := func(s *Service, id, token string) (*foundryv1.FoundryLoadResponse, error) {
+		return s.RetryFoundryLoad(ports.WithActor(ctx, person), &foundryv1.RetryFoundryLoadRequest{
+			WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id, ClientToken: token,
+		})
+	}
+	// failed stands for the worker: the load's job ends failed, for a reason that may pass when continuable is set.
+	failed := func(store *foundryStore, loadID string, continuable bool) {
+		ended(store, loadID, foundrymodel.FoundryLoadFailed, false)
+		last := store.jobs[len(store.jobs)-1]
+		last.Status, last.Continuable = foundrymodel.FoundryGraphJobFailed, continuable
+	}
+
+	// Continuing a load that failed writes on the same load under a job of
+	// its own; the same click returns it, and its token starts nothing else.
+	t.Run("continues a load that failed", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		loadID := first.GetLoad().GetId()
+		if first.GetLoad().GetContinuable() {
+			t.Fatal("a load being written reads as one to continue")
+		}
+		failed(store, loadID, true)
+		if got, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID}); err != nil || !got.GetLoad().GetContinuable() {
+			t.Fatalf("the failed load = (%+v, %v)", got, err)
+		}
+		for range 2 {
+			resp, err := retry(s, loadID, "retry-1")
+			if err != nil || resp.GetLoad().GetId() != loadID || resp.GetLoad().GetStatus() != "writing" || resp.GetLoad().GetContinuable() ||
+				len(resp.GetLoad().GetJobs()) != 2 {
+				t.Fatalf("retry = (%+v, %v)", resp, err)
+			}
+		}
+		if len(store.jobs) != 2 || len(store.loads) != 1 {
+			t.Fatalf("%d jobs of %d loads", len(store.jobs), len(store.loads))
+		}
+		if job := store.jobs[1]; job.ID == loadID || job.LoadID != loadID || job.RequestedByUserID == nil || *job.RequestedByUserID != "user-1" {
+			t.Fatalf("stored job = %+v", job)
+		}
+		// Another click while it is written, and the token of another request.
+		if _, err := retry(s, loadID, "retry-2"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "only a failed or partial load") {
+			t.Fatalf("a second continue: %v", err)
+		}
+		if _, err := retry(s, loadID, "load-1"); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("the load's own token: %v", err)
+		}
+		if _, err := load(s, "v-done", "retry-1"); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a new load under the continue's token: %v", err)
+		}
+		if _, err := retry(s, "another", "retry-1"); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("the token for another load: %v", err)
+		}
+	})
+
+	// The same click racing the first's commit misses its token, then finds
+	// the first's job live: it returns the load all the same.
+	t.Run("a raced click returns the load it continued", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		failed(store, first.GetLoad().GetId(), true)
+		if _, err := retry(s, first.GetLoad().GetId(), "retry-1"); err != nil {
+			t.Fatal(err)
+		}
+		store.tokenMisses = 1
+		if again, err := retry(s, first.GetLoad().GetId(), "retry-1"); err != nil || again.GetLoad().GetId() != first.GetLoad().GetId() || len(store.jobs) != 2 {
+			t.Fatalf("raced = (%+v, %v), %d jobs", again, err, len(store.jobs))
+		}
+	})
+
+	// A partial load reads on while it serves.
+	t.Run("continues a partial load", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		ended(store, first.GetLoad().GetId(), foundrymodel.FoundryLoadPartial, true)
+		listed, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || !listed.GetLoads()[0].GetContinuable() {
+			t.Fatalf("loads = (%+v, %v)", listed, err)
+		}
+		resp, err := retry(s, first.GetLoad().GetId(), "retry-1")
+		if err != nil || resp.GetLoad().GetStatus() != "partial" || !resp.GetLoad().GetCurrent() || resp.GetLoad().GetContinuable() ||
+			resp.GetLoad().GetJobs()[0].GetKind() != "extract" {
+			t.Fatalf("retry = (%+v, %v)", resp, err)
+		}
+	})
+
+	// What can't be continued says so before it is tried, and is refused in
+	// words when it is.
+	t.Run("refuses a load that can't be continued", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		loadID := first.GetLoad().GetId()
+		for id, code := range map[string]codes.Code{"missing": codes.NotFound, "": codes.InvalidArgument} {
+			if _, err := retry(s, id, "t-"+id); status.Code(err) != code {
+				t.Fatalf("%q: %v, want %s", id, err, code)
+			}
+		}
+		if _, err := retry(s, loadID, ""); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("no token: %v", err)
+		}
+		if _, err := s.RetryFoundryLoad(ctx, &foundryv1.RetryFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: loadID, ClientToken: "t"}); status.Code(err) != codes.NotFound {
+			t.Fatalf("another workspace's ontology: %v", err)
+		}
+		// A month already spent, and a version that can't be loaded, stop it before the store.
+		failed(store, loadID, true)
+		store.spent = 1 << 40
+		if _, err := retry(s, loadID, "t-spent"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "spent this month's") {
+			t.Fatalf("a spent month: %v", err)
+		}
+		store.spent = 0
+		loadable := store.versions
+		store.versions = []*foundrymodel.OntologyVersion{draft("needs_input")}
+		store.versions[0].ID = "v-done"
+		if _, err := retry(s, loadID, "t-version"); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("a version that can't be loaded: %v", err)
+		}
+		store.versions = loadable
+		if len(store.jobs) != 1 {
+			t.Fatalf("%d jobs", len(store.jobs))
+		}
+		read := func() bool {
+			resp, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp.GetLoad().GetContinuable()
+		}
+		// One that failed for good, or that a newer load took the place of.
+		failed(store, loadID, false)
+		if read() {
+			t.Fatal("a load that failed for good reads as one to continue")
+		}
+		store.jobs[0].Continuable = true
+		newer, _ := load(s, "v-done", "load-2")
+		if _, err := retry(s, loadID, "t-live"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "already queued or running") {
+			t.Fatalf("beside a load being written: %v", err)
+		}
+		ended(store, newer.GetLoad().GetId(), foundrymodel.FoundryLoadReady, true)
+		if read() {
+			t.Fatal("a load another took the place of reads as one to continue")
 		}
 	})
 }

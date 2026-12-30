@@ -345,6 +345,7 @@ type FoundryLoadOutput struct {
 	Origin           string  `json:"origin,omitempty" jsonschema:"user (a person's load), refresh (a changed table queued it) or staged (written beside the current load and not made current yet: set_current_load promotes it, delete_load discards it)."`
 	CreatedAt        string  `json:"created_at"`
 	FinishedAt       string  `json:"finished_at,omitempty"`
+	Continuable      bool    `json:"continuable,omitempty" jsonschema:"True for a failed or partial load that retry_load can continue, keeping what it wrote; absent otherwise."`
 	USDMicros        int64   `json:"usd_micros" jsonschema:"What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
