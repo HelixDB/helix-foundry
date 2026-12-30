@@ -2697,6 +2697,11 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		if job := store.jobs[1]; job.ID == loadID || job.LoadID != loadID || job.RequestedByUserID == nil || *job.RequestedByUserID != "user-1" {
 			t.Fatalf("stored job = %+v", job)
 		}
+		// The site and agents open the ontology's last load by this id.
+		if o, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"}); err != nil ||
+			o.GetOntology().GetLastLoad().GetJobId() != loadID || o.GetOntology().GetLastLoad().GetStatus() != "queued" {
+			t.Fatalf("ontology = (%+v, %v): the last load is the one continued, as its newest job stands", o, err)
+		}
 		// Another click while it is written, and the token of another request.
 		if _, err := retry(s, loadID, "retry-2"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "only a failed or partial load") {
 			t.Fatalf("a second continue: %v", err)

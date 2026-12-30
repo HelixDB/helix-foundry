@@ -3344,7 +3344,8 @@ export type FoundryOntology = {
   // Its current version's subgraphs, in name order; empty, null or missing
   // when it declares none, and for a caller who holds only part of its load.
   subgraphs?: OntologyVersionSubgraph[] | null;
-  // The newest load job (kind "load"), live or finished.
+  // The newest load job (kind "load"), live or finished; jobId is its load's
+  // id, also once the load was continued.
   lastLoad?: {
     jobId?: string;
     status?: JobStatus;

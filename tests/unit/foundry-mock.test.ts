@@ -2972,6 +2972,11 @@ describe("mock documents and loads", () => {
     expect(again.jobs).toHaveLength(2);
     expect(again.jobs[0]).toMatchObject({ kind: "load", phase: "documents" });
     expect(again.jobs[0].id).not.toBe(stopped.id);
+    // The site opens the ontology's last load by this id.
+    expect((await call("GET", O)).body.ontology.lastLoad).toMatchObject({
+      jobId: stopped.id,
+      status: "queued",
+    });
     // The same click returns it; another, or its token for something else,
     // starts nothing.
     expect((await retry(stopped.id, "go")).body.load.jobs).toHaveLength(2);

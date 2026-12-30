@@ -1291,7 +1291,11 @@ export function ontologyLoads(
         }
       : null,
     lastLoad: last
-      ? { jobId: last.id, status: last.status, finishedAt: last.finishedAt }
+      ? {
+          jobId: last.loadId,
+          status: last.status,
+          finishedAt: last.finishedAt,
+        }
       : null,
     activeJob: active
       ? {
