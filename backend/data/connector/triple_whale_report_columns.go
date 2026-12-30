@@ -32,9 +32,10 @@ var tripleWhaleExtras = []tripleWhaleExtra{
 		numbers: "spend custom_ad_spend gross_product_sales net_revenue orders new_customer_orders new_customer_revenue " +
 			"total_refunded_price cost_of_goods shipping_costs payment_gateway_costs",
 	},
+	// Without customers: a day's count changes with the days asked for.
 	{name: "product_analytics", from: "product_analytics_tvf", keys: "entity id",
 		text: "name",
-		numbers: "revenue total_order_value orders total_items_sold customers new_customer_orders new_customer_revenue " +
+		numbers: "revenue total_order_value orders total_items_sold new_customer_orders new_customer_revenue " +
 			"spend impressions clicks",
 	},
 }
