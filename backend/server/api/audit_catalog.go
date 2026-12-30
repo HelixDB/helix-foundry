@@ -354,8 +354,8 @@ var auditRecorded = map[string]auditEntry{
 
 	// Access.
 	foundryv1.FoundryService_SetFoundryAccessGrants_FullMethodName: {action: audit.ActionAccessGrantsSet, durability: inTx,
-		resource: audit.ResourceTypePrincipal, id: rq("principal.id"), keep: []auditPath{rq("principal.kind"), rq("workflows")},
-		count: rq("targets"), changed: []string{"subgraph_grants"}},
+		resource: audit.ResourceTypePrincipal, id: rq("principal.id"), keep: []auditPath{rq("principal.kind"), rq("workflows"), rq("sync_status"), rqCase("ontology_limit.limit")},
+		count: rq("targets"), changed: []string{"subgraph_grants", "ontology_limit"}},
 	foundryv1.FoundryService_SetFoundryMemberRestricted_FullMethodName: {action: audit.ActionMemberRestrictionSet, durability: inTx,
 		resource: audit.ResourceTypeMember, id: rq("user_id"), keep: []auditPath{rq("restricted")}},
 	foundryv1.FoundryService_CreateFoundryTeam_FullMethodName: {action: audit.ActionTeamCreated, durability: inTx,

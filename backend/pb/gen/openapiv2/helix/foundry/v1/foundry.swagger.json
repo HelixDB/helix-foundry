@@ -10136,7 +10136,7 @@
         },
         "syncStatus": {
           "type": "boolean",
-          "description": "The principal's Sync status permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it lists the\nconnectors its grants hold in full (ListConnectors: their names, kinds\nand newest sync, none of their settings, credentials or accounts) and\nreads their syncs (ListConnectorSyncs, GetConnectorSync), and starts,\ncancels and changes nothing. Any other connector is NOT_FOUND. Absent\nleaves it as it is (off, unless turned on)."
+          "description": "The principal's Sync status permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it lists the\nconnectors its grants hold in full (ListConnectors: their names, kinds\nand newest sync, none of their settings, credentials or accounts) and\nreads their syncs (ListConnectorSyncs, GetConnectorSync) without who\nasked for each (their origin is unset), and starts, cancels and changes\nnothing. Any other connector is NOT_FOUND. Absent\nleaves it as it is (off, unless turned on)."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."

@@ -13061,8 +13061,9 @@ type SetFoundryAccessGrantsRequest struct {
 	// (INVALID_ARGUMENT turning it on for anyone else): on, it lists the
 	// connectors its grants hold in full (ListConnectors: their names, kinds
 	// and newest sync, none of their settings, credentials or accounts) and
-	// reads their syncs (ListConnectorSyncs, GetConnectorSync), and starts,
-	// cancels and changes nothing. Any other connector is NOT_FOUND. Absent
+	// reads their syncs (ListConnectorSyncs, GetConnectorSync) without who
+	// asked for each (their origin is unset), and starts, cancels and changes
+	// nothing. Any other connector is NOT_FOUND. Absent
 	// leaves it as it is (off, unless turned on).
 	SyncStatus *bool `protobuf:"varint,8,opt,name=sync_status,json=syncStatus,proto3,oneof" json:"sync_status,omitempty"`
 }

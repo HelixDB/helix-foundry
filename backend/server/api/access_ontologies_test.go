@@ -18,6 +18,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/helixdb/helix-foundry/backend/workspace/access"
+	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
 var userNine = access.Principal{Kind: access.PrincipalUser, ID: "user-9"}
@@ -403,4 +404,21 @@ func TestOntologyLimitTrackedRun(t *testing.T) {
 	_, err = s.trackedRun(key, "ws-1", "", run)
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	assert.Equal(t, missing.Error(), err.Error())
+}
+
+// A save's audit event says whether it limits or lifts, and what it does to
+// Sync status, never which ontologies.
+func TestOntologyLimitAudit(t *testing.T) {
+	e := entries()[foundryv1.FoundryService_SetFoundryAccessGrants_FullMethodName]
+	on := true
+	for want, limit := range map[string]*foundryv1.FoundryOntologyLimit{
+		"only": onlyOntologies("ont-3"), "none": noLimit, "": nil,
+	} {
+		ev := e.event(audit.User{ID: "user-1", Source: audit.UserApp}, (&foundryv1.SetFoundryAccessGrantsRequest{WorkspaceId: "ws-1",
+			Principal: principalToProto(agentKey), OntologyLimit: limit, SyncStatus: &on}).ProtoReflect())
+		assert.Equal(t, want, ev.Details.Fields["ontology_limit.limit"])
+		assert.Equal(t, "true", ev.Details.Fields["sync_status"])
+		assert.Equal(t, limit != nil, slices.Contains(ev.Details.Changed, "ontology_limit"))
+		assert.NotContains(t, fmt.Sprint(ev), "ont-3")
+	}
 }
