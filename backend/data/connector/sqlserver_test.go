@@ -696,13 +696,13 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 			if !strings.Contains(got["[3]"], `"place":"POINT (-0.12 51.5)","node":"/1/2/"`) || !strings.Contains(got["[1]"], `"place":null,"node":null`) {
 				t.Fatalf("upserts 1 and 3 = %s, %s", got["[1]"], got["[3]"])
 			}
-			// Rowversion and integer cursors are exact; a time cursor
-			// reads back over its overlap.
 			// A table the sync then reads in full is asked nothing, and its next read
 			// starts where this one's does.
 			if got := nextReadInFull(t, reader, src, []Table{events}, start.Cursor); column == "version" && got != string(next) {
 				t.Fatalf("read in full: next = %s, want %s", got, next)
 			}
+			// Rowversion and integer cursors are exact; a time cursor
+			// reads back over its overlap.
 			again := &mysqlChangeLog{}
 			if _, err := reader.Changes(ctx, src, []Table{events}, next, again); err != nil {
 				t.Fatal(err)
