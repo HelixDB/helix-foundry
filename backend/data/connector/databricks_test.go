@@ -1154,6 +1154,13 @@ func TestDatabricksChanges(t *testing.T) {
 		if read := f.statements[len(f.statements)-1]; !strings.Contains(read, "WHERE `id` > CAST(:after AS DECIMAL(38,0))") {
 			t.Fatalf("change read = %s", read)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		asked := len(f.statements)
+		if got := nextReadInFull(t, r, src, tables, start.Cursor); got != string(next) ||
+			slices.ContainsFunc(f.statements[asked:], func(q string) bool { return strings.Contains(q, ":after") }) {
+			t.Fatalf("read in full: next = %s, asked %v", got, f.statements[asked:])
+		}
 		again := &mysqlChangeLog{}
 		if _, err := r.Changes(ctx, src, tables, next, again); err != nil || len(again.changes) != 0 {
 			t.Fatalf("a second read = (%d changes, %v)", len(again.changes), err)

@@ -33,12 +33,18 @@ var FoundryReviewDecidedElsewhere = errors.New("another person decided this revi
 //     its claim's rejection, and its document owes a resend.
 //   - a reject (settleReject) is only saved.
 //
+// A held value (model.FoundrySettle.Held) is settled as a value or a reject:
+// a value chosen on its review takes the place of its rejection, and it is
+// not rejected while a saved decision sets its property.
+//
 // The current load's version is read once. Each item is saved under a
 // savepoint: an item refused rolls back to it and the rest go on, so refusals
 // (aligned with items, nil where saved) say why each was refused: its kind's
 // current-load rule or its version (model.FoundrySettleStale, Err
 // ErrConflict), the value cap (model.FoundrySettleFull, Err
-// FoundryValueDecisionsFull), or, with expectOpen, another person's decision
+// FoundryValueDecisionsFull), a held value rejected whose property a
+// decision sets (model.FoundrySettleInvalid, Err FoundryValueDecided), or,
+// with expectOpen, another person's decision
 // of its card (model.FoundrySettleDecided, foundryDecidedElsewhere). Any other
 // error aborts the batch and saves nothing: a savepoint can't keep a
 // transaction InnoDB rolled back (a deadlock), and one failed statement
@@ -130,7 +136,7 @@ func (s *mysqlDB) settleItem(ctx context.Context, o *model.FoundryOntology, load
 		return refuse(&model.FoundrySettleRefusal{Reason: model.FoundrySettleStale, Err: ErrConflict})
 	}
 	if expectOpen {
-		decided, err := s.foundryDecidedElsewhere(ctx, it.D)
+		decided, err := s.foundryDecidedElsewhere(ctx, it)
 		if err != nil {
 			return nil, false, err
 		}
@@ -143,16 +149,35 @@ func (s *mysqlDB) settleItem(ctx context.Context, o *model.FoundryOntology, load
 		owes, err = s.settleResolve(ctx, o, loadID, types, it.D, it.Name)
 	case model.FoundryReviewProp:
 		owes, err = s.settleValue(ctx, o, loadID, types, it.D)
+		if err == nil && it.Held != nil {
+			// A held value is approved or rejected, never both.
+			h := it.Held
+			_, err = s.db.ExecContext(ctx, `DELETE t FROM foundry_review_decisions t WHERE t.ontology_id=? AND t.kind='reject' AND `+foundryClaimAt("t"),
+				o.ID, h.DocID, h.Span.Section, h.Span.Start, h.Span.End, h.ClaimKey, h.Hash())
+		}
 	case model.FoundryReviewRelease:
 		owes, err = s.settleRelease(ctx, o, loadID, it.D)
 	case model.FoundryReviewReject:
-		err = s.settleReject(ctx, o, loadID, it.D)
+		var set bool
+		if h := it.Held; h != nil {
+			err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_review_decisions
+  WHERE ontology_id=? AND kind='prop' AND type=? AND entity_key=? AND prop=?)`, o.ID, h.Type, h.EntityKey, h.Prop).Scan(&set)
+		}
+		switch {
+		case err != nil:
+		case set:
+			err = FoundryValueDecided
+		default:
+			err = s.settleReject(ctx, o, loadID, it.D)
+		}
 	}
 	switch {
 	case errors.Is(err, ErrConflict):
 		return refuse(&model.FoundrySettleRefusal{Reason: model.FoundrySettleStale, Err: ErrConflict})
 	case errors.Is(err, FoundryValueDecisionsFull):
 		return refuse(&model.FoundrySettleRefusal{Reason: model.FoundrySettleFull, Err: FoundryValueDecisionsFull})
+	case errors.Is(err, FoundryValueDecided):
+		return refuse(&model.FoundrySettleRefusal{Reason: model.FoundrySettleInvalid, Err: FoundryValueDecided})
 	case err != nil:
 		return nil, false, err
 	}
@@ -162,39 +187,44 @@ func (s *mysqlDB) settleItem(ctx context.Context, o *model.FoundryOntology, load
 	return nil, owes, nil
 }
 
-// foundryDecidedElsewhere is the decision of another person than d's that
-// decides the card d would decide (foundryDecidesCard, the definition the
-// open cards read), the earliest; nil when none does. The card is built from
-// d as the index builds it: a held claim's place, key and the statement d
-// read; a name's or a value's identity_key. A card closed only through an
-// alias (another document's link of the name) is not decided: no card reads
-// it so. The caller holds the ontology's lock, so the read sees every
-// settle before it.
-func (s *mysqlDB) foundryDecidedElsewhere(ctx context.Context, d *model.FoundryReviewDecision) (*model.FoundryReviewDecision, error) {
-	var card string
-	var args []any
-	if d.OfClaim() {
-		span := d.ClaimSpan
-		card = `SELECT ? AS ontology_id, ? AS doc_id, ? AS claim_section, ? AS claim_start, ? AS claim_end, ? AS claim_key, ? AS statement_hash`
-		args = []any{d.OntologyID, d.DocID, span.Section, span.Start, span.End, d.ClaimKey, d.StatementHash}
-	} else {
-		// The cards' identity_key: kind, type, a name's document and name, a
-		// value's entity and property, and no claim.
-		var entity any
-		if d.Kind == model.FoundryReviewProp {
-			entity = d.EntityKey
-		}
-		card = `SELECT ? AS ontology_id, UNHEX(SHA2(CAST(JSON_ARRAY(?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL) AS CHAR), 256)) AS identity_key`
-		args = []any{d.OntologyID, string(d.Kind), d.Type, d.DocID, d.NormName, entity, d.Prop}
-	}
-	columns := "d." + strings.ReplaceAll(foundryReviewDecisionDrawnColumns, ", ", ", d.")
-	decided, err := scanFoundryReviewDecisionDrawn(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM ("+card+`) c
-JOIN foundry_review_decisions d ON `+foundryDecidesCard("d", "c", d.OfClaim())+`
+// foundryDecidedElsewhere is the decision of another person than its
+// decision's that decides the card it would settle (foundryDecidesCard, the
+// definition the open cards read), the earliest; nil when none does. The card
+// is built as the index builds it: a held claim's place, key and the
+// statement read; a name's or a value's identity_key; a held value's both. A
+// card closed only through an alias (another document's link of the name) is
+// not decided: no card reads it so. The caller holds the ontology's lock, so
+// the read sees every settle before it.
+func (s *mysqlDB) foundryDecidedElsewhere(ctx context.Context, it *model.FoundrySettle) (*model.FoundryReviewDecision, error) {
+	d := it.D
+	by := func(by foundryDecidedBy, card string, args ...any) (*model.FoundryReviewDecision, error) {
+		columns := "d." + strings.ReplaceAll(foundryReviewDecisionDrawnColumns, ", ", ", d.")
+		decided, err := scanFoundryReviewDecisionDrawn(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM ("+card+`) c
+JOIN foundry_review_decisions d ON `+foundryDecidesCard("d", "c", by)+`
 WHERE d.decided_by_user_id<>? ORDER BY d.decided_at, d.id LIMIT 1`, append(args, d.DecidedByUserID)...))
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		return decided, err
 	}
-	return decided, err
+	const claim = `SELECT ? AS ontology_id, ? AS doc_id, ? AS claim_section, ? AS claim_start, ? AS claim_end, ? AS claim_key, ? AS statement_hash`
+	// The cards' identity_key: kind, type, a name's document and name, a
+	// value's entity and property, and no claim.
+	const identity = `SELECT ? AS ontology_id, UNHEX(SHA2(CAST(JSON_ARRAY(?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL) AS CHAR), 256)) AS identity_key`
+	switch h := it.Held; {
+	case h != nil:
+		decided, err := by(foundryDecidedByIdentity, identity, d.OntologyID, string(model.FoundryReviewProp), h.Type, nil, nil, h.EntityKey, h.Prop)
+		if decided != nil || err != nil {
+			return decided, err
+		}
+		return by(foundryDecidedByRejection, claim, d.OntologyID, h.DocID, h.Span.Section, h.Span.Start, h.Span.End, h.ClaimKey, h.Hash())
+	case d.OfClaim():
+		return by(foundryDecidedByClaim, claim, append([]any{d.OntologyID}, foundryClaimArgs(d)...)...)
+	case d.Kind == model.FoundryReviewProp:
+		return by(foundryDecidedByIdentity, identity, d.OntologyID, string(d.Kind), d.Type, nil, nil, d.EntityKey, d.Prop)
+	default:
+		return by(foundryDecidedByIdentity, identity, d.OntologyID, string(d.Kind), d.Type, d.DocID, d.NormName, nil, nil)
+	}
 }
 
 // foundryLoadTypes reads the types of the version load loadID was made from,

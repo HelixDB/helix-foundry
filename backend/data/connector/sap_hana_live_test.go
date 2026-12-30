@@ -314,6 +314,13 @@ func TestSAPHanaLive(t *testing.T) {
 			t.Errorf("%s: row 2 read as %s", table.Name, upserts["[2]"])
 		}
 	}
+	// A table the sync then reads in full is asked nothing, and its next read
+	// starts where this one's does.
+	var whole, after sapHanaCursors
+	if err := errors.Join(json.Unmarshal([]byte(nextReadInFull(t, reader, own, cursorTables, start.Cursor)), &whole), json.Unmarshal(next, &after)); err != nil ||
+		len(whole.Tables) != len(cursorTables) || whole.Tables[schema+".BY_INT"] != after.Tables[schema+".BY_INT"] {
+		t.Errorf("read in full: next = %+v, want %+v; %v", whole, after, err)
+	}
 	// From the new cursor, the integer cursor reads nothing more.
 	again := &mysqlChangeLog{}
 	if _, err := reader.Changes(ctx, own, cursorTables, next, again); err != nil {

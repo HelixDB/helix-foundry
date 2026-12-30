@@ -1322,6 +1322,7 @@ export function ReviewWalkthrough({
                 headingRef={heading}
                 onCommand={on}
                 onChoose={choose}
+                onEnter={(value) => decide({ prop: value }, "chosen")}
               />
             ) : (
               <WalkDone

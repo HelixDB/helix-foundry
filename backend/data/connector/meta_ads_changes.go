@@ -69,8 +69,9 @@ func (k *metaAdsKind) Start(ctx context.Context, src Source, tables []Table) (St
 // or from the day before the cursor's when that is earlier (a connector
 // that didn't sync for a while), to today, never before the history start
 // or the first whole month Meta serves, for every account, and upserts
-// each row: a day read again replaces the row it was. Nothing is deleted:
-// a row Meta stops returning for a day it rereads (an action type gone
+// each row: a day read again replaces the row it was, and an ad's day of
+// ad_insights_daily with nothing in it (metaAdsNothing) goes. Nothing else is
+// deleted: a row Meta stops returning for a day it rereads (an action type gone
 // from an ad's day) stays until the next full read, the daily reconcile. A
 // table the cursor doesn't follow is reset and read in full, and an object
 // table always is; a cursor of other accounts or another history start is
@@ -116,12 +117,19 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 		case !slices.Contains(prev.Tables, table.Name):
 			w.Reset(table.Name, "the table has no change cursor yet")
 			continue
-		case r.products:
+		case r.products, readsInFull(w, table.Name):
 			continue
 		}
 		from := slices.MaxFunc([]time.Time{start, r.servedFrom(today, s), reread}, time.Time.Compare)
+		coversChanges(w, table.Name, from, today)
+		sink := metaAdsSink{
+			write: func(row map[string]any) error { return w.Upsert(table.Name, row) },
+			nothing: func(row map[string]any) error {
+				return w.Delete(table.Name, map[string]any{"ad_id": row["ad_id"], "date": row["date"]})
+			},
+		}
 		for _, a := range accounts {
-			if err := c.report(ctx, a.id, r, from, today, func(row map[string]any) error { return w.Upsert(table.Name, row) }); err != nil {
+			if err := c.report(ctx, a.id, r, from, today, sink); err != nil {
 				return nil, err
 			}
 		}

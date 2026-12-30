@@ -1010,6 +1010,11 @@ func TestSnowflakeChanges(t *testing.T) {
 		if got := log.upserts(t, "SALES.ORDERS", "ID"); len(got) != 1 || got["[4]"] != `{"ID":4,"CUSTOMER_ID":1,"TOTAL":"1.00"}` {
 			t.Fatalf("upserts = %v", got)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, r, src, tables, start.Cursor); got != string(next) {
+			t.Fatalf("read in full: next = %s", got)
+		}
 		again := &mysqlChangeLog{}
 		if _, err := r.Changes(ctx, src, tables, next, again); err != nil || len(again.changes) != 0 {
 			t.Fatalf("a second read = (%d changes, %v)", len(again.changes), err)

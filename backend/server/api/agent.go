@@ -441,12 +441,15 @@ func (s *Service) granteePage(ctx context.Context, g access.Grantee, page foundr
 		}
 	}
 	if page.DashboardID != "" {
-		d, err := s.deps.DB.GetFoundryDashboard(ctx, g.WorkspaceID, page.DashboardID)
-		switch {
-		case err == nil && d.PinnedAt != nil:
+		limit, err := s.sourceReads(ctx).Limit(ctx, g.WorkspaceID, g.Principal)
+		if err != nil {
+			return out, status.Errorf(codes.Internal, "read your ontology limit: %v", err)
+		}
+		switch _, err := s.visibleDashboard(ctx, dashboardCaller{grantee: true, ontologies: limit}, g.WorkspaceID, page.DashboardID); {
+		case err == nil:
 			out.DashboardID = page.DashboardID
-		case err != nil && !errors.Is(err, foundrystore.ErrNotFound):
-			return out, status.Errorf(codes.Internal, "read the dashboard: %v", err)
+		case status.Code(err) != codes.NotFound:
+			return out, err
 		}
 	}
 	return out, nil
@@ -509,7 +512,7 @@ func (s *Service) agentTurnResponse(ctx context.Context, t *foundrymodel.Foundry
 
 // ListFoundryAgentThreads lists the caller's chats; a restricted member's
 // only as agentThread finds them: the threads they made whose every grant
-// they still hold.
+// they still hold, begun since their ontology limit last took one away.
 func (s *Service) ListFoundryAgentThreads(ctx context.Context, req *foundryv1.ListFoundryAgentThreadsRequest) (*foundryv1.ListFoundryAgentThreadsResponse, error) {
 	ws := req.GetWorkspaceId()
 	principal, err := s.agentPrincipal(ctx, ws)
@@ -523,7 +526,7 @@ func (s *Service) ListFoundryAgentThreads(ctx context.Context, req *foundryv1.Li
 			return nil, err
 		}
 		keep = func(t *foundrymodel.FoundryAgentThread) bool {
-			return grants.Holds(t.Granted.Targets) && grants.SeesItems(t.Granted.Items)
+			return grants.Holds(t.Granted.Targets) && grants.SeesItems(t.Granted.Items) && grants.KeepsSince(t.CreatedAt)
 		}
 	}
 	threads, next, err := s.deps.DB.ListFoundryAgentThreads(ctx, ws, principal, keep, req.GetPageToken(), agentThreadPage)
@@ -552,7 +555,8 @@ func (s *Service) ListFoundryAgentThreads(ctx context.Context, req *foundryv1.Li
 // only while they hold every grant its turns ran under: one made or run with
 // the workspace's whole view (before their restriction, or while they were
 // an owner or admin) isn't, nor one whose grants they lost, as an Analyst
-// answer goes with its grants.
+// answer goes with its grants, nor one begun before their ontology limit took
+// an ontology away, which it may have read.
 func (s *Service) agentThread(ctx context.Context, workspaceID string, principal foundrymodel.FoundryAgentPrincipal,
 	threadID string) (*foundrymodel.FoundryAgentThread, error) {
 	t, err := s.deps.DB.GetFoundryAgentThread(ctx, workspaceID, threadID)
@@ -573,7 +577,7 @@ func (s *Service) agentThread(ctx context.Context, workspaceID string, principal
 	if err != nil {
 		return nil, err
 	}
-	if !grants.Holds(t.Granted.Targets) || !grants.SeesItems(t.Granted.Items) {
+	if !grants.Holds(t.Granted.Targets) || !grants.SeesItems(t.Granted.Items) || !grants.KeepsSince(t.CreatedAt) {
 		return nil, status.Error(codes.NotFound, "thread not found")
 	}
 	return t, nil

@@ -174,8 +174,8 @@ func (f *sevdeskFiles) gone(id string) {
 }
 
 // offer visits the newest files first. An unreadable file, or one with no
-// usable time, keeps any held copy. Even after downloads stop, Want marks
-// the rest for retention.
+// usable time, is Missed, which keeps any held copy. Even after downloads
+// stop, Want marks the rest for retention.
 func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs DocumentWriter) error {
 	slices.SortStableFunc(f.files, func(a, b sevdeskFile) int { return b.at.Compare(a.at) })
 	// An invoice may be a draft again by the time a wait is over, so getPdf
@@ -213,6 +213,9 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		}
 		if file.at.IsZero() {
 			undated++
+			if err := docs.Missed(f.stream, file.id, MissUndated); err != nil {
+				return err
+			}
 			continue
 		}
 		seen := sha256.Sum256([]byte(c.key + " " + f.stream + " " + file.path + " " + file.version))
@@ -224,6 +227,9 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		}
 		if failed >= sevdeskFileFailures {
 			skipped++
+			if err := docs.Missed(f.stream, file.id, MissSkipped); err != nil {
+				return err
+			}
 			continue
 		}
 		var (
@@ -260,6 +266,13 @@ func (c *sevdeskClient) offer(ctx context.Context, f *sevdeskFiles, docs Documen
 		if err != nil {
 			failed++
 			missed++
+			why := MissRefused
+			if errors.Is(err, errSevdeskSilent) {
+				why = MissUnanswered
+			}
+			if err := docs.Missed(f.stream, file.id, why); err != nil {
+				return err
+			}
 			// A broken file alone doesn't establish an outage. Probe a
 			// separate endpoint if the last download did not answer.
 			if silent && failed == sevdeskFileFailures {

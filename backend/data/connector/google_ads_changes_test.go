@@ -119,6 +119,11 @@ func TestGoogleAdsChanges(t *testing.T) {
 		if len(spans) != 2 || spans[0] != want || spans[1] != want {
 			t.Fatalf("spans = %v", spans)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, kind, src, tables("campaign_daily"), cursor); got != string(next) || len(f.took()) != 0 {
+			t.Fatalf("read in full: next = %s", got)
+		}
 	})
 
 	t.Run("reads no day before the history start", func(t *testing.T) {

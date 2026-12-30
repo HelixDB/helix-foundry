@@ -204,8 +204,10 @@ func (k *posthogKind) syncExport(ctx context.Context, src Source, s PostHogSetti
 	from, to := posthogWindow(time.Now(), s.EventDays)
 	switch table.Name {
 	case "events":
+		covers(w, from, to.AddDate(0, 0, -1))
 		return exp.events(ctx, from, to, w.Write)
 	case "daily_event_counts":
+		covers(w, from, to.AddDate(0, 0, -1))
 		return exp.dailyCounts(ctx, from, to, w.Write)
 	case "persons":
 		return exp.persons(ctx, func(row map[string]any, deleted bool) error {
@@ -286,6 +288,7 @@ func (k *posthogKind) Changes(ctx context.Context, src Source, tables []Table, c
 		if err != nil {
 			return nil, err
 		}
+		coversChanges(w, "events", from, to.AddDate(0, 0, -1))
 	}
 	persons, distinct := added["persons"], added["person_distinct_ids"]
 	if persons != nil && distinct != nil && !slices.EqualFunc(persons, distinct, func(a, b Object) bool { return a.Key == b.Key }) {

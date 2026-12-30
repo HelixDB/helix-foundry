@@ -1087,14 +1087,66 @@ func TestRESTBackfillSettings(t *testing.T) {
 			}
 		})
 	}
-	oneBound := strings.Replace(string(definition(`"days":30,"backfill_from":"2024-01-01"`, "")), `,"to":"{to}"`, "", 1)
-	if _, err := parseRESTSettings(json.RawMessage(oneBound)); err == nil || !strings.Contains(err.Error(), "needs {from} and {to}") {
-		t.Fatalf("a root with one bound: %v", err)
+	// A root may take {from} alone, where its rows can say how far a sync got.
+	for name, c := range map[string]struct{ window, root, want string }{
+		"from alone":               {`"days":30,"backfill_from":"2024-01-01"`, "", ""},
+		"from alone, by links":     {`"days":30,"backfill_from":"2024-01-01"`, `,"pagination":{"next_link":"next"}`, ""},
+		"from alone, no backfill":  {`"days":30`, "", "{from} alone needs window.backfill_from"},
+		"from alone, a history":    {`"days":30,"history_start":"2024-01-01"`, "", "needs {from} and {to}"},
+		"from alone, two starts":   {`"days":30,"backfill_from":"2024-01-01","history_start":"2024-01-01"`, "", "without history_start"},
+		"from alone, today left":   {`"days":30,"completed_days":true,"backfill_from":"2024-01-01"`, "", "completed_days needs a {to}"},
+		"from alone, today only":   {`"days":1,"backfill_from":"2024-01-01"`, "", "at least 2"},
+		"from alone, by numbers":   {`"days":30,"backfill_from":"2024-01-01"`, `,"pagination":{"page_param":"page","page_path":"page","total_pages":"pages"}`, "needs cursor or next_link pagination"},
+		"from alone, by an offset": {`"days":30,"backfill_from":"2024-01-01"`, `,"total_rows":"total","pagination":{"offset_param":"skip"}`, "needs cursor or next_link pagination"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := strings.NewReplacer(`,"to":"{to}"}`, "}"+c.root).Replace(string(definition(c.window, "")))
+			_, err := parseRESTSettings(json.RawMessage(raw))
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+	toOnly := strings.Replace(string(definition(`"days":30,"backfill_from":"2024-01-01"`, "")), `"from":"{from}",`, "", 1)
+	if _, err := parseRESTSettings(json.RawMessage(toOnly)); err == nil || !strings.Contains(err.Error(), "needs {from} and {to}") {
+		t.Fatalf("a root with an end alone: %v", err)
 	}
 	tables := []Table{{Name: "returns"}}
 	_, _, _, err := (&restKind{}).ResumePass(context.Background(), Source{Settings: definition(`"days":2,"backfill_from":"2024-01-01"`, "")},
 		tables, map[string]RowWriter{"returns": &rowSink{}}, noDocuments{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "all of its tables") {
 		t.Fatalf("a backfill without its child table: %v", err)
+	}
+}
+
+// A test of a root that takes {from} alone reads the page its first sync does,
+// the oldest, and refuses one that isn't in order or has no rows.
+func TestRESTEndlessRootDiscover(t *testing.T) {
+	for name, c := range map[string]struct{ rows, more, want string }{
+		"oldest first":   {`{"id":1,"changed":"2024-01-01T00:00:00Z"},{"id":2,"changed":"2024-01-01T00:00:00Z"},{"id":3,"changed":"2025-06-01T10:00:00+0200"}`, "", ""},
+		"newest first":   {`{"id":3,"changed":"2025-06-01T10:00:00Z"},{"id":1,"changed":"2024-01-01T00:00:00Z"}`, "", "isn't ordered by its window column changed, oldest first"},
+		"bound ignored":  {`{"id":1,"changed":"2023-12-31T22:59:59Z"}`, "", "dated outside the window"},
+		"no rows":        {"", "", "came back with no rows"},
+		"no rows is all": {"", `"allow_empty":true,`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct{ Since string }
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				asked = append(asked, body.Since)
+				_, _ = io.WriteString(w, `{"data":[`+c.rows+`]}`)
+			}))
+			t.Cleanup(server.Close)
+			_, err := (&restKind{http: server.Client()}).Discover(context.Background(), Source{Secret: "synthetic-read-key", Settings: json.RawMessage(
+				`{"url":"` + server.URL + `","auth":"bearer",` + c.more + `"root":{"name":"tickets","path":"/tickets","method":"REPORT_POST","rows":"data","key":["id"],"body":{"since":"{from}"}},
+				  "window":{"days":30,"column":"changed","timezone":"Europe/Berlin","format":"rfc3339","backfill_from":"2024-01-01"}}`)})
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+			if !slices.Equal(asked, []string{"2024-01-01T00:00:00+01:00"}) {
+				t.Fatalf("asked from %v", asked)
+			}
+		})
 	}
 }

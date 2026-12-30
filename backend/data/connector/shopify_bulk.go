@@ -107,6 +107,7 @@ func shopifyDayAfter(field string) func(time.Time) string {
 
 // shopifyRecent is how far back payouts and balance transactions are read
 // again: a pending one is paid within days, and nothing marks the change.
+// One that changes later is read again by the daily reconcile.
 const shopifyRecent = 30 * 24 * time.Hour
 
 // shopifyAgreementFields are what an agreement selects: its reason and
@@ -150,6 +151,13 @@ var shopifyOps = []shopifyOp{
 	{name: "purchase_orders", custom: (*shopifyClient).purchaseOrders, root: &shopifyLevel{field: "inventoryPurchaseOrders",
 		typename: "InventoryPurchaseOrder", table: "purchase_orders", children: []*shopifyLevel{{field: "lineItems",
 			typename: "InventoryPurchaseOrderLineItem", table: "purchase_order_lines"}}}},
+	// The components of bundles, of the products that hold any: a component
+	// has no updated_at, nor do the docs say its product's moves, so they are
+	// read in full.
+	{name: shopifyVariantComponents, bulk: true, whole: true, apart: true, root: &shopifyLevel{field: "products",
+		args: `query: "has_variant_with_components:true"`, typename: "Product", children: []*shopifyLevel{{field: "variants",
+			typename: "ProductVariant", children: []*shopifyLevel{{field: "productVariantComponents",
+				typename: "ProductVariantComponent", table: shopifyVariantComponents}}}}}},
 	// Transfers have no updated_at to follow: read in full. The shipments'
 	// lines have a read of their own, as they need a scope more. Grouped, so
 	// a shipment's lines follow it.
@@ -333,7 +341,10 @@ func (c *shopifyClient) read(ctx context.Context, reads []shopifyRead, lines boo
 		}
 	}
 	for range bulk {
+		// Nothing arrives until Shopify has prepared one of the reads left.
+		waited := reportWait(ctx)
 		f := <-results
+		waited()
 		if f.err != nil {
 			return nil, f.err
 		}
@@ -449,7 +460,8 @@ type shopifyRouter struct {
 	// under is how the id of a node's parent starts, by the node's typename.
 	under map[string]string
 	// seen are the ids read so far that others may be under, of a read that
-	// checks its whole file.
+	// checks its whole file, and the keys of a table's rows that isn't keyed
+	// by id.
 	seen  map[string]bool
 	nodes int64
 	roots int64
@@ -532,7 +544,24 @@ func (r *shopifyRouter) route(n shopifyNode) error {
 // emit writes table's row of n, and the rows of its inline lists.
 func (r *shopifyRouter) emit(table string, lists []string, n shopifyNode) error {
 	if table != "" {
-		if err := r.write(table, shopifyTableNamed(table).row(n)); err != nil {
+		t := shopifyTableNamed(table)
+		row := t.row(n)
+		if t.key != nil {
+			var ids []string
+			for _, column := range t.key {
+				id := shopifyString(row[column])
+				if id == "" {
+					return refused(nil, "Shopify's read of the store's %s held a row without its %s; Helix will retry", table, column)
+				}
+				ids = append(ids, id)
+			}
+			key := strings.Join(ids, " with ")
+			if r.seen[key] {
+				return refused(nil, "Shopify's read of the store's %s listed %s twice; Helix will retry", table, key)
+			}
+			r.seen[key] = true
+		}
+		if err := r.write(table, row); err != nil {
 			return err
 		}
 	}

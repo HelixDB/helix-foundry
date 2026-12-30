@@ -969,6 +969,78 @@
    },
    "settles": true,
    "why": null
+  },
+  {
+   "name": "a held value is a person's to read",
+   "kind": "value",
+   "lane": "decide",
+   "key": "r1",
+   "read": {
+    "reviews": [
+     {
+      "$id": 2,
+      "review_key": "r1",
+      "reason": "attribute_low_confidence",
+      "type": "Contract",
+      "entity_key": "ck1",
+      "prop": "term",
+      "value": "12 months",
+      "doc_id": "doc_a",
+      "claim_key": "abababababababababababababababababababababababababababababababab",
+      "section": 1,
+      "start": 0,
+      "end": 9,
+      "confidence": 0.7,
+      "quote": "The term is 12 months."
+     }
+    ],
+    "review_concerns": [
+     {
+      "$from": 2,
+      "$to": 21
+     }
+    ],
+    "concerned": [
+     {
+      "$id": 21,
+      "$label": "Contract",
+      "entity_key": "ck1",
+      "name": "Order form 3"
+     }
+    ]
+   },
+   "settles": true,
+   "why": null
+  },
+  {
+   "name": "a held value of an entity the read didn't find",
+   "kind": "value",
+   "lane": "decide",
+   "key": "r1",
+   "read": {
+    "reviews": [
+     {
+      "$id": 2,
+      "review_key": "r1",
+      "reason": "attribute_low_confidence",
+      "type": "Contract",
+      "entity_key": "ck1",
+      "prop": "term",
+      "value": "12 months",
+      "doc_id": "doc_a",
+      "claim_key": "abababababababababababababababababababababababababababababababab",
+      "section": 1,
+      "start": 0,
+      "end": 9,
+      "confidence": 0.7,
+      "quote": "The term is 12 months."
+     }
+    ],
+    "review_concerns": [],
+    "concerned": []
+   },
+   "settles": false,
+   "why": null
   }
  ]
 }

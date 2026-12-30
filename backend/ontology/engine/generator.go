@@ -1071,7 +1071,7 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
-				SyncID: row.SyncID, SyncedAt: row.SyncedAt.UTC(), ChangeSeq: row.ChangeSeq,
+				SyncID: row.SyncID, SyncedAt: row.SyncedAt.UTC(), ChangeSeq: row.ChangeSeq, Coverage: row.Coverage,
 			}, nil}
 			if declares {
 				t.row = row

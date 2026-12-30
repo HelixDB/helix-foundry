@@ -339,6 +339,26 @@ done
 
 A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
 
+### Watch syncs without starting any
+
+A key that only reports on syncs, such as a monitor's, takes the Sync status permission in place of Syncs. Turn it on in Settings › Access, in the key's Sources, or send `"syncStatus":true` with its grants:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_CONNECTOR","connectorId":"CONNECTOR_ID"}],"workflows":false,"syncStatus":true}'
+```
+
+With its own token the key then lists the connections its grants hold in full (as for Syncs), each with its name, kind and newest sync, and reads their syncs: status, times, rows, what changed in each table and why one failed, in the words the connection's page shows, which may name the table, folder or schema at fault.
+
+```sh
+curl --fail-with-body "http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors" -H "Authorization: Bearer $FOUNDRY_STATUS_TOKEN"
+curl --fail-with-body "http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors/CONNECTOR_ID/syncs?limit=20" -H "Authorization: Bearer $FOUNDRY_STATUS_TOKEN"
+```
+
+It never sees a connection's settings, credential or account, or who asked for a sync, and starting, cancelling or changing anything is refused with 403. Any other connection is 404. A save without `syncStatus` or `syncs` leaves that permission as it is.
+
 ## Delete a workspace
 
 A workspace made to try a connector can be deleted with what it connected, leaving the install's other workspaces as they are. Only the owner token deletes one; an agent's key is refused with 403, whichever workspace it belongs to. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the ID from `GET /v1/workspaces`:
@@ -438,7 +458,7 @@ Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute
 
 ## Scoped credentials for agents
 
-Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
+Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)), or only to read how they went with Sync status ([Watch syncs without starting any](#watch-syncs-without-starting-any)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
 
 Load the owner token into this shell, without printing it, then create a credential through the local REST API:
 
@@ -469,6 +489,17 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
   -H 'Content-Type: application/json' \
   -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"subgraphGrants":{"refs":[{"ontologyId":"ONTOLOGY_ID","subgraph":"billing"}]},"workflows":false}'
 ```
+
+To keep a credential to chosen ontologies whatever its sources give, limit it to them in Settings › Access (its Sources, under Permissions), or send `ontologyLimit` with its grants:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_WORKSPACE"}],"ontologyLimit":{"only":{"ontologyIds":["ONTOLOGY_ID"]}},"workflows":false}'
+```
+
+The limit only takes away: the credential reads the ontologies it names that its sources also give, and any other answers 404 as if it didn't exist, over MCP and HTTP alike. An ontology made later isn't in it, and once every ontology it names is deleted the credential reads none. A save without `ontologyLimit` leaves it as it is, and `"ontologyLimit":{"none":{}}` lifts it.
 
 A save without `subgraphGrants` leaves them as they are; `"subgraphGrants":{"refs":[]}` removes them. A table two subgraphs write is read only with both. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents. Listing ontologies (`helix_foundry_list_ontologies`, `GET /v1/ontologies`) gives such a credential no `documents` count, even when its grants cover the whole load: absent means unknown, not none. Where it is given, it counts the documents in the sets the ontology's version reads, not those a load extracted.
 
@@ -556,4 +587,33 @@ Use `POST http://localhost:8081/v1/ontologies/<ontology-id>/ask` with the same b
 
 A request waits up to 25 seconds. A terminal question returns 200; a pending question returns 202 and a relative `Location`. GET that location with the same bearer until `done` is true. Inspect `status`, including `cannot_answer`, `failed` and `cancelled`. Reuse the idempotency key after a lost POST response; it returns the original question and load. Disconnecting stops the wait, not the durable question.
 
-Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.
+Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.
+
+A citation of a table row (`target.row`) names the row by its `source`, `mapping` and `row_key`, not its values. Its `evidence_id` is the step that showed the row, and `queries` lists only typed queries, so it may not have that id. To see what the row set, read the entity it is about, which the answer's entity citations usually name, on the question's `load_id`. POST to `/reads`, or give `helix_foundry_read_graph` the same `load_id` and `reads`:
+
+```json
+{
+  "load_id": "<the question's load_id>",
+  "reads": [
+    {
+      "evidence": {
+        "entity": { "type": "Receipt", "key": "TEST-1" },
+        "prop": "gross_amount",
+        "limit": 100
+      }
+    },
+    {
+      "query": {
+        "start": { "type": "Receipt", "keys": ["TEST-1"] },
+        "return": {
+          "rows": { "columns": [{ "at": 0, "prop": "gross_amount" }] }
+        }
+      }
+    }
+  ]
+}
+```
+
+The first lists the rows that set the property, then the document quotes that state it: the cited row is the one with the same `source`, `mapping` and `row_key`. The second gives the property's value in the load, which another of those rows may have set. Name the entity by its key's plain value, as here, or by the `id` a citation gives it (`"id"` in the first, `"ids"` in the second). For a row cited for a link, read `{"evidence": {"fact": {"link", "subject", "object"}}}`. A People enrichment row is cited with an empty `row_key`. Both reads show the load as it is now. A credential on source grants reads only the rows it holds, and only of the ontology's current load: once another load is current, it can't look the row up in the question's.
+
+See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.

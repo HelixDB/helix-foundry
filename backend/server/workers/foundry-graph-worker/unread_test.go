@@ -33,8 +33,8 @@ func TestUnreadDocuments(t *testing.T) {
 		h := newHarness(t)
 		h.agent.extract = extractModelFailing(h, "quota", "doc-a", "doc-b", "doc-c", "doc-d")
 		outcome := h.run(t, loadJob())
-		const want = "none of the load's documents could be read (4 documents): the model provider's quota or credit ran out; start a new load to read them"
-		if outcome.Status != model.FoundryGraphJobFailed || outcome.Error != want || !outcome.IngestDone {
+		const want = "none of the load's documents could be read (4 documents): the model provider's quota or credit ran out; continue this load to read them"
+		if outcome.Status != model.FoundryGraphJobFailed || outcome.Error != want || !outcome.IngestDone || !outcome.Continuable {
 			t.Fatalf("outcome = %+v", outcome)
 		}
 		for id, e := range h.store.extractions {

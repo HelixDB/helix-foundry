@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-const shopifyShipmentLines = "inventory_shipment_lines"
+const (
+	shopifyShipmentLines     = "inventory_shipment_lines"
+	shopifyVariantComponents = "product_variant_components"
+)
 
 var shopifyTransferTables = []string{"inventory_transfers", "inventory_transfer_lines", shopifyShipmentLines}
 
