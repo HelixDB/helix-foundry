@@ -10,14 +10,24 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { GitMerge, Maximize, Minus, Plus } from "lucide-react";
-import { IconButton, cx, plural, sourceMark, usePreview } from "../../kit";
+import {
+  IconButton,
+  Skeleton,
+  cx,
+  plural,
+  sourceMark,
+  usePreview,
+} from "../../kit";
 import { band, damp, reducedMotion, unband, velocity } from "../../kit/motion";
 import { useCurrentTheme } from "../../shell/theme";
+import { arrange, type Arrangement } from "./schema-arrange";
 import {
+  ENTRANCE,
   PAD,
   TOOLBAR,
   ZOOM,
   clamp,
+  entrance,
   fit,
   limits,
   pans,
@@ -33,22 +43,25 @@ import "./suggested-ontology.css";
 // in its read-only form, the look of the published ontology: cards laid out
 // around the most-linked type, links drawn between them with their names on
 // pills, on a canvas that fits the whole schema and pans and zooms
-// (SchemaFrame), whatever its size. The layout engine (arrange, layoutSchema)
-// is foundry's, drawn as wide as the page allows readable cards, with its
-// search bounded;
-// the cards show a version's types (key, description, the tables they come
+// (SchemaFrame), whatever its size. The layout (./schema-arrange.ts for the
+// cards' cells, layoutSchema here for the drawing) weighs what foundry's
+// does, and is drawn as wide as the page allows readable cards; the cards show a version's types (key, description, the tables they come
 // from) and the pills its links, with no editing.
 
-/** A table a type's rows come from. `source` is the connector's logo key. */
-export type SchemaMember = {
+type MemberId = {
   // Unique within a card: the table, and the records in it when nested.
   id: string;
   // The synced table itself, which several members may share.
   tableId: string;
+};
+/** A table a type's rows come from. `source` is the connector's logo key. */
+export type SchemaMember = MemberId & {
   source: string;
   table: string;
   label: string;
 };
+/** One whose name and connector are still being read: its row's place. */
+export type PendingMember = MemberId & { pending: true };
 export type SchemaEntity = {
   id: string;
   name: string;
@@ -60,7 +73,7 @@ export type SchemaEntity = {
   meta?: string;
   // Rows in the tables it comes from, when known; 0 otherwise.
   rows: number;
-  members: SchemaMember[];
+  members: (SchemaMember | PendingMember)[];
   properties: string[];
 } & (
   | { kind: "record" }
@@ -121,6 +134,8 @@ const VW = 1000;
 // as wide as the page allows between these, so a schema that fits the page
 // at a readable size is drawn at 100%, and a larger one is zoomed out.
 const COLUMN_PX = { min: 270, max: 360 };
+const named = (e: SchemaEntity) =>
+  e.members.filter((m): m is SchemaMember => !("pending" in m));
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // Lines a card's name needs at this card width, from average glyph widths.
 function nameLines(name: string, e: SchemaEntity, cardPx: number) {
@@ -134,230 +149,6 @@ function nameLines(name: string, e: SchemaEntity, cardPx: number) {
 }
 type Side = "top" | "bottom" | "left" | "right";
 type Box = { x: number; y: number; w: number; h: number };
-
-// Deterministic PRNG so restarts of the layout search are stable across renders.
-function seeded(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-// Scalar geometry helpers: the layout search calls these hundreds of thousands of times.
-const orient = (
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-) => Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
-// Liang-Barsky: does segment p-q pass through the card-sized box centred on c?
-function hitsBox(
-  px: number,
-  py: number,
-  qx: number,
-  qy: number,
-  cx: number,
-  cy: number,
-) {
-  const dx = qx - px,
-    dy = qy - py,
-    d = [-dx, dx, -dy, dy],
-    room = [px - cx + 0.37, cx + 0.37 - px, py - cy + 0.27, cy + 0.27 - py];
-  let t0 = 0,
-    t1 = 1;
-  for (let k = 0; k < 4; k++) {
-    if (d[k] === 0) {
-      if (room[k] < 0) return false;
-    } else if (d[k] < 0) t0 = Math.max(t0, room[k] / d[k]);
-    else t1 = Math.min(t1, room[k] / d[k]);
-    if (t0 > t1) return false;
-  }
-  return true;
-}
-
-// Places entities on a small grid around the most-linked entity, searching for
-// the arrangement with short links, no links through cards and few crossings.
-function arrange(entities: SchemaEntity[], links: SchemaLink[]) {
-  const n = entities.length,
-    index = new Map(entities.map((e, i) => [e.id, i]));
-  const directed = links
-    .map((l) => [index.get(l.from), index.get(l.to)])
-    .filter(
-      (p): p is [number, number] =>
-        p[0] !== undefined && p[1] !== undefined && p[0] !== p[1],
-    );
-  const pairs = [
-    ...new Map(
-      directed.map(([a, b]) => [a < b ? `${a}:${b}` : `${b}:${a}`, [a, b]]),
-    ).values(),
-  ];
-  const degree = entities.map(
-    (_, i) => pairs.filter((p) => p.includes(i)).length,
-  );
-  const rank = entities
-    .map((e, i) => i)
-    .sort(
-      (a, b) =>
-        degree[b] - degree[a] ||
-        Number(entities[a].kind === "activity") -
-          Number(entities[b].kind === "activity") ||
-        entities[b].rows - entities[a].rows ||
-        a - b,
-    );
-  const hub = rank[0] ?? 0;
-  // About as wide as tall once drawn, since rows are shorter than columns.
-  const cols =
-      n <= 9 ? 3 : n <= 16 ? 4 : Math.max(5, Math.round(Math.sqrt(n * 1.2))),
-    rows = n <= 3 ? 1 : Math.ceil((n + 1) / cols),
-    slots = rows * cols,
-    hubSlot = Math.floor((rows - 1) / 2) * cols + Math.floor((cols - 1) / 2);
-  // Slot centres in column units; rows are shorter than columns are wide.
-  const RH = 0.62,
-    X = [...Array(slots)].map((_, s) => (s % cols) + 0.5),
-    Y = [...Array(slots)].map((_, s) => (Math.floor(s / cols) + 0.5) * RH);
-  function cost(pos: number[]) {
-    let total = 0;
-    for (const [a, b] of pairs) {
-      const p = pos[a],
-        q = pos[b];
-      if (p < 0 || q < 0) continue;
-      const dc = Math.abs(X[p] - X[q]),
-        dr = Math.abs(Y[p] - Y[q]) / RH;
-      total +=
-        Math.hypot(dc, dr * RH) +
-        (dc && dr ? 0.3 : 0) +
-        Math.max(0, Math.max(dc, dr) - 1) * 2.5;
-      for (let k = 0; k < n; k++) {
-        const c = pos[k];
-        if (c >= 0 && k !== a && k !== b)
-          if (hitsBox(X[p], Y[p], X[q], Y[q], X[c], Y[c])) total += 30;
-      }
-    }
-    for (let i = 0; i < pairs.length; i++)
-      for (let j = i + 1; j < pairs.length; j++) {
-        const [a, b] = pairs[i],
-          [c, d] = pairs[j],
-          [P, Q, R, S] = [pos[a], pos[b], pos[c], pos[d]];
-        if (a === c || a === d || b === c || b === d) continue;
-        if (P < 0 || Q < 0 || R < 0 || S < 0) continue;
-        if (
-          orient(X[P], Y[P], X[Q], Y[Q], X[R], Y[R]) *
-            orient(X[P], Y[P], X[Q], Y[Q], X[S], Y[S]) <
-            0 &&
-          orient(X[R], Y[R], X[S], Y[S], X[P], Y[P]) *
-            orient(X[R], Y[R], X[S], Y[S], X[Q], Y[Q]) <
-            0
-        )
-          total += 8;
-      }
-    // Prefer the referenced ("one") side above the referencing side.
-    for (const [from, to] of directed)
-      if (pos[from] >= 0 && pos[to] >= 0)
-        total += Math.sign(Y[pos[to]] - Y[pos[from]]) * 0.12;
-    for (let i = 0; i < n; i++)
-      if (pos[i] >= 0 && i !== hub)
-        total +=
-          0.06 * Math.hypot(X[pos[i]] - X[hubSlot], Y[pos[i]] - Y[hubSlot]);
-    return total;
-  }
-  // The search's work, in cost() calls, is bounded so a large schema still
-  // lays out at once: a cost() call checks every pair against every card and
-  // every other pair, a round of improve() tries every card in every slot.
-  // Past the budget, cards take the slots nearest the hub in breadth-first
-  // order and fewer rounds (or none) improve on that.
-  const perCost = Math.max(1, pairs.length * n + pairs.length ** 2 / 2),
-    perRound = n * slots,
-    budget = Math.floor(2e7 / perCost);
-  let spent = 0;
-  function improve(start: number[]): [number[], number] {
-    let pos = start,
-      best = cost(pos);
-    for (let round = 0; round < 40 && spent + perRound <= budget; round++) {
-      spent += perRound;
-      let moved = false;
-      for (let i = 0; i < n; i++) {
-        if (i === hub) continue;
-        for (let s = 0; s < slots; s++) {
-          if (s === pos[i] || s === hubSlot) continue;
-          const next = pos.slice(),
-            j = pos.indexOf(s);
-          next[i] = s;
-          if (j >= 0) next[j] = pos[i];
-          const c = cost(next);
-          if (c < best - 1e-9) {
-            pos = next;
-            best = c;
-            moved = true;
-          }
-        }
-      }
-      if (!moved) break;
-    }
-    return [pos, best];
-  }
-  // Breadth-first from the hub gives the greedy start and the reveal order.
-  const order = [hub];
-  for (let k = 0; k < order.length || order.length < n; k++) {
-    if (k >= order.length) order.push(rank.find((i) => !order.includes(i))!);
-    for (const i of rank)
-      if (
-        !order.includes(i) &&
-        pairs.some(
-          ([a, b]) =>
-            (a === order[k] && b === i) || (b === order[k] && a === i),
-        )
-      )
-        order.push(i);
-  }
-  const greedy = new Array(n).fill(-1);
-  greedy[hub] = hubSlot;
-  if (perRound > budget) {
-    const near = [...Array(slots).keys()]
-      .filter((s) => s !== hubSlot)
-      .sort(
-        (a, b) =>
-          Math.hypot(X[a] - X[hubSlot], Y[a] - Y[hubSlot]) -
-            Math.hypot(X[b] - X[hubSlot], Y[b] - Y[hubSlot]) || a - b,
-      );
-    order.slice(1).forEach((i, k) => (greedy[i] = near[k]));
-  } else spent += perRound;
-  for (const i of perRound > budget ? [] : order.slice(1)) {
-    let bestSlot = -1,
-      bestCost = Infinity;
-    for (let s = 0; s < slots; s++) {
-      if (greedy.includes(s)) continue;
-      greedy[i] = s;
-      const c = cost(greedy);
-      if (c < bestCost) [bestSlot, bestCost] = [s, c];
-    }
-    greedy[i] = bestSlot;
-  }
-  let [pos, best] = improve(greedy);
-  const random = seeded(n * 7919 + pairs.length);
-  for (
-    let attempt = 0;
-    attempt < (n <= 9 ? 6 : 2) && n > 2 && spent + perRound <= budget;
-    attempt++
-  ) {
-    const free = [...Array(slots).keys()].filter((s) => s !== hubSlot);
-    for (let i = free.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [free[i], free[j]] = [free[j], free[i]];
-    }
-    const start = entities.map((_, i) => (i === hub ? hubSlot : free.pop()!));
-    const [p, c] = improve(start);
-    if (c < best - 1e-9) [pos, best] = [p, c];
-  }
-  return {
-    hub,
-    order,
-    cells: pos.map((s) => ({ col: s % cols, row: Math.floor(s / cols) })),
-  };
-}
-type Arrangement = ReturnType<typeof arrange>;
 
 type Route = {
   link: SchemaLink;
@@ -623,7 +414,11 @@ function layoutSchema(
       arrow: `M${end[0] + s1[0]} ${end[1] + s1[1]}L${tip.join(" ")}L${end[0] + s2[0]} ${end[1] + s2[1]}Z`,
       mid,
       length: Math.ceil(length * 1.4 + 20),
-      reveal: Math.max(reveal.get(r.link.from)!, reveal.get(r.link.to)!),
+      // Once the later of its two cards is on its way.
+      at: entrance(
+        Math.max(reveal.get(r.link.from)!, reveal.get(r.link.to)!),
+        order.length,
+      ),
     };
   });
   return {
@@ -1236,8 +1031,6 @@ export function OntologySchema({
   cards?: Cards;
 }) {
   const uid = useId();
-  // The hovered or focused type or link; its tip goes with the pointer.
-  const [active, setActive] = useState<string | null>(null);
   // The page's width, which the drawn schema takes when its cards stay readable.
   const root = useRef<HTMLDivElement>(null),
     [room, setRoom] = useState(0);
@@ -1250,9 +1043,15 @@ export function OntologySchema({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  // The cards' cells follow the schema's structure alone: the same cards and
+  // links, whatever has since been read about them, are never arranged again.
+  const structure = JSON.stringify([
+    entities.map((e) => [e.id, e.kind]),
+    links.map((l) => [l.from, l.to]),
+  ]);
   const arrangement = useMemo(
     () => (entities.length ? arrange(entities, links) : null),
-    [entities, links],
+    [structure],
   );
   const drawn = useMemo(() => {
     if (!arrangement || !room) return null;
@@ -1271,19 +1070,41 @@ export function OntologySchema({
   const order = drawn?.order ?? [];
   const entity = new Map(entities.map((e) => [e.id, e]));
   const nameOf = (id: string) => entity.get(id)?.name || id;
-  const activeLink = active?.startsWith("l:")
-    ? links.find((l) => l.id === active.slice(2))
-    : undefined;
-  const isHot = (l: SchemaLink) =>
-    active === `l:${l.id}` ||
-    active === `e:${l.from}` ||
-    active === `e:${l.to}`;
+  // The card or link hovered or focused (its tip goes with the pointer).
+  // Marked on the elements themselves (data-hot on what lights up, data-lit
+  // on the layers whose other links dim), not in state: no pointer move
+  // renders the schema again, however large it is.
+  const nodes = useRef<HTMLUListElement>(null),
+    edges = useRef<SVGSVGElement>(null),
+    pills = useRef<HTMLDivElement>(null),
+    active = useRef<{ card: string } | { link: string } | null>(null);
+  const light = (next: typeof active.current) => {
+    active.current = next;
+    if (!drawn || !nodes.current || !edges.current || !pills.current) return;
+    const card = next && "card" in next ? next.card : undefined,
+      link = next && "link" in next ? next.link : undefined,
+      ends = new Set(card === undefined ? [] : [card]);
+    // Each layer's children are drawn.edges (or drawn.order), in order.
+    for (const [i, { link: l }] of drawn.edges.entries()) {
+      const hot = l.id === link || l.from === card || l.to === card;
+      edges.current.children[i].toggleAttribute("data-hot", hot);
+      pills.current.children[i].toggleAttribute("data-hot", hot);
+      if (l.id === link) ends.add(l.from).add(l.to);
+    }
+    for (const [i, id] of drawn.order.entries())
+      nodes.current.children[i].toggleAttribute("data-hot", ends.has(id));
+    for (const layer of [edges.current, pills.current])
+      layer.toggleAttribute("data-lit", next !== null);
+  };
+  // What is drawn anew under a resting pointer lights as it did.
+  useLayoutEffect(() => light(active.current), [drawn]);
   const tables = new Set(
     entities.flatMap((e) => e.members.map((m) => m.tableId)),
   ).size;
   const sources = [
-    ...new Set(entities.flatMap((e) => e.members.map((m) => m.source))),
-  ];
+      ...new Set(entities.flatMap((e) => named(e).map((m) => m.source))),
+    ],
+    pending = entities.some((e) => named(e).length < e.members.length);
   const copy = WORDS[cards];
 
   return (
@@ -1291,15 +1112,25 @@ export function OntologySchema({
       {cards === "types" && (
         <div className="so-stats">
           <span className="so-stack" aria-hidden>
-            {sources.map((s) => (
-              <SourceLogo key={s} source={s} />
-            ))}
+            {pending ? (
+              <Skeleton width={24} height={24} />
+            ) : (
+              sources.map((s) => <SourceLogo key={s} source={s} />)
+            )}
           </span>
           <span>
             {tables > 0 && (
               <>
                 {plural(tables, "table")} from{" "}
-                {plural(sources.length, "source")}, condensed into{" "}
+                {pending ? (
+                  <>
+                    <Skeleton width="4em" />
+                    <span className="so-sr">sources</span>
+                  </>
+                ) : (
+                  plural(sources.length, "source")
+                )}
+                , condensed into{" "}
               </>
             )}
             <strong>
@@ -1315,13 +1146,25 @@ export function OntologySchema({
       )}
 
       {drawn && (
-        <section className="so-canvas" aria-labelledby={`${uid}-schema`}>
+        <section
+          className="so-canvas"
+          aria-labelledby={`${uid}-schema`}
+          style={
+            {
+              "--so-card": `${ENTRANCE.card}ms`,
+              "--so-line-in": `${ENTRANCE.line}ms`,
+              "--so-arrow": `${ENTRANCE.arrow}ms`,
+              "--so-pill": `${ENTRANCE.pill}ms`,
+            } as CSSProperties
+          }
+        >
           <h2 id={`${uid}-schema`} className="so-sr">
             {copy.heading}
           </h2>
           <SchemaFrame size={{ w: drawn.width, h: drawn.height }}>
             <svg
-              className={`so-edges${active ? " has-hot" : ""}`}
+              ref={edges}
+              className="so-edges"
               viewBox={`0 0 ${VW} ${drawn.height}`}
               preserveAspectRatio="none"
               aria-hidden
@@ -1329,11 +1172,12 @@ export function OntologySchema({
               {drawn.edges.map((e) => (
                 <g
                   key={e.link.id}
-                  className={`so-edge${isHot(e.link) ? " is-hot" : ""}`}
+                  className="so-edge"
                   style={
                     {
                       "--len": e.length,
-                      "--d": `${260 + e.reveal * 70}ms`,
+                      "--at-line": `${e.at.line}ms`,
+                      "--at-arrow": `${e.at.arrow}ms`,
                     } as CSSProperties
                   }
                 >
@@ -1346,15 +1190,13 @@ export function OntologySchema({
                 </g>
               ))}
             </svg>
-            <ul className="so-nodes">
+            <ul ref={nodes} className="so-nodes">
               {order.map((id, index) => {
                 const e = entity.get(id)!,
                   box = drawn.boxes.get(id)!,
                   isMerged = e.members.length > 1,
                   href = entityHref?.(e),
-                  linked =
-                    activeLink &&
-                    (activeLink.from === id || activeLink.to === id);
+                  known = named(e);
                 return (
                   <li
                     key={id}
@@ -1364,7 +1206,6 @@ export function OntologySchema({
                       e.kind === "activity" ? "is-activity" : "",
                       id === order[0] ? "is-hub" : "",
                       box.x + box.w / 2 > VW * 0.6 ? "is-right" : "",
-                      linked || active === `e:${id}` ? "is-hot" : "",
                     ].join(" ")}
                     style={
                       {
@@ -1373,13 +1214,13 @@ export function OntologySchema({
                         width: `${box.w / 10}%`,
                         height: box.h,
                         "--lines": box.lines,
-                        "--i": Math.min(index, 12),
+                        "--at": `${entrance(index, order.length).card}ms`,
                       } as CSSProperties
                     }
-                    onMouseEnter={() => setActive(`e:${id}`)}
-                    onMouseLeave={() => setActive(null)}
-                    onFocus={() => setActive(`e:${id}`)}
-                    onBlur={() => setActive(null)}
+                    onMouseEnter={() => light({ card: id })}
+                    onMouseLeave={() => light(null)}
+                    onFocus={() => light({ card: id })}
+                    onBlur={() => light(null)}
                   >
                     <div className="so-node-head">
                       <h3>
@@ -1400,14 +1241,16 @@ export function OntologySchema({
                       {isMerged && (
                         <span
                           className="so-stack so-node-stack"
-                          title={`From ${e.members.map((m) => m.label).join(", ")}`}
+                          title={
+                            known.length === e.members.length
+                              ? `From ${known.map((m) => m.label).join(", ")}`
+                              : undefined
+                          }
                           aria-hidden
                         >
-                          {[...new Set(e.members.map((m) => m.source))].map(
-                            (s) => (
-                              <SourceLogo key={s} source={s} />
-                            ),
-                          )}
+                          {[...new Set(known.map((m) => m.source))].map((s) => (
+                            <SourceLogo key={s} source={s} />
+                          ))}
                         </span>
                       )}
                     </div>
@@ -1445,15 +1288,23 @@ export function OntologySchema({
                         </div>
                       )}
                       <ul aria-label={`${e.name} sources`}>
-                        {e.members.map((m) => (
-                          <li key={m.id}>
-                            <SourceLogo source={m.source} />
-                            <span className="so-table">{m.table}</span>
-                            <span className="so-source" title={m.label}>
-                              {m.label}
-                            </span>
-                          </li>
-                        ))}
+                        {e.members.map((m) =>
+                          "pending" in m ? (
+                            <li key={m.id}>
+                              <span className="so-sr">Loading its name</span>
+                              <Skeleton width={16} height={16} />
+                              <Skeleton width="45%" />
+                            </li>
+                          ) : (
+                            <li key={m.id}>
+                              <SourceLogo source={m.source} />
+                              <span className="so-table">{m.table}</span>
+                              <span className="so-source" title={m.label}>
+                                {m.label}
+                              </span>
+                            </li>
+                          ),
+                        )}
                       </ul>
                     </div>
                   </li>
@@ -1461,7 +1312,8 @@ export function OntologySchema({
               })}
             </ul>
             <div
-              className={`so-pills${active ? " has-hot" : ""}`}
+              ref={pills}
+              className="so-pills"
               role="group"
               aria-label={copy.links}
             >
@@ -1473,20 +1325,20 @@ export function OntologySchema({
                   <button
                     type="button"
                     key={l.id}
-                    className={`so-pill${isHot(l) ? " is-hot" : ""}`}
+                    className="so-pill"
                     style={
                       {
                         left: `${e.mid[0] / 10}%`,
                         top: e.mid[1],
-                        "--d": `${560 + e.reveal * 70}ms`,
+                        "--at": `${e.at.pill}ms`,
                       } as CSSProperties
                     }
                     aria-label={`${from} ${words(l.name)} ${to}`}
                     aria-describedby={`${uid}-l-${l.id}`}
-                    onMouseEnter={() => setActive(`l:${l.id}`)}
-                    onMouseLeave={() => setActive(null)}
-                    onFocus={() => setActive(`l:${l.id}`)}
-                    onBlur={() => setActive(null)}
+                    onMouseEnter={() => light({ link: l.id })}
+                    onMouseLeave={() => light(null)}
+                    onFocus={() => light({ link: l.id })}
+                    onBlur={() => light(null)}
                   >
                     {sentence(words(l.name))}
                     <span
@@ -1523,6 +1375,28 @@ export function OntologySchema({
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+/**
+ * The schema's place while it is read: its line of counts, and a frame as
+ * tall as most schemas' (SchemaFrame, frameMax), so what stands below hardly
+ * moves as the schema arrives.
+ */
+export function SchemaSkeleton() {
+  return (
+    <div className="so-view is-readonly" role="status" aria-label="Loading">
+      <div className="so-stats">
+        <Skeleton width={24} height={24} />
+        <Skeleton width={240} />
+      </div>
+      <div className="so-canvas">
+        <div className="so-frame is-loading" />
+        <div className="so-legend">
+          <Skeleton width={280} />
+        </div>
+      </div>
     </div>
   );
 }
