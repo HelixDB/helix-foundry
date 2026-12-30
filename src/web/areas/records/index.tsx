@@ -122,7 +122,7 @@ export function RecordsPage() {
     [params, setParams] = useSearchParams();
   const view = useMemo(() => readView(params), [params]);
   // The load Records reads, and the version that names its types.
-  const selection = useLoadSelection();
+  const selection = useLoadSelection({ ahead: true });
   const scope = selection.scope ?? NO_SCOPE;
   const {
     naming,
@@ -146,11 +146,11 @@ export function RecordsPage() {
       !!selection.scope &&
       types.length > 0,
   });
-  // The URL's type, else the first that has records, else the first.
+  // The URL's type, else the first that has records, else the first. One the
+  // URL names is read beside the counts; the others wait for them.
+  const asked = types.find((t) => t.name === view.type);
   const type =
-    types.find((t) => t.name === view.type) ||
-    types.find((t) => (counts.data?.get(t.name) || 0) > 0) ||
-    types[0];
+    asked || types.find((t) => (counts.data?.get(t.name) || 0) > 0) || types[0];
   // What of the load its reader holds only part of says whether a type's read
   // is narrowed; not knowing, it reads as one, which is never refused.
   const partial = useQuery({
@@ -186,7 +186,7 @@ export function RecordsPage() {
       !!tenant &&
       !!selection.scope &&
       !!type &&
-      !counts.isPending,
+      (!!asked || !counts.isPending),
     // Keep the rows on screen while the next page, sort or search loads,
     // within one load and type.
     placeholderData: (previous, query) =>
@@ -296,7 +296,7 @@ export function RecordsPage() {
     !ready ||
     selection.pending ||
     !selection.scope ||
-    (types.length > 0 && counts.isPending)
+    (types.length > 0 && !asked && counts.isPending)
   )
     return frame(<Skeleton height={420} />);
   // Records lists the version's types: without the version it has none.
@@ -327,7 +327,8 @@ export function RecordsPage() {
         }
       />,
     );
-  if (counts.error) {
+  // The rows of a type the URL names stand without the counts.
+  if (counts.error && !(asked && page.data)) {
     const paused = pausedOf(counts.error);
     if (paused) return frame(<DatabasePaused failure={paused} />);
     const f = failureText(counts.error);
@@ -438,7 +439,11 @@ export function RecordsPage() {
         />
         {t.name}
         <span className="og-count">
-          {count(t) === null ? "—" : formatNumber(count(t)!)}
+          {counts.isPending
+            ? null
+            : count(t) === null
+              ? "—"
+              : formatNumber(count(t)!)}
         </span>
       </button>
     </li>

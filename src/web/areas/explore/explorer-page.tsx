@@ -180,12 +180,12 @@ function LoadExplorer({
     (node: GraphNode) => {
       const id = node.properties[FOUNDRY_LOAD];
       if (typeof id !== "string") return "Not from a load";
-      const l = loads.find((x) => x.id === id);
-      if (!l) return "A deleted load";
+      const l = [...loads, load].find((x) => x.id === id);
+      if (!l) return loads.length ? "A deleted load" : "Another load";
       const day = shortDate(l.createdAt);
       return `Load ${loadVersion(l)}${day ? ` · ${day}` : ""}`;
     },
-    [loads],
+    [loads, load],
   );
   // A load's explorer waits for its version: the labels and the first view
   // come from it.
@@ -209,7 +209,8 @@ function LoadExplorer({
       layout={layout}
       labelGroups={labelGroups}
       limiter={limiter}
-      textOverFetch={loads.length + 1}
+      // Until the loads are listed, as many as an ontology keeps.
+      textOverFetch={(loads.length || 5) + 1}
       provenance={provenance}
       onSelectNode={onSelectNode}
       focus={focus}
@@ -250,7 +251,7 @@ export function ExplorerPage() {
 function GraphPage() {
   const { id: ws } = useWorkspace(),
     { id: o, ontology } = useOntology();
-  const selection = useLoadSelection();
+  const selection = useLoadSelection({ ahead: true });
   const { choice, compare, loads } = selection;
   const tenantId = ontology.tenantId || "";
   // Compare: selecting an entity on one side focuses it on the other.

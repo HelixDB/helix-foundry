@@ -7,6 +7,7 @@ import {
   file,
   finishOntology,
   mock,
+  readName,
   reviewOntology,
   signIn,
   startOntology,
@@ -334,19 +335,21 @@ test("names what a load holds by the load's version", async ({ page }) => {
     page.getByRole("application", { name: /^Graph of contracts: \d+ nodes/ }),
   ).toBeVisible({ timeout: 15_000 });
   const jump = page.getByRole("combobox", { name: "Jump to a node" });
-  // Hooli isn't in the first view: the database search finds it.
-  await jump.fill("Hooli");
+  // Yarrowby isn't in the first view: the database search finds it.
+  await jump.fill("Yarrowby");
   await jump.press("Enter");
   await page
-    .getByRole("option", { name: /Hooli Inc/ })
+    .getByRole("option", { name: /Yarrowby Farms LLC/ })
     .first()
     .click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
-  await expect(inspector.locator(".ex-subject-title")).toHaveText("Hooli Inc");
+  await expect(inspector.locator(".ex-subject-title")).toHaveText(
+    "Yarrowby Farms LLC",
+  );
   // The inspector says which load wrote it.
   await expect(inspector.getByTestId("node-load")).toContainText("Load v3");
   const announced = page.locator(".ex-canvas [aria-live=polite]");
-  await expect(announced).toHaveText("Selected Customer: Hooli Inc");
+  await expect(announced).toHaveText("Selected Customer: Yarrowby Farms LLC");
   await expect(page).toHaveURL(/\?node=\d+$/);
   const link = new URL(page.url()).searchParams.get("node");
 
@@ -370,9 +373,12 @@ test("names what a load holds by the load's version", async ({ page }) => {
   await warning.getByRole("button", { name: "Make v1 current" }).click();
   await expect(page.getByText("Version 1 is now current.")).toBeVisible();
   await page.goto(`${X}?node=${link}`);
-  await expect(inspector.locator(".ex-subject-title")).toHaveText("Hooli Inc", {
-    timeout: 15_000,
-  });
+  await expect(inspector.locator(".ex-subject-title")).toHaveText(
+    "Yarrowby Farms LLC",
+    {
+      timeout: 15_000,
+    },
+  );
   await jump.fill("Master");
   await page
     .getByRole("option", { name: /Master services agreement/ })
@@ -485,4 +491,27 @@ test("says how many more quotes a document has than the drawer shows", async ({
     sources.getByRole("link", { name: "Open in contract.md" }),
   ).toHaveCount(2);
   await expect(sources).not.toContainText("more in contract.md");
+});
+
+test("reads a named type's first page beside its counts", async ({ page }) => {
+  await mock.configure({ loadStepMs: 200 });
+  await signIn(page);
+  await uploadAndLoadContract(page);
+
+  // The counts are held back: a type the URL names doesn't wait for them.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/databases:query-read", async (route) => {
+    if (readName(route.request()) === "foundry_record_counts") await held;
+    await route.continue();
+  });
+  await page.goto(`${X}/records?type=Invoice`);
+  await expect(firstRow(page, "Invoice")).toBeVisible();
+  const invoices = page
+    .getByRole("list", { name: "Types" })
+    .getByRole("button", { name: /^Invoice/ });
+  await expect(invoices).toHaveText("Invoice");
+  release();
+  await expect(invoices).toHaveText("Invoice65");
+  await expect(firstRow(page, "Invoice")).toBeVisible();
 });

@@ -40,8 +40,10 @@ export type LoadSelection = {
    * `choice` says so at once.
    */
   pending: boolean;
-  /** What kept the loads list from being read once retries gave up. */
+  /** What kept the loads list from being read once retries gave up, where the page needs it. */
   failed: Error | null;
+  /** The same, on a page that reads the current load without it: only its pickers are missing. */
+  unlisted: Error | null;
   /** Reads the loads list again. */
   retry: () => void;
   choice: LoadChoice;
@@ -60,37 +62,74 @@ export type LoadSelection = {
   shared: boolean;
 };
 
-export function useLoadSelection(): LoadSelection {
+/**
+ * The load the page reads (see above). `ahead`, for a page that needs no
+ * more of the current load than its id and version to start: with no load in
+ * the URL it reads the one the ontology names at once, the list read
+ * alongside for the pickers. That choice holds only the fields the ontology
+ * gives (no status, no dates, no jobs) until the list is in, which then
+ * says which load is current.
+ */
+export function useLoadSelection({
+  ahead = false,
+}: { ahead?: boolean } = {}): LoadSelection {
   const { id: ws } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     [params, setParams] = useSearchParams();
   const query = useQuery(ontologyQueries.loads(ws, o));
   const loads = useMemo(() => query.data?.loads ?? [], [query.data]);
-  const pending =
-    query.isPending && !!(ontology.currentLoad || ontology.lastLoad);
   const shared = useReadAccess() === "grants";
-  const param = shared ? null : params.get("load");
+  const param = shared ? null : params.get("load"),
+    compareId = params.get("compare");
+  // A load named without its version (a backend before the field) waits for
+  // the list, which has it.
+  const named = ontology.currentLoad;
+  const known = useMemo<FoundryLoad | null>(
+    () =>
+      ahead && !query.data && !param && !compareId && named?.versionId
+        ? {
+            id: named.id,
+            version: named.version,
+            versionId: named.versionId,
+            current: true,
+          }
+        : null,
+    [
+      ahead,
+      !query.data,
+      param,
+      compareId,
+      named?.id,
+      named?.version,
+      named?.versionId,
+    ],
+  );
+  const pending =
+    query.isPending && !known && !!(ontology.currentLoad || ontology.lastLoad);
   // The list says which load is current, in step with the loads it lists.
   const currentId =
     loads.find((l) => l.current)?.id ?? ontology.currentLoad?.id;
   const choice = useMemo(
-    () => chooseLoad(loads, currentId, param),
-    [loads, currentId, param],
+    () => chooseLoad(known ? [known] : loads, currentId, param),
+    [known, loads, currentId, param],
   );
-  const failed = !query.data ? query.error : null;
+  const unread = !query.data ? query.error : null,
+    failed = known ? null : unread,
+    unlisted = known ? unread : null;
   const retry = () => void query.refetch();
-  // Nothing is read before the loads are known.
+  // Nothing is read before the load is known. The scope keeps its identity
+  // as the list arrives, so nothing is read again for it.
+  const scopeId =
+    (known || query.data) && choice.kind === "load" ? choice.load.id : null;
   const scope = useMemo<Scope | null>(
-    () =>
-      query.data && choice.kind === "load" ? { id: choice.load.id } : null,
-    [choice, query.data],
+    () => (scopeId === null ? null : { id: scopeId }),
+    [scopeId],
   );
   const current = loads.find((l) => l.current);
   const versionId =
     choice.kind === "load"
       ? choice.load.versionId || ""
       : current?.versionId || ontology.currentVersionId || "";
-  const compareId = params.get("compare");
   const compare = (compareId && loads.find((l) => l.id === compareId)) || null;
   const select = useCallback(
     (id: string) =>
@@ -124,6 +163,7 @@ export function useLoadSelection(): LoadSelection {
     loads,
     pending,
     failed,
+    unlisted,
     retry,
     choice,
     scope,
@@ -148,7 +188,12 @@ export function LoadPicker({
   selection: LoadSelection;
   label?: string;
 }) {
-  const { loads, choice } = selection;
+  const { choice } = selection;
+  // While the list is read, the load the page reads already is its one option.
+  const loads =
+    !selection.loads.length && choice.kind === "load"
+      ? [choice.load]
+      : selection.loads;
   if (!loads.length || selection.shared) return null;
   return (
     <FilterSelect
@@ -195,8 +240,9 @@ export function ComparePicker({ selection }: { selection: LoadSelection }) {
 
 /**
  * What a page says about its load: the loads that couldn't be read, with a
- * retry; a load still being written (the
- * default while none is current); or one that is gone, with the way back.
+ * retry (in a line where the page reads the current load without them); a
+ * load still being written (the default while none is current); or one that
+ * is gone, with the way back.
  */
 export function LoadNotice({ selection }: { selection: LoadSelection }) {
   const { choice, loads, failed } = selection;
@@ -207,6 +253,20 @@ export function LoadNotice({ selection }: { selection: LoadSelection }) {
         title="Couldn’t load the loads"
         text={errorText(failed)}
         action={<Button onClick={selection.retry}>Retry</Button>}
+      />
+    );
+  if (selection.unlisted)
+    return (
+      <Callout
+        icon={DatabaseZap}
+        tone="muted"
+        title="Couldn’t load the other loads"
+        text={errorText(selection.unlisted)}
+        action={
+          <Button size="sm" onClick={selection.retry}>
+            Retry
+          </Button>
+        }
       />
     );
   if (selection.pending) return null;
