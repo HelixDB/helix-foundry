@@ -132,8 +132,11 @@ const (
 	klaviyoFlows
 	klaviyoMetrics
 	klaviyoEvents
+	klaviyoTemplates
 	klaviyoCoupons
 	klaviyoCouponCodes
+	klaviyoForms
+	klaviyoTrackingSettings
 )
 
 // klaviyoScopes are each scope's name in Klaviyo's key settings and its
@@ -147,9 +150,12 @@ var klaviyoScopes = [...]struct{ name, scope string }{
 	klaviyoFlows:     {"Flows", "flows:read"},
 	klaviyoMetrics:   {"Metrics", "metrics:read"},
 	klaviyoEvents:    {"Events", "events:read"},
+	klaviyoTemplates: {"Templates", "templates:read"},
 	klaviyoCoupons:   {"Coupons", "coupons:read"},
 	// Klaviyo's key settings call it Coupon Codes.
-	klaviyoCouponCodes: {"Coupon Codes", "coupon-codes:read"},
+	klaviyoCouponCodes:      {"Coupon Codes", "coupon-codes:read"},
+	klaviyoForms:            {"Forms", "forms:read"},
+	klaviyoTrackingSettings: {"Tracking Settings", "tracking-settings:read"},
 }
 
 // klaviyoAccess words scopes as Read access to them: "Lists and Profiles
@@ -175,9 +181,13 @@ const (
 	klaviyoEventCalls
 	klaviyoCouponCalls
 	klaviyoAggregateCalls
+	klaviyoDefinitionCalls
+	// The Reporting API's, which share the account's 225 reports a day, are
+	// last (do).
 	klaviyoCampaignReports
 	klaviyoFlowReports
 	klaviyoSegmentReports
+	klaviyoFormReports
 	klaviyoFamilies
 )
 
@@ -185,7 +195,8 @@ const (
 // minute; profiles, lists, segments and their members 750; campaigns and
 // their messages, and metrics, 150; flows, their actions and messages, and
 // metric aggregates, 60; events 3,500 a minute (latency bounds a read
-// first); coupons and a coupon's codes 750; each Reporting API endpoint 2 a minute. Every private key of an
+// first); coupons and a coupon's codes 750; forms, custom and mapped metrics
+// and tracking settings 60; each Reporting API endpoint 2 a minute. Every private key of an
 // account shares its quota, so the account's other tools spend it too, and
 // a 429 is retried. Tests lift them.
 var klaviyoPaces = [klaviyoFamilies]rate.Limit{
@@ -197,9 +208,11 @@ var klaviyoPaces = [klaviyoFamilies]rate.Limit{
 	klaviyoEventCalls:      rate.Limit(50),
 	klaviyoCouponCalls:     rate.Limit(0.9 * 750 / 60),
 	klaviyoAggregateCalls:  rate.Limit(0.9 * 60 / 60),
+	klaviyoDefinitionCalls: rate.Limit(0.9 * 60 / 60),
 	klaviyoCampaignReports: rate.Limit(0.9 * 2 / 60),
 	klaviyoFlowReports:     rate.Limit(0.9 * 2 / 60),
 	klaviyoSegmentReports:  rate.Limit(0.9 * 2 / 60),
+	klaviyoFormReports:     rate.Limit(0.9 * 2 / 60),
 }
 
 // klaviyoRoute is what a path needs: the scopes that read it and the
@@ -240,6 +253,16 @@ func klaviyoRoute(path string) ([]klaviyoScope, klaviyoFamily) {
 		return []klaviyoScope{klaviyoMetrics}, klaviyoAggregateCalls
 	case "events":
 		return []klaviyoScope{klaviyoEvents}, klaviyoEventCalls
+	case "templates":
+		return []klaviyoScope{klaviyoTemplates}, klaviyoObjectCalls
+	case "forms":
+		return []klaviyoScope{klaviyoForms}, klaviyoDefinitionCalls
+	case "form-series-reports":
+		return []klaviyoScope{klaviyoForms}, klaviyoFormReports
+	case "custom-metrics", "mapped-metrics":
+		return []klaviyoScope{klaviyoMetrics}, klaviyoDefinitionCalls
+	case "tracking-settings":
+		return []klaviyoScope{klaviyoTrackingSettings}, klaviyoDefinitionCalls
 	case "coupons":
 		if len(parts) == 3 && parts[2] == "coupon-codes" {
 			return []klaviyoScope{klaviyoCouponCodes}, klaviyoCouponCalls
@@ -283,7 +306,24 @@ func klaviyoColumns(key []string, rest ...string) []Column {
 // their tables' columns; every rate is a fraction from 0 to 1.
 var klaviyoStatistics = []string{"recipients", "delivered", "bounced", "failed", "opens", "opens_unique", "clicks", "clicks_unique",
 	"conversions", "conversion_uniques", "conversion_value", "unsubscribes", "spam_complaints", "open_rate", "click_rate",
-	"conversion_rate", "revenue_per_recipient", "average_order_value"}
+	"conversion_rate", "revenue_per_recipient", "average_order_value",
+	"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}
+
+// klaviyoAddedStatistics are those of klaviyoStatistics a report goes on
+// without once Klaviyo refuses it with them (messageReport).
+var klaviyoAddedStatistics = []string{"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}
+
+// klaviyoVariationDetails are the definition details campaign_variations
+// holds as columns of the same name ("name:type", empty type for JSON).
+var klaviyoVariationDetails = []string{"reply_to_email", "cc_email", "bcc_email", "cost:number",
+	"add_info_link:boolean", "add_opt_out_language:boolean", "add_org_prefix:boolean", "include_contact_card:boolean",
+	"shorten_links:boolean", "send_to_inbox:boolean", "send_to_primary:boolean", "content_available:boolean",
+	"mutable_content:boolean", "use_personalized_content:boolean", "badge:boolean", "sound:boolean",
+	"badge_config", "badge_value", "sound_file_name", "title", "text_message_type", "push_type",
+	"push_platform_target:number", "open_action:number", "inbox_ttl_seconds:number", "android_deep_link", "ios_deep_link",
+	"web_url", "fallback_title", "fallback_body", "dynamic_media_template", "mms_dynamic_image_template",
+	"mms_static_image_asset_id:number", "mms_static_media_asset_id", "static_asset_id:number", "static_media_asset_id",
+	"video_asset_id", "action_buttons:", "carousel_cards:", "message_hierarchy:", "kv_pairs:"}
 
 // klaviyoTextStatistics are the campaign report's text message costs;
 // Klaviyo has them only from 2025-10-01.
@@ -291,6 +331,11 @@ var klaviyoTextStatistics = []string{"text_message_spend", "text_message_credit_
 
 // klaviyoSegmentStatistics are segment_daily's statistics.
 var klaviyoSegmentStatistics = []string{"members_added", "members_removed", "net_members_changed", "total_members"}
+
+// klaviyoFormStatistics are form_daily's statistics, in its columns.
+var klaviyoFormStatistics = []string{"viewed_form", "viewed_form_uniques", "viewed_form_step", "viewed_form_step_uniques",
+	"submitted_form_step", "submitted_form_step_uniques", "submits", "submit_rate", "qualified_form", "qualified_form_uniques",
+	"closed_form", "closed_form_uniques"}
 
 // klaviyoMeasurements are metric_daily's measurements.
 var klaviyoMeasurements = []string{"count", "sum_value", "unique"}
@@ -314,7 +359,7 @@ var klaviyoTables = func() []klaviyoTable {
 			"test_account:boolean"), needs(klaviyoAccounts), nil},
 		{"profiles", id, klaviyoColumns(id, "email", "phone_number", "external_id", "first_name", "last_name", "organization",
 			"title", "locale", "created", "updated", "last_event_date", "city", "region", "country", "zip", "timezone",
-			"email_consent", "email_consent_timestamp", "can_receive_email_marketing:boolean", "email_suppression_reason",
+			"email_consent", "email_consent_timestamp", "email_double_optin:boolean", "can_receive_email_marketing:boolean", "email_suppression_reason",
 			"email_suppression_timestamp", "sms_consent", "sms_consent_timestamp", "can_receive_sms_marketing:boolean",
 			"properties:", "historic_clv:number", "predicted_clv:number", "total_clv:number", "historic_number_of_orders:number",
 			"predicted_number_of_orders:number", "average_order_value:number", "average_days_between_orders:number",
@@ -329,16 +374,17 @@ var klaviyoTables = func() []klaviyoTable {
 			klaviyoColumns([]string{"segment_id", "profile_id"}, "joined_group_at"), needs(klaviyoSegments, klaviyoProfiles),
 			[]ForeignKey{foreignKey("segment_id", "segments", "id"), foreignKey("profile_id", "profiles", "id")}},
 		{"campaigns", id, klaviyoColumns(id, "name", "builder", "archived:boolean", "send_strategy", "send_timezone",
-			"exit_condition_enabled:boolean", "exit_condition_conversion_metric_id", "created_at", "updated_at"),
+			"exit_condition_enabled:boolean", "exit_condition_conversion_metric_id", "created_at", "updated_at", "description"),
 			needs(klaviyoCampaigns), nil},
 		{"campaign_audiences", id, klaviyoColumns(id, "campaign_id", "name", "priority:number", "included:", "excluded:",
 			"created", "updated"), needs(klaviyoCampaigns), []ForeignKey{foreignKey("campaign_id", "campaigns", "id")}},
 		{"campaign_messages", id, klaviyoColumns(id, "campaign_id", "audience_id", "name", "status", "send_time",
-			"send_strategy", "is_tracking_opens:boolean", "is_tracking_clicks:boolean", "is_add_utm:boolean", "created", "updated"),
+			"send_strategy", "is_tracking_opens:boolean", "is_tracking_clicks:boolean", "is_add_utm:boolean", "created", "updated", "recipient_percentage:number", "send_times:", "is_ignoring_unsubscribes:boolean",
+			"tracking_params:", "ab_test_winner_metric", "ab_test_winner_percentage:number", "ab_test_winner_wait_hours:number"),
 			needs(klaviyoCampaigns),
 			[]ForeignKey{foreignKey("campaign_id", "campaigns", "id"), foreignKey("audience_id", "campaign_audiences", "id")}},
-		{"campaign_variations", id, klaviyoColumns(id, "message_id", "name", "channel", "subject", "preview_text", "from_email",
-			"from_label", "template_id", "body", "created", "updated"), needs(klaviyoCampaigns),
+		{"campaign_variations", id, klaviyoColumns(id, append([]string{"message_id", "name", "channel", "subject", "preview_text",
+			"from_email", "from_label", "template_id", "body", "created", "updated"}, klaviyoVariationDetails...)...), needs(klaviyoCampaigns),
 			[]ForeignKey{foreignKey("message_id", "campaign_messages", "id")}},
 		{"campaign_message_stats", []string{"campaign_message_id", "send_channel"},
 			klaviyoColumns([]string{"campaign_message_id", "send_channel"}, append([]string{"campaign_id"}, stats...)...),
@@ -395,6 +441,19 @@ var klaviyoTables = func() []klaviyoTable {
 		{"coupon_codes", id, klaviyoColumns(id, "coupon_id", "unique_code", "status", "expires_at", "profile_id"),
 			needs(klaviyoCoupons, klaviyoCouponCodes),
 			[]ForeignKey{foreignKey("coupon_id", "coupons", "id"), foreignKey("profile_id", "profiles", "id")}},
+		{"templates", id, klaviyoColumns(id, "html", "text", "name", "created", "updated"), needs(klaviyoTemplates), nil},
+		{"forms", id, klaviyoColumns(id, "name", "status", "ab_test:boolean", "created_at", "updated_at"), needs(klaviyoForms), nil},
+		{"form_versions", id, klaviyoColumns(id, "form_id", "form_type", "variation_name", "status", "ab_test_variation_name",
+			"created_at", "updated_at"), needs(klaviyoForms), []ForeignKey{foreignKey("form_id", "forms", "id")}},
+		{"form_daily", []string{"date", "form_id", "form_version_id"},
+			klaviyoColumns([]string{"date", "form_id", "form_version_id"}, klaviyoNumbers(klaviyoFormStatistics)...), needs(klaviyoForms),
+			[]ForeignKey{foreignKey("form_id", "forms", "id"), foreignKey("form_version_id", "form_versions", "id")}},
+		{"custom_metrics", id, klaviyoColumns(id, "name", "created", "updated", "aggregation_method", "metric_groups:"),
+			needs(klaviyoMetrics), nil},
+		{"mapped_metrics", id, klaviyoColumns(id, "updated", "metric_id", "custom_metric_id"), needs(klaviyoMetrics),
+			[]ForeignKey{foreignKey("metric_id", "metrics", "id"), foreignKey("custom_metric_id", "custom_metrics", "id")}},
+		{"tracking_settings", id, klaviyoColumns(id, "auto_add_parameters:boolean", "utm_source:", "utm_medium:", "utm_campaign:",
+			"utm_id:", "utm_term:", "custom_parameters:"), needs(klaviyoTrackingSettings), nil},
 	}
 }()
 
@@ -521,17 +580,24 @@ type klaviyoAccount struct {
 	row      map[string]any
 }
 
+const klaviyoTemplatePath = "/api/templates"
+
+var klaviyoTemplateFields = url.Values{"fields[template]": {"html,text,name,created,updated"}}
+
 // klaviyoProbes are the listings Discover asks for a page of, by the scope
 // each proves.
 var klaviyoProbes = map[klaviyoScope]string{
-	klaviyoProfiles:  "/api/profiles",
-	klaviyoLists:     "/api/lists",
-	klaviyoSegments:  "/api/segments",
-	klaviyoCampaigns: "/api/campaigns",
-	klaviyoFlows:     "/api/flows",
-	klaviyoMetrics:   "/api/metrics",
-	klaviyoEvents:    "/api/events",
-	klaviyoCoupons:   "/api/coupons",
+	klaviyoTemplates:        klaviyoTemplatePath + "?" + klaviyoTemplateFields.Encode(),
+	klaviyoForms:            "/api/forms",
+	klaviyoTrackingSettings: "/api/tracking-settings",
+	klaviyoProfiles:         "/api/profiles",
+	klaviyoLists:            "/api/lists",
+	klaviyoSegments:         "/api/segments",
+	klaviyoCampaigns:        "/api/campaigns",
+	klaviyoFlows:            "/api/flows",
+	klaviyoMetrics:          "/api/metrics",
+	klaviyoEvents:           "/api/events",
+	klaviyoCoupons:          "/api/coupons",
 	// Klaviyo lists codes only of coupons or profiles named: a coupon that
 	// can't exist (a word: Klaviyo refuses an id that isn't one) proves the
 	// scope with an empty page.
@@ -544,13 +610,16 @@ var klaviyoPreviewOf = map[klaviyoScope]struct {
 	table string
 	row   func(r klaviyoResource) map[string]any
 }{
-	klaviyoProfiles:  {"profiles", klaviyoProfileRow},
-	klaviyoLists:     {"lists", klaviyoListRow},
-	klaviyoSegments:  {"segments", klaviyoSegmentRow},
-	klaviyoCampaigns: {"campaigns", klaviyoCampaignRow},
-	klaviyoFlows:     {"flows", klaviyoFlowRow},
-	klaviyoMetrics:   {"metrics", klaviyoMetricRow},
-	klaviyoCoupons:   {"coupons", klaviyoCouponRow},
+	klaviyoProfiles:         {"profiles", klaviyoProfileRow},
+	klaviyoLists:            {"lists", klaviyoListRow},
+	klaviyoSegments:         {"segments", klaviyoSegmentRow},
+	klaviyoCampaigns:        {"campaigns", klaviyoCampaignRow},
+	klaviyoFlows:            {"flows", klaviyoFlowRow},
+	klaviyoMetrics:          {"metrics", klaviyoMetricRow},
+	klaviyoCoupons:          {"coupons", klaviyoCouponRow},
+	klaviyoTemplates:        {"templates", klaviyoTemplateRow},
+	klaviyoForms:            {"forms", klaviyoFormRow},
+	klaviyoTrackingSettings: {"tracking_settings", klaviyoTrackingRow},
 }
 
 // Discover proves the key with the account it reads, then asks each
@@ -592,7 +661,11 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 				if strings.Contains(target, "?") {
 					sep = "&"
 				}
-				target += sep + url.Values{"page[size]": {fmt.Sprint(size)}}.Encode()
+				n := size
+				if scope == klaviyoTrackingSettings { // Klaviyo pages them one at a time
+					n = 1
+				}
+				target += sep + url.Values{"page[size]": {fmt.Sprint(n)}}.Encode()
 			}
 			page, err := c.page(gctx, target)
 			if errors.Is(err, errKlaviyoDenied) {
@@ -602,7 +675,7 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			defer mu.Unlock()
 			if err != nil {
 				why, alone := oneTables(gctx, err)
-				if scope != klaviyoCoupons && scope != klaviyoCouponCodes || !alone {
+				if !slices.Contains(klaviyoExtraScopes, scope) || !alone {
 					return err
 				}
 				failed[scope] = why
@@ -616,7 +689,7 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		return Discovery{}, err
 	}
 	if !slices.ContainsFunc(slices.Collect(maps.Keys(klaviyoProbes)), func(s klaviyoScope) bool { return readable[s] }) {
-		return Discovery{}, refused(nil, "this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events or coupons; create a Read-Only private API key")
+		return Discovery{}, refused(nil, "this Klaviyo key reads none of profiles, lists, segments, campaigns, flows, metrics, events, coupons, templates, forms or tracking settings; create a Read-Only private API key")
 	}
 	chosen := s
 	if readable[klaviyoMetrics] {
@@ -671,6 +744,9 @@ func (k *klaviyoKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}
 	return d, nil
 }
+
+// klaviyoExtraScopes are the scopes only extra tables need.
+var klaviyoExtraScopes = []klaviyoScope{klaviyoCoupons, klaviyoCouponCodes, klaviyoTemplates, klaviyoForms, klaviyoTrackingSettings}
 
 // klaviyoConversionTables are the reports that need a conversion metric.
 var klaviyoConversionTables = []string{"campaign_message_stats", "flow_message_daily", "flow_message_monthly"}
@@ -788,9 +864,10 @@ type klaviyoExtra struct {
 	requests int
 }
 
-// klaviyoMonths are the months flow_message_monthly reads, the latest ones:
-// at two reports a minute a longer history would not fit a sync attempt, and
-// every attempt starts over at its first month.
+// klaviyoMonths are the months flow_message_monthly and form_daily read, the
+// latest ones: at two reports a minute a longer history would not fit a sync
+// attempt, and every attempt starts over at its first month; and form_daily's
+// would take the account's daily reports from the tables every sync needs.
 const klaviyoMonths = 36
 
 // klaviyoExtras are those tables, in the order they are read, after every
@@ -804,6 +881,14 @@ var klaviyoExtras = []klaviyoExtra{
 	{"flow_message_monthly", 24 * time.Hour, 100},
 	{"coupons", klaviyoReportEvery, 3000},
 	{"coupon_codes", 24 * time.Hour, 3000},
+	{"templates", klaviyoReportEvery, 1000},
+	{"forms", klaviyoReportEvery, 100},
+	{"form_versions", klaviyoReportEvery, 1000},
+	// A report every klaviyoSeriesDays, of the account's 225 a day.
+	{"form_daily", 24 * time.Hour, 100},
+	{"custom_metrics", klaviyoReportEvery, 100},
+	{"mapped_metrics", klaviyoReportEvery, 100},
+	{"tracking_settings", klaviyoReportEvery, 100},
 }
 
 func klaviyoExtraOf(table string) (klaviyoExtra, bool) {
@@ -993,6 +1078,20 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 		return r.coupons(ctx, func(c klaviyoResource) error { return r.put("coupons", klaviyoCouponRow(c)) })
 	case "coupon_codes":
 		return r.couponCodes(ctx)
+	case "templates":
+		return r.templates(ctx)
+	case "forms":
+		return r.listing(ctx, table, "/api/forms", url.Values{"page[size]": {"100"}}, klaviyoFormRow)
+	case "form_versions":
+		return r.formVersions(ctx)
+	case "form_daily":
+		return r.formDaily(ctx, klaviyoLater(r.s.start(), r.now.AddDate(0, -klaviyoMonths, 0)))
+	case "custom_metrics":
+		return r.listing(ctx, table, "/api/custom-metrics", nil, klaviyoCustomMetricRow)
+	case "mapped_metrics":
+		return r.listing(ctx, table, "/api/mapped-metrics", url.Values{"include": {"custom-metric,metric"}}, klaviyoMappedMetricRow)
+	case "tracking_settings":
+		return r.listing(ctx, table, "/api/tracking-settings", nil, klaviyoTrackingRow)
 	case "campaign_message_stats":
 		return r.campaignStats(ctx, r.s.start())
 	case "flow_message_daily":
@@ -1001,6 +1100,153 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 		return r.segmentDaily(ctx, r.s.start())
 	}
 	return invalid("Klaviyo has no table %q", table)
+}
+
+// templates writes the templates Klaviyo lists. The list leaves out some that
+// a flow message or a campaign variation names and that Klaviyo serves by id,
+// so no table declares its template_id a foreign key.
+func (r klaviyoRead) templates(ctx context.Context) error {
+	query := url.Values{"fields[template]": klaviyoTemplateFields["fields[template]"], "page[size]": {fmt.Sprint(min(10, klaviyoPageCap))}}
+	return r.c.list(ctx, klaviyoTemplatePath, query, func(p klaviyoPage) error {
+		if err := r.allowance.spend(); err != nil {
+			return err
+		}
+		for _, template := range p.Data {
+			if err := r.put("templates", klaviyoTemplateRow(template)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func klaviyoTemplateRow(r klaviyoResource) map[string]any {
+	a := r.Attributes
+	return map[string]any{"id": r.ID, "html": a["html"], "text": a["text"], "name": a["name"], "created": a["created"], "updated": a["updated"]}
+}
+
+// listing writes each resource of an extra table's listing, a page against
+// its allowance.
+func (r klaviyoRead) listing(ctx context.Context, table, path string, query url.Values, row func(klaviyoResource) map[string]any) error {
+	return r.c.list(ctx, path, query, func(p klaviyoPage) error {
+		if err := r.allowance.spend(); err != nil {
+			return err
+		}
+		for _, res := range p.Data {
+			if err := r.put(table, row(res)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// formVersions writes every form's versions; a form gone at its first page
+// is skipped, one gone at a later page fails the table.
+func (r klaviyoRead) formVersions(ctx context.Context) error {
+	var forms []string
+	err := r.c.list(ctx, "/api/forms", url.Values{"page[size]": {"100"}}, func(p klaviyoPage) error {
+		for _, res := range p.Data {
+			forms = append(forms, res.ID)
+		}
+		return r.allowance.spend()
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range forms {
+		pages := 0
+		err := r.c.list(ctx, "/api/forms/"+url.PathEscape(id)+"/form-versions", url.Values{"page[size]": {"100"}}, func(p klaviyoPage) error {
+			pages++
+			if err := r.allowance.spend(); err != nil {
+				return err
+			}
+			for _, v := range p.Data {
+				a := v.Attributes
+				if err := r.put("form_versions", map[string]any{"id": v.ID, "form_id": id, "form_type": a["form_type"],
+					"variation_name": a["variation_name"], "status": a["status"],
+					"ab_test_variation_name": klaviyoValue(a, "ab_test", "variation_name"),
+					"created_at":             a["created_at"], "updated_at": a["updated_at"]}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, errKlaviyoNotFound) {
+			if pages == 0 {
+				continue
+			}
+			return refused(nil, "Klaviyo stopped listing the versions of form %s partway; Helix will read them again", id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// formDaily writes each form version's statistics by day from from's day, 59
+// days a report. A day with nothing is left out.
+func (r klaviyoRead) formDaily(ctx context.Context, from time.Time) error {
+	first, end := r.days(from)
+	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
+		last := klaviyoEarlier(day.AddDate(0, 0, klaviyoSeriesDays), end)
+		attributes := map[string]any{"statistics": klaviyoFormStatistics, "interval": "daily",
+			"timeframe": map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
+			"group_by":  []string{"form_id", "form_version_id"}}
+		err := r.c.report(ctx, "/api/form-series-reports", "form-series-report", attributes, func(out klaviyoReport) error {
+			if err := r.allowance.spend(); err != nil {
+				return err
+			}
+			for _, result := range out.Data.Attributes.Results {
+				for i, at := range out.Data.Attributes.DateTimes {
+					date, ok := klaviyoDate(at, day, last)
+					if !ok {
+						continue
+					}
+					row := map[string]any{"date": date, "form_id": klaviyoText(result.Groupings["form_id"]),
+						"form_version_id": klaviyoText(result.Groupings["form_version_id"])}
+					if !klaviyoFill(row, klaviyoFormStatistics, func(name string) any { return klaviyoAt(klaviyoSeries(result.Statistics[name]), i) }) {
+						continue
+					}
+					if err := r.put("form_daily", row); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func klaviyoFormRow(r klaviyoResource) map[string]any {
+	a := r.Attributes
+	return map[string]any{"id": r.ID, "name": a["name"], "status": a["status"], "ab_test": a["ab_test"],
+		"created_at": a["created_at"], "updated_at": a["updated_at"]}
+}
+
+func klaviyoCustomMetricRow(r klaviyoResource) map[string]any {
+	a := r.Attributes
+	return map[string]any{"id": r.ID, "name": a["name"], "created": a["created"], "updated": a["updated"],
+		"aggregation_method": klaviyoValue(a, "definition", "aggregation_method"),
+		"metric_groups":      klaviyoValue(a, "definition", "metric_groups")}
+}
+
+func klaviyoMappedMetricRow(r klaviyoResource) map[string]any {
+	return map[string]any{"id": r.ID, "updated": r.Attributes["updated"], "metric_id": nilIfEmpty(r.one("metric")),
+		"custom_metric_id": nilIfEmpty(r.one("custom-metric"))}
+}
+
+func klaviyoTrackingRow(r klaviyoResource) map[string]any {
+	row := map[string]any{"id": r.ID}
+	for _, name := range []string{"auto_add_parameters", "utm_source", "utm_medium", "utm_campaign", "utm_id", "utm_term", "custom_parameters"} {
+		row[name] = r.Attributes[name]
+	}
+	return row
 }
 
 // listMembers writes every list's members who joined after since (zero:
@@ -1880,7 +2126,7 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 			"timeframe":            map[string]string{"start": klaviyoDay(start), "end": klaviyoDay(klaviyoEarlier(start.AddDate(0, 0, 364), end))},
 			"conversion_metric_id": r.s.ConversionMetricID,
 			"filter":               "contains-any(campaign_message_id," + string(encodeJSON(ids)) + ")"}
-		err := r.c.report(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
 			for _, result := range out.Data.Attributes.Results {
 				messageID := klaviyoText(result.Groupings["campaign_message_id"])
 				row := map[string]any{"campaign_message_id": messageID, "campaign_id": nilIfEmpty(campaignByMessage[messageID]),
@@ -1926,7 +2172,7 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 		attributes := map[string]any{"statistics": klaviyoStatistics,
 			"timeframe":            map[string]string{"start": from, "end": to},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		err := r.c.report(ctx, "/api/flow-values-reports", "flow-values-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/flow-values-reports", "flow-values-report", attributes, func(out klaviyoReport) error {
 			if err := r.allowance.spend(); err != nil {
 				return err
 			}
@@ -1957,7 +2203,7 @@ func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 		attributes := map[string]any{"statistics": klaviyoStatistics, "interval": "daily",
 			"timeframe":            map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		err := r.c.report(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
 			for _, result := range out.Data.Attributes.Results {
 				for i, at := range out.Data.Attributes.DateTimes {
 					date, ok := klaviyoDate(at, day, last)
@@ -2051,10 +2297,12 @@ type klaviyoClient struct {
 	acct *klaviyoAccount
 	// named says an aggregate's answer has named a next page (aggregatePages).
 	named atomic.Bool
+	// unadded are the report paths that refused klaviyoAddedStatistics.
+	unadded map[string]bool
 }
 
 func (k *klaviyoKind) client(src Source) *klaviyoClient {
-	c := &klaviyoClient{k: k, key: strings.TrimSpace(src.Secret)}
+	c := &klaviyoClient{k: k, key: strings.TrimSpace(src.Secret), unadded: map[string]bool{}}
 	for f := range c.pace {
 		c.pace[f] = rate.NewLimiter(klaviyoPaces[f], 1)
 	}
@@ -2062,10 +2310,12 @@ func (k *klaviyoKind) client(src Source) *klaviyoClient {
 }
 
 // errKlaviyoDenied is Klaviyo refusing the key a read (403): it lacks a
-// scope. errKlaviyoNotFound is a resource that is gone (404).
+// scope. errKlaviyoNotFound is a resource that is gone (404), and
+// errKlaviyoInvalid a request Klaviyo doesn't take as it is (400).
 var (
 	errKlaviyoDenied   = errors.New("klaviyo denied the key the read")
 	errKlaviyoNotFound = errors.New("klaviyo has no such resource")
+	errKlaviyoInvalid  = errors.New("klaviyo takes no such request")
 )
 
 // do sends one request: a GET of target (a path and query) or, with body,
@@ -2145,7 +2395,7 @@ func klaviyoRefusal(status int, body []byte, path string) error {
 	}
 	switch {
 	case status == http.StatusBadRequest && len(details) > 0:
-		return refused(nil, "Klaviyo refused Helix's request for %s: %s", path, strings.Join(details, "; "))
+		return refused(errKlaviyoInvalid, "Klaviyo refused Helix's request for %s: %s", path, strings.Join(details, "; "))
 	case len(details) > 0:
 		return refused(nil, "Klaviyo returned HTTP %d for %s: %s; try again", status, path, strings.Join(details, "; "))
 	}
@@ -2232,6 +2482,16 @@ func (c *klaviyoClient) list(ctx context.Context, path string, query url.Values,
 	}
 	for target != "" {
 		p, err := c.page(ctx, target)
+		// An events page can time out after hours of paging. Retry that page
+		// once while the sync still has time, keeping its cursor and pacing.
+		if path == "/api/events" && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(retryBackoff(0, "")):
+			}
+			p, err = c.page(ctx, target)
+		}
 		if err != nil {
 			return err
 		}
@@ -2294,6 +2554,30 @@ func (c *klaviyoClient) report(ctx context.Context, path, typ string, attributes
 		}
 	}
 	return nil
+}
+
+// messageReport is report for a campaign or flow report, attributes asking
+// for klaviyoStatistics. Once Klaviyo refuses a path's first page with
+// klaviyoAddedStatistics, the client asks that path without them, so the
+// refusal spends one of the account's daily reports, not one a window; their
+// columns are then null.
+func (c *klaviyoClient) messageReport(ctx context.Context, path, typ string, attributes map[string]any, each func(klaviyoReport) error) error {
+	if !c.unadded[path] {
+		answered := false
+		err := c.report(ctx, path, typ, attributes, func(page klaviyoReport) error {
+			answered = true
+			return each(page)
+		})
+		if answered || !errors.Is(err, errKlaviyoInvalid) {
+			return err
+		}
+		log.From(ctx).Warn("klaviyo: a report refused the added statistics; reading it without them", "path", path, "error", err)
+		c.unadded[path] = true
+	}
+	attributes = maps.Clone(attributes)
+	attributes["statistics"] = slices.DeleteFunc(slices.Clone(attributes["statistics"].([]string)),
+		func(name string) bool { return slices.Contains(klaviyoAddedStatistics, name) })
+	return c.report(ctx, path, typ, attributes, each)
 }
 
 // post reads one page of path, a POST that only reads, into out.
@@ -2481,6 +2765,11 @@ func klaviyoProfileRow(r klaviyoResource) map[string]any {
 		"sms_consent": klaviyoValue(a, "subscriptions", "sms", "marketing", "consent"), "properties": a["properties"],
 		"sms_consent_timestamp":     klaviyoValue(a, "subscriptions", "sms", "marketing", "consent_timestamp"),
 		"can_receive_sms_marketing": klaviyoValue(a, "subscriptions", "sms", "marketing", "can_receive_sms_marketing")}
+	// Keep the column visible in dense rows even when the provider omits it.
+	row["email_double_optin"] = nil
+	if doubleOptin, ok := emailMarketing["double_optin"].(bool); ok {
+		row["email_double_optin"] = doubleOptin
+	}
 	for _, name := range []string{"historic_clv", "predicted_clv", "total_clv", "historic_number_of_orders", "predicted_number_of_orders",
 		"average_order_value", "average_days_between_orders", "churn_probability", "expected_date_of_next_order"} {
 		row[name] = klaviyoValue(a, "predictive_analytics", name)
@@ -2530,7 +2819,8 @@ func klaviyoCampaignRow(r klaviyoResource) map[string]any {
 		"send_timezone":                       klaviyoValue(a, "definition", "send_settings", "send_timezone"),
 		"exit_condition_enabled":              klaviyoValue(a, "definition", "send_settings", "exit_condition_enabled"),
 		"exit_condition_conversion_metric_id": klaviyoValue(a, "definition", "send_settings", "exit_condition_conversion_metric_id"),
-		"created_at":                          a["created_at"], "updated_at": a["updated_at"]}
+		"created_at":                          a["created_at"], "updated_at": a["updated_at"],
+		"description": klaviyoValue(a, "definition", "description")}
 }
 
 func klaviyoAudienceRow(campaign string, r klaviyoResource) map[string]any {
@@ -2549,16 +2839,28 @@ func klaviyoMessageRow(r klaviyoResource) map[string]any {
 		"is_tracking_opens":  klaviyoValue(a, "definition", "tracking_options", "is_tracking_opens"),
 		"is_tracking_clicks": klaviyoValue(a, "definition", "tracking_options", "is_tracking_clicks"),
 		"is_add_utm":         klaviyoValue(a, "definition", "tracking_options", "is_add_utm"),
-		"created":            a["created"], "updated": a["updated"]}
+		"created":            a["created"], "updated": a["updated"],
+		"recipient_percentage":      klaviyoValue(a, "definition", "send_options", "recipient_percentage"),
+		"send_times":                klaviyoValue(a, "definition", "send_options", "send_times"),
+		"is_ignoring_unsubscribes":  klaviyoValue(a, "definition", "send_options", "is_ignoring_unsubscribes"),
+		"tracking_params":           klaviyoValue(a, "definition", "tracking_options", "tracking_params"),
+		"ab_test_winner_metric":     klaviyoValue(a, "definition", "ab_test", "winner_metric"),
+		"ab_test_winner_percentage": klaviyoValue(a, "definition", "ab_test", "winner_percentage"),
+		"ab_test_winner_wait_hours": klaviyoValue(a, "definition", "ab_test", "winner_wait_hours")}
 }
 
 func klaviyoVariationRow(message string, r klaviyoResource) map[string]any {
 	a := r.Attributes
 	detail := func(name string) any { return klaviyoValue(a, "definition", "details", name) }
-	return map[string]any{"id": r.ID, "message_id": message, "name": klaviyoValue(a, "definition", "name"), "channel": detail("channel"),
+	row := map[string]any{"id": r.ID, "message_id": message, "name": klaviyoValue(a, "definition", "name"), "channel": detail("channel"),
 		"subject": detail("subject"), "preview_text": detail("preview_text"), "from_email": detail("from_email"),
 		"from_label": detail("from_label"), "template_id": detail("template_id"), "body": detail("body"),
 		"created": a["created"], "updated": a["updated"]}
+	for _, spec := range klaviyoVariationDetails {
+		name, _, _ := strings.Cut(spec, ":")
+		row[name] = detail(name)
+	}
+	return row
 }
 
 func klaviyoFlowRow(r klaviyoResource) map[string]any {
