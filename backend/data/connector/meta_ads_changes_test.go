@@ -23,8 +23,9 @@ func (c *metaChanges) Upsert(table string, row map[string]any) error {
 func (c *metaChanges) UpsertJSON(table string, _ []byte) error {
 	return errors.New("unexpected encoded upsert to " + table)
 }
-func (c *metaChanges) Delete(table string, _ map[string]any) error {
-	return errors.New("unexpected delete from " + table)
+func (c *metaChanges) Delete(table string, key map[string]any) error {
+	c.ops = append(c.ops, "delete "+table+" "+key["ad_id"].(string)+" "+key["date"].(string))
+	return nil
 }
 func (c *metaChanges) DeleteWhere(table, _ string, _ any) error {
 	return errors.New("unexpected delete from " + table)
@@ -74,6 +75,23 @@ func TestMetaAdsChanges(t *testing.T) {
 		}
 		if string(next) != string(cursor("2026-12-14", "ad_insights_daily")) {
 			t.Fatalf("next = %s", next)
+		}
+	})
+	// A stored row of a day Meta now returns with nothing in it goes, whether
+	// it held nothing itself or conversions Meta took back.
+	t.Run("deletes an ad's day with no delivery and no actions", func(t *testing.T) {
+		f, k := setup(t)
+		f.insights = []map[string]any{metaInsight("2026-12-10", "", metaNothing(nil)), metaInsight("2026-12-11", "", nil),
+			metaInsight("2026-12-12", "", metaNothing(map[string]any{"actions": metaPurchase("1")})),
+			metaInsight("2026-12-13", "country", metaNothing(map[string]any{"country": "DE"}))}
+		var w metaChanges
+		if _, err := k.Changes(ctx, src, []Table{{Name: "ad_insights_daily"}, {Name: "ad_insights_country_daily"}},
+			cursor("2026-12-13", "ad_insights_daily", "ad_insights_country_daily"), &w); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"delete ad_insights_daily a1 2026-12-10", "upsert ad_insights_daily a1 2026-12-11", "upsert ad_insights_daily a1 2026-12-12",
+			"upsert ad_insights_country_daily a1 2026-12-13"}; !slices.Equal(w.ops, want) {
+			t.Fatalf("ops %v", w.ops)
 		}
 	})
 	t.Run("reads from the day before an older cursor's", func(t *testing.T) {

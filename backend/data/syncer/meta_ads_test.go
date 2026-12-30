@@ -34,6 +34,14 @@ type metaAdsBusiness struct {
 	pixels   map[string][]string
 	// fail is the breakdowns of the reports that fail to start, "" none.
 	fail string
+	// hang is the start of a report ("<breakdowns>|<since>") whose rows
+	// never come, once: stop is called instead.
+	hang string
+	stop func()
+	// actions are the actions of a day's rows in place of a purchase, and
+	// none the days Meta returns with no delivery.
+	actions map[string]string
+	none    map[string]bool
 	// denyField is refused with denial wherever a request asks for it, or of denyPath alone.
 	denyField, denial, denyPath string
 	name                        string // every object's, a name of its own when empty
@@ -99,13 +107,26 @@ func (b *metaAdsBusiness) serve(t *testing.T) string {
 			form := b.runs[n-7001]
 			var span struct{ Since, Until string }
 			_ = json.Unmarshal([]byte(form.Get("time_range")), &span)
+			if b.hang != "" && strings.HasPrefix(form.Get("breakdowns")+"|"+span.Since, b.hang) {
+				b.hang = ""
+				b.stop()
+				<-r.Context().Done()
+				return
+			}
 			var rows []string
 			for _, day := range slices.Sorted(maps.Keys(b.spend)) {
 				if day < span.Since || day > span.Until {
 					continue
 				}
+				impressions, actions := "100", `{"action_type":"omni_purchase","value":"2","7d_click":"2"}`
+				if a, ok := b.actions[day]; ok {
+					actions = a
+				}
+				if b.none[day] {
+					impressions = "0"
+				}
 				row := fmt.Sprintf(`"account_id":"1","campaign_id":"c1","adset_id":"s1","ad_id":"a1","date_start":%q,"date_stop":%q,`+
-					`"spend":%q,"impressions":"100","actions":[{"action_type":"omni_purchase","value":"2","7d_click":"2"}]`, day, day, b.spend[day])
+					`"spend":%q,"impressions":%q,"actions":[%s]`, day, day, b.spend[day], impressions, actions)
 				switch form.Get("breakdowns") {
 				case "age,gender":
 					row += `,"age":"25-34","gender":"female"`
