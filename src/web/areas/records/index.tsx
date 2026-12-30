@@ -327,8 +327,9 @@ export function RecordsPage() {
         }
       />,
     );
-  // The rows of a type the URL names stand without the counts.
-  if (counts.error && !(asked && page.data)) {
+  // The rows of a type the URL names stand without the counts, and are
+  // waited for while they are read.
+  if (counts.error && !(asked && (page.data || page.isFetching))) {
     const paused = pausedOf(counts.error);
     if (paused) return frame(<DatabasePaused failure={paused} />);
     const f = failureText(counts.error);

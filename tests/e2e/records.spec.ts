@@ -514,4 +514,30 @@ test("reads a named type's first page beside its counts", async ({ page }) => {
   release();
   await expect(invoices).toHaveText("Invoice65");
   await expect(firstRow(page, "Invoice")).toBeVisible();
+
+  // Counts that fail first say nothing in the rows' place while those are
+  // read, nor once they are in.
+  await page.unrouteAll();
+  let rows = () => {};
+  const heldRows = new Promise<void>((resolve) => (rows = resolve)),
+    asked: string[] = [];
+  await page.route("**/databases:query-read", async (route) => {
+    const name = readName(route.request());
+    asked.push(name);
+    if (name !== "foundry_record_counts") {
+      await heldRows;
+      return route.continue();
+    }
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ code: 7, message: "permission denied" }),
+    });
+  });
+  await page.goto(`${X}/records?type=Invoice`);
+  await expect(invoices).toHaveText("Invoice—");
+  expect(asked.length).toBeGreaterThan(1);
+  await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  rows();
+  await expect(firstRow(page, "Invoice")).toBeVisible();
 });
