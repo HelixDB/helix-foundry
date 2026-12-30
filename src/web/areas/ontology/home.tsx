@@ -61,6 +61,7 @@ import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology, useOntologySetup } from "./scope";
 import { ReadyToReview, SetupFlow } from "./setup";
 import { useSources } from "./sources";
+import { SchemaSkeleton } from "./suggested-ontology";
 import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
 import { VersionsSection } from "./versions";
 import { errorText } from "../../api";
@@ -198,7 +199,7 @@ function SharedOntologyHome() {
           }
         />
       ) : (
-        <SkeletonText lines={6} />
+        <SchemaSkeleton />
       )}
     </Page>
   );
@@ -292,7 +293,10 @@ function OntologyOverview() {
     ...ontologyQueries.generation(id, o, v?.generationId || ""),
     enabled: !!v?.generationId,
   });
-  const sources = useSources(generation.data?.generation?.tables);
+  const sources = useSources(
+    generation.data?.generation?.tables,
+    generation.isLoading,
+  );
   // `?reload=<name>` (a subgraph row's Reload, the version page's link)
   // opens the header's Load dialog on Reload subgraphs, once the loads and
   // the current version are read.
@@ -423,7 +427,7 @@ function OntologyOverview() {
         <ReviewNotice key={o} />
         {current.data && <RefreshFailed query={current} />}
         {currentId && current.isPending ? (
-          <SkeletonText lines={6} />
+          <SchemaSkeleton />
         ) : currentId && !current.data ? (
           <EmptyState
             icon={Shapes}
@@ -463,10 +467,11 @@ function OntologyOverview() {
             />
           </section>
         ) : (
+          // No current version: its setup comes, not a schema.
           !setup && <SkeletonText lines={6} />
         )}
         <VersionsSection />
-        <LoadsSection />
+        <LoadsSection placed={settled} />
       </div>
     </Page>
   );

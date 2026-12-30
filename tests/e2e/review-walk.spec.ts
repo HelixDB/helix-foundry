@@ -772,6 +772,53 @@ test("members read the cards, with Next and the reading keys, but no choices", a
   await expect(heading(page)).toContainText(first);
 });
 
+test("starts on the cards to decide while the FYI lane is still read, and ends only after it", async ({
+  page,
+}) => {
+  await mock.configure({ loadStepMs: 200, documentLinked: "legal_form" });
+  await signIn(page);
+  await uploadAndLoadContract(page, [file("variant.md", HEDGED)]);
+  // Holds the FYI lane's reads until the returned function is called.
+  const hold = async () => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.route(/\/review-cards\?.*LANE_FYI/, async (route: Route) => {
+      await held;
+      await route.continue();
+    });
+    return release;
+  };
+  const released = await hold();
+  await page.goto(`${O}/review`);
+  await expect(heading(page)).toBeVisible();
+  const first = await heading(page).textContent();
+  // FYI says nothing of itself until it is read, and the walk no end.
+  await expect(lane(page, "FYI")).toHaveText("FYI");
+  await expect(progress(page)).toContainText("+");
+  await lane(page, "FYI").click();
+  await expect(page.getByRole("status", { name: "Loading" })).toBeVisible();
+  await lane(page, "Decide").click();
+  // Read, it joins the walk beside the card shown.
+  released();
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*\d/);
+  await expect(progress(page)).not.toContainText("+");
+  await expect(heading(page)).toHaveText(first!);
+
+  // Past its last card the walk reads on, and draws no spot check.
+  const release = await hold();
+  await page.reload();
+  await expect(heading(page)).toHaveText(first!);
+  await expect(progress(page)).toContainText("+");
+  const done = page.locator(".rv-done"),
+    checks = page.getByRole("heading", { level: 3, name: "Spot checks" });
+  while (!(await done.isVisible())) await page.keyboard.press("s");
+  await expect(checks).toHaveCount(0);
+  release();
+  await expect(checks).toBeVisible();
+  await expect(done).toBeVisible();
+});
+
 test("FYI holds a name the model linked, with Undo link", async ({ page }) => {
   await walk(page, [file("variant.md", HEDGED)], {
     documentLinked: "adjudicated",
@@ -794,6 +841,53 @@ test("FYI holds a name the model linked, with Undo link", async ({ page }) => {
   await expect(
     linked.getByText("Decision saved. The next load applies it."),
   ).toBeVisible();
+});
+
+test("the FYI lane stays as it is while its cards are read again", async ({
+  page,
+}) => {
+  await walk(
+    page,
+    [
+      file("variant.md", HEDGED),
+      file("copied.md", "# Copied\n\nUmbrella Holdings was copied here too.\n"),
+    ],
+    { documentLinked: "adjudicated" },
+  );
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*3/);
+  await lane(page, "FYI").click();
+  const links = page
+    .getByRole("list", { name: "For information" })
+    .getByRole("listitem")
+    .filter({ hasText: "Umbrella Holdings" });
+  await expect(links).toHaveCount(3);
+  await links
+    .first()
+    .getByRole("button", { name: "Undo link", exact: true })
+    .click();
+  await expect(
+    links.first().getByText("Decision saved. The next load applies it."),
+  ).toBeVisible();
+  // A stale card has every card read again: the lane, now without the one
+  // settled, waits for a read of its own.
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(/databases:query-read/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await mock.configure({ settleRefusals: 1 });
+  await lane(page, "Decide").click();
+  const fyi = page.waitForResponse(/review-cards\?.*LANE_FYI/),
+    read = page.waitForRequest(/databases:query-read/);
+  await choiceButtons(page).filter({ hasText: "Approve" }).click();
+  await fyi;
+  await read;
+  await lane(page, "FYI").click();
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*3/);
+  await expect(links).toHaveCount(3);
+  release();
+  await expect(links).toHaveCount(3);
 });
 
 test("F asks Founder: the dock opens composed, and nothing is sent; keys typed there, in a dialog or on a button are theirs", async ({

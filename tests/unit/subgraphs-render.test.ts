@@ -685,11 +685,12 @@ describe("a version's graph", () => {
     name: string | null = null,
     url = "/ontology/ont_1/versions/ver_1?tab=graph",
     grantee = false,
+    sources = SOURCES,
   ) =>
     render(
       createElement(GraphView, {
         graph: agentGraph(bundle ?? whole),
-        sources: SOURCES,
+        sources,
         versionId: "ver_1",
         tab: "types",
         bundle,
@@ -709,6 +710,18 @@ describe("a version's graph", () => {
     expect(view(whole)).toBe(TODAY);
     // A stray `?subgraph=` changes nothing of it.
     expect(view(whole, "core")).toBe(TODAY);
+  });
+
+  it("counts the tables while their names load, and names no source", () => {
+    const html = view(whole, null, undefined, false, {
+      ...(SOURCES as object),
+      pending: true,
+    } as never);
+    expect(html).toContain("2 tables from <span");
+    expect(html).toContain('<span class="so-sr">sources</span>, condensed');
+    expect(html).toContain("<strong>3 types</strong> and 2 links");
+    expect(html).not.toContain("1 source");
+    expect(html).not.toContain("so-logo");
   });
 
   it("counts a split version's subgraphs and bridges, with no line of tables", () => {
