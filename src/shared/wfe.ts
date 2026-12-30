@@ -1383,7 +1383,7 @@ export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
   tables?: string[];
-  // Also read the PDF of each voucher and invoice as a document.
+  // Also read the PDF of each voucher and each sent invoice as a document.
   files?: boolean;
 };
 /**
@@ -2216,6 +2216,20 @@ export type Connector = {
   slackStatus?: ConnectorSlackStatus | null;
   // Where change data capture reads from; set once a CDC sync has run.
   cdcStatus?: ConnectorCDCStatus | null;
+  // Documents its last syncs could not read, until one does.
+  missedDocuments?: ConnectorMissedDocuments[];
+};
+
+/**
+ * v1ConnectorMissedDocuments: how many of one stream's documents a
+ * connector's syncs could not read, for one reason.
+ */
+export type ConnectorMissedDocuments = {
+  // As in FoundryDocumentSetConnector.stream.
+  stream?: string;
+  count?: number;
+  // In words that follow "couldn't be read: ".
+  reason?: string;
 };
 
 /** v1ConnectorCDCStatus: a CDC connector's place in its database's log. */

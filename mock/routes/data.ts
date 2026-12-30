@@ -44,7 +44,11 @@ import {
   type Membership,
 } from "../state";
 import { isFoundryMax, isFoundryPro, proRequired } from "./billing";
-import { dropConnectorDocuments, writeConnectorDocuments } from "./documents";
+import {
+  dropConnectorDocuments,
+  missedDocuments,
+  writeConnectorDocuments,
+} from "./documents";
 import {
   GITHUB_APP_INSTALL_URL,
   MAX_ROWS_PER_TABLE,
@@ -1351,6 +1355,7 @@ function toConnector(c: StoredConnector): Connector {
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
     cdcStatus: cdcStatusOf(c),
+    missedDocuments: missedDocuments(c.id),
   };
 }
 

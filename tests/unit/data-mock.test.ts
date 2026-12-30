@@ -1968,6 +1968,35 @@ describe("testing and creating", () => {
         call("GET", `${base()}/connectors/${chosen.id}`),
       ).connector.tables!.map((t) => t.name),
     ).toEqual(["voucher_positions", "vouchers"]);
+
+    // Files sevdesk refuses are counted until a sync reads them; those of a
+    // stream turned off are not.
+    const filed = create({
+      sevdesk: { apiKey: token("beef"), files: true },
+    });
+    const missedAfter = (config?: object) => {
+      if (config)
+        ok(
+          call("PATCH", `${base()}/connectors/${filed.id}`, {
+            config: { sevdesk: config },
+          }),
+        );
+      // Refused where the save queued one itself.
+      call("POST", `${base()}/connectors/${filed.id}:sync`, {});
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${filed.id}`),
+      ).connector.missedDocuments;
+    };
+    const reason = "sevdesk refused the download or sent nothing";
+    expect(filed.missedDocuments).toEqual([]);
+    expect(missedAfter()).toEqual([
+      { stream: "voucher_files", count: 2, reason },
+      { stream: "invoice_files", count: 2, reason },
+    ]);
+    expect(missedAfter({ apiKey: token("beef"), files: false })).toEqual([]);
+    expect(missedAfter({ apiKey: token("beef"), files: true })).toHaveLength(2);
+    expect(missedAfter({ apiKey: token(), files: true })).toEqual([]);
   });
 
   it("checks a DealHub host and token, lists its quotes, and says what a token can't read", () => {

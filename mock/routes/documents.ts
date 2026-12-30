@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   ConnectorKindName,
+  ConnectorMissedDocuments,
   CreateDocumentResponse,
   CreateDocumentSetRequest,
   DeleteDocumentSetResponse,
@@ -305,12 +306,13 @@ type StoredSet = {
   createdAt: string;
   // The connector and stream whose documents it holds, and the stream's
   // keepNewest (MockStream), with how many documents its last sync left out
-  // at the limit; none for a set a person made.
+  // at the limit and those it couldn't read; none for a set a person made.
   connector?: {
     connectorId: string;
     stream: string;
     keepNewest?: number;
     overCap?: number;
+    missed?: ConnectorMissedDocuments[];
   };
 };
 // In creation order: oldest first.
@@ -1192,6 +1194,12 @@ function documentName(title: string, externalId: string) {
   return clean(title) || clean(externalId);
 }
 
+/** The documents a connector's last syncs couldn't read, by stream. */
+export const missedDocuments = (connectorId: string) =>
+  [...sets.values()].flatMap((s) =>
+    s.connector?.connectorId === connectorId ? s.connector.missed || [] : [],
+  );
+
 /**
  * Writes what a connector's sync read into its sets, as the WFE's syncer
  * publishes a full read. Each stream has a set of its own, made at its
@@ -1199,7 +1207,8 @@ function documentName(title: string, externalId: string) {
  * writes it says them again), which keeps the
  * first `documentsPerStream` documents offered (the newest; an id offered
  * again counts once), or the stream's keepNewest, and counts the rest
- * (overCap; none for a stream turned off). One held at the same
+ * (overCap; none for a stream turned off). One the source gives no file of
+ * (missed) is counted, and what is held of it kept. One held at the same
  * version is kept, and in a keepNewest stream takes the offered time, so a
  * piece sent again as it was moves up in place; a new version with the same
  * text changes it in place; new text is a new document that replaces it;
@@ -1267,6 +1276,7 @@ export function writeConnectorDocuments(
     const kept = new Set<string>(),
       added: StoredDocument[] = [];
     let over = 0;
+    const missed = new Map<string, number>();
     for (const doc of offered || []) {
       if (kept.has(doc.externalId)) continue;
       if (kept.size >= max) {
@@ -1277,6 +1287,10 @@ export function writeConnectorDocuments(
       const was = held.get(doc.externalId);
       if (was?.source?.version === doc.version) {
         if (stream.keepNewest) was.source.at = doc.at;
+        continue;
+      }
+      if (doc.missed) {
+        missed.set(doc.missed, (missed.get(doc.missed) || 0) + 1);
         continue;
       }
       const bytes = Buffer.isBuffer(doc.text)
@@ -1312,6 +1326,11 @@ export function writeConnectorDocuments(
       added.push(d);
     }
     set.connector!.overCap = over;
+    set.connector!.missed = [...missed].map(([reason, count]) => ({
+      stream: stream.name,
+      count,
+      reason,
+    }));
     for (const [externalId, d] of held)
       if (!kept.has(externalId)) removeSourceDocument(d);
     const readers = workspaceOntologies(workspaceId).sort(
