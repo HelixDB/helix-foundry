@@ -12,6 +12,8 @@ func TestMetaAdsImageVersions(t *testing.T) {
 		winner string
 	}{
 		{"newer_first", []string{"2025-01-01T01:00:00Z", "2025-01-01T00:00:00Z"}, "first"},
+		{"different_hash", []string{"2025-01-01T00:00:00Z", "2025-01-01T01:00:00Z"}, "first"},
+		{"different_account", []string{"2025-01-01T00:00:00Z", "2025-01-01T01:00:00Z"}, "first"},
 		{"newer_last", []string{"2025-01-01T00:00:00Z", "2025-01-01T01:00:00Z"}, "last"},
 		{"equal_instant_first", []string{"2025-01-01T00:00:00Z", "2025-01-01T01:00:00+0100"}, "first"},
 		{"unreadable_published", []string{"invalid", "2025-01-01T01:00:00Z"}, "first"},
@@ -21,7 +23,14 @@ func TestMetaAdsImageVersions(t *testing.T) {
 			f := newMetaFake(t)
 			for i, created := range tc.times {
 				label := []string{"first", "last"}[i]
-				f.objects["1/adimages"] = append(f.objects["1/adimages"], map[string]any{"id": "image-1", "account_id": "1", "hash": "h1", "created_time": created, "url_128": label})
+				account, hash := "1", "h1"
+				if i == 1 && tc.name == "different_hash" {
+					hash = "h2"
+				}
+				if i == 1 && tc.name == "different_account" {
+					account = "2"
+				}
+				f.objects["1/adimages"] = append(f.objects["1/adimages"], map[string]any{"id": "image-1", "account_id": account, "hash": hash, "created_time": created, "url_128": label})
 			}
 			// Unkeyed distinct rows reach the writer unchanged, as they did on dev.
 			f.objects["1/adimages"] = append(f.objects["1/adimages"], map[string]any{"account_id": "1", "url_128": "unkeyed-a"}, map[string]any{"account_id": "1", "url_128": "unkeyed-b"})
