@@ -228,7 +228,7 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 	for _, c := range list {
 		if req.GetNeedsSignIn() {
 			if c.Account != nil && c.Account.Broken != nil {
-				pc, err := s.connectorBase(ctx, c)
+				pc, err := s.connectorBase(ctx, c, true)
 				if err != nil {
 					return nil, err
 				}
@@ -236,7 +236,7 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 			}
 			continue
 		}
-		pc, err := s.connectorToProto(ctx, c)
+		pc, err := s.connectorToProto(ctx, c, true)
 		if err != nil {
 			return nil, err
 		}
@@ -756,13 +756,16 @@ func connectorName(raw string) (string, error) {
 }
 
 // connectorBase is a connector as stored, with its account: no schedule,
-// tables or syncs, so it reads no plan.
-func (s *Service) connectorBase(ctx context.Context, c *foundrymodel.Connector) (*foundryv1.Connector, error) {
+// tables or syncs, so it reads no plan. Listings may omit the config
+// for stored kinds this server does not recognize.
+func (s *Service) connectorBase(ctx context.Context, c *foundrymodel.Connector, allowUnknownKind bool) (*foundryv1.Connector, error) {
 	cfg, err := configToProto(c.Kind, c.Config)
-	if err != nil {
+	if err != nil && (!allowUnknownKind || !errors.Is(err, errUnknownConnectorKind)) {
 		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", c.ID, err)
 	}
-	withExcluded(cfg, c.ExcludedTables)
+	if cfg != nil {
+		withExcluded(cfg, c.ExcludedTables)
+	}
 	return &foundryv1.Connector{
 		Id: c.ID, WorkspaceId: c.WorkspaceID, Kind: c.Kind, Name: c.Name, Config: cfg, SecretHint: c.SecretHint,
 		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt), Account: s.accountToProto(ctx, c),
@@ -772,8 +775,8 @@ func (s *Service) connectorBase(ctx context.Context, c *foundrymodel.Connector) 
 // connectorToProto adds the connector's schedule, synced tables and newest
 // sync. A pushed kind's table (an event source's) is followed on every plan,
 // and it syncs when rows arrive rather than on an interval.
-func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connector) (*foundryv1.Connector, error) {
-	out, err := s.connectorBase(ctx, c)
+func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connector, allowUnknownKind bool) (*foundryv1.Connector, error) {
+	out, err := s.connectorBase(ctx, c, allowUnknownKind)
 	if err != nil {
 		return nil, err
 	}
@@ -935,7 +938,7 @@ func cdcStatusToProto(cursor json.RawMessage) *foundryv1.ConnectorCDCStatus {
 }
 
 func (s *Service) connectorResponse(ctx context.Context, c *foundrymodel.Connector, d *connector.Discovery) (*foundryv1.ConnectorResponse, error) {
-	pc, err := s.connectorToProto(ctx, c)
+	pc, err := s.connectorToProto(ctx, c, false)
 	if err != nil {
 		return nil, err
 	}
