@@ -67,7 +67,8 @@ type shopifyColumn struct {
 	name, typ, path, sel string
 	get                  func(n shopifyNode) any
 	// scope is an access scope the column needs besides its table's: the
-	// query leaves it out, and it is null, when the app lacks it.
+	// query leaves it out, and it is null, when the app lacks it. Of several,
+	// separated by spaces, any one will do.
 	scope string
 }
 
@@ -251,7 +252,7 @@ func (t shopifyTable) selection(granted func(scope string) bool) string {
 	var extra []string
 	for _, c := range t.columns {
 		switch {
-		case c.scope != "" && !granted(c.scope):
+		case c.scope != "" && !slices.ContainsFunc(strings.Fields(c.scope), granted):
 		case c.sel == "-":
 		case c.sel != "":
 			extra = append(extra, c.sel)
@@ -501,6 +502,37 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("supplier_sku", "supplierSku"), shopifyStr("title", "title"), shopifyStr("variant_title", "variantTitle"),
 			shopifyNum("quantity", "totalQuantity"), shopifyStr("unit_cost", "unitCost.amount"),
 			shopifyStr("total_cost", "totalCost.amount")}},
+	// Shopify's receivedQuantity is left out: it counts rejected and canceled
+	// units too. The shipments' lines tell them apart.
+	{name: "inventory_transfers", fks: []ForeignKey{foreignKey("origin_location_id", "locations", "id"),
+		foreignKey("destination_location_id", "locations", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyStr("status", "status"),
+			shopifyStr("reference_name", "referenceName"), shopifyRaw("tags", "tags"),
+			shopifyStr("created_at", "createdAt"), shopifyStr("date_created", "dateCreated"),
+			{name: "origin_location_id", typ: "string", path: "origin.location.id", scope: "read_locations"},
+			shopifyStr("origin_name", "origin.name"),
+			{name: "destination_location_id", typ: "string", path: "destination.location.id", scope: "read_locations"},
+			shopifyStr("destination_name", "destination.name"), shopifyNum("quantity", "totalQuantity")}},
+	{name: "inventory_transfer_lines", fks: []ForeignKey{foreignKey("transfer_id", "inventory_transfers", "id"),
+		foreignKey("inventory_item_id", "inventory_items", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("transfer_id"), shopifyTransferItem,
+			shopifyStr("title", "title"), shopifyStr("created_at", "createdAt"), shopifyNum("quantity", "totalQuantity"),
+			shopifyNum("shipped_quantity", "shippedQuantity"), shopifyNum("shippable_quantity", "shippableQuantity"),
+			shopifyNum("processable_quantity", "processableQuantity"),
+			shopifyNum("picked_for_shipment_quantity", "pickedForShipmentQuantity")}},
+	{name: shopifyShipmentLines, fks: []ForeignKey{foreignKey("transfer_id", "inventory_transfers", "id"),
+		foreignKey("inventory_item_id", "inventory_items", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("shipment_id"),
+			{name: "transfer_id", typ: "string", path: "parent.__parentId", sel: "-"},
+			{name: "shipment_name", typ: "string", path: "parent.name", sel: "-"},
+			{name: "shipment_status", typ: "string", path: "parent.status", sel: "-"},
+			{name: "shipped_at", typ: "string", path: "parent.dateShipped", sel: "-"},
+			{name: "arrives_at", typ: "string", path: "parent.tracking.arrivesAt", sel: "-"},
+			{name: "received_at", typ: "string", path: "parent.dateReceived", sel: "-"},
+			shopifyTransferItem, shopifyStr("created_at", "createdAt"),
+			shopifyNum("quantity", "quantity"), shopifyNum("accepted_quantity", "acceptedQuantity"),
+			shopifyNum("rejected_quantity", "rejectedQuantity"), shopifyNum("canceled_quantity", "canceledQuantity"),
+			shopifyNum("unreceived_quantity", "unreceivedQuantity")}},
 	{name: "locations",
 		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyBool("is_active", "isActive"),
 			shopifyBool("fulfills_online_orders", "fulfillsOnlineOrders"), shopifyStr("country_code", "address.countryCode"),

@@ -78,6 +78,13 @@ type shopifyFakeStore struct {
 	// balances is the Shopify Payments balance list, which grants
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
+	// shipmentLines are those of one inventory transfer's shipment, JSONL,
+	// which grants the transfer scopes; "" is an app without them, " " a
+	// shipment without any.
+	shipmentLines string
+	// lostShipmentLines are counted by the shipments' bulk reads, though
+	// their files lack them.
+	lostShipmentLines int
 	// giftCards are the transactions of one gift card, JSONL, which grants
 	// the gift card scopes; "" is an app without them, " " a card without any.
 	giftCards string
@@ -205,6 +212,15 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 			line(`{"__typename":"Product","id":"gid://shopify/Product/%d","title":%q,"updatedAt":%q}`, n, o.name, at(o))
 			line(`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/%d","__parentId":"gid://shopify/Product/%d"}`, n, n)
 		})
+	case strings.HasPrefix(query, "{ inventoryTransfers") && strings.Contains(query, "shipments"):
+		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1"}`)
+		line(`{"__typename":"InventoryShipment","id":"gid://shopify/InventoryShipment/1","status":"IN_TRANSIT","__parentId":"gid://shopify/InventoryTransfer/1"}`)
+		if s.shipmentLines != " " {
+			line("%s", s.shipmentLines)
+		}
+	case strings.HasPrefix(query, "{ inventoryTransfers"):
+		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1","totalQuantity":10}`)
+		line(`{"__typename":"InventoryTransferLineItem","id":"gid://shopify/InventoryTransferLineItem/1","totalQuantity":10,"__parentId":"gid://shopify/InventoryTransfer/1"}`)
 	case strings.HasPrefix(query, "{ giftCards"):
 		line(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/1","balance":{"amount":"20.00","currencyCode":"EUR"}}`)
 		if strings.Contains(query, "transactions") && s.giftCards != " " {
@@ -251,6 +267,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			}
 			if s.balances != "" {
 				data += `,{"handle":"read_shopify_payments_accounts"}`
+			}
+			if s.shipmentLines != "" {
+				data += `,{"handle":"read_inventory_transfers"},{"handle":"read_inventory_shipments"}`
 			}
 			if s.giftCards != "" {
 				data += `,{"handle":"read_gift_cards"},{"handle":"read_gift_card_transactions"}`
@@ -309,6 +328,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
 			data = `{"customers":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Page($after: String) { inventoryTransfers(first: 1, "):
+			data = `{"inventoryTransfers":{"edges":[]}}`
 		case strings.HasPrefix(q, "query OrdersCount"):
 			if answer := s.counts; answer != nil {
 				s.mu.Unlock()
@@ -352,7 +373,10 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 				}
 			}
 			objects := strings.Count(file, "\n")
-			if strings.Contains(file, "\"GiftCard") {
+			if strings.Contains(file, `"InventoryShipment"`) {
+				objects += s.lostShipmentLines
+			}
+			if strings.Contains(file, `"GiftCard`) {
 				objects += s.lostTransactions
 			}
 			address := "null"
@@ -1613,6 +1637,68 @@ func TestShopifyBalancesFailAlone(t *testing.T) {
 			alone("sync-3", 3)
 			if got := f.snapshotRows(t, table); len(held) != 1 || !slices.Equal(got, held) {
 				t.Fatalf("balances = %v, want %v kept", got, held)
+			}
+		})
+	}
+}
+
+// TestShopifyShipmentLinesFailAlone runs inventory transfers through the
+// syncer: shipment lines that can't be read keep their last rows while the
+// orders and transfers publish, and ones that didn't change leave no change.
+func TestShopifyShipmentLinesFailAlone(t *testing.T) {
+	const table = "inventory_shipment_lines"
+	const received = `{"__typename":"InventoryShipmentLineItem","id":"gid://shopify/InventoryShipmentLineItem/1",` +
+		`"quantity":10,"acceptedQuantity":4,"__parentId":"gid://shopify/InventoryShipment/1"}`
+	unread := strings.Replace(received, "InventoryShipment/1", "InventoryShipment/2", 1)
+	// A line the failing reads write first, told apart from the held one.
+	changed := strings.NewReplacer("LineItem/1", "LineItem/2", `"acceptedQuantity":4`, `"acceptedQuantity":7`).Replace(received)
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, shipmentLines: unread}
+			f := shopifyFixture(t, code, s)
+			set := func(lines string, order int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.shipmentLines, s.orders[order] = lines, shopifyObject{fmt.Sprint("#100", order), time.Now()}
+			}
+			alone := func(id string, orders int64) {
+				t.Helper()
+				_, err := f.syncer.Run(context.Background(), newSync(id))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table) {
+					t.Fatalf("%s: %+v", id, fl)
+				}
+				if got := f.store.tables["orders"].RowCount; got != orders {
+					t.Fatalf("%s: orders = %d rows, want %d", id, got, orders)
+				}
+				for _, name := range []string{"inventory_transfers", "inventory_transfer_lines"} {
+					if got := f.snapshotRows(t, name); len(got) != 1 {
+						t.Fatalf("%s: %s = %v, want one row", id, name, got)
+					}
+				}
+			}
+			alone("sync-1", 1)
+			set(received, 2)
+			f.run(t, "sync-2")
+			held := f.snapshotRows(t, table)
+			if len(held) != 1 || !strings.Contains(held[0], "gid://shopify/InventoryTransfer/1") {
+				t.Fatalf("%s = %v", table, held)
+			}
+			if res := f.run(t, "sync-3"); slices.Contains(res.Changed, table) {
+				t.Fatalf("the same lines changed %v", res.Changed)
+			}
+			set(changed+"\n"+unread, 3)
+			alone("sync-4", 3)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept", table, got, held)
+			}
+			// One line is in the file, and one more Shopify counts is not.
+			set(changed, 4)
+			s.mu.Lock()
+			s.lostShipmentLines = 1
+			s.mu.Unlock()
+			alone("sync-5", 4)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept from a file short of one", table, got, held)
 			}
 		})
 	}

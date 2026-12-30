@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,7 +28,7 @@ var (
 var shopifyAllScopes = []string{"read_orders", "read_all_orders", "read_returns", "read_customers", "write_products",
 	"read_inventory", "read_locations", "read_discounts", "read_gift_cards", "read_gift_card_transactions", "read_shopify_payments_accounts", "read_shopify_payments_payouts",
 	"read_shopify_payments_disputes", "read_shopify_payments_bank_accounts",
-	"read_inventory_purchase_orders"}
+	"read_inventory_purchase_orders", "read_inventory_transfers", "read_inventory_shipments"}
 
 // shopifyFakeOp is a bulk read the fake store started: its read's name
 // (shopifyOp.name), text, grouping and the answers it gives in turn.
@@ -94,6 +95,12 @@ type shopifyStore struct {
 	deniedPayments  bool
 	deniedCheckouts bool
 	deniedGiftCards bool
+	// deniedTransfers refuses the paged read of this name (a test's probe).
+	deniedTransfers string
+	// brokenTransfers answers that read with what is no JSON.
+	brokenTransfers string
+	// transferStatus answers these paged reads with an HTTP status.
+	transferStatus map[string]int
 	// giftCardTransactions answers their probe with this GraphQL error code.
 	giftCardTransactions string
 	// purchaseOrders are the pages of purchase orders, purchaseLines the
@@ -219,8 +226,11 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, errs := s.answer(q, body.Variables)
-	if errs == "502" {
-		w.WriteHeader(http.StatusBadGateway)
+	if status, err := strconv.Atoi(errs); err == nil {
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "180")
+		}
+		w.WriteHeader(status)
 		return
 	}
 	answer := map[string]any{"data": json.RawMessage(data)}
@@ -405,6 +415,9 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		if ends := s.ends[name]; len(ends) > 0 {
 			end, s.ends[name] = ends[0], ends[1:]
 		}
+		if end == "502" {
+			return "", end
+		}
 		filter, filtered := shopifyFakeFilter(query)
 		if filtered {
 			s.filters = append(s.filters, name+" "+filter)
@@ -438,6 +451,15 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		name := shopifyFakeName(q)
 		if filter, ok := shopifyFakeFilter(q); ok {
 			s.filters = append(s.filters, name+" "+filter)
+		}
+		if status := s.transferStatus[name]; status != 0 {
+			return "", strconv.Itoa(status)
+		}
+		if s.brokenTransfers == name {
+			return "{", ""
+		}
+		if s.deniedTransfers == name {
+			return `null`, `[{"message":"Access denied for inventoryTransfers field.","extensions":{"code":"ACCESS_DENIED"}}]`
 		}
 		pages := s.paged[name]
 		page := 0
@@ -561,6 +583,12 @@ func (s *shopifyStore) file(op *shopifyFakeOp) string {
 	if op.filtered {
 		body = s.changed[op.name]
 	}
+	// Shopify gives no field the read didn't ask for.
+	for _, field := range []string{"acceptedQuantity", "rejectedQuantity"} {
+		if !strings.Contains(op.query, field) {
+			body = regexp.MustCompile(`"`+field+`":\d+,`).ReplaceAllString(body, "")
+		}
+	}
 	if slices.Contains(s.scopes, "read_all_orders") || op.name != "orders" && op.name != "adjustments" {
 		return body
 	}
@@ -646,6 +674,11 @@ func shopifyFakeName(q string) string {
 		return "orders"
 	case "inventoryItems":
 		return "inventory"
+	case "inventoryTransfers":
+		if strings.Contains(q, "shipments") {
+			return shopifyShipmentLines
+		}
+		return "inventory_transfers"
 	case "abandonedCheckouts":
 		return "abandoned_checkouts"
 	case "balanceTransactions":
@@ -744,6 +777,19 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 			visit(`{"source":"newsletter","medium":"email","campaign":"autumn","content":null,"term":null}`)+`,"lastVisit":`+strings.Replace(visit(`{"source":"google"}`), "10-30", "10-31", 1)+`}}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2","customerJourneySummary":{"ready":false,"firstVisit":null,"lastVisit":null}}`,
 	)
+	transfer := `{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/901"`
+	s.bulk["inventory_transfers"] = shopifyLines(
+		transfer+`,"name":"#T0001","status":"IN_PROGRESS","note":"call Ann","tags":["autumn"],"totalQuantity":10,"receivedQuantity":5,`+
+			`"origin":{"name":"Depot","location":null},"destination":{"name":"Shop","location":{"id":"gid://shopify/Location/5"}}}`,
+		`{"__typename":"InventoryTransferLineItem","id":"gid://shopify/InventoryTransferLineItem/911","totalQuantity":10,"shippedQuantity":10,`+
+			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"},"__parentId":"gid://shopify/InventoryTransfer/901"}`)
+	s.bulk[shopifyShipmentLines] = shopifyLines(transfer+"}",
+		`{"__typename":"InventoryShipment","id":"gid://shopify/InventoryShipment/921","name":"#T0001-1","status":"PARTIALLY_RECEIVED",`+
+			`"dateShipped":"2026-12-02T00:00:00Z","dateReceived":"2026-12-04T00:00:00Z","tracking":{"arrivesAt":"2026-12-03T00:00:00Z"},`+
+			`"__parentId":"gid://shopify/InventoryTransfer/901"}`,
+		`{"__typename":"InventoryShipmentLineItem","id":"gid://shopify/InventoryShipmentLineItem/931","quantity":10,"acceptedQuantity":4,`+
+			`"rejectedQuantity":1,"canceledQuantity":0,"unreceivedQuantity":5,"inventoryItem":{"id":"gid://shopify/InventoryItem/201"},`+
+			`"__parentId":"gid://shopify/InventoryShipment/921"}`)
 	line := func(id, quantity int) string {
 		return fmt.Sprintf(`{"id":"gid://shopify/InventoryPurchaseOrderLineItem/%d","totalQuantity":%d,`+
 			`"inventoryItem":{"id":"gid://shopify/InventoryItem/201"}}`, id, quantity)
