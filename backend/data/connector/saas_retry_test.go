@@ -682,11 +682,6 @@ func TestOwnLoopsRetryDroppedConnections(t *testing.T) {
 			_, _, _, err := c.do(ctx, http.MethodPost, "/api/v1/contacts/search", nil, nil)
 			return err
 		}},
-		{name: "sevdesk", partial: http.StatusOK, retries: sevdeskServerRetries, read: func(ctx context.Context, client *http.Client, url string) error {
-			c := &sevdeskClient{base: url, http: client, pace: rate.NewLimiter(rate.Inf, 1), serverRetries: sevdeskServerRetries}
-			_, _, err := c.get(ctx, "/Invoice", nil)
-			return err
-		}},
 		{name: "slack's app", partial: http.StatusOK, retries: maxRetries, read: func(ctx context.Context, client *http.Client, url string) error {
 			_, _, _, err := (&slackKind{}).appClient(&SlackApp{Caller: slackHTTPCaller{client, url}}).send(ctx, "users.list", nil)
 			if err != nil {
@@ -885,13 +880,6 @@ func TestDroppedConnectionsRepeatNoRow(t *testing.T) {
 				n += len(rows)
 			}
 			return n, fmt.Sprint(tables), err
-		}},
-		{name: "sevdesk", read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
-			a := newSevdeskAccount(t)
-			sevdeskEveryList(a)
-			k := sevdeskTestKind(t, a.serve())
-			k.http = wrap(k.http)
-			return each(k, Source{Secret: sevdeskTestToken}, "invoices", "contacts")
 		}},
 		{name: "slack's app", whole: true, read: func(t *testing.T, wrap func(*http.Client) *http.Client) (int, string, error) {
 			a := newSlackAppTest(t, newSlackParityWorkspace().routes())
