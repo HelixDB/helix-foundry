@@ -399,7 +399,7 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			// changes. A new credential may read another account, so it must
 			// be the stored one.
 			_, takesNew := kind.(connector.NewTableFollower)
-			if takesNew && (kept || secretless || current.Account != nil) && !moved &&
+			if takesNew && (kept || secretless || current.Account != nil) &&
 				onlyAddsTables(current.Config, settings, current.ExcludedTables, excluded) {
 				mode = foundrymodel.ConnectorSyncChanges
 				update.AddsTablesTo = &foundrymodel.ConnectorSelection{Config: current.Config, ExcludedTables: current.ExcludedTables}
