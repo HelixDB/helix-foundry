@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -583,6 +584,9 @@ var googleAdsTables = []googleAdsTable{
 		{"counting_type", "conversion_action.counting_type", googleAdsText},
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
+		{"include_in_conversions_metric", "conversion_action.include_in_conversions_metric", googleAdsFlag},
+		{"attribution_model", "conversion_action.attribution_model_settings.attribution_model", googleAdsText},
+		{"view_through_lookback_window_days", "conversion_action.view_through_lookback_window_days", googleAdsInteger},
 	}},
 	// The account's labels, then the campaigns, ad groups, ads and keywords
 	// each tags, the label named by its resource (a manager's label the
@@ -668,6 +672,10 @@ var googleAdsTables = []googleAdsTable{
 			{"explicitly_shared", "campaign_budget.explicitly_shared", googleAdsBoolean},
 			{"status", "campaign_budget.status", googleAdsText}, {"type", "campaign_budget.type", googleAdsText},
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
+			{"has_recommended_budget", "campaign_budget.has_recommended_budget", googleAdsFlag},
+			{"recommended_budget_amount_micros", "campaign_budget.recommended_budget_amount_micros", googleAdsInteger},
+			{"recommended_budget_estimated_change_weekly_clicks", "campaign_budget.recommended_budget_estimated_change_weekly_clicks", googleAdsInteger},
+			{"recommended_budget_estimated_change_weekly_cost_micros", "campaign_budget.recommended_budget_estimated_change_weekly_cost_micros", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
 		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics)},
@@ -1040,6 +1048,9 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s is not a number: %v", c.field, v)
 		}
+		if c.value == googleAdsNumber && (math.IsNaN(n) || math.IsInf(n, 0)) {
+			return nil, nil // a ratio of nothing, which JSON can't hold
+		}
 		return n, nil
 	case googleAdsBoolean:
 		b, _ := v.(bool) // absent is false
@@ -1191,6 +1202,9 @@ type GoogleAdsError struct {
 	// RetryInfo: a 429 with neither, and no ErrorInfo reason in Codes, is
 	// an answer over Google's 64 MB.
 	Ads, Retry bool
+	// Fields is whether every error of the GoogleAdsFailure is of what the
+	// query asks for: a queryError, or a metric the project may not read.
+	Fields bool
 }
 
 func (e *GoogleAdsError) Error() string {
@@ -1233,11 +1247,14 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 	for _, d := range s.Details {
 		switch {
 		case strings.HasSuffix(d.Type, "GoogleAdsFailure"):
-			e.Ads = true
+			e.Ads, e.Fields = true, len(d.Errors) > 0
 			for _, ae := range d.Errors {
+				_, fields := ae.ErrorCode["queryError"]
 				for _, code := range ae.ErrorCode {
 					e.Codes = append(e.Codes, googleAdsString(code))
+					fields = fields || code == "METRIC_ACCESS_DENIED"
 				}
+				e.Fields = e.Fields && fields
 				if e.Message == "" || e.Message == s.Message && ae.Message != "" {
 					e.Message = ae.Message
 				}
@@ -1259,13 +1276,18 @@ func (s googleAdsStatus) failure(status int) *GoogleAdsError {
 // googleAdsFailureOf reads an answer that failed; one that isn't JSON is
 // said by its first 200 bytes.
 func googleAdsFailureOf(status int, body []byte) *GoogleAdsError {
-	var answer struct {
+	// searchStream wraps its error in an array, as it does its batches.
+	var answer [1]struct {
 		Error googleAdsStatus `json:"error"`
 	}
-	if err := json.Unmarshal(body, &answer); err != nil || answer.Error.Code == 0 && answer.Error.Message == "" {
-		return &GoogleAdsError{Status: status, Message: strings.TrimSpace(string(body[:min(len(body), 200)]))}
+	err := json.Unmarshal(body, &answer)
+	if err != nil {
+		err = json.Unmarshal(body, &answer[0])
 	}
-	return answer.Error.failure(status)
+	if e := answer[0].Error; err == nil && (e.Code != 0 || e.Message != "") {
+		return e.failure(status)
+	}
+	return &GoogleAdsError{Status: status, Message: strings.TrimSpace(string(body[:min(len(body), 200)]))}
 }
 
 // googleAdsTooLarge is an answer over Google's 64 MB: a 429 that names no
@@ -1662,7 +1684,7 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 		var e *GoogleAdsError
 		var unread *TableLimitError
 		switch {
-		case errors.As(err, &e) && e.Status == http.StatusBadRequest:
+		case errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Fields):
 			d.Tables[i].Problem = "Google Ads refused the table's query: " + e.Message
 		case errors.As(err, &unread):
 			d.Tables[i].Problem = "Google Ads returned a row Helix can't read: " + unread.Err.Error()
@@ -1718,7 +1740,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 		return table, invalid("this connection names no Google Ads account; test it again to choose them")
 	}
 	if t.daily {
-		return table, c.read(ctx, t, s, start, w)
+		return table, googleAdsQueryRefused(t.name, c.read(ctx, t, s, start, w))
 	}
 	customers := s.CustomerIDs
 	if t.name == "customers" && s.LoginCustomerID != "" && !slices.Contains(customers, s.LoginCustomerID) {
@@ -1736,10 +1758,22 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 			return w.Write(row)
 		})
 		if err != nil {
-			return table, err
+			return table, googleAdsQueryRefused(t.name, err)
 		}
 	}
 	return table, nil
+}
+
+// googleAdsQueryRefused makes a query Google refuses for its fields table's
+// alone, as no other table asks it; any other error comes back as it is. It
+// is Passing, since nothing in the connection's settings would mend it: a
+// table never stored must not pause the connector (failTable).
+func googleAdsQueryRefused(table string, err error) error {
+	var e *GoogleAdsError
+	if !errors.As(err, &e) || !e.Fields {
+		return err
+	}
+	return &TableLimitError{Message: fmt.Sprintf("table %s keeps what it held: Google Ads refused its query (%s)", table, e.Message), Err: err, Passing: true}
 }
 
 // read reads a daily table in full: every account's days from the later
