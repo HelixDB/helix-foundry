@@ -11,7 +11,10 @@ const (
 	googleAdsOnKeyword
 )
 
-// Limit each daily SELECT to combinations accepted by the v26 API.
+// Limit each daily SELECT to combinations accepted by the v26 API. A metric
+// Google serves for a limited range of days, as
+// average_impression_frequency_per_user (92), is left out: a full read asks
+// for every day it serves.
 var googleAdsExtraMetrics = []struct {
 	name string
 	kind googleAdsValue
@@ -76,7 +79,6 @@ var googleAdsExtraMetrics = []struct {
 	{"all_units_sold", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"average_cart_size", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"average_cpe", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
-	{"average_impression_frequency_per_user", googleAdsNumber, googleAdsOnCampaign},
 	{"average_order_value_micros", googleAdsInteger, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"average_page_views", googleAdsNumber, googleAdsOnCampaign | googleAdsOnAdGroup | googleAdsOnAd | googleAdsOnKeyword},
 	{"average_target_cpa_micros", googleAdsInteger, googleAdsOnCampaign},

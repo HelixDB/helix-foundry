@@ -65,6 +65,11 @@ import (
 // over without pausing the whole connector. Days leaving that window
 // leave the table at the next full read, as no delete (Table.Windowed).
 //
+// Columns added to tables that connections already synced (more) never cost
+// them a table: a sync reads them where the table with them stays within its
+// size limit (fits), and reads the table without them where Google refuses
+// them or can't answer them (rows). Their values are then null.
+//
 // Some reports are served for less than 37 months, and read from their
 // own floor (googleAdsTable.served): clicks (click_view, one day a query,
 // which Google allows no other way) for 90 days, change events
@@ -165,6 +170,8 @@ type googleAdsKind struct {
 	// base is the Google Ads API's root; tokenURL is Google's token endpoint.
 	base, tokenURL string
 	http           *http.Client
+	// fitted holds the day each connection's table last fitted (fits).
+	fitted sync.Map
 }
 
 func (k *googleAdsKind) Name() string        { return "google_ads" }
@@ -415,7 +422,10 @@ type googleAdsTable struct {
 	name, from, where string
 	key               []string
 	columns           []googleAdsColumn
-	daily, recent     bool
+	// more are columns added to a table connections already synced: read
+	// where they fit (fits) and Google answers a query of them (rows).
+	more          []googleAdsColumn
+	daily, recent bool
 	// dated is the field a daily table's day is read from (its first ten
 	// characters): segments.date when empty.
 	dated string
@@ -523,6 +533,7 @@ var googleAdsTables = []googleAdsTable{
 		{"target_search_network", "campaign.network_settings.target_search_network", googleAdsFlag},
 		{"target_content_network", "campaign.network_settings.target_content_network", googleAdsFlag},
 		{"target_partner_search_network", "campaign.network_settings.target_partner_search_network", googleAdsFlag},
+	}, more: []googleAdsColumn{
 		{"aca_migration_date_time", "campaign.aca_migration_date_time", googleAdsText},
 		{"ai_max_setting_bundling_required", "campaign.ai_max_setting.bundling_required", googleAdsText},
 		{"ai_max_setting_enable_ai_max", "campaign.ai_max_setting.enable_ai_max", googleAdsFlag},
@@ -603,6 +614,7 @@ var googleAdsTables = []googleAdsTable{
 		{"effective_target_roas", "ad_group.effective_target_roas", googleAdsNumber},
 		{"tracking_url_template", "ad_group.tracking_url_template", googleAdsText},
 		{"final_url_suffix", "ad_group.final_url_suffix", googleAdsText},
+	}, more: []googleAdsColumn{
 		{"ai_max_ad_group_setting_disable_search_term_matching", "ad_group.ai_max_ad_group_setting.disable_search_term_matching", googleAdsFlag},
 		{"audience_setting_use_audience_grouped", "ad_group.audience_setting.use_audience_grouped", googleAdsFlag},
 		{"cpm_bid_micros", "ad_group.cpm_bid_micros", googleAdsInteger},
@@ -638,6 +650,7 @@ var googleAdsTables = []googleAdsTable{
 		{"name", "asset_group.name", googleAdsText}, {"status", "asset_group.status", googleAdsText},
 		{"primary_status", "asset_group.primary_status", googleAdsText}, {"ad_strength", "asset_group.ad_strength", googleAdsText},
 		{"final_urls", "asset_group.final_urls", googleAdsStrings},
+	}, more: []googleAdsColumn{
 		{"final_url_suffix", "asset_group.final_url_suffix", googleAdsText},
 		{"path1", "asset_group.path1", googleAdsText},
 		{"path2", "asset_group.path2", googleAdsText},
@@ -654,6 +667,7 @@ var googleAdsTables = []googleAdsTable{
 		{"descriptions", "ad_group_ad.ad.responsive_search_ad.descriptions", googleAdsAssets},
 		{"primary_status", "ad_group_ad.primary_status", googleAdsText},
 		{"primary_status_reasons", "ad_group_ad.primary_status_reasons", googleAdsStrings},
+	}, more: []googleAdsColumn{
 		{"end_date_time", "ad_group_ad.end_date_time", googleAdsText},
 		{"start_date_time", "ad_group_ad.start_date_time", googleAdsText},
 	}},
@@ -673,6 +687,7 @@ var googleAdsTables = []googleAdsTable{
 			{"bid_modifier", "ad_group_criterion.bid_modifier", googleAdsNumber},
 			{"effective_cpc_bid_micros", "ad_group_criterion.effective_cpc_bid_micros", googleAdsInteger},
 			{"final_urls", "ad_group_criterion.final_urls", googleAdsStrings},
+		}, more: []googleAdsColumn{
 			{"cpm_bid_micros", "ad_group_criterion.cpm_bid_micros", googleAdsInteger},
 			{"cpv_bid_micros", "ad_group_criterion.cpv_bid_micros", googleAdsInteger},
 			{"display_name", "ad_group_criterion.display_name", googleAdsText},
@@ -700,6 +715,7 @@ var googleAdsTables = []googleAdsTable{
 		{"counting_type", "conversion_action.counting_type", googleAdsText},
 		{"click_through_lookback_window_days", "conversion_action.click_through_lookback_window_days", googleAdsInteger},
 		{"default_value", "conversion_action.value_settings.default_value", googleAdsNumber},
+	}, more: []googleAdsColumn{
 		{"include_in_conversions_metric", "conversion_action.include_in_conversions_metric", googleAdsFlag},
 		{"attribution_model", "conversion_action.attribution_model_settings.attribution_model", googleAdsText},
 		{"view_through_lookback_window_days", "conversion_action.view_through_lookback_window_days", googleAdsInteger},
@@ -739,6 +755,7 @@ var googleAdsTables = []googleAdsTable{
 		{"text", "asset.text_asset.text", googleAdsText}, {"final_urls", "asset.final_urls", googleAdsStrings},
 		{"image_url", "asset.image_asset.full_size.url", googleAdsText},
 		{"youtube_video_id", "asset.youtube_video_asset.youtube_video_id", googleAdsText},
+	}, more: []googleAdsColumn{
 		{"call_asset_call_conversion_action", "asset.call_asset.call_conversion_action", googleAdsText},
 		{"call_asset_call_conversion_reporting_state", "asset.call_asset.call_conversion_reporting_state", googleAdsText},
 		{"call_asset_country_code", "asset.call_asset.country_code", googleAdsText},
@@ -812,6 +829,7 @@ var googleAdsTables = []googleAdsTable{
 	{name: "campaign_assets", from: "campaign_asset", key: []string{"campaign_id", "asset_id", "field_type"}, columns: []googleAdsColumn{
 		{"campaign_id", "campaign.id", googleAdsKey}, {"asset_id", "campaign_asset.asset", googleAdsResourceID},
 		{"field_type", "campaign_asset.field_type", googleAdsKey}, {"status", "campaign_asset.status", googleAdsText},
+	}, more: []googleAdsColumn{
 		{"primary_status", "campaign_asset.primary_status", googleAdsText},
 		{"source", "campaign_asset.source", googleAdsText},
 	}},
@@ -825,6 +843,7 @@ var googleAdsTables = []googleAdsTable{
 		{"target_roas", "bidding_strategy.target_roas.target_roas", googleAdsNumber},
 		{"maximize_conversions_target_cpa_micros", "bidding_strategy.maximize_conversions.target_cpa_micros", googleAdsInteger},
 		{"maximize_conversion_value_target_roas", "bidding_strategy.maximize_conversion_value.target_roas", googleAdsNumber},
+	}, more: []googleAdsColumn{
 		{"aligned_campaign_budget_id", "bidding_strategy.aligned_campaign_budget_id", googleAdsInteger},
 		{"currency_code", "bidding_strategy.currency_code", googleAdsText},
 		{"effective_currency_code", "bidding_strategy.effective_currency_code", googleAdsText},
@@ -844,6 +863,7 @@ var googleAdsTables = []googleAdsTable{
 			{"type", "campaign_criterion.type", googleAdsText}, {"display_name", "campaign_criterion.display_name", googleAdsText},
 			{"status", "campaign_criterion.status", googleAdsText}, {"negative", "campaign_criterion.negative", googleAdsBoolean},
 			{"bid_modifier", "campaign_criterion.bid_modifier", googleAdsNumber},
+		}, more: []googleAdsColumn{
 			{"combined_audience_combined_audience", "campaign_criterion.combined_audience.combined_audience", googleAdsText},
 			{"custom_audience_custom_audience", "campaign_criterion.custom_audience.custom_audience", googleAdsText},
 			{"user_interest_user_interest_category", "campaign_criterion.user_interest.user_interest_category", googleAdsText},
@@ -877,6 +897,7 @@ var googleAdsTables = []googleAdsTable{
 			{"explicitly_shared", "campaign_budget.explicitly_shared", googleAdsBoolean},
 			{"status", "campaign_budget.status", googleAdsText}, {"type", "campaign_budget.type", googleAdsText},
 			{"reference_count", "campaign_budget.reference_count", googleAdsInteger},
+		}, more: []googleAdsColumn{
 			{"has_recommended_budget", "campaign_budget.has_recommended_budget", googleAdsFlag},
 			{"recommended_budget_amount_micros", "campaign_budget.recommended_budget_amount_micros", googleAdsInteger},
 			{"recommended_budget_estimated_change_weekly_clicks", "campaign_budget.recommended_budget_estimated_change_weekly_clicks", googleAdsInteger},
@@ -887,7 +908,8 @@ var googleAdsTables = []googleAdsTable{
 			{"recommended_budget_estimated_change_weekly_views", "campaign_budget.recommended_budget_estimated_change_weekly_views", googleAdsInteger},
 		}},
 	{name: "campaign_daily", from: "campaign", key: []string{"campaign_id", "date"}, daily: true,
-		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics, googleAdsExtraMetricsOn(googleAdsOnCampaign))},
+		columns: slices.Concat([]googleAdsColumn{{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics, googleAdsShareMetrics),
+		more:    googleAdsExtraMetricsOn(googleAdsOnCampaign)},
 	// A campaign's days by device: a day's devices add up to the campaign's
 	// day.
 	{name: "campaign_device_daily", from: "campaign", key: []string{"campaign_id", "device", "date"}, daily: true,
@@ -910,17 +932,20 @@ var googleAdsTables = []googleAdsTable{
 			{"criterion_id", "campaign_audience_view.resource_name", googleAdsResourceID}}, googleAdsMetrics...)},
 	{name: "ad_group_daily", from: "ad_group", key: []string{"ad_group_id", "date"}, daily: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnAdGroup))...)},
+			googleAdsMetrics...),
+		more: googleAdsExtraMetricsOn(googleAdsOnAdGroup)},
 	// An ad's days, by the ad group it serves in (an ad shared by two ad
 	// groups is two ads): an ad group's ads add up to its day.
 	{name: "ad_daily", from: "ad_group_ad", key: []string{"ad_group_id", "ad_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey}, {"ad_id", "ad_group_ad.ad.id", googleAdsKey},
-			{"campaign_id", "campaign.id", googleAdsKey}}, slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnAd))...)},
+			{"campaign_id", "campaign.id", googleAdsKey}}, googleAdsMetrics...),
+		more: googleAdsExtraMetricsOn(googleAdsOnAd)},
 	// A keyword's days; negative keywords serve nothing, so have none.
 	{name: "keyword_daily", from: "keyword_view", key: []string{"ad_group_id", "criterion_id", "date"}, daily: true, recent: true,
 		columns: append([]googleAdsColumn{{"ad_group_id", "ad_group.id", googleAdsKey},
 			{"criterion_id", "ad_group_criterion.criterion_id", googleAdsKey}, {"campaign_id", "campaign.id", googleAdsKey}},
-			slices.Concat(googleAdsMetrics, googleAdsExtraMetricsOn(googleAdsOnKeyword))...)},
+			googleAdsMetrics...),
+		more: googleAdsExtraMetricsOn(googleAdsOnKeyword)},
 	// Search, Shopping and other keyword campaigns' search terms, by the
 	// keyword that matched (none for a dynamic ad's).
 	{name: "search_terms_daily", from: "search_term_view",
@@ -1056,8 +1081,18 @@ func googleAdsTableOf(name string) (googleAdsTable, bool) {
 	return googleAdsTables[i], true
 }
 
+// googleAdsListed is the table a sync's discovery listed as table: without
+// its more columns where discovery left them out.
+func googleAdsListed(table Table) (googleAdsTable, bool) {
+	t, ok := googleAdsTableOf(table.Name)
+	if n := len(t.more); n > 0 && len(table.Columns) == len(t.stored())-n {
+		t.more = nil
+	}
+	return t, ok
+}
+
 // stored are the table's columns as stored: customer_id first, then a
-// daily table's date and month, then its own.
+// daily table's date and month, then its own, more last.
 func (t googleAdsTable) stored() []googleAdsColumn {
 	out := []googleAdsColumn{{"customer_id", "", googleAdsKey}}
 	if t.daily {
@@ -1067,12 +1102,12 @@ func (t googleAdsTable) stored() []googleAdsColumn {
 		}
 		out = append(out, googleAdsColumn{"date", dated, googleAdsDate}, googleAdsColumn{"month", "", googleAdsKey})
 	}
-	return append(out, t.columns...)
+	return append(append(out, t.columns...), t.more...)
 }
 
 // schema is the table as Discover lists it.
 func (t googleAdsTable) schema() Table {
-	columns := make([]Column, 0, len(t.columns)+3)
+	columns := make([]Column, 0, len(t.columns)+len(t.more)+3)
 	for _, c := range t.stored() {
 		columns = append(columns, c.column())
 	}
@@ -1163,8 +1198,8 @@ func (t googleAdsTable) row(customer string, result map[string]any) (map[string]
 // customer and the kind can't store (err says why). Google answers the
 // same query with the same row, so retrying the sync would fail it again:
 // the table fails alone (TableLimitError), keeping what it held, and the
-// other tables sync. A change read can't fail one table alone, so there
-// the sync fails and is retried.
+// other tables sync. A change read has the table read in full instead,
+// which fails it alone.
 func googleAdsRowError(table, customer string, err error) error {
 	return tableLimit(err, "table %s keeps what it held: Google Ads returned a row of account %s "+
 		"that Helix can't read (%v); it is read again at the next full read", table, googleAdsShown(customer), err)
@@ -1677,8 +1712,8 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 	}
 	for decoder.More() {
 		var batch struct {
-			Results []map[string]any `json:"results"`
-			Error   *googleAdsStatus `json:"error"`
+			Results []json.RawMessage `json:"results"`
+			Error   *googleAdsStatus  `json:"error"`
 		}
 		if err := decoder.Decode(&batch); err != nil {
 			return broken(err)
@@ -1687,8 +1722,15 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 			e := batch.Error.failure(batch.Error.Code)
 			return c.googleAdsRefusal(e, customer)
 		}
-		for _, r := range batch.Results {
-			if err := each(r); err != nil {
+		// A batch holds up to 10,000 rows, so each is decoded alone.
+		for _, raw := range batch.Results {
+			var row map[string]any
+			rows := json.NewDecoder(bytes.NewReader(raw))
+			rows.UseNumber()
+			if err := rows.Decode(&row); err != nil {
+				return broken(err)
+			}
+			if err := each(row); err != nil {
 				return err
 			}
 		}
@@ -1697,6 +1739,72 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 		return broken(fmt.Errorf("google ads: the answer ended early (%v)", err))
 	}
 	return nil
+}
+
+// rows passes t's rows of customer to each, a daily table's of the days from
+// from to to. Where Google refuses the query, or its answer is over 64 MB
+// with no days left to split, it is asked again without t's more columns,
+// which the rows then hold as null. A table still over 64 MB fails alone.
+func (c *googleAdsClient) rows(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, limit int, each func(map[string]any) error) error {
+	passed := false
+	err := c.search(ctx, customer, t.query(from, to, limit), func(r map[string]any) error {
+		passed = true
+		return each(r)
+	})
+	var large *googleAdsTooLarge
+	var e *GoogleAdsError
+	whole := !to.After(from)
+	if len(t.more) > 0 && !passed && (whole && errors.As(err, &large) || errors.As(err, &e) && e.Status == http.StatusBadRequest && e.Query) {
+		t.more = nil
+		err = c.search(ctx, customer, t.query(from, to, limit), each)
+	}
+	if whole && errors.As(err, &large) {
+		return tableLimit(err, "table %s keeps what it held: Google Ads' answer for account %s is over Google's 64 MB limit",
+			t.name, googleAdsShown(customer))
+	}
+	return err
+}
+
+// fits says whether t's rows, its more columns among them, stay well within
+// what a sync stores of one table (limits): a quarter of it, as a table's
+// changes are merged in memory. Rows are counted, one request an account,
+// only for a table whose most rows wouldn't fit, and once a day while they
+// do: each spends the project's quota. A count that fails says no: t is then
+// read as it was before more was added.
+func (c *googleAdsClient) fits(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, limits Limits) bool {
+	var width int64 // of a row, about: its columns' names, and 8 bytes for each value and its punctuation
+	for _, column := range t.stored() {
+		width += int64(len(column.name)) + 8
+	}
+	if len(t.more) == 0 || width*limits.MaxRows <= limits.MaxBytes {
+		return true
+	}
+	t.more = nil
+	today := googleAdsDay(googleAdsNow())
+	key := fmt.Sprint(t.name, s, limits)
+	if day, ok := c.kind.fitted.Load(key); ok && day == today {
+		return true
+	}
+	from := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
+	query := t.query(from, today.AddDate(0, 0, 1), 0)
+	var total int64
+	for _, customer := range s.CustomerIDs {
+		res, err := c.call(ctx, http.MethodPost, "/customers/"+customer+"/googleAds:search", map[string]any{"query": query,
+			"searchSettings": map[string]bool{"omitResults": true, "returnTotalResultsCount": true}}, customer)
+		if err != nil {
+			return false
+		}
+		var answer struct {
+			Total int64 `json:"totalResultsCount,string"`
+		}
+		err = json.NewDecoder(io.LimitReader(res.Body, googleAdsErrorBytes)).Decode(&answer)
+		res.Body.Close()
+		if total += answer.Total; err != nil || total*width > limits.MaxBytes/4 {
+			return false
+		}
+	}
+	c.kind.fitted.Store(key, today)
+	return true
 }
 
 // accessible are the accounts the credential is a user of, by ID.
@@ -1861,6 +1969,9 @@ func (k *googleAdsKind) Discover(ctx context.Context, src Source) (Discovery, er
 		}
 	}
 	for _, t := range googleAdsTables {
+		if src.ForSync && !c.fits(ctx, t, s, start, src.Limits) {
+			t.more = nil
+		}
 		d.Tables = append(d.Tables, t.schema())
 	}
 	if src.ForSync {
@@ -1917,7 +2028,7 @@ func (c *googleAdsClient) preview(ctx context.Context, t googleAdsTable, s Googl
 	case t.events:
 		to = today.AddDate(0, 0, 1)
 	}
-	err := c.search(ctx, customer, t.query(from, to, 5), func(r map[string]any) error {
+	err := c.rows(ctx, t, customer, from, to, 5, func(r map[string]any) error {
 		row, err := t.row(customer, r)
 		if err != nil {
 			return err
@@ -1940,7 +2051,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 	if err != nil {
 		return table, err
 	}
-	t, ok := googleAdsTableOf(table.Name)
+	t, ok := googleAdsListed(table)
 	switch {
 	case !ok:
 		return table, invalid("Google Ads has no table %q", table.Name)
@@ -1955,7 +2066,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 		customers = append([]string{s.LoginCustomerID}, customers...)
 	}
 	for _, customer := range customers {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+		err := c.rows(ctx, t, customer, time.Time{}, time.Time{}, 0, func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
@@ -2044,7 +2155,7 @@ func (c *googleAdsClient) observe(ctx context.Context, t googleAdsTable, s Googl
 		return err
 	}
 	for _, customer := range s.CustomerIDs {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+		err := c.rows(ctx, t, customer, time.Time{}, time.Time{}, 0, func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
@@ -2081,7 +2192,7 @@ func googleAdsKeep(w RowWriter, start, floor time.Time) error {
 // days reads t's rows of customer from from's day to to's, a calendar
 // quarter a query (a day a query for a table read each day; change events
 // by ranges of time, events). A query whose answer is over Google's 64 MB
-// splits its days in two, down to one day, which then fails.
+// splits its days in two, down to one day (rows).
 func (c *googleAdsClient) days(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
 	switch {
 	case t.eachDay:
@@ -2142,14 +2253,10 @@ func (c *googleAdsClient) events(ctx context.Context, t googleAdsTable, customer
 }
 
 func (c *googleAdsClient) span(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
-	err := c.search(ctx, customer, t.query(from, to, 0), each)
+	err := c.rows(ctx, t, customer, from, to, 0, each)
 	var large *googleAdsTooLarge
-	switch {
-	case !errors.As(err, &large):
+	if !errors.As(err, &large) || !to.After(from) {
 		return err
-	case !to.After(from):
-		return refused(large.err, "Google Ads' answer for one day of %s in account %s is over Google's 64 MB limit; Helix can't read it",
-			t.name, googleAdsShown(customer))
 	}
 	mid := from.AddDate(0, 0, int(to.Sub(from).Hours()/24)/2)
 	if err := c.span(ctx, t, customer, from, mid, each); err != nil {

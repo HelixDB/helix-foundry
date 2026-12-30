@@ -59,6 +59,9 @@ type googleAdsFake struct {
 	asked []string
 	// listLogins are the login-customer-id headers listAccessibleCustomers got.
 	listLogins []string
+	// count answers a count of a query's rows; counted are those asked.
+	count   func(customer, query string) (status int, body string)
+	counted []string
 }
 
 var googleAdsBetweenRE = regexp.MustCompile(`segments\.date BETWEEN '([0-9-]+)' AND '([0-9-]+)'`)
@@ -143,6 +146,20 @@ func (f *googleAdsFake) answer(r *http.Request) (int, string) {
 			}
 		}
 		return http.StatusOK, f.search(customer, body.Query)
+	}
+	if customer, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v26/customers/"), "/googleAds:search"); ok && f.count != nil {
+		var body struct {
+			Query    string `json:"query"`
+			Settings struct {
+				OmitResults bool `json:"omitResults"`
+				Total       bool `json:"returnTotalResultsCount"`
+			} `json:"searchSettings"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Settings.OmitResults || !body.Settings.Total {
+			f.t.Errorf("count body = %+v, %v", body, err)
+		}
+		f.counted = append(f.counted, customer+" "+r.Header.Get("login-customer-id")+": "+body.Query)
+		return f.count(customer, body.Query)
 	}
 	f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 	return http.StatusNotFound, `{}`
@@ -1579,7 +1596,8 @@ func TestGoogleAdsExtraMetricsKeepDailyGrain(t *testing.T) {
 		count       int
 		rejected    []string
 	}{
-		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 154, []string{
+		{"campaign_daily", "campaign", []string{"campaign_id", "date"}, googleAdsOnCampaign, 153, []string{
+			"average_impression_frequency_per_user", // at most 92 days a query
 			"all_conversions_from_interactions_value_per_interaction",
 			"benchmark_average_max_cpc",
 			"conversions_from_interactions_value_per_interaction",

@@ -82,7 +82,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 	}
 	today := googleAdsDay(googleAdsNow())
 	for _, table := range tables {
-		t, known := googleAdsTableOf(table.Name)
+		t, known := googleAdsListed(table)
 		read, err := time.Parse(time.DateOnly, prev.Read[table.Name])
 		switch {
 		case !known || !t.daily:
@@ -107,7 +107,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 			from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
 			err = c.replace(ctx, t, s, from, to, w)
 		}
-		// A refused query is read in full instead, which fails the table alone.
+		// A table Google won't answer is read in full instead, which fails it alone.
 		var refusedQuery *TableLimitError
 		if errors.As(googleAdsQueryRefused(t.name, err), &refusedQuery) {
 			w.Reset(table.Name, refusedQuery.Message)
@@ -177,7 +177,7 @@ func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, 
 	today := googleAdsDay(googleAdsNow())
 	read := false
 	for _, table := range tables {
-		t, ok := googleAdsTableOf(table.Name)
+		t, ok := googleAdsListed(table)
 		if !ok {
 			return invalid("Google Ads has no table %q", table.Name)
 		}
@@ -210,7 +210,7 @@ func (c *googleAdsClient) observeChanges(ctx context.Context, t googleAdsTable, 
 		return err
 	}
 	for _, customer := range s.CustomerIDs {
-		err := c.search(ctx, customer, t.query(time.Time{}, time.Time{}, 0), func(r map[string]any) error {
+		err := c.rows(ctx, t, customer, time.Time{}, time.Time{}, 0, func(r map[string]any) error {
 			row, err := t.row(customer, r)
 			if err != nil {
 				return err
