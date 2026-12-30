@@ -22,6 +22,7 @@ import (
 type sevdeskDocs struct {
 	held                 map[string]string
 	put, dropped, wanted []string
+	missed               map[string]MissReason
 }
 
 func (d *sevdeskDocs) Want(_, id, version string) bool {
@@ -34,6 +35,13 @@ func (d *sevdeskDocs) Put(_ context.Context, _ string, doc Document) error {
 	return nil
 }
 func (d *sevdeskDocs) Drop(_, id string) error { d.dropped = append(d.dropped, id); return nil }
+func (d *sevdeskDocs) Missed(_, id string, why MissReason) error {
+	if d.missed == nil {
+		d.missed = map[string]MissReason{}
+	}
+	d.missed[id] = why
+	return nil
+}
 func (d *sevdeskDocs) Held(_, id string) (string, bool) {
 	v, ok := d.held[id]
 	return v, ok
@@ -103,14 +111,21 @@ func TestSevdeskFiles(t *testing.T) {
 	if !slices.Equal(docs.put, []string{"1"}) || !slices.Equal(docs.dropped, []string{"2", "2"}) || docs.held["3"] != "1-old" || docs.held["6"] != "1-old" || docs.held["9"] != "1-old" {
 		t.Fatalf("put %v, dropped %v, held %v", docs.put, docs.dropped, docs.held)
 	}
+	// The image and the voucher without a file are left out by design.
+	if want := map[string]MissReason{"3": MissRefused, "6": MissRefused, "9": MissRefused}; !maps.Equal(docs.missed, want) {
+		t.Fatalf("missed %v, want %v", docs.missed, want)
+	}
 
 	gone := sevdeskFilesOf("vouchers")
-	asked, docs.wanted = nil, nil
+	asked, docs.wanted, docs.missed = nil, nil, nil
 	for i := range sevdeskFileFailures + 1 {
 		gone.add(map[string]any{"id": "g" + strconv.Itoa(i), "document_id": "99", "voucher_date": "2026-01-09"})
 	}
 	if err := c.offer(context.Background(), gone, docs); err != nil || len(asked) != sevdeskFileFailures || len(docs.wanted) != sevdeskFileFailures+1 {
 		t.Fatalf("refused downloads: asked %v, wanted %v, error %v", asked, docs.wanted, err)
+	}
+	if last := "g" + strconv.Itoa(sevdeskFileFailures); len(docs.missed) != sevdeskFileFailures+1 || docs.missed["g0"] != MissRefused || docs.missed[last] != MissSkipped {
+		t.Fatalf("missed %v", docs.missed)
 	}
 
 	limited := sevdeskFilesOf("vouchers")
@@ -123,8 +138,8 @@ func TestSevdeskFiles(t *testing.T) {
 	for i := range sevdeskFileFailures {
 		broken.add(map[string]any{"id": "d" + strconv.Itoa(i), "document_id": "17", "voucher_date": "2026-01-09"})
 	}
-	if err := c.offer(context.Background(), broken, docs); err != nil {
-		t.Fatalf("broken files while sevdesk answers: %v", err)
+	if err := c.offer(context.Background(), broken, docs); err != nil || docs.missed["d0"] != MissUnanswered {
+		t.Fatalf("broken files while sevdesk answers: missed %v, %v", docs.missed, err)
 	}
 	down = true
 	if err := c.offer(context.Background(), broken, docs); err == nil {
@@ -135,9 +150,9 @@ func TestSevdeskFiles(t *testing.T) {
 	// A voucher that lost its file loses the document.
 	bare := sevdeskFilesOf("vouchers")
 	bare.add(map[string]any{"id": "1"})
-	docs.dropped = nil
-	if err := c.offer(context.Background(), bare, docs); err != nil || !slices.Equal(docs.dropped, []string{"1"}) {
-		t.Fatalf("dropped %v, %v", docs.dropped, err)
+	docs.dropped, docs.missed = nil, nil
+	if err := c.offer(context.Background(), bare, docs); err != nil || !slices.Equal(docs.dropped, []string{"1"}) || len(docs.missed) != 0 {
+		t.Fatalf("dropped %v, missed %v, %v", docs.dropped, docs.missed, err)
 	}
 
 	asked = nil
@@ -145,8 +160,8 @@ func TestSevdeskFiles(t *testing.T) {
 	invoices.add(map[string]any{"id": "4", "status": "200", "send_date": "2026-01-02T10:00:00+01:00", "updated_at": "2026-01-02T10:00:00+01:00", "invoice_date": "2026-01-02"})
 	invoices.add(map[string]any{"id": "7", "status": "100", "created_at": "2026-01-02T10:00:00+01:00"})
 	docs.put = nil
-	if err := c.offer(context.Background(), invoices, docs); err != nil || len(docs.put) != 1 {
-		t.Fatalf("invoice: put %v, %v", docs.put, err)
+	if err := c.offer(context.Background(), invoices, docs); err != nil || len(docs.put) != 1 || len(docs.missed) != 0 {
+		t.Fatalf("invoice: put %v, missed %v, %v", docs.put, docs.missed, err)
 	}
 	if !slices.Equal(asked, []string{"/Invoice/4", "/Invoice/4/getPdf?download=true&preventSendBy=true"}) {
 		t.Fatalf("asked %v", asked)
@@ -197,6 +212,9 @@ func TestSevdeskInvoiceFilesOnlySent(t *testing.T) {
 			if got := strings.Contains(logs.String(), "unsent=1"); got == tc.asked {
 				t.Errorf("counted as unsent: %v; log %s", got, logs.String())
 			}
+			if len(docs.missed) != 0 {
+				t.Errorf("missed %v", docs.missed)
+			}
 		})
 	}
 }
@@ -218,6 +236,9 @@ func TestSevdeskInvoiceFileAskedOnce(t *testing.T) {
 			}
 			if n := a.requests("/Invoice/2/getPdf"); n != 1 || len(docs.dropped) != 0 {
 				t.Errorf("asked %d times, want once; dropped %v", n, docs.dropped)
+			}
+			if silent := status == http.StatusBadGateway; silent != (docs.missed["2"] == MissUnanswered) {
+				t.Errorf("missed %v", docs.missed)
 			}
 		})
 	}
@@ -266,6 +287,7 @@ func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
 		rows     int            // invoices the check answers
 		counted  string
 		dropped  []string
+		missed   MissReason
 		asked    int
 		limited  bool
 		rejected bool
@@ -274,13 +296,13 @@ func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
 		{name: "a draft again", change: map[string]any{"status": "100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
 		{name: "a draft with a leading zero", change: map[string]any{"status": "0100"}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
 		{name: "no send date now", change: map[string]any{"sendDate": nil}, rows: 1, counted: "unsent=1", dropped: []string{"2"}},
-		{name: "no status answered", change: map[string]any{"status": nil}, rows: 1, counted: "failed=1"},
-		{name: "blank status answered", change: map[string]any{"status": " "}, rows: 1, counted: "failed=1"},
-		{name: "another invoice answered", change: map[string]any{"id": "3"}, rows: 1, counted: "failed=1"},
-		{name: "refused", status: http.StatusForbidden, counted: "failed=1"},
-		{name: "deleted", status: http.StatusNotFound, counted: "failed=1"},
-		{name: "server error", status: http.StatusBadGateway, counted: "failed=1"},
-		{name: "no invoice answered", counted: "failed=1"},
+		{name: "no status answered", change: map[string]any{"status": nil}, rows: 1, counted: "failed=1", missed: MissRefused},
+		{name: "blank status answered", change: map[string]any{"status": " "}, rows: 1, counted: "failed=1", missed: MissRefused},
+		{name: "another invoice answered", change: map[string]any{"id": "3"}, rows: 1, counted: "failed=1", missed: MissRefused},
+		{name: "refused", status: http.StatusForbidden, counted: "failed=1", missed: MissRefused},
+		{name: "deleted", status: http.StatusNotFound, counted: "failed=1", missed: MissRefused},
+		{name: "server error", status: http.StatusBadGateway, counted: "failed=1", missed: MissUnanswered},
+		{name: "no invoice answered", counted: "failed=1", missed: MissRefused},
 		{name: "rate limited", status: http.StatusTooManyRequests, limited: true},
 		{name: "token rejected", status: http.StatusUnauthorized, rejected: true},
 	} {
@@ -313,6 +335,9 @@ func TestSevdeskInvoiceCheckedBeforePDF(t *testing.T) {
 			}
 			if n := a.requests("/Invoice/2/getPdf"); n != tc.asked || len(docs.put) != tc.asked {
 				t.Errorf("asked for the PDF %d times, put %v, want %d", n, docs.put, tc.asked)
+			}
+			if docs.missed["2"] != tc.missed {
+				t.Errorf("missed %v, want %q", docs.missed, tc.missed)
 			}
 			if !slices.Equal(docs.dropped, tc.dropped) || !strings.Contains(logs.String(), tc.counted) {
 				t.Errorf("dropped %v, want %v; log %s, want %q", docs.dropped, tc.dropped, logs.String(), tc.counted)
@@ -357,8 +382,8 @@ func TestSevdeskUnsentInvoicesLimits(t *testing.T) {
 	if len(docs.resets) != 0 || a.requests("/Invoice/2000/getPdf") != 1 || !slices.Equal(docs.put, []string{"2000"}) {
 		t.Errorf("1,001 drafts: resets %v, put %v", docs.resets, docs.put)
 	}
-	if !slices.Equal(docs.wanted, []string{"2000", "7"}) || !slices.Equal(docs.dropped, []string{"7"}) {
-		t.Errorf("held draft: wanted %v, dropped %v", docs.wanted, docs.dropped)
+	if !slices.Equal(docs.wanted, []string{"2000", "7"}) || !slices.Equal(docs.dropped, []string{"7"}) || len(docs.missed) != 0 {
+		t.Errorf("held draft: wanted %v, dropped %v, missed %v", docs.wanted, docs.dropped, docs.missed)
 	}
 
 	// Drafts between refused downloads neither add to the row nor end it.
@@ -371,8 +396,8 @@ func TestSevdeskUnsentInvoicesLimits(t *testing.T) {
 	for i := range sevdeskFileFailures + 1 {
 		asked += a.requests("/Invoice/" + strconv.Itoa(10+2*i) + "/getPdf")
 	}
-	if asked != sevdeskFileFailures || len(docs.wanted) != sevdeskFileFailures+1 {
-		t.Errorf("asked for %d refused files, wanted %v", asked, docs.wanted)
+	if asked != sevdeskFileFailures || len(docs.wanted) != sevdeskFileFailures+1 || len(docs.missed) != sevdeskFileFailures+1 {
+		t.Errorf("asked for %d refused files, wanted %v, missed %v", asked, docs.wanted, docs.missed)
 	}
 }
 
@@ -421,8 +446,8 @@ func TestSevdeskFilesSync(t *testing.T) {
 		calls := a.requests(tc.path)
 		if _, err := k.Changes(ctx, src, sevdeskTablesNamed(tc.table), cursor, docs); err != nil ||
 			a.requests(tc.path) != calls+1 || !slices.Contains(docs.ops, "upsert "+tc.table+" "+tc.id) ||
-			len(docs.put) != 0 || len(docs.dropped) != 0 {
-			t.Fatalf("%s change read with a refused file: ops %v, put %v, dropped %v, error %v", tc.table, docs.ops, docs.put, docs.dropped, err)
+			len(docs.put) != 0 || len(docs.dropped) != 0 || docs.missed[tc.id] != MissRefused {
+			t.Fatalf("%s change read with a refused file: ops %v, put %v, dropped %v, missed %v, error %v", tc.table, docs.ops, docs.put, docs.dropped, docs.missed, err)
 		}
 	}
 }
@@ -492,6 +517,9 @@ func TestSevdeskFileWithoutTime(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "undated=1") {
 		t.Errorf("log %s, want undated=1", logs.String())
+	}
+	if want := map[string]MissReason{"1": MissUndated}; !maps.Equal(docs.missed, want) {
+		t.Errorf("missed %v, want %v", docs.missed, want)
 	}
 }
 

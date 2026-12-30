@@ -257,15 +257,24 @@ func FullReadTries(cursor json.RawMessage) map[string]FullReadTry {
 // KeepFullReadTries is cursor, a JSON object or none, keeping tries in
 // place of those it keeps. One left with nothing else is no cursor.
 func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) json.RawMessage {
+	if len(tries) == 0 {
+		return keepField(cursor, fullReadTries, nil)
+	}
+	return keepField(cursor, fullReadTries, encodeJSON(tries))
+}
+
+// keepField is cursor, a JSON object or none, with value as its field name,
+// or without the field for a nil value. One left with nothing is no cursor.
+func keepField(cursor json.RawMessage, name string, value json.RawMessage) json.RawMessage {
 	fields := map[string]json.RawMessage{}
 	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
 		return cursor
 	}
-	_, kept := fields[fullReadTries]
-	delete(fields, fullReadTries)
+	_, kept := fields[name]
+	delete(fields, name)
 	switch {
-	case len(tries) > 0:
-		fields[fullReadTries] = encodeJSON(tries)
+	case value != nil:
+		fields[name] = value
 	case !kept:
 		return cursor
 	case len(fields) == 0:
@@ -329,19 +338,8 @@ func FullReadResumeOf(cursor json.RawMessage) *FullReadResume {
 // KeepFullReadResume is cursor, a JSON object or none, keeping resume in
 // place of what it keeps. One left with nothing else is no cursor.
 func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.RawMessage {
-	fields := map[string]json.RawMessage{}
-	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
-		return cursor
+	if resume == nil {
+		return keepField(cursor, fullReadResume, nil)
 	}
-	_, kept := fields[fullReadResume]
-	delete(fields, fullReadResume)
-	switch {
-	case resume != nil:
-		fields[fullReadResume] = encodeJSON(resume)
-	case !kept:
-		return cursor
-	case len(fields) == 0:
-		return nil
-	}
-	return encodeJSON(fields)
+	return keepField(cursor, fullReadResume, encodeJSON(resume))
 }

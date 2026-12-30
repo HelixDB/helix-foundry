@@ -81,8 +81,8 @@ func (r *run) resume(ctx context.Context, kind connector.FullReadResumer, follow
 	}
 	next := connector.KeepFullReadResume(r.prior, &connector.FullReadResume{SyncID: r.sync.ID,
 		At: r.s.now().UTC().Truncate(time.Microsecond), Cursor: fresh})
-	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-		return nil, published(err, "record the full read")
+	if err := r.storeCursor(ctx, next, "record the full read"); err != nil {
+		return nil, err
 	}
 	return fresh, nil
 }
@@ -320,8 +320,8 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 			return nil, err
 		}
 		if resume != nil {
-			if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, retry, r.sync.ID, leaseOwner(r.sync)); err != nil {
-				return nil, published(err, "record the read to retry")
+			if err := r.storeCursor(ctx, retry, "record the read to retry"); err != nil {
+				return nil, err
 			}
 		}
 		for _, table := range read {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/document"
+	"github.com/helixdb/helix-foundry/backend/host/ports/portstest"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -357,6 +358,8 @@ type note struct {
 	at                time.Time
 	// drop takes the document back with Drop once Want says yes.
 	drop bool
+	// missed says the document could not be read once Want says yes.
+	missed connector.MissReason
 }
 
 func (n note) row() map[string]any { return map[string]any{"id": n.id, "version": n.version} }
@@ -429,6 +432,12 @@ func (k *noteKind) offer(ctx context.Context, table string, notes []note, write 
 			}
 			if n.drop {
 				if err := docs.Drop(s.Name, n.id); err != nil && !k.swallow {
+					return err
+				}
+				continue
+			}
+			if n.missed != "" {
+				if err := docs.Missed(s.Name, n.id, n.missed); err != nil && !k.swallow {
 					return err
 				}
 				continue
@@ -1022,6 +1031,183 @@ func TestSyncerDocumentChanges(t *testing.T) {
 	})
 }
 
+// objectCursors is a noteKind whose cursors are JSON objects, as every kind
+// with documents gives them.
+type objectCursors struct{ *noteKind }
+
+func (k objectCursors) Changes(ctx context.Context, src connector.Source, tables []connector.Table, cursor json.RawMessage, w connector.ChangeWriter) (json.RawMessage, error) {
+	next, err := k.noteKind.Changes(ctx, src, tables, cursor, w)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"at":` + string(next) + `}`), nil
+}
+
+// rejectedOnce is a noteKind whose provider rejects the token at its first
+// read of the people table, the last one.
+type rejectedOnce struct {
+	*noteKind
+	done bool
+}
+
+func (k *rejectedOnce) Sync(ctx context.Context, src connector.Source, table connector.Table, rows connector.RowWriter) (connector.Table, error) {
+	if table.Name == "people" && !k.done {
+		k.done = true
+		return table, &connector.RefusedError{Message: "Fake rejected this token", Err: &connector.AuthError{Provider: "Fake"}}
+	}
+	return k.noteKind.Sync(ctx, src, table, rows)
+}
+
+// missing is n, which the source refuses.
+func missing(n note) note {
+	n.missed = connector.MissRefused
+	return n
+}
+
+// missed are the documents of stream the connector says its syncs missed.
+func (f fixture) missed(stream string) map[string]connector.MissReason {
+	return connector.MissedDocumentsOf(f.store.connectors["conn-1"].ChangeCursor)[stream]
+}
+
+// TestSyncerMissedDocuments covers what a connector says of the documents
+// its syncs could not read, until one does.
+func TestSyncerMissedDocuments(t *testing.T) {
+	const refused = connector.MissRefused
+	expect := func(t *testing.T, f fixture, stream string, want map[string]connector.MissReason) {
+		t.Helper()
+		if got := f.missed(stream); !maps.Equal(got, want) {
+			t.Fatalf("missed of %s = %v, want %v", stream, got, want)
+		}
+	}
+	changes := func(t *testing.T, notes ...note) (*noteKind, fixture) {
+		t.Helper()
+		kind := newNoteKind(connector.CaptureCursor, notes...)
+		kind.start = json.RawMessage(`{"at":"c0"}`)
+		return kind, newNoteFixture(t, objectCursors{kind})
+	}
+	t.Run("a full read says them, keeps the held document, and a later one clears them", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, n2, n1)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		if got := f.store.connectors["conn-1"].ChangeCursor; got != nil {
+			t.Fatalf("a sync that missed none stored the cursor %s", got)
+		}
+		counted := documentsCounted("missed")
+		kind.notes["notes"] = []note{missing(n3), missing(edited(n2, "changed")), n1}
+		f.run(t, "sync-2")
+		expect(t, f, "notes", map[string]connector.MissReason{"n3": refused, "n2": refused})
+		if got := f.held(t, "notes"); len(got) != 2 || got["n2"] != "notes: second" || documentsCounted("missed")-counted != 2 {
+			t.Fatalf("documents = %v", got)
+		}
+		kind.notes["notes"] = []note{n3, edited(n2, "changed"), n1}
+		f.run(t, "sync-3")
+		expect(t, f, "notes", nil)
+		if got := f.held(t, "notes"); len(got) != 3 || got["n2"] != "notes: changed" || f.store.connectors["conn-1"].ChangeCursor != nil {
+			t.Fatalf("documents = %v, cursor = %s", got, f.store.connectors["conn-1"].ChangeCursor)
+		}
+	})
+	t.Run("a full read forgets one gone from the source", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, missing(n2), n1)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		expect(t, f, "notes", map[string]connector.MissReason{"n2": refused})
+		kind.notes["notes"] = []note{n1}
+		f.run(t, "sync-2")
+		expect(t, f, "notes", nil)
+	})
+	t.Run("a change read clears those it reads, adds its own and keeps the rest", func(t *testing.T) {
+		kind, f := changes(t, missing(n3), missing(n2), n1)
+		f.run(t, "sync-1")
+		kind.changes = []func(connector.ChangeWriter) error{kind.upsert("notes", missing(n4), edited(n3, "read now"))}
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n4": refused, "n2": refused})
+		// One that changes nothing says the same.
+		kind.changes = []func(connector.ChangeWriter) error{func(connector.ChangeWriter) error { return nil }}
+		f.run(t, "sync-3")
+		expect(t, f, "notes", map[string]connector.MissReason{"n4": refused, "n2": refused})
+	})
+	t.Run("a note alone is no place to read changes from", func(t *testing.T) {
+		kind, f := changes(t, n1)
+		f.run(t, "sync-1")
+		f.store.connectors["conn-1"].ChangeCursor = json.RawMessage(`{"missed_documents":{"notes":{"n9":"refused"}}}`)
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncFull || len(kind.cursors) != 0 {
+			t.Fatalf("mode = %s after change reads of %q", res.Mode, kind.cursors)
+		}
+		expect(t, f, "notes", nil)
+	})
+	t.Run("a retry keeps those of a table it does not read again", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, missing(n2), n1)
+		f := newNoteFixture(t, kind)
+		f.store.failPrune = true
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err == nil {
+			t.Fatal("the first attempt succeeded")
+		}
+		again := newSync("sync-1")
+		again.Attempts = 2
+		kind.synced = nil
+		if _, err := f.syncer.Run(context.Background(), again); err != nil || slices.Contains(kind.synced, "notes") {
+			t.Fatalf("retry = %v, read %v", err, kind.synced)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n2": refused})
+	})
+	t.Run("a second read with a fresh token keeps those of the first", func(t *testing.T) {
+		kind := &rejectedOnce{noteKind: newNoteKind(connector.CaptureFull, missing(n2), n1)}
+		f := signedInFixture(t, kind, &portstest.Accounts{})
+		f.run(t, "sync-1")
+		if !kind.done || !slices.Equal(kind.synced, []string{"notes", "people"}) {
+			t.Fatalf("rejected = %t, read %v", kind.done, kind.synced)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n2": refused})
+	})
+	t.Run("a failed read changes nothing", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, missing(n2), n1)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		kind.syncErr = errors.New("connection reset")
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); err == nil {
+			t.Fatal("the sync succeeded")
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n2": refused})
+	})
+	t.Run("a stream turned off says none", func(t *testing.T) {
+		kind, f := changes(t, missing(n1))
+		kind.streams = []connector.Stream{notesStream, transcriptsStream}
+		f.run(t, "sync-1")
+		expect(t, f, "transcripts", map[string]connector.MissReason{"n1": refused})
+		kind.streams = []connector.Stream{notesStream}
+		kind.changes = []func(connector.ChangeWriter) error{func(connector.ChangeWriter) error { return nil }}
+		f.run(t, "sync-2")
+		expect(t, f, "transcripts", nil)
+		expect(t, f, "notes", map[string]connector.MissReason{"n1": refused})
+	})
+	t.Run("a table that turns unavailable keeps what its stream missed", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, missing(n1))
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		kind.discovery.Tables = kind.discovery.Tables[1:]
+		kind.discovery.Unavailable = []connector.Unavailable{{Name: "notes", Reason: "the token lost its scope"}}
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).TablesFailed {
+			t.Fatalf("Run = %v", err)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n1": refused})
+	})
+	t.Run("the next change read starts where the last ended", func(t *testing.T) {
+		kind, f := changes(t, missing(n1))
+		f.run(t, "sync-1")
+		bare := connector.KeepMissedDocuments(f.store.connectors["conn-1"].ChangeCursor, nil)
+		if bare == nil {
+			t.Fatal("the note took the place of the kind's cursor")
+		}
+		kind.changes = []func(connector.ChangeWriter) error{func(connector.ChangeWriter) error { return nil }}
+		if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		expect(t, f, "notes", map[string]connector.MissReason{"n1": refused})
+	})
+}
+
 // TestSyncerDocumentCrashes stops an attempt at each step, then retries it:
 // the retry converges on what one clean attempt writes, with one live
 // document per row, and every object a row owns.
@@ -1145,6 +1331,9 @@ func TestSyncerDocumentErrors(t *testing.T) {
 			`stream notes document "n1": Want did not say yes to it`},
 		{"a Put without a yes the kind ignores", func(k *noteKind) { k.skipWant, k.swallow = true, true },
 			`stream notes document "n1": Want did not say yes to it`},
+		{"a document missed without a yes", func(k *noteKind) {
+			k.notes["notes"], k.skipWant = []note{missing(n1)}, true
+		}, `stream notes document "n1": Want did not say yes to it`},
 		{"a stream that is off", func(k *noteKind) {
 			k.extra = func(docs connector.DocumentWriter) { docs.Want("transcripts", "n1", "1") }
 		}, "stream transcripts: the stream is off, or its table is not synced"},

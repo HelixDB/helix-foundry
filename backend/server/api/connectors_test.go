@@ -1786,6 +1786,45 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
+// TestConnectorMissedDocuments counts what the syncer keeps as missed by
+// stream and reason, in words and without a document's id.
+func TestConnectorMissedDocuments(t *testing.T) {
+	ctx := context.Background()
+	s, store, _ := connectorService(t, "http://unused", &stubFoundryPlans{status: held("max")})
+	created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Orders", Config: mysqlConfig("helix")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	missed := func(streams connector.MissedDocuments) []*foundryv1.ConnectorMissedDocuments {
+		t.Helper()
+		store.rows[id].ChangeCursor = connector.KeepMissedDocuments(json.RawMessage(`{"since":1}`), streams)
+		got, err := s.GetConnector(ctx, &foundryv1.GetConnectorRequest{WorkspaceId: "ws-1", Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got.String(), "customer-file") {
+			t.Fatalf("the connector names a document: %v", got)
+		}
+		return got.GetConnector().GetMissedDocuments()
+	}
+	if got := missed(nil); len(got) != 0 {
+		t.Fatalf("missed = %v, want none", got)
+	}
+	got := missed(connector.MissedDocuments{
+		"voucher_files": {"customer-file-1": connector.MissRefused, "customer-file-2": connector.MissSkipped, "customer-file-3": connector.MissSkipped},
+		"invoice_files": {"customer-file-4": connector.MissUnanswered},
+	})
+	want := []*foundryv1.ConnectorMissedDocuments{
+		{Stream: "invoice_files", Count: 1, Reason: "MySQL didn't answer"},
+		{Stream: "voucher_files", Count: 2, Reason: "Helix stopped asking after others failed"},
+		{Stream: "voucher_files", Count: 1, Reason: "MySQL refused the download or sent nothing"},
+	}
+	if !slices.EqualFunc(got, want, func(a, b *foundryv1.ConnectorMissedDocuments) bool { return proto.Equal(a, b) }) {
+		t.Fatalf("missed = %v, want %v", got, want)
+	}
+}
+
 func TestPayPalConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	end := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)

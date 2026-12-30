@@ -9,6 +9,7 @@ import type {
   CreateConnectorRequest,
   ConnectorForeignKey,
   ConnectorKindName,
+  ConnectorMissedDocuments,
   ConnectorSync,
   ConnectorTable,
   ConvexConnectorConfig,
@@ -1558,6 +1559,31 @@ export function setLimitNotice(s: FoundryDocumentSet, held = s.documents || 0) {
     return `Last full sync left out ${plural(over, "document")}${limit}`;
   }
   return max && held >= max ? `Keeps the newest ${formatNumber(max)}` : "";
+}
+
+/**
+ * How many documents of a connection's set its syncs couldn't read and why,
+ * the most common reason first; "" when they read them all.
+ *
+ * @example
+ * missedNotice([{ stream: "notes", count: 2, reason: "Granola didn't answer" }], "notes"); // "2 documents couldn’t be read: Granola didn't answer"
+ */
+export function missedNotice(
+  missed: readonly ConnectorMissedDocuments[] | undefined,
+  stream: string | undefined,
+) {
+  const reasons = (missed || [])
+    .filter((m) => m.stream === stream && m.count)
+    .sort((a, b) => b.count! - a.count!);
+  if (!reasons.length) return "";
+  const total = reasons.reduce((n, m) => n + m.count!, 0),
+    why =
+      reasons.length === 1
+        ? reasons[0]!.reason
+        : reasons
+            .map((m) => `${m.reason} (${formatNumber(m.count!)})`)
+            .join(", ");
+  return `${plural(total, "document")} couldn’t be read: ${why}`;
 }
 
 // ---------------------------------------------------------------- Catalog

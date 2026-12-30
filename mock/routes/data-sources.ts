@@ -144,10 +144,11 @@ import { layout, type Listed } from "./data-files";
 //   "fee" is on a tariff without API access (the test fails), "decade" an
 //   account on bookkeeping system 1.0 (accounts and tax_rules unavailable,
 //   with a warning), "face" a user who isn't an administrator (the bank
-//   accounts, their balances, transactions and bookings unavailable), and
+//   accounts, their balances, transactions and bookings unavailable),
 //   "dead" an account sevdesk no longer serves the unpublished lists for
 //   (transaction_bookings, accounting_types, tax_rules, documents,
-//   datev_accounts, categories and tenant unavailable).
+//   datev_accounts, categories and tenant unavailable), and "beef" one
+//   whose files sevdesk refuses all but the first of (missedDocuments).
 //   A DealHub instance (dealhub.go) answers on its host, a name under
 //   dealhub.io. A client secret containing "bad" is rejected; one
 //   containing "member" is a token DealHub doesn't let read users or
@@ -2020,6 +2021,9 @@ export type MockSourceDocument = {
   title: string;
   url: string;
   text: string | Buffer;
+  // Why the source gives no file, in connector.MissReason's words: the set
+  // keeps what it holds of the row.
+  missed?: string;
 };
 
 const granolaStreams: MockStream[] = [
@@ -12063,37 +12067,44 @@ function discoverSevdesk(
 function fileDocuments(src: Source, syncedAt: string) {
   const s = src.settings;
   if ("microsoft365" in s) return m365Documents(src, syncedAt);
-  return "sevdesk" in s ? sevdeskDocuments(s.sevdesk, syncedAt) : [];
+  return "sevdesk" in s
+    ? sevdeskDocuments(src.secret, s.sevdesk, syncedAt)
+    : [];
 }
 
-// sevdesk_files.go's streams, each with the files of three rows.
+// sevdesk_files.go's streams, each with the files of three rows; off, or of
+// a table not chosen, their sets empty.
 function sevdeskDocuments(
+  secret: string,
   { files, tables }: { files?: boolean; tables?: string[] },
   syncedAt: string,
-): { stream: MockStream; documents: MockSourceDocument[] }[] {
-  if (!files) return [];
+): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
   return [
     ["voucher_files", "vouchers", "Voucher receipts", "Receipt"],
     ["invoice_files", "invoices", "Invoice PDFs", "Invoice"],
-  ]
-    .filter(([, table]) => !tables?.length || tables.includes(table))
-    .map(([name, table, title, row]) => ({
-      stream: {
-        name,
-        table,
-        title,
-        description: `The PDF of each row of ${table}, under the row's id.`,
-        mediaType: "application/pdf" as const,
-      },
-      documents: [1, 2, 3].map((n) => ({
-        externalId: String(n),
-        version: `2-${n}`,
-        at: syncedAt,
-        title: `${row} ${n}`,
-        url: "",
-        text: textPdf([[`${row} ${n}`]]),
-      })),
-    }));
+  ].map(([name, table, title, row]) => ({
+    stream: {
+      name,
+      table,
+      title,
+      description: `The PDF of each row of ${table}, under the row's id.`,
+      mediaType: "application/pdf" as const,
+    },
+    documents:
+      files && (!tables?.length || tables.includes(table))
+        ? [1, 2, 3].map((n) => ({
+            externalId: String(n),
+            version: `2-${n}`,
+            at: syncedAt,
+            title: `${row} ${n}`,
+            url: "",
+            text: textPdf([[`${row} ${n}`]]),
+            ...(secret.includes("beef") && n > 1
+              ? { missed: "sevdesk refused the download or sent nothing" }
+              : {}),
+          }))
+        : null,
+  }));
 }
 
 // ---------------------------------------------------------------- DealHub

@@ -362,7 +362,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
-	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	r := &run{s: s, sync: sync, connector: c, cursor: c.ChangeCursor, generation: *res.AccountGeneration, kind: kind, src: *src, previous: previous,
+		progress: &progress{ctx: ctx, s: s, sync: sync}}
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
@@ -495,7 +496,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
-		r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
+		r.prior = c.ChangeCursor
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
 			return r.result(res), err
 		}
@@ -512,9 +513,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		// before the worker would read them again.
 		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
 		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
-			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
-				connector.KeepFullReadTries(c.ChangeCursor, r.tries), sync.ID, leaseOwner(sync)); err != nil {
-				return r.result(res), published(err, "store the change cursor")
+			if err := r.storeCursor(ctx, connector.KeepFullReadTries(c.ChangeCursor, r.tries), "store the change cursor"); err != nil {
+				return r.result(res), err
 			}
 			failure.TablesFailed = true
 		}
@@ -537,8 +537,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
-	if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration, cursor, sync.ID, leaseOwner(sync)); err != nil {
-		return r.result(res), published(err, "store the change cursor")
+	if err := r.storeCursor(ctx, cursor, "store the change cursor"); err != nil {
+		return r.result(res), err
 	}
 	res = r.result(res)
 	if len(res.Changed) > 0 && s.Refresh != nil {
@@ -667,11 +667,15 @@ type run struct {
 	short []string
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
-	// prior is the connector's cursor before a full read, under generation,
-	// and resumed the followed tables an earlier attempt read, kept now.
-	prior      json.RawMessage
+	// connector is as the sync loaded it, and cursor its change cursor as
+	// stored now, under generation (storeCursor).
+	connector  *model.Connector
+	cursor     json.RawMessage
 	generation int
-	resumed    map[string]bool
+	// prior is the connector's cursor before a full read, and resumed the
+	// followed tables an earlier attempt read, kept now.
+	prior   json.RawMessage
+	resumed map[string]bool
 	// spacer is the kind when it spaces its tables' full reads and the plan
 	// follows changes, else nil. tried are the full reads that failed as the
 	// connector's cursor keeps them, and tries those the next cursor keeps:
@@ -682,6 +686,17 @@ type run struct {
 	progress *progress
 	// settle becomes Result.Settled.
 	settle []string
+}
+
+// storeCursor stores cursor as the connector's change cursor, with the
+// documents its syncs missed. what says what for, in an error.
+func (r *run) storeCursor(ctx context.Context, cursor json.RawMessage, what string) error {
+	r.cursor = cursor
+	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, connector.KeepMissedDocuments(cursor, r.docs.missed),
+		r.sync.ID, leaseOwner(r.sync)); err != nil {
+		return published(err, what)
+	}
+	return nil
 }
 
 func (r *run) result(res Result) Result {

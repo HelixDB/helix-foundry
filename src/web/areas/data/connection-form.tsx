@@ -1060,9 +1060,9 @@ export function ConnectionForm({
               <span>
                 Receipt and invoice files
                 <small>
-                  The PDF of each voucher and invoice as a document too. Images
-                  are left out, and the first sync asks sevdesk for one file at
-                  a time.
+                  The PDF of each voucher and each sent invoice as a document
+                  too. Images are left out, and the first sync asks sevdesk for
+                  one file at a time.
                 </small>
               </span>
             </label>

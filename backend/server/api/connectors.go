@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -783,14 +784,17 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 	plan := s.planOrFree(ctx, c.WorkspaceID)
 	src := connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID}
 	var reader connector.ChangeReader
+	source := c.Kind
 	if catalog := s.deps.ConnectorCatalog; catalog != nil {
 		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
 			reader, _ = kind.(connector.ChangeReader)
+			source = kind.DisplayName()
 		}
 	}
 	var pushed bool
 	out.Schedule, pushed = s.connectorSchedule(c, plan)
 	out.CdcStatus = cdcStatusToProto(c.ChangeCursor)
+	out.MissedDocuments = missedDocumentsToProto(c.ChangeCursor, source)
 	if c.Kind == foundrymodel.ConnectorKindSlack {
 		settings, err := slackSettingsOf(c.Config)
 		if err != nil {
@@ -933,6 +937,24 @@ func cdcStatusToProto(cursor json.RawMessage) *foundryv1.ConnectorCDCStatus {
 	out := &foundryv1.ConnectorCDCStatus{Position: c.CDC.Position, RetainedBytes: c.CDC.RetainedBytes, LastReset: c.CDC.LastReset}
 	if c.CDC.LastResetAt != nil {
 		out.LastResetAt = timestamppb.New(*c.CDC.LastResetAt)
+	}
+	return out
+}
+
+// missedDocumentsToProto counts, by stream and reason, the documents the
+// syncer keeps in a cursor as missed, without their ids. source is the
+// kind's name for people.
+func missedDocumentsToProto(cursor json.RawMessage, source string) []*foundryv1.ConnectorMissedDocuments {
+	missed := connector.MissedDocumentsOf(cursor)
+	var out []*foundryv1.ConnectorMissedDocuments
+	for _, stream := range slices.Sorted(maps.Keys(missed)) {
+		counts := map[string]int32{}
+		for _, why := range missed[stream] {
+			counts[why.Text(source)]++
+		}
+		for _, reason := range slices.Sorted(maps.Keys(counts)) {
+			out = append(out, &foundryv1.ConnectorMissedDocuments{Stream: stream, Count: counts[reason], Reason: reason})
+		}
 	}
 	return out
 }

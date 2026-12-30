@@ -79,6 +79,7 @@ import {
   setFolders,
   s3TrustPolicy,
   setHolding,
+  missedNotice,
   setLimitNotice,
   setSpend,
   mongodbHost,
@@ -979,6 +980,24 @@ describe("API sources' documents", () => {
       }),
     ).toBe("Last full sync left out 1 document (current limit 1,000)");
     expect(setLimitNotice({ id: "uploads", documents: 1200 })).toBe("");
+  });
+
+  it("says how many of a set's documents couldn't be read, and why", () => {
+    const missed = [
+      { stream: "files", count: 1, reason: "sevdesk didn't answer" },
+      { stream: "files", count: 1200, reason: "sevdesk refused" },
+      { stream: "notes", count: 1, reason: "Granola didn't answer" },
+      { stream: "empty", reason: "sevdesk refused" },
+    ];
+    expect(missedNotice(missed, "notes")).toBe(
+      "1 document couldn’t be read: Granola didn't answer",
+    );
+    expect(missedNotice(missed, "files")).toBe(
+      "1,201 documents couldn’t be read: sevdesk refused (1,200), sevdesk didn't answer (1)",
+    );
+    for (const stream of ["empty", "other", undefined])
+      expect(missedNotice(missed, stream)).toBe("");
+    expect(missedNotice(undefined, "files")).toBe("");
   });
 
   it("says how many documents a set holds of how many", () => {

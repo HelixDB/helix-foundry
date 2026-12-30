@@ -1115,7 +1115,7 @@ func (c *notionClient) document(ctx context.Context, p notionPage, docs Document
 		return true, nil
 	case refusal != 0:
 		notionPagesRead.WithLabelValues("refused").Inc()
-		return false, nil
+		return false, docs.Missed(notionPagesStream.Name, p.id, MissRefused)
 	}
 	doc, ok := notionDocument(p, *md, version)
 	if !ok {

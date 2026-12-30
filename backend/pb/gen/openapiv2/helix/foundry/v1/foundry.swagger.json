@@ -11004,6 +11004,14 @@
         "slackStatus": {
           "$ref": "#/definitions/v1ConnectorSlackStatus",
           "description": "Set for a Slack connection through Helix's Slack app, or switching to it."
+        },
+        "missedDocuments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ConnectorMissedDocuments"
+          },
+          "description": "Documents its last syncs could not read, until one does."
         }
       }
     },
@@ -11347,6 +11355,24 @@
         }
       },
       "description": "ConnectorKind is one type of Helix Foundry data source."
+    },
+    "v1ConnectorMissedDocuments": {
+      "type": "object",
+      "properties": {
+        "stream": {
+          "type": "string",
+          "description": "As in FoundryDocumentSetConnector.stream."
+        },
+        "count": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "reason": {
+          "type": "string",
+          "description": "In words that follow \"couldn't be read: \"."
+        }
+      },
+      "description": "ConnectorMissedDocuments counts one stream's documents that the source has\nand a connector's syncs could not read, for one reason. The stream keeps\nwhat it held of them."
     },
     "v1ConnectorResponse": {
       "type": "object",
@@ -21728,7 +21754,7 @@
         },
         "files": {
           "type": "boolean",
-          "description": "Also read the PDF of each voucher and invoice as a document."
+          "description": "Also read the PDF of each voucher and each sent invoice as a document."
         }
       },
       "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), the tax rules\ndocuments name by id, parts and tags."

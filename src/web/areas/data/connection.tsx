@@ -109,6 +109,7 @@ import {
   noTlsLabel,
   pausedReason,
   readsThroughApp,
+  missedNotice,
   setLimitNotice,
   sourceSummary,
   syncBadge,
@@ -1447,6 +1448,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             {own.map((s) => {
               const label = s.name || s.id,
                 held = s.documents || 0,
+                missed = missedNotice(c.missedDocuments, s.connector?.stream),
                 readers = s.readBy || [];
               return (
                 <li key={s.id} aria-label={label}>
@@ -1462,6 +1464,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
+                    {missed && <span title={missed}>{missed}</span>}
                   </span>
                   <Tag tone={readers.length ? "success" : "neutral"}>
                     {readers.length
