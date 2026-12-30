@@ -118,6 +118,8 @@ A timeout has two fixes. Loads at once share one HelixDB, which writes one at a 
 
 To give each request longer, set `FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS` in `local/.env` and raise `FOUNDRY_GRAPH_LEASE` and `FOUNDRY_GRAPH_RETRY_BACKOFF` (2 minutes each) to at least twice it, then run `docker compose up -d` again. Under twice the timeout, foundry won't start, and `docker compose logs foundry` says which to raise and to what: the lease is how long a load's attempt stays its own without a renewal (an attempt stops writing a timeout before it could lapse), and the backoff the first retry's wait, doubling after (a write that timed out has landed or not before the retry reads). The same timeout bounds each Helix request of a revision (the ontology worker's) and of a self-healing audit (the heal worker's), so a longer one lets those wait longer too. The review cards index reads through the same timeout, and holds a claim of the documents it reads for twice it once that is over 2 minutes, so a slow read still stores its cards.
 
+Text keys are read without the whitespace around them, so two rows whose keys differ only there (`A1` and `A1 `) are one row: the load keeps the first it reads and leaves the other out. A load's page, and `get_load` over MCP, say how many rows were left out, whole or in part, with a few of the reasons. To load both rows, make their keys differ by more than whitespace at the source, then sync and load again.
+
 ## Limits
 
 What an install spends and how much it runs at once are set in `local/.env` (`local/.env.example` lists each with its default); run `docker compose up -d` again after a change.
