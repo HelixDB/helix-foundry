@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -170,7 +171,7 @@ type googleAdsKind struct {
 	// base is the Google Ads API's root; tokenURL is Google's token endpoint.
 	base, tokenURL string
 	http           *http.Client
-	// fitted holds the day each connection's table last fitted (fits).
+	// fitted holds the googleAdsFit each connection's table was last counted as (fits).
 	fitted sync.Map
 }
 
@@ -1292,6 +1293,9 @@ func googleAdsCell(c googleAdsColumn, v any) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s is not a number: %v", c.field, v)
 		}
+		if c.value == googleAdsNumber && (math.IsNaN(n) || math.IsInf(n, 0)) {
+			return nil, nil // a ratio of nothing, which JSON can't hold
+		}
 		return n, nil
 	case googleAdsBoolean:
 		b, _ := v.(bool) // absent is false
@@ -1744,7 +1748,9 @@ func (c *googleAdsClient) search(ctx context.Context, customer, query string, ea
 // rows passes t's rows of customer to each, a daily table's of the days from
 // from to to. Where Google refuses the query, or its answer is over 64 MB
 // with no days left to split, it is asked again without t's more columns,
-// which the rows then hold as null. A table still over 64 MB fails alone.
+// which the rows then hold as null: a metric may also be one the credential's
+// project has no access to (METRIC_ACCESS_DENIED), and any other refusal
+// comes back from the second query. A table still over 64 MB fails alone.
 func (c *googleAdsClient) rows(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, limit int, each func(map[string]any) error) error {
 	passed := false
 	err := c.search(ctx, customer, t.query(from, to, limit), func(r map[string]any) error {
@@ -1754,7 +1760,8 @@ func (c *googleAdsClient) rows(ctx context.Context, t googleAdsTable, customer s
 	var large *googleAdsTooLarge
 	var e *GoogleAdsError
 	whole := !to.After(from)
-	if len(t.more) > 0 && !passed && (whole && errors.As(err, &large) || errors.As(err, &e) && e.Status == http.StatusBadRequest && e.Query) {
+	if len(t.more) > 0 && !passed && (whole && errors.As(err, &large) ||
+		errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusForbidden)) {
 		t.more = nil
 		err = c.search(ctx, customer, t.query(from, to, limit), each)
 	}
@@ -1765,12 +1772,18 @@ func (c *googleAdsClient) rows(ctx context.Context, t googleAdsTable, customer s
 	return err
 }
 
+// googleAdsFit is whether a table's rows fitted when counted on day.
+type googleAdsFit struct {
+	day  time.Time
+	fits bool
+}
+
 // fits says whether t's rows, its more columns among them, stay well within
 // what a sync stores of one table (limits): a quarter of it, as a table's
 // changes are merged in memory. Rows are counted, one request an account,
-// only for a table whose most rows wouldn't fit, and once a day while they
-// do: each spends the project's quota. A count that fails says no: t is then
-// read as it was before more was added.
+// only for a table whose most rows wouldn't fit, and once a day: each spends
+// the project's quota. A count that fails says no: t is then read as it was
+// before more was added, and counted again at the next sync.
 func (c *googleAdsClient) fits(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, limits Limits) bool {
 	var width int64 // of a row, about: its columns' names, and 8 bytes for each value and its punctuation
 	for _, column := range t.stored() {
@@ -1782,8 +1795,8 @@ func (c *googleAdsClient) fits(ctx context.Context, t googleAdsTable, s GoogleAd
 	t.more = nil
 	today := googleAdsDay(googleAdsNow())
 	key := fmt.Sprint(t.name, s, limits)
-	if day, ok := c.kind.fitted.Load(key); ok && day == today {
-		return true
+	if last, ok := c.kind.fitted.Load(key); ok && last.(googleAdsFit).day.Equal(today) {
+		return last.(googleAdsFit).fits
 	}
 	from := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
 	query := t.query(from, today.AddDate(0, 0, 1), 0)
@@ -1799,12 +1812,16 @@ func (c *googleAdsClient) fits(ctx context.Context, t googleAdsTable, s GoogleAd
 		}
 		err = json.NewDecoder(io.LimitReader(res.Body, googleAdsErrorBytes)).Decode(&answer)
 		res.Body.Close()
-		if total += answer.Total; err != nil || total*width > limits.MaxBytes/4 {
+		if err != nil {
 			return false
 		}
+		if total += answer.Total; total*width > limits.MaxBytes/4 {
+			break
+		}
 	}
-	c.kind.fitted.Store(key, today)
-	return true
+	fits := total*width <= limits.MaxBytes/4
+	c.kind.fitted.Store(key, googleAdsFit{today, fits})
+	return fits
 }
 
 // accessible are the accounts the credential is a user of, by ID.

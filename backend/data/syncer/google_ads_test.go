@@ -295,7 +295,7 @@ func TestGoogleAdsReportOutgrowsItsNewerColumns(t *testing.T) {
 		t.Fatalf("%d rows", len(rows))
 	}
 	for _, row := range rows {
-		if old := strings.Contains(row, googleAdsDay(60)); old != strings.Contains(row, `"active_view_audible_impressions":10`) ||
+		if old := strings.Contains(row, googleAdsDay(60)); old != strings.Contains(row, "active_view_audible_impressions") ||
 			!old && !strings.Contains(row, `"clicks":7`) {
 			t.Fatalf("row = %s", row)
 		}

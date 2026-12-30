@@ -113,6 +113,40 @@ func TestGoogleAdsReadsATableWithoutItsNewerColumns(t *testing.T) {
 	}
 }
 
+// A metric the credential's project may not read, or a ratio that is no
+// number, costs a report its value, never the sync.
+func TestGoogleAdsNewerMetricsNeverFailASync(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	table, _ := googleAdsTableOf("campaign_daily")
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"a denied metric": {http.StatusForbidden, "[" + googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "METRIC_ACCESS_DENIED",
+			"The developer does not have access to the metrics queried.") + "]"},
+		"a ratio of nothing": {http.StatusOK, `[{"results":[{"campaign":{"id":"9001"},"segments":{"date":"2026-12-01"},"metrics":{"clicks":"3","activeViewCtr":"NaN","allGrossProfitMargin":"-Infinity"}}]}]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := googleAdsAgency(t)
+			f.hook = func(_, query string) (int, string, bool) {
+				return tc.status, tc.body, strings.Contains(query, "metrics.active_view_ctr")
+			}
+			kind := f.serve()
+			sink := &rowSink{}
+			src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"customer_ids":["2222222222"],"history_start":"2026-10-01"}`)
+			if _, err := kind.Sync(context.Background(), src, table.schema(), sink); err != nil || len(sink.rows) == 0 {
+				t.Fatalf("%d rows, %v", len(sink.rows), err)
+			}
+			for _, row := range sink.rows {
+				if row["active_view_ctr"] != nil || row["all_gross_profit_margin"] != nil || row["clicks"] == int64(0) {
+					t.Fatalf("row = %v", row)
+				}
+			}
+		})
+	}
+}
+
 // Rows already passed on can't be taken back, so a read that breaks off
 // after them is never read again without the newer columns.
 func TestGoogleAdsReadsNoRowTwice(t *testing.T) {
@@ -199,6 +233,11 @@ func TestGoogleAdsListsNewerColumnsThatFit(t *testing.T) {
 			f, kind, src, tables, narrow := discover(t, count)
 			if !slices.Equal(narrow, wide) {
 				t.Fatalf("listed without their newer columns: %v", narrow)
+			}
+			// A count that said no holds for the day; one that failed is asked again.
+			asked := len(f.counted)
+			if _, err := kind.Discover(context.Background(), src); err != nil || (len(f.counted) == asked) != (name == "too many rows over the accounts") {
+				t.Fatalf("%d counts, then %d, %v", asked, len(f.counted), err)
 			}
 			f.took()
 			cursor := json.RawMessage(`{"customers":["2222222222","3333333333"],"login":"1111111111","history_start":"2026-01-01","read":{"campaign_daily":"2026-12-14"}}`)
