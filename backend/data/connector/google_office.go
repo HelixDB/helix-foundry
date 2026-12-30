@@ -73,14 +73,14 @@ const googleSlidesType = "application/vnd.google-apps.presentation"
 
 // googleTextTypes are the types of the text stream. It is a stream of its
 // own so that its files never take the places of Sheets and Office files
-// under the syncer's cap.
+// under the syncer's cap, and plain text, whose lines show as they are.
 var googleTextTypes = map[string]bool{googleSlidesType: true, "text/plain": true, "text/csv": true,
 	"text/xml": true, "application/xml": true}
 
-var googleTextStream = Stream{Name: "text", Table: "files", Title: "Slides and text files", Format: Markdown,
+var googleTextStream = Stream{Name: "text", Table: "files", Title: "Slides and text files", Format: PlainText,
 	Description: "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
-		"download in Drive, as text; a CSV or XML file is its text as written, not typed rows. A file over 10 MiB or " +
-		"not in UTF-8 says that its content was not read."}
+		"download in Drive, as plain text: its name, owner, last modified time and file id, then its text. A CSV or XML " +
+		"file is its text as written, not typed rows. A file over 10 MiB or not in UTF-8 says that its content was not read."}
 
 // textText is a Slides or text file's document.
 func (e *googleExporter) textText(ctx context.Context, doc googleDoc) ([]byte, error) {
@@ -88,9 +88,10 @@ func (e *googleExporter) textText(ctx context.Context, doc googleDoc) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return googleFileText(doc, content), nil
+	return googleFileText(doc.name, doc, content), nil
 }
 
+// textContent is the file's text, or a sentence saying why it was not read.
 func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string, error) {
 	if doc.mimeType == googleSlidesType {
 		text, err := e.c.export(ctx, doc.id, "text/plain")
@@ -111,8 +112,8 @@ func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string
 	if len(body) > googleOfficeMaxBytes {
 		return tooLarge, nil
 	}
-	// shortcut: UTF-8 only; decode UTF-16 and Windows-1252 when such files turn up.
-	if !utf8.Valid(body) {
+	// A NUL is UTF-16 without its byte order mark, or no text at all.
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
 		return "Content not read: the file is not UTF-8 text.", nil
 	}
 	return strings.TrimPrefix(string(body), "\ufeff"), nil
@@ -127,13 +128,14 @@ func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte,
 	if skipped != "" {
 		content = "Content not read: " + skipped + "."
 	}
-	return googleFileText(doc, content), nil
+	return googleFileText("# "+doc.name, doc, content), nil
 }
 
-// googleFileText is content under its file's name, owner, last modified time and id.
-func googleFileText(doc googleDoc, content string) []byte {
+// googleFileText is content under title, its file's name, and the file's
+// owner, last modified time and id.
+func googleFileText(title string, doc googleDoc, content string) []byte {
 	var text strings.Builder
-	fmt.Fprintf(&text, "# %s\n\n", strings.Join(strings.Fields(doc.name), " "))
+	fmt.Fprintf(&text, "%s\n\n", strings.Join(strings.Fields(title), " "))
 	if doc.owner != "" {
 		fmt.Fprintf(&text, "Owner: %s\n", doc.owner)
 	}

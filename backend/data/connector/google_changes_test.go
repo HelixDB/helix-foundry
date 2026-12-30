@@ -599,19 +599,22 @@ func TestGoogleChanges(t *testing.T) {
 			t.Fatalf("downloads = %v", asked)
 		}
 	})
-	t.Run("drops a text document whose file changed type, or is gone", func(t *testing.T) {
+	t.Run("drops a text document whose file changed type, or is gone, and one it missed", func(t *testing.T) {
 		routes := unchanged()
 		zipped := googleChangeFile("zipped", "application/zip", "2026-11-05T10:00:00Z", "4", "")
 		pdf := googleChangeFile("printed", "application/pdf", "2026-11-04T10:00:00Z", "3", `,"size":"12"`)
+		// The set lacks lost, which the last sync couldn't read, and is told it is no text file now.
+		lost := googleChangeFile("lost", "application/zip", "2026-11-03T10:00:00Z", "2", "")
+		missed := KeepMissedDocuments(cursor, MissedDocuments{"text": {"lost": MissUnanswered}})
 		routes["/drive/v3/changes"] = googleFeedRoute(t, map[string]map[string]string{
 			"": {"100": `{"changes":[{"fileId":"zipped","file":` + zipped + `},{"fileId":"printed","file":` + pdf +
-				`},{"fileId":"gone","removed":true}],"newStartPageToken":"101"}`},
+				`},{"fileId":"lost","file":` + lost + `},{"fileId":"gone","removed":true}],"newStartPageToken":"101"}`},
 			"drv1": {"200": `{"newStartPageToken":"201"}`}})
 		routes["/drive/v3/files/printed"] = func(*http.Request) (int, string) { return http.StatusOK, "%PDF-1.7\n\xff" }
-		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, cursor,
+		got, _ := changes(t, &googleWorkspace{routes: routes}, []Table{{Name: "files"}}, missed,
 			map[string]string{"text zipped": "1|old", "text printed": "1|old", "text gone": "1|old"})
-		if fmt.Sprint(got.log) != "[upsert files zipped upsert files printed delete files gone]" ||
-			fmt.Sprint(got.drops) != "[printed zipped]" || len(got.puts) != 1 || got.puts[0].ExternalID != "printed" {
+		if fmt.Sprint(got.log) != "[upsert files zipped upsert files printed upsert files lost delete files gone]" ||
+			fmt.Sprint(got.drops) != "[lost printed zipped]" || len(got.puts) != 1 || got.puts[0].ExternalID != "printed" {
 			t.Fatalf("log = %v, drops = %v, puts = %+v", got.log, got.drops, got.puts)
 		}
 	})

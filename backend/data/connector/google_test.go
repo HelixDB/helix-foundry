@@ -341,7 +341,7 @@ func TestGoogleConnector(t *testing.T) {
 		if s := streams[3]; s.Name != "office" || s.Table != "files" || s.Format != Markdown || s.Problem() != "" {
 			t.Fatalf("streams[3] = %+v", s)
 		}
-		if s := streams[4]; s.Name != "text" || s.Table != "files" || s.Format != Markdown || s.Problem() != "" {
+		if s := streams[4]; s.Name != "text" || s.Table != "files" || s.Format != PlainText || s.Problem() != "" {
 			t.Fatalf("streams[4] = %+v", s)
 		}
 	})

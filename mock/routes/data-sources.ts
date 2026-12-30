@@ -2239,9 +2239,9 @@ const googleTextStream: MockStream = {
   title: "Slides and text files",
   description:
     "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
-    "download in Drive, as text; a CSV or XML file is its text as written, not typed rows. A file over 10 MiB or " +
-    "not in UTF-8 says that its content was not read.",
-  mediaType: "text/markdown",
+    "download in Drive, as plain text: its name, owner, last modified time and file id, then its text. A CSV or XML " +
+    "file is its text as written, not typed rows. A file over 10 MiB or not in UTF-8 says that its content was not read.",
+  mediaType: "text/plain",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -4021,8 +4021,8 @@ function googleFileStreams(
 ) {
   const keeps = googleKeeps(s),
     named = new Set(s.driveFolders?.folderIds || []);
-  // Office files, and Slides and text files, read the same way.
-  const asText = (files: typeof googleOfficeFiles) =>
+  // Office files are Markdown, under a heading, and Slides and text files plain text.
+  const asText = (files: typeof googleOfficeFiles, heading: string) =>
     files
       .filter((f) => keeps(f.folder))
       .map((f) => {
@@ -4034,7 +4034,7 @@ function googleFileStreams(
           title: f.name,
           url,
           text: [
-            `# ${f.name}`,
+            `${heading}${f.name}`,
             "",
             `Owner: ${f.owner}`,
             `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
@@ -4046,8 +4046,8 @@ function googleFileStreams(
         };
       });
   return [
-    { stream: googleOfficeStream, documents: asText(googleOfficeFiles) },
-    { stream: googleTextStream, documents: asText(googleTextFiles) },
+    { stream: googleOfficeStream, documents: asText(googleOfficeFiles, "# ") },
+    { stream: googleTextStream, documents: asText(googleTextFiles, "") },
     ...googlePdfStreams(s.driveFolders).map(({ stream, folder }) => ({
       stream,
       documents: googlePdfs
@@ -14809,12 +14809,14 @@ export function syncTables(
             ? convexChangePage
             : "google" in s && s.google.driveFolders
               ? {
-                  // The kept folders and the Docs, transcripts and PDFs in them.
+                  // The kept folders and the files in them.
                   files: [
                     ...Object.keys(googleFolders),
                     ...googleDocs.map((d) => d.folder),
                     ...googleTranscripts.map((t) => t.folder),
                     ...googlePdfs.map((p) => p.folder),
+                    ...googleOfficeFiles.map((f) => f.folder),
+                    ...googleTextFiles.map((f) => f.folder),
                   ].filter(googleKeeps(s.google)).length,
                 }
               : {};

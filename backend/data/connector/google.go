@@ -969,13 +969,14 @@ func (c *googleClient) users(ctx context.Context, w RowWriter) error {
 
 // googleDoc is a listed file that is a document of stream: a Google Doc
 // (googleDocsStream), a transcript (googleTranscriptsStream) or a PDF
-// (googlePDFsStream, or its folder's: place). It is what the document is made
-// of besides the file's bytes, the time that orders it, and its version. A
-// withheld file is one its owner keeps viewers from downloading, and so
-// exporting, a transcript over googleTranscriptMaxBytes, a PDF listed with no
-// size or over googlePDFMaxBytes, or, in a change read, a file the
-// Transcripts or PDFs stream holds that is no longer of its kind
-// (googleNotOfStream): it can't be a document, and has no time.
+// (googlePDFsStream, or its folder's: place), an office file
+// (googleOfficeStream), or a Slides or text file (googleTextStream). It is
+// what the document is made of besides the file's bytes, the time that orders
+// it, and its version. A withheld file is one its owner keeps viewers from
+// downloading, and so exporting, a transcript over googleTranscriptMaxBytes, a
+// PDF listed with no size or over googlePDFMaxBytes, or, in a change read, a
+// file a stream holds that is no longer of its kind (googleNotOfStream): it
+// can't be a document, and has no time.
 type googleDoc struct {
 	stream                         string
 	id, name, owner, link, version string
@@ -985,10 +986,9 @@ type googleDoc struct {
 	withheld                       bool
 }
 
-// googleNotOfStream is the version a change read gives a file the
-// Transcripts or PDFs stream holds that is no transcript or PDF now,
-// withheld so that it loses its document: no document's version
-// (googleFile's, from 1|).
+// googleNotOfStream is the version a change read gives a file a stream
+// holds that is another's, or no document, now, withheld so that it loses
+// its document: no document's version (googleFile's, from 1|).
 const googleNotOfStream = "0|not-of-stream"
 
 // googleTranscript reports a listed file that is a WebVTT transcript:
@@ -1009,7 +1009,7 @@ func googleOffice(f map[string]any) bool {
 }
 
 // googleFile is a listed file's row, with the folder_path of its folders
-// (googlePaths), and, for a Doc, a transcript or a PDF, its document's
+// (googlePaths), and, for a file of a stream (googleDoc), its document's
 // parts; nil for any other file. One the user may download must be listed
 // with its modifiedTime, which orders its document. md5_checksum is Drive's
 // MD5 of the file's bytes, which Drive keeps for files with content of

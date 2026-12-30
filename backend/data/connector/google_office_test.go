@@ -670,6 +670,7 @@ func TestGoogleText(t *testing.T) {
 		file("plain", "text/plain", `"size":"9",`),
 		file("csv", "text/csv", `"size":"9",`),
 		file("latin", "text/xml", `"size":"2",`),
+		file("wide", "text/csv", `"size":"8",`),
 		file("huge", "application/xml", `"size":"10485761",`),
 		file("slides", googleSlidesType, ""),
 		strings.Replace(file("call", "text/plain", `"size":"9",`), `"name":"call"`, `"name":"call.vtt"`, 1),
@@ -683,6 +684,7 @@ func TestGoogleText(t *testing.T) {
 		"/drive/v3/files/plain":         answer("note\n"),
 		"/drive/v3/files/csv":           answer("\ufeffa,b\n1,2\n"),
 		"/drive/v3/files/latin":         answer("\xfc"),
+		"/drive/v3/files/wide":          answer("a\x00,\x00b\x00\n\x00"), // UTF-16 without its mark
 		"/drive/v3/files/slides/export": answer("Title\r\nPoint"),
 	}}
 	docs := &granolaDocs{want: map[string]bool{"text": true}}
@@ -693,8 +695,13 @@ func TestGoogleText(t *testing.T) {
 	for _, put := range docs.puts {
 		_, body, _ := strings.Cut(string(put.doc.Text), "File id: "+put.doc.ExternalID+"\n\n")
 		got[put.doc.ExternalID] = strings.TrimSpace(body)
+		// Stored as plain text, so its header is no Markdown.
+		if !strings.HasPrefix(string(put.doc.Text), put.doc.ExternalID+"\n\nLast modified: ") {
+			t.Errorf("%s starts %.40q", put.doc.ExternalID, put.doc.Text)
+		}
 	}
 	want := map[string]string{
+		"wide":   "Content not read: the file is not UTF-8 text.",
 		"plain":  "note",
 		"csv":    "a,b\n1,2",
 		"latin":  "Content not read: the file is not UTF-8 text.",
