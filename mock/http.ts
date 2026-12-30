@@ -31,6 +31,12 @@ export type MockGranteeLoad = {
   partial: boolean;
 };
 
+/** The ontologies a principal is limited to, and when it last lost one. */
+export type MockOntologyLimit = {
+  ontologyIds: readonly string[];
+  narrowedAt: string;
+};
+
 /**
  * A caller admitted only through source grants, as the backend's
  * access.Grantee: who it is (a principal key, "KIND_USER:usr_eve"), the
@@ -40,7 +46,7 @@ export type MockGranteeLoad = {
  * permissions, shares its item with the grantee), whether a load they hold
  * holds a document they read (of `ontologyId`'s, or any), what they hold of
  * an ontology's current load, for the agent, and whether they still hold
- * what an answer read (Grants.Keeps).
+ * what an answer read (Grants.Keeps); and the ontologies it is limited to.
  */
 export type MockGrantee = {
   principal: string;
@@ -57,6 +63,9 @@ export type MockGrantee = {
     items: readonly { connectorId: string; item: string }[],
   ) => boolean;
   covered: Map<string, MockGranteeLoad>;
+  // Its ontology limit, when it has one (access.OntologyLimit); `covered`
+  // names no other ontology.
+  limit?: MockOntologyLimit;
   load?: MockGranteeLoad;
   reads: (documentId: string) => boolean;
   holds: (documentId: string, ontologyId?: string) => boolean;

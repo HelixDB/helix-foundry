@@ -392,3 +392,27 @@ func TestSpecOntologies(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, empty.Ontologies())
 }
+
+// Only keeps a spec's rules: no row is left empty, and what is left reads
+// back as itself.
+func TestSpecOnly(t *testing.T) {
+	tile := func(id, ontology string) string {
+		return `{"id":"` + id + `","title":"` + id + `","ontology_id":"` + ontology + `","load":{"kind":"current"},"query":{"start":{"type":"Customer"},"return":{"count":{}}},"visual":{"kind":"figure"}}`
+	}
+	spec, err := dashboard.ParseSpec([]byte(`{"v":1,"tiles":[` + tile("a", "ont-1") + "," + tile("b", "ont-2") + "," + tile("c", "ont-2") +
+		`],"layout":{"rows":[["b","a"],["c"]]}}`))
+	require.NoError(t, err)
+	of := func(ontology string) func(dashboard.Tile) bool {
+		return func(t dashboard.Tile) bool { return t.OntologyID == ontology }
+	}
+	for ontology, rows := range map[string][][]string{"ont-1": {{"a"}}, "ont-2": {{"b"}, {"c"}}, "ont-3": {}} {
+		only := spec.Only(of(ontology))
+		require.Equal(t, rows, only.Rows(), ontology)
+		raw, err := json.Marshal(only)
+		require.NoError(t, err)
+		again, err := dashboard.ParseSpec(raw)
+		require.NoError(t, err)
+		require.Equal(t, rows, again.Rows(), ontology)
+	}
+	require.Len(t, spec.Tiles(), 3, "the spec itself is as it was")
+}

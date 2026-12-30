@@ -1735,7 +1735,8 @@ export const documentRoutes: MockRoute[] = [
         );
       // These documents only, as asked, each once, deleted ones too; a
       // grantee's only those its grants read (Grants.Reads): of a set they
-      // give, and of an item its connector's source shares with it.
+      // give, and of an item its connector's source shares with it; under
+      // an ontology limit, only those an ontology it reads holds.
       if (ids.length) {
         if (ids.length > MAX_IDS)
           return fail(
@@ -1752,7 +1753,10 @@ export const documentRoutes: MockRoute[] = [
             const d = documents.get(id);
             return d &&
               d.workspaceId === m.workspaceId &&
-              (!req.grantee || req.grantee.reads(d.id))
+              (!req.grantee ||
+                (req.grantee.limit
+                  ? req.grantee.holds(d.id)
+                  : req.grantee.reads(d.id)))
               ? [toDocument(d)]
               : [];
           }),

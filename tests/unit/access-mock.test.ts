@@ -1604,6 +1604,209 @@ describe("mock source grants", () => {
     expect((await call("GET", A)).body.syncsOn).toEqual([]);
   });
 
+  it("gives a key, and only a key, the Sync status permission, apart from Syncs", async () => {
+    const key = (
+      await call("POST", `${WS}/service-credentials`, { name: "Monitor" })
+    ).body.credential as wfe.ServiceCredential;
+    const principal: wfe.FoundryPrincipal = {
+      kind: "KIND_SERVICE_CREDENTIAL",
+      id: key.id!,
+    };
+    const set = (p: wfe.FoundryPrincipal, syncStatus?: boolean) =>
+      call("PUT", `${A}/grants`, {
+        principal: p,
+        targets: [stripe],
+        syncStatus,
+      });
+    // Off until turned on, and a save that leaves it out keeps it.
+    expect((await set(principal)).body.syncStatus).toBe(false);
+    expect((await set(principal, true)).body).toMatchObject({
+      syncStatus: true,
+      syncs: false,
+    });
+    expect((await set(principal)).body.syncStatus).toBe(true);
+    expect((await call("GET", A)).body).toMatchObject({
+      syncStatusOn: [principal],
+      syncsOn: [],
+    });
+    expect((await set(principal, false)).body.syncStatus).toBe(false);
+    expect((await call("GET", A)).body.syncStatusOn).toEqual([]);
+    expect(refusal(await set(user("usr_eve"), true))).toEqual([
+      400,
+      "only a service credential may have the Sync status permission",
+    ]);
+    expect((await set(user("usr_eve"), false)).body.syncStatus).toBe(false);
+    // Revoked, the key's permission goes with its grants.
+    await set(principal, true);
+    await call("DELETE", `${WS}/service-credentials/${key.id}`);
+    expect((await call("GET", A)).body.syncStatusOn).toEqual([]);
+  });
+
+  describe("an ontology limit", () => {
+    const limit = (
+      principal: wfe.FoundryPrincipal,
+      ontologyLimit: unknown,
+      targets = [general, stripe],
+    ) => call("PUT", `${A}/grants`, { principal, targets, ontologyLimit });
+    const only = (...ontologyIds: string[]) => ({ only: { ontologyIds } });
+    const CONTRACTS = "ont_acme_contracts",
+      SALES = "ont_acme_sales";
+
+    it("takes away the ontologies it doesn't name, and adds none", async () => {
+      const { load, doc } = await loaded();
+      const eveP = user("usr_eve");
+      const mine = async () =>
+        (await eve("GET", `${A}/me`)).body.ontologyIds as string[];
+      const named = async () =>
+        (await eve("GET", `${F}/documents?ids=${doc}`)).body.documents.length;
+      await limit(eveP, undefined);
+      expect(await mine()).toEqual([CONTRACTS]);
+      expect(await named()).toBe(1);
+      // An answer of hers from before.
+      const asked = (
+        await eve("POST", `${O}/questions`, {
+          loadId: load,
+          question: "Who signed?",
+          clientToken: "q",
+        })
+      ).body.question.id as string;
+      // Limited to another ontology, one she reads nothing of: none is left,
+      // and this one is as absent as one she never held.
+      const set = await limit(eveP, only(SALES));
+      expect(set.body.ontologyLimit).toEqual({
+        principal: eveP,
+        ontologyIds: [SALES],
+      });
+      expect((await call("GET", A)).body.ontologyLimits).toEqual([
+        { principal: eveP, ontologyIds: [SALES] },
+      ]);
+      expect(await mine()).toEqual([]);
+      expect((await eve("GET", `${F}/ontologies`)).body.ontologies).toEqual([]);
+      const absent = [404, "ontology not found"];
+      for (const [method, path, body] of [
+        ["GET", O],
+        ["GET", `${O}/loads/${load}`],
+        ["POST", `${O}/loads/${load}:read`, { readsJson: "[]" }],
+        ["GET", `${O}/questions`],
+        ["GET", `${O}/questions/${asked}`],
+        ["POST", `${O}/questions`, { loadId: load, question: "And now?" }],
+        ["GET", `${O}/workflows`],
+        ["GET", `${F}/ontologies/ont_nowhere`],
+      ] as [HttpMethod, string, unknown?][])
+        expect(refusal(await eve(method, path, body)), path).toEqual(absent);
+      expect(await named()).toBe(0);
+      expect((await eve("GET", `${F}/documents/${doc}:content`)).status).toBe(
+        404,
+      );
+      const seen = await contractsAccess();
+      for (const p of [...seen!.readers!, ...seen!.partialReaders!])
+        expect(p).not.toEqual(eveP);
+      // She has nothing left there for a change to take.
+      const losses = async () =>
+        (
+          await call("POST", `${A}:preview`, {
+            change: { deleteConnector: "conn_acme_stripe" },
+          })
+        ).body.losses;
+      expect(await losses()).toEqual([]);
+      // A save that leaves it out keeps it; a team's grants don't lift it.
+      await grant(eveP, [general]);
+      const team = (
+        await call("POST", `${A}/teams`, {
+          name: "Support",
+          memberUserIds: ["usr_eve"],
+        })
+      ).body.team.id as string;
+      await grant({ kind: "KIND_TEAM", id: team }, [general, stripe]);
+      expect(await mine()).toEqual([]);
+      // Named, she reads it again, and what she asked of it is hers.
+      await limit(eveP, only(CONTRACTS, SALES));
+      expect(await mine()).toEqual([CONTRACTS]);
+      expect(await losses()).toContainEqual({
+        principal: eveP,
+        ontologyId: CONTRACTS,
+        keepsPart: true,
+      });
+      expect((await eve("GET", `${O}/questions/${asked}`)).status).toBe(200);
+      expect(await named()).toBe(1);
+      const lifted = await limit(eveP, { none: {} });
+      expect(lifted.body).not.toHaveProperty("ontologyLimit");
+      expect((await call("GET", A)).body.ontologyLimits).toEqual([]);
+      expect(await mine()).toEqual([CONTRACTS]);
+    });
+
+    it("gives nothing while it names none, or only ontologies deleted since", async () => {
+      await loaded();
+      const eveP = user("usr_eve");
+      const mine = async () =>
+        (await eve("GET", `${A}/me`)).body.ontologyIds as string[];
+      expect((await limit(eveP, only())).body.ontologyLimit).toEqual({
+        principal: eveP,
+        ontologyIds: [],
+      });
+      expect(await mine()).toEqual([]);
+      await limit(eveP, only(SALES));
+      expect(
+        (await call("DELETE", `${F}/ontologies/${SALES}`)).status,
+      ).toBeLessThan(300);
+      expect(await mine()).toEqual([]);
+      // The one deleted stays named; it can't be named afresh.
+      expect((await limit(eveP, only(SALES))).body.ontologyLimit).toEqual({
+        principal: eveP,
+        ontologyIds: [SALES],
+      });
+      await limit(eveP, { none: {} });
+      expect(refusal(await limit(eveP, only(SALES)))).toEqual([
+        404,
+        "the ontology was not found",
+      ]);
+    });
+
+    it("is a key's or a restricted member's, and refused where it would limit no one", async () => {
+      const made = await call("POST", `${A}/teams`, {
+        name: "Support",
+        memberUserIds: [],
+      });
+      expect(
+        refusal(
+          await limit({ kind: "KIND_TEAM", id: made.body.team.id }, only()),
+        ),
+      ).toEqual([400, "a team has no ontology limit: limit its members"]);
+      expect(refusal(await limit(user("usr_eve"), {}))).toEqual([
+        400,
+        "ontology_limit must say none or only",
+      ]);
+      expect(
+        refusal(
+          await limit(
+            user("usr_eve"),
+            only(...Array.from({ length: 201 }, (_, i) => `ont_${i}`)),
+          ),
+        ),
+      ).toEqual([400, "a limit names at most 200 ontologies"]);
+      expect(refusal(await limit(user("usr_eve"), only("ont_x")))).toEqual([
+        404,
+        "the ontology was not found",
+      ]);
+      expect(refusal(await limit(user("usr_alan"), only(), []))).toEqual([
+        400,
+        "this member isn't restricted, so a limit would change nothing: restrict them or give them sources first",
+      ]);
+      expect((await call("GET", A)).body.ontologyLimits).toEqual([]);
+      // A key's goes with the key.
+      const key = (
+        await call("POST", `${WS}/service-credentials`, { name: "Bot" })
+      ).body.credential as wfe.ServiceCredential;
+      await limit(
+        { kind: "KIND_SERVICE_CREDENTIAL", id: key.id! },
+        only(CONTRACTS),
+      );
+      expect((await call("GET", A)).body.ontologyLimits).toHaveLength(1);
+      await call("DELETE", `${WS}/service-credentials/${key.id}`);
+      expect((await call("GET", A)).body.ontologyLimits).toEqual([]);
+    });
+  });
+
   it("makes agents' keys with their token shown once, and revokes them with their grants", async () => {
     const made = await call("POST", `${WS}/service-credentials`, {
       name: " Billing bot ",
@@ -2682,6 +2885,33 @@ describe("a grantee's Founder", () => {
     expect((await eve("GET", `${AG}/threads/${thread}`)).status).toBe(200);
   });
 
+  it("hides Eve's threads from before her ontology limit took one away", async () => {
+    const before = (await turn("Who signed?")).sent.body.thread.id;
+    const limit = (ontologyLimit: unknown) =>
+      call("PUT", `${A}/grants`, {
+        principal: user("usr_eve"),
+        targets: [general],
+        ontologyLimit,
+      });
+    later(1_000);
+    await limit({ only: { ontologyIds: ["ont_acme_sales"] } });
+    expect(refusal(await eve("GET", `${AG}/threads/${before}`))).toEqual([
+      404,
+      "thread not found",
+    ]);
+    expect((await eve("GET", `${AG}/threads`)).body.threads).toEqual([]);
+    // One begun since is hers, and stays so once the limit names more.
+    const since = (await turn("What do I have?")).sent.body.thread.id;
+    later(1_000);
+    await limit({
+      only: { ontologyIds: ["ont_acme_contracts", "ont_acme_sales"] },
+    });
+    expect((await eve("GET", `${AG}/threads/${since}`)).status).toBe(200);
+    expect((await eve("GET", `${AG}/threads/${before}`)).status).toBe(404);
+    await limit({ none: {} });
+    expect((await eve("GET", `${AG}/threads/${before}`)).status).toBe(200);
+  });
+
   it("hides Eve's thread once she loses a grant it ran under, until she holds it again", async () => {
     const first = await turn("Who signed?");
     const thread = first.sent.body.thread.id;
@@ -2975,6 +3205,23 @@ describe("subgraph grants", () => {
     expect((await call("DELETE", AREAS)).status).toBe(200);
     expect(await states()).toEqual([]);
     expect((await me()).subgraphGrants).toBeUndefined();
+  });
+
+  it("isn't told on /me of a subgraph grant its ontology limit leaves out", async () => {
+    await save(user("usr_eve"), [ref("billing")]);
+    const told = async () =>
+      (await me()).subgraphGrants?.map((g) => g.ontologyId);
+    expect(await told()).toEqual([AREAS_ID]);
+    const limit = (ontologyId: string) =>
+      call("PUT", `${A}/grants`, {
+        principal: user("usr_eve"),
+        targets: [],
+        ontologyLimit: { only: { ontologyIds: [ontologyId] } },
+      });
+    expect((await limit("ont_acme_sales")).status).toBe(200);
+    expect(await told()).toBeUndefined();
+    expect((await limit(AREAS_ID)).status).toBe(200);
+    expect(await told()).toEqual([AREAS_ID]);
   });
 
   it("is told only the subgraphs it holds, and picks among them", async () => {

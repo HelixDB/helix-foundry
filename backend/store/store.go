@@ -265,6 +265,8 @@ type ReadStore interface {
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessWorkflowsOff(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
 	ListFoundryAccessSyncsOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessSyncStatusOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessOntologyLimits(ctx context.Context, workspaceID string) ([]model.FoundryAccessOntologyLimit, error)
 	// Subgraph grants as stored (not expanded), and the version of each
 	// ontology's current load, which their expansion reads them at.
 	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
@@ -630,6 +632,9 @@ type Store interface {
 	DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryAccessWorkflows(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
 	SetFoundryAccessSyncs(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	SetFoundryAccessSyncStatus(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	LimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal, ontologyIDs []string, byUserID *string) error
+	UnlimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error
 	CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error
 	UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error
