@@ -249,7 +249,8 @@ func (s *mysqlDB) RenewFoundryGraphJobLease(ctx context.Context, id, workerID st
 }
 
 // UpdateFoundryGraphJob records a running attempt's phase and progress and,
-// with IngestViolations, its load's ingest count in the same statement;
+// with IngestViolations, its load's ingest count in the same statement; a
+// Report goes first, so that no job is past Ingest without its result;
 // ErrNotFound means workerID lost the lease, and nothing was written.
 func (s *mysqlDB) UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error {
 	p := update.Progress
@@ -258,6 +259,12 @@ func (s *mysqlDB) UpdateFoundryGraphJob(ctx context.Context, id, workerID string
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET last_progress_at=?`+ownedFoundryGraphJob+
 		` AND (chunks_done<>? OR documents_done<>?)`, time.Now().UTC(), id, workerID, p.ChunksDone, p.DocumentsDone); err != nil {
 		return fmt.Errorf("record graph job progress time: %w", err)
+	}
+	if update.Report != nil {
+		if err := execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs SET report=CAST(? AS JSON)`+ownedFoundryGraphJob,
+			string(update.Report), id, workerID); err != nil {
+			return fmt.Errorf("record graph job report: %w", err)
+		}
 	}
 	if update.IngestViolations == nil {
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs

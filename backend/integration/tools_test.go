@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"reflect"
@@ -1083,6 +1084,31 @@ func TestGetLoadCountsWhatItMadeOfItsDocuments(t *testing.T) {
 		}
 		assert.NotContains(t, schema, `"values_held":`, "held reads as stored: the field is values_held_back")
 	}
+}
+
+// A load that left rows of its tables out says how many, by mapping, and why for a few; one
+// that left none says 0, and one that doesn't count them says nothing.
+func TestGetLoadCountsTheRowsItLeftOut(t *testing.T) {
+	arguments := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1"}
+	get := func(left *foundryv1.FoundryLoadRowsLeftOut) map[string]any {
+		return called(t, &Service{Foundry: &loadBackend{load: &foundryv1.FoundryLoad{Id: "load-1", Status: "ready", RowsLeftOut: left}}}, toolFoundryGetLoad, arguments)
+	}
+	assert.NotContains(t, get(nil), "rows_left_out")
+	assert.Equal(t, map[string]any{"count": 0.0, "mappings": []any{}}, get(&foundryv1.FoundryLoadRowsLeftOut{})["rows_left_out"])
+	assert.Equal(t, map[string]any{"count": 3.0, "mappings": []any{
+		map[string]any{"mapping": "surveys", "count": 2.0, "examples": []any{"row 4: the same key"}},
+		map[string]any{"mapping": "people", "count": 1.0},
+	}}, get(&foundryv1.FoundryLoadRowsLeftOut{Count: 3, Mappings: []*foundryv1.FoundryMappingRowsLeftOut{
+		{Mapping: "surveys", Count: 2, Examples: []string{"row 4: the same key"}}, {Mapping: "people", Count: 1},
+	}})["rows_left_out"])
+
+	many := &foundryv1.FoundryLoadRowsLeftOut{Count: 30}
+	for i := range 30 {
+		many.Mappings = append(many.Mappings, &foundryv1.FoundryMappingRowsLeftOut{Mapping: fmt.Sprint("m", i), Count: 1})
+	}
+	left := get(many)["rows_left_out"].(map[string]any)
+	assert.Equal(t, 30.0, left["count"], "the count is every mapping's")
+	assert.Len(t, left["mappings"], maxRowsLeftOutMappings)
 }
 
 // versionBackend answers get_version with one version, and with its generation (generationErr

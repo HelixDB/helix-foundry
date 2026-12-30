@@ -15732,6 +15732,10 @@
         "remapVersionId": {
           "type": "string",
           "description": "The ontology's current version, when this is the current load, its\nversion differs, both declare subgraphs and moving a load in place is on\n(foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id\nremaps the load. Unset otherwise, and for a grantee."
+        },
+        "rowsLeftOut": {
+          "$ref": "#/definitions/v1FoundryLoadRowsLeftOut",
+          "description": "What its tables' rows left out as it was written, however many attempts\nthat took; an update in place doesn't change it. Unset until its tables\nare in, and when their rows weren't counted. Only GetFoundryLoad fills\nit, and never for a grantee."
         }
       },
       "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (at the end of the job that made a new load\ncurrent, the one it replaced; at any other job's end, the newest) and the\nnewest others, five in all, and deletes the rest in the background."
@@ -16021,6 +16025,25 @@
         }
       }
     },
+    "v1FoundryLoadRowsLeftOut": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "string",
+          "format": "uint64",
+          "description": "All of mappings': 0 when every row was written whole."
+        },
+        "mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryMappingRowsLeftOut"
+          },
+          "description": "Each table mapping that left any out, the most first."
+        }
+      },
+      "description": "FoundryLoadRowsLeftOut is the rows, or parts of rows, a load couldn't\nwrite: a key another row has, a value that doesn't fit its property, a\nlookup that finds nothing."
+    },
     "v1FoundryLoadSource": {
       "type": "object",
       "properties": {
@@ -16139,6 +16162,26 @@
         }
       },
       "description": "FoundryLoadUnread is a load's documents the model failed: never read, so\nthe load holds none of their names or facts, and never counted as read."
+    },
+    "v1FoundryMappingRowsLeftOut": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "type": "string",
+          "description": "The mapping, as the version's mappings.toml names it."
+        },
+        "count": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why, for at most 3 of them, each naming its row, in the ontology\nagent's words. None for People enrichment's profiles, nor for a caller\nwho can't query the ontology's database."
+        }
+      }
     },
     "v1FoundryOllamaModel": {
       "type": "object",

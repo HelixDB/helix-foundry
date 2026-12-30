@@ -192,6 +192,9 @@ type FoundryGraphJobUpdate struct {
 	// counted them, is the job's load's FoundryLoad.IngestViolations. Nil
 	// leaves the load's count as it is.
 	IngestViolations *uint64
+	// Report, given once as the attempt's Ingest is done, is the job's
+	// report so far. Nil leaves the job's as it is.
+	Report json.RawMessage
 }
 
 // FoundryGraphJobOutcome ends an attempt. A non-nil RetryAt requeues the job;

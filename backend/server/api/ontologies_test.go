@@ -2259,6 +2259,54 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 	})
 
+	// The rows a load left out are its own job's to say, however many jobs
+	// came after it, and only GetFoundryLoad reads them.
+	t.Run("says which rows it left out", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, err := load(s, "v-done", "load-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		loadID := first.GetLoad().GetId()
+		reader := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1", QueryRead: ports.AllProjects()})
+		get := func(ctx context.Context) *foundryv1.FoundryLoad {
+			t.Helper()
+			got, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.GetLoad()
+		}
+		if left := get(reader).GetRowsLeftOut(); left != nil {
+			t.Fatalf("a load still being written left out %v", left)
+		}
+		job := store.jobs[slices.IndexFunc(store.jobs, func(j *foundrymodel.FoundryGraphJob) bool { return j.ID == loadID })]
+		job.Report = json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[` +
+			`{"mapping":"orders","create":{"row_errors":{"count":0,"examples":[]}},"resolve":{"row_errors":{"count":0,"examples":[]}}},` +
+			`{"mapping":"surveys","create":{"row_errors":{"count":2,"examples":["row 4: the same key"]}},"resolve":{"row_errors":{"count":0,"examples":[]}}}]}}}`)
+		ended(store, loadID, foundrymodel.FoundryLoadReady, true)
+		store.jobs = append(store.jobs, &foundrymodel.FoundryGraphJob{ID: "x-1", LoadID: loadID, OntologyID: "ont-1", Kind: foundrymodel.FoundryGraphJobApply,
+			Status: foundrymodel.FoundryGraphJobSucceeded, Report: json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[]}}}`)})
+		want := &foundryv1.FoundryLoadRowsLeftOut{Count: 2, Mappings: []*foundryv1.FoundryMappingRowsLeftOut{
+			{Mapping: "surveys", Count: 2, Examples: []string{"row 4: the same key"}},
+		}}
+		if left := get(reader).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("left out %v, want %v", left, want)
+		}
+		// A reason quotes a row: a member who can't query the database reads
+		// the counts alone.
+		want.Mappings[0].Examples = nil
+		blind := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-2", WorkspaceID: "ws-1"})
+		if left := get(blind).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("a member who can't query the database is told %v, want %v", left, want)
+		}
+		list, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || list.GetLoads()[0].GetRowsLeftOut() != nil {
+			t.Fatalf("a listed load = (%v, %v)", list.GetLoads(), err)
+		}
+	})
+
 	// A load says what it made of its documents, set by set: a caller who
 	// reads only its jobs sees every document "done", though a set no route
 	// of its version reads added nothing to the graph. Twelve sets of ten

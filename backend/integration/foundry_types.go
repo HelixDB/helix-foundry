@@ -421,10 +421,28 @@ type GetFoundryLoadOutput struct {
 	// Documents is what the load made of its documents. Absent says nothing was counted, not
 	// that nothing was left unread: see its description.
 	Documents *FoundryLoadDocumentsOutput `json:"documents,omitempty" jsonschema:"What the load made of the documents it holds. Absent in three cases, which a caller can't tell apart from this result alone: the load holds no documents (its version was given no document sets, or they hold no text document or PDF); the caller reads the load through source grants, in whole or in part; or the load was made before Foundry recorded which documents a load holds. So absence does not say nothing was left unread: when the load's version has document_set_ids, say the counts are unavailable and count from helix_foundry_list_documents."`
+	// RowsLeftOut is what the load left out of its tables' rows.
+	RowsLeftOut *FoundryLoadRowsLeftOutOutput `json:"rows_left_out,omitempty" jsonschema:"The rows, or parts of rows, of its tables the load couldn't write, counted over every attempt that wrote it. A count above 0 means the graph lacks data the tables hold: say how many and why. Absent until the tables are in, for a load whose rows weren't counted, and to a caller reading through source grants, so absence does not say every row was written."`
 	// Jobs are the load's newest jobs, newest first: at most 20.
 	Jobs []FoundryJobOutput `json:"jobs"`
 	// Sources are how fresh the connectors behind its tables are.
 	Sources []FoundryLoadSourceOutput `json:"sources" jsonschema:"How fresh each connector behind the load's tables is, one entry per connector: when its tables were last synced, its newest sync and its schedule. Read it before stating a figure, to say how current the data is: a load holds the tables as of the syncs it was written from (tables_held_from), and a connector synced since (synced_at later) has data the load doesn't hold yet. Through source grants it names only the connectors of the tables the caller reads. Empty for a load of documents alone, and for one written before Helix recorded its tables' syncs."`
+}
+
+// maxRowsLeftOutMappings bounds the mappings a load's rows left out name.
+const maxRowsLeftOutMappings = 20
+
+// FoundryLoadRowsLeftOutOutput is the rows, or parts of rows, a load couldn't write.
+type FoundryLoadRowsLeftOutOutput struct {
+	Count    uint64                            `json:"count" jsonschema:"How many, over every mapping: 0 when every row was written whole."`
+	Mappings []FoundryMappingRowsLeftOutOutput `json:"mappings" jsonschema:"The table mappings that left any out, the most first; at most 20."`
+}
+
+// FoundryMappingRowsLeftOutOutput is one mapping's.
+type FoundryMappingRowsLeftOutOutput struct {
+	Mapping  string   `json:"mapping" jsonschema:"The mapping, as the version's mappings.toml names it."`
+	Count    uint64   `json:"count"`
+	Examples []string `json:"examples,omitempty" jsonschema:"Why, for at most 3 of them, each naming its row: a key another row has (keys that differ only in the whitespace around them are one key), a value that doesn't fit its property, a lookup that finds nothing. Absent to a caller who can't query the ontology's database."`
 }
 
 // FoundryLoadSourceOutput is how fresh one connector behind a load's tables is: never its

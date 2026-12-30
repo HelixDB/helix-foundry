@@ -271,6 +271,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
 				"documents can be absent though the load holds documents: its description says when. "+
+				"rows_left_out counts the rows, or parts of rows, of its tables it couldn't write, with a few reasons. "+
 				"sources says how fresh each connector behind its tables is (when the load's snapshots and the connector's newest were synced, its newest sync and any problem): "+
 				"read it to say how current the data is before stating a figure; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
 				"A load runs for several minutes, and a new database's first may wait up to 15 more minutes for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+

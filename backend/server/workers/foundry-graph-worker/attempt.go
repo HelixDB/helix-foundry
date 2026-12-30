@@ -14,6 +14,10 @@ import (
 type attempt struct {
 	// ingestDone means the version's tables are in the load.
 	ingestDone bool
+	// unsavedReport means this attempt's Ingest is done and no update has
+	// recorded its result yet: the next one does (update), since an attempt
+	// after a worker killed later never runs Ingest again.
+	unsavedReport bool
 	// askedApart are the links every Extract of the attempt asks apart: those
 	// moves in place along the version's chain added (FoundryAskedApart).
 	askedApart []string
@@ -185,9 +189,10 @@ func (a *attempt) reindexReviews() bool {
 	return false
 }
 
-// report is the job's report: each call's result, each cut to its status
-// and what it settled (an apply's or a reload's Ingest) when the whole would
-// pass maxReportBytes.
+// report is the job's report: each call's result, each cut to its status,
+// what it settled (an apply's or a reload's Ingest) and the rows its tables
+// left out (engine.KeptRowErrors) when the whole would pass maxReportBytes,
+// the last without why when they would too.
 func (a *attempt) report() json.RawMessage {
 	if len(a.results) == 0 {
 		return nil
@@ -196,15 +201,21 @@ func (a *attempt) report() json.RawMessage {
 	if err == nil && len(raw) <= maxReportBytes {
 		return raw
 	}
-	trimmed := map[string]json.RawMessage{}
-	for call, result := range a.results {
-		var kept struct {
-			Status  string          `json:"status"`
-			Settled json.RawMessage `json:"settled,omitempty"`
+	for _, examples := range []int{3, 0} {
+		trimmed := map[string]json.RawMessage{}
+		for call, result := range a.results {
+			var kept struct {
+				Status  string          `json:"status"`
+				Settled json.RawMessage `json:"settled,omitempty"`
+				Report  json.RawMessage `json:"report,omitempty"`
+			}
+			_ = json.Unmarshal(result, &kept) // best-effort: an unreadable result keeps no status
+			kept.Report = engine.KeptRowErrors(result, examples)
+			trimmed[call], _ = json.Marshal(kept)
 		}
-		_ = json.Unmarshal(result, &kept) // best-effort: an unreadable result keeps no status
-		trimmed[call], _ = json.Marshal(kept)
+		if raw, _ = json.Marshal(trimmed); len(raw) <= maxReportBytes {
+			break
+		}
 	}
-	raw, _ = json.Marshal(trimmed)
 	return raw
 }
