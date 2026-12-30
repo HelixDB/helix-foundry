@@ -52,6 +52,10 @@ type shopifyFakeStore struct {
 	// down answers its history's read with HTTP 400, no answer of the report's.
 	reports, broken, down bool
 	reportQueries         int
+	// salesBroken breaks the daily_sales report past its discovery probe.
+	salesBroken bool
+	// salesCountry is the shipping country of the single order in the sales report.
+	salesCountry string
 	// shipped gives each order a fulfillment of its line; lines answers
 	// their query, nil with each one's line. lineReads counts the
 	// fulfillments whose lines were asked for.
@@ -240,7 +244,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.recent {
 				all = ""
 			}
-			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","ianaTimezone":"UTC"},"currentAppInstallation":` +
+			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com","currencyCode":"USD","ianaTimezone":"UTC"},"currentAppInstallation":` +
 				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}`
 			if s.reports {
 				data += `,{"handle":"read_reports"}`
@@ -255,6 +259,28 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 		case strings.Contains(q, "shopifyqlQuery"):
 			s.reportQueries++
 			query, _ := body.Variables["query"].(string)
+			if from, _, _ := strings.Cut(strings.TrimPrefix(query, "FROM "), " "); from != "sessions" {
+				// Other reports are empty unless a sales fixture supplies a row.
+				shown, _, _ := strings.Cut(strings.TrimPrefix(query, "FROM "+from+" SHOW "), " WITH TIMEZONE")
+				if s.salesBroken && from == "sales" && !strings.Contains(query, " LIMIT 5") {
+					shown = "orders" // the report lacks its other columns
+				}
+				var columns []string
+				for _, name := range strings.Split(strings.Replace(shown, " GROUP BY ", ", ", 1), ", ") {
+					columns = append(columns, fmt.Sprintf(`{"name":%q,"dataType":"STRING"}`, name))
+				}
+				var rows string
+				if order, ok := s.orders[1]; from == "sales" && s.salesCountry != "" && ok {
+					_, span, _ := strings.Cut(query, "SINCE ")
+					bounds := strings.Fields(span)
+					day := order.at.UTC().Format(time.DateOnly)
+					if day >= bounds[0] && day <= bounds[2] {
+						rows = fmt.Sprintf(`{"day":%q,"sales_channel":"Online Store","shipping_country_code":%q,"orders":"1","total_sales":"19.95"}`, day, s.salesCountry)
+					}
+				}
+				data = `{"shopifyqlQuery":{"parseErrors":[],"tableData":{"columns":[` + strings.Join(columns, ",") + `],"rows":[` + rows + `]}}}`
+				break
+			}
 			var rows []string
 			_, span, _ := strings.Cut(query, "SINCE ")
 			fields := strings.Fields(span)
@@ -1052,6 +1078,58 @@ func TestShopifySessionsFailAlone(t *testing.T) {
 		t.Fatalf("sync-3 = %v, want the report's failure", err)
 	}
 	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 3 {
+		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
+	}
+}
+
+func TestShopifyDailySalesReplacesCountryKey(t *testing.T) {
+	const table = "daily_sales"
+	now := time.Now().UTC()
+	ordered := now.AddDate(0, 0, -2)
+	day := ordered.Format(time.DateOnly)
+	s := &shopifyFakeStore{
+		orders:  map[int]shopifyObject{1: {"#1001", ordered}},
+		reports: true, salesCountry: "DE",
+	}
+	f := shopifyFixture(t, "pro", s)
+	f.syncer.Now = func() time.Time { return now }
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","history_start":"` + day + `"}`)
+
+	assertCountry := func(country string) {
+		t.Helper()
+		rows := f.snapshotRows(t, table)
+		if len(rows) != 1 || !strings.Contains(rows[0], `"day":"`+day+`"`) ||
+			!strings.Contains(rows[0], `"sales_channel":"Online Store"`) ||
+			!strings.Contains(rows[0], `"shipping_country_code":"`+country+`"`) ||
+			!strings.Contains(rows[0], `"orders":1`) || !strings.Contains(rows[0], `"total_sales":"19.95"`) {
+			t.Fatalf("published %s = %v, want only the %s key for %s with one order and total sales 19.95", table, rows, country, day)
+		}
+	}
+	f.run(t, "sync-1")
+	assertCountry("DE")
+
+	s.mu.Lock()
+	s.salesCountry = "AT"
+	s.mu.Unlock()
+	now = now.Add(5 * time.Minute)
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, table) {
+		t.Fatalf("second sync mode = %s, changed = %v, want a changes sync publishing %s", res.Mode, res.Changed, table)
+	}
+	assertCountry("AT")
+}
+
+// A broken report fails its own table; the other reports and the store's
+// tables publish, on a first sync too.
+func TestShopifySalesReportFailsAlone(t *testing.T) {
+	s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, reports: true, salesBroken: true}
+	f := shopifyFixture(t, "free", s)
+	f.store.connectors["conn-1"].Config = json.RawMessage(`{"shop":"acme.myshopify.com","history_start":"` +
+		time.Now().UTC().AddDate(0, 0, -40).Format(time.DateOnly) + `"}`)
+	if _, err := f.syncer.Run(context.Background(), newSync("sync-1")); err == nil || !strings.Contains(err.Error(), "daily sales report") {
+		t.Fatalf("error = %v, want daily_sales alone", err)
+	}
+	if days, orders := f.store.tables["daily_sessions"].RowCount, f.store.tables["orders"].RowCount; days != 40 || orders != 1 {
 		t.Fatalf("daily_sessions = %d rows, orders = %d", days, orders)
 	}
 }

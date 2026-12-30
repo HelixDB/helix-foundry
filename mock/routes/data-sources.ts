@@ -7692,6 +7692,57 @@ const shopifyObjects: [
 const shopifyTables = (): ApiObject[] => [
   ...shopifyObjects.map(([name, rows]) => object(name, "id", [], rows)),
   object("daily_sessions", "day", ["day", "sessions"], 2),
+  object(
+    "daily_sales",
+    ["day", "sales_channel", "shipping_country_code"],
+    [
+      "day",
+      "sales_channel",
+      "shipping_country_code",
+      "orders",
+      "gross_sales",
+      "discounts",
+      "sales_reversals",
+      "net_sales",
+      "shipping_charges",
+      "duties",
+      "additional_fees",
+      "taxes",
+      "total_sales",
+      "currency_code",
+    ],
+    2,
+  ),
+  object(
+    "daily_sales_taxes",
+    ["day", "sales_channel", "tax_country", "tax_name", "tax_rate"],
+    [
+      "day",
+      "sales_channel",
+      "tax_country",
+      "tax_name",
+      "tax_rate",
+      "sales_taxes",
+      "currency_code",
+    ],
+    2,
+  ),
+  object(
+    "monthly_inventory",
+    ["month", "inventory_item_id"],
+    [
+      "month",
+      "inventory_item_id",
+      "starting_inventory_units",
+      "ending_inventory_units",
+      "inventory_units_sold",
+      "days_in_stock",
+      "days_out_of_stock",
+      "ending_inventory_value",
+      "currency_code",
+    ],
+    2,
+  ),
 ];
 const shopifyOrderTables = [
   "orders",
@@ -7707,6 +7758,13 @@ const shopifyOrderTables = [
   "sales",
   "returns",
   "return_lines",
+];
+
+const shopifyReportTables = [
+  "daily_sessions",
+  "daily_sales",
+  "daily_sales_taxes",
+  "monthly_inventory",
 ];
 
 const shopifyProtectedTables = [
@@ -7776,7 +7834,7 @@ function shopifyStoreSettings(
     historyStart > isoDay(today)
   )
     return invalid(
-      "the Shopify sessions history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
+      "the Shopify reports history start must be a date from 2022-10-01 to today (UTC), in YYYY-MM-DD format",
     );
   return { shop, historyStart };
 }
@@ -7853,12 +7911,13 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
       "disputes",
     );
   if (!secret.includes("withreports"))
-    lack(shopifyLacks("read_reports"), "daily_sessions");
+    lack(shopifyLacks("read_reports"), ...shopifyReportTables);
   else if (secret.includes("noprotected"))
-    lack(
-      "Shopify denied the sessions report: it requires read_reports and Level 2 protected customer data access",
-      "daily_sessions",
-    );
+    for (const table of shopifyReportTables)
+      lack(
+        `Shopify denied the ${table.replaceAll("_", " ")} report: it requires read_reports and Level 2 protected customer data access`,
+        table,
+      );
   return why;
 }
 
@@ -7903,12 +7962,15 @@ function discoverShopify(
   const why = shopifyUnavailableTables(secret);
   const d = apiDiscovery(
     shopifyTables().filter((t) => t.name !== "sales" || s.sales),
-    Object.fromEntries(
-      shopifyObjects.map(([name, , links]) => [
-        name,
-        links.map(([column, table]) => fk(column, table, "id")),
-      ]),
-    ),
+    {
+      ...Object.fromEntries(
+        shopifyObjects.map(([name, , links]) => [
+          name,
+          links.map(([column, table]) => fk(column, table, "id")),
+        ]),
+      ),
+      monthly_inventory: [fk("inventory_item_id", "inventory_items", "id")],
+    },
     (name) => !why.has(name),
     (name) => why.get(name) || "",
   );

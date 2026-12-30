@@ -2481,6 +2481,15 @@ describe("testing and creating", () => {
       expect.stringContaining(
         "daily_sessions: the app lacks the read_reports scope",
       ),
+      expect.stringContaining(
+        "daily_sales: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales_taxes: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "monthly_inventory: the app lacks the read_reports scope",
+      ),
     ]);
     expect(all.discovery.warnings ?? []).toEqual([]);
     expect(Object.keys(keys(all))).toEqual([
@@ -2555,7 +2564,12 @@ describe("testing and creating", () => {
       );
     // Without read_all_orders the order tables are read, and the test warns
     // that Shopify gives only 60 days of them.
-    expect(lacking("noall")).toEqual(["daily_sessions"]);
+    expect(lacking("noall")).toEqual([
+      "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
+    ]);
     expect(keys(tested(app("withreports"))).daily_sessions).toBe("day");
     expect(lacking("withreports-noprotected")).toContain("daily_sessions");
     expect(tested(app("noall")).discovery.warnings).toEqual([
@@ -2573,6 +2587,9 @@ describe("testing and creating", () => {
       "payouts",
       "balance_transactions",
       "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
     ]);
     expect(tested(app("noscope")).discovery.unavailable).toContain(
       "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
@@ -2594,7 +2611,20 @@ describe("testing and creating", () => {
       "abandoned_checkout_lines",
       "customers",
       "daily_sessions",
+      "daily_sales",
+      "daily_sales_taxes",
+      "monthly_inventory",
     ]);
+    expect(
+      tested(app("withreports"))
+        .discovery.tables.find(
+          (t: { name: string }) => t.name === "monthly_inventory",
+        )
+        .foreignKeys.map(
+          (f: { column: string; referencedTable: string }) =>
+            `${f.column}>${f.referencedTable}`,
+        ),
+    ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
@@ -2602,6 +2632,15 @@ describe("testing and creating", () => {
       "disputes: the store doesn't use Shopify Payments",
       expect.stringContaining(
         "daily_sessions: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "daily_sales_taxes: the app lacks the read_reports scope",
+      ),
+      expect.stringContaining(
+        "monthly_inventory: the app lacks the read_reports scope",
       ),
     ]);
     // A table it can't read takes the links to it away.

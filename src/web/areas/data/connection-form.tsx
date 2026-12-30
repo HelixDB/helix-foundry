@@ -400,14 +400,15 @@ function ShopifyFields({
         />
       </label>
       <label>
-        Sessions history start (optional)
+        Reports history start (optional)
         <input
           type="date"
           value={form.historyStart}
           onChange={(e) => update("historyStart", e.target.value)}
         />
         <small>
-          Defaults to two years back; only daily sessions use this date.
+          Defaults to two years back; only the ShopifyQL reports (daily
+          sessions, sales and taxes, monthly inventory) use this date.
         </small>
       </label>
       <div className="span2 selection-row">
