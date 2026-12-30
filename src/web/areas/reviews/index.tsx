@@ -248,9 +248,9 @@ export function useReviewCards() {
   );
   // The walk starts once the Decide lane's first page is read and its first
   // window too; a later window, and the FYI lane, which goes after it, join
-  // once read. With nothing to decide it waits for FYI (`fyiPending`): until
-  // both lanes are read the walk isn't at its end.
-  const fyiPending =
+  // once read. With nothing to decide it waits for FYI: until both lanes are
+  // read the walk isn't at its end.
+  const fyiUnread =
     !fyiPages?.length || (!fyiCards.shown && !!fyiCards.windows);
   const fresh = useMemo(() => {
     if (!decidePages?.length || (!decideCards.shown && decideCards.windows))
@@ -260,20 +260,25 @@ export function useReviewCards() {
       ctx,
       advice,
     );
-    return fyiPending && !order.decide.length ? undefined : order;
-  }, [decidePages, decideCards, fyiCards, fyiPending, ctx, advice]);
+    return fyiUnread && !order.decide.length ? undefined : order;
+  }, [decidePages, decideCards, fyiCards, fyiUnread, ctx, advice]);
   // A window asked for whose reads haven't landed: the last walk shown
-  // stands until they do.
+  // stands until they do, its FYI lane read already or not.
   const rereading =
     decideCards.shown < Math.min(decideReach, decideCards.windows) ||
     fyiCards.shown < fyiCards.windows;
-  const shown = useRef<{ view: string; all: WalkOrder }>(undefined);
+  const shown = useRef<{ view: string; all: WalkOrder; fyiPending: boolean }>(
+    undefined,
+  );
   const viewed = JSON.stringify([view, advice]);
-  const all =
-    rereading && shown.current?.view === viewed ? shown.current.all : fresh;
+  const { all, fyiPending } =
+    rereading && shown.current?.view === viewed
+      ? shown.current
+      : { all: fresh, fyiPending: fyiUnread };
   useEffect(() => {
-    if (fresh && !rereading) shown.current = { view: viewed, all: fresh };
-  }, [fresh, rereading, viewed]);
+    if (fresh && !rereading)
+      shown.current = { view: viewed, all: fresh, fyiPending: fyiUnread };
+  }, [fresh, rereading, viewed, fyiUnread]);
   // The advice filters read a few pages, then say where they stopped.
   const pageCount = decidePages?.length ?? 0;
   useEffect(() => {
@@ -355,7 +360,7 @@ export function useReviewCards() {
     // The advice filters stopped at ADVICE_PAGES with more to read.
     adviceCapped:
       advice !== "any" && !!decide.hasNextPage && pageCount >= ADVICE_PAGES,
-    // The FYI lane is still being read, beside a walk already under way.
+    // The FYI lane is yet to be read, beside a walk already under way.
     fyiPending,
     // More cards than the walk has: pages not read yet, windows not shown,
     // or the FYI lane still to read.

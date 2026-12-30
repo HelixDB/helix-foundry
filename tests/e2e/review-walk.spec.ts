@@ -843,6 +843,53 @@ test("FYI holds a name the model linked, with Undo link", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("the FYI lane stays as it is while its cards are read again", async ({
+  page,
+}) => {
+  await walk(
+    page,
+    [
+      file("variant.md", HEDGED),
+      file("copied.md", "# Copied\n\nUmbrella Holdings was copied here too.\n"),
+    ],
+    { documentLinked: "adjudicated" },
+  );
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*3/);
+  await lane(page, "FYI").click();
+  const links = page
+    .getByRole("list", { name: "For information" })
+    .getByRole("listitem")
+    .filter({ hasText: "Umbrella Holdings" });
+  await expect(links).toHaveCount(3);
+  await links
+    .first()
+    .getByRole("button", { name: "Undo link", exact: true })
+    .click();
+  await expect(
+    links.first().getByText("Decision saved. The next load applies it."),
+  ).toBeVisible();
+  // A stale card has every card read again: the lane, now without the one
+  // settled, waits for a read of its own.
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(/databases:query-read/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await mock.configure({ settleRefusals: 1 });
+  await lane(page, "Decide").click();
+  const fyi = page.waitForResponse(/review-cards\?.*LANE_FYI/),
+    read = page.waitForRequest(/databases:query-read/);
+  await choiceButtons(page).filter({ hasText: "Approve" }).click();
+  await fyi;
+  await read;
+  await lane(page, "FYI").click();
+  await expect(lane(page, "FYI")).toHaveText(/^FYI\s*3/);
+  await expect(links).toHaveCount(3);
+  release();
+  await expect(links).toHaveCount(3);
+});
+
 test("F asks Founder: the dock opens composed, and nothing is sent; keys typed there, in a dialog or on a button are theirs", async ({
   page,
 }) => {
