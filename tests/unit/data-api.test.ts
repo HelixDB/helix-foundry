@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Data area's WFE calls: the paths they reach through /papi, their
@@ -195,6 +196,64 @@ describe("data api", () => {
     expect(
       one(state({ sync: { id: "s", status: "CONNECTOR_SYNC_STATUS_FAILED" } })),
     ).toBe(false);
+  });
+
+  it("asks about a sync less often the longer it runs", async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z") });
+    try {
+      const d = await load();
+      const live = (seconds: number, startedAt = true) => ({
+        id: "s",
+        status: "CONNECTOR_SYNC_STATUS_RUNNING" as const,
+        createdAt: new Date(Date.now() - seconds * 1000).toISOString(),
+        ...(startedAt && {
+          startedAt: new Date(Date.now() - seconds * 1000).toISOString(),
+        }),
+      });
+      expect(
+        [0, 30, 60, 100, 200, 3600].map((s) => d.syncPollMs(live(s))),
+      ).toEqual([1500, 1500, 3000, 5000, 10_000, 10_000]);
+      // Queued, from when it was; no time of its own, or one ahead of this
+      // browser's clock, asks as for a new one.
+      expect(d.syncPollMs(live(60, false))).toBe(3000);
+      expect(d.syncPollMs({ id: "s" })).toBe(d.SYNC_POLL_MS);
+      expect(d.syncPollMs(live(-600))).toBe(d.SYNC_POLL_MS);
+
+      const one = d.connectorSyncQuery("ws_1", "s").refetchInterval;
+      expect(one({ state: { data: { sync: live(60) } } })).toBe(3000);
+      // The list keeps up with the youngest, and with a source that waits.
+      const list = (waiting: boolean, ...ages: number[]) =>
+        d.connectorsQuery("ws_1", waiting).refetchInterval({
+          state: {
+            data: {
+              connectors: ages.map((s) => ({
+                id: `c${s}`,
+                kind: "stripe",
+                lastSync: live(s),
+              })),
+            },
+          },
+        });
+      expect(list(false, 3600)).toBe(10_000);
+      expect(list(false, 3600, 60)).toBe(3000);
+      expect(list(true, 3600)).toBe(d.EVENT_POLL_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the connector kinds until a connector changes", async () => {
+    const d = await load();
+    const qc = new QueryClient();
+    const reads = () =>
+      calls.filter((c) => c.url.endsWith("/connector-kinds")).length;
+    await qc.fetchQuery(d.connectorKindsQuery("ws_1"));
+    await qc.fetchQuery(d.connectorKindsQuery("ws_1"));
+    expect(reads()).toBe(1);
+    // As every change to a connector does.
+    await qc.invalidateQueries({ queryKey: ["ws_1", "connectors"] });
+    await qc.fetchQuery(d.connectorKindsQuery("ws_1"));
+    expect(reads()).toBe(2);
   });
 
   it("makes, lists and revokes an API source's send tokens, and reads its sends", async () => {
