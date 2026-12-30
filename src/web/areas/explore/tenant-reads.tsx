@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
+import type { FoundryOntology } from "@/shared/wfe";
 import {
   createQueryExecutor,
   type DatabaseQueryResult,
@@ -8,12 +15,13 @@ import {
 import {
   createRequestLimiter,
   delay,
+  pacingFor,
   RATE_LIMIT_RETRY_DELAYS_MS,
   type RequestLimiter,
 } from "./explorer/lib/request-limiter";
 
-// The gateway allows a database one read a second (a burst of two), whoever
-// sends it. So every page of an ontology reads its database through one
+// The gateway limits how often a database is read, by the workspace's plan
+// (the ontology's queryLimit), whoever reads it. So every page of an ontology reads its database through one
 // limiter: both Explorer canvases (compare draws two), Records, an entity's
 // and a document's view, the compare diff and the Loads page's counts. The
 // ontology's scope (../ontology/scope.tsx) provides it per database, built
@@ -69,6 +77,7 @@ export function pacedReads(
       } finally {
         release();
       }
+      if (rateLimited(result)) limiter.refused();
       if (
         !rateLimited(result) ||
         retry >= retryDelaysMs.length ||
@@ -80,12 +89,13 @@ export function pacedReads(
   };
 }
 
-/** One database's reads, built once per database. */
+/** One database's reads, built once per database and paced by its limit. */
 export function tenantReads(
   database: DatabaseQueryTarget,
   execute: QueryExecutor = createQueryExecutor(database),
+  queryLimit?: FoundryOntology["queryLimit"],
 ): TenantReads {
-  const limiter = createRequestLimiter();
+  const limiter = createRequestLimiter(pacingFor(queryLimit));
   return {
     limiter,
     read: pacedReads(limiter, execute, false),
@@ -95,17 +105,32 @@ export function tenantReads(
 
 const TenantReadsContext = createContext<TenantReads | null>(null);
 
-/** Gives the pages under it one limiter for `database`. */
+/**
+ * Gives the pages under it one limiter for `database`, paced by its plan's
+ * `queryLimit`; a limit that changes (a plan bought, or one read later)
+ * repaces the limiter they already hold.
+ */
 export function TenantReadsProvider({
   database: { tenantId, createdAt },
+  queryLimit,
   children,
 }: {
   database: DatabaseQueryTarget;
+  queryLimit?: FoundryOntology["queryLimit"];
   children: ReactNode;
 }) {
   const value = useMemo(
-    () => tenantReads({ kind: "tenant", tenantId, createdAt }),
+    () =>
+      tenantReads(
+        { kind: "tenant", tenantId, createdAt },
+        undefined,
+        queryLimit,
+      ),
     [tenantId, createdAt],
+  );
+  useEffect(
+    () => value.limiter.pace(pacingFor(queryLimit)),
+    [value, queryLimit?.requestsPerSecond, queryLimit?.burst],
   );
   return (
     <TenantReadsContext.Provider value={value}>

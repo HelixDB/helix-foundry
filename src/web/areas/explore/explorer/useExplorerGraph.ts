@@ -590,6 +590,7 @@ export function useExplorerGraph(
       try {
         for (let retry = 0; ; retry += 1) {
           result = await attempt(retry);
+          if (isRateLimited(result)) limiter.refused();
           if (
             !isRateLimited(result) ||
             retry >= retryDelays.length ||
@@ -638,6 +639,7 @@ export function useExplorerGraph(
         } finally {
           release();
         }
+        if (isRateLimited(result)) limiter.refused();
         if (
           !isRateLimited(result) ||
           retry >= retryDelays.length ||
