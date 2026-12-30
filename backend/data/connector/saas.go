@@ -329,7 +329,7 @@ func fetchLimitedGated(ctx context.Context, client *http.Client, least time.Dura
 			body, err = io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 			res.Body.Close()
 			// A 429 stands, with its wait, though its body breaks off.
-			if res.StatusCode == http.StatusTooManyRequests && errors.Is(err, io.ErrUnexpectedEOF) {
+			if res.StatusCode == http.StatusTooManyRequests && ctx.Err() == nil {
 				err = nil
 			}
 		}

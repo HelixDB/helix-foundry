@@ -2,8 +2,11 @@ package connector
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -124,6 +127,12 @@ func TestRESTChildKeepsItsTurnOnQuotaRetry(t *testing.T) {
 
 // A 429 whose body breaks off still pauses every child and makes the rest serial.
 func TestRESTTruncatedRateLimitPausesSiblings(t *testing.T) {
+	for name, reset := range map[string]bool{"short body": false, "connection reset": true} {
+		t.Run(name, func(t *testing.T) { testRESTBrokenRateLimit(t, reset) })
+	}
+}
+
+func testRESTBrokenRateLimit(t *testing.T, reset bool) {
 	var (
 		mu               sync.Mutex
 		arrived, running int
@@ -157,6 +166,19 @@ func TestRESTTruncatedRateLimitPausesSiblings(t *testing.T) {
 			limitedAt = time.Now()
 			mu.Unlock()
 			close(limited)
+			if reset {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 100\r\n\r\n{")
+				// Let the client read the status before the reset discards it.
+				time.Sleep(100 * time.Millisecond)
+				raw := conn.(*tls.Conn).NetConn()
+				_ = raw.(*net.TCPConn).SetLinger(0)
+				_ = raw.Close()
+				return
+			}
 			w.Header().Set("Retry-After", "1")
 			w.Header().Set("Content-Length", "100")
 			w.WriteHeader(http.StatusTooManyRequests)
