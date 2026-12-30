@@ -7700,6 +7700,7 @@ const shopifyObjects: [
   ["gift_cards", 26, [["order_id", "orders"]]],
   ["gift_card_transactions", 41, [["gift_card_id", "gift_cards"]]],
   ["payments_balances", 2, []],
+  ["payments_balance_history", 60, []],
   ["payouts", 180, []],
   [
     "balance_transactions",
@@ -7929,6 +7930,7 @@ function shopifyUnavailableTables(secret: string): Map<string, string> {
     lack(
       "the store doesn't use Shopify Payments",
       "payments_balances",
+      "payments_balance_history",
       "payouts",
       "balance_transactions",
       "disputes",

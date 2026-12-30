@@ -2533,6 +2533,7 @@ describe("testing and creating", () => {
       "gift_cards",
       "gift_card_transactions",
       "payments_balances",
+      "payments_balance_history",
       "payouts",
       "balance_transactions",
       "disputes",
@@ -2640,6 +2641,7 @@ describe("testing and creating", () => {
     ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
+      "payments_balance_history: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",

@@ -761,12 +761,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         shipments’ lines; abandoned checkouts; discounts; gift cards with their
         transactions; locations; and Shopify Payments payouts, balance
         transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
-        <code>daily_sessions</code> table reads complete days in the store’s
-        time zone, starting at Reports history start (two years back if blank),
-        and counts human sessions with browser activity (Shopify tells bots
-        apart only from 7 October 2025, so earlier days may include them); every
-        sync reads that whole history again. From the same day,{" "}
+        balance per currency; each sync replaces it. payments_balance_history
+        keeps each UTC day’s last read balance per currency from the first sync
+        on: a day without a sync has no row, nor has a currency Shopify left
+        out. The ShopifyQL <code>daily_sessions</code> table reads complete days
+        in the store’s time zone, starting at Reports history start (two years
+        back if blank), and counts human sessions with browser activity (Shopify
+        tells bots apart only from 7 October 2025, so earlier days may include
+        them); every sync reads that whole history again. From the same day,{" "}
         <code>daily_sales</code> holds Shopify’s own sales figures by day,
         channel and shipping country (a refund or edit counts on the day it
         happened), <code>daily_sales_taxes</code> their taxes by rate, and{" "}
