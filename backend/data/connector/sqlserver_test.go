@@ -698,6 +698,11 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 			}
 			// Rowversion and integer cursors are exact; a time cursor
 			// reads back over its overlap.
+			// A table the sync then reads in full is asked nothing, and its next read
+			// starts where this one's does.
+			if got := nextReadInFull(t, reader, src, []Table{events}, start.Cursor); column == "version" && got != string(next) {
+				t.Fatalf("read in full: next = %s, want %s", got, next)
+			}
 			again := &mysqlChangeLog{}
 			if _, err := reader.Changes(ctx, src, []Table{events}, next, again); err != nil {
 				t.Fatal(err)

@@ -671,6 +671,14 @@ func TestDatabuddyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertTimeCursor(t, c.Tables["daily_metrics"], before, after)
+		// A table the sync then reads in full is asked nothing, and its next
+		// read starts from this one's time.
+		before = time.Now()
+		if err := json.Unmarshal([]byte(nextReadInFull(t, k.(ChangeReader), databuddySource(`{"history_days":90}`),
+			[]Table{{Name: "daily_metrics"}, {Name: "sessions"}}, cursor)), &c); err != nil || len(*queries) != 4 {
+			t.Fatalf("read in full: %v, queries = %d", err, len(*queries))
+		}
+		assertTimeCursor(t, c.Tables["daily_metrics"], before, time.Now())
 	})
 
 	t.Run("reads no further back than the window", func(t *testing.T) {

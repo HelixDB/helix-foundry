@@ -116,7 +116,7 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 		case !slices.Contains(prev.Tables, table.Name):
 			w.Reset(table.Name, "the table has no change cursor yet")
 			continue
-		case r.products:
+		case r.products, readsInFull(w, table.Name):
 			continue
 		}
 		from := slices.MaxFunc([]time.Time{start, r.servedFrom(today, s), reread}, time.Time.Compare)

@@ -458,6 +458,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	// only way to see them, so the plan's capture methods don't apply.
 	pushed, isPushed := kind.(connector.Pushed)
 	_, keyless := kind.(connector.KeylessFollower)
+	_, takesNew := kind.(connector.NewTableFollower)
 	followed := map[string]bool{}
 	// reconcile are the followed tables a change read reads in full (reconcileDue).
 	reconcile := map[string]bool{}
@@ -482,7 +483,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	cursor := c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
-	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, isPushed) == model.ConnectorSyncChanges {
+	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, takesNew, isPushed) == model.ConnectorSyncChanges {
 		next, err := r.readChanges(ctx, reader, tables, followed, reconcile, c.ChangeCursor)
 		switch {
 		case errors.Is(err, connector.ErrCursorExpired):

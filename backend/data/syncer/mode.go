@@ -12,15 +12,16 @@ import (
 
 // readMode decides between reading changes and reading in full. A sync reads
 // in full when asked to, when the connector has no cursor or no table can be
-// followed under the plan, when a followed table is new or predates digests
+// followed under the plan, when a followed table is new to a kind that can't
+// take it into its cursor (connector.NewTableFollower) or predates digests
 // (the cursor may not cover it: Start does), when a followed table's primary
 // key changed (a merge matches rows by the stored key), and when a pushed
 // kind's followed table was never read in full (its full read needs the
 // Source its Start returns). A followed table whose reconcile is due keeps
 // the sync a change read, which reads that table in full (reconcileDue),
-// as it reads every table it doesn't follow, new ones included.
+// as it reads every new table and every one it doesn't follow.
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
-	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
+	previous map[string]*model.ConnectorTable, followed map[string]bool, takesNew, pushed bool) model.ConnectorSyncMode {
 	// Tries alone (connector.FullReadTry) say nothing of where a change read starts.
 	if sync.Mode == model.ConnectorSyncFull || connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil) == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
@@ -32,6 +33,9 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 		}
 		anyFollowed = true
 		p := previous[t.Name]
+		if p == nil && takesNew && !pushed {
+			continue // its reconcile is due
+		}
 		if p == nil || p.ContentDigest == nil || pushed && p.ReconciledAt == nil {
 			return model.ConnectorSyncFull
 		}

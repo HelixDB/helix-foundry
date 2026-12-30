@@ -93,6 +93,8 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		case today.Sub(read) > googleAdsFollowedDays*24*time.Hour:
 			w.Reset(table.Name, "the connector was off too long; reading it in full")
 			continue
+		case readsInFull(w, table.Name):
+			continue
 		}
 		if columns, ok := w.(ColumnWriter); ok {
 			columns.Columns(table.Name, t.schema().Columns)

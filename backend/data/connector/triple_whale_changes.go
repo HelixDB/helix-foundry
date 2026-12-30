@@ -92,6 +92,10 @@ func (k *tripleWhaleKind) Changes(ctx context.Context, src Source, tables []Tabl
 			w.Reset(t.Name, "it is over the most one table may hold")
 			continue
 		}
+		// Its next read starts from the same day as this one would have.
+		if readsInFull(w, t.Name) {
+			continue
+		}
 		since := day.AddDate(0, 0, -tripleWhaleDays)
 		if since.Before(first) {
 			since = first

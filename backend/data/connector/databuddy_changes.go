@@ -108,6 +108,8 @@ func (k *databuddyKind) Changes(ctx context.Context, src Source, tables []Table,
 		case !ok:
 			w.Reset(table.Name, "the table has no change cursor yet")
 			continue
+		case readsInFull(w, table.Name):
+			continue
 		}
 		t, _ := databuddyTableOf(table.Name)
 		since := at.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)

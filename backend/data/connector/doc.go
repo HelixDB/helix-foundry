@@ -28,6 +28,7 @@
 //	ChangeReader      reads changes since a cursor, where a table can be followed
 //	BehindReader      a ChangeReader whose cursor runs one read behind
 //	KeylessFollower   a ChangeReader that follows tables with no key
+//	NewTableFollower  a ChangeReader that takes in a table new to its cursor (new_tables.go)
 //	FullReadSpacer    spaces out full reads of tables that cost too much
 //	FullReadResumer   a retry resumes a full read where it stopped
 //	WindowReader      reads a range of days of its daily tables again
@@ -57,7 +58,7 @@
 // Sync is handed a RowWriter and a change read a ChangeWriter. A kind that
 // needs more asks the writer for it the same way: RowKeeper, TableFailer,
 // Shortfaller, UnwrittenKeeper and WindowKeeper (connector.go),
-// VersionedWriter and ColumnWriter (changes.go), DocumentWriter
+// VersionedWriter, ColumnWriter and FullReadTeller (changes.go), DocumentWriter
 // (documents.go). The syncer implements all of them.
 //
 // # Shared code
