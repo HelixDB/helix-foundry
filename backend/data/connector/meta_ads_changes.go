@@ -57,7 +57,7 @@ func (k *metaAdsKind) Start(ctx context.Context, src Source, tables []Table) (St
 	if err != nil {
 		return Start{}, err
 	}
-	accounts, err := k.client(src).accounts(ctx, s)
+	accounts, err := k.client(src).accounts(ctx, s, metaAdsAccountFields)
 	if err != nil {
 		return Start{}, err
 	}
@@ -93,7 +93,7 @@ func (k *metaAdsKind) Changes(ctx context.Context, src Source, tables []Table, c
 		return nil, err
 	}
 	c := k.client(src)
-	accounts, err := c.accounts(ctx, s)
+	accounts, err := c.accounts(ctx, s, metaAdsAccountFields)
 	if err != nil {
 		return nil, err
 	}
