@@ -4678,7 +4678,7 @@
         ]
       },
       "delete": {
-        "summary": "Removes the caller's sign-in and every thread that read mail through it:\nHelix asks Google to revoke it (unless the caller's sign-in to the same\nGoogle account in another workspace needs it), then deletes it whatever\nGoogle says. NOT_FOUND without one.",
+        "summary": "Deletes the caller's sign-in and every thread that read mail through it,\nthen asks Google to revoke it (unless a sign-in to the same Google account\nin another workspace needs it): it is gone whatever Google says.\nNOT_FOUND without one.",
         "operationId": "FoundryService_DeleteFoundryGmail",
         "responses": {
           "200": {

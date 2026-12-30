@@ -844,10 +844,10 @@ type FoundryServiceClient interface {
 	// (Google refused the code, or gave nothing that can be kept),
 	// FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
 	FinishFoundryGmail(ctx context.Context, in *FinishFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error)
-	// Removes the caller's sign-in and every thread that read mail through it:
-	// Helix asks Google to revoke it (unless the caller's sign-in to the same
-	// Google account in another workspace needs it), then deletes it whatever
-	// Google says. NOT_FOUND without one.
+	// Deletes the caller's sign-in and every thread that read mail through it,
+	// then asks Google to revoke it (unless a sign-in to the same Google account
+	// in another workspace needs it): it is gone whatever Google says.
+	// NOT_FOUND without one.
 	DeleteFoundryGmail(ctx context.Context, in *DeleteFoundryGmailRequest, opts ...grpc.CallOption) (*FoundryGmailResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
@@ -3600,10 +3600,10 @@ type FoundryServiceServer interface {
 	// (Google refused the code, or gave nothing that can be kept),
 	// FOUNDRY_GMAIL_SCOPES (reading Gmail wasn't allowed).
 	FinishFoundryGmail(context.Context, *FinishFoundryGmailRequest) (*FoundryGmailResponse, error)
-	// Removes the caller's sign-in and every thread that read mail through it:
-	// Helix asks Google to revoke it (unless the caller's sign-in to the same
-	// Google account in another workspace needs it), then deletes it whatever
-	// Google says. NOT_FOUND without one.
+	// Deletes the caller's sign-in and every thread that read mail through it,
+	// then asks Google to revoke it (unless a sign-in to the same Google account
+	// in another workspace needs it): it is gone whatever Google says.
+	// NOT_FOUND without one.
 	DeleteFoundryGmail(context.Context, *DeleteFoundryGmailRequest) (*FoundryGmailResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.

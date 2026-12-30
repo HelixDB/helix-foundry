@@ -1658,10 +1658,10 @@ service FoundryService {
       body: "*"
     };
   }
-  // Removes the caller's sign-in and every thread that read mail through it:
-  // Helix asks Google to revoke it (unless the caller's sign-in to the same
-  // Google account in another workspace needs it), then deletes it whatever
-  // Google says. NOT_FOUND without one.
+  // Deletes the caller's sign-in and every thread that read mail through it,
+  // then asks Google to revoke it (unless a sign-in to the same Google account
+  // in another workspace needs it): it is gone whatever Google says.
+  // NOT_FOUND without one.
   rpc DeleteFoundryGmail(DeleteFoundryGmailRequest) returns (FoundryGmailResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/gmail"};
   }

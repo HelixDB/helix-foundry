@@ -52,6 +52,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | `workspace/access/` | Who may call which method: source grants and role permissions. Every API call is checked here. |
 | `workspace/audit/` | The audit log's vocabulary. |
 | `slack/` | The Slack app: what Slack sends and gets; `slackbot` answers as Founder, `slackuser` is a member's own sign-in. |
+| `gmail/` | Google's side of a person's own Gmail: signing in, searching and reading threads, and the links to them; `gmailuser` reads it as them for Founder, `gmailtest` is the tests' Google. |
 | `onboarding/` | `sample` (the sample company), `companyresearch` (the wizard's research) and `reminder` (try Foundry on a computer). |
 
 **Plumbing**

@@ -283,8 +283,8 @@ export async function finishGmail(
 }
 
 /**
- * Removes the caller's sign-in and the chats that read mail through it: Helix
- * asks Google to revoke it and deletes it either way.
+ * Removes the caller's sign-in and the chats that read mail through it, after
+ * which Helix asks Google to revoke it: they are gone whatever Google says.
  */
 export async function disconnectGmail(ws: string): Promise<GmailView> {
   const { gmail } = await api<FoundryGmailResponse>(

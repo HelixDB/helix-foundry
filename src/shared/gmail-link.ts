@@ -7,7 +7,7 @@
 
 /**
  * A thread of the account `authuser` names, and nothing else: no other view,
- * query or fragment. Backend gmail.ParseLink's pattern; both read
+ * query or fragment. Backend gmail.IsThreadLink's pattern; both read
  * backend/gmail/testdata/links.json.
  */
 const THREAD =
