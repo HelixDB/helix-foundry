@@ -207,10 +207,14 @@ type metaAdsColumn struct{ name, field, typ string }
 // sync), and whether it is read only for chosen catalogs (catalog).
 type metaAdsObject struct {
 	name, edge, fields string
-	statuses           []string
-	columns            []metaAdsColumn
-	key                []string
-	probed, catalog    bool
+	// newer are the fields asked for since, each after a comma: Meta may
+	// refuse one an account or app may not read, and the table is then read
+	// without them (metaAdsClient.get), their columns null.
+	newer           string
+	statuses        []string
+	columns         []metaAdsColumn
+	key             []string
+	probed, catalog bool
 }
 
 // primaryKey is the object table's key.
@@ -221,16 +225,28 @@ func (o metaAdsObject) primaryKey() []string {
 	return []string{o.columns[0].name}
 }
 
+// metaAdsAccountFields are the stable account fields shared by discovery and dependent tables.
+const metaAdsAccountFields = "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget"
+
 var metaAdsObjects = []metaAdsObject{
-	{name: "ad_accounts", fields: "account_id,name,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,business{id,name},amount_spent,spend_cap,created_time,balance,min_daily_budget",
+	{name: "ad_accounts", fields: metaAdsAccountFields,
+		newer: ",brand_safety_content_filter_levels,business_city,business_country_code,business_state,business_street,business_street2,business_zip,default_dsa_beneficiary,default_dsa_payor,existing_customers,failed_delivery_checks,is_personal,is_prepay_account,is_tax_id_required,min_campaign_group_spend_cap,opportunity_score,opportunity_score_weight,tax_id_status,tax_id_type",
 		columns: []metaAdsColumn{{"account_id", "account_id", "string"}, {"name", "name", "string"}, {"currency", "currency", "string"},
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
 			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"},
-			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"}}},
+			{"balance", "balance", "money"}, {"min_daily_budget", "min_daily_budget", "money"},
+			{"brand_safety_content_filter_levels", "brand_safety_content_filter_levels", ""}, {"business_city", "business_city", "string"}, {"business_country_code", "business_country_code", "string"},
+			{"business_state", "business_state", "string"}, {"business_street", "business_street", "string"}, {"business_street2", "business_street2", "string"},
+			{"business_zip", "business_zip", "string"}, {"default_dsa_beneficiary", "default_dsa_beneficiary", "string"}, {"default_dsa_payor", "default_dsa_payor", "string"},
+			{"existing_customers", "existing_customers", ""}, {"failed_delivery_checks", "failed_delivery_checks", ""}, {"is_personal", "is_personal", "number"},
+			{"is_prepay_account", "is_prepay_account", ""}, {"is_tax_id_required", "is_tax_id_required", ""}, {"min_campaign_group_spend_cap", "min_campaign_group_spend_cap", "money"},
+			{"opportunity_score", "opportunity_score", "number"}, {"opportunity_score_weight", "opportunity_score_weight", "number"}, {"tax_id_status", "tax_id_status", "number"},
+			{"tax_id_type", "tax_id_type", "string"}}},
 	{name: "campaigns", edge: "campaigns",
 		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time,special_ad_category,smart_promotion_type,source_campaign_id,pacing_type,issues_info",
+		newer:    ",adlabels,advantage_state_info,boosted_object_id,is_adset_budget_sharing_enabled,is_budget_schedule_enabled,last_budget_toggling_time,promoted_object,special_ad_category_country",
 		statuses: []string{"ACTIVE", "PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"campaign_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"objective", "objective", "string"}, {"status", "status", "string"}, {"configured_status", "configured_status", "string"},
@@ -238,9 +254,13 @@ var metaAdsObjects = []metaAdsObject{
 			{"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"}, {"budget_remaining", "budget_remaining", "money"},
 			{"spend_cap", "spend_cap", "money"}, {"special_ad_categories", "special_ad_categories", ""}, {"start_time", "start_time", "string"},
 			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
-			{"special_ad_category", "special_ad_category", "string"}, {"smart_promotion_type", "smart_promotion_type", "string"}, {"source_campaign_id", "source_campaign_id", "string"}, {"pacing_type", "pacing_type", ""}, {"issues_info", "issues_info", ""}}},
+			{"special_ad_category", "special_ad_category", "string"}, {"smart_promotion_type", "smart_promotion_type", "string"}, {"source_campaign_id", "source_campaign_id", "string"}, {"pacing_type", "pacing_type", ""}, {"issues_info", "issues_info", ""},
+			{"adlabels", "adlabels", ""}, {"advantage_state_info", "advantage_state_info", ""}, {"boosted_object_id", "boosted_object_id", "string"},
+			{"is_adset_budget_sharing_enabled", "is_adset_budget_sharing_enabled", ""}, {"is_budget_schedule_enabled", "is_budget_schedule_enabled", ""}, {"last_budget_toggling_time", "last_budget_toggling_time", "string"},
+			{"promoted_object", "promoted_object", ""}, {"special_ad_category_country", "special_ad_category_country", ""}}},
 	{name: "ad_sets", edge: "adsets",
 		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time,configured_status,budget_remaining,daily_min_spend_target,daily_spend_cap,lifetime_min_spend_target,lifetime_spend_cap,is_dynamic_creative,pacing_type,learning_stage_info,issues_info",
+		newer:    ",ad_set_goal,adlabels,adset_schedule,anchor_event_attribution_window_days,asset_feed_id,attribution_count_type,automatic_manual_state,bid_adjustments,bid_constraints,bid_info,brand_safety_config,creative_diversity_label,creative_diversity_score,dsa_beneficiary,dsa_payor,existing_customer_budget_percentage,frequency_control_specs,instagram_user_id,is_budget_schedule_enabled,is_incremental_attribution_enabled,low_creative_reach,max_budget_spend_percentage,min_budget_spend_percentage,multi_event_conversion_attribution_window_seconds,multi_optimization_goal_weight,optimization_sub_event,placement_soft_opt_out,recommendations,recurring_budget_semantics,regional_regulated_categories,regional_regulation_identities,review_feedback,source_adset_id,targeting_optimization_types,value_rule_set_id,value_rules_applied",
 		statuses: []string{"ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_set_id", "id", "string"}, {"campaign_id", "campaign_id", "string"}, {"account_id", "account_id", "string"},
 			{"name", "name", "string"}, {"status", "status", "string"}, {"effective_status", "effective_status", "string"},
@@ -249,44 +269,87 @@ var metaAdsObjects = []metaAdsObject{
 			{"destination_type", "destination_type", "string"}, {"attribution_spec", "attribution_spec", ""}, {"promoted_object", "promoted_object", ""},
 			{"targeting", "targeting", ""}, {"start_time", "start_time", "string"}, {"end_time", "end_time", "string"},
 			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
-			{"configured_status", "configured_status", "string"}, {"budget_remaining", "budget_remaining", "money"}, {"daily_min_spend_target", "daily_min_spend_target", "money"}, {"daily_spend_cap", "daily_spend_cap", "money"}, {"lifetime_min_spend_target", "lifetime_min_spend_target", "money"}, {"lifetime_spend_cap", "lifetime_spend_cap", "money"}, {"is_dynamic_creative", "is_dynamic_creative", ""}, {"pacing_type", "pacing_type", ""}, {"learning_stage_info", "learning_stage_info", ""}, {"issues_info", "issues_info", ""}}},
+			{"configured_status", "configured_status", "string"}, {"budget_remaining", "budget_remaining", "money"}, {"daily_min_spend_target", "daily_min_spend_target", "money"}, {"daily_spend_cap", "daily_spend_cap", "money"}, {"lifetime_min_spend_target", "lifetime_min_spend_target", "money"}, {"lifetime_spend_cap", "lifetime_spend_cap", "money"}, {"is_dynamic_creative", "is_dynamic_creative", ""}, {"pacing_type", "pacing_type", ""}, {"learning_stage_info", "learning_stage_info", ""}, {"issues_info", "issues_info", ""},
+			{"ad_set_goal", "ad_set_goal", ""}, {"adlabels", "adlabels", ""}, {"adset_schedule", "adset_schedule", ""},
+			{"anchor_event_attribution_window_days", "anchor_event_attribution_window_days", "number"}, {"asset_feed_id", "asset_feed_id", "string"}, {"attribution_count_type", "attribution_count_type", "string"},
+			{"automatic_manual_state", "automatic_manual_state", "string"}, {"bid_adjustments", "bid_adjustments", ""}, {"bid_constraints", "bid_constraints", ""},
+			{"bid_info", "bid_info", ""}, {"brand_safety_config", "brand_safety_config", ""}, {"creative_diversity_label", "creative_diversity_label", ""},
+			{"creative_diversity_score", "creative_diversity_score", ""}, {"dsa_beneficiary", "dsa_beneficiary", "string"}, {"dsa_payor", "dsa_payor", "string"},
+			{"existing_customer_budget_percentage", "existing_customer_budget_percentage", "number"}, {"frequency_control_specs", "frequency_control_specs", ""}, {"instagram_user_id", "instagram_user_id", "string"},
+			{"is_budget_schedule_enabled", "is_budget_schedule_enabled", ""}, {"is_incremental_attribution_enabled", "is_incremental_attribution_enabled", ""}, {"low_creative_reach", "low_creative_reach", ""},
+			{"max_budget_spend_percentage", "max_budget_spend_percentage", "string"}, {"min_budget_spend_percentage", "min_budget_spend_percentage", "string"}, {"multi_event_conversion_attribution_window_seconds", "multi_event_conversion_attribution_window_seconds", "number"},
+			{"multi_optimization_goal_weight", "multi_optimization_goal_weight", "string"}, {"optimization_sub_event", "optimization_sub_event", "string"}, {"placement_soft_opt_out", "placement_soft_opt_out", ""},
+			{"recommendations", "recommendations", ""}, {"recurring_budget_semantics", "recurring_budget_semantics", ""}, {"regional_regulated_categories", "regional_regulated_categories", ""},
+			{"regional_regulation_identities", "regional_regulation_identities", ""}, {"review_feedback", "review_feedback", "string"}, {"source_adset_id", "source_adset_id", "string"},
+			{"targeting_optimization_types", "targeting_optimization_types", ""}, {"value_rule_set_id", "value_rule_set_id", "string"}, {"value_rules_applied", "value_rules_applied", ""}}},
 	{name: "ads", edge: "ads",
 		fields: "id,adset_id,campaign_id,account_id,creative{id},name,status,configured_status,effective_status,created_time,updated_time,bid_amount,conversion_domain,source_ad_id,preview_shareable_link,ad_review_feedback,issues_info",
+		newer:  ",ad_active_time,ad_schedule_end_time,ad_schedule_start_time,adlabels,bid_info,bid_type,conversion_specs,creative_asset_groups_spec,creative_automation_spec,failed_delivery_checks,recommendations,tracking_specs",
 		statuses: []string{"ACTIVE", "PAUSED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED",
 			"ARCHIVED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"ad_id", "id", "string"}, {"ad_set_id", "adset_id", "string"}, {"campaign_id", "campaign_id", "string"},
 			{"account_id", "account_id", "string"}, {"creative_id", "creative.id", "string"}, {"name", "name", "string"},
 			{"status", "status", "string"}, {"configured_status", "configured_status", "string"}, {"effective_status", "effective_status", "string"},
 			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"},
-			{"bid_amount", "bid_amount", "money"}, {"conversion_domain", "conversion_domain", "string"}, {"source_ad_id", "source_ad_id", "string"}, {"preview_shareable_link", "preview_shareable_link", "string"}, {"ad_review_feedback", "ad_review_feedback", ""}, {"issues_info", "issues_info", ""}}},
+			{"bid_amount", "bid_amount", "money"}, {"conversion_domain", "conversion_domain", "string"}, {"source_ad_id", "source_ad_id", "string"}, {"preview_shareable_link", "preview_shareable_link", "string"}, {"ad_review_feedback", "ad_review_feedback", ""}, {"issues_info", "issues_info", ""},
+			{"ad_active_time", "ad_active_time", "string"}, {"ad_schedule_end_time", "ad_schedule_end_time", "string"}, {"ad_schedule_start_time", "ad_schedule_start_time", "string"},
+			{"adlabels", "adlabels", ""}, {"bid_info", "bid_info", ""}, {"bid_type", "bid_type", ""},
+			{"conversion_specs", "conversion_specs", ""}, {"creative_asset_groups_spec", "creative_asset_groups_spec", ""}, {"creative_automation_spec", "creative_automation_spec", ""},
+			{"failed_delivery_checks", "failed_delivery_checks", ""}, {"recommendations", "recommendations", ""}, {"tracking_specs", "tracking_specs", ""}}},
 	{name: "ad_creatives",
 		fields: "id,account_id,name,title,body,object_type,call_to_action_type,link_url,url_tags,image_url,image_hash,thumbnail_url,video_id,product_set_id,effective_object_story_id,instagram_permalink_url,status,object_story_spec,asset_feed_spec",
+		newer:  ",actor_id,ad_disclaimer_spec,adlabels,authorization_category,branded_content,branded_content_sponsor_page_id,bundle_folder_id,call_to_action,categorization_criteria,category_media_source,contextual_multi_ads,creative_sourcing_spec,degrees_of_freedom_spec,destination_spec,effective_authorization_category,effective_instagram_media_id,existing_post_title,facebook_branded_content,format_transformation_spec,generative_asset_spec,image_crops,instagram_user_id,interactive_components_spec,link_destination_display_url,link_og_id,media_sourcing_spec,object_id,object_story_id,object_url,platform_customizations,portrait_customizations,product_data,product_suggestion_settings,recommender_settings,source_facebook_post_id,source_instagram_media_id,template_url,template_url_spec,thumbnail_id",
 		columns: []metaAdsColumn{{"creative_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"title", "title", "string"}, {"body", "body", "string"}, {"object_type", "object_type", "string"},
 			{"call_to_action_type", "call_to_action_type", "string"}, {"link_url", "link_url", "string"}, {"url_tags", "url_tags", "string"},
 			{"image_url", "image_url", "string"}, {"image_hash", "image_hash", "string"}, {"thumbnail_url", "thumbnail_url", "string"}, {"video_id", "video_id", "string"}, {"product_set_id", "product_set_id", "string"},
 			{"effective_object_story_id", "effective_object_story_id", "string"}, {"instagram_permalink_url", "instagram_permalink_url", "string"},
-			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""}}},
+			{"status", "status", "string"}, {"object_story_spec", "object_story_spec", ""}, {"asset_feed_spec", "asset_feed_spec", ""},
+			{"actor_id", "actor_id", "string"}, {"ad_disclaimer_spec", "ad_disclaimer_spec", ""}, {"adlabels", "adlabels", ""},
+			{"authorization_category", "authorization_category", "string"}, {"branded_content", "branded_content", ""}, {"branded_content_sponsor_page_id", "branded_content_sponsor_page_id", "string"},
+			{"bundle_folder_id", "bundle_folder_id", "string"}, {"call_to_action", "call_to_action", ""}, {"categorization_criteria", "categorization_criteria", "string"},
+			{"category_media_source", "category_media_source", "string"}, {"contextual_multi_ads", "contextual_multi_ads", ""}, {"creative_sourcing_spec", "creative_sourcing_spec", ""},
+			{"degrees_of_freedom_spec", "degrees_of_freedom_spec", ""}, {"destination_spec", "destination_spec", ""}, {"effective_authorization_category", "effective_authorization_category", "string"},
+			{"effective_instagram_media_id", "effective_instagram_media_id", "string"}, {"existing_post_title", "existing_post_title", "string"}, {"facebook_branded_content", "facebook_branded_content", ""},
+			{"format_transformation_spec", "format_transformation_spec", ""}, {"generative_asset_spec", "generative_asset_spec", ""}, {"image_crops", "image_crops", ""},
+			{"instagram_user_id", "instagram_user_id", "string"}, {"interactive_components_spec", "interactive_components_spec", ""}, {"link_destination_display_url", "link_destination_display_url", "string"},
+			{"link_og_id", "link_og_id", "string"}, {"media_sourcing_spec", "media_sourcing_spec", ""}, {"object_id", "object_id", "string"},
+			{"object_story_id", "object_story_id", "string"}, {"object_url", "object_url", "string"}, {"platform_customizations", "platform_customizations", ""},
+			{"portrait_customizations", "portrait_customizations", ""}, {"product_data", "product_data", ""}, {"product_suggestion_settings", "product_suggestion_settings", ""},
+			{"recommender_settings", "recommender_settings", ""}, {"source_facebook_post_id", "source_facebook_post_id", "string"}, {"source_instagram_media_id", "source_instagram_media_id", "string"},
+			{"template_url", "template_url", "string"}, {"template_url_spec", "template_url_spec", ""}, {"thumbnail_id", "thumbnail_id", "string"}}},
 	// An image's id is its account's and its hash: one hash in two accounts
 	// is two images.
 	{name: "ad_images", edge: "adimages", probed: true,
 		fields: "id,account_id,hash,name,width,height,url_128,permalink_url,status,created_time,updated_time",
+		newer:  ",creatives,is_associated_creatives_in_adgroups,original_height,original_width",
 		columns: []metaAdsColumn{{"image_id", "id", "string"}, {"account_id", "account_id", "string"}, {"hash", "hash", "string"},
 			{"name", "name", "string"}, {"width", "width", "number"}, {"height", "height", "number"}, {"url_128", "url_128", "string"},
 			{"permalink_url", "permalink_url", "string"}, {"status", "status", "string"}, {"created_time", "created_time", "string"},
-			{"updated_time", "updated_time", "string"}}},
+			{"updated_time", "updated_time", "string"},
+			{"creatives", "creatives", ""}, {"is_associated_creatives_in_adgroups", "is_associated_creatives_in_adgroups", ""}, {"original_height", "original_height", "number"},
+			{"original_width", "original_width", "number"}}},
 	// A video, pixel, page or Instagram account may be shared with several
 	// ad accounts: each lists it, so its rows are keyed by the account too.
 	{name: "ad_videos", edge: "advideos", probed: true, key: []string{"account_id", "video_id"},
 		fields: "id,title,length,status,created_time,updated_time",
+		newer:  ",description",
 		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"video_id", "id", "string"}, {"title", "title", "string"},
 			{"length", "length", "number"}, {"video_status", "status.video_status", "string"}, {"created_time", "created_time", "string"},
-			{"updated_time", "updated_time", "string"}}},
+			{"updated_time", "updated_time", "string"},
+			{"description", "description", "string"}}},
 	{name: "ads_pixels", edge: "adspixels", probed: true, key: []string{"account_id", "pixel_id"},
 		fields: "id,name,creation_time,last_fired_time,is_unavailable",
+		newer:  ",automatic_matching_fields,data_use_setting,description,duplicate_entries,enable_automatic_matching,event_stats,event_time_max,event_time_min,first_party_cookie_status,has_1p_pixel_event,is_consolidated_container,last_upload_app,last_upload_app_changed_time,match_rate_approx,matched_entries,valid_entries",
 		columns: []metaAdsColumn{{"account_id", "!account", "string"}, {"pixel_id", "id", "string"}, {"name", "name", "string"},
 			{"creation_time", "creation_time", "string"}, {"last_fired_time", "last_fired_time", "string"},
-			{"is_unavailable", "is_unavailable", ""}}},
+			{"is_unavailable", "is_unavailable", ""},
+			{"automatic_matching_fields", "automatic_matching_fields", ""}, {"data_use_setting", "data_use_setting", "string"}, {"description", "description", "string"},
+			{"duplicate_entries", "duplicate_entries", "number"}, {"enable_automatic_matching", "enable_automatic_matching", ""}, {"event_stats", "event_stats", "string"},
+			{"event_time_max", "event_time_max", "number"}, {"event_time_min", "event_time_min", "number"}, {"first_party_cookie_status", "first_party_cookie_status", "string"},
+			{"has_1p_pixel_event", "has_1p_pixel_event", ""}, {"is_consolidated_container", "is_consolidated_container", ""}, {"last_upload_app", "last_upload_app", "string"},
+			{"last_upload_app_changed_time", "last_upload_app_changed_time", "number"}, {"match_rate_approx", "match_rate_approx", "number"}, {"matched_entries", "matched_entries", "number"},
+			{"valid_entries", "valid_entries", "number"}}},
 	// A pixel's events by hour. Refresh the served window once per pixel,
 	// however many accounts list it, and retain older hours.
 	{name: "ads_pixel_stats", probed: true, key: []string{"pixel_id", "aggregation", "start_time", "value"},
@@ -687,7 +750,7 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	}) {
 		return Discovery{}, refused(nil, "this access token lacks the ads_read permission; generate a new system user token with ads_read")
 	}
-	accounts, err := c.accounts(ctx, s)
+	accounts, err := c.accounts(ctx, s, metaAdsAccountFields)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -943,7 +1006,7 @@ func metaAdsObjectOf(name string) *metaAdsObject {
 
 // query is an edge's listing: its fields, its statuses and its page.
 func (o metaAdsObject) query(limit int) url.Values {
-	query := url.Values{"fields": {o.fields}, "limit": {strconv.Itoa(limit)}}
+	query := url.Values{"fields": {o.fields + o.newer}, "limit": {strconv.Itoa(limit)}}
 	if len(o.statuses) > 0 {
 		statuses, _ := json.Marshal(o.statuses)
 		query.Set("effective_status", string(statuses))
@@ -961,7 +1024,11 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, err
 	}
 	c := k.client(src)
-	accounts, err := c.accounts(ctx, s)
+	fields := metaAdsAccountFields
+	if table.Name == "ad_accounts" {
+		fields += metaAdsObjectOf(table.Name).newer
+	}
+	accounts, err := c.accounts(ctx, s, fields)
 	if err != nil {
 		return table, err
 	}
@@ -1021,7 +1088,25 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, nil
 	}
 	for _, a := range accounts {
+		// An image's id names its account, so each account's are written
+		// once it is read, never every account's held at once.
+		images := map[string]map[string]any{}
 		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
+		if o.name == "ad_images" {
+			write = func(raw map[string]any) error {
+				row := metaAdsRow(*o, raw, a.fields)
+				id := metaAdsText(row["image_id"])
+				if id == "" {
+					return w.Write(row)
+				}
+				previous, exists := images[id]
+				account, hash := metaAdsText(row["account_id"]), metaAdsText(row["hash"])
+				if !exists || (account != "" && hash != "" && account == previous["account_id"] && hash == previous["hash"] && metaAdsImageNewer(row, previous)) {
+					images[id] = row
+				}
+				return nil
+			}
+		}
 		switch o.name {
 		case "ad_accounts":
 			err = write(a.fields)
@@ -1033,8 +1118,27 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		if err != nil {
 			return table, c.accountRefusal(err, a.id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
 		}
+		for _, id := range slices.Sorted(maps.Keys(images)) {
+			if err := w.Write(images[id]); err != nil {
+				return table, err
+			}
+		}
 	}
 	return table, nil
+}
+
+func metaAdsImageNewer(candidate, previous map[string]any) bool {
+	parse := func(row map[string]any) (time.Time, error) {
+		value := metaAdsText(row["created_time"])
+		t, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			t, err = time.Parse("2006-01-02T15:04:05-0700", value)
+		}
+		return t, err
+	}
+	old, oldErr := parse(previous)
+	next, nextErr := parse(candidate)
+	return oldErr == nil && nextErr == nil && next.After(old)
 }
 
 // creatives writes the creatives of an account's ads, each once, read with
@@ -1045,9 +1149,11 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 // expand (100, as for a creative it no longer has, or 1, asked for too much)
 // is read again with its creatives' ids alone. A creative that comes back as
 // its id alone is read by itself, and left out when Meta no longer has it
-// (100/33).
+// (100/33). A page too heavy for Meta is asked for again, half as long, then
+// without the newer fields (get), before it is read by ids.
 func (c *metaAdsClient) creatives(ctx context.Context, account string, write func(map[string]any) error) error {
-	fields := metaAdsObjectOf("ad_creatives").fields
+	o := metaAdsObjectOf("ad_creatives")
+	fields := o.fields + o.newer
 	path := "/act_" + account + "/ads"
 	expanded := metaAdsObjectOf("ads").query(min(metaAdsPage, metaAdsCreativePage))
 	expanded.Set("fields", "creative{"+fields+"}")
@@ -1056,6 +1162,10 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 	seen := map[string]bool{}
 	for after := ""; ; {
 		ads, next, err := c.page(ctx, path, expanded, after)
+		if limit, _ := strconv.Atoi(expanded.Get("limit")); metaAdsTooMuchAtOnce(err) && limit > metaAdsShortPage {
+			expanded.Set("limit", strconv.Itoa(limit/2))
+			continue
+		}
 		if e := (*metaAdsError)(nil); errors.As(err, &e) && (e.Code == 100 || e.Code == 1) {
 			ads, next, err = c.page(ctx, path, bare, after)
 		}
@@ -1269,8 +1379,7 @@ type metaAdsAccount struct {
 // which must answer (reading the others alone would publish its rows as
 // gone), else every account the system user is assigned, of which there
 // must be one.
-func (c *metaAdsClient) accounts(ctx context.Context, s MetaAdsSettings) ([]metaAdsAccount, error) {
-	fields := metaAdsObjectOf("ad_accounts").fields
+func (c *metaAdsClient) accounts(ctx context.Context, s MetaAdsSettings, fields string) ([]metaAdsAccount, error) {
 	var out []metaAdsAccount
 	add := func(raw map[string]any) error {
 		id := metaAdsText(raw["account_id"])
@@ -1624,6 +1733,9 @@ type metaAdsClient struct {
 	tier string
 	// once sends each request once: a probe that must not wait out retries.
 	once bool
+	// refused are the newer fields Meta refused this read, by table: the
+	// rest of the read doesn't ask for them.
+	refused []string
 }
 
 func (k *metaAdsKind) client(src Source) *metaAdsClient {
@@ -1677,6 +1789,13 @@ func (e *metaAdsError) throttled() bool {
 func (e *metaAdsError) denied() bool {
 	return e.Code == 10 || e.Code >= 200 && e.Code <= 299 || e.Code == 270 ||
 		e.Code == 100 && (e.Subcode == 3191001 || e.Subcode == 33)
+}
+
+// ofFields is a refusal the fields asked for may be the reason of: one Meta
+// doesn't give (100) or has deprecated (12), or a permission (denied) or a
+// capability (3) it needs.
+func (e *metaAdsError) ofFields() bool {
+	return e.Status < 500 && !e.tooLarge() && (e.denied() || slices.Contains([]int{3, 12, 100}, e.Code))
 }
 
 // refusal words an error of reading what: a rejected token pauses the
@@ -1768,9 +1887,34 @@ func (c *metaAdsClient) accountRefusal(err error, account, what string) error {
 	return c.refusal(err, what+"ad account act_"+account)
 }
 
-// get reads one answer of a GET of path into out.
+// get reads one answer of a GET of path into out. One Meta refuses for its
+// fields, or still finds too heavy at a listing's shortest page or for one
+// object, is asked for again without its table's newer fields, and its answer
+// to that is the read's: a table that synced before them syncs without them.
 func (c *metaAdsClient) get(ctx context.Context, path string, query url.Values, out any) error {
-	return c.call(ctx, http.MethodGet, path, query, out)
+	fields := query.Get("fields")
+	// matched whole: a table's newer fields alone may be some of another's
+	i := slices.IndexFunc(metaAdsObjects, func(o metaAdsObject) bool { return o.newer != "" && strings.Contains(fields, o.fields+o.newer) })
+	if i < 0 {
+		return c.call(ctx, http.MethodGet, path, query, out)
+	}
+	newer := metaAdsObjects[i].newer
+	var refusal *metaAdsError
+	if !slices.Contains(c.refused, newer) {
+		err := c.call(ctx, http.MethodGet, path, query, out)
+		limit, _ := strconv.Atoi(query.Get("limit"))
+		if !errors.As(err, &refusal) || !refusal.ofFields() && (limit > metaAdsShortPage || !metaAdsTooMuchAtOnce(err)) {
+			return err
+		}
+	}
+	query = maps.Clone(query)
+	query.Set("fields", strings.Replace(fields, newer, "", 1))
+	err := c.call(ctx, http.MethodGet, path, query, out)
+	if err == nil && refusal != nil {
+		slog.WarnContext(ctx, "meta ads refused a table's newer fields; it is read without them", "path", path, "err", refusal)
+		c.refused = append(c.refused, newer)
+	}
+	return err
 }
 
 // call sends one request (a GET with query, or a POST of it as a form) and

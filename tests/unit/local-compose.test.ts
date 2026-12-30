@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { parseEnv } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 
@@ -73,7 +74,11 @@ function composed(
   vars: Record<string, string>,
   files = ["local/compose.yaml"],
   shell: Record<string, string> = {},
-): { services: Record<string, any>; volumes?: Record<string, unknown> } {
+): {
+  name: string;
+  services: Record<string, any>;
+  volumes?: Record<string, { name: string }>;
+} {
   const env = join(dir, `${Math.random().toString(36).slice(2)}.env`);
   writeFileSync(
     env,
@@ -608,6 +613,53 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
     expect(services.storage.command[0]).toMatch(
       /^secret=\$\$\(cat \/secrets\/s3-secret\) && \[ -n "\$\$secret" \]/,
     );
+  });
+});
+
+// local/beta.env, what README's "The beta" runs: dev's images, on volumes of
+// their own, so trying one never migrates a release's data.
+describe.skipIf(!compose)("local/beta.env", () => {
+  const beta = parseEnv(readFileSync("local/beta.env", "utf8")) as Record<
+    string,
+    string
+  >;
+
+  it("runs the site and foundry from the beta, and the rest as the release does", () => {
+    const { services } = composed(beta);
+    const release = composed({}).services;
+    expect(services.site.image).toBe("ghcr.io/helixdb/foundry-site:beta");
+    for (const name of ["foundry", "init-secrets"])
+      expect(services[name].image).toBe("ghcr.io/helixdb/foundry:beta");
+    // beta-images.yml checks that this agent speaks the backend's contract.
+    expect(services["ontology-agent"].image).toMatch(
+      /^ghcr\.io\/helixdb\/ontology-agent:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
+    );
+    for (const name of ["helix", "mysql", "storage"])
+      expect(services[name].image).toBe(release[name].image);
+  });
+
+  // A release's helper that met the beta on its port would be refused, delete
+  // its threads' sessions and stop.
+  it("answers on another port than a release's install", () => {
+    const published = (vars: Record<string, string>): string[] =>
+      composed(vars)
+        .services.pod.ports.filter((port: any) => port.target === 8081)
+        .map((port: any) => port.published);
+    expect(published({})).toEqual(["8081"]);
+    expect(published(beta)).toEqual(["8082"]);
+    expect(composed(beta).services.foundry.environment).toMatchObject({
+      HELIX_LOCAL__MCP_PORT: "8082",
+    });
+  });
+
+  it("shares no volume with a release's install", () => {
+    const volumes = (vars: Record<string, string>) =>
+      Object.values(composed(vars).volumes ?? {}).map((v) => v.name);
+    expect(composed(beta).name).toBe("helix-foundry-beta");
+    expect(volumes(beta).length).toBe(volumes({}).length);
+    for (const name of volumes(beta))
+      expect(name).toMatch(/^helix-foundry-beta_/);
+    for (const name of volumes({})) expect(volumes(beta)).not.toContain(name);
   });
 });
 
