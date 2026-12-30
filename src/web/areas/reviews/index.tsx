@@ -246,19 +246,22 @@ export function useReviewCards() {
       }),
     [decidePages, first, single, user.id, own],
   );
-  // The walk starts once each lane's first page is read and its first
-  // window too (or it has none); a later window joins it once its reviews
-  // are read.
-  const fresh = useMemo(
-    () =>
-      decidePages?.length &&
-      fyiPages?.length &&
-      (decideCards.shown || !decideCards.windows) &&
-      (fyiCards.shown || !fyiCards.windows)
-        ? walkOrder([...decideCards.cards, ...fyiCards.cards], ctx, advice)
-        : undefined,
-    [decidePages, fyiPages, decideCards, fyiCards, ctx, advice],
-  );
+  // The walk starts once the Decide lane's first page is read and its first
+  // window too; a later window, and the FYI lane, which goes after it, join
+  // once read. With nothing to decide it waits for FYI (`fyiPending`): until
+  // both lanes are read the walk isn't at its end.
+  const fyiPending =
+    !fyiPages?.length || (!fyiCards.shown && !!fyiCards.windows);
+  const fresh = useMemo(() => {
+    if (!decidePages?.length || (!decideCards.shown && decideCards.windows))
+      return undefined;
+    const order = walkOrder(
+      [...decideCards.cards, ...fyiCards.cards],
+      ctx,
+      advice,
+    );
+    return fyiPending && !order.decide.length ? undefined : order;
+  }, [decidePages, decideCards, fyiCards, fyiPending, ctx, advice]);
   // A window asked for whose reads haven't landed: the last walk shown
   // stands until they do.
   const rereading =
@@ -352,9 +355,14 @@ export function useReviewCards() {
     // The advice filters stopped at ADVICE_PAGES with more to read.
     adviceCapped:
       advice !== "any" && !!decide.hasNextPage && pageCount >= ADVICE_PAGES,
-    // More cards than the walk has: pages not read yet, or windows not
-    // shown.
-    hasMore: !!decide.hasNextPage || decideCards.shown < decideCards.windows,
+    // The FYI lane is still being read, beside a walk already under way.
+    fyiPending,
+    // More cards than the walk has: pages not read yet, windows not shown,
+    // or the FYI lane still to read.
+    hasMore:
+      fyiPending ||
+      !!decide.hasNextPage ||
+      decideCards.shown < decideCards.windows,
     decided: decided as UseQueryResult<FoundryReviewDecision[]>,
     // Reads a decision the walk's FYI lane or spot checks saved by id, with
     // the walk's own, for what became of it.
