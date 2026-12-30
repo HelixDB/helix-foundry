@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -102,7 +103,7 @@ func TestShopifyTablesAndQueries(t *testing.T) {
 	all := func(string) bool { return true }
 	t.Run("every table is filled by one read, and its columns are whole", func(t *testing.T) {
 		// The store itself and its balances come from non-connection queries.
-		filled := map[string]int{"shop": 1, "payments_balances": 1}
+		filled := map[string]int{"shop": 1, "payments_balances": 1, "payments_balance_history": 1}
 		for _, op := range shopifyOps {
 			for _, table := range op.tables() {
 				filled[table]++
@@ -309,7 +310,7 @@ func TestShopifyDiscover(t *testing.T) {
 			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", got, d.Unavailable, d.Warnings)
 		}
 		for name, want := range map[string]int{"shop": 1, "orders": 1, "order_lines": 1, "order_transactions": 1, "locations": 1,
-			"discounts": 1, "payments_balances": 2, "payouts": 1, "disputes": 1, "customers": 0, "shipping_lines": 0} {
+			"discounts": 1, "payments_balances": 2, "payments_balance_history": 2, "payouts": 1, "disputes": 1, "customers": 0, "shipping_lines": 0} {
 			if got := len(findTable(t, d, name).Preview); got != want {
 				t.Errorf("%s's preview has %d rows, want %d", name, got, want)
 			}
@@ -402,7 +403,8 @@ func TestShopifyDiscover(t *testing.T) {
 				"returns": shopifyLacks("read_returns"), "return_lines": shopifyLacks("read_returns")}},
 			{name: "no payments account", scopes: without("read_shopify_payments_accounts"), unavailable: map[string]string{
 				"payouts": shopifyLacks("read_shopify_payments_accounts"), "balance_transactions": "read_shopify_payments_accounts",
-				"disputes": "read_shopify_payments_accounts", "payments_balances": "read_shopify_payments_accounts"}},
+				"disputes": "read_shopify_payments_accounts", "payments_balances": "read_shopify_payments_accounts",
+				"payments_balance_history": "read_shopify_payments_accounts"}},
 			{name: "the older payments scope", scopes: append(without("read_shopify_payments_accounts"), "read_shopify_payments")},
 			{name: "no payouts", scopes: without("read_shopify_payments_payouts"), unavailable: map[string]string{
 				"payouts": shopifyLacks("read_shopify_payments_payouts"), "balance_transactions": "read_shopify_payments_payouts"}},
@@ -448,7 +450,7 @@ func TestShopifyDiscover(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reasons(d); len(got) != 4+len(shopifyReportTables()) || got["payments_balances"] != name || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
+			if got := reasons(d); len(got) != 5+len(shopifyReportTables()) || got["payments_balances"] != name || got["payments_balance_history"] != name || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
 				t.Errorf("unavailable = %v, want the payments tables: %s", got, name)
 			}
 		}
@@ -836,7 +838,7 @@ func TestShopifySync(t *testing.T) {
 		}
 		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
 			"fulfillments": 1, "fulfillment_lines": 1, "refund_restock_items": 0, "refund_lines": 1, "sales": 2, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
-			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "gift_card_transactions": 2, "payments_balances": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "gift_cards": 1, "gift_card_transactions": 2, "payments_balances": 2, "payments_balance_history": 2, "payouts": 1, "balance_transactions": 1, "disputes": 1,
 			"abandoned_checkouts": 1, "abandoned_checkout_lines": 2,
 			"order_journeys":  2,
 			"purchase_orders": 2, "purchase_order_lines": 3,
@@ -1282,7 +1284,7 @@ func TestShopifyChanges(t *testing.T) {
 			"abandoned_checkouts: the table is read in full", "discounts: the table is read in full", "disputes: the table is read in full", "gift_card_transactions: the table is read in full", "gift_cards: the table is read in full",
 			"inventory_items: the table is read in full", "inventory_levels: the table is read in full", "inventory_shipment_lines: the table is read in full",
 			"inventory_transfer_lines: the table is read in full", "inventory_transfers: the table is read in full",
-			"locations: the table is read in full", "payments_balances: the table is read in full",
+			"locations: the table is read in full", "payments_balance_history: the table is read in full", "payments_balances: the table is read in full",
 			"purchase_order_lines: the table is read in full", "purchase_orders: the table is read in full", "shop: the table is read in full"}) {
 			t.Fatalf("resets = %q", got)
 		}
@@ -1534,7 +1536,7 @@ func TestShopifyRecentOrders(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a full read keeps what it leaves out, of the order tables only", func(t *testing.T) {
+	t.Run("a full read keeps what it leaves out, of the order tables and the balance history only", func(t *testing.T) {
 		s := recent(shopifyFullStore(t))
 		shopifyOldOrder(s)
 		k := shopifyTestKind(t, s)
@@ -1548,13 +1550,13 @@ func TestShopifyRecentOrders(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, sink := range sinks {
-			if want := slices.Contains(shopifyOrderTables, name); sink.unwritten != want {
+			if want := slices.Contains(shopifyOrderTables, name) || name == "payments_balance_history"; sink.unwritten != want {
 				t.Errorf("%s keeps its unwritten rows: %v, want %v", name, sink.unwritten, want)
 			}
 			// Kept are the orders past Shopify's window, and their rows only.
 			want := map[string]string{"orders": "before " + time.Now().UTC().Add(-shopifyOrdersWindow).Format(time.DateOnly) + " created_at,processed_at",
 				"return_lines": "of return_id"}[name]
-			if want == "" && sink.unwritten {
+			if want == "" && slices.Contains(shopifyOrderTables, name) {
 				want = "of order_id"
 			}
 			if sink.window != want {
@@ -2005,7 +2007,7 @@ func TestShopifyPaymentsBalances(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(tableNames(d), []string{"shop", name}) || len(findTable(t, d, name).Preview) != 2 {
+		if !slices.Equal(tableNames(d), []string{"shop", name, "payments_balance_history"}) || len(findTable(t, d, name).Preview) != 2 {
 			t.Fatalf("tables = %v, want the store and a two-currency preview", tableNames(d))
 		}
 		read := func() []map[string]any {
@@ -2072,12 +2074,54 @@ func TestShopifyPaymentsBalances(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := shopifyFullStore(t)
 			tc.prepare(s)
-			got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), name)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || len(got[name]) != 0 {
-				t.Fatalf("balances = %v, error = %v, want a failed read containing %q", got, err, tc.want)
+			for _, tables := range [][]string{{name}, {"payments_balance_history"}, {name, "payments_balance_history"}} {
+				got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), tables...)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "table "+tables[0]+" ") ||
+					len(got[name])+len(got["payments_balance_history"]) != 0 {
+					t.Fatalf("%v = %v, error = %v, want a failed read containing %q", tables, got, err, tc.want)
+				}
 			}
 		})
 	}
+}
+
+// TestShopifyBalanceHistory: one request fills both balance tables, and the
+// history's rows are dated by the UTC day Shopify answered on.
+func TestShopifyBalanceHistory(t *testing.T) {
+	const name = "payments_balance_history"
+	s := shopifyFullStore(t)
+	k := shopifyTestKind(t, s)
+	k.http = &http.Client{Transport: shopifyInProcess{s}}
+	synctest.Test(t, func(t *testing.T) {
+		read := func(tables ...string) map[string][]map[string]any {
+			t.Helper()
+			s.queries = nil
+			got, err := shopifySync(t, k, shopifySource(s), tables...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked := len(slices.DeleteFunc(slices.Clone(s.queries), func(q string) bool { return !strings.Contains(q, "balance {") })); asked != 1 {
+				t.Fatalf("%d reads of the balances for %v", asked, tables)
+			}
+			return got
+		}
+		time.Sleep(time.Until(time.Date(2026, 11, 30, 23, 59, 50, 0, time.UTC)))
+		for _, day := range []string{"2026-11-30", "2026-12-01"} {
+			got := read("payments_balances", name)
+			want := []map[string]any{
+				{"id": day + ":USD", "day": day, "currency_code": "USD", "amount": "0.00"},
+				{"id": day + ":EUR", "day": day, "currency_code": "EUR", "amount": "9007199254740993.01"},
+			}
+			if fmt.Sprint(got[name]) != fmt.Sprint(want) || fmt.Sprint(got["payments_balances"]) != fmt.Sprint([]map[string]any{
+				{"id": "USD", "currency_code": "USD", "amount": "0.00"}, {"id": "EUR", "currency_code": "EUR", "amount": "9007199254740993.01"}}) {
+				t.Fatalf("on %s: %v", day, got)
+			}
+			if alone := read(name); fmt.Sprint(alone[name]) != fmt.Sprint(want) {
+				t.Fatalf("alone on %s: %v", day, alone)
+			}
+			time.Sleep(10 * time.Second)
+		}
+	})
 }
 
 func TestShopifyPurchaseOrdersUnavailable(t *testing.T) {

@@ -344,6 +344,16 @@ const shopifyRefundRestockItems = "refund_restock_items"
 // what one table may hold before any other.
 const shopifySales = "sales"
 
+// shopifyBalanceHistory keeps payments_balances by the day it was read.
+const shopifyBalanceHistory = "payments_balance_history"
+
+// shopifyBalanceTables are the tables of the account's balances, which one
+// request reads (balances).
+var shopifyBalanceTables = []string{"payments_balances", shopifyBalanceHistory}
+
+// shopifyPaymentsTables are the tables of the store's Shopify Payments account.
+var shopifyPaymentsTables = append(slices.Clone(shopifyBalanceTables), "payouts", "balance_transactions", "disputes")
+
 // shopifyTables are the tables, in the order Discover lists them. Ids are
 // Shopify's global ids (gid://shopify/Order/123), as bulk files link
 // objects by; legacy_id is the number the admin's URLs use. Money is the
@@ -562,6 +572,13 @@ var shopifyTables = []shopifyTable{
 	{name: "payments_balances", columns: []shopifyColumn{
 		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
 		shopifyStr("amount", "amount")}},
+	// The same answer kept by the UTC day it was read on: a day's row holds
+	// that day's last amount, and earlier days stay (SyncPass). A day no sync
+	// read has no row, and neither has a currency its answers left out, which
+	// says nothing of its amount: a zero balance is a row of 0.
+	{name: shopifyBalanceHistory, columns: []shopifyColumn{
+		{name: "id", typ: "string", get: func(n shopifyNode) any { return shopifyString(n["day"]) + ":" + shopifyString(n["currencyCode"]) }},
+		shopifyStr("day", "day"), shopifyStr("currency_code", "currencyCode"), shopifyStr("amount", "amount")}},
 	{name: "payouts",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("issued_at", "issuedAt"), shopifyStr("status", "status"),
 			shopifyStr("transaction_type", "transactionType"), shopifyStr("net", "net.amount"), shopifyStr("currency_code", "net.currencyCode"),

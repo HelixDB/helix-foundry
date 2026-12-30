@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
@@ -78,6 +79,8 @@ type shopifyFakeStore struct {
 	// balances is the Shopify Payments balance list, which grants
 	// read_shopify_payments_accounts; "" is an app without it.
 	balances string
+	// balanceReads counts the reads of the balance list.
+	balanceReads int
 	// shipmentLines are those of one inventory transfer's shipment, JSONL,
 	// which grants the transfer scopes; "" is an app without them, " " a
 	// shipment without any.
@@ -234,7 +237,7 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 
 func (s *shopifyFakeStore) serve(t *testing.T) string {
 	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if n, ok := strings.CutPrefix(r.URL.Path, "/bulk/"); ok {
@@ -344,6 +347,7 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			query, _ := body.Variables["query"].(string)
 			data = fmt.Sprintf(`{"ordersCount":{"count":%d,"precision":%q}}`, s.count(t, query), precision)
 		case strings.HasPrefix(q, "query PaymentsBalances "):
+			s.balanceReads++
 			data = `{"shopifyPaymentsAccount":{"balance":` + s.balances + `}}`
 		case strings.HasPrefix(q, "query Payments "):
 			data = `{"shopifyPaymentsAccount":{"id":"gid://shopify/ShopifyPaymentsAccount/1"}}`
@@ -417,6 +421,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 		}
 		_, _ = w.Write([]byte(`{"data":` + data + `}`))
 	}))
+	// No connection outlives its answer, so a synctest clock moves between syncs.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
 	t.Cleanup(server.Close)
 	return server.URL
 }
@@ -1639,6 +1646,139 @@ func TestShopifyBalancesFailAlone(t *testing.T) {
 				t.Fatalf("balances = %v, want %v kept", got, held)
 			}
 		})
+	}
+}
+
+// TestShopifyBalanceHistory syncs over several days on one moved clock: the
+// day's last amount of each currency replaces the ones before it, earlier
+// days stay through change reads and full reads alike, a day without a sync
+// has no row, nor has a currency the answer leaves out, and a read that
+// fails leaves the history as it was. payments_balances stays what the last
+// read said.
+func TestShopifyBalanceHistory(t *testing.T) {
+	const table, current = "payments_balance_history", "payments_balances"
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{balances: `[{"amount":"10.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`}
+			f := shopifyFixture(t, code, s)
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+				at := func(day, hour int) {
+					time.Sleep(time.Until(start.AddDate(0, 0, day-1).Add(time.Duration(hour-9) * time.Hour)))
+				}
+				set := func(balances string) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					s.balances = balances
+				}
+				rows := func(name string) []string {
+					t.Helper()
+					var out []string
+					if stored := f.store.tables[name]; stored == nil || stored.RowCount == 0 {
+						return nil
+					}
+					for _, raw := range f.snapshotRows(t, name) {
+						var r map[string]any
+						if err := json.Unmarshal([]byte(raw), &r); err != nil {
+							t.Fatal(err)
+						}
+						if day, ok := r["day"]; ok && r["id"] != fmt.Sprint(day, ":", r["currency_code"]) {
+							t.Fatalf("a row of %s is keyed %v", name, r)
+						}
+						out = append(out, fmt.Sprint(r["id"], " ", r["amount"]))
+					}
+					slices.Sort(out)
+					return out
+				}
+				want := func(changed bool, res Result, history []string, now ...string) {
+					t.Helper()
+					if got := rows(table); !slices.Equal(got, history) {
+						t.Fatalf("history = %q, want %q", got, history)
+					}
+					if got := rows(current); !slices.Equal(got, now) {
+						t.Fatalf("balances = %q, want %q", got, now)
+					}
+					if slices.Contains(res.Changed, table) != changed {
+						t.Fatalf("changed = %v, the history among them: want %v", res.Changed, changed)
+					}
+				}
+				const big = "EUR 9007199254740993.01"
+				first := []string{"2026-11-01:" + big, "2026-11-01:USD 10.00"}
+
+				at(1, 9)
+				want(true, f.run(t, "sync-1"), first, big, "USD 10.00")
+				if s.balanceReads != 1 {
+					t.Fatalf("the balances were read %d times, want once for both tables", s.balanceReads)
+				}
+				// The same amounts later that day change nothing.
+				at(1, 15)
+				want(false, f.run(t, "sync-2"), first, big, "USD 10.00")
+				// A new amount that day takes the day's row's place.
+				set(`[{"amount":"0.00","currencyCode":"USD"},{"amount":"9007199254740993.01","currencyCode":"EUR"}]`)
+				at(1, 23)
+				first[1] = "2026-11-01:USD 0.00"
+				want(true, f.run(t, "sync-3"), first, big, "USD 0.00")
+				if b := f.store.batches[table]; len(b) != 2 || b[1].Updates != 1 || b[1].Inserts != 0 || b[1].Deletes != 0 {
+					t.Fatalf("the new amount's batch: %+v", b[len(b)-1])
+				}
+				// The next UTC day has rows of its own, though no amount moved.
+				at(2, 0)
+				second := append(slices.Clone(first), "2026-11-02:"+big, "2026-11-02:USD 0.00")
+				res := f.run(t, "sync-4")
+				want(true, res, second, big, "USD 0.00")
+				if slices.Contains(res.Changed, current) {
+					t.Fatalf("the same balances changed %v", res.Changed)
+				}
+				// A currency the answer leaves out has no row on day 4, and
+				// keeps the days it was read; day 3 had no sync.
+				set(`[{"amount":"-7.255","currencyCode":"USD"}]`)
+				at(4, 9)
+				fourth := append(slices.Clone(second), "2026-11-04:USD -7.255")
+				want(true, f.run(t, "sync-5"), fourth, "USD -7.255")
+				// One left out later that day keeps the day's row, and none
+				// has a row the day after.
+				set("[]")
+				at(4, 15)
+				want(false, f.run(t, "sync-6"), fourth)
+				at(5, 9)
+				want(false, f.run(t, "sync-7"), fourth)
+				// Reads Shopify answers badly, and one it takes the scope from.
+				for i, bad := range []string{"null", `[{"amount":"1.00","currencyCode":"USD"},{"amount":"NaN","currencyCode":"EUR"}]`, ""} {
+					set(bad)
+					at(6+i, 9)
+					res, err := f.syncer.Run(context.Background(), newSync(fmt.Sprint("sync-bad-", i)))
+					fl := failure(t, err)
+					if fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table+" ") || !strings.Contains(fl.Message, "table "+current+" ") {
+						t.Fatalf("balances %q: %+v", bad, fl)
+					}
+					want(false, res, fourth)
+				}
+				// A full read after all that keeps every day, too.
+				set(`[{"amount":"3.10","currencyCode":"USD"}]`)
+				at(9, 9)
+				full := newSync("sync-full")
+				full.Mode = model.ConnectorSyncFull
+				res, err := f.syncer.Run(context.Background(), full)
+				if err != nil || res.Mode != model.ConnectorSyncFull {
+					t.Fatalf("mode = %s, %v", res.Mode, err)
+				}
+				want(true, res, append(slices.Clone(fourth), "2026-11-09:USD 3.10"), "USD 3.10")
+			})
+		})
+	}
+}
+
+// A connection that synced before the history was read takes it up at its
+// next sync, a change read, with no other table's rows moved.
+func TestShopifyBalanceHistoryJoins(t *testing.T) {
+	const table = "payments_balance_history"
+	s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, balances: `[{"amount":"12.50","currencyCode":"EUR"}]`}
+	f := shopifyFixture(t, "pro", s)
+	f.run(t, "sync-1")
+	delete(f.store.tables, table)
+	res := f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges || !slices.Equal(res.Changed, []string{table}) || len(f.snapshotRows(t, table)) != 1 {
+		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
 	}
 }
 
