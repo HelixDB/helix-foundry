@@ -52,10 +52,12 @@ type klaviyoFake struct {
 	statuses map[string][]int
 	headers  map[string]http.Header
 	reports  map[string]func(attributes map[string]any) any
-	nextHost string
-	cursor   string
-	gets     []string
-	posts    map[string][]map[string]any
+	// refusedStatistics is a statistic each report path refuses (400).
+	refusedStatistics map[string]string
+	nextHost          string
+	cursor            string
+	gets              []string
+	posts             map[string][]map[string]any
 }
 
 // klaviyoRes is a resource with attributes and relationships, each a
@@ -154,6 +156,11 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimSuffix(r.URL.Path, "/") // Klaviyo's page links end in a slash
 		f.posts[path] = append(f.posts[path], body.Data.Attributes)
 		f.cursor = r.URL.Query().Get("page_cursor")
+		if asked, _ := body.Data.Attributes["statistics"].([]any); f.refusedStatistics[path] != "" && slices.Contains(asked, any(f.refusedStatistics[path])) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errors":[{"status":400,"code":"invalid","title":"Invalid input.","detail":"'` + f.refusedStatistics[path] + `' is not a valid statistic."}]}`))
+			return
+		}
 		answer, ok := f.reports[path]
 		if !ok {
 			t.Errorf("unexpected POST %s", path)
@@ -1553,6 +1560,142 @@ func TestKlaviyoErrors(t *testing.T) {
 	})
 }
 
+// TestKlaviyoAddedStatistics reads the reports of an account Klaviyo gives
+// the statistics before klaviyoAddedStatistics and refuses one of those.
+func TestKlaviyoAddedStatistics(t *testing.T) {
+	klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))
+	const settings = `{"history_start":"2025-01-01","conversion_metric_id":"MSHOP"}`
+	paths := map[string]string{
+		"campaign_message_stats": "/api/campaign-values-reports",
+		"flow_message_daily":     "/api/flow-series-reports",
+		"flow_message_monthly":   "/api/flow-values-reports",
+	}
+	account := func(t *testing.T) *klaviyoFake {
+		f := newKlaviyoFake(t)
+		f.listings["/api/campaign-messages"] = nil
+		for id, day := range map[string]string{"M1": "2025-01-10", "M2": "2026-06-01"} { // a report each
+			f.listings["/api/campaign-messages"] = append(f.listings["/api/campaign-messages"], klaviyoRes("campaign-message", id,
+				map[string]any{"definition": map[string]any{"status": "sent", "send_options": map[string]any{"send_time": day + "T15:00:00+00:00"}}}, nil))
+		}
+		for _, path := range paths {
+			f.reports[path] = func(attributes map[string]any) any {
+				start := attributes["timeframe"].(map[string]any)["start"].(string)
+				statistics := map[string]any{}
+				for _, name := range attributes["statistics"].([]any) {
+					statistics[name.(string)] = 3.0
+					if path == "/api/flow-series-reports" {
+						statistics[name.(string)] = []any{3.0}
+					}
+				}
+				return map[string]any{"data": map[string]any{"attributes": map[string]any{"date_times": []string{start + "+00:00"},
+					"results": []any{map[string]any{"groupings": map[string]any{"campaign_message_id": "M" + start, "flow_message_id": "FM1",
+						"flow_id": "F1", "send_channel": "email"}, "statistics": statistics}}}}}
+			}
+		}
+		return f
+	}
+	asksAdded := func(attributes map[string]any) bool {
+		return slices.ContainsFunc(attributes["statistics"].([]any), func(name any) bool {
+			return slices.Contains([]string{"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}, name.(string))
+		})
+	}
+	for _, refused := range []string{"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"} {
+		t.Run("a pass goes on without them once a report refuses "+refused, func(t *testing.T) {
+			for table, path := range paths {
+				want, err := klaviyoSync(t, account(t), settings, table)
+				if err != nil || len(want) < 2 {
+					t.Fatalf("%s: %d rows, %v", table, len(want), err)
+				}
+				f := account(t)
+				f.refusedStatistics = map[string]string{path: refused}
+				rows, err := klaviyoSync(t, f, settings, table)
+				if err != nil || len(rows) != len(want) {
+					t.Fatalf("%s: %d rows, want %d: %v", table, len(rows), len(want), err)
+				}
+				for i, row := range rows {
+					for _, name := range []string{"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"} {
+						if v, ok := row[name]; !ok || v != nil {
+							t.Fatalf("%s: %s = %v (present: %t)", table, name, v, ok)
+						}
+						want[i][name] = nil
+					}
+				}
+				if string(encodeJSON(rows)) != string(encodeJSON(want)) {
+					t.Fatalf("%s: rows = %s, want %s", table, encodeJSON(rows), encodeJSON(want))
+				}
+				// One report refused, then one a window.
+				posts := f.posts[path]
+				if len(posts) != len(want)+1 || !asksAdded(posts[0]) || slices.ContainsFunc(posts[1:], asksAdded) {
+					t.Fatalf("%s: %d reports for %d windows", table, len(posts), len(want))
+				}
+			}
+		})
+	}
+	t.Run("another report still asks for them", func(t *testing.T) {
+		f := account(t)
+		f.refusedStatistics = map[string]string{paths["campaign_message_stats"]: "unsubscribe_rate"}
+		campaigns, flows := &rowSink{}, &rowSink{}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), []Table{{Name: "campaign_message_stats"}, {Name: "flow_message_daily"}},
+			map[string]RowWriter{"campaign_message_stats": campaigns, "flow_message_daily": flows}, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		if campaigns.rows[0]["unsubscribe_rate"] != nil || flows.rows[0]["unsubscribe_rate"] != 3.0 {
+			t.Fatalf("campaigns = %v, flows = %v", campaigns.rows[0], flows.rows[0])
+		}
+	})
+	t.Run("a refusal of the others too fails the read", func(t *testing.T) {
+		f := account(t)
+		f.refusedStatistics = map[string]string{"/api/flow-series-reports": "opens"}
+		_, err := klaviyoSync(t, f, settings, "flow_message_daily")
+		var r *RefusedError
+		if !errors.As(err, &r) || r.Message != "Klaviyo refused Helix's request for /api/flow-series-reports: 'opens' is not a valid statistic." ||
+			len(f.posts["/api/flow-series-reports"]) != 2 {
+			t.Fatalf("%d reports, %v", len(f.posts["/api/flow-series-reports"]), err)
+		}
+	})
+	t.Run("any other refusal is never asked again", func(t *testing.T) {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests, http.StatusNotImplemented} {
+			f := account(t)
+			f.statuses["/api/flow-series-reports"] = []int{status}
+			f.headers["/api/flow-series-reports"] = http.Header{"Retry-After": {"36000"}}
+			if _, err := klaviyoSync(t, f, settings, "flow_message_daily"); err == nil || len(f.posts["/api/flow-series-reports"]) != 0 {
+				t.Errorf("HTTP %d: %d more reports, %v", status, len(f.posts["/api/flow-series-reports"]), err)
+			}
+		}
+	})
+	t.Run("a refused later page is not the statistics'", func(t *testing.T) {
+		f := account(t)
+		answer := f.reports["/api/flow-series-reports"]
+		f.reports["/api/flow-series-reports"] = func(attributes map[string]any) any {
+			page := answer(attributes).(map[string]any)
+			page["links"] = map[string]any{"next": f.url + "/api/flow-series-reports?page_cursor=p2"}
+			return page
+		}
+		f.statuses["/api/flow-series-reports"] = []int{0, http.StatusBadRequest}
+		if _, err := klaviyoSync(t, f, settings, "flow_message_daily"); err == nil || len(f.posts["/api/flow-series-reports"]) != 1 {
+			t.Fatalf("%d reports, %v", len(f.posts["/api/flow-series-reports"]), err)
+		}
+	})
+}
+
+// TestKlaviyoDefinitionLimits: only a report spends the day's reports.
+func TestKlaviyoDefinitionLimits(t *testing.T) {
+	for table, c := range map[string]struct{ path, want string }{
+		"forms":             {"/api/forms", "Klaviyo's rate limit for this account is used up"},
+		"custom_metrics":    {"/api/custom-metrics", "Klaviyo's rate limit for this account is used up"},
+		"mapped_metrics":    {"/api/mapped-metrics", "Klaviyo's rate limit for this account is used up"},
+		"tracking_settings": {"/api/tracking-settings", "Klaviyo's rate limit for this account is used up"},
+		"form_daily":        {"/api/form-series-reports", "this Klaviyo account has used its 225 reports for today"},
+	} {
+		f := newKlaviyoFake(t)
+		f.statuses[c.path] = []int{http.StatusTooManyRequests}
+		f.headers[c.path] = http.Header{"Retry-After": {"36000"}}
+		if _, err := klaviyoSync(t, f, `{"history_start":"2025-01-01"}`, table); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", table, err)
+		}
+	}
+}
+
 func TestKlaviyoTemplates(t *testing.T) {
 	ctx := context.Background()
 	src := klaviyoSource(`{}`)
@@ -1663,6 +1806,16 @@ func TestKlaviyoFormsAndDefinitions(t *testing.T) {
 	}
 	if !slices.Contains(f.gets, "/api/mapped-metrics?include=custom-metric%2Cmetric") {
 		t.Errorf("mapped metrics asked without their linkage: %v", f.gets)
+	}
+	// A long history reads its latest 36 months: every 59 days are a report of
+	// the account's 225 a day, which the other tables' reports share.
+	klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))
+	f.posts["/api/form-series-reports"] = nil
+	if _, err := klaviyoSync(t, f, `{"history_start":"2012-01-01"}`, "form_daily"); err != nil {
+		t.Fatal(err)
+	}
+	if posts := f.posts["/api/form-series-reports"]; len(posts) != 19 || fmt.Sprint(posts[0]["timeframe"]) != "map[end:2023-08-13T00:00:00 start:2023-06-15T00:00:00]" {
+		t.Errorf("%d reports, the first of %v", len(posts), posts[0]["timeframe"])
 	}
 	// A 404 on a form's first page is a form gone (GONE above); one on a later
 	// page fails the table rather than keep part of a form's versions.

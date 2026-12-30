@@ -181,10 +181,12 @@ const (
 	klaviyoEventCalls
 	klaviyoCouponCalls
 	klaviyoAggregateCalls
+	klaviyoDefinitionCalls
+	// The Reporting API's, which share the account's 225 reports a day, are
+	// last (do).
 	klaviyoCampaignReports
 	klaviyoFlowReports
 	klaviyoSegmentReports
-	klaviyoDefinitionCalls
 	klaviyoFormReports
 	klaviyoFamilies
 )
@@ -206,10 +208,10 @@ var klaviyoPaces = [klaviyoFamilies]rate.Limit{
 	klaviyoEventCalls:      rate.Limit(50),
 	klaviyoCouponCalls:     rate.Limit(0.9 * 750 / 60),
 	klaviyoAggregateCalls:  rate.Limit(0.9 * 60 / 60),
+	klaviyoDefinitionCalls: rate.Limit(0.9 * 60 / 60),
 	klaviyoCampaignReports: rate.Limit(0.9 * 2 / 60),
 	klaviyoFlowReports:     rate.Limit(0.9 * 2 / 60),
 	klaviyoSegmentReports:  rate.Limit(0.9 * 2 / 60),
-	klaviyoDefinitionCalls: rate.Limit(0.9 * 60 / 60),
 	klaviyoFormReports:     rate.Limit(0.9 * 2 / 60),
 }
 
@@ -306,6 +308,10 @@ var klaviyoStatistics = []string{"recipients", "delivered", "bounced", "failed",
 	"conversions", "conversion_uniques", "conversion_value", "unsubscribes", "spam_complaints", "open_rate", "click_rate",
 	"conversion_rate", "revenue_per_recipient", "average_order_value",
 	"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}
+
+// klaviyoAddedStatistics are those of klaviyoStatistics a report goes on
+// without once Klaviyo refuses it with them (messageReport).
+var klaviyoAddedStatistics = []string{"unsubscribe_uniques", "unsubscribe_rate", "message_segment_count_sum"}
 
 // klaviyoVariationDetails are the definition details campaign_variations
 // holds as columns of the same name ("name:type", empty type for JSON).
@@ -858,9 +864,10 @@ type klaviyoExtra struct {
 	requests int
 }
 
-// klaviyoMonths are the months flow_message_monthly reads, the latest ones:
-// at two reports a minute a longer history would not fit a sync attempt, and
-// every attempt starts over at its first month.
+// klaviyoMonths are the months flow_message_monthly and form_daily read, the
+// latest ones: at two reports a minute a longer history would not fit a sync
+// attempt, and every attempt starts over at its first month; and form_daily's
+// would take the account's daily reports from the tables every sync needs.
 const klaviyoMonths = 36
 
 // klaviyoExtras are those tables, in the order they are read, after every
@@ -1078,7 +1085,7 @@ func (r klaviyoRead) full(ctx context.Context, table string) error {
 	case "form_versions":
 		return r.formVersions(ctx)
 	case "form_daily":
-		return r.formDaily(ctx, r.s.start())
+		return r.formDaily(ctx, klaviyoLater(r.s.start(), r.now.AddDate(0, -klaviyoMonths, 0)))
 	case "custom_metrics":
 		return r.listing(ctx, table, "/api/custom-metrics", nil, klaviyoCustomMetricRow)
 	case "mapped_metrics":
@@ -1178,8 +1185,8 @@ func (r klaviyoRead) formVersions(ctx context.Context) error {
 	return nil
 }
 
-// formDaily writes each form version's statistics by day from from's day; a
-// day with nothing is left out.
+// formDaily writes each form version's statistics by day from from's day, 59
+// days a report. A day with nothing is left out.
 func (r klaviyoRead) formDaily(ctx context.Context, from time.Time) error {
 	first, end := r.days(from)
 	for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoSeriesDays) {
@@ -2119,7 +2126,7 @@ func (r klaviyoRead) campaignStats(ctx context.Context, from time.Time) error {
 			"timeframe":            map[string]string{"start": klaviyoDay(start), "end": klaviyoDay(klaviyoEarlier(start.AddDate(0, 0, 364), end))},
 			"conversion_metric_id": r.s.ConversionMetricID,
 			"filter":               "contains-any(campaign_message_id," + string(encodeJSON(ids)) + ")"}
-		err := r.c.report(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/campaign-values-reports", "campaign-values-report", attributes, func(out klaviyoReport) error {
 			for _, result := range out.Data.Attributes.Results {
 				messageID := klaviyoText(result.Groupings["campaign_message_id"])
 				row := map[string]any{"campaign_message_id": messageID, "campaign_id": nilIfEmpty(campaignByMessage[messageID]),
@@ -2165,7 +2172,7 @@ func (r klaviyoRead) flowMonthly(ctx context.Context) error {
 		attributes := map[string]any{"statistics": klaviyoStatistics,
 			"timeframe":            map[string]string{"start": from, "end": to},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		err := r.c.report(ctx, "/api/flow-values-reports", "flow-values-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/flow-values-reports", "flow-values-report", attributes, func(out klaviyoReport) error {
 			if err := r.allowance.spend(); err != nil {
 				return err
 			}
@@ -2196,7 +2203,7 @@ func (r klaviyoRead) flowDaily(ctx context.Context, from time.Time) error {
 		attributes := map[string]any{"statistics": klaviyoStatistics, "interval": "daily",
 			"timeframe":            map[string]string{"start": klaviyoDay(day), "end": klaviyoDay(last)},
 			"conversion_metric_id": r.s.ConversionMetricID}
-		err := r.c.report(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
+		err := r.c.messageReport(ctx, "/api/flow-series-reports", "flow-series-report", attributes, func(out klaviyoReport) error {
 			for _, result := range out.Data.Attributes.Results {
 				for i, at := range out.Data.Attributes.DateTimes {
 					date, ok := klaviyoDate(at, day, last)
@@ -2290,10 +2297,12 @@ type klaviyoClient struct {
 	acct *klaviyoAccount
 	// named says an aggregate's answer has named a next page (aggregatePages).
 	named atomic.Bool
+	// unadded are the report paths that refused klaviyoAddedStatistics.
+	unadded map[string]bool
 }
 
 func (k *klaviyoKind) client(src Source) *klaviyoClient {
-	c := &klaviyoClient{k: k, key: strings.TrimSpace(src.Secret)}
+	c := &klaviyoClient{k: k, key: strings.TrimSpace(src.Secret), unadded: map[string]bool{}}
 	for f := range c.pace {
 		c.pace[f] = rate.NewLimiter(klaviyoPaces[f], 1)
 	}
@@ -2301,10 +2310,12 @@ func (k *klaviyoKind) client(src Source) *klaviyoClient {
 }
 
 // errKlaviyoDenied is Klaviyo refusing the key a read (403): it lacks a
-// scope. errKlaviyoNotFound is a resource that is gone (404).
+// scope. errKlaviyoNotFound is a resource that is gone (404), and
+// errKlaviyoInvalid a request Klaviyo doesn't take as it is (400).
 var (
 	errKlaviyoDenied   = errors.New("klaviyo denied the key the read")
 	errKlaviyoNotFound = errors.New("klaviyo has no such resource")
+	errKlaviyoInvalid  = errors.New("klaviyo takes no such request")
 )
 
 // do sends one request: a GET of target (a path and query) or, with body,
@@ -2384,7 +2395,7 @@ func klaviyoRefusal(status int, body []byte, path string) error {
 	}
 	switch {
 	case status == http.StatusBadRequest && len(details) > 0:
-		return refused(nil, "Klaviyo refused Helix's request for %s: %s", path, strings.Join(details, "; "))
+		return refused(errKlaviyoInvalid, "Klaviyo refused Helix's request for %s: %s", path, strings.Join(details, "; "))
 	case len(details) > 0:
 		return refused(nil, "Klaviyo returned HTTP %d for %s: %s; try again", status, path, strings.Join(details, "; "))
 	}
@@ -2533,6 +2544,30 @@ func (c *klaviyoClient) report(ctx context.Context, path, typ string, attributes
 		}
 	}
 	return nil
+}
+
+// messageReport is report for a campaign or flow report, attributes asking
+// for klaviyoStatistics. Once Klaviyo refuses a path's first page with
+// klaviyoAddedStatistics, the client asks that path without them, so the
+// refusal spends one of the account's daily reports, not one a window; their
+// columns are then null.
+func (c *klaviyoClient) messageReport(ctx context.Context, path, typ string, attributes map[string]any, each func(klaviyoReport) error) error {
+	if !c.unadded[path] {
+		answered := false
+		err := c.report(ctx, path, typ, attributes, func(page klaviyoReport) error {
+			answered = true
+			return each(page)
+		})
+		if answered || !errors.Is(err, errKlaviyoInvalid) {
+			return err
+		}
+		log.From(ctx).Warn("klaviyo: a report refused the added statistics; reading it without them", "path", path, "error", err)
+		c.unadded[path] = true
+	}
+	attributes = maps.Clone(attributes)
+	attributes["statistics"] = slices.DeleteFunc(slices.Clone(attributes["statistics"].([]string)),
+		func(name string) bool { return slices.Contains(klaviyoAddedStatistics, name) })
+	return c.report(ctx, path, typ, attributes, each)
 }
 
 // post reads one page of path, a POST that only reads, into out.
