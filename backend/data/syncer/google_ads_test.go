@@ -37,6 +37,15 @@ type googleAdsAccount struct {
 	shopping []string
 	// spans are the date ranges of the queries asked.
 	spans []string
+	// refused is a field Google refuses every query of, with refusal, a
+	// status and a GoogleAdsError.
+	refused string
+	refusal googleAdsRefusal
+}
+
+type googleAdsRefusal struct {
+	status int
+	error  string
 }
 
 // googleAdsStart is the first day of history the syncer tests keep.
@@ -74,6 +83,12 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 		if days != nil {
 			a.spans = append(a.spans, days[1]+".."+days[2])
 		}
+		if a.refused != "" && strings.Contains(body.Query, a.refused) {
+			w.WriteHeader(a.refusal.status)
+			_, _ = fmt.Fprintf(w, `[{"error":{"code":%d,"details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure","errors":[%s]}]}}]`,
+				a.refusal.status, a.refusal.error)
+			return
+		}
 		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
 		case strings.HasPrefix(from, "customer"):
 			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
@@ -97,6 +112,10 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 					rows = append(rows, row)
 				}
 			}
+		case from == "campaign_budget":
+			rows = []string{fmt.Sprintf(`{"campaignBudget":{"id":"77","name":%q,"hasRecommendedBudget":true}}`, a.name)}
+		case from == "conversion_action":
+			rows = []string{fmt.Sprintf(`{"conversionAction":{"id":"321","name":%q,"viewThroughLookbackWindowDays":"1"}}`, a.name)}
 		case from == "campaign":
 			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED"}}`, a.name)}
 		case strings.HasPrefix(from, "keyword_view") && a.keywords:
@@ -141,6 +160,81 @@ var googleAdsTableNames = []string{"ad_daily", "ad_group_daily", "ad_group_label
 
 // googleAdsDay is the UTC day n days before today.
 func googleAdsDay(n int) string { return time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly) }
+
+// TestGoogleAdsRefusedFieldFailsItsTableAlone has Google refuse a field of
+// one table after a sync that stored it: that table keeps its rows while the
+// others publish, on a full read and on a change read, and the next sync
+// Google answers reads it again.
+func TestGoogleAdsRefusedFieldFailsItsTableAlone(t *testing.T) {
+	field := googleAdsRefusal{http.StatusBadRequest, `{"errorCode":{"queryError":"UNRECOGNIZED_FIELD"},"message":"Unrecognized field in the query."}`}
+	metric := googleAdsRefusal{http.StatusForbidden, `{"errorCode":{"authorizationError":"METRIC_ACCESS_DENIED"},"message":"No access to the metrics queried."}`}
+	for table, tc := range map[string]struct {
+		refused string
+		refusal googleAdsRefusal
+	}{
+		"campaign_budgets":   {"campaign_budget.recommended_budget_amount_micros", field},
+		"conversion_actions": {"conversion_action.include_in_conversions_metric", field},
+		"campaign_daily":     {"metrics.search_impression_share", metric},
+	} {
+		for _, plan := range []string{"free", "pro"} {
+			t.Run(table+", "+plan, func(t *testing.T) {
+				account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+				f := googleAdsFixture(t, plan, account)
+				edit := func(name string, clicks int, refused string) {
+					account.mu.Lock()
+					defer account.mu.Unlock()
+					account.name, account.clicks[googleAdsDay(3)] = name, clicks
+					account.refused, account.refusal = refused, tc.refusal
+				}
+				f.run(t, "sync-1")
+				held := f.snapshotRows(t, table)
+				if len(held) != 1 {
+					t.Fatalf("%s = %v", table, held)
+				}
+
+				edit("Brand 2026", 6, tc.refused)
+				_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table+" keeps what it held") {
+					t.Fatalf("failure = %+v", fl)
+				}
+				if f.store.tables[table].SyncID != "sync-1" || !slices.Equal(f.snapshotRows(t, table), held) {
+					t.Fatalf("%s changed: %v", table, f.snapshotRows(t, table))
+				}
+				for _, other := range []string{"campaigns", "campaign_budgets", "conversion_actions", "campaign_daily", "campaign_device_daily"} {
+					if other != table && f.store.tables[other].SyncID != "sync-2" {
+						t.Fatalf("%s was not read", other)
+					}
+				}
+
+				edit("Brand 2027", 8, "")
+				f.run(t, "sync-3")
+				if rows := f.snapshotRows(t, table); f.store.tables[table].SyncID != "sync-3" || len(rows) != 1 ||
+					!strings.Contains(rows[0], `"name":"Brand 2027"`) && !strings.Contains(rows[0], `"clicks":8`) {
+					t.Fatalf("%s after = %v", table, rows)
+				}
+			})
+		}
+	}
+}
+
+// A followed table refused before it was ever stored fails the whole sync
+// (failTable), but never pauses the connector: the next sync stores it.
+func TestGoogleAdsRefusedFieldOfATableNeverStored(t *testing.T) {
+	account := &googleAdsAccount{name: "Brand", clicks: map[string]int{}, refused: "campaign_budget.has_recommended_budget",
+		refusal: googleAdsRefusal{http.StatusBadRequest, `{"errorCode":{"queryError":"UNRECOGNIZED_FIELD"},"message":"x"}`}}
+	f := googleAdsFixture(t, "pro", account)
+	_, err := f.syncer.Run(context.Background(), newSync("sync-1"))
+	if fl := failure(t, err); fl.Permanent || !strings.Contains(fl.Message, "table campaign_budgets ") {
+		t.Fatalf("failure = %+v", fl)
+	}
+	account.mu.Lock()
+	account.refused = ""
+	account.mu.Unlock()
+	f.run(t, "sync-2")
+	if rows := f.snapshotRows(t, "campaign_budgets"); len(rows) != 1 || !strings.Contains(rows[0], `"has_recommended_budget":true`) {
+		t.Fatalf("campaign_budgets = %v", rows)
+	}
+}
 
 // TestGoogleAdsSyncs runs Google Ads through the syncer. Free includes the
 // kind and reads every table in full on every sync. Pro reads in full,

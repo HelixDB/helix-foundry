@@ -146,7 +146,7 @@ A question makes at most 12 reads of the graph (searching and reading documents 
 
 ## Images
 
-`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.16, `foundry` 0.1.15 and `ontology-agent` 0.1.11, with HelixDB v0.0.23. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair `local/compose.yaml` pins on every change to that file. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A backend built from this checkout can speak a newer agent contract (`backend/pb/proto/ontology_agent/v1/schema/VERSION`) than the pinned release's agent; `foundry` then logs `ontology agent: speaks another contract`. Set `FOUNDRY_AGENT_IMAGE` to an `ontology-agent` that speaks the checkout's contract too: for 4.50.0, `ghcr.io/helixdb/ontology-agent:0.1.10@sha256:2651b32d1fdf7ec07f5a4e64982736fef589ad88e507b2d4f0730e079ea0b580` (CI checks only the Compose pins, not this one). A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
+`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.16, `foundry` 0.1.15 and `ontology-agent` 0.1.11, with HelixDB v0.0.23. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair `local/compose.yaml` pins on every change to that file. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A backend built from this checkout can speak a newer agent contract (`backend/pb/proto/ontology_agent/v1/schema/VERSION`) than the pinned release's agent; `foundry` then logs `ontology agent: speaks another contract`. Set `FOUNDRY_AGENT_IMAGE` to an `ontology-agent` that speaks the checkout's contract too: the one `local/beta.env` names, on `dev`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
 
 Upgrading from HelixDB v0.0.16 (`foundry` 0.1.4 and earlier) changes the stored data, once, on the first start: HelixDB rewrites its label index and turns stored RFC 3339 strings into typed datetimes in the background (a property under a text or vector index keeps its strings), and Foundry then loads every ontology's current load again, so its datetimes are written as the new agent writes them. Date filters may miss until that reload finishes. An install can't go back to v0.0.16 or older images afterwards: back up the volumes first if you might need to.
 
@@ -159,6 +159,34 @@ Upgrading from HelixDB v0.0.18 is one way. On its first start, HelixDB v0.0.23 m
 To go back, restore that backup with the checkout it came from (its `images.txt` lists v0.0.18). Never set `FOUNDRY_HELIX_IMAGE` to v0.0.18 or older on an upgraded volume.
 
 An older `FOUNDRY_IMAGE` or `FOUNDRY_AGENT_IMAGE` left in `local/.env` still starts, and then fails every draft, load and question with a contract mismatch (`the ontology agent speaks contract 4.35.0, not 4.38.0`). `foundry` checks this once at start and logs `ontology agent: speaks another contract` with both versions (`docker compose logs foundry`). Remove the override, or set both to one release's images, and run `docker compose up -d` again.
+
+### The beta
+
+Once `dev` has had no merge for two hours, what it holds is published as `ghcr.io/helixdb/foundry:beta` and `ghcr.io/helixdb/foundry-site:beta` (`.github/workflows/beta-images.yml`), before the next release. To try it, from the repository's root:
+
+```sh
+docker compose stop          # an install already running here: they share ports
+docker pull ghcr.io/helixdb/foundry:beta
+git fetch origin dev
+git checkout --detach "$(docker image inspect ghcr.io/helixdb/foundry:beta --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+docker compose --env-file local/beta.env up -d --wait --pull always
+```
+
+Run the last four lines again to update. They check out the commit the beta was built from, which names the `ontology-agent` it needs (`local/beta.env`).
+
+- **Its data is its own.** The beta is a separate project, `helix-foundry-beta`, with its own volumes, and starts empty. Your install's data stays as it is.
+- **Its MCP is on port 8082,** not 8081: use `http://localhost:8082/mcp` wherever this README or a prompt Foundry gives you says 8081. If your install has a Founder's helper, don't pair one with the beta: a computer keeps one pairing, and the new one replaces it.
+- **It is less tested than a release.** The images are built and started before they are published, but other tests may still be running or failing. A beta's database can't go back to an older image, and may need to be deleted.
+- **To stop it:** `docker compose -p helix-foundry-beta stop`; `docker compose -p helix-foundry-beta down -v` also deletes its data. Then `git checkout main` and `docker compose up -d --wait` start your install again.
+- **To run one beta and stay on it,** name its images as you start it, on the commit it was built from:
+
+  ```sh
+  beta=beta-$(git rev-parse HEAD | cut -c1-12)
+  FOUNDRY_SITE_IMAGE=ghcr.io/helixdb/foundry-site:$beta FOUNDRY_IMAGE=ghcr.io/helixdb/foundry:$beta \
+    docker compose --env-file local/beta.env up -d --wait
+  ```
+
+A company's install can try it as well: `ghcr.io/helixdb/foundry-site-team:beta` is the team build of the site.
 
 ## Back up and restore
 
