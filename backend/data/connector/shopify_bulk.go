@@ -448,7 +448,8 @@ type shopifyRouter struct {
 	byType map[string]*shopifyLevel
 	// under is how the id of a node's parent starts, by the node's typename.
 	under map[string]string
-	// seen are the ids read so far, of a read that checks its whole file.
+	// seen are the ids read so far that others may be under, of a read that
+	// checks its whole file.
 	seen  map[string]bool
 	nodes int64
 	roots int64
@@ -457,8 +458,8 @@ type shopifyRouter struct {
 	order      string
 	agreements map[string]shopifyNode
 	returns    map[string]bool
-	// above are the nodes without a table of the root being read, by id:
-	// the rows under them name them as "parent".
+	// above are the nodes without a table of the root being read, by id, of a
+	// grouped read: the rows under them name them as "parent".
 	above map[string]shopifyNode
 	// lines set: fulfillments are kept, to read their lines.
 	lines        bool
@@ -473,7 +474,9 @@ func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any)
 			r.byType[name] = l
 		}
 		for _, c := range l.children {
-			r.under[c.typename] = "gid://shopify/" + l.typename + "/"
+			for _, name := range strings.Fields(c.typename) {
+				r.under[name] = "gid://shopify/" + l.typename + "/"
+			}
 			walk(c)
 		}
 	}
@@ -506,9 +509,13 @@ func (r *shopifyRouter) route(n shopifyNode) error {
 		if strings.TrimRight(parent, "0123456789") != r.under[typename] || parent != "" && !r.seen[parent] {
 			return refused(nil, "Shopify's read of the store's %s held a %s under the wrong parent; Helix will retry", r.op.name, typename)
 		}
-		r.seen[shopifyString(n["id"])] = true
+		if len(level.children) > 0 {
+			r.seen[shopifyString(n["id"])] = true
+		}
 	}
-	if r.op.root.table == "" {
+	// Only of a grouped file: elsewhere the next root may come before this
+	// one's children.
+	if r.op.group && r.op.root.table == "" {
 		if parent == "" {
 			r.above = map[string]shopifyNode{}
 		} else if r.above[parent] == nil {

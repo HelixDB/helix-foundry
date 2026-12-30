@@ -1953,6 +1953,46 @@ func TestShopifyGiftCardTransactions(t *testing.T) {
 	})
 }
 
+// A bulk read that isn't grouped lists every card before the transactions, which
+// are of three types: each is written under its own card, beside transfers with
+// their lines, and one under anything but a card the read gave is refused.
+func TestShopifyGiftCardTransactionsUngrouped(t *testing.T) {
+	const table = shopifyGiftCardTransactions
+	line := func(typename string, id int, parent string) string {
+		return fmt.Sprintf(`{"__typename":%q,"id":"gid://shopify/%s/%d","__parentId":"gid://shopify/%s"}`, typename, typename, id, parent)
+	}
+	file := func(last string) string {
+		return shopifyLines(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/901"}`, `{"__typename":"GiftCard","id":"gid://shopify/GiftCard/902"}`,
+			line("GiftCardCreditTransaction", 911, "GiftCard/901"), line("GiftCardDebitTransaction", 912, "GiftCard/902"),
+			line("GiftCardCashOutTransaction", 913, last))
+	}
+	s := shopifyFullStore(t)
+	s.bulk[table] = file("GiftCard/901")
+	got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), append([]string{table}, shopifyTransferTables...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, row := range got[table] {
+		rows = append(rows, fmt.Sprint(row["type"], " ", row["gift_card_id"]))
+	}
+	if want := []string{"GiftCardCreditTransaction gid://shopify/GiftCard/901", "GiftCardDebitTransaction gid://shopify/GiftCard/902",
+		"GiftCardCashOutTransaction gid://shopify/GiftCard/901"}; !slices.Equal(rows, want) {
+		t.Errorf("%s = %q, want %q", table, rows, want)
+	}
+	for _, name := range shopifyTransferTables {
+		if len(got[name]) != 1 {
+			t.Errorf("%s = %v, want one row", name, got[name])
+		}
+	}
+	for _, parent := range []string{"GiftCard/903", "GiftCardCreditTransaction/911", "InventoryTransfer/901"} {
+		s.bulk[table] = file(parent)
+		if _, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), table); err == nil || !strings.Contains(err.Error(), "under the wrong parent") {
+			t.Errorf("a transaction under %s: %v, want it refused", parent, err)
+		}
+	}
+}
+
 func TestShopifyPaymentsBalances(t *testing.T) {
 	const name = "payments_balances"
 	t.Run("account scope alone, then a currency goes away", func(t *testing.T) {
