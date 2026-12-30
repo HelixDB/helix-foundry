@@ -158,6 +158,46 @@ test("keeps every card in place as its sources' names arrive, and shows no raw i
   expect(await places(page)).toEqual(before);
 });
 
+test("names no source unknown while the generation that drafted its table is read", async ({
+  page,
+}) => {
+  await signIn(page);
+  // The connection no longer syncs the table: the generation alone names it.
+  await page.route(/\/foundry\/connectors(\?|$)/, async (route) => {
+    const answer = await route.fetch(),
+      body = await answer.json();
+    for (const c of body.connectors) c.tables = [];
+    await route.fulfill({ response: answer, json: body });
+  });
+  const listed = page.waitForResponse(/\/foundry\/connectors(\?|$)/);
+  const release = await hold(page, /\/generations\/[^/?]+$/);
+  await page.goto(`${SALES}/versions/ver_sales_1`);
+  await listed;
+  await expect(card(page, "Person")).toContainText("Loading its name");
+  await page.waitForTimeout(500);
+  await expect(card(page, "Person")).not.toContainText(/src_|Unknown source/);
+  release();
+  await expect(card(page, "Person")).toContainText("Shop database");
+  await expect(card(page, "Person")).not.toContainText("Loading its name");
+});
+
+test("a subgraph opened from its card leaves no line dimmed behind it", async ({
+  page,
+}) => {
+  await mock.configure({ subgraphFixture: true });
+  await signIn(page);
+  await page.goto("/ontology/ont_acme_areas");
+  // By the keyboard: no pointer rests on what is drawn next.
+  const core = card(page, "core");
+  await core.getByRole("link").first().focus();
+  await expect(main(page).locator("[data-lit]")).toHaveCount(2);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/subgraph=core/);
+  await expect(card(page, "Contract")).toBeVisible();
+  await expect(core).toHaveCount(0);
+  await expect(main(page).locator("[data-lit]")).toHaveCount(0);
+});
+
 test("a version's changes take a row of their own from the start: the graph never moves", async ({
   page,
 }) => {
@@ -237,7 +277,11 @@ test("counts what the loads hold only as they come near the screen, and at #load
   await expect(nodes).toHaveText(/^[\d,]+$/, { timeout: 15_000 });
   expect(counts.length).toBeGreaterThan(0);
 
-  // A link to the loads brings them on screen, and so counts them.
+  // A link to the loads brings them on screen, and counts them wherever what
+  // arrives above them then puts them: here nothing says they are near.
+  await page.addInitScript(() => {
+    IntersectionObserver.prototype.observe = () => {};
+  });
   await page.goto("/data");
   await page.goto(`${O}#loads`);
   await expect(

@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -1338,14 +1343,19 @@ export function LoadsSection({
   // Below the schema, out of sight of most visits: what costs reads for
   // each load (its version, whole, and its counts from the ontology's
   // database) waits until the section, in its place, comes near the screen.
+  // A link to it asks for them itself: what arrives above it later may push
+  // it off the screen it was scrolled to.
   const section = useRef<HTMLDivElement>(null),
     shown = !!loads.data?.loads?.length,
+    linked = useLocation().hash === "#loads",
     [near, setNear] = useState(
-      () => typeof IntersectionObserver === "undefined",
+      () => linked || typeof IntersectionObserver === "undefined",
     );
   useEffect(() => {
     const el = section.current;
-    if (near || !placed || !el) return;
+    if (near) return;
+    if (linked) return setNear(true);
+    if (!placed || !el) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) setNear(true);
@@ -1354,7 +1364,7 @@ export function LoadsSection({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [near, placed, shown]);
+  }, [near, linked, placed, shown]);
   const versions = useQueries({
     queries: versionIds.map((v) => ({
       ...ontologyQueries.version(id, o, v),

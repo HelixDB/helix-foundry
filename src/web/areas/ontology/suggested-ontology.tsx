@@ -1096,8 +1096,20 @@ export function OntologySchema({
     for (const layer of [edges.current, pills.current])
       layer.toggleAttribute("data-lit", next !== null);
   };
-  // What is drawn anew under a resting pointer lights as it did.
-  useLayoutEffect(() => light(active.current), [drawn]);
+  // What is drawn anew under a resting pointer lights as it did, unless it
+  // is no longer drawn (a subgraph's card, opened): it says nothing as it goes.
+  useLayoutEffect(() => {
+    const was = active.current;
+    light(
+      was &&
+        drawn &&
+        !("card" in was
+          ? drawn.order.includes(was.card)
+          : drawn.edges.some((e) => e.link.id === was.link))
+        ? null
+        : was,
+    );
+  }, [drawn]);
   const tables = new Set(
     entities.flatMap((e) => e.members.map((m) => m.tableId)),
   ).size;
