@@ -549,7 +549,7 @@ describe("mock engine boundary", () => {
             exports: ["Invoice"],
           },
         },
-      }).definition,
+      }).definition!,
       b = readAgentBundle(split),
       { edits } = removeMapping(b, [], "invoices")!,
       put = edits.find((e) => e.put)!;
