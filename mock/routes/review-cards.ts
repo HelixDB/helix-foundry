@@ -190,6 +190,7 @@ function indexOf(o: StoredOntology, load: string): Index {
       // The engine keeps them as JSON text; the mock's loads, as values.
       values:
         typeof p.values === "string" ? p.values : JSON.stringify(p.values),
+      value: p.value,
       suggested_link: text(p.suggested_link),
       statement: text(p.statement),
       claim_key: text(p.claim_key),

@@ -144,7 +144,7 @@ A question makes at most 12 reads of the graph (searching and reading documents 
 
 ## Images
 
-`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.16, `foundry` 0.1.15 and `ontology-agent` 0.1.11, with HelixDB v0.0.23. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair `local/compose.yaml` pins on every change to that file. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A backend built from this checkout can speak a newer agent contract (`backend/pb/proto/ontology_agent/v1/schema/VERSION`) than the pinned release's agent; `foundry` then logs `ontology agent: speaks another contract`. Set `FOUNDRY_AGENT_IMAGE` to an `ontology-agent` that speaks the checkout's contract too: for 4.50.0, `ghcr.io/helixdb/ontology-agent:0.1.10@sha256:2651b32d1fdf7ec07f5a4e64982736fef589ad88e507b2d4f0730e079ea0b580` (CI checks only the Compose pins, not this one). A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
+`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.16, `foundry` 0.1.15 and `ontology-agent` 0.1.11, with HelixDB v0.0.23. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair `local/compose.yaml` pins on every change to that file. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A backend built from this checkout can speak a newer agent contract (`backend/pb/proto/ontology_agent/v1/schema/VERSION`) than the pinned release's agent; `foundry` then logs `ontology agent: speaks another contract`. Set `FOUNDRY_AGENT_IMAGE` to an `ontology-agent` that speaks the checkout's contract too: the one `local/beta.env` names, on `dev`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
 
 Upgrading from HelixDB v0.0.16 (`foundry` 0.1.4 and earlier) changes the stored data, once, on the first start: HelixDB rewrites its label index and turns stored RFC 3339 strings into typed datetimes in the background (a property under a text or vector index keeps its strings), and Foundry then loads every ontology's current load again, so its datetimes are written as the new agent writes them. Date filters may miss until that reload finishes. An install can't go back to v0.0.16 or older images afterwards: back up the volumes first if you might need to.
 
@@ -157,6 +157,34 @@ Upgrading from HelixDB v0.0.18 is one way. On its first start, HelixDB v0.0.23 m
 To go back, restore that backup with the checkout it came from (its `images.txt` lists v0.0.18). Never set `FOUNDRY_HELIX_IMAGE` to v0.0.18 or older on an upgraded volume.
 
 An older `FOUNDRY_IMAGE` or `FOUNDRY_AGENT_IMAGE` left in `local/.env` still starts, and then fails every draft, load and question with a contract mismatch (`the ontology agent speaks contract 4.35.0, not 4.38.0`). `foundry` checks this once at start and logs `ontology agent: speaks another contract` with both versions (`docker compose logs foundry`). Remove the override, or set both to one release's images, and run `docker compose up -d` again.
+
+### The beta
+
+Once `dev` has had no merge for two hours, what it holds is published as `ghcr.io/helixdb/foundry:beta` and `ghcr.io/helixdb/foundry-site:beta` (`.github/workflows/beta-images.yml`), before the next release. To try it, from the repository's root:
+
+```sh
+docker compose stop          # an install already running here: they share ports
+docker pull ghcr.io/helixdb/foundry:beta
+git fetch origin dev
+git checkout --detach "$(docker image inspect ghcr.io/helixdb/foundry:beta --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+docker compose --env-file local/beta.env up -d --wait --pull always
+```
+
+Run the last four lines again to update. They check out the commit the beta was built from, which names the `ontology-agent` it needs (`local/beta.env`).
+
+- **Its data is its own.** The beta is a separate project, `helix-foundry-beta`, with its own volumes, and starts empty. Your install's data stays as it is.
+- **Its MCP is on port 8082,** not 8081: use `http://localhost:8082/mcp` wherever this README or a prompt Foundry gives you says 8081. If your install has a Founder's helper, don't pair one with the beta: a computer keeps one pairing, and the new one replaces it.
+- **It is less tested than a release.** The images are built and started before they are published, but other tests may still be running or failing. A beta's database can't go back to an older image, and may need to be deleted.
+- **To stop it:** `docker compose -p helix-foundry-beta stop`; `docker compose -p helix-foundry-beta down -v` also deletes its data. Then `git checkout main` and `docker compose up -d --wait` start your install again.
+- **To run one beta and stay on it,** name its images as you start it, on the commit it was built from:
+
+  ```sh
+  beta=beta-$(git rev-parse HEAD | cut -c1-12)
+  FOUNDRY_SITE_IMAGE=ghcr.io/helixdb/foundry-site:$beta FOUNDRY_IMAGE=ghcr.io/helixdb/foundry:$beta \
+    docker compose --env-file local/beta.env up -d --wait
+  ```
+
+A company's install can try it as well: `ghcr.io/helixdb/foundry-site-team:beta` is the team build of the site.
 
 ## Back up and restore
 
@@ -311,6 +339,26 @@ done
 
 A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
 
+### Watch syncs without starting any
+
+A key that only reports on syncs, such as a monitor's, takes the Sync status permission in place of Syncs. Turn it on in Settings › Access, in the key's Sources, or send `"syncStatus":true` with its grants:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_CONNECTOR","connectorId":"CONNECTOR_ID"}],"workflows":false,"syncStatus":true}'
+```
+
+With its own token the key then lists the connections its grants hold in full (as for Syncs), each with its name, kind and newest sync, and reads their syncs: status, times, rows, what changed in each table and why one failed, in the words the connection's page shows, which may name the table, folder or schema at fault.
+
+```sh
+curl --fail-with-body "http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors" -H "Authorization: Bearer $FOUNDRY_STATUS_TOKEN"
+curl --fail-with-body "http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors/CONNECTOR_ID/syncs?limit=20" -H "Authorization: Bearer $FOUNDRY_STATUS_TOKEN"
+```
+
+It never sees a connection's settings, credential or account, or who asked for a sync, and starting, cancelling or changing anything is refused with 403. Any other connection is 404. A save without `syncStatus` or `syncs` leaves that permission as it is.
+
 ## Delete a workspace
 
 A workspace made to try a connector can be deleted with what it connected, leaving the install's other workspaces as they are. Only the owner token deletes one; an agent's key is refused with 403, whichever workspace it belongs to. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the ID from `GET /v1/workspaces`:
@@ -410,7 +458,7 @@ Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute
 
 ## Scoped credentials for agents
 
-Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
+Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)), or only to read how they went with Sync status ([Watch syncs without starting any](#watch-syncs-without-starting-any)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
 
 Load the owner token into this shell, without printing it, then create a credential through the local REST API:
 
@@ -441,6 +489,17 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
   -H 'Content-Type: application/json' \
   -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"subgraphGrants":{"refs":[{"ontologyId":"ONTOLOGY_ID","subgraph":"billing"}]},"workflows":false}'
 ```
+
+To keep a credential to chosen ontologies whatever its sources give, limit it to them in Settings › Access (its Sources, under Permissions), or send `ontologyLimit` with its grants:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_WORKSPACE"}],"ontologyLimit":{"only":{"ontologyIds":["ONTOLOGY_ID"]}},"workflows":false}'
+```
+
+The limit only takes away: the credential reads the ontologies it names that its sources also give, and any other answers 404 as if it didn't exist, over MCP and HTTP alike. An ontology made later isn't in it, and once every ontology it names is deleted the credential reads none. A save without `ontologyLimit` leaves it as it is, and `"ontologyLimit":{"none":{}}` lifts it.
 
 A save without `subgraphGrants` leaves them as they are; `"subgraphGrants":{"refs":[]}` removes them. A table two subgraphs write is read only with both. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents. Listing ontologies (`helix_foundry_list_ontologies`, `GET /v1/ontologies`) gives such a credential no `documents` count, even when its grants cover the whole load: absent means unknown, not none. Where it is given, it counts the documents in the sets the ontology's version reads, not those a load extracted.
 
@@ -528,4 +587,33 @@ Use `POST http://localhost:8081/v1/ontologies/<ontology-id>/ask` with the same b
 
 A request waits up to 25 seconds. A terminal question returns 200; a pending question returns 202 and a relative `Location`. GET that location with the same bearer until `done` is true. Inspect `status`, including `cannot_answer`, `failed` and `cancelled`. Reuse the idempotency key after a lost POST response; it returns the original question and load. Disconnecting stops the wait, not the durable question.
 
-Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.
+Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.
+
+A citation of a table row (`target.row`) names the row by its `source`, `mapping` and `row_key`, not its values. Its `evidence_id` is the step that showed the row, and `queries` lists only typed queries, so it may not have that id. To see what the row set, read the entity it is about, which the answer's entity citations usually name, on the question's `load_id`. POST to `/reads`, or give `helix_foundry_read_graph` the same `load_id` and `reads`:
+
+```json
+{
+  "load_id": "<the question's load_id>",
+  "reads": [
+    {
+      "evidence": {
+        "entity": { "type": "Receipt", "key": "TEST-1" },
+        "prop": "gross_amount",
+        "limit": 100
+      }
+    },
+    {
+      "query": {
+        "start": { "type": "Receipt", "keys": ["TEST-1"] },
+        "return": {
+          "rows": { "columns": [{ "at": 0, "prop": "gross_amount" }] }
+        }
+      }
+    }
+  ]
+}
+```
+
+The first lists the rows that set the property, then the document quotes that state it: the cited row is the one with the same `source`, `mapping` and `row_key`. The second gives the property's value in the load, which another of those rows may have set. Name the entity by its key's plain value, as here, or by the `id` a citation gives it (`"id"` in the first, `"ids"` in the second). For a row cited for a link, read `{"evidence": {"fact": {"link", "subject", "object"}}}`. A People enrichment row is cited with an empty `row_key`. Both reads show the load as it is now. A credential on source grants reads only the rows it holds, and only of the ontology's current load: once another load is current, it can't look the row up in the question's.
+
+See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.

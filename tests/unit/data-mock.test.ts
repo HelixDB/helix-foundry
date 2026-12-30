@@ -354,6 +354,32 @@ describe("testing and creating", () => {
       ).toEqual({ status: 400, message });
   });
 
+  it("takes a REST root with {from} alone for a backfill by cursor", () => {
+    const test = (window: object, root: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig({
+          ...helpdesk,
+          root: { ...helpdesk.root, query: { since: "{from}" }, ...root },
+          window: {
+            days: 5,
+            column: "id",
+            backfill_from: "2024-01-01",
+            ...window,
+          },
+        }),
+      });
+    ok(test({}));
+    expect(refusal(test({ completed_days: true })).message).toMatch(
+      /^window.completed_days needs a \{to\} or \{through\}/,
+    );
+    const numbered = { pagination: { page_param: "page" } };
+    expect(refusal(test({}, numbered)).message).toMatch(
+      /needs cursor or next_link pagination/,
+    );
+    const query = { since: "{from}", until: "{through}" };
+    ok(test({ completed_days: true }, { ...numbered, query }));
+  });
+
   it("refuses a REST source that denies, limits or shows nothing", () => {
     const test = (credential: string, definition: object = helpdesk) =>
       call("POST", `${base()}/connectors:test`, {
@@ -1458,7 +1484,21 @@ describe("testing and creating", () => {
       metric_message_monthly: "metric_id+message_id+month",
       coupons: "id",
       coupon_codes: "id",
+      templates: "id",
+      forms: "id",
+      form_versions: "id",
+      form_daily: "date+form_id+form_version_id",
+      custom_metrics: "id",
+      mapped_metrics: "id",
+      tracking_settings: "id",
     });
+    for (const table of ["campaign_variations", "flow_messages"])
+      expect(links(all, table)).not.toContain("template_id>templates.id");
+    expect(
+      tested({ klaviyo: { apiKey: key("notemplates") } }).discovery.unavailable,
+    ).toContain(
+      "templates: the key lacks Read access to Templates (templates:read)",
+    );
     expect(links(all, "coupon_codes")).toEqual([
       "coupon_id>coupons.id",
       "profile_id>profiles.id",
@@ -1968,6 +2008,35 @@ describe("testing and creating", () => {
         call("GET", `${base()}/connectors/${chosen.id}`),
       ).connector.tables!.map((t) => t.name),
     ).toEqual(["voucher_positions", "vouchers"]);
+
+    // Files sevdesk refuses are counted until a sync reads them; those of a
+    // stream turned off are not.
+    const filed = create({
+      sevdesk: { apiKey: token("beef"), files: true },
+    });
+    const missedAfter = (config?: object) => {
+      if (config)
+        ok(
+          call("PATCH", `${base()}/connectors/${filed.id}`, {
+            config: { sevdesk: config },
+          }),
+        );
+      // Refused where the save queued one itself.
+      call("POST", `${base()}/connectors/${filed.id}:sync`, {});
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${filed.id}`),
+      ).connector.missedDocuments;
+    };
+    const reason = "sevdesk refused the download or sent nothing";
+    expect(filed.missedDocuments).toEqual([]);
+    expect(missedAfter()).toEqual([
+      { stream: "voucher_files", count: 2, reason },
+      { stream: "invoice_files", count: 2, reason },
+    ]);
+    expect(missedAfter({ apiKey: token("beef"), files: false })).toEqual([]);
+    expect(missedAfter({ apiKey: token("beef"), files: true })).toHaveLength(2);
+    expect(missedAfter({ apiKey: token(), files: true })).toEqual([]);
   });
 
   it("checks a DealHub host and token, lists its quotes, and says what a token can't read", () => {
@@ -2521,20 +2590,34 @@ describe("testing and creating", () => {
       "customers",
       "products",
       "product_variants",
+      "product_variant_components",
       "inventory_items",
       "inventory_levels",
       "purchase_orders",
       "purchase_order_lines",
+      "inventory_transfers",
+      "inventory_transfer_lines",
+      "inventory_shipment_lines",
       "locations",
       "discounts",
       "gift_cards",
       "gift_card_transactions",
       "payments_balances",
+      "payments_balance_history",
       "payouts",
       "balance_transactions",
       "disputes",
     ]);
-    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["id"]));
+    // Each keyed by id, but a bundle's components, by their two variants.
+    const { product_variant_components, ...others } = keys(all);
+    expect(product_variant_components).toBe(
+      "product_variant_id+component_variant_id",
+    );
+    expect(new Set(Object.values(others))).toEqual(new Set(["id"]));
+    expect(links(all, "product_variant_components")).toEqual([
+      "product_variant_id>product_variants.id",
+      "component_variant_id>product_variants.id",
+    ]);
     expect(links(all, "order_lines")).toEqual([
       "order_id>orders.id",
       "product_id>products.id",
@@ -2637,6 +2720,7 @@ describe("testing and creating", () => {
     ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
+      "payments_balance_history: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
@@ -4330,6 +4414,37 @@ describe("testing and creating", () => {
     );
     expect(scoped.config.google.driveFolders).toEqual({
       folderIds: ["1AbC", "0ADrv"],
+    });
+    // A PDF set per folder: said only when on, for at most 16 folders.
+    const perFolder = (folderIds: string[], pdfSetPerFolder: boolean) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          google: {
+            serviceAccountKey: googleKey(),
+            subject,
+            driveFolders: { folderIds, pdfSetPerFolder },
+          },
+        },
+      });
+    const many = Array.from({ length: 17 }, (_, i) => `f${i}`);
+    expect(
+      ok<any>(perFolder(many.slice(1), true)).config.google.driveFolders,
+    ).toEqual({ folderIds: many.slice(1), pdfSetPerFolder: true });
+    expect(ok<any>(perFolder(many, false)).config.google.driveFolders).toEqual({
+      folderIds: many,
+    });
+    expect(
+      test({
+        google: {
+          serviceAccountKey: googleKey(),
+          subject,
+          driveFolders: { folderIds: many, pdfSetPerFolder: true },
+        },
+      }),
+    ).toEqual({
+      status: 400,
+      message:
+        "a PDF set for each folder takes at most 16 Drive folders; name fewer, or keep every folder's PDFs in one set",
     });
   });
 

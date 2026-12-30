@@ -222,9 +222,11 @@ func readColumns(ctx context.Context, conn *pgx.Conn, s postgresSettings, tables
 			}
 			continue
 		}
-		highest, err := readColumn(ctx, conn, s.Schema, t.Name, column, typ, lower, w)
-		if err != nil {
-			return nil, err
+		highest := lower // an integer column's next read starts where this one would have
+		if !readsInFull(w, t.Name) {
+			if highest, err = readColumn(ctx, conn, s.Schema, t.Name, column, typ, lower, w); err != nil {
+				return nil, err
+			}
 		}
 		next[t.Name] = bounds[typ]
 		if postgresIntegerType(typ) {

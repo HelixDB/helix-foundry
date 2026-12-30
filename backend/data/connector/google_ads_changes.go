@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -64,7 +65,8 @@ func (k *googleAdsKind) Start(_ context.Context, src Source, tables []Table) (St
 // first, so a row whose metrics restated to zero (which Google leaves out)
 // leaves, then upserts every row read. A table the cursor has no day for,
 // or one last read more than googleAdsFollowedDays ago, is reset and read
-// in full; a cursor of other accounts, login customer or history start is
+// in full, as is one whose query Google refuses for its fields (Sync then
+// fails it alone); a cursor of other accounts, login customer or history start is
 // expired. Restatements older than the days read again wait for the
 // daily reconcile.
 func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
@@ -93,21 +95,29 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		case today.Sub(read) > googleAdsFollowedDays*24*time.Hour:
 			w.Reset(table.Name, "the connector was off too long; reading it in full")
 			continue
+		case readsInFull(w, table.Name):
+			continue
 		}
 		if columns, ok := w.(ColumnWriter); ok {
 			columns.Columns(table.Name, t.schema().Columns)
 		}
 		if t.observed {
 			// Today's day as the entities are now; earlier days stay.
-			if err := c.observeChanges(ctx, t, s, today, w); err != nil {
-				return nil, err
+			err = c.observeChanges(ctx, t, s, today, w)
+		} else {
+			since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
+			first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
+			from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
+			if err = c.replace(ctx, t, s, from, to, w); err == nil {
+				coversChanges(w, table.Name, from, to)
 			}
-			continue
 		}
-		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
-		first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
-		from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
-		if err := c.replace(ctx, t, s, from, to, w); err != nil {
+		var e *GoogleAdsError
+		switch {
+		case errors.As(err, &e) && e.Fields:
+			// The full read it is given instead fails the table alone.
+			w.Reset(table.Name, "Google Ads refused the table's query")
+		case err != nil:
 			return nil, err
 		}
 	}
@@ -189,6 +199,7 @@ func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, 
 		if err := c.replace(ctx, t, s, first, last, w); err != nil {
 			return err
 		}
+		coversChanges(w, table.Name, first, last)
 		read = true
 	}
 	if !read {

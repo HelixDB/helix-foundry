@@ -704,14 +704,17 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         : <code>read_orders</code>, <code>read_returns</code>,{" "}
         <code>read_customers</code>, <code>read_products</code>,{" "}
         <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
-        , <code>read_locations</code>, <code>read_discounts</code>,{" "}
-        <code>read_gift_cards</code>, <code>read_gift_card_transactions</code>{" "}
-        and, for Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
+        , <code>read_inventory_transfers</code>,{" "}
+        <code>read_inventory_shipments</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code>, <code>read_gift_cards</code>,{" "}
+        <code>read_gift_card_transactions</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
         each payout’s bank account). Gift cards also need an app user who may
-        view gift cards. Tables whose scope the app lacks aren’t read.
+        view gift cards, and inventory transfers one who may view products.
+        Tables whose scope the app lacks aren’t read.
       </li>
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}
@@ -753,11 +756,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
-        by the day it happened); customers; products, variants and inventory;
-        purchase orders; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        by the day it happened); customers; products, variants, the components
+        of bundles, and inventory; purchase orders; inventory transfers with
+        their lines and their shipments’ lines; abandoned checkouts; discounts;
+        gift cards with their transactions; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it.
+        payments_balance_history keeps each UTC day’s last read balance per
+        currency from the first sync on: a day without a sync has no row, nor
+        has a currency Shopify left out. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete days in the store’s
         time zone, starting at Reports history start (two years back if blank),
         and counts human sessions with browser activity (Shopify tells bots
@@ -841,12 +848,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
         <strong>Create</strong>. A Custom key works too with Read access to
         Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics, Events,
-        Coupons and Coupon Codes (<code>accounts:read</code>,{" "}
-        <code>profiles:read</code>, <code>lists:read</code>,{" "}
-        <code>segments:read</code>, <code>campaigns:read</code>,{" "}
-        <code>flows:read</code>, <code>metrics:read</code>,{" "}
-        <code>events:read</code>, <code>coupons:read</code>,{" "}
-        <code>coupon-codes:read</code>); tables whose scope it lacks aren’t
+        Coupons, Coupon Codes, Templates, Forms and Tracking Settings (
+        <code>accounts:read</code>, <code>profiles:read</code>,{" "}
+        <code>lists:read</code>, <code>segments:read</code>,{" "}
+        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
+        <code>metrics:read</code>, <code>events:read</code>,{" "}
+        <code>coupons:read</code>, <code>coupon-codes:read</code>,{" "}
+        <code>templates:read</code>, <code>forms:read</code>,{" "}
+        <code>tracking-settings:read</code>); tables whose scope it lacks aren’t
         read.
       </li>
       <li>
@@ -854,11 +863,13 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         only reads: the account, profiles with their consent, lists and their
         members, segments, campaigns with their audiences, messages and
         variations, flows with their actions and messages, metrics, coupons and
-        their codes, and the events of the metrics you choose (Placed Order
-        unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day and by month (the latest 36
-        months), each metric’s count and value by day and by the channel it is
-        attributed to, each message’s email metrics and attributed orders by
+        their codes, email templates (HTML and plain text), forms with their
+        versions and daily statistics (the latest 36 months), custom and mapped
+        metrics, UTM tracking settings, and the events of the metrics you choose
+        (Placed Order unless you name others). It also reads statistics: each
+        campaign message’s, each flow message’s by day and by month (the latest
+        36 months), each metric’s count and value by day and by the channel it
+        is attributed to, each message’s email metrics and attributed orders by
         month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
@@ -968,15 +979,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Paste it below. Foundry only reads: contacts with their addresses, email
         and phone entries, custom fields, categories and DATEV accounts,
         invoices, credit notes, orders and vouchers with their positions, the
-        documents’ file names (never the files), bank accounts with their
-        balance at each month’s end and their transactions, which documents each
-        transaction was booked against, the rules that mark transactions
-        private, the booking and DATEV accounts, sevdesk’s tax rules, parts,
-        tags and the account’s own details (its default currency is the one
-        every accounting sum is in). It syncs at most hourly and keeps its
-        requests that fail to a minimum, since sevdesk may block a token that
-        causes errors. Changed contacts, invoices, orders and vouchers are read
-        at each sync; deletions show at the daily full read.
+        documents’ file names, bank accounts with their balance at each month’s
+        end and their transactions, which documents each transaction was booked
+        against, the rules that mark transactions private, the booking and DATEV
+        accounts, sevdesk’s tax rules, parts, tags and the account’s own details
+        (its default currency is the one every accounting sum is in). It syncs
+        at most hourly and keeps its requests that fail to a minimum, since
+        sevdesk may block a token that causes errors. Changed contacts,
+        invoices, orders and vouchers are read at each sync; deletions show at
+        the daily full read.
       </li>
       <li>
         Archived bank accounts are synced too (status 0), but sevdesk’s list of
@@ -993,6 +1004,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         rule by that id (tax_rule_id), so a voucher position reaches its rule
         through its voucher, never by the rule’s name, which may change. sevdesk
         accounts still on bookkeeping system 1.0 have no tax rules.
+      </li>
+      <li>
+        With receipt and invoice files on, Foundry keeps up to the newest 1,000
+        voucher PDFs and the newest 1,000 PDFs of invoices already sent. Each is
+        read as a document once, and again only when it changes. Drafts, other
+        unsent invoices and receipts stored as images are left out.
       </li>
       <li>
         sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV

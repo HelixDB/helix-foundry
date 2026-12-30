@@ -554,7 +554,8 @@ type notionRateLimit struct {
 
 // do sends one Notion request, paced: a GET of path with query, or with
 // body a POST of it as JSON. It retries a rate limit and an outage up to
-// maxRetries times, waiting notionWait (its Retry-After, else the body's).
+// maxRetries times, waiting notionWait (its Retry-After, else the body's),
+// and a dropped connection (resend).
 // A connection whose API access Notion has blocked (rate_limit_reason
 // public_api_request_blocked) is not retried: Notion says retrying won't
 // help, only its support. A request for more than notionMinPageSize
@@ -597,13 +598,20 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		readOnly(req) // every POST here is a search or a query
 		res, err := c.k.http.Do(req)
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
 		raw, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
@@ -1107,7 +1115,7 @@ func (c *notionClient) document(ctx context.Context, p notionPage, docs Document
 		return true, nil
 	case refusal != 0:
 		notionPagesRead.WithLabelValues("refused").Inc()
-		return false, nil
+		return false, docs.Missed(notionPagesStream.Name, p.id, MissRefused)
 	}
 	doc, ok := notionDocument(p, *md, version)
 	if !ok {

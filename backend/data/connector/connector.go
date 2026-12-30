@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/filesource"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/time/rate"
 )
@@ -202,6 +203,29 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// StoredReader is the RowWriter of a table read in full that can give the
+// rows of the table's last snapshot.
+type StoredReader interface {
+	// EachStored calls fn with each row of the last snapshot, as stored; with
+	// none, it calls it never.
+	EachStored(fn func(row []byte) error) error
+}
+
+// PartKeeper is the RowWriter of a table read in full that lets a retry of
+// the same sync go on inside the table. When a read fails, the rows it wrote
+// are kept with its last note, and the next attempt's writer gives both. What
+// a note says is the kind's own: the rows may go on past it, as those of a
+// page after it do, so the kind takes only the ones its note covers.
+type PartKeeper interface {
+	// Part is the note an earlier attempt left, nil when it left none.
+	Part() json.RawMessage
+	// EachPartRow calls fn with each row that attempt wrote. An error of
+	// reading them (they are deleted after a while) means there is no part.
+	EachPartRow(fn func(row []byte) error) error
+	// NotePart notes how far the rows written so far go, in place of the last note.
+	NotePart(note json.RawMessage)
+}
+
 // TableFailer is the RowWriter of a table a PassKind reads beside others,
 // which the kind tells that this table alone can't be read this time: the
 // rows written are dropped, the table keeps its last snapshot, and the pass
@@ -218,7 +242,9 @@ type TableFailer interface {
 // tables are told the same), and the next one reads the table in full again,
 // unless this one already did for that.
 type Shortfaller interface {
-	Short(why string)
+	// Short says why the read is short, in words for the owner, and which
+	// periods the source counts more of.
+	Short(why string, missing []model.TableShortfall)
 	// Uncounted says the source's count could not be read, so nothing says
 	// whether the read is short. It fails a retry, since an earlier attempt
 	// may have found the table short and been lost before it said so, but
@@ -295,6 +321,31 @@ func keepUnwrittenOf(w, parent RowWriter, column string) error {
 		return k.KeepUnwrittenOf(parent, column)
 	}
 	return keepUnwritten(w)
+}
+
+// CoverageWriter is the RowWriter of a table read in full whose rows the
+// kind asked its source for by date: a report, or a list with a window.
+type CoverageWriter interface {
+	// Covers says the read asked for every row dated from from through
+	// through, both included, as days of their own locations. through is the
+	// end of what the read asked for, whatever the source gave: a kind never
+	// works it out from the rows, and says nothing of a table it asked for
+	// without a date. kept is the first day before from whose stored rows the
+	// read leaves in place (RowKeeper, WindowKeeper): zero for every earlier
+	// day, from for none.
+	Covers(from, through, kept time.Time)
+}
+
+// covers tells w the days its read asked for, and kept no earlier ones,
+// where w takes them (CoverageWriter).
+func covers(w RowWriter, from, through time.Time) { coversKeeping(w, from, through, from) }
+
+// coversKeeping is covers for a read that left the stored rows of the days
+// from kept to before from in place.
+func coversKeeping(w RowWriter, from, through, kept time.Time) {
+	if c, ok := w.(CoverageWriter); ok {
+		c.Covers(from, through, kept)
+	}
 }
 
 // Discovery is what a source exposes to the credential.
@@ -818,7 +869,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		&microsoftAdsKind{base: endpoints.MicrosoftAds, login: endpoints.MicrosoftLogin, http: saas, files: guard.HTTPClient(), pollEvery: 10 * time.Second},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
-		&tripleWhaleKind{base: endpoints.TripleWhale, http: saas},
+		// A month's attribution report may take longer than 30 seconds to send.
+		&tripleWhaleKind{base: endpoints.TripleWhale, http: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&paypalKind{base: endpoints.PayPal, http: saas},
 		&mollieKind{base: endpoints.Mollie, http: guard.HTTPClient()},
 		&sevdeskKind{base: endpoints.Sevdesk, http: saas},

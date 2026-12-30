@@ -14,23 +14,25 @@ import (
 // Review is a FoundryReview as the graph holds it, nothing of which is
 // trusted, with the entities it concerns (FOUNDRY_CONCERNS).
 type Review struct {
-	Key           string   `json:"review_key"`
-	Reason        string   `json:"reason"`
-	Type          string   `json:"type"`
-	DocID         string   `json:"doc_id"`
-	NormName      string   `json:"norm_name"`
-	Candidates    []string `json:"candidates"`
-	EntityKey     string   `json:"entity_key"`
-	Prop          string   `json:"prop"`
-	Values        string   `json:"values"`
-	SuggestedLink string   `json:"suggested_link"`
-	Statement     string   `json:"statement"`
-	ClaimKey      string   `json:"claim_key"`
-	Claim         string   `json:"claim"`
-	Section       *int64   `json:"section"`
-	Start         *int64   `json:"start"`
-	End           *int64   `json:"end"`
-	Confidence    *float64 `json:"confidence"`
+	Key        string   `json:"review_key"`
+	Reason     string   `json:"reason"`
+	Type       string   `json:"type"`
+	DocID      string   `json:"doc_id"`
+	NormName   string   `json:"norm_name"`
+	Candidates []string `json:"candidates"`
+	EntityKey  string   `json:"entity_key"`
+	Prop       string   `json:"prop"`
+	Values     string   `json:"values"`
+	// Value is the value an attribute_low_confidence review held back.
+	Value         json.RawMessage `json:"value"`
+	SuggestedLink string          `json:"suggested_link"`
+	Statement     string          `json:"statement"`
+	ClaimKey      string          `json:"claim_key"`
+	Claim         string          `json:"claim"`
+	Section       *int64          `json:"section"`
+	Start         *int64          `json:"start"`
+	End           *int64          `json:"end"`
+	Confidence    *float64        `json:"confidence"`
 	// Quote is the words of the document the review is about, read only by
 	// ReviewsByKeyQuery: no card keeps it.
 	Quote     string   `json:"quote,omitempty"`
@@ -43,6 +45,14 @@ type Entity struct {
 	Type  string                     `json:"type"`
 	Key   string                     `json:"key"`
 	Props map[string]json.RawMessage `json:"props,omitempty"`
+}
+
+// HoldsValue reports whether r holds a value back for a person
+// (attribute_low_confidence) and says all settling it reads: the entity it is
+// of, which the read found, the property, the value, and its claim and place.
+func (r *Review) HoldsValue() bool {
+	return r.Reason == "attribute_low_confidence" && r.Key != "" && r.Type != "" && r.EntityKey != "" && r.Prop != "" && r.ClaimKey != "" &&
+		offsets(r) && scalar(r.Value) && concerned(r, r.Type, r.EntityKey) != nil
 }
 
 // ClaimDecision is a saved release or reject of a held claim of a document,
@@ -113,8 +123,9 @@ type Built struct {
 	Invalid int
 }
 
-// The reasons each decision settles; a prop_conflict takes a value, and any
-// other reason no decision settles (a link the ontology lacks).
+// The reasons each decision settles; a prop_conflict and an
+// attribute_low_confidence (a value held back) take a value, and any other
+// reason no decision settles (a link the ontology lacks).
 var (
 	resolveReasons = map[string]bool{"unresolved": true, "ambiguous": true, "collision": true, "identifier_conflict": true,
 		"adjudicated": true, "legal_form": true, "part_name": true, "own_name": true}
@@ -268,6 +279,29 @@ func Build(loadID, docID string, reviews []*Review, decisions []ClaimDecision, s
 			values = append(values, &Card{
 				ID: ValueID(docID, r.Type, r.EntityKey, r.Prop), Kind: KindValue, Lane: lane, DocID: docID, Type: &r.Type,
 				EntityKey: &r.EntityKey, Prop: &r.Prop, ReviewKey: r.Key, ReviewKeys: []string{r.Key}, ReviewCount: 1, PerDecision: 1,
+			})
+		case r.Reason == "attribute_low_confidence":
+			if !r.HoldsValue() {
+				continue // stale
+			}
+			if !fits(r.Key, maxKeyChars) || !fits(r.Type, maxTypeChars) || !fits(r.EntityKey, maxNameChars) || !fits(r.Prop, maxTypeChars) ||
+				!hex64(r.ClaimKey) || *r.Section > math.MaxUint32 || *r.End > math.MaxUint32 || *r.Start >= *r.End {
+				b.Invalid++
+				continue
+			}
+			// The property holds a value already, so nothing waits on this
+			// one: the card is for information.
+			lane := LaneDecide
+			if scalar(concerned(r, r.Type, r.EntityKey).Props[r.Prop]) {
+				lane = LaneFYI
+			}
+			section, start, end := uint32(*r.Section), uint32(*r.Start), uint32(*r.End)
+			hash := HeldValueHash(r.Type, r.EntityKey, r.Prop, r.ClaimKey)
+			// Its claim's place and hash are what a rejection closes it by.
+			values = append(values, &Card{
+				ID: HeldValueID(docID, section, start, end, r.ClaimKey), Kind: KindValue, Lane: lane, DocID: docID, Type: &r.Type,
+				EntityKey: &r.EntityKey, Prop: &r.Prop, ClaimSection: &section, ClaimStart: &start, ClaimEnd: &end, StatementHash: &hash,
+				ReviewKey: r.Key, ReviewKeys: []string{r.Key}, ReviewCount: 1, Confidence: score(r.Confidence), PerDecision: 1,
 			})
 		}
 	}

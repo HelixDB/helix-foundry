@@ -245,6 +245,24 @@ func TestConnectorSchedules(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"event":"evt_1"}`, string(stored.ChangeCursor))
 
+		// What an unfinished read left is written with the cursor that names it, for the sweep to delete.
+		part := json.RawMessage(`{"event":"evt_1","full_read_part":{"key":"ws/part"}}`)
+		assert.ErrorIs(t, db.KeepConnectorReadPart(ctx, workspaceID, c.ID, 0, part, "ws/other", claimed.ID, "w2"), store.ErrNotFound)
+		require.NoError(t, db.KeepConnectorReadPart(ctx, workspaceID, c.ID, 0, part, "ws/part", claimed.ID, "w1"))
+		require.NoError(t, db.KeepConnectorReadPart(ctx, workspaceID, c.ID, 7, json.RawMessage(`{"event":"another account's"}`), "ws/moved", claimed.ID, "w1"))
+		stored, err = db.GetConnector(ctx, workspaceID, c.ID)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(part), string(stored.ChangeCursor))
+		swept, _, err := db.ListReplacedSnapshots(ctx, time.Now().Add(time.Hour), model.ReplacedSnapshotCursor{}, 100)
+		require.NoError(t, err)
+		var keys []string
+		for _, r := range swept {
+			if r.ConnectorID == c.ID {
+				keys = append(keys, r.S3Key)
+			}
+		}
+		assert.Equal(t, []string{"ws/part", "ws/moved"}, keys)
+
 		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{
 			Config: json.RawMessage(`{"other":true}`), SecretCiphertext: []byte("x"), SecretKeyID: "k1", SecretHint: "h",
 		}))

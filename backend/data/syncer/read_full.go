@@ -10,6 +10,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
+	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -85,8 +86,8 @@ func (r *run) resume(ctx context.Context, kind connector.FullReadResumer, follow
 	}
 	next := connector.KeepFullReadResume(r.prior, &connector.FullReadResume{SyncID: r.sync.ID,
 		At: r.s.now().UTC().Truncate(time.Microsecond), Cursor: fresh})
-	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-		return nil, published(err, "record the full read")
+	if err := r.storeCursor(ctx, next, "record the full read"); err != nil {
+		return nil, err
 	}
 	r.prior = next
 	return fresh, nil
@@ -280,6 +281,12 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 				}
 				why = w.short
 			}
+			if d, ok := rows[table.Name].(*discard); ok && len(d.missing) > 0 {
+				// Nothing publishes the table again to say what it misses.
+				if err := r.cover(ctx, p, model.TableCoverage{Days: p.Coverage.Days, Short: d.missing}); err != nil {
+					return nil, err
+				}
+			}
 			if why != "" && ours {
 				r.shortTable(table.Name, why)
 				if !slices.Contains(again, table.Name) && !r.owes(table.Name) {
@@ -325,8 +332,8 @@ func (r *run) passTablesWithCursor(ctx context.Context, pass connector.PassKind,
 			return nil, err
 		}
 		if resume != nil {
-			if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, retry, r.sync.ID, leaseOwner(r.sync)); err != nil {
-				return nil, published(err, "record the read to retry")
+			if err := r.storeCursor(ctx, retry, "record the read to retry"); err != nil {
+				return nil, err
 			}
 		}
 		for _, table := range read {
@@ -368,7 +375,9 @@ func (r *run) shortTable(table, why string) {
 const uncountedRetry = "the source's count of its rows could not be read, and an earlier attempt of this sync may have found rows missing"
 
 // fullTable reads one table in full, with its streams' documents, then
-// publishes it (publishFull).
+// publishes it (publishFull). A kind may go on from what an earlier attempt
+// of the sync read of the table (connector.PartKeeper), and what it reads
+// before it fails is kept for the next (keepPart).
 func (r *run) fullTable(ctx context.Context, src connector.Source, table connector.Table) error {
 	s := r.s
 	w, err := snapshot.NewWriter(s.TempDir, s.MaxRows, s.MaxBytes)
@@ -379,7 +388,15 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 		return err
 	}
-	pw := &passWriter{Writer: w, key: table.PrimaryKey, progress: r.progress}
+	pw := &passWriter{Writer: w, table: table.Name, key: table.PrimaryKey, progress: r.progress}
+	if p := r.previous[table.Name]; p != nil && p.S3Key != "" {
+		pw.stored = &storedRows{ctx: ctx, s: s, key: p.S3Key}
+		defer pw.stored.close()
+	}
+	if p := connector.FullReadPartOf(r.prior); p != nil && p.SyncID == r.sync.ID && p.Table == table.Name {
+		pw.partNote, pw.part = p.Note, &storedRows{ctx: ctx, s: s, key: p.Key}
+		defer pw.part.close()
+	}
 	var natural time.Time
 	pw.holdFloor = func(start time.Time) (time.Time, error) {
 		natural = start
@@ -389,8 +406,8 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		}
 		floors[table.Name] = start
 		next := connector.KeepFullReadFloors(r.prior, floors)
-		if err := s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-			return time.Time{}, published(err, "checkpoint unread report floor")
+		if err := r.storeCursor(ctx, next, "checkpoint unread report floor"); err != nil {
+			return time.Time{}, err
 		}
 		r.prior = next
 		r.floors[table.Name] = start
@@ -439,6 +456,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		return r.failTable(ctx, limit)
 	}
 	if err := r.readFailure(err); err != nil {
+		r.keepPart(ctx, table.Name, pw, err)
 		return err
 	}
 	if err := r.publishFull(ctx, table, written, pw); err != nil {
@@ -460,4 +478,39 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		}
 	}
 	return nil
+}
+
+// keepPartTimeout bounds keeping what a failed read wrote. An attempt that
+// ran out of time still holds its lease for longer, and a worker that stops
+// may have 30 seconds in all, the last of which must record the attempt's end:
+// one it doesn't record counts toward the sync's last.
+const keepPartTimeout = 10 * time.Second
+
+// keepPart keeps the rows a read of table wrote before it failed with why,
+// for the sync's next attempt to go on from, once the kind noted how far
+// they go (connector.PartKeeper): it stores them as an object the sweep
+// deletes later, and names it in the connector's cursor. An attempt that ran
+// out of time or whose worker stops keeps them too. One that can't leaves
+// the next to read the table from its start, or from what an earlier
+// attempt kept.
+func (r *run) keepPart(ctx context.Context, table string, pw *passWriter, why error) {
+	var failure *Failure
+	if pw.note == nil || pw.err != nil || errors.As(why, &failure) && failure.Permanent {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keepPartTimeout)
+	defer cancel()
+	key := snapshot.Key(r.sync.WorkspaceID, r.sync.ConnectorID, table, id.New())
+	err := pw.Upload(ctx, r.s.Snapshots, key)
+	if err == nil {
+		cursor := connector.KeepFullReadPart(r.cursor, &connector.FullReadPart{SyncID: r.sync.ID, Table: table, Key: key, Note: pw.note})
+		cursor = connector.KeepMissedDocuments(cursor, r.docs.missed)
+		if err = r.s.DB.KeepConnectorReadPart(ctx, r.sync.WorkspaceID, r.sync.ConnectorID, r.generation, cursor, key, r.sync.ID, leaseOwner(r.sync)); err != nil {
+			_ = r.s.Snapshots.Delete(ctx, key) // best-effort: nothing points at it
+		}
+	}
+	if err != nil {
+		log.From(ctx).Warn("what a failed read wrote was not kept: the next attempt reads more of the table again",
+			"connector", r.sync.ConnectorID, "sync", r.sync.ID, "table", table, "err", err)
+	}
 }

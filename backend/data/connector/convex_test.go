@@ -131,6 +131,10 @@ func (f *convexFake) serve() string {
 				// read of it breaks off.
 				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 				_, _ = io.WriteString(w, body[:len(body)/2])
+			case convexCutOffError:
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, body[:len(body)/2])
 			case convexHangUp:
 				conn, _, err := http.NewResponseController(w).Hijack()
 				if err != nil {
@@ -151,12 +155,13 @@ func (f *convexFake) serve() string {
 	return server.URL
 }
 
-// convexCutOff and convexHangUp are statuses the fake's sync returns for an
-// answer that breaks off halfway through its body, and a connection closed
-// unanswered.
+// convexCutOff, convexHangUp and convexCutOffError are statuses the fake's
+// sync returns for an answer that breaks off halfway through its body, a
+// connection closed unanswered, and a 503 that breaks off so.
 const (
-	convexCutOff = -1
-	convexHangUp = -2
+	convexCutOff      = -1
+	convexHangUp      = -2
+	convexCutOffError = -3
 )
 
 // convexSelected is the root tables a selection includes; it must exclude
@@ -788,6 +793,8 @@ func TestConvexPageRetriesAndRefusals(t *testing.T) {
 		{name: "an answer that breaks off", answers: []string{"-1 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", "")),
 			"200 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))}},
 		{name: "a connection closed unanswered", answers: []string{"-2 ", "200 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))}},
+		{name: "a server error that breaks off", answers: []string{`-3 {"code":"Overloaded","message":"busy"}`, "200 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))}},
+		{name: "server errors that keep breaking off", answers: []string{`-3 {"code":"Overloaded","message":"busy"}`}, want: "could not reach the Convex deployment"},
 		{name: "answers that keep breaking off", answers: []string{"-1 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))},
 			want: "couldn't be read"},
 		{name: "connections that keep closing", answers: []string{"-2 "}, want: "could not reach the Convex deployment"},

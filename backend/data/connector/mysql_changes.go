@@ -64,9 +64,23 @@ func (k *mysqlKind) Changes(ctx context.Context, src Source, tables []Table, cur
 	return k.cursorChanges(ctx, s, src, tables, prev, w)
 }
 
+// mysqlCursorVersion says how the rows a cursor follows hold their values: 1
+// is a BIT column as true or false, or a number.
+const mysqlCursorVersion = 1
+
+// mysqlOldRows reports a table whose rows a cursor of this version follows as
+// an earlier release read them: base64 text for a BIT column. A change merged
+// into those would leave the others so and, with a BIT column in the key, store
+// its row twice, so the table is read in full once. An earlier release ignores
+// the version and stores a cursor without one, so its rows are replaced as well.
+func mysqlOldRows(version int, columns []mysqlColumn) bool {
+	return version < 1 && slices.ContainsFunc(columns, func(c mysqlColumn) bool { return c.DataType == "bit" })
+}
+
 // mysqlCursors is a cursor-column connector's change cursor.
 type mysqlCursors struct {
-	Tables map[string]mysqlColumnCursor `json:"tables"`
+	Version int                          `json:"version,omitempty"`
+	Tables  map[string]mysqlColumnCursor `json:"tables"`
 }
 
 type mysqlColumnCursor struct {
@@ -120,7 +134,8 @@ func (k *mysqlKind) Behind(next, prev json.RawMessage) json.RawMessage {
 //     is a second scan of the table, so a full read with a cursor before it
 //     (a reconcile) takes that cursor's bound instead (Behind), and only a
 //     table new to the cursor, or whose column changed, is scanned twice.
-//  3. A table that is new to the cursor, or whose column changed, is read in full.
+//  3. A table that is new to the cursor, or whose column changed, is read in
+//     full, as is one whose rows an earlier release read (mysqlOldRows).
 func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table,
 	prev mysqlCursors, w ChangeWriter) (json.RawMessage, error) {
 	db := k.open(s, src.Secret)
@@ -149,7 +164,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		return nil, connectFailure(err)
 	}
 	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
-	next := mysqlCursors{Tables: map[string]mysqlColumnCursor{}}
+	next := mysqlCursors{Version: mysqlCursorVersion, Tables: map[string]mysqlColumnCursor{}}
 	for _, t := range tables {
 		column := s.CursorColumns[t.Name]
 		if column == "" {
@@ -185,11 +200,13 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		}
 		next.Tables[t.Name] = cursor
 		switch {
-		case w == nil:
+		case w == nil || readsInFull(w, t.Name):
 		case len(t.PrimaryKey) == 0:
 			w.Reset(t.Name, "no primary key")
 		case !seen || old.Column != column:
 			w.Reset(t.Name, "cursor column changed")
+		case mysqlOldRows(prev.Version, columns[t.Name]):
+			w.Reset(t.Name, "bit values")
 		default:
 			if err := mysqlReadPastCursor(ctx, conn, s.Database, t.Name, columns[t.Name], col, kind, old.After, w); err != nil {
 				return nil, err
@@ -230,7 +247,7 @@ func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string,
 		where += " > ?"
 	}
 	upsert := func(row []byte) error { return w.UpsertJSON(table, row) }
-	err := sqlRows(ctx, q, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
+	err := sqlRows(ctx, q, mysqlRowSelect(table, columns)+" WHERE "+where, args, func(r *sql.Rows) error {
 		var row []byte
 		if err := r.Scan(&row); err != nil {
 			return err
@@ -244,7 +261,7 @@ func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string,
 			return connectFailure(keyErr)
 		case key != nil:
 			by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
-			err = mysqlPages(ctx, q, table, mysqlColumnNames(columns), by, where, args, upsert)
+			err = mysqlPages(ctx, q, table, columns, by, where, args, upsert)
 		}
 	}
 	if err != nil {
@@ -301,6 +318,8 @@ type mysqlColumn struct {
 	Charset  string
 	// Octets is a character or binary column's length in bytes; MySQL pads a BINARY value to it.
 	Octets int64
+	// Bool is a BIT(1), a column that holds true or false.
+	Bool bool
 }
 
 // mysqlColumnsOf reads the columns of tables, each in ordinal order.
@@ -327,6 +346,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION`, args, func(r *sql.Rows) error {
 		c.DataType = strings.ToLower(c.DataType)
 		c.Unsigned = strings.Contains(strings.ToLower(columnType), "unsigned")
 		c.Charset, c.Octets = charset.String, octets.Int64
+		c.Bool = strings.EqualFold(columnType, "bit(1)")
 		out[table] = append(out[table], c)
 		return nil
 	})

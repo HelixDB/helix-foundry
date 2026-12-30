@@ -87,8 +87,8 @@ func (r *run) setOpen(table string, gaps []connector.ReadGap) {
 // retry that keeps a table this attempt wrote still knows them.
 func (r *run) checkpointOpen(ctx context.Context) error {
 	next := connector.KeepOpenGaps(r.prior, r.open)
-	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, next, r.sync.ID, leaseOwner(r.sync)); err != nil {
-		return published(err, "checkpoint the open gaps")
+	if err := r.storeCursor(ctx, next, "checkpoint the open gaps"); err != nil {
+		return err
 	}
 	r.prior = next
 	return nil

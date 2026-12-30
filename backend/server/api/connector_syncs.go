@@ -256,9 +256,13 @@ func (s *Service) ListConnectorSyncs(ctx context.Context, req *foundryv1.ListCon
 	return resp, nil
 }
 
-// syncWithChanges is the sync with what it changed in each table.
+// syncWithChanges is the sync with what it changed in each table, as ctx's
+// caller reads it (unattributed).
 func (s *Service) syncWithChanges(ctx context.Context, sync *foundrymodel.ConnectorSync) (*foundryv1.ConnectorSync, error) {
 	out := syncToProto(sync)
+	if unattributed(ctx) {
+		out.Origin = ""
+	}
 	batches, err := s.deps.DB.ListConnectorChangeBatches(ctx, sync.WorkspaceID, sync.ID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sync %s changes: %v", sync.ID, err)

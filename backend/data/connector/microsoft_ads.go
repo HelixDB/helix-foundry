@@ -195,12 +195,15 @@ func (k *microsoftAdsKind) Sync(ctx context.Context, src Source, table Table, w 
 	// Days before the default window, or before Microsoft's 36 months, stand
 	// as they were last read. A first day of history Microsoft still serves is
 	// all the person asked for, so none before it is kept.
+	kept := start
 	if floor := now.UTC().Truncate(24*time.Hour).AddDate(-3, 0, 1); c.settings.HistoryStart == "" || start.Before(floor) {
 		start = maxTime(start, floor)
 		if err := keepUnwrittenBefore(w, start, "date"); err != nil {
 			return table, err
 		}
+		kept = time.Time{}
 	}
+	coversKeeping(w, start, end, kept)
 	for from := start; !from.After(end); {
 		nextMonth := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		to := nextMonth.AddDate(0, 0, -1)
@@ -421,24 +424,38 @@ func (c *microsoftAdsClient) download(ctx context.Context, target string, start,
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return refused(nil, "Microsoft Ads returned an invalid report download URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return refused(nil, "Microsoft Ads returned an invalid report download URL")
-	}
-	res, err := c.kind.files.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return refused(nil, "Microsoft Ads returned an invalid report download URL")
 		}
-		return refused(nil, "Microsoft Ads report download could not be reached")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return refused(nil, "Microsoft Ads report download failed (HTTP %d)", res.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, microsoftAdsZipLimit+1))
-	if err != nil {
-		return refused(nil, "Microsoft Ads report download was interrupted")
+		res, err := c.kind.files.Do(req)
+		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refused(nil, "Microsoft Ads report download could not be reached")
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return refused(nil, "Microsoft Ads report download failed (HTTP %d)", res.StatusCode)
+		}
+		data, err = io.ReadAll(io.LimitReader(res.Body, microsoftAdsZipLimit+1))
+		res.Body.Close()
+		if err != nil {
+			if err = resend(ctx, req, attempt, err); err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refused(nil, "Microsoft Ads report download was interrupted")
+		}
+		break
 	}
 	if len(data) > microsoftAdsZipLimit {
 		return tableLimit(nil, "Microsoft Ads campaign_daily ZIP exceeds 64 MiB")

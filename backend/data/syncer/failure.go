@@ -146,10 +146,11 @@ var longAgo = time.Unix(0, 0).UTC()
 // table, which only nil has read in full (readMode), is never short.
 //
 // A followed table with no snapshot can't fail alone: nothing stored would
-// say the cursor covers it, so every later sync would read the whole
-// connector in full (readMode). It fails the sync for good, as every table
-// failing does, until the owner changes the connection. One whose full reads
-// the kind spaces isn't followed until it has a snapshot, so it can.
+// say the cursor covers it, so every later sync would read it in full again,
+// and for many kinds the whole connector (readMode). It fails the sync for
+// good, as every table failing does, until the owner changes the connection.
+// One whose full reads the kind spaces isn't followed until it has a
+// snapshot, so it can.
 func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if slices.ContainsFunc(r.failed, func(g *tableFailure) bool { return g.table == f.table }) {
 		return nil
@@ -221,6 +222,46 @@ func (r *run) tablesFailure(every bool) *Failure {
 		return &Failure{Message: message, Permanent: !slices.ContainsFunc(r.failed, (*tableFailure).passing), Err: errors.Join(errs...)}
 	}
 	return &Failure{Message: message + "; the other tables synced", TablesFailed: true, Err: errors.Join(errs...)}
+}
+
+// tablesLeft adds to why an attempt failed the tables it left as they were:
+// those never read, and those that keep older data. It says so of a kind
+// whose reads outlast an attempt (connector.FullReadResumer), where a failure
+// leaves some tables of this sync and some of an earlier one. A failure for
+// good keeps its words, the reason the schedule then pauses with.
+func (r *run) tablesLeft(err error, tables []connector.Table) error {
+	var failure *Failure
+	if _, resumes := r.kind.(connector.FullReadResumer); !resumes || !errors.As(err, &failure) || failure.Permanent {
+		return err
+	}
+	var unread, older []string
+	for _, t := range tables {
+		p := r.previous[t.Name]
+		failed := slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == t.Name })
+		switch {
+		case p != nil && p.SyncID == r.sync.ID, slices.Contains(r.synced, t.Name) && !failed:
+		case p == nil:
+			unread = append(unread, t.Name)
+		default:
+			older = append(older, t.Name)
+		}
+	}
+	left := *failure
+	switch len(tables) {
+	case len(unread):
+		left.Message += "; no table was read yet"
+		return &left
+	case len(older):
+		left.Message += "; every table keeps its older data"
+		return &left
+	}
+	if len(unread) > 0 {
+		left.Message += "; not read yet: " + strings.Join(unread, ", ")
+	}
+	if len(older) > 0 {
+		left.Message += "; keep older data: " + strings.Join(older, ", ")
+	}
+	return &left
 }
 
 // limitFailure names the limit a table went over, or returns nil: Foundry's

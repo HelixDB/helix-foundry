@@ -41,7 +41,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
-		columns: map[string][]connector.Column{}}
+		columns: map[string][]connector.Column{}, full: reconcile, asked: map[string]*askedDays{}}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
 	for _, table := range follow {
@@ -81,12 +81,14 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 			err = r.failOtherScope(ctx, table.Name)
 		case set == nil || set.Empty():
 			r.keep(r.previous[table.Name])
-			err = r.docs.finish(ctx, table.Name, nil, nil)
+			if err = r.cover(ctx, r.previous[table.Name], w.coverage(r, table.Name)); err == nil {
+				err = r.docs.finish(ctx, table.Name, nil, nil)
+			}
 		case len(prevKey(r.previous[table.Name])) == 0:
 			// A keyless table's rows can't merge by key (connector.KeylessFollower).
 			full = append(full, table)
 		default:
-			err = r.mergeTable(ctx, table, set, w.columns[table.Name])
+			err = r.mergeTable(ctx, table, set, w.columns[table.Name], w.coverage(r, table.Name))
 		}
 		if err != nil {
 			return nil, err
@@ -204,7 +206,7 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
-		columns: map[string][]connector.Column{}}
+		columns: map[string][]connector.Column{}, asked: map[string]*askedDays{}}
 	defer w.close()
 	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
 		return r.result(res), classify(err)
@@ -215,7 +217,10 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 	for _, table := range read {
 		if set := w.sets[table.Name]; set == nil || set.Empty() {
 			r.keep(r.previous[table.Name])
-		} else if err := r.mergeTable(ctx, table, set, w.columns[table.Name]); err != nil {
+			if err := r.cover(ctx, r.previous[table.Name], w.coverage(r, table.Name)); err != nil {
+				return r.result(res), err
+			}
+		} else if err := r.mergeTable(ctx, table, set, w.columns[table.Name], w.coverage(r, table.Name)); err != nil {
 			return r.result(res), err
 		}
 	}
@@ -233,7 +238,8 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 }
 
 // changeSets is the ChangeWriter one change read fills: a spooled set per
-// table, the columns the read declared for it, and the attempt's documents.
+// table, the columns the read declared for it, the days it asked for, and
+// the attempt's documents.
 // The first spool error stops further writes and fails the read.
 type changeSets struct {
 	connector.DocumentWriter
@@ -245,8 +251,13 @@ type changeSets struct {
 	gaps     map[string][]connector.ReadGap
 	read     map[string]time.Time // from where on ChangeRead covers a table
 	columns  map[string][]connector.Column
-	err      error
+	asked    map[string]*askedDays
+	// full are the tables the sync reads in full after the change read.
+	full map[string]bool
+	err  error
 }
+
+var _ connector.FullReadTeller = (*changeSets)(nil)
 
 // The events kind declares its columns through it, by a type assertion: a
 // change read of an event source refuses a writer that is not one.
@@ -308,8 +319,19 @@ func (c *changeSets) ChangeRead(table string, from time.Time) {
 
 func (c *changeSets) Reset(table, _ string) { c.resets[table] = true }
 
+func (c *changeSets) ReadsInFull(table string) bool { return c.full[table] }
+
 func (c *changeSets) Columns(table string, columns []connector.Column) {
 	c.columns[table] = slices.Clone(columns)
+}
+
+func (c *changeSets) Covers(table string, from, through time.Time) {
+	c.asked[table] = &askedDays{from: from, through: through}
+}
+
+// coverage is what is known of table's days once the changes are in.
+func (c *changeSets) coverage(r *run, table string) model.TableCoverage {
+	return extend(r.previous[table].Coverage, c.asked[table], r.s.now())
 }
 
 func (c *changeSets) close() {

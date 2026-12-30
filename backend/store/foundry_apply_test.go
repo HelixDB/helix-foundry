@@ -20,6 +20,10 @@ func applyPins(syncTag string, seq int64) []model.FoundryLoadSource {
 	return []model.FoundryLoadSource{{
 		ConnectorID: id26("RC-c"), Table: "customers", S3Key: "ws/customers/" + syncTag + ".jsonl.gz",
 		SyncID: id26("AS-" + syncTag), SyncedAt: time.Date(2026, 10, 27, 8, 0, 0, 0, time.UTC), ChangeSeq: seq,
+		Coverage: model.TableCoverage{
+			Days:  &model.CoveredDays{From: "2026-09-01", Through: "2026-10-27"},
+			Short: []model.TableShortfall{{Of: "customers", Period: "2026-09", Counted: 9, Read: 8}},
+		},
 	}}
 }
 

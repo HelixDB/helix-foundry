@@ -67,7 +67,8 @@ type shopifyColumn struct {
 	name, typ, path, sel string
 	get                  func(n shopifyNode) any
 	// scope is an access scope the column needs besides its table's: the
-	// query leaves it out, and it is null, when the app lacks it.
+	// query leaves it out, and it is null, when the app lacks it. Of several,
+	// separated by spaces, any one will do.
 	scope string
 }
 
@@ -202,8 +203,9 @@ var shopifyDiscountFields = func() string {
 	return b.String()
 }()
 
-// shopifyTable is one table: its columns, keyed by id, its foreign keys,
-// its Version column, and the scopes the app needs to read it.
+// shopifyTable is one table: its columns, keyed by id unless key names
+// others, its foreign keys, its Version column, and the scopes the app needs
+// to read it.
 type shopifyTable struct {
 	name    string
 	columns []shopifyColumn
@@ -213,13 +215,19 @@ type shopifyTable struct {
 	// (an order's transactions), "" for a table of nodes of its own;
 	// parent is then the column its parent's id goes in.
 	list, parent string
+	// key are the columns a row is told by when it isn't id: a row that lacks
+	// one, or repeats another's, is refused (shopifyRouter.emit).
+	key []string
 }
 
 // table is the Table Discover lists: every column, every row holding it.
 func (t shopifyTable) table() Table {
 	table := Table{Name: t.name, PrimaryKey: []string{"id"}, ForeignKeys: slices.Clone(t.fks), Version: t.version, Dense: true}
+	if t.key != nil {
+		table.PrimaryKey = slices.Clone(t.key)
+	}
 	for _, c := range t.columns {
-		table.Columns = append(table.Columns, Column{Name: c.name, Type: c.typ, Nullable: c.name != "id"})
+		table.Columns = append(table.Columns, Column{Name: c.name, Type: c.typ, Nullable: !slices.Contains(table.PrimaryKey, c.name)})
 	}
 	return table
 }
@@ -251,7 +259,7 @@ func (t shopifyTable) selection(granted func(scope string) bool) string {
 	var extra []string
 	for _, c := range t.columns {
 		switch {
-		case c.scope != "" && !granted(c.scope):
+		case c.scope != "" && !slices.ContainsFunc(strings.Fields(c.scope), granted):
 		case c.sel == "-":
 		case c.sel != "":
 			extra = append(extra, c.sel)
@@ -342,6 +350,16 @@ const shopifyRefundRestockItems = "refund_restock_items"
 // for it (ShopifySettings.Sales): at least a row per order line, it reaches
 // what one table may hold before any other.
 const shopifySales = "sales"
+
+// shopifyBalanceHistory keeps payments_balances by the day it was read.
+const shopifyBalanceHistory = "payments_balance_history"
+
+// shopifyBalanceTables are the tables of the account's balances, which one
+// request reads (balances).
+var shopifyBalanceTables = []string{"payments_balances", shopifyBalanceHistory}
+
+// shopifyPaymentsTables are the tables of the store's Shopify Payments account.
+var shopifyPaymentsTables = append(slices.Clone(shopifyBalanceTables), "payouts", "balance_transactions", "disputes")
 
 // shopifyTables are the tables, in the order Discover lists them. Ids are
 // Shopify's global ids (gid://shopify/Order/123), as bulk files link
@@ -477,7 +495,15 @@ var shopifyTables = []shopifyTable{
 			// nest one under variants, which sit under products.
 			shopifyStr("barcode", "barcode"), shopifyStr("price", "price"), shopifyStr("compare_at_price", "compareAtPrice"),
 			shopifyStr("inventory_item_id", "inventoryItem.id"), shopifyStr("unit_cost", "inventoryItem.unitCost.amount"),
+			// Whether it can only be bought with components: a bundle's variant,
+			// also one an app puts together at checkout, which lists none.
+			shopifyBool("requires_components", "requiresComponents"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt")}},
+	{name: shopifyVariantComponents, key: []string{"product_variant_id", "component_variant_id"},
+		fks: []ForeignKey{foreignKey("product_variant_id", "product_variants", "id"),
+			foreignKey("component_variant_id", "product_variants", "id")},
+		columns: []shopifyColumn{shopifyParent("product_variant_id"), shopifyStr("component_variant_id", "productVariant.id"),
+			shopifyNum("quantity", "quantity")}},
 	{name: "inventory_items",
 		columns: []shopifyColumn{shopifyID, shopifyStr("sku", "sku"), shopifyBool("tracked", "tracked"),
 			shopifyStr("unit_cost", "unitCost.amount"), shopifyStr("country_code_of_origin", "countryCodeOfOrigin"),
@@ -501,6 +527,37 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("supplier_sku", "supplierSku"), shopifyStr("title", "title"), shopifyStr("variant_title", "variantTitle"),
 			shopifyNum("quantity", "totalQuantity"), shopifyStr("unit_cost", "unitCost.amount"),
 			shopifyStr("total_cost", "totalCost.amount")}},
+	// Shopify's receivedQuantity is left out: it counts rejected and canceled
+	// units too. The shipments' lines tell them apart.
+	{name: "inventory_transfers", fks: []ForeignKey{foreignKey("origin_location_id", "locations", "id"),
+		foreignKey("destination_location_id", "locations", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyStr("status", "status"),
+			shopifyStr("reference_name", "referenceName"), shopifyRaw("tags", "tags"),
+			shopifyStr("created_at", "createdAt"), shopifyStr("date_created", "dateCreated"),
+			{name: "origin_location_id", typ: "string", path: "origin.location.id", scope: "read_locations"},
+			shopifyStr("origin_name", "origin.name"),
+			{name: "destination_location_id", typ: "string", path: "destination.location.id", scope: "read_locations"},
+			shopifyStr("destination_name", "destination.name"), shopifyNum("quantity", "totalQuantity")}},
+	{name: "inventory_transfer_lines", fks: []ForeignKey{foreignKey("transfer_id", "inventory_transfers", "id"),
+		foreignKey("inventory_item_id", "inventory_items", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("transfer_id"), shopifyTransferItem,
+			shopifyStr("title", "title"), shopifyStr("created_at", "createdAt"), shopifyNum("quantity", "totalQuantity"),
+			shopifyNum("shipped_quantity", "shippedQuantity"), shopifyNum("shippable_quantity", "shippableQuantity"),
+			shopifyNum("processable_quantity", "processableQuantity"),
+			shopifyNum("picked_for_shipment_quantity", "pickedForShipmentQuantity")}},
+	{name: shopifyShipmentLines, fks: []ForeignKey{foreignKey("transfer_id", "inventory_transfers", "id"),
+		foreignKey("inventory_item_id", "inventory_items", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("shipment_id"),
+			{name: "transfer_id", typ: "string", path: "parent.__parentId", sel: "-"},
+			{name: "shipment_name", typ: "string", path: "parent.name", sel: "-"},
+			{name: "shipment_status", typ: "string", path: "parent.status", sel: "-"},
+			{name: "shipped_at", typ: "string", path: "parent.dateShipped", sel: "-"},
+			{name: "arrives_at", typ: "string", path: "parent.tracking.arrivesAt", sel: "-"},
+			{name: "received_at", typ: "string", path: "parent.dateReceived", sel: "-"},
+			shopifyTransferItem, shopifyStr("created_at", "createdAt"),
+			shopifyNum("quantity", "quantity"), shopifyNum("accepted_quantity", "acceptedQuantity"),
+			shopifyNum("rejected_quantity", "rejectedQuantity"), shopifyNum("canceled_quantity", "canceledQuantity"),
+			shopifyNum("unreceived_quantity", "unreceivedQuantity")}},
 	{name: "locations",
 		columns: []shopifyColumn{shopifyID, shopifyStr("name", "name"), shopifyBool("is_active", "isActive"),
 			shopifyBool("fulfills_online_orders", "fulfillsOnlineOrders"), shopifyStr("country_code", "address.countryCode"),
@@ -530,6 +587,14 @@ var shopifyTables = []shopifyTable{
 	{name: "payments_balances", columns: []shopifyColumn{
 		shopifyStr("id", "currencyCode"), shopifyStr("currency_code", "currencyCode"),
 		shopifyStr("amount", "amount")}},
+	// The same answer kept by the UTC day it was read on: a day's row holds
+	// that day's last amount, and the store's earlier days stay (SyncPass). A
+	// day no sync read has no row, and neither has a currency its answers left
+	// out, which says nothing of its amount: a zero balance is a row of 0.
+	{name: shopifyBalanceHistory, columns: []shopifyColumn{
+		{name: "id", typ: "string", get: func(n shopifyNode) any { return shopifyString(n["day"]) + ":" + shopifyString(n["currencyCode"]) }},
+		{name: "day", typ: "date", path: "day"}, shopifyStr("shop_id", "shopId"),
+		shopifyStr("currency_code", "currencyCode"), shopifyStr("amount", "amount")}},
 	{name: "payouts",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("issued_at", "issuedAt"), shopifyStr("status", "status"),
 			shopifyStr("transaction_type", "transactionType"), shopifyStr("net", "net.amount"), shopifyStr("currency_code", "net.currencyCode"),

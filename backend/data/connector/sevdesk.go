@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -73,17 +74,22 @@ import (
 // where a list holds it already or most accounts hold none: a part's stock
 // (Part/{id}/getStock; parts carry stock), an order's related objects and
 // discounts (Order/{id}/getRelatedObjects, getDiscounts; orders carry their
-// origin), and documents' files (receipts' and invoices' PDFs).
+// origin). Vouchers' and invoices' PDFs are read one at a time only when the
+// settings ask for them (sevdeskKind's Streams).
 type sevdeskKind struct {
 	base string
 	http *http.Client
 
 	// paces holds the limiter of each token in use.
 	paces keyPaces
+	// noPDF holds the file versions that were no PDF within the cap, so a
+	// read doesn't download them again; until this process ends.
+	noPDF sync.Map
 }
 
 var (
 	_ ChangeReader  = (*sevdeskKind)(nil)
+	_ DocumentKind  = (*sevdeskKind)(nil)
 	_ IntervalFloor = (*sevdeskKind)(nil)
 )
 
@@ -275,7 +281,9 @@ func sevdeskTableNamed(name string) (sevdeskTable, bool) {
 // removes the field (JSON_REMOVE(config, '$.tables')), which reads every
 // table, as before.
 type SevdeskSettings struct {
-	Tables     []string          `json:"tables,omitempty"`
+	Tables []string `json:"tables,omitempty"`
+	// Files asks for the vouchers' and invoices' PDFs as documents.
+	Files      bool              `json:"files,omitempty"`
 	Unreadable map[string]string `json:"unreadable"`
 }
 
@@ -328,7 +336,8 @@ func (k *sevdeskKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	return encodeJSON(struct {
 		Tables []string `json:"tables,omitempty"`
-	}{tables}), nil
+		Files  bool     `json:"files,omitempty"`
+	}{tables, s.Files}), nil
 }
 
 func (k *sevdeskKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
@@ -435,12 +444,17 @@ func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Warnings = append(d.Warnings, "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types")
 	}
 	if asked {
-		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Unreadable: unreadable})
+		d.Settings = encodeJSON(SevdeskSettings{Tables: settings.Tables, Files: settings.Files, Unreadable: unreadable})
 	}
 	return d, nil
 }
 
 func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
+}
+
+// SyncDocuments reads table, then offers the files its rows name.
+func (k *sevdeskKind) SyncDocuments(ctx context.Context, src Source, table Table, w RowWriter, docs DocumentWriter) (Table, error) {
 	t, ok := sevdeskTableNamed(table.Name)
 	if !ok {
 		return table, invalid("sevdesk has no table %q", table.Name)
@@ -450,7 +464,11 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, err
 	}
 	var stopped error // the writer's own failure, which is no answer of sevdesk's
-	r := k.client(src).reader(t, func(row map[string]any) error {
+	c, files := k.client(src), sevdeskFilesOf(t.name)
+	r := c.reader(t, func(row map[string]any) error {
+		if files != nil && settings.Files {
+			files.add(row)
+		}
 		stopped = w.Write(row)
 		return stopped
 	})
@@ -466,13 +484,16 @@ func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if alone && stopped == nil {
 		err = tableAlone(ctx, t.name, err)
 	}
+	if err == nil && files != nil {
+		err = c.offer(ctx, files, docs)
+	}
 	return table, err
 }
 
 // client is a read of src's token, paced with every other read of it.
 func (k *sevdeskKind) client(src Source) *sevdeskClient {
 	key := strings.TrimSpace(src.Secret)
-	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries}
+	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key), serverRetries: sevdeskServerRetries, noPDF: &k.noPDF}
 }
 
 // pace is key's limiter, shared by every read of the key in this
@@ -486,20 +507,28 @@ type sevdeskClient struct {
 	base, key string
 	http      *http.Client
 	pace      *rate.Limiter
-	// serverRetries is how often it asks a server error again.
+	// serverRetries is how often it asks again after a server error or a
+	// dropped connection.
 	serverRetries int
+	once          bool // get repeats nothing, whatever the answer
+	noPDF         *sync.Map
 }
 
 // errSevdeskLimited marks the refusal of a request sevdesk's rate limit
 // stopped.
 var errSevdeskLimited = errors.New("sevdesk limits the token's requests")
 
+// errSevdeskSilent marks a request sevdesk gave no answer to: no connection,
+// a broken one or an HTTP 5xx.
+var errSevdeskSilent = errors.New("sevdesk did not answer")
+
 // get sends one paced GET. A rejected token is an AuthError; a rate limit
 // is waited out (all of its Retry-After, else retryBackoff's doubling) up to
 // maxRetries times unless longWait says it asks too long, and then refused
-// with when it lifts; a server error is asked again serverRetries times,
-// since sevdesk may block a token for the errors it causes. Any
-// other answer comes back as it is.
+// with when it lifts; a server error or a dropped connection (resend) is
+// asked again serverRetries times, since sevdesk may block a token for the
+// errors it causes. A client of once does none of these. Any other answer
+// comes back as it is.
 func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -516,29 +545,39 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 		req.Header = http.Header{"Authorization": {c.key}, "Accept": {"application/json"}, "User-Agent": {"Helix Foundry"}}
 		res, err := c.http.Do(req)
 		if err != nil {
+			if !c.once && attempt < c.serverRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
 			// The URL holds no secret, but an error never names more than it must.
 			var ue *url.Error
 			if errors.As(err, &ue) {
 				err = ue.Err
 			}
-			return 0, nil, refused(err, "could not reach sevdesk; try again")
+			return 0, nil, refused(errors.Join(errSevdeskSilent, err), "could not reach sevdesk; try again")
 		}
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
 		if err != nil {
-			return 0, nil, refused(err, "could not read sevdesk's answer; try again")
+			if !c.once && attempt < c.serverRetries {
+				if err = resend(ctx, req, attempt, err); err == nil {
+					continue
+				}
+			}
+			return 0, nil, refused(errors.Join(errSevdeskSilent, err), "could not read sevdesk's answer; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
 		switch {
 		case status == http.StatusUnauthorized:
 			return 0, nil, rejectedCredential("sevdesk", nil, "sevdesk rejected the API token; copy the current one from Erweiterungen › API")
 		case status == http.StatusTooManyRequests:
-			if attempt >= maxRetries || longWait(ctx, retryAfter) {
+			if c.once || attempt >= maxRetries || longWait(ctx, retryAfter) {
 				return 0, nil, refused(errors.Join(errSevdeskLimited, rateLimitOf(res.Header)), "sevdesk is limiting requests; Helix will try again when it allows more")
 			}
 		case status >= 500:
-			if attempt >= c.serverRetries {
-				return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk failed to answer; Helix will retry")
+			if c.once || attempt >= c.serverRetries {
+				return 0, nil, refused(errors.Join(errSevdeskSilent, fmt.Errorf("HTTP %d for %s", status, path)), "sevdesk failed to answer; Helix will retry")
 			}
 			retryAfter = ""
 		default:

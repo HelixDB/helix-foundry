@@ -14,7 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Link } from "react-router-dom";
-import type { DecisionApplied } from "../../../shared/wfe";
+import type { DecisionApplied, FoundryPropValue } from "../../../shared/wfe";
 import { sentence } from "../../api";
 import {
   ArrowLeft,
@@ -29,7 +29,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { useDocumentNames } from "../documents/documents-api";
 import { evidenceShapeText, heldUnnamed, reviewCopy } from "../documents/model";
-import type { Span } from "../explore/model";
+import { valueText, type Span } from "../explore/model";
 import type { Naming } from "../explore/naming";
 import { useOntology } from "../ontology/scope";
 import {
@@ -41,6 +41,7 @@ import {
   type Effect,
 } from "./advice";
 import { notInDataText, type Choice, type ChoiceLayout } from "./choices";
+import { EnterValue } from "./enter-value";
 import type { KeyCommand } from "./keys";
 import {
   holdingEnds,
@@ -186,7 +187,7 @@ export function cardLine(card: Decidable): string {
     }
     case "value": {
       const s = settleOf(card);
-      return `${s.prop} of ${card.review.candidates[0]?.entity?.name ?? s.type}`;
+      return `${s.prop} of ${s.held?.entity.name ?? card.review.candidates[0]?.entity?.name ?? s.type}`;
     }
   }
 }
@@ -242,8 +243,17 @@ function OutcomeLine({
             return c.kind === "approve";
         }
       });
+      const prop =
+        outcome.kind === "sending"
+          ? outcome.choice.prop
+          : outcome.decision.kind === "prop"
+            ? outcome.decision.value
+            : undefined;
+      // A value typed on the card is none of its choices.
       const label =
-        chosen?.kind === "not_in_data" ? chosen.done : chosen?.label;
+        chosen?.kind === "not_in_data"
+          ? chosen.done
+          : (chosen?.label ?? (prop && propValueText(prop)));
       if (outcome.kind === "unconfirmed")
         return (
           <p role="status" className="rv-outcome">
@@ -504,6 +514,7 @@ export function ReviewCard({
   headingRef,
   onCommand,
   onChoose,
+  onEnter,
 }: {
   card: Decidable;
   advice: Advice;
@@ -529,6 +540,8 @@ export function ReviewCard({
   headingRef: Ref<HTMLHeadingElement>;
   onCommand: (c: KeyCommand) => void;
   onChoose: (c: Choice) => void;
+  // A value typed in place of a held one.
+  onEnter: (value: FoundryPropValue) => void;
 }) {
   const { id: ws } = useWorkspace(),
     { id: o } = useOntology();
@@ -538,6 +551,9 @@ export function ReviewCard({
     outcome.kind === "refused" ||
     outcome.kind === "skipped" ||
     outcome.kind === "unconfirmed";
+  // A value held back as unsure, and whose it is.
+  const value = card.kind === "value" ? settleOf(card) : undefined,
+    held = value?.held && { ...value, ...value.held };
   // What marking the name as none of its type's records does, said under
   // the choices and by the button that offers it.
   const noneId = useId();
@@ -572,7 +588,9 @@ export function ReviewCard({
             ? `${docName(card.review.documentId)} names “${cardName(card)}”. Which ${settleOf(card).type} is it?`
             : card.kind === "claim"
               ? `Is this right: ${cardLine(card)}?`
-              : `Which ${settleOf(card).prop} of ${card.review.candidates[0]?.entity?.name ?? `this ${settleOf(card).type}`} is right?`}
+              : held
+                ? `Is ${propValueText(held.values[0]!.value)} the ${held.prop} of ${held.entity.name}?`
+                : `Which ${settleOf(card).prop} of ${card.review.candidates[0]?.entity?.name ?? `this ${settleOf(card).type}`} is right?`}
         </h2>
         <span id={positionId} className="hf-sr-only">
           {position}
@@ -584,7 +602,13 @@ export function ReviewCard({
           {`${plural(card.held.length, "held claim")} ${card.held.length > 1 ? "wait" : "waits"} on it, next.`}
         </p>
       )}
-      {card.kind === "value" && (
+      {held?.table !== undefined && (
+        <p className="rv-card-body">
+          The graph holds {valueText(held.table)} now, which a value chosen here
+          replaces.
+        </p>
+      )}
+      {card.kind === "value" && !held && (
         <div className="rv-card-body">
           {settleOf(card).table !== undefined && (
             <p>The table holds another value; documents state these:</p>
@@ -658,6 +682,15 @@ export function ReviewCard({
           ))}
         </ul>
       )}
+      {!readOnly && open && held && (
+        <EnterValue
+          type={
+            naming.types.get(held.type)?.props.find((p) => p.name === held.prop)
+              ?.type
+          }
+          onEnter={onEnter}
+        />
+      )}
       {!readOnly && open && none && (
         <p id={noneId} className="on-muted rv-none">
           {none}
@@ -682,6 +715,12 @@ export function ReviewCard({
           {!statesScore(advice) && (
             <Score confidence={card.review.confidence} />
           )}
+          <HeldHow review={card.review} />
+        </div>
+      )}
+      {held && (
+        <div className="rv-card-body rv-card-detail">
+          <Score confidence={card.review.confidence} />
           <HeldHow review={card.review} />
         </div>
       )}

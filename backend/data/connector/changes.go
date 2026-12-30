@@ -227,6 +227,36 @@ type ColumnWriter interface {
 	Columns(table string, columns []Column)
 }
 
+// FullReadTeller is a ChangeWriter that says which tables their sync reads
+// in full once Changes returns, whatever it writes of them: those due for a
+// reconcile, and new ones. A kind may then ask its source for none of such a
+// table's changes, as long as the cursor it returns starts that table's next
+// read no later than it would have.
+type FullReadTeller interface {
+	ReadsInFull(table string) bool
+}
+
+// readsInFull reports a table w's sync reads in full anyway (FullReadTeller).
+func readsInFull(w ChangeWriter, table string) bool {
+	teller, ok := w.(FullReadTeller)
+	return ok && teller.ReadsInFull(table)
+}
+
+// CoverageChangeWriter is a ChangeWriter that a kind tells the days a change
+// read or a Window asked its source for every row of, as CoverageWriter: only
+// when it asked for all of those days again, or for every row new in them.
+type CoverageChangeWriter interface {
+	Covers(table string, from, through time.Time)
+}
+
+// coversChanges tells w the days of table a read asked for where w takes
+// them (CoverageChangeWriter).
+func coversChanges(w ChangeWriter, table string, from, through time.Time) {
+	if c, ok := w.(CoverageChangeWriter); ok {
+		c.Covers(table, from, through)
+	}
+}
+
 // deleteVersion deletes key as of version where w can compare versions.
 func deleteVersion(w ChangeWriter, table string, key map[string]any, version any) error {
 	if vw, ok := w.(VersionedWriter); ok {
@@ -306,6 +336,16 @@ type KeylessFollower interface {
 	FollowsKeyless()
 }
 
+// NewTableFollower is a ChangeReader whose Changes takes a table the cursor
+// doesn't know into the cursor it returns, which then covers every change to
+// that table since before Changes returned, and still follows the others. So
+// a table added to a connection is read in full alone, after the change
+// read. A new table of any other kind makes the sync read every one in full.
+type NewTableFollower interface {
+	ChangeReader
+	FollowsNewTables()
+}
+
 // Releaser is a kind that holds something on the source between change
 // reads, such as a replication slot, and must give it up when the connector
 // stops following changes.
@@ -382,15 +422,24 @@ func FullReadTries(cursor json.RawMessage) map[string]FullReadTry {
 // KeepFullReadTries is cursor, a JSON object or none, keeping tries in
 // place of those it keeps. One left with nothing else is no cursor.
 func KeepFullReadTries(cursor json.RawMessage, tries map[string]FullReadTry) json.RawMessage {
+	if len(tries) == 0 {
+		return keepField(cursor, fullReadTries, nil)
+	}
+	return keepField(cursor, fullReadTries, encodeJSON(tries))
+}
+
+// keepField is cursor, a JSON object or none, with value as its field name,
+// or without the field for a nil value. One left with nothing is no cursor.
+func keepField(cursor json.RawMessage, name string, value json.RawMessage) json.RawMessage {
 	fields := map[string]json.RawMessage{}
 	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
 		return cursor
 	}
-	_, kept := fields[fullReadTries]
-	delete(fields, fullReadTries)
+	_, kept := fields[name]
+	delete(fields, name)
 	switch {
-	case len(tries) > 0:
-		fields[fullReadTries] = encodeJSON(tries)
+	case value != nil:
+		fields[name] = value
 	case !kept:
 		return cursor
 	case len(fields) == 0:
@@ -454,19 +503,42 @@ func FullReadResumeOf(cursor json.RawMessage) *FullReadResume {
 // KeepFullReadResume is cursor, a JSON object or none, keeping resume in
 // place of what it keeps. One left with nothing else is no cursor.
 func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.RawMessage {
-	fields := map[string]json.RawMessage{}
-	if len(cursor) > 0 && json.Unmarshal(cursor, &fields) != nil {
-		return cursor
+	if resume == nil {
+		return keepField(cursor, fullReadResume, nil)
 	}
-	_, kept := fields[fullReadResume]
-	delete(fields, fullReadResume)
-	switch {
-	case resume != nil:
-		fields[fullReadResume] = encodeJSON(resume)
-	case !kept:
-		return cursor
-	case len(fields) == 0:
+	return keepField(cursor, fullReadResume, encodeJSON(resume))
+}
+
+// FullReadPart is what an attempt read of a table before it failed
+// (PartKeeper): the sync, the table, the object that holds the rows and the
+// kind's note of them. The sweep deletes the object after a while.
+type FullReadPart struct {
+	SyncID string          `json:"sync_id"`
+	Table  string          `json:"table"`
+	Key    string          `json:"key"`
+	Note   json.RawMessage `json:"note"`
+}
+
+// fullReadPart is the field of a change cursor that holds it. A kind's own
+// cursor never uses the name, and ignores it.
+const fullReadPart = "full_read_part"
+
+// FullReadPartOf is the part of a table cursor keeps, if any.
+func FullReadPartOf(cursor json.RawMessage) *FullReadPart {
+	var c struct {
+		Part *FullReadPart `json:"full_read_part"`
+	}
+	if json.Unmarshal(cursor, &c) != nil {
 		return nil
 	}
-	return encodeJSON(fields)
+	return c.Part
+}
+
+// KeepFullReadPart is cursor, a JSON object or none, keeping part in place
+// of the one it keeps. One left with nothing else is no cursor.
+func KeepFullReadPart(cursor json.RawMessage, part *FullReadPart) json.RawMessage {
+	if part == nil {
+		return keepField(cursor, fullReadPart, nil)
+	}
+	return keepField(cursor, fullReadPart, encodeJSON(part))
 }

@@ -16,7 +16,10 @@
 //     and is a card of its own once the name is decided. One no approval
 //     writes (read two ways at its place, or a conflict on a link that
 //     holds many values) is in the pool lane, for spot checks only;
-//   - a value (kind prop): a property documents state differently.
+//   - a value (kind prop): a property documents state differently, or one
+//     value a verifier doubted, each on its own. One decision of the property
+//     closes all its cards; a rejection closes the one value it says is
+//     wrong.
 //
 // Cards go by facts written per decision (PerDecision), then facts, then
 // held claims before names before values (KindOrder), then an order drawn
@@ -43,7 +46,7 @@ const (
 	// Version is the builder's version. A load whose last full pass ran an
 	// older one is indexed again from scratch; raise it whenever Build would
 	// make other cards of the same graph.
-	Version = 1
+	Version = 2
 	// FullPassEvery is how soon after a load's last full pass another may
 	// start, but for a load never indexed or indexed by an older Version.
 	FullPassEvery = time.Hour
@@ -141,6 +144,13 @@ func StatementHash(link, stored string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// HeldValueHash binds a rejection of a held value to what a person read:
+// whose value it is and which claim states it (store/model
+// FoundryHeldValue.Hash).
+func HeldValueHash(ty, entityKey, prop, claimKey string) string {
+	return StatementHash(ty+"\x1f"+entityKey+"\x1f"+prop, claimKey)
+}
+
 // ID is a card's id: the SHA-256 of its decision's identity.
 type ID [32]byte
 
@@ -160,6 +170,12 @@ func NameID(ty, docID, normName string) ID { return cardID("name", ty, docID, no
 // cards of the load (one decision settles both).
 func ValueID(docID, ty, entityKey, prop string) ID {
 	return cardID("prop", docID, ty, entityKey, prop)
+}
+
+// HeldValueID is the id of a card of a value held back: its document, place
+// and claim key, as a claim of one document reads one value of one property.
+func HeldValueID(docID string, section, start, end uint32, claimKey string) ID {
+	return cardID("value", docID, section, start, end, claimKey)
 }
 
 // ClaimID is a held claim's id: its document, place and claim key.

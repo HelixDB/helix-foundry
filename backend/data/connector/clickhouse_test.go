@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -679,6 +680,37 @@ func TestClickHouseSync(t *testing.T) {
 			t.Fatalf("Sync = %v, reads = %+v", err, f.reads)
 		}
 	})
+	t.Run("asks again when the connection drops before the answer", func(t *testing.T) {
+		noBackoff(t)
+		f := shopClickHouse()
+		f.t = t
+		var mu sync.Mutex
+		dropped := map[string]bool{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			statement, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			first := !dropped[string(statement)]
+			dropped[string(statement)] = true
+			mu.Unlock()
+			if first {
+				panic(http.ErrAbortHandler)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(statement))
+			f.handler(w, r)
+		}))
+		t.Cleanup(server.Close)
+		u, _ := url.Parse(server.URL)
+		k := &clickhouseKind{guard: Guard{AllowPrivate: true}}
+		src := chSource(t, k, map[string]any{"host": u.Hostname(), "port": u.Port(), "user": "reader", "disable_tls": true}, nil)
+		d, err := k.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var w mysqlRawRows
+		if _, err := k.Sync(ctx, src, d.Tables[1], &w); err != nil || len(w.rows) != 1 || string(w.rows[0]) != f.rows["shop.orders"][0] {
+			t.Fatalf("rows = %s, %v", w.rows, err)
+		}
+	})
 	t.Run("reads a view as it is, and a materialized view as its inner table", func(t *testing.T) {
 		f := viewsClickHouse()
 		k, settings := f.serve(t)
@@ -860,6 +892,11 @@ func TestClickHouseChanges(t *testing.T) {
 		got := cursorOf(t, next)
 		if got.Tables["shop.orders"].After != f.now || got.Tables["shop.events"].After != "7" {
 			t.Fatalf("next = %+v", got)
+		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, r, src, tables, prev); got != string(next) || len(f.reads) != 2 {
+			t.Fatalf("read in full: next = %s, reads = %+v", got, f.reads)
 		}
 	})
 	t.Run("a date cursor reads from the day before, and an empty integer cursor every row", func(t *testing.T) {

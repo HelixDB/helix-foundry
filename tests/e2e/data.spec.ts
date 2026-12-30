@@ -2779,6 +2779,7 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
     "payments_balances: the store doesn't use Shopify Payments",
+    "payments_balance_history: the store doesn't use Shopify Payments",
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",

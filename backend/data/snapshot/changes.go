@@ -183,6 +183,9 @@ func Download(ctx context.Context, store Store, key, dir string) (string, error)
 	return f.Name(), nil
 }
 
+// EachRow calls fn with every row of the snapshot in path, as stored.
+func EachRow(path string, fn func(row []byte) error) error { return eachLine(path, fn) }
+
 // eachLine calls fn with every line of a gzipped NDJSON file, without its newline.
 func eachLine(path string, fn func(line []byte) error) error {
 	f, err := os.Open(path)

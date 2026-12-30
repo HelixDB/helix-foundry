@@ -205,6 +205,7 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			if err != nil {
 				return nil, err
 			}
+			coversChanges(w, table.Name, from, to)
 			next.Tables[table.Name] = amazonTableCursor{At: to, Read: at.Read}
 		case amazonRecent:
 			read := at.Read
@@ -256,6 +257,8 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			done := amazonTableCursor{At: timeCursor(now), Read: read}
 			if len(r.unread) > 0 {
 				done.Unread = r.unread[0].Start // the oldest: they are read in order
+			} else if first, last, ok := r.asked(t, since, now); ok {
+				coversChanges(w, table.Name, first, last)
 			}
 			next.Tables[table.Name] = done
 		case amazonNewReports:

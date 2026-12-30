@@ -44,9 +44,11 @@ type store interface {
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error
+	SetConnectorTableCoverage(ctx context.Context, t *model.ConnectorTable, syncID, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
+	KeepConnectorReadPart(ctx context.Context, workspaceID, connectorID string, generation int, cursor json.RawMessage, s3Key, syncID, workerID string) error
 	SourceAudienceRead(ctx context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error)
 	ReplaceSourceAudiences(ctx context.Context, workspaceID, connectorID string, readAt time.Time, a connector.Audiences) error
 	RecordSourceAudienceProblem(ctx context.Context, workspaceID, connectorID string, at time.Time, problem string) error
@@ -365,10 +367,12 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
-	r := &run{s: s, sync: sync, kind: kind, src: *src, previous: previous, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	r := &run{s: s, sync: sync, connector: c, cursor: c.ChangeCursor, generation: *res.AccountGeneration, kind: kind, src: *src, previous: previous,
+		progress: &progress{ctx: ctx, s: s, sync: sync}}
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
+	ctx = connector.WithStaging(ctx, r.progress)
 	if wr, ok := kind.(connector.WindowReader); ok {
 		scope, err := wr.Scope(*src)
 		if err != nil {
@@ -468,6 +472,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	// only way to see them, so the plan's capture methods don't apply.
 	pushed, isPushed := kind.(connector.Pushed)
 	_, keyless := kind.(connector.KeylessFollower)
+	_, takesNew := kind.(connector.NewTableFollower)
 	followed := map[string]bool{}
 	// reconcile are the followed tables a change read reads in full (reconcileDue).
 	reconcile := map[string]bool{}
@@ -492,23 +497,23 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	}
 	r.followed, r.unpublished = followed, unpublished
 	cursor := c.ChangeCursor
+	r.prior = c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
-	r.prior, r.generation = c.ChangeCursor, *res.AccountGeneration
-	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, isPushed) == model.ConnectorSyncChanges {
+	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, takesNew, isPushed) == model.ConnectorSyncChanges {
 		next, err := r.readChanges(ctx, reader, tables, followed, reconcile, c.ChangeCursor)
 		switch {
 		case errors.Is(err, connector.ErrCursorExpired):
 			expired = err
 		case err != nil:
-			return r.result(res), err
+			return r.result(res), r.tablesLeft(err, tables)
 		default:
 			cursor, res.Mode = next, model.ConnectorSyncChanges
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
-			return r.result(res), err
+			return r.result(res), r.tablesLeft(err, tables)
 		}
 		cursor = connector.KeepLastReset(cursor, c.ChangeCursor, expired)
 		// A kind that reads one read behind keeps the bound of the cursor
@@ -523,9 +528,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		// before the worker would read them again.
 		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
 		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
-			if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration,
-				connector.KeepFullReadTries(r.prior, r.tries), sync.ID, leaseOwner(sync)); err != nil {
-				return r.result(res), published(err, "store the change cursor")
+			if err := r.storeCursor(ctx, connector.KeepFullReadTries(r.prior, r.tries), "store the change cursor"); err != nil {
+				return r.result(res), err
 			}
 			failure.TablesFailed = true
 		}
@@ -576,8 +580,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			}
 		}
 	}
-	if err := s.DB.UpdateConnectorCursor(ctx, c.ID, *res.AccountGeneration, cursor, sync.ID, leaseOwner(sync)); err != nil {
-		return r.result(res), published(err, "store the change cursor")
+	if err := r.storeCursor(ctx, cursor, "store the change cursor"); err != nil {
+		return r.result(res), err
 	}
 	res = r.result(res)
 	if len(res.Changed) > 0 && s.Refresh != nil {
@@ -716,11 +720,15 @@ type run struct {
 	followed map[string]bool
 	// unpublished are those it follows once a full read has stored them.
 	unpublished map[string]bool
-	// prior is the connector's cursor before a full read, under generation,
-	// and resumed the followed tables an earlier attempt read, kept now.
-	prior      json.RawMessage
+	// connector is as the sync loaded it, and cursor its change cursor as
+	// stored now, under generation (storeCursor).
+	connector  *model.Connector
+	cursor     json.RawMessage
 	generation int
-	resumed    map[string]bool
+	// prior is the connector's cursor as a full read begins, and resumed the
+	// followed tables an earlier attempt read, kept now.
+	prior   json.RawMessage
+	resumed map[string]bool
 	// spacer is the kind when it spaces its tables' full reads and the plan
 	// follows changes, else nil. tried are the full reads that failed as the
 	// connector's cursor keeps them, and tries those the next cursor keeps:
@@ -731,6 +739,17 @@ type run struct {
 	progress *progress
 	// settle becomes Result.Settled.
 	settle []string
+}
+
+// storeCursor stores cursor as the connector's change cursor, with the
+// documents its syncs missed. what says what for, in an error.
+func (r *run) storeCursor(ctx context.Context, cursor json.RawMessage, what string) error {
+	r.cursor = cursor
+	if err := r.s.DB.UpdateConnectorCursor(ctx, r.sync.ConnectorID, r.generation, connector.KeepMissedDocuments(cursor, r.docs.missed),
+		r.sync.ID, leaseOwner(r.sync)); err != nil {
+		return published(err, what)
+	}
+	return nil
 }
 
 func (r *run) result(res Result) Result {

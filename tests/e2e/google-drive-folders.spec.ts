@@ -12,7 +12,8 @@ import {
 // folder the user can't read refused by name, the files of the folders
 // named and those under them read, and an edit that keeps them, or changes
 // or turns them off, saying it reads Drive again in full and what that
-// takes out or brings in. The mock's Drive holds
+// takes out or brings in; and a PDF set for each folder, on in a new
+// connection, with what an edit of it does to ontologies. The mock's Drive holds
 // Sales (Deals under it) and Board, and a third of the Docs is in each.
 
 // A sync runs about 2.5 s in the mock, and the page polls every 1.5 s.
@@ -68,6 +69,20 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
   await folders.fill(
     `https://drive.google.com/drive/u/0/folders/${SALES}\n${SALES}`,
   );
+  // Each folder has a PDF set of its own, for up to 16 folders.
+  const pdfSets = form.getByRole("checkbox", {
+    name: /A PDF set for each folder/,
+  });
+  await expect(pdfSets).toBeChecked();
+  const named = await folders.inputValue();
+  await folders.fill(
+    Array.from({ length: 17 }, (_, i) => `1folder${i}`).join("\n"),
+  );
+  await expect(form.getByText(/You named 17 folders/)).toHaveText(
+    "You named 17 folders, and at most 16 can have a PDF set each. Name fewer, or turn off A PDF set for each folder.",
+  );
+  await folders.fill(named);
+  await expect(form.getByText(/You named/)).toHaveCount(0);
   await form.getByRole("button", { name: "Test connection" }).click();
   await form.getByRole("button", { name: "Connect and sync" }).click();
 
@@ -75,11 +90,19 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
     page.getByRole("heading", { level: 1, name: "Google Workspace" }),
   ).toBeVisible();
   await expect(detail(page, "Drive folders")).toHaveText(SALES);
+  await expect(detail(page, "PDF sets")).toHaveText(
+    "One for each Drive folder",
+  );
   await expect(
     page
       .getByRole("region", { name: "Documents" })
       .getByRole("listitem", { name: "Docs" }),
   ).toContainText("10 documents", SYNCED);
+  await expect(
+    page
+      .getByRole("region", { name: "Documents" })
+      .getByRole("listitem", { name: "PDFs in Sales" }),
+  ).toBeVisible();
 
   // An edit keeps the folders; turning them off reads every file again,
   // in full, which the form says before it saves.
@@ -92,6 +115,18 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
   await expect(edit.getByText(/Saving reads Drive again in full/)).toHaveCount(
     0,
   );
+  // One PDFs set again moves the PDFs, which ontologies must be told of.
+  const perFolder = edit.getByRole("checkbox", {
+    name: /A PDF set for each folder/,
+  });
+  await expect(perFolder).toBeChecked();
+  await expect(edit.getByText(/Saving moves/)).toHaveCount(0);
+  await perFolder.uncheck();
+  await expect(edit.getByText(/Saving moves/)).toHaveText(
+    "Saving moves this connection’s PDFs out of the folders’ sets and into its one PDFs set. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the PDFs set. Anyone given only a folder’s set in Settings › Access needs the PDFs set too.",
+  );
+  await perFolder.check();
+  await expect(edit.getByText(/Saving moves/)).toHaveCount(0);
   // Another folder narrows what it reads; none widens it.
   await edit
     .getByRole("textbox", { name: /^Drive folders/ })
@@ -127,4 +162,17 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
       .getByRole("region", { name: "Documents" })
       .getByRole("listitem", { name: "Docs" }),
   ).toContainText("14 documents", SYNCED);
+
+  // A connection with one PDFs set keeps it until someone turns this on.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await edit
+    .getByRole("checkbox", { name: /Only these Drive folders/ })
+    .check();
+  await expect(perFolder).not.toBeChecked();
+  await expect(edit.getByText(/Saving moves/)).toHaveCount(0);
+  await perFolder.check();
+  await expect(edit.getByText(/Saving moves/)).toHaveText(
+    "Saving moves this connection’s PDFs out of its PDFs set and into a new set for each folder. Ontologies that read these PDFs lose them when they next load or refresh, until you draft a version that reads the new sets. Anyone given only the PDFs set in Settings › Access needs the new ones too.",
+  );
 });

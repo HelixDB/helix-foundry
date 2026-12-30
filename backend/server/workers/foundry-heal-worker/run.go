@@ -200,9 +200,9 @@ func (r *runner) audit(ctx context.Context, due model.FoundryHealDue, runID stri
 	if err := json.Unmarshal(version.Definition, &def); err != nil || version.Format != model.OntologyFormatAgentBundle {
 		return a, fmt.Errorf("the load's version is not an ontology agent draft: %v", err)
 	}
-	// A load's ingest report is its load job's, whose id is the load's.
+	// A load's ingest report is its last load job's.
 	var rows *engine.AuditRows
-	switch job, err := r.db.GetFoundryGraphJob(ctx, due.OntologyID, load.ID); {
+	switch job, err := r.db.GetFoundryLoadJob(ctx, due.OntologyID, load.ID); {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
 		return a, fmt.Errorf("read the load's job: %w", err)

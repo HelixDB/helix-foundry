@@ -87,8 +87,9 @@ func (s *mysqlDB) UpdateConnector(ctx context.Context, workspaceID, id string, u
 
 // updateConnector applies update to a live connector of the workspace
 // (ErrNotFound otherwise), staging the call's audit event with it. New
-// settings null the change cursor when nullCursor says so; pushed, when
-// set, is stored too.
+// settings null the change cursor when nullCursor says so, but for those
+// that only add tables to the stored ones (ConnectorUpdate.AddsTablesTo);
+// pushed, when set, is stored too.
 func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, update model.ConnectorUpdate, nullCursor bool,
 	pushed *bool) error {
 	var assignments []string
@@ -98,13 +99,18 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 		args = append(args, *update.Name)
 	}
 	if update.Config != nil {
-		assignments = append(assignments, "config=CAST(? AS JSON)", "secret_ciphertext=?", "secret_key_id=?", "secret_hint=?")
-		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
-		if nullCursor {
+		if was := update.AddsTablesTo; nullCursor && was != nil {
+			// Ahead of config and excluded_tables, whose stored values it
+			// compares: MySQL sets columns in the order written.
+			assignments = append(assignments, "change_cursor=IF(config=CAST(? AS JSON) AND excluded_tables <=> CAST(? AS JSON), change_cursor, NULL)")
+			args = append(args, string(was.Config), excludedTablesJSON(was.ExcludedTables))
+		} else if nullCursor {
 			// New settings may point elsewhere, so the change cursor no longer applies. What the stored rows
 			// lack still does until they are read again; the patch drops the field the cursor doesn't hold.
 			assignments = append(assignments, "change_cursor=CASE WHEN JSON_CONTAINS_PATH(change_cursor, 'one', '$.full_read_floors', '$.open_gaps') THEN JSON_MERGE_PATCH('{}', JSON_OBJECT('full_read_floors', JSON_EXTRACT(change_cursor, '$.full_read_floors'), 'open_gaps', JSON_EXTRACT(change_cursor, '$.open_gaps'))) ELSE NULL END")
 		}
+		assignments = append(assignments, "config=CAST(? AS JSON)", "secret_ciphertext=?", "secret_key_id=?", "secret_hint=?")
+		args = append(args, string(update.Config), update.SecretCiphertext, update.SecretKeyID, update.SecretHint)
 	}
 	if update.ExcludedTables != nil {
 		assignments = append(assignments, "excluded_tables=CAST(? AS JSON)")
@@ -471,16 +477,34 @@ VALUES (?, ?, ?, 'queued', 1, ?, 'changes')`, id.New(), c.id, c.workspaceID, str
 // full, when the identity changed).
 func (s *mysqlDB) UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error {
 	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		var value any
-		if cursor != nil {
-			value = string(cursor)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE connectors SET change_cursor=CAST(? AS JSON) WHERE id=? AND account_generation=?`,
-			value, connectorID, generation); err != nil {
-			return fmt.Errorf("update connector %s cursor: %w", connectorID, err)
-		}
-		return nil
+		return updateConnectorCursor(ctx, tx, connectorID, generation, cursor)
 	})
+}
+
+// KeepConnectorReadPart stores cursor as UpdateConnectorCursor does, one that
+// names the object at s3Key, what a failed read of a table left for the
+// sync's next attempt (connector.FullReadPart), and records the object for
+// the sweep to delete once the grace has passed, whatever becomes of the sync.
+func (s *mysqlDB) KeepConnectorReadPart(ctx context.Context, workspaceID, connectorID string, generation int, cursor json.RawMessage,
+	s3Key, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		if err := updateConnectorCursor(ctx, tx, connectorID, generation, cursor); err != nil {
+			return err
+		}
+		return recordReplacedSnapshot(ctx, tx, workspaceID, connectorID, s3Key)
+	})
+}
+
+func updateConnectorCursor(ctx context.Context, tx *sql.Tx, connectorID string, generation int, cursor json.RawMessage) error {
+	var value any
+	if cursor != nil {
+		value = string(cursor)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE connectors SET change_cursor=CAST(? AS JSON) WHERE id=? AND account_generation=?`,
+		value, connectorID, generation); err != nil {
+		return fmt.Errorf("update connector %s cursor: %w", connectorID, err)
+	}
+	return nil
 }
 
 // ListStrandedConnectorCursors lists connectors of kinds whose change cursor

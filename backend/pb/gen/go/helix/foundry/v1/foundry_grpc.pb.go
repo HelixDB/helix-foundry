@@ -104,6 +104,7 @@ const (
 	FoundryService_SetCurrentFoundryLoad_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetCurrentFoundryLoad"
 	FoundryService_DeleteFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/DeleteFoundryLoad"
 	FoundryService_CancelFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CancelFoundryLoad"
+	FoundryService_RetryFoundryLoad_FullMethodName                      = "/helix.foundry.v1.FoundryService/RetryFoundryLoad"
 	FoundryService_ReloadFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/ReloadFoundryLoad"
 	FoundryService_StopFoundryLoadEnrichment_FullMethodName             = "/helix.foundry.v1.FoundryService/StopFoundryLoadEnrichment"
 	FoundryService_ReadFoundryGraph_FullMethodName                      = "/helix.foundry.v1.FoundryService/ReadFoundryGraph"
@@ -426,6 +427,7 @@ type FoundryServiceClient interface {
 	SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	RetryFoundryLoad(ctx context.Context, in *RetryFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
 	// behind foundry.graph.remap_in_place): brings subgraphs of the current
 	// load up to date in place.
@@ -1694,6 +1696,16 @@ func (c *foundryServiceClient) CancelFoundryLoad(ctx context.Context, in *Cancel
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryLoadResponse)
 	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) RetryFoundryLoad(ctx context.Context, in *RetryFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_RetryFoundryLoad_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -3109,6 +3121,7 @@ type FoundryServiceServer interface {
 	SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error)
 	CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error)
+	RetryFoundryLoad(context.Context, *RetryFoundryLoadRequest) (*FoundryLoadResponse, error)
 	// Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
 	// behind foundry.graph.remap_in_place): brings subgraphs of the current
 	// load up to date in place.
@@ -3793,6 +3806,9 @@ func (UnimplementedFoundryServiceServer) DeleteFoundryLoad(context.Context, *Del
 }
 func (UnimplementedFoundryServiceServer) CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) RetryFoundryLoad(context.Context, *RetryFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RetryFoundryLoad not implemented")
 }
 func (UnimplementedFoundryServiceServer) ReloadFoundryLoad(context.Context, *ReloadFoundryLoadRequest) (*FoundryLoadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReloadFoundryLoad not implemented")
@@ -5685,6 +5701,24 @@ func _FoundryService_CancelFoundryLoad_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, req.(*CancelFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_RetryFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).RetryFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_RetryFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).RetryFoundryLoad(ctx, req.(*RetryFoundryLoadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -8209,6 +8243,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelFoundryLoad",
 			Handler:    _FoundryService_CancelFoundryLoad_Handler,
+		},
+		{
+			MethodName: "RetryFoundryLoad",
+			Handler:    _FoundryService_RetryFoundryLoad_Handler,
 		},
 		{
 			MethodName: "ReloadFoundryLoad",

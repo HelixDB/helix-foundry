@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"reflect"
@@ -64,6 +65,10 @@ var tripleWhalePage = 10_000
 // tripleWhalePace keeps a connector under Triple Whale's 600 queries a
 // minute. Tests raise it.
 var tripleWhalePace = rate.Limit(8)
+
+// tripleWhaleInteractiveTimeout bounds a query a person waits on: the site
+// gives up on the answer after 60 seconds. Tests shorten it.
+var tripleWhaleInteractiveTimeout = 30 * time.Second
 
 const (
 	// tripleWhaleDays are the days before a table was sized that a change read reads again.
@@ -329,9 +334,12 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	c := k.client(src, s)
+	c, staging := k.client(src, s), stagingOf(ctx)
 	if err := c.readRange(ctx, first, today,
-		func(table string, row map[string]any) error { return staged[table].write(row) },
+		func(table string, row map[string]any) error {
+			staging.Staged()
+			return staged[table].write(row)
+		},
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
 	}
@@ -392,32 +400,39 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 	}
 	for name, stage := range staged {
+		kept := first
 		if name == "order_costs" || name == "ad_bids" {
 			if err := keepUnwrittenBefore(writers[name], first, "day"); err != nil {
 				return err
 			}
+			kept = time.Time{}
 		}
+		coversKeeping(writers[name], first, today.AddDate(0, 0, -1), kept)
 		if err := stage.buffer.Flush(); err != nil {
 			return err
 		}
 		if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		d := json.NewDecoder(stage.file)
-		d.UseNumber()
-		for {
-			var row map[string]any
-			if err := d.Decode(&row); err == io.EOF {
-				break
-			} else if err != nil {
-				return err
+		if err := staging.Replay(func() error {
+			d := json.NewDecoder(stage.file)
+			d.UseNumber()
+			for {
+				var row map[string]any
+				if err := d.Decode(&row); err == io.EOF {
+					return nil
+				} else if err != nil {
+					return err
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := writers[name].Write(row); err != nil {
+					return err
+				}
 			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := writers[name].Write(row); err != nil {
-				return err
-			}
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -851,16 +866,25 @@ func tripleWhaleNumber(v any) (json.Number, bool) {
 }
 
 // query runs sql over the days first to last (inclusive) for the report
-// what names. Its refusals never carry what Triple Whale answered.
+// what names. One that times out is sent once more, so that a slow query
+// doesn't cost a sync the windows it has read; not where a person waits
+// (Interactive). Its refusals never carry what Triple Whale answered.
 func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql string) ([]map[string]any, error) {
 	body, err := json.Marshal(map[string]any{"shopId": c.s.ShopID, "currency": c.s.Currency, "query": sql,
 		"period": map[string]string{"startDate": first, "endDate": last}})
 	if err != nil {
 		return nil, err
 	}
+	client := c.http
+	_, waiting := ctx.Value(interactiveKey{}).(time.Time)
+	if waiting {
+		short := *client
+		short.Timeout = tripleWhaleInteractiveTimeout
+		client = &short
+	}
 	// The pacer gives up before the deadline does: Triple Whale was never asked.
 	var unpaced error
-	status, header, raw, err := fetchWithHeader(ctx, c.http, func() (*http.Request, error) {
+	build := func() (*http.Request, error) {
 		if unpaced = c.pacer.Wait(ctx); unpaced != nil {
 			return nil, unpaced
 		}
@@ -872,7 +896,16 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 		req.Header.Set("x-api-key", c.key)
 		readOnly(req)
 		return req, nil
-	})
+	}
+	status, header, raw, err := fetchWithHeader(ctx, client, build)
+	var timeout net.Error
+	if !waiting && ctx.Err() == nil && unpaced == nil && errors.As(err, &timeout) && timeout.Timeout() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryBackoff(0, "")):
+			status, header, raw, err = fetchWithHeader(ctx, client, build)
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()

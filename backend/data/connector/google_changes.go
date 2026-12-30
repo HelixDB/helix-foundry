@@ -139,7 +139,8 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if prev.Subject != c.settings.Subject || prev.EventDays != c.settings.EventDays {
 		return nil, fmt.Errorf("the google change cursor was taken as %q with %d days of events: %w", prev.Subject, prev.EventDays, ErrCursorExpired)
 	}
-	if (prev.Folders == nil) != (c.settings.Folders == nil) || prev.Folders != nil && !slices.Equal(prev.Folders.IDs, c.settings.Folders.IDs) {
+	if (prev.Folders == nil) != (c.settings.Folders == nil) || prev.Folders != nil && (!slices.Equal(prev.Folders.IDs, c.settings.Folders.IDs) ||
+		prev.Folders.PDFSetPerFolder != c.settings.Folders.PDFSetPerFolder) {
 		return nil, fmt.Errorf("the google change cursor was taken under another Drive folder scope: %w", ErrCursorExpired)
 	}
 	follow := map[string]bool{}
@@ -151,7 +152,7 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	}
 	next := googleCursor{Version: googleCursorVersion, Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
-		if next.Files, err = c.fileChanges(ctx, prev.Files, w); err != nil {
+		if next.Files, err = c.fileChanges(ctx, prev.Files, MissedDocumentsOf(cursor), w); err != nil {
 			return nil, err
 		}
 	}
@@ -212,7 +213,9 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // PDF grown past googlePDFMaxBytes, loses the document its stream holds, if
 // Drive's version of it changed; a full read leaves it out. So does a file
 // the Transcripts or PDFs stream holds that is no transcript or PDF now
-// (one named .vtt renamed, or either given another type).
+// (one named .vtt renamed, or either given another type), and, when each
+// folder has a PDF set of its own, a PDF moved to another folder's: it
+// leaves the one set and is downloaded into the other.
 //
 // Under a folder scope, a file is in it when its parent is one of the
 // folders the cursor keeps: one outside it, as one moved out of the folders
@@ -242,13 +245,14 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // listings; one whose token Drive gives again puts them back); when a member
 // drive's own settings changed (its restrictions decide which Docs may be
 // downloaded); without a folder scope, when a folder moves to the trash
-// (Drive doesn't say it reports the files in it); under one, as above; and
+// (Drive doesn't say it reports the files in it); under one, as above, and
+// when the folder whose set a PDF belongs to can't be told (place); and
 // when Drive no longer takes a feed's page
 // token. Every feed then takes a new token before that full read, so the
 // next change read replays nothing it already holds. A drive whose token is
 // refused, one the user can't read, keeps none and asks again at each read:
 // still refused, it changes nothing.
-func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor, w ChangeWriter) (*googleFilesCursor, error) {
+func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor, missed MissedDocuments, w ChangeWriter) (*googleFilesCursor, error) {
 	// kept are the folders the scope keeps; nil without a folder scope.
 	var kept map[string]bool
 	var in func(string) bool
@@ -282,6 +286,18 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 			}
 		}
 	}
+	// others are the streams that may hold a document of a file that is of
+	// another stream now, or have missed it.
+	others := []string{googleTranscriptsStream.Name, googleOfficeStream.Name}
+	for _, stream := range c.settings.pdfStreams() {
+		others = append(others, stream.Name)
+	}
+	// has says a stream holds a document of file id, or says it missed one.
+	has := func(stream, id string) bool {
+		_, held := w.Held(stream, id)
+		_, missing := missed[stream][id]
+		return held || missing
+	}
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
 	pending := map[string][]googleDoc{}
@@ -305,12 +321,16 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		if err != nil {
 			return err
 		}
+		if !c.place(doc, f) {
+			reset = "the Drive folder that holds PDF " + id + " can't be told"
+			return errFilesReset
+		}
 		var docs []googleDoc
 		if doc != nil {
 			docs = append(docs, *doc)
 		}
-		for _, stream := range []string{googleTranscriptsStream.Name, googlePDFsStream.Name, googleOfficeStream.Name} {
-			if _, held := w.Held(stream, id); held && (doc == nil || doc.stream != stream) {
+		for _, stream := range others {
+			if has(stream, id) && (doc == nil || doc.stream != stream) {
 				docs = append(docs, googleDoc{stream: stream, id: id, version: googleNotOfStream, withheld: true})
 			}
 		}
@@ -428,7 +448,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	for _, doc := range docs {
 		if !doc.withheld {
 			err = exporter.offer(ctx, doc)
-		} else if _, held := w.Held(doc.stream, doc.id); held && w.Want(doc.stream, doc.id, doc.version) {
+		} else if has(doc.stream, doc.id) && w.Want(doc.stream, doc.id, doc.version) {
 			err = w.Drop(doc.stream, doc.id)
 		}
 		if err != nil {

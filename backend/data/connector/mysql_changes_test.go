@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mysqlChangeLog is a ChangeWriter that records one change read's writes in order.
@@ -204,14 +205,14 @@ func TestMySQLBehind(t *testing.T) {
 	k := &mysqlKind{}
 	// next is Start's cursor: orders by an integer id (behind nothing),
 	// events by a time (the cutoff).
-	next := `{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","highest":"900"}}}`
+	next := `{"version":1,"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","highest":"900"}}}`
 	for _, tc := range []struct{ name, prev, want string }{
 		{"a reconcile starts past the highest of the read before it",
 			`{"tables":{"orders":{"column":"id","after":"700","highest":"800"}}}`,
-			`{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
+			`{"version":1,"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
 		{"a cursor whose table held no value keeps its bound",
 			`{"tables":{"orders":{"column":"id","after":"800"}}}`,
-			`{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
+			`{"version":1,"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
 		{"a bound past the highest (a TRUNCATE) reads every row", `{"tables":{"orders":{"column":"id","highest":"18446744073709551615"}}}`, next},
 		{"a changed column reads every row", `{"tables":{"orders":{"column":"seq","highest":"800"}}}`, next},
 		{"a table new to the cursor reads every row", `{"tables":{"events":{"column":"at","after":"2026-12-08 10:00:00.000000"}}}`, next},
@@ -232,6 +233,112 @@ func TestMySQLBehind(t *testing.T) {
 	// A log cursor is not a cursor-column one: it is kept as it is.
 	if log := `{"cdc":{"position":"p1"}}`; string(k.Behind(json.RawMessage(log), json.RawMessage(next))) != log {
 		t.Fatal("Behind rewrote a log cursor")
+	}
+}
+
+// MySQL writes a BIT into JSON as base64 of its bytes, so the reader asks for
+// its value: true or false for a BIT(1), a number for a wider one.
+func TestMySQLBitColumns(t *testing.T) {
+	ctx := context.Background()
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql")
+	reader := kind.(ChangeReader)
+	database := mysqlFixture(t)
+	seedMySQL(t, database, `CREATE TABLE users (id INT PRIMARY KEY, active BIT(1), plain BIT, flags BIT(8), wide BIT(64), updated_at DATETIME(6) NOT NULL);
+CREATE TABLE keyless (id INT, active BIT(1));
+INSERT INTO users VALUES (1, b'1', b'1', b'101', ~0, '2026-01-01'), (2, b'0', b'0', b'0', 0, '2026-01-01'), (3, NULL, NULL, NULL, NULL, '2026-01-01');
+INSERT INTO keyless VALUES (1, b'1'), (2, b'0');`)
+	src := mysqlSource(t, kind, map[string]any{"database": database, "cursor_columns": map[string]string{"users": "updated_at"}}, "")
+	users := Table{Name: "users", PrimaryKey: []string{"id"}}
+	start, err := reader.Start(ctx, src, []Table{users})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []string{"active", "plain", "flags", "wide"}
+	for key, want := range map[string]string{"[1]": "[true,true,5,18446744073709551615]", "[2]": "[false,false,0,0]", "[3]": "[null,null,null,null]"} {
+		if got := mysqlKeyOf(t, []byte(mysqlFullRead(t, kind, src, "users", "id")[key]), values); got != want {
+			t.Errorf("users %s = %s, want %s", key, got, want)
+		}
+	}
+	keyless := slices.Sorted(maps.Keys(mysqlFullRead(t, kind, src, "keyless", "id", "active")))
+	if want := []string{"[1,true]", "[2,false]"}; !slices.Equal(keyless, want) {
+		t.Errorf("keyless = %v, want %v", keyless, want)
+	}
+	seedMySQL(t, database, `UPDATE users SET active = b'0', updated_at = NOW(6) WHERE id = 1`)
+	log := &mysqlChangeLog{}
+	if _, err := reader.Changes(ctx, src, []Table{users}, start.Cursor, log); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := log.upserts(t, "users", "id")["[1]"], mysqlFullRead(t, kind, src, "users", "id")["[1]"]; got != want {
+		t.Errorf("changed row = %s, full read has %s", got, want)
+	}
+}
+
+// A cursor from before BIT columns were read as values follows rows that hold
+// them as base64 text: each way of following reads the tables with one in
+// full, once, and goes on following the others.
+func TestMySQLCursorBeforeBitValues(t *testing.T) {
+	ctx := context.Background()
+	database := mysqlFixture(t)
+	seedMySQL(t, database, `CREATE TABLE users (id INT PRIMARY KEY, active BIT(1), updated_at DATETIME(6) NOT NULL);
+CREATE TABLE seats (taken BIT(1) PRIMARY KEY, updated_at DATETIME(6) NOT NULL);
+CREATE TABLE plain (id INT PRIMARY KEY, flag TINYINT(1), updated_at DATETIME(6) NOT NULL);
+INSERT INTO users VALUES (1, b'1', '2026-01-01');
+INSERT INTO seats VALUES (b'1', '2026-01-01');
+INSERT INTO plain VALUES (1, 1, '2026-01-01');`)
+	// A change-following read of Vitess connects to the keyspace's primary by name.
+	mysqlRoot(t, "CREATE DATABASE `"+database+"@primary`")
+	t.Cleanup(func() { mysqlRoot(t, "DROP DATABASE `"+database+"@primary`") })
+	tables := []Table{{Name: "users", PrimaryKey: []string{"id"}}, {Name: "seats", PrimaryKey: []string{"taken"}}, {Name: "plain", PrimaryKey: []string{"id"}}}
+	cdc := map[string]any{"database": database, "cdc": map[string]any{"enabled": true}}
+	for _, tc := range []struct {
+		name     string
+		settings map[string]any
+		vtgate   func(DatabaseSettings) *vtgateTarget
+	}{
+		{"cursor column", map[string]any{"database": database,
+			"cursor_columns": map[string]string{"users": "updated_at", "seats": "updated_at", "plain": "updated_at"}}, nil},
+		{"binlog", cdc, nil},
+		{"VStream", cdc, stillVTGate(t, database)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql").(*mysqlKind)
+			k.vtgate = tc.vtgate
+			src := mysqlSource(t, k, tc.settings, fmt.Sprintf("conn_%d", time.Now().UnixNano()))
+			start, err := k.Start(ctx, src, tables)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var old map[string]json.RawMessage
+			if err := json.Unmarshal(start.Cursor, &old); err != nil {
+				t.Fatal(err)
+			}
+			delete(old, "version")
+			log := &mysqlChangeLog{}
+			next, err := k.Changes(ctx, src, tables, mustJSON(t, old), log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Sorted(maps.Keys(log.resets)); !slices.Equal(got, []string{"seats", "users"}) {
+				t.Fatalf("read in full = %v, want seats and users", log.resets)
+			}
+			if len(log.upserts(t, "users", "id")) != 0 {
+				t.Fatal("wrote changes to a table it reads in full")
+			}
+			var status struct{ CDC mysqlCDCStatus }
+			if err := json.Unmarshal(next, &status); err != nil || (tc.name != "cursor column") != strings.Contains(status.CDC.LastReset, "table users was read in full") {
+				t.Fatalf("cursor = %s, want a log's status to say why users was read in full", next)
+			}
+			for _, cursor := range []json.RawMessage{next, start.Cursor} {
+				log := &mysqlChangeLog{}
+				if _, err := k.Changes(ctx, src, tables, cursor, log); err != nil {
+					t.Fatal(err)
+				}
+				// A log read can't turn a BIT key into its row's: seats is always read in full.
+				if len(log.resets) > 1 || len(log.resets) == 1 && log.resets["seats"] != "key type" {
+					t.Fatalf("read in full again = %v from %s", log.resets, cursor)
+				}
+			}
+		})
 	}
 }
 
@@ -290,6 +397,11 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 		}
 		if got := slices.Sorted(maps.Keys(log.upserts(t, "events", "id"))); !slices.Equal(got, []string{"[1]", "[2]"}) {
 			t.Fatalf("upserted keys = %v, want every row once after the full read", got)
+		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, reader, src, []Table{events}, start.Cursor); got != string(next) {
+			t.Fatalf("read in full: next = %s, want %s", got, next)
 		}
 		again := &mysqlChangeLog{}
 		next, err = reader.Changes(ctx, src, []Table{events}, next, again)
