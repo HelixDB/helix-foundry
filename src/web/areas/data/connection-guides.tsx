@@ -706,8 +706,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>read_inventory</code>, <code>read_inventory_purchase_orders</code>
         , <code>read_inventory_transfers</code>,{" "}
         <code>read_inventory_shipments</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code>, <code>read_gift_cards</code> and, for
-        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_discounts</code>, <code>read_gift_cards</code>,{" "}
+        <code>read_gift_card_transactions</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
@@ -757,21 +758,22 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         attribution (and, with <strong>Sales</strong> ticked below, every sale
         by the day it happened); customers; products, variants and inventory;
         purchase orders; inventory transfers with their lines and their
-        shipments’ lines; abandoned checkouts; discounts; gift cards; locations;
-        and Shopify Payments payouts, balance transactions and disputes. The
-        payments_balances table shows the current balance per currency; each
-        sync replaces it. The ShopifyQL <code>daily_sessions</code> table reads
-        complete days in the store’s time zone, starting at Sessions history
-        start (two years back if blank), and counts human sessions with browser
-        activity (Shopify tells bots apart only from 7 October 2025, so earlier
-        days may include them); every sync reads that whole history again.
-        Shopify requires <code>read_reports</code> and Level 2 protected
-        customer data access even though this report reads only aggregate
-        session counts. Foundry doesn’t read fulfillment orders’ lines yet. A
-        table holds up to 2,000,000 rows hosted, and as many as a local
-        install’s <code>foundry.sync.max_rows_per_table</code> allows: sales,
-        then order lines, reach the cap first. Uninstall the app to revoke
-        Foundry’s access.
+        shipments’ lines; abandoned checkouts; discounts; gift cards with their
+        transactions; locations; and Shopify Payments payouts, balance
+        transactions and disputes. The payments_balances table shows the current
+        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        <code>daily_sessions</code> table reads complete days in the store’s
+        time zone, starting at Sessions history start (two years back if blank),
+        and counts human sessions with browser activity (Shopify tells bots
+        apart only from 7 October 2025, so earlier days may include them); every
+        sync reads that whole history again. Shopify requires{" "}
+        <code>read_reports</code> and Level 2 protected customer data access
+        even though this report reads only aggregate session counts. Foundry
+        doesn’t read fulfillment orders’ lines yet. A table holds up to
+        2,000,000 rows hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: sales, then order
+        lines, reach the cap first. Uninstall the app to revoke Foundry’s
+        access.
       </li>
     </ol>
   ),

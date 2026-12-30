@@ -55,8 +55,8 @@ const (
 
 // shopifyLevel is one connection a read follows: its field and fixed
 // arguments, the table its nodes fill and the tables their inline lists
-// fill, what its nodes select besides, its nodes' __typename, and the
-// connections under them.
+// fill, what its nodes select besides, its nodes' __typename (several, spaced,
+// for an interface's), and the connections under them.
 type shopifyLevel struct {
 	field, args, table, typename, sel string
 	lists                             []string
@@ -165,6 +165,9 @@ var shopifyOps = []shopifyOp{
 	// A card's balance moves as it is spent: read in full, and in bulk, as a
 	// paged list ends at 25,000 cards.
 	{name: "gift_cards", bulk: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard", table: "gift_cards"}},
+	{name: shopifyGiftCardTransactions, bulk: true, whole: true, root: &shopifyLevel{field: "giftCards", typename: "GiftCard",
+		children: []*shopifyLevel{{field: "transactions", table: shopifyGiftCardTransactions,
+			typename: "GiftCardCreditTransaction GiftCardDebitTransaction GiftCardCashOutTransaction"}}}},
 	// A payout's summary holds ten amounts: 50 a page keeps a query under
 	// Shopify's cost of 1,000.
 	{name: "payouts", page: 50, path: []string{"shopifyPaymentsAccount"}, since: shopifyAfter("issued_at", shopifyRecent),
@@ -466,8 +469,8 @@ func newShopifyRouter(op shopifyOp, write func(table string, row map[string]any)
 	r := &shopifyRouter{op: op, write: write, byType: map[string]*shopifyLevel{}, under: map[string]string{}, seen: map[string]bool{}}
 	var walk func(l *shopifyLevel)
 	walk = func(l *shopifyLevel) {
-		if l.typename != "" {
-			r.byType[l.typename] = l
+		for _, name := range strings.Fields(l.typename) {
+			r.byType[name] = l
 		}
 		for _, c := range l.children {
 			r.under[c.typename] = "gid://shopify/" + l.typename + "/"

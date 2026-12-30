@@ -318,7 +318,7 @@ func shopifyVisit(which string) []shopifyColumn {
 	return columns
 }
 
-// shopifyNoGiftCards is why gift_cards is unavailable when Shopify denies
+// shopifyNoGiftCards is why the gift card tables are unavailable when Shopify denies
 // them to an app with read_gift_cards.
 const shopifyNoGiftCards = "Shopify doesn't give this app the gift cards: they need read_gift_cards and an app user who may view gift cards"
 
@@ -552,6 +552,10 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("currency_code", "balance.currencyCode"), shopifyBool("enabled", "enabled"), shopifyStr("created_at", "createdAt"),
 			shopifyStr("updated_at", "updatedAt"), shopifyStr("expires_on", "expiresOn"), shopifyStr("deactivated_at", "deactivatedAt"),
 			{name: "order_id", typ: "string", path: "order.id", sel: "order { id }", scope: "read_orders"}}},
+	// What moved each card's balance and when, without the note.
+	{name: shopifyGiftCardTransactions, fks: []ForeignKey{foreignKey("gift_card_id", "gift_cards", "id")},
+		columns: []shopifyColumn{shopifyID, shopifyParent("gift_card_id"), shopifyStr("type", "__typename"), shopifyStr("amount", "amount.amount"),
+			shopifyStr("currency_code", "amount.currencyCode"), shopifyStr("processed_at", "processedAt"), shopifyStr("created_at", "createdAt")}},
 	// One account per store. MoneyV2 has no id, so each currency keys one
 	// row of the current snapshot, even when its amount is zero. No column
 	// says when it was read: every sync would then look like a change.

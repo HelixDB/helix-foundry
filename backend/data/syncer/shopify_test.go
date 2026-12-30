@@ -81,6 +81,12 @@ type shopifyFakeStore struct {
 	// lostShipmentLines are counted by the shipments' bulk reads, though
 	// their files lack them.
 	lostShipmentLines int
+	// giftCards are the transactions of one gift card, JSONL, which grants
+	// the gift card scopes; "" is an app without them, " " a card without any.
+	giftCards string
+	// lostTransactions are counted by the gift cards' bulk reads, though
+	// their files lack them.
+	lostTransactions int
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -211,6 +217,11 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 	case strings.HasPrefix(query, "{ inventoryTransfers"):
 		line(`{"__typename":"InventoryTransfer","id":"gid://shopify/InventoryTransfer/1","totalQuantity":10}`)
 		line(`{"__typename":"InventoryTransferLineItem","id":"gid://shopify/InventoryTransferLineItem/1","totalQuantity":10,"__parentId":"gid://shopify/InventoryTransfer/1"}`)
+	case strings.HasPrefix(query, "{ giftCards"):
+		line(`{"__typename":"GiftCard","id":"gid://shopify/GiftCard/1","balance":{"amount":"20.00","currencyCode":"EUR"}}`)
+		if strings.Contains(query, "transactions") && s.giftCards != " " {
+			line("%s", s.giftCards)
+		}
 	default:
 		t.Errorf("unexpected bulk read %s", query)
 	}
@@ -256,6 +267,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			if s.shipmentLines != "" {
 				data += `,{"handle":"read_inventory_transfers"},{"handle":"read_inventory_shipments"}`
 			}
+			if s.giftCards != "" {
+				data += `,{"handle":"read_gift_cards"},{"handle":"read_gift_card_transactions"}`
+			}
 			data += `]}}`
 		case strings.Contains(q, "shopifyqlQuery"):
 			s.reportQueries++
@@ -282,6 +296,8 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			data = `{"orders":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { abandonedCheckouts"):
 			data = `{"abandonedCheckouts":{"edges":[]}}`
+		case strings.HasPrefix(q, "query Probe { giftCards"):
+			data = `{"giftCards":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { products"):
 			data = `{"products":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
@@ -333,6 +349,9 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 			objects := strings.Count(file, "\n")
 			if strings.Contains(file, `"InventoryShipment"`) {
 				objects += s.lostShipmentLines
+			}
+			if strings.Contains(file, `"GiftCard`) {
+				objects += s.lostTransactions
 			}
 			address := "null"
 			if file != "" {
@@ -1487,6 +1506,61 @@ func TestShopifyShipmentLinesFailAlone(t *testing.T) {
 			alone("sync-5", 4)
 			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
 				t.Fatalf("%s = %v, want %v kept from a file short of one", table, got, held)
+			}
+		})
+	}
+}
+
+// TestShopifyGiftCardTransactionsFailAlone runs a gift card's transactions
+// through the syncer: ones that can't be read keep their last rows while the
+// cards and orders publish, and ones that didn't change leave no change.
+func TestShopifyGiftCardTransactionsFailAlone(t *testing.T) {
+	const table = "gift_card_transactions"
+	const spent = `{"__typename":"GiftCardDebitTransaction","id":"gid://shopify/GiftCardDebitTransaction/2",` +
+		`"amount":{"amount":"-30.00","currencyCode":"EUR"},"__parentId":"gid://shopify/GiftCard/1"}`
+	const unread = `{"__typename":"GiftCardOtherTransaction","id":"gid://shopify/GiftCardOtherTransaction/3","__parentId":"gid://shopify/GiftCard/1"}`
+	for _, code := range []string{"free", "pro"} {
+		t.Run(code, func(t *testing.T) {
+			s := &shopifyFakeStore{orders: map[int]shopifyObject{1: {"#1001", time.Now().Add(-48 * time.Hour)}}, giftCards: unread}
+			f := shopifyFixture(t, code, s)
+			set := func(giftCards string, order int) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.giftCards, s.orders[order] = giftCards, shopifyObject{fmt.Sprint("#100", order), time.Now()}
+			}
+			alone := func(id string, orders int64) {
+				t.Helper()
+				_, err := f.syncer.Run(context.Background(), newSync(id))
+				if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || !strings.Contains(fl.Message, "table "+table) {
+					t.Fatalf("%s: %+v", id, fl)
+				}
+				if got := f.store.tables["orders"].RowCount; got != orders || len(f.snapshotRows(t, "gift_cards")) != 1 {
+					t.Fatalf("%s: orders = %d rows, want %d, and the gift card", id, got, orders)
+				}
+			}
+			alone("sync-1", 1)
+			set(spent, 2)
+			f.run(t, "sync-2")
+			held := f.snapshotRows(t, table)
+			if len(held) != 1 || !strings.Contains(held[0], "gid://shopify/GiftCard/1") {
+				t.Fatalf("%s = %v", table, held)
+			}
+			if res := f.run(t, "sync-3"); slices.Contains(res.Changed, table) {
+				t.Fatalf("the same transactions changed %v", res.Changed)
+			}
+			set(unread, 3)
+			alone("sync-4", 3)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept", table, got, held)
+			}
+			// Every card is in the file, but none of the transactions is.
+			set(" ", 4)
+			s.mu.Lock()
+			s.lostTransactions = 1
+			s.mu.Unlock()
+			alone("sync-5", 4)
+			if got := f.snapshotRows(t, table); !slices.Equal(got, held) {
+				t.Fatalf("%s = %v, want %v kept from a file without them", table, got, held)
 			}
 		})
 	}
