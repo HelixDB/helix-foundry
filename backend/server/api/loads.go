@@ -65,13 +65,8 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	if refusal != "" {
 		return nil, status.Error(codes.FailedPrecondition, refusal)
 	}
-	budget := s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())
-	spent, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, o.WorkspaceID, budget.Since)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "sum graph spend: %v", err)
-	}
-	if spent >= budget.CapMicros {
-		return nil, status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
+	if err := s.loadBudgetLeft(ctx, o.WorkspaceID); err != nil {
+		return nil, err
 	}
 	token := req.GetClientToken()
 	loadID := id.New()
@@ -106,9 +101,24 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	return s.foundryLoadResponse(ctx, o, loadID)
 }
 
+// loadBudgetLeft refuses a load once the workspace has spent its month's
+// budget of them.
+func (s *Service) loadBudgetLeft(ctx context.Context, workspaceID string) error {
+	budget := s.deps.Cfg.Foundry.Graph.MonthBudget(time.Now())
+	spent, err := s.deps.DB.SumFoundryGraphJobSpend(ctx, workspaceID, budget.Since)
+	if err != nil {
+		return status.Errorf(codes.Internal, "sum graph spend: %v", err)
+	}
+	if spent >= budget.CapMicros {
+		return status.Errorf(codes.FailedPrecondition, "the workspace has spent this month's $%.2f of loads", float64(budget.CapMicros)/1e6)
+	}
+	return nil
+}
+
 // replayedFoundryLoad answers a create whose client token already queued
 // job: its load, unless the request differs from what queued it, which is
-// InvalidArgument. Another version always differs, except one that differs
+// InvalidArgument. A job that created no load, one that continues a load,
+// always differs. Another version always differs, except one that differs
 // from the job's only in its subgraphs, which the job may have moved to;
 // staged differs only while the load still shows how it was asked for: a
 // staged load replayed without staged, or a user's load being written or
@@ -117,6 +127,9 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 // returns it.
 func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, job *foundrymodel.FoundryGraphJob,
 	req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	if job.ID != job.LoadID {
+		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another request")
+	}
 	// The job may have moved with its load since it was queued: a version
 	// that differs from it only in its subgraphs is the same version.
 	same, err := s.deps.DB.SameFoundrySplitRoot(ctx, o.ID, job.VersionID, req.GetVersionId())
@@ -185,9 +198,16 @@ func (s *Service) ListFoundryLoads(ctx context.Context, req *foundryv1.ListFound
 	if err != nil {
 		return nil, err
 	}
+	var current *foundrymodel.FoundryLoad
+	for _, l := range loads {
+		if o.CurrentLoadID != nil && l.ID == *o.CurrentLoadID {
+			current = l
+		}
+	}
 	resp := &foundryv1.ListFoundryLoadsResponse{}
 	for _, l := range loads {
 		out := foundryLoadToProto(l, o, jobs[l.ID], steps[l.ID], sources[l.ID], unread[l.ID], rereads)
+		out.Continuable = l.Continuable(jobs[l.ID], current)
 		if err := s.foundryLoadSubgraphs(ctx, o, l, out); err != nil {
 			return nil, err
 		}
@@ -445,6 +465,72 @@ func (s *Service) CancelFoundryLoad(ctx context.Context, req *foundryv1.CancelFo
 	return s.foundryLoadResponse(ctx, o, req.GetId())
 }
 
+// RetryFoundryLoad continues a load that failed or stopped at its budget, in
+// the same load (store.RetryFoundryLoad): a new job, with a budget of its
+// own, that writes what is left of it. The same client token returns the
+// load. Authz has checked the caller may write the database.
+func (s *Service) RetryFoundryLoad(ctx context.Context, req *foundryv1.RetryFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	if !clientTokenTaken(req.GetClientToken()) {
+		return nil, errClientToken
+	}
+	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "id is required")
+	}
+	token := req.GetClientToken()
+	// replayed answers a token that queued a job already: the load it continued.
+	replayed := func(job *foundrymodel.FoundryGraphJob) (*foundryv1.FoundryLoadResponse, error) {
+		if job.LoadID != req.GetId() || job.ID == job.LoadID ||
+			job.Kind != foundrymodel.FoundryGraphJobLoad && job.Kind != foundrymodel.FoundryGraphJobExtract {
+			return nil, status.Error(codes.InvalidArgument, "client_token was already used for another request")
+		}
+		return s.foundryLoadResponse(ctx, o, job.LoadID)
+	}
+	switch existing, err := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token); {
+	case err == nil:
+		return replayed(existing)
+	case !errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Errorf(codes.Internal, "look up load: %v", err)
+	}
+	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, req.GetId())
+	if err != nil {
+		return nil, foundryLoadError("get load", err)
+	}
+	v, err := s.loadOntologyVersion(ctx, o.ID, load.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	refusal, err := engine.LoadRefusal(v)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read ontology version %s: %v", v.ID, err)
+	}
+	if refusal != "" {
+		return nil, status.Error(codes.FailedPrecondition, refusal)
+	}
+	if err := s.loadBudgetLeft(ctx, o.WorkspaceID); err != nil {
+		return nil, err
+	}
+	job := &foundrymodel.FoundryGraphJob{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: load.ID, ClientToken: &token}
+	if userID := actor(ctx).UserID; userID != "" {
+		job.RequestedByUserID = &userID
+	}
+	err = s.deps.DB.RetryFoundryLoad(ctx, job)
+	if errors.Is(err, foundrystore.ErrConflict) {
+		// The same click again may have won the race.
+		if raced, lookupErr := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token); lookupErr == nil {
+			return replayed(raced)
+		}
+		return nil, status.Error(codes.FailedPrecondition, "a load or extract of this ontology is already queued or running")
+	}
+	if err != nil {
+		return nil, foundryLoadError("continue the load", err)
+	}
+	return s.foundryLoadResponse(ctx, o, load.ID)
+}
+
 // foundryLoadError maps a refused change of a load to its status.
 func foundryLoadError(what string, err error) error {
 	var refusal foundrystore.FoundryLoadRefusal
@@ -489,6 +575,14 @@ func (s *Service) foundryLoadResponse(ctx context.Context, o *foundrymodel.Found
 		return nil, err
 	}
 	out := foundryLoadToProto(load, o, jobs[load.ID], steps[load.ID], sources[load.ID], unread[load.ID], rereads)
+	// Only a failed load is compared with the current one.
+	var current *foundrymodel.FoundryLoad
+	if load.Status == foundrymodel.FoundryLoadFailed && o.CurrentLoadID != nil {
+		if current, err = s.deps.DB.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID); err != nil {
+			return nil, status.Errorf(codes.Internal, "get the current load: %v", err)
+		}
+	}
+	out.Continuable = load.Continuable(jobs[load.ID], current)
 	if err := s.foundryLoadSubgraphs(ctx, o, load, out); err != nil {
 		return nil, err
 	}
@@ -524,7 +618,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 // foundryLoadToProto is a load with its newest jobs, the snapshots it holds,
 // its documents the model left unread (rereads: whether Helix may re-read
 // them now, foundryRereads) and, when its version enriches people, its step
-// (nil otherwise).
+// (nil otherwise). Its callers add whether it can be continued.
 func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOntology, jobs foundrymodel.FoundryLoadJobs, step *foundrymodel.FoundryLoadEnrichment,
 	sources []foundrymodel.FoundryLoadSource, unread foundrymodel.FoundryLoadUnread, rereads bool) *foundryv1.FoundryLoad {
 	out := &foundryv1.FoundryLoad{

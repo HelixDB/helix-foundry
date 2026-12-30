@@ -12,6 +12,7 @@ import {
   ListChecks,
   LoaderCircle,
   MoreHorizontal,
+  Play,
   RotateCcw,
   ShieldAlert,
   Trash2,
@@ -83,6 +84,7 @@ import { AskStart } from "./ask-start";
 import { versionFormat } from "./format";
 import {
   LOAD_LIMITS,
+  continueText,
   budgetStopText,
   enrichmentOutcome,
   enrichmentStepText,
@@ -119,6 +121,7 @@ import { ProgressBar, useHeldJob, useLoadJobProgress } from "./job-progress";
 import { Callout } from "./parts";
 import {
   cancelLoad,
+  continueLoad,
   createLoad,
   deleteLoad,
   isLiveJob,
@@ -990,6 +993,91 @@ function CancelLoadDialog({
   );
 }
 
+/**
+ * Confirms continuing a load that failed or stopped at its budget, in the
+ * same load (continueText). Its end may make its version what grantees read,
+ * so a failed one is checked as a load of its version is.
+ */
+function ContinueLoadDialog({
+  load,
+  onClose,
+}: {
+  load: FoundryLoad;
+  onClose: () => void;
+}) {
+  const { id, notify } = useWorkspace(),
+    { id: o } = useOntology(),
+    qc = useQueryClient();
+  const access = useAccessCheck();
+  const [token] = useState(() => crypto.randomUUID()),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (
+        load.status === "failed" &&
+        !(await access.check(
+          { loadVersion: { ontologyId: o, versionId: load.versionId || "" } },
+          `Continue ${loadVersion(load)}`,
+        ))
+      )
+        return;
+      await continueLoad(id, o, load, token);
+      notify(`Continuing ${loadVersion(load)}`);
+      await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <ConfirmDialog
+        title={`Continue ${loadVersion(load)} from ${formatDate(load.createdAt, false)}?`}
+        description={continueText(load)}
+        confirmLabel="Continue"
+        pending={busy}
+        onConfirm={run}
+        onCancel={onClose}
+      >
+        {error && (
+          <p role="alert" className="hf-form-error">
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
+      {access.dialog}
+    </>
+  );
+}
+
+/** Continue on a load's page, for owners and admins, where it is offered. */
+function ContinueButton({
+  load,
+  size = "sm",
+}: {
+  load: FoundryLoad;
+  size?: "sm" | "md";
+}) {
+  const { role } = useWorkspace();
+  const [open, setOpen] = useState(false);
+  if (!canManage(role) || !loadActions(load).resume) return null;
+  return (
+    <>
+      <Button size={size} icon={Play} onClick={() => setOpen(true)}>
+        Continue
+      </Button>
+      {open && (
+        <ContinueLoadDialog load={load} onClose={() => setOpen(false)} />
+      )}
+    </>
+  );
+}
+
 /** On an ontology's overview: the current version isn't loaded yet. */
 export function NotLoaded({ version }: { version: OntologyVersion }) {
   const { id, role } = useWorkspace(),
@@ -1319,6 +1407,7 @@ type Pending =
   | { kind: "delete"; load: FoundryLoad }
   | { kind: "retry"; load: FoundryLoad }
   | { kind: "cancel"; load: FoundryLoad }
+  | { kind: "continue"; load: FoundryLoad }
   | { kind: "promote"; load: FoundryLoad };
 
 export function LoadsSection() {
@@ -1550,6 +1639,7 @@ export function LoadsSection() {
                       remove = manage && can.remove,
                       retry = manage && can.retryDelete,
                       cancel = manage && can.cancel,
+                      resume = manage && can.resume,
                       // A staged load waiting: its cards are read only,
                       // and Delete discards it.
                       isStaged = l.id === staged?.id,
@@ -1568,6 +1658,7 @@ export function LoadsSection() {
                           setCurrent ||
                           remove ||
                           retry ||
+                          resume ||
                           cancel) && (
                           <DropdownMenu
                             label={`More actions for ${loadVersion(l)}`}
@@ -1585,6 +1676,16 @@ export function LoadsSection() {
                               )
                             }
                           >
+                            {resume && (
+                              <MenuItem
+                                icon={Play}
+                                onSelect={() =>
+                                  setPending({ kind: "continue", load: l })
+                                }
+                              >
+                                Continue
+                              </MenuItem>
+                            )}
                             {compare && (
                               <MenuItem
                                 icon={GitCompareArrows}
@@ -1713,6 +1814,12 @@ export function LoadsSection() {
         <CancelLoadDialog
           load={pending.load}
           current={currentLoad}
+          onClose={() => setPending(null)}
+        />
+      )}
+      {pending?.kind === "continue" && (
+        <ContinueLoadDialog
+          load={pending.load}
           onClose={() => setPending(null)}
         />
       )}
@@ -2118,14 +2225,19 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <DatabasePaused
             failure={paused}
             then={
-              // Once queries resume, a load that gave up is loaded again.
-              j.status === "failed" &&
-              version.data?.version?.isCurrent && (
-                <LoadButton
-                  version={version.data.version}
-                  variant="secondary"
-                  label="Load again"
-                />
+              // Once queries resume, a load that gave up goes on, or is
+              // loaded again.
+              j.status === "failed" && (
+                <>
+                  <ContinueButton load={l} size="md" />
+                  {version.data?.version?.isCurrent && (
+                    <LoadButton
+                      version={version.data.version}
+                      variant="secondary"
+                      label="Load again"
+                    />
+                  )}
+                </>
               )
             }
           />
@@ -2168,6 +2280,18 @@ export function LoadPage({ loadId }: { loadId: string }) {
                   variant="secondary"
                   label={`Load v${currentVersion.version} in full`}
                 />
+              ) : l.continuable ? (
+                <span className="on-card-actions">
+                  <ContinueButton load={l} />
+                  {version.data?.version?.isCurrent && (
+                    <LoadButton
+                      version={version.data.version}
+                      size="sm"
+                      variant="secondary"
+                      label="Load again"
+                    />
+                  )}
+                </span>
               ) : (
                 (changed || (l.unread?.documents ?? 0) > 0) &&
                 version.data?.version?.isCurrent && (
@@ -2187,13 +2311,19 @@ export function LoadPage({ loadId }: { loadId: string }) {
             title={loadBadge(l).label}
             text={unread}
             action={
-              l.current && (
-                <ButtonLink
-                  size="sm"
-                  to={paths.ontologyConnections(o, "failed")}
-                >
-                  See what wasn’t read
-                </ButtonLink>
+              (l.current || l.continuable) && (
+                <span className="on-card-actions">
+                  {l.current && (
+                    <ButtonLink
+                      size="sm"
+                      variant="ghost"
+                      to={paths.ontologyConnections(o, "failed")}
+                    >
+                      See what wasn’t read
+                    </ButtonLink>
+                  )}
+                  <ContinueButton load={l} />
+                </span>
               )
             }
           />
@@ -2216,6 +2346,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             tone="muted"
             title="It stopped at the spending cap"
             text={budgetStopText(j)}
+            action={<ContinueButton load={l} />}
           />
         )}
         {j.status === "succeeded" && !unread && (

@@ -150,6 +150,7 @@ const (
 	ActionOntologyPlanRun
 	ActionOntologySubgraphVerified
 	ActionLoadReloaded
+	ActionLoadRetried
 
 	actionCount
 )
@@ -305,6 +306,7 @@ var actionSpecs = [...]actionSpec{
 	ActionOntologyPlanRun:             {"ontology_plan_run", AreaOntology, byAPI, "Confirmed, continued, paused or cancelled a subgraph plan"},
 	ActionOntologySubgraphVerified:    {"ontology_subgraph_verified", AreaOntology, byAPI, "Verified a subgraph"},
 	ActionLoadReloaded:                {"load_reloaded", AreaOntology, byAPI, "Reloaded subgraphs of a load"},
+	ActionLoadRetried:                 {"load_retried", AreaOntology, byAPI, "Continued a load"},
 }
 
 // Every action has a spec: the table is as long as the set.

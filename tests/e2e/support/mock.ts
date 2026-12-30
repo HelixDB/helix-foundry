@@ -90,7 +90,12 @@ export const mock = {
       | "bound"
       | "collides"
       | "not_asked";
-    loadOutcome?: "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+    loadOutcome?:
+      | "succeed"
+      | "fail"
+      | "sources_changed"
+      | "timeout"
+      | "budget_exhausted";
     // By table, the days loads cover of it and where it is short of rows.
     loadCoverage?: Record<
       string,

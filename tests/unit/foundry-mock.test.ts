@@ -2900,7 +2900,7 @@ describe("mock documents and loads", () => {
     expect(unread.jobs[0]).toMatchObject({
       status: "failed",
       error:
-        "none of the load's documents could be read (1 document): the model provider's quota or credit ran out; start a new load to read them",
+        "none of the load's documents could be read (1 document): the model provider's quota or credit ran out; continue this load to read them",
     });
     // A failed load is no one's current load, so the ontology's documents
     // say nothing of it; its unread above carries the class each row keeps.
@@ -2915,6 +2915,156 @@ describe("mock documents and loads", () => {
     const partial = await load("c");
     // Partial, and not current while a ready load is.
     expect(partial).toMatchObject({ status: "partial", current: false });
+  });
+
+  it("continues a failed or partial load in place, as the WFE does", async () => {
+    Object.assign(config, { loadStepMs: 100 });
+    await uploaded("contract.md", CONTRACT);
+    const load = async (token: string) => {
+      const id = (
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_3",
+          clientToken: token,
+        })
+      ).body.load.id;
+      vi.setSystemTime(Date.now() + 10_000);
+      return (await call("GET", `${O}/loads/${id}`)).body.load;
+    };
+    const retry = (id: string, clientToken: string) =>
+      call("POST", `${O}/loads/${id}:retry`, { clientToken });
+    // An uninterrupted load, for what a continued one should end with.
+    const whole = await load("whole");
+    const counts = (id: string) => {
+      const n: Record<string, number> = {};
+      for (const { label } of tenantGraph("ten_acme_contracts")
+        .view(id)
+        .nodes())
+        n[label] = (n[label] || 0) + 1;
+      return n;
+    };
+
+    // Its attempts ran out once its tables were in: what it wrote stays.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const stopped = await load("stopped");
+    expect(stopped).toMatchObject({
+      status: "failed",
+      current: false,
+      continuable: true,
+      jobs: [{ error: expect.stringMatching(/gave up after 5 attempts/) }],
+    });
+    const written = counts(stopped.id);
+    expect(written.Customer).toBeGreaterThan(0);
+
+    Object.assign(config, { loadOutcome: "succeed" });
+    expect(
+      (
+        await call(
+          "POST",
+          `${O}/loads/${stopped.id}:retry`,
+          { clientToken: "go" },
+          "usr_alan",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await retry(stopped.id, "")).status).toBe(400);
+    const again = (await retry(stopped.id, "go")).body.load;
+    expect(again).toMatchObject({ id: stopped.id, status: "writing" });
+    expect(again.continuable).toBeFalsy();
+    expect(again.jobs).toHaveLength(2);
+    expect(again.jobs[0]).toMatchObject({ kind: "load", phase: "documents" });
+    expect(again.jobs[0].id).not.toBe(stopped.id);
+    // The site opens the ontology's last load by this id.
+    expect((await call("GET", O)).body.ontology.lastLoad).toMatchObject({
+      jobId: stopped.id,
+      status: "queued",
+    });
+    // The same click returns it; another, or its token for something else,
+    // starts nothing.
+    expect((await retry(stopped.id, "go")).body.load.jobs).toHaveLength(2);
+    expect(refusal(await retry(stopped.id, "twice"))).toEqual([
+      400,
+      "only a failed or partial load can be continued",
+    ]);
+    for (const reused of [
+      await retry(whole.id, "go"),
+      await retry(stopped.id, "whole"),
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: "go",
+      }),
+    ])
+      expect(refusal(reused)).toEqual([
+        400,
+        "client_token was already used for another request",
+      ]);
+    expect(counts(stopped.id)).toEqual(written);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("GET", `${O}/loads/${stopped.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: true, jobCount: 2 });
+    expect(counts(stopped.id)).toEqual(counts(whole.id));
+
+    // Ready, or failed for good: nothing to continue.
+    expect(refusal(await retry(stopped.id, "ready"))).toEqual([
+      400,
+      "only a failed or partial load can be continued",
+    ]);
+    Object.assign(config, { loadOutcome: "fail" });
+    const refused = await load("refused");
+    expect(refused.continuable).toBeFalsy();
+    expect(refusal(await retry(refused.id, "refused-2"))).toEqual([
+      400,
+      `this load can't be continued; start a new load. It failed with: ${refused.jobs[0].error}`,
+    ]);
+
+    // A failed load another took the place of.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const old = await load("old");
+    Object.assign(config, { loadOutcome: "succeed" });
+    await load("newer");
+    expect(
+      (await call("GET", `${O}/loads/${old.id}`)).body.load.continuable,
+    ).toBeFalsy();
+    expect(refusal(await retry(old.id, "old-2"))).toEqual([
+      400,
+      "a newer load is current, so this one can't be continued; start a new load",
+    ]);
+
+    // A partial one reads the documents its budget left, beside the current
+    // load, whose place it doesn't take.
+    await uploaded("a.txt", Buffer.from("Hooli Inc"));
+    vi.setSystemTime(Date.now() + 10_000);
+    Object.assign(config, { loadOutcome: "budget_exhausted" });
+    const partial = await load("partial");
+    expect(partial).toMatchObject({ status: "partial", continuable: true });
+    Object.assign(config, { loadOutcome: "succeed" });
+    expect((await retry(partial.id, "rest")).body.load).toMatchObject({
+      status: "partial",
+      jobs: [{ kind: "extract", status: "queued" }, { kind: "load" }],
+    });
+    expect(refusal(await retry(partial.id, "rest-2"))).toEqual([
+      400,
+      "a load or extract of this ontology is already queued or running",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("GET", `${O}/loads/${partial.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: false });
+
+    // Cancelling a continued load deletes it, as any load being written.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const last = await load("last");
+    await retry(last.id, "last-2");
+    for (let i = 0; i < 2; i++)
+      expect(
+        (await call("POST", `${O}/loads/${last.id}:cancel`, {})).body.load
+          .status,
+      ).toBe("deleting");
+    expect(refusal(await retry(last.id, "last-3"))).toEqual([
+      400,
+      "this load is being deleted already",
+    ]);
+    expect((await retry("nope", "nope")).status).toBe(404);
   });
 
   it("reads a PDF's text as plain text, records one with no text for good, at no cost, and loads no table file as a document", async () => {

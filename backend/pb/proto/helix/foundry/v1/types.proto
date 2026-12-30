@@ -2834,6 +2834,12 @@ message FoundryLoad {
   // (foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id
   // remaps the load. Unset otherwise, and for a grantee.
   optional string remap_version_id = 20;
+  // Whether RetryFoundryLoad may continue it: it failed for a reason that may
+  // pass and no other load took its place, or it is partial with no job of
+  // its own queued or running. The call checks the rest (its synced tables
+  // are still there, the month's budget, the ontology's live job). False for a
+  // grantee.
+  bool continuable = 21;
 }
 
 // FoundryLoadConnector is how fresh one connector behind a load's tables is:

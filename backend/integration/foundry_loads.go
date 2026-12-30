@@ -395,6 +395,7 @@ func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.Fo
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
 		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
 		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
+		Continuable: load.GetContinuable(),
 	}
 	if load.GetCurrent() {
 		out.Subgraphs, out.SubgraphsCut = FoundryLoadSubgraphs(load.GetSubgraphs())

@@ -11,6 +11,7 @@ import { ApiError } from "@/web/api";
 import {
   LOAD_LIMITS,
   budgetStopText,
+  continueText,
   WORKSPACE_GATES,
   pausedLine,
   workspaceGate,
@@ -56,6 +57,49 @@ import {
 // and what a load of the ontology's database is doing.
 
 const job = (j: Partial<GraphJob>): GraphJob => ({ id: "j", ...j });
+
+describe("continuing a load", () => {
+  const load = (l: Partial<FoundryLoad>): FoundryLoad => ({ id: "l", ...l });
+  it("is offered only where the WFE says so and no job runs", () => {
+    expect(
+      loadActions(load({ status: "failed", continuable: true })).resume,
+    ).toBe(true);
+    expect(
+      loadActions(load({ status: "partial", current: true, continuable: true }))
+        .resume,
+    ).toBe(true);
+    expect(loadActions(load({ status: "failed" })).resume).toBe(false);
+    expect(
+      loadActions(
+        load({
+          status: "partial",
+          continuable: true,
+          jobs: [job({ kind: "extract", status: "queued" })],
+        }),
+      ).resume,
+    ).toBe(false);
+  });
+
+  it("says what a failed load goes on with, and what it becomes", () => {
+    const failed = continueText(load({ status: "failed", origin: "user" }));
+    expect(failed).toContain("What it wrote stays, and only the rest");
+    expect(failed).toContain("as they were when it started");
+    expect(failed).toContain(`$${LOAD_LIMITS.jobUsd} more`);
+    expect(failed).toContain("becomes the current load once it’s ready");
+    expect(
+      continueText(load({ status: "failed", origin: "staged" })),
+    ).toContain("The current load keeps serving until you make this one");
+  });
+
+  it("says what a partial load reads, and whether it serves", () => {
+    const current = continueText(load({ status: "partial", current: true }));
+    expect(current).toContain("reads the documents it didn’t reach");
+    expect(current).toContain("keeps serving meanwhile");
+    expect(continueText(load({ status: "partial" }))).toContain(
+      "The current load keeps serving",
+    );
+  });
+});
 
 describe("databases", () => {
   it("slugs a name for a project or database", () => {
@@ -923,18 +967,21 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadActions(load({}))).toEqual({
       setCurrent: true,
       remove: true,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadActions(load({ status: "failed" }))).toEqual({
       setCurrent: false,
       remove: true,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     // Only a load its load job is writing is cancelled, never the current one.
     const writing = [{ id: "j", kind: "load", status: "running" }] as const;
@@ -945,6 +992,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: true,
+      resume: false,
     });
     expect(
       loadActions(
@@ -982,6 +1030,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: true,
       cancel: false,
+      resume: false,
     });
     // A load whose extract is running is neither made current nor deleted.
     expect(
@@ -993,6 +1042,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadBadge(load({ status: "partial" }))).toEqual({
       status: "stale",

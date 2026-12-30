@@ -330,6 +330,9 @@ export type AnalyticsEvents = {
     reason: "budget" | "sources_changed" | "billing_paused" | "error";
   };
   load_refused: { reason: Refusal };
+  // A failed or partial load continued in place; the WFE refusing it.
+  load_continued: { status: "failed" | "partial" };
+  load_continue_refused: { reason: Refusal };
   // Some subgraphs of the current load reloaded in place (Reload subgraphs,
   // areas/ontology/loads.tsx): how many, and whether at the load's version
   // (`same`) or moving it to the current one (`remap`); how the job ended,

@@ -327,7 +327,9 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 	latest, err := s.deps.DB.GetLatestFoundryGraphJob(ctx, o.ID, foundrymodel.FoundryGraphJobLoad)
 	switch {
 	case err == nil:
-		out.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: latest.ID, Status: string(latest.Status)}
+		// The load's id, which a job that continues it doesn't have: the site
+		// and agents open the load by it.
+		out.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: latest.LoadID, Status: string(latest.Status)}
 		if latest.FinishedAt != nil {
 			out.LastLoad.FinishedAt = timestamppb.New(*latest.FinishedAt)
 		}

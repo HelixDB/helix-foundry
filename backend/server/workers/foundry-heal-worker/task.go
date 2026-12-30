@@ -96,7 +96,7 @@ type healStore interface {
 	ListFoundryHealDocuments(ctx context.Context, loadID, after string, limit int) ([]string, error)
 	FoundryHealLoadChanged(ctx context.Context, runID, ontologyID, loadID string) (bool, error)
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
-	GetFoundryGraphJob(ctx context.Context, ontologyID, id string) (*model.FoundryGraphJob, error)
+	GetFoundryLoadJob(ctx context.Context, ontologyID, loadID string) (*model.FoundryGraphJob, error)
 	ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (bool, error)
 	DueFoundryHealFills(ctx context.Context, limit int) ([]model.FoundryFillDue, error)
 	ClaimFoundryFillCollect(ctx context.Context, fill *model.FoundryHealFill, lease time.Duration) (bool, error)

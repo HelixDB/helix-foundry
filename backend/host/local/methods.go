@@ -152,6 +152,7 @@ var methods = map[string]check{
 	foundry("ReadFoundryGraph"):      checkOntology,
 	foundry("DeleteFoundryLoad"):     checkOntology,
 	foundry("CancelFoundryLoad"):     checkOntology,
+	foundry("RetryFoundryLoad"):      checkOntology,
 	foundry("ReloadFoundryLoad"):     checkOntology,
 
 	foundry("AskFoundryQuestion"):        checkOntology,

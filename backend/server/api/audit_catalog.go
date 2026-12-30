@@ -264,6 +264,8 @@ var auditRecorded = map[string]auditEntry{
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
 	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName: {action: audit.ActionLoadCancelled, durability: afterSuccess,
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
+	foundryv1.FoundryService_RetryFoundryLoad_FullMethodName: {action: audit.ActionLoadRetried, durability: afterSuccess,
+		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rs("load.version")}},
 	// The selection's size is kept, not its names.
 	foundryv1.FoundryService_ReloadFoundryLoad_FullMethodName: {action: audit.ActionLoadReloaded, durability: afterSuccess,
 		resource: audit.ResourceTypeLoad, id: rq("id"), keep: []auditPath{rq("version_id"), rs("load.version")}, count: rq("subgraphs")},

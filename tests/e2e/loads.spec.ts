@@ -71,9 +71,10 @@ test("fails a load the model read no document of, and loads again once it can", 
   await expect(alert).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Failed").first()).toBeVisible();
   await expect(alert).toContainText(
-    "None of the load's documents could be read (1 document): the model provider's quota or credit ran out; start a new load to read them.",
+    "None of the load's documents could be read (1 document): the model provider's quota or credit ran out; continue this load to read them.",
   );
-  await expect(alert.getByRole("button", { name: "Load data" })).toBeVisible();
+  await expect(alert.getByRole("button", { name: "Load again" })).toBeVisible();
+  await expect(alert.getByRole("button", { name: "Continue" })).toBeVisible();
   await expect(page.getByText("Ready", { exact: true })).toHaveCount(0);
 
   await mock.configure({ documentOutcome: "succeed" });
@@ -121,6 +122,49 @@ test("shows the dates a load covers and the months it is short of rows in", asyn
   await expect(rows.nth(2)).toContainText("Jul 1, 2025 to Nov 30, 2025");
   await covered.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("dates-covered.png") });
+});
+
+// A load whose attempts ran out goes on in the same load: Continue on its
+// page and in its row's menu.
+test("continues a failed load in place", async ({ page }) => {
+  await mock.configure({ loadStepMs: 100, loadOutcome: "timeout" });
+  await signIn(page);
+  await makeContractsCurrent(page);
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
+  await page.goto(`${O}#loads`);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Load data" })
+    .first()
+    .click();
+  await page
+    .getByRole("dialog", { name: "Load version 3 into contracts?" })
+    .getByRole("button", { name: "Load" })
+    .click();
+  await expect(page).toHaveURL(/\/loads\/load_/);
+  const id = page.url().split("/").pop()!;
+  const alert = page.getByRole("alert").filter({ hasText: "The load failed" });
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await expect(alert).toContainText("gave up after 5 attempts");
+  await expect(alert.getByRole("button", { name: "Continue" })).toBeVisible();
+
+  await mock.configure({ loadOutcome: "succeed" });
+  await page.goto(`${O}#loads`);
+  await loadRow(page, id)
+    .getByRole("button", { name: "More actions for v3" })
+    .click();
+  await page.getByRole("menuitem", { name: "Continue" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Continue v3 from/ });
+  await expect(dialog).toContainText("What it wrote stays");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.goto(`${O}/loads/${id}`);
+  await expect(page.getByText("Ready", { exact: true }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByText("Current", { exact: true })).toBeVisible();
+  await expect(alert).toHaveCount(0);
 });
 
 test("picks a load: the Explorer, Records, an entity's page and a document's view read it", async ({
