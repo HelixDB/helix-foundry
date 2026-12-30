@@ -87,8 +87,11 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "delete_load", doc: "{load_id}: deletes a ready, partial or failed load that is not current, such as a staged load you won't make current, which frees the one staged slot. " +
 		"The current load, or one a job is writing (cancel_load stops that), is refused."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +
-		"Only document routes (extraction.*), rules, constraints and the People enrichment item are edited; an existing type takes new identifiers and new props that People enrichment, a route or a mapping of the edits fills; " +
+		"Only document routes (extraction.*), rules, constraints and the People enrichment item are changed freely; an existing type takes new identifiers and new props that People enrichment, a route or a mapping of the edits fills; " +
 		"an existing table mapping takes only new props bound to columns its table already has (put the type with the prop too); a new link is the one People enrichment states or one a route reads. " +
+		"For a version of fewer tables, remove their mapping.* items together with everything only they fill (type.*, link.*, relation.*) and every route, rule, constraint and question (cq.*) that refers to what goes, " +
+		"with no model asked: a removal that leaves something referring to it is refused, naming each item to remove in the same batch, so add those and send it again. " +
+		"The version revised stays as it is, and the new one's load reads only the tables left. " +
 		"No new type or table mapping, and no other change to a type, link or mapping: generate_ontology builds those on the current version. " +
 		"Only when the version reads split_available, a partition in place of edits, {version_id, partition, dry_run} with partition {subgraphs: {name: {description, uses, exports}}, homes: {types, relations, rules, constraints}}, " +
 		"splits it into subgraphs and changes nothing else: homes.types names every type's subgraph, uses the subgraphs whose exported types each one sees, exports the types of its own that they see. " +
