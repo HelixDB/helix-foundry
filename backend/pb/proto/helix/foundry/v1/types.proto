@@ -314,6 +314,13 @@ message GoogleDriveFolders {
   // Folder ids, as in a folder's link after /folders/ (a shared drive's id
   // is its top folder's), 1 to 50; repeats are dropped.
   repeated string folder_ids = 1;
+  // Keeps each folder's PDFs in a document set of their own, each with its
+  // own limit, instead of one set for them all; at most 16 folders then. A
+  // PDF is in the set of the nearest folder named that holds it. Turning it
+  // on or off moves the PDFs to other sets, as new documents: an ontology
+  // reads them again once a version of it names those sets. Unset is off for
+  // a new connector, and keeps the stored choice in an update.
+  optional bool pdf_set_per_folder = 2;
 }
 
 // DatabuddyConnectorConfig reads a Databuddy organization's web analytics:

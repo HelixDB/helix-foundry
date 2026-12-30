@@ -200,6 +200,10 @@ type GoogleSettings struct {
 	// nil reads every file the user can open. Left out of the JSON when nil,
 	// so the settings of a connector without it read as before.
 	Folders *GoogleFolders `json:"drive_folders,omitempty"`
+	// FolderNames are the folders' names in Drive, by id, which name their
+	// PDF sets: read by Discover, never given, and kept only when each
+	// folder has one.
+	FolderNames map[string]string `json:"folder_names,omitempty"`
 }
 
 // GoogleFolders are the Drive folders a connector reads the files of, by
@@ -208,6 +212,10 @@ type GoogleSettings struct {
 // nothing or, worse, everything.
 type GoogleFolders struct {
 	IDs []string `json:"folder_ids"`
+	// PDFSetPerFolder gives each folder a PDF set of its own, with its own
+	// cap, in place of the one set of them all (pdfStreams). It takes at
+	// most maxGooglePDFSets folders.
+	PDFSetPerFolder bool `json:"pdf_set_per_folder,omitempty"`
 }
 
 // maxGoogleFolders is how many Drive folders a connector may name.
@@ -303,14 +311,23 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.Folders = &GoogleFolders{IDs: ids}
+		if s.Folders.PDFSetPerFolder && len(ids) > maxGooglePDFSets {
+			return nil, invalid("a PDF set for each folder takes at most %d Drive folders; name fewer, or keep every folder's PDFs in one set", maxGooglePDFSets)
+		}
+		s.Folders = &GoogleFolders{IDs: ids, PDFSetPerFolder: s.Folders.PDFSetPerFolder}
+	}
+	if !s.pdfSets() {
+		s.FolderNames = nil
 	}
 	return json.Marshal(s)
 }
 
-// Streams are the Docs, the transcripts, the PDFs and the office files, always.
-func (k *googleKind) Streams(Source) []Stream {
-	return []Stream{googleDocsStream, googleTranscriptsStream, googlePDFsStream, googleOfficeStream}
+// Streams are the Docs, the transcripts, the PDFs, in one set or one per
+// folder (pdfStreams), and the office files, always.
+func (k *googleKind) Streams(src Source) []Stream {
+	var s GoogleSettings
+	_ = json.Unmarshal(orEmpty(src.Settings), &s) // Prepare stored them
+	return slices.Concat([]Stream{googleDocsStream, googleTranscriptsStream}, s.pdfStreams(), []Stream{googleOfficeStream})
 }
 
 // Discover exchanges the key for each API's token and lists one item of
@@ -358,14 +375,24 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 		return Discovery{}, refused(nil, "the service account cannot read Drive, Calendar or the Directory as %s; "+
 			"check its domain-wide delegation and test again", c.settings.Subject)
 	}
-	// A test refuses a folder the user can't read; a sync reads the rest (roots).
-	if readable[googleDrive.name] && c.settings.Folders != nil && !src.ForSync {
-		_, missing, err := c.roots(ctx)
+	// A test refuses a folder the user can't read; a sync reads the rest
+	// (roots), and asks only when the folders' names name their PDF sets.
+	if readable[googleDrive.name] && c.settings.Folders != nil && (!src.ForSync || c.settings.pdfSets()) {
+		roots, missing, err := c.roots(ctx)
 		switch {
 		case err != nil:
 			return Discovery{}, err
-		case len(missing) > 0:
+		case len(missing) > 0 && !src.ForSync:
 			return Discovery{}, missing[0]
+		}
+		if c.settings.pdfSets() {
+			named := c.settings
+			if named.FolderNames, err = c.folderNames(ctx, roots); err != nil {
+				return Discovery{}, err
+			}
+			if d.Settings, err = json.Marshal(named); err != nil {
+				return Discovery{}, err
+			}
 		}
 	}
 	for i, u := range d.Unavailable {
@@ -924,13 +951,13 @@ func (c *googleClient) users(ctx context.Context, w RowWriter) error {
 
 // googleDoc is a listed file that is a document of stream: a Google Doc
 // (googleDocsStream), a transcript (googleTranscriptsStream) or a PDF
-// (googlePDFsStream). It is what the document is made of besides the file's
-// bytes, the time that orders it, and its version. A withheld file is one
-// its owner keeps viewers from downloading, and so exporting, a transcript
-// over googleTranscriptMaxBytes, a PDF listed with no size or over
-// googlePDFMaxBytes, or, in a change read, a file the Transcripts or PDFs
-// stream holds that is no longer of its kind (googleNotOfStream): it can't
-// be a document, and has no time.
+// (googlePDFsStream, or its folder's: place). It is what the document is made
+// of besides the file's bytes, the time that orders it, and its version. A
+// withheld file is one its owner keeps viewers from downloading, and so
+// exporting, a transcript over googleTranscriptMaxBytes, a PDF listed with no
+// size or over googlePDFMaxBytes, or, in a change read, a file the
+// Transcripts or PDFs stream holds that is no longer of its kind
+// (googleNotOfStream): it can't be a document, and has no time.
 type googleDoc struct {
 	stream                         string
 	id, name, owner, link, version string
@@ -1078,7 +1105,8 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 		if err := w.Write(row); err != nil {
 			return err
 		}
-		if err == nil && doc != nil && !doc.withheld {
+		// A PDF whose folder can't be told gets no document in this read.
+		if err == nil && doc != nil && !doc.withheld && c.place(doc, f) {
 			listed = append(listed, *doc)
 		}
 		return err
@@ -1275,7 +1303,8 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 		read = e.transcriptText
 	case googleOfficeStream.Name:
 		read = e.officeText
-	case googlePDFsStream.Name:
+	}
+	if doc.mimeType == googlePDFType {
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }
 	}
