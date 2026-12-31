@@ -171,8 +171,17 @@ export function GeneratePage() {
   // the prefill's, else those the current version's generation read; null
   // until what they come from has loaded.
   const eventsPrefill = params.get("event_sources");
-  const eventsLoaded =
-    !!connectors.data && !!sets.data && (eventsPrefill !== null || draftedRead);
+  // A source just made may be missing from the connectors read before it.
+  const eventsAdded = params.get("add_event_source"),
+    eventsLoaded =
+      !!connectors.data &&
+      !!sets.data &&
+      (eventsPrefill !== null || draftedRead) &&
+      (!connectors.isFetching ||
+        !eventsAdded ||
+        !!connectors.data.connectors?.some((c) =>
+          eventsAdded.startsWith(`${c.id}:`),
+        ));
   const [chosenEvents, setChosenEvents] = useState<EventChoices | null>(() =>
     back?.eventSources ? new Map(back.eventSources) : null,
   );
@@ -184,7 +193,7 @@ export function GeneratePage() {
           (eventsPrefill === null && drafted.data?.generation) || undefined,
           connectors.data!.connectors || [],
           sets.data!,
-          params.get("add_event_source"),
+          eventsAdded,
         ),
       );
   }, [eventsLoaded]);

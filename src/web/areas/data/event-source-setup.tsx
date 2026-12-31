@@ -47,7 +47,7 @@ import {
   type ShapeField,
 } from "./event-source-shape";
 import { EventSourceTokens } from "./event-source-tokens";
-import { eventsConfig } from "./model";
+import { eventsConfig, fieldNameProblem } from "./model";
 
 // Setting an API source up, on one page: the prompt that has a coding agent
 // do all of it, then three steps, each open where it is reached. Describe
@@ -81,13 +81,20 @@ export function EventSourceSetup({
   onCreated?: (connector: Connector) => void;
   onDone: (connector: Connector, message: string) => void | Promise<void>;
 }) {
-  const { role } = useWorkspace(),
-    [source, setSource] = useState(given),
+  const { id, role } = useWorkspace(),
+    qc = useQueryClient(),
+    [made, setMade] = useState(given),
+    // As it is now: another tab, or its page's details, may have edited it.
+    read = useQuery({
+      ...connectorQuery(id, made?.id || ""),
+      enabled: !!made,
+    }),
+    source = read.data?.connector ?? made,
     // The key made with the source; null when that failed.
     [key, setKey] = useState<CreateFoundryEventSourceTokenResponse | null>(
       null,
     ),
-    // What its owner described here: the code is written from it.
+    // What its owner described here: the code sends their example.
     [described, setDescribed] = useState<Described>(),
     [editing, setEditing] = useState(false),
     [preview, setPreview] = useState<Described>();
@@ -127,12 +134,15 @@ export function EventSourceSetup({
             start={described}
             onPreview={setPreview}
             onCancel={source && (() => setEditing(false))}
-            onSaved={(saved, next, made) => {
+            onSaved={(saved, next, first) => {
               if (!source) {
-                setKey(made ?? null);
+                setKey(first ?? null);
                 onCreated?.(saved);
               }
-              setSource(saved);
+              qc.setQueryData(connectorQuery(id, saved.id).queryKey, {
+                connector: saved,
+              });
+              setMade(saved);
               setDescribed(next);
               setEditing(false);
             }}
@@ -150,14 +160,12 @@ export function EventSourceSetup({
             <Send
               source={source}
               fresh={key}
-              described={described}
+              shape={described?.shape}
+              table={draft}
               onSent={setSent}
             />
           ) : (
-            <SendCode
-              shape={preview?.shape}
-              idField={preview?.idField ?? "id"}
-            />
+            <SendCode shape={preview?.shape} idField={preview?.idField} />
           )}
         </FlowStep>
         {draft && (
@@ -185,7 +193,7 @@ export function EventSourceSetup({
           </Button>
           {!draft && (
             <p className="muted small">
-              It’s chosen here by itself once its first records arrive.
+              Find it under API sources here once its first records arrive.
             </p>
           )}
         </div>
@@ -195,7 +203,8 @@ export function EventSourceSetup({
 }
 
 // What step 1 holds: how the fields are given, each way's text, and the
-// shape read from it (none when the first send decides) with its unique id.
+// shape read from it (none when the first send decides), and the field that
+// is each record's unique id.
 type Described = {
   mode: Mode;
   texts: { example: string; schema: string };
@@ -239,20 +248,27 @@ function Describe({
 }) {
   const { id } = useWorkspace(),
     qc = useQueryClient(),
-    stored = source ? eventsConfig(source) : {},
-    declared: EventSourceField[] = stored.fields || [];
-  const [name, setName] = useState(source?.name || ""),
+    // As it was when the form opened: only what is changed here is saved.
+    [opened] = useState(source),
+    stored = opened ? eventsConfig(opened) : {},
+    declared: EventSourceField[] = stored.fields || [],
+    declaredText = schemaText([
+      ...(stored.idField === "id" ? [{ name: "id", type: "string" }] : []),
+      ...declared,
+    ]);
+  const [name, setName] = useState(opened?.name || ""),
     [description, setDescription] = useState(stored.description || ""),
     [mode, setMode] = useState<Mode>(
-      start?.mode ?? (declared.length ? "schema" : "example"),
+      start?.mode ??
+        (declared.length ? "schema" : stored.idField ? "detect" : "example"),
     ),
     [texts, setTexts] = useState(
       start?.texts ?? {
         example: "",
-        schema: declared.length ? schemaText(declared) : "",
+        schema: declared.length ? declaredText : "",
       },
     ),
-    [picked, setPicked] = useState(start?.idField),
+    [picked, setPicked] = useState(stored.idField || ""),
     [pending, setPending] = useState(false),
     [error, setError] = useState<Error | null>(null);
   const text = mode === "detect" ? "" : texts[mode],
@@ -263,8 +279,13 @@ function Describe({
         : readJsonSchema(text),
     shape = read?.ok ? read.shape : undefined,
     choices = shape ? idChoices(shape) : [],
+    named = picked.trim(),
+    // No field to choose from until the first send: it is typed.
+    unnamed = named && named !== "id" ? fieldNameProblem(named) : undefined,
     idField =
-      shape && (picked && choices.includes(picked) ? picked : guessId(shape)),
+      mode === "detect"
+        ? (!unnamed && named) || undefined
+        : shape && (choices.includes(picked) ? picked : guessId(shape)),
     // Without one, two records can't be told apart.
     unidentified = !!shape && !idField,
     described: Described = {
@@ -273,27 +294,43 @@ function Describe({
       ...(shape ? { shape } : {}),
       ...(idField ? { idField } : {}),
     },
-    ready = !!name.trim() && (mode === "detect" || (!!shape && !unidentified));
+    ready = !!name.trim() && !!idField;
   useEffect(() => {
     if (!source) onPreview(described);
   }, [mode, text, idField]);
   const submit = async () => {
     setPending(true);
     setError(null);
-    const events = {
-      description: description.trim(),
-      ...(shape ? { fields: declaredFields(shape) } : {}),
-    };
+    const fields = shape && declaredFields(shape),
+      same = (a: EventSourceField[], b: EventSourceField[]) =>
+        a.length === b.length &&
+        a.every((f) =>
+          b.some(
+            (g) =>
+              g.name === f.name && (g.type || "null") === (f.type || "null"),
+          ),
+        ),
+      events = {
+        ...(description.trim() !== (stored.description || "")
+          ? { description: description.trim() }
+          : {}),
+        ...(fields && !same(fields, declared) ? { fields } : {}),
+        ...(idField !== stored.idField ? { idField } : {}),
+      },
+      renamed = name.trim() !== opened?.name,
+      changed = Object.keys(events).length > 0;
     try {
-      const { connector } = source
-        ? await updateConnector(id, source.id, {
-            ...(name.trim() !== source.name ? { name: name.trim() } : {}),
-            config: { events },
-          })
-        : await createConnector(id, { name: name.trim(), config: { events } });
-      if (!source) trackEvent("connector_created", { kind: "events" });
+      const { connector } = !opened
+        ? await createConnector(id, { name: name.trim(), config: { events } })
+        : renamed || changed
+          ? await updateConnector(id, opened.id, {
+              ...(renamed ? { name: name.trim() } : {}),
+              ...(changed ? { config: { events } } : {}),
+            })
+          : { connector: opened };
+      if (!opened) trackEvent("connector_created", { kind: "events" });
       // A key that can't be made is made in step 2, which says why not.
-      const key = source
+      const key = opened
         ? undefined
         : await createEventToken(id, connector.id).catch(() => undefined);
       void qc.invalidateQueries({ queryKey: [id, "connectors"] });
@@ -348,9 +385,19 @@ function Describe({
         />
       </div>
       {mode === "detect" ? (
-        <p className="muted small dc-describe-wide">
-          Foundry learns the fields from the first records you send.
-        </p>
+        <Field
+          label="Unique id"
+          hint="The field that tells two records apart. Foundry learns the others from your first send."
+          error={unnamed}
+        >
+          <input
+            required
+            spellCheck={false}
+            placeholder="e.g. incident_id"
+            value={picked}
+            onChange={(e) => setPicked(e.target.value)}
+          />
+        </Field>
       ) : (
         <>
           <Field
@@ -365,7 +412,7 @@ function Describe({
               read && !read.ok
                 ? read.problem
                 : unidentified &&
-                  "Add a field with text or a number that is unique to each record."
+                  "Add a field that is unique to each record: text with no spaces, or a number."
             }
           >
             <textarea
@@ -465,12 +512,16 @@ function Describe({
 function Send({
   source,
   fresh,
-  described,
+  shape,
+  table,
   onSent,
 }: {
   source: Connector;
   fresh: CreateFoundryEventSourceTokenResponse | null;
-  described?: Described;
+  // What its owner just described, for the code.
+  shape?: Shape;
+  // Links to its table, which leaves the page.
+  table: boolean;
   onSent: (sent: boolean) => void;
 }) {
   const { live, state } = useLive(source),
@@ -486,11 +537,7 @@ function Send({
     <div className="dc-event-send">
       <div className="dc-event-send" hidden={arrived && !open}>
         <EventSourceTokens source={source} fresh={fresh} />
-        <SendCode
-          source={source}
-          shape={described?.shape}
-          idField={described && (described.idField ?? "id")}
-        />
+        <SendCode source={live} shape={shape} />
       </div>
       <div className="dc-setup-live">
         <div role="status">
@@ -520,7 +567,7 @@ function Send({
             >
               {open ? "Hide the code" : "Show the code"}
             </Button>
-            {state.type === "synced" && (
+            {table && state.type === "synced" && (
               <ButtonLink size="sm" to={paths.syncedTable(source.id, "events")}>
                 See the records
               </ButtonLink>
@@ -556,7 +603,7 @@ function useLive(source: Connector) {
 const teammateText = (source: Connector, workspaceId: string) =>
   [
     `Please send our “${source.name}” records to Helix Foundry.`,
-    `The code to copy is here: ${window.location.origin}${paths.connection(source.id)}?${new URLSearchParams({ workspace: workspaceId })}`,
+    `The code to copy is here: ${window.location.origin}${paths.connection(source.id)}?${new URLSearchParams({ workspace: workspaceId, token: "new" })}`,
     "An owner or admin of the workspace makes the API key on that page. It goes in HELIX_EVENT_TOKEN on the server, never in a message.",
   ].join("\n");
 

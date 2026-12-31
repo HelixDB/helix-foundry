@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Connector } from "../../../shared/wfe";
+import type { Connector, EventsConnectorConfig } from "../../../shared/wfe";
 import { ApiError, errorText } from "../../api";
 import { CopyButton, Dialog, Segmented, Select, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
@@ -12,7 +12,6 @@ import {
   eventSourceSetupPrompt,
 } from "./event-source-prompt";
 import {
-  guessId,
   idChoices,
   sendSnippet,
   type SendLanguage,
@@ -129,10 +128,10 @@ const WAYS: readonly { value: Way; label: string }[] = [
  * The code that sends records to an API source, in cURL, Node or Python, or
  * the prompt that has a coding agent write it. Before the source is made
  * (`source` left out) it is a preview, whose URL has no id and which can't
- * be copied. `shape` and `idField` are what its owner just described, with
- * the unique id they chose; without them the code goes by the fields the
- * source holds, and asks which is the id. The code names HELIX_EVENT_TOKEN
- * and never holds a key.
+ * be copied. `shape` and `idField` are what its owner just described;
+ * without them the code goes by the fields and the unique id the source
+ * holds, and asks for the id of one that holds none, such as one an agent
+ * made. The code names HELIX_EVENT_TOKEN and never holds a key.
  */
 export function SendCode({
   source,
@@ -146,27 +145,22 @@ export function SendCode({
   const { id, name } = useWorkspace(),
     [way, setWay] = useState<Way>(EVENTS_URL ? "curl" : "agent"),
     [picked, setPicked] = useState<string>();
-  // A source seen again: its fields say nothing of the id beside them, so
-  // it is chosen here, starting at one named as an id.
-  const fields = (source && eventsConfig(source).fields) || [],
-    held: Shape = {
-      fields: fields.map((f) => ({
+  const held: EventsConnectorConfig = source ? eventsConfig(source) : {},
+    holds: Shape = {
+      fields: (held.fields || []).map((f) => ({
         name: f.name,
         type: (f.type || "null") as Shape["fields"][number]["type"],
       })),
     },
-    guess = guessId(held),
-    choices = ["id", ...idChoices(held)],
-    unique =
-      idField ?? picked ?? (guess && /id$|key$/i.test(guess) ? guess : "id");
+    known = idField || held.idField;
   const snippet =
     way !== "agent" &&
     sendSnippet(way, {
       url: source
         ? eventSourceSendUrl({ eventsUrl: EVENTS_URL, sourceId: source.id })
         : `${EVENTS_URL}/v1/sources/<source id>/pieces`,
-      shape: shape ?? (fields.length ? held : undefined),
-      idField: unique,
+      shape: shape ?? (holds.fields.length ? holds : undefined),
+      idField: known || picked,
     });
   return (
     <div className="dc-send">
@@ -179,14 +173,18 @@ export function SendCode({
             options={[...WAYS]}
           />
         )}
-        {source && idField === undefined && way !== "agent" && (
+        {source && !known && way !== "agent" && (
           <div className="dc-send-id">
             <span aria-hidden>Unique id</span>
             <Select
               label="Unique id"
-              value={choices.includes(unique) ? unique : "id"}
+              placeholder="Choose…"
+              value={picked || ""}
               onChange={setPicked}
-              options={choices.map((c) => ({ value: c, label: c }))}
+              options={["id", ...idChoices(holds)].map((c) => ({
+                value: c,
+                label: c,
+              }))}
               align="end"
             />
           </div>

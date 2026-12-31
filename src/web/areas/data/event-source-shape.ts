@@ -42,6 +42,17 @@ const refuse = (problem: string): ShapeResult => ({ ok: false, problem });
 const typeOf = (v: unknown): FieldType =>
   v === null ? "null" : Array.isArray(v) ? "array" : (typeof v as FieldType);
 
+// A record's id as the door takes it, and its time as RFC 3339 text.
+const VALID_ID = /^[!-~]{1,128}$/;
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+// A number JSON.parse changed, anywhere in a value: the code would send
+// another than the one written.
+const rounded = (v: unknown): boolean =>
+  typeof v === "number"
+    ? !Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v))
+    : typeof v === "object" && v !== null && Object.values(v).some(rounded);
+
 const parse = (text: string): { json: unknown } | undefined => {
   try {
     return { json: JSON.parse(text) };
@@ -60,10 +71,21 @@ function shapeOf(fields: ShapeField[], example?: Json): ShapeResult {
     );
   for (const { name, type } of fields) {
     if (name === "id") {
-      if (!["string", "number", "null"].includes(type))
-        return refuse("id must be text or a number.");
+      if (
+        !["string", "number", "null"].includes(type) ||
+        (example && !VALID_ID.test(String(example.id ?? "")))
+      )
+        return refuse(
+          "id must be text or a number, of at most 128 characters with no spaces.",
+        );
     } else if (name === "occurred_at") {
-      if (type !== "string" && type !== "null")
+      if (
+        type !== "null" &&
+        (type !== "string" ||
+          (example &&
+            (!TIME.test(String(example.occurred_at)) ||
+              Number.isNaN(Date.parse(String(example.occurred_at))))))
+      )
         return refuse(
           "occurred_at is the record’s time: send it as text, like 2026-10-23T09:30:00Z.",
         );
@@ -90,12 +112,15 @@ export function readExample(text: string): ShapeResult {
   const read = parse(text);
   if (!read) return refuse("That isn’t valid JSON yet.");
   const record = Array.isArray(read.json) ? read.json[0] : read.json;
-  return isObject(record)
-    ? shapeOf(
+  if (!isObject(record)) return refuse("Use one JSON object: { … }.");
+  return rounded(record)
+    ? refuse(
+        `Send whole numbers above ${Number.MAX_SAFE_INTEGER} as text: many programs round them.`,
+      )
+    : shapeOf(
         Object.entries(record).map(([name, v]) => ({ name, type: typeOf(v) })),
         record,
-      )
-    : refuse("Use one JSON object: { … }.");
+      );
 }
 
 // The `$ref` of the same document a schema names ("#/$defs/Line"), followed
@@ -204,7 +229,8 @@ export const declaredFields = (shape: Shape): EventSourceField[] =>
 
 /**
  * The fields that can tell records apart: `id` alone when they have one,
- * else those holding text or numbers.
+ * else those holding text or numbers; of an example, those whose value the
+ * WFE takes as an id (1 to 128 printable ASCII characters, no spaces).
  *
  * @example
  * idChoices({ fields: [{ name: "sku", type: "string" }, { name: "paid", type: "boolean" }] }); // ["sku"]
@@ -216,7 +242,8 @@ export const idChoices = (shape: Shape): string[] =>
         .filter(
           (f) =>
             (f.type === "string" || f.type === "number") &&
-            f.name !== "occurred_at",
+            f.name !== "occurred_at" &&
+            (!shape.example || VALID_ID.test(String(shape.example[f.name]))),
         )
         .map((f) => f.name);
 
@@ -264,25 +291,37 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 /**
  * Code that sends records of `shape` (none when the first send decides it)
- * to `url`, `idField` being the field that tells them apart (`id` when it
- * isn't known). Each reads the API key from HELIX_EVENT_TOKEN and none holds
- * one: the curl hands it over on stdin, out of any process's arguments. The
+ * to `url`, `idField` being the field that tells them apart. A record
+ * without it is never sent, as every such one would replace the last; nor,
+ * so, is any while it isn't known, as the code then names a field to fill
+ * in. Each reads the API key from HELIX_EVENT_TOKEN and none holds one: the
+ * curl hands it over on stdin, out of any process's arguments. The
  * curl sends the example, else a body to fill in, whose id has a space, so
  * the door refuses it as it is and no made-up record is ever stored.
  *
  * @example
  * sendSnippet("node", { url: "https://x/v1/sources/s1/pieces", idField: "sku" })
- *   .includes("({ id: String(data.sku), data })"); // true
+ *   .includes("({ id: String(data.sku), occurred_at, data })"); // true
  */
 export function sendSnippet(
   language: SendLanguage,
   {
     url,
     shape,
-    idField = "id",
+    idField = "<unique id field>",
   }: { url: string; shape?: Shape; idField?: string },
 ): string {
-  const timed = !!shape?.fields.some((f) => f.name === "occurred_at");
+  const timed = !!shape?.fields.some((f) => f.name === "occurred_at"),
+    // Only an example says that its records have no time.
+    peeled = [
+      ...(idField === "id" ? ["id"] : []),
+      ...(timed || !shape?.example ? ["occurred_at"] : []),
+    ],
+    without = JSON.stringify(
+      idField === "<unique id field>"
+        ? "Name the field that is each record's unique id"
+        : `A record has no ${idField}`,
+    );
   if (language === "curl") {
     const { example } = shape || {},
       value =
@@ -333,18 +372,14 @@ export function sendSnippet(
     ].join("\n");
   }
   if (language === "node") {
-    const beside = [
-        ...(idField === "id" ? ["id"] : []),
-        ...(timed ? ["occurred_at"] : []),
-      ],
-      id =
-        idField === "id"
-          ? "String(id)"
-          : IDENTIFIER.test(idField)
-            ? `String(data.${idField})`
-            : `String(data[${JSON.stringify(idField)}])`;
+    const of = (record: string) =>
+        IDENTIFIER.test(idField)
+          ? `${record}.${idField}`
+          : `${record}[${JSON.stringify(idField)}]`,
+      id = idField === "id" ? "String(id)" : `String(${of("data")})`;
     return `// Up to 500 records a call, from your server only.
 export async function sendToFoundry(records) {
+  if (records.some((r) => ${of("r")} == null)) throw new Error(${without});
   const res = await fetch("${url}", {
     method: "POST",
     headers: {
@@ -353,8 +388,8 @@ export async function sendToFoundry(records) {
     },
     body: JSON.stringify({
       client_token: crypto.randomUUID(),
-      pieces: records.map((${beside.length ? `{ ${[...beside, "...data"].join(", ")} }` : "data"}) =>
-        ({ id: ${id}${timed ? ", occurred_at" : ""}, data })),
+      pieces: records.map((${peeled.length ? `{ ${[...peeled, "...data"].join(", ")} }` : "data"}) =>
+        ({ id: ${id}${peeled.includes("occurred_at") ? ", occurred_at" : ""}, data })),
     }),
   });
   if (!res.ok) throw new Error(await res.text());
@@ -363,22 +398,20 @@ export async function sendToFoundry(records) {
 // Call it wherever your app creates or updates one:
 await sendToFoundry([record]);`;
   }
-  const kept = [
-    ...(idField === "id" ? ["id"] : []),
-    ...(timed ? ["occurred_at"] : []),
-  ];
   return `import os, uuid, requests
 
 # Up to 500 records a call, from your server only.
 def send_to_foundry(records):
+    if any(r.get(${JSON.stringify(idField)}) is None for r in records):
+        raise ValueError(${without})
     res = requests.post(
         "${url}",
         headers={"Authorization": f"Bearer {os.environ['HELIX_EVENT_TOKEN']}"},
         json={
             "client_token": str(uuid.uuid4()),
             "pieces": [{
-                "id": str(r[${JSON.stringify(idField)}]),${timed ? '\n                "occurred_at": r.get("occurred_at"),' : ""}
-                "data": ${kept.length ? `{k: v for k, v in r.items() if k not in ${JSON.stringify(kept)}}` : "r"},
+                "id": str(r[${JSON.stringify(idField)}]),${peeled.includes("occurred_at") ? '\n                "occurred_at": r.get("occurred_at"),' : ""}
+                "data": ${peeled.length ? `{k: v for k, v in r.items() if k not in ${JSON.stringify(peeled)}}` : "r"},
             } for r in records],
         },
         timeout=30,

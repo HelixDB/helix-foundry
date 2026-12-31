@@ -80,7 +80,16 @@ describe("readExample", () => {
     ["an empty list", "[]", "Use one JSON object: { … }."],
     ["no fields", "{}", "Add at least one field."],
     ["an id that is no text or number", '{"id": {}}', "id must be text"],
+    ["an id with a space", '{"id": "a b"}', "no spaces"],
+    ["an empty id", '{"id": null}', "id must be text"],
+    ["an id too long", `{"id": "${"a".repeat(129)}"}`, "at most 128"],
     ["a time as a number", '{"occurred_at": 17}', "send it as text"],
+    ["a day alone", '{"occurred_at": "2026-10-23"}', "2026-10-23T09:30:00Z"],
+    ["no real time", '{"occurred_at": "2026-19-23T09:30:00Z"}', "send it"],
+    // JSON.parse reads another number than the one written.
+    ["a rounded number", '{"n": 9007199254740993}', "as text"],
+    ["one deep in a value", '{"a": [{"n": 12345678901234567890}]}', "as text"],
+    ["one past any number", '{"n": 1e999}', "as text"],
     ["the receipt", '{"received_at": "x"}', "leave it out"],
     ["a backtick in a name", '{"a`b": 1}', "backtick"],
     ["an empty name", '{"": 1}', "1 to 64 bytes"],
@@ -95,6 +104,15 @@ describe("readExample", () => {
     ],
   ])("refuses %s", (_, text, why) => {
     expect(problemOf(readExample(text))).toContain(why);
+  });
+
+  it("takes a record's id and time as the door does", () => {
+    for (const text of [
+      '{"id": 7, "a": 1}',
+      '{"id": "a/b:c", "occurred_at": null}',
+      '{"occurred_at": "2026-10-23T09:30:00.123+02:00", "n": 9007199254740991}',
+    ])
+      expect(readExample(text).ok).toBe(true);
   });
 });
 
@@ -242,7 +260,7 @@ describe("the unique id", () => {
     expect(guessId(of({ name: "a", uuid: "b" }))).toBe("uuid");
     // Not every word that ends so is one.
     expect(guessId(of({ name: "a", paid: "yes" }))).toBe("name");
-    expect(guessId(of({ paid: true, occurred_at: "x" }))).toBeUndefined();
+    expect(guessId(of({ paid: true, occurred_at: null }))).toBeUndefined();
   });
 
   it("is id alone when the record has one", () => {
@@ -253,14 +271,22 @@ describe("the unique id", () => {
 
   it("is text or a number, never the time", () => {
     expect(
-      idChoices(of({ sku: "a", n: 1, paid: true, tags: [], occurred_at: "x" })),
+      idChoices(
+        of({ sku: "a", n: 1, paid: true, tags: [], occurred_at: null }),
+      ),
     ).toEqual(["sku", "n"]);
   });
 
+  it("is a field whose example is one the door takes", () => {
+    const shape = of({ record_id: "", title: "Checkout spike", sku: "a-1" });
+    expect(idChoices(shape)).toEqual(["sku"]);
+    expect(guessId(of({ title: "Checkout spike" }))).toBeUndefined();
+  });
+
   it("goes beside the data with the time, so neither is declared", () => {
-    expect(declaredFields(of({ id: 1, occurred_at: "x", title: "a" }))).toEqual(
-      [{ name: "title", type: "string" }],
-    );
+    expect(
+      declaredFields(of({ id: 1, occurred_at: null, title: "a" })),
+    ).toEqual([{ name: "title", type: "string" }]);
   });
 
   it("declares only what the backend takes", () => {
@@ -332,7 +358,7 @@ describe("sendSnippet", () => {
         url: "https://x/v1/sources/s1/pieces",
         idField: "sku",
       }),
-    ).toContain("({ id: String(data.sku), data })");
+    ).toContain("({ id: String(data.sku), occurred_at, data })");
   });
 
   it("never holds a key, and reads it from HELIX_EVENT_TOKEN", () => {
@@ -424,8 +450,12 @@ describe("sendSnippet", () => {
 
   it("keeps a record's own id out of its data, and quotes an odd field", async () => {
     expect(
-      (await runNode(sendSnippet("node", { url: URL_ }), { id: 7, a: 1 })).body
-        .pieces,
+      (
+        await runNode(sendSnippet("node", { url: URL_, idField: "id" }), {
+          id: 7,
+          a: 1,
+        })
+      ).body.pieces,
     ).toEqual([{ id: "7", data: { a: 1 } }]);
     const odd = 'order "no"';
     expect(
@@ -439,8 +469,37 @@ describe("sendSnippet", () => {
 
   it("throws the door's words when it refuses", async () => {
     await expect(
-      runNode(sendSnippet("node", { url: URL_ }), { id: 1 }, { ok: false }),
+      runNode(
+        sendSnippet("node", { url: URL_, idField: "id" }),
+        { id: 1 },
+        { ok: false },
+      ),
     ).rejects.toThrow("full");
+  });
+
+  // Every record without its id would replace the last one stored.
+  it.each([
+    ["without its id", "sku", { a: 1 }, "A record has no sku"],
+    ["whose id is null", "id", { id: null }, "A record has no id"],
+    ["while its id isn't known", undefined, { id: 1 }, "Name the field"],
+  ])("sends no record %s, from Node", async (_, idField, given, why) => {
+    await expect(
+      runNode(sendSnippet("node", { url: URL_, idField }), given),
+    ).rejects.toThrow(why);
+  });
+
+  it("sends a time its fields don't tell of beside the data", async () => {
+    const { body } = await runNode(
+      sendSnippet("node", {
+        url: URL_,
+        shape: { fields: [{ name: "sku", type: "string" }] },
+        idField: "sku",
+      }),
+      { sku: "a", occurred_at: "2026-10-23T09:30:00Z" },
+    );
+    expect(body.pieces).toEqual([
+      { id: "a", occurred_at: "2026-10-23T09:30:00Z", data: { sku: "a" } },
+    ]);
   });
 
   const python = (() => {
@@ -451,12 +510,8 @@ describe("sendSnippet", () => {
       return false;
     }
   })();
-  it.skipIf(!python).each([
-    ["a field that is its id", shape, "incident_id", record, "inc-1"],
-    ["its own id", undefined, "id", { id: 7, a: 1 }, "7"],
-    ["an odd field", undefined, 'order "no"', { 'order "no"': "x" }, "x"],
-  ])("is a Python function that sends %s", (_, given, idField, value, id) => {
-    const out = execFileSync(
+  const runPython = (code: string, record: object) =>
+    execFileSync(
       "python3",
       [
         "-c",
@@ -469,24 +524,47 @@ def post(url, headers, json, timeout):
 sys.modules["requests"] = types.SimpleNamespace(post=post)
 record = json.loads(sys.argv[1])
 exec(sys.argv[2])`,
-        JSON.stringify(value),
+        JSON.stringify(record),
+        code,
+      ],
+      {
+        env: { ...process.env, HELIX_EVENT_TOKEN: KEY },
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    );
+  it.skipIf(!python).each([
+    ["a field that is its id", shape, "incident_id", record, "inc-1"],
+    ["its own id", undefined, "id", { id: 7, a: 1 }, "7"],
+    ["an odd field", undefined, 'order "no"', { 'order "no"': "x" }, "x"],
+  ])("is a Python function that sends %s", (_, given, idField, value, id) => {
+    const { url, headers, body } = JSON.parse(
+      runPython(
         sendSnippet("python", {
           url: URL_,
           idField,
           ...(given ? { shape: given } : {}),
         }),
-      ],
-      {
-        env: { ...process.env, HELIX_EVENT_TOKEN: KEY },
-        encoding: "utf8",
-      },
+        value,
+      ),
     );
-    const { url, headers, body } = JSON.parse(out);
-    const { id: _id, occurred_at, ...data } = value as Record<string, unknown>;
+    const {
+      id: _id,
+      occurred_at = null,
+      ...data
+    } = value as Record<string, unknown>;
     expect(url).toBe(URL_);
     expect(headers).toEqual({ Authorization: `Bearer ${KEY}` });
-    expect(body.pieces).toEqual([
-      { id, ...(occurred_at ? { occurred_at } : {}), data },
-    ]);
+    // A null time is none.
+    expect(body.pieces).toEqual([{ id, occurred_at, data }]);
+  });
+
+  it.skipIf(!python).each([
+    ["without its id", "sku", { a: 1 }, "A record has no sku"],
+    ["while its id isn't known", undefined, { id: 1 }, "Name the field"],
+  ])("sends no record %s, from Python", (_, idField, given, why) => {
+    expect(() =>
+      runPython(sendSnippet("python", { url: URL_, idField }), given),
+    ).toThrow(why);
   });
 });

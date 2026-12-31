@@ -1203,8 +1203,8 @@ export const rowTotal = (c: Connector) =>
 /**
  * An event source's settings as the WFE returns them (an API source's
  * `events` or a Clay source's `clay`): its description, text field, a Clay
- * source's key column, and the fields its pieces have carried, each with
- * the JSON type it keeps. Empty for any other kind, or a config the WFE
+ * source's key column, an API source's id field, and the fields its pieces
+ * have carried, each with the JSON type it keeps. Empty for any other kind, or a config the WFE
  * left out.
  *
  * @example
@@ -1213,7 +1213,9 @@ export const rowTotal = (c: Connector) =>
  * eventsConfig({ id: "c", kind: "clay", config: { clay: { keyColumn: "Domain" } } });
  * // { keyColumn: "Domain" }
  */
-export const eventsConfig = (c: Connector): ClayConnectorConfig =>
+export const eventsConfig = (
+  c: Connector,
+): EventsConnectorConfig & ClayConnectorConfig =>
   (c.config &&
     (("events" in c.config && c.config.events) ||
       ("clay" in c.config && c.config.clay))) ||

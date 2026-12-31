@@ -3,6 +3,7 @@ import type { FoundryDocumentSet } from "@/shared/wfe";
 import {
   choose,
   createdOntology,
+  csrfToken,
   addData,
   explorer,
   expect,
@@ -218,6 +219,7 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
     .getByLabel("What is one record?")
     .fill("One line of a customer’s order.");
   await form.getByRole("radio", { name: "The first send" }).click();
+  await form.getByLabel("Unique id").fill("line_id");
   const created = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" &&
@@ -422,6 +424,7 @@ test("sets an API source up on one page, from an example record to an ontology",
           { name: "resolved", type: "boolean" },
           { name: "owner", type: "null" },
         ],
+        idField: "incident_id",
       },
     },
   });
@@ -453,7 +456,7 @@ test("sets an API source up on one page, from an example record to an ontology",
   await page.getByRole("button", { name: "Copy for a teammate" }).click();
   await expect
     .poll(clipboard)
-    .toContain(`/data/connections/${source}?workspace=ws_acme`);
+    .toContain(`/data/connections/${source}?workspace=ws_acme&token=new`);
   expect(await clipboard()).not.toContain("hx_ev_");
 
   // The first record arrives without a reload; drafting waits for its sync.
@@ -529,9 +532,25 @@ test("reads an API source's fields from a JSON schema, changes them until someth
   await expect(
     page.getByRole("button", { name: "Create an API key" }),
   ).toBeVisible();
-  // It knows its fields still, so the code is a body to fill in.
+  // It knows its fields and unique id still, so the code is a body to fill in.
   await expect(code(page)).toContainText('"priority": "<number>"');
+  await page.getByRole("radio", { name: "Node" }).click();
+  await expect(code(page)).toContainText("String(data.ticket_id)");
+  await expect(page.getByRole("combobox", { name: "Unique id" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("radio", { name: "cURL" }).click();
 
+  // Someone else describes it meanwhile: saving the fields leaves that.
+  const path = `/v1/workspaces/ws_acme/foundry/connectors/${source}`;
+  const described = await page.request.patch(`/papi${path}`, {
+    data: { config: { events: { description: "One ticket" } } },
+    headers: {
+      "x-helix-csrf": await csrfToken(page),
+      origin: new URL(page.url()).origin,
+    },
+  });
+  expect(described.status()).toBe(200);
   await page.getByRole("button", { name: /^Edit/ }).click();
   await expect(schema).toHaveValue(/"ticket_id"/);
   await schema.fill(
@@ -541,13 +560,14 @@ test("reads an API source's fields from a JSON schema, changes them until someth
   );
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(code(page)).toContainText('"open": "<boolean>"');
-  const stored = async () =>
-    (await get(page, `/v1/workspaces/ws_acme/foundry/connectors/${source}`))
-      .connector.config.events.fields;
-  expect(await stored()).toEqual([
-    { name: "open", type: "boolean" },
-    { name: "ticket_id", type: "string" },
-  ]);
+  expect((await get(page, path)).connector.config.events).toMatchObject({
+    description: "One ticket",
+    idField: "ticket_id",
+    fields: [
+      { name: "open", type: "boolean" },
+      { name: "ticket_id", type: "string" },
+    ],
+  });
 
   // Once a record is in, its fields are its data's: no Edit.
   expect(
@@ -868,6 +888,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   const form = addData(page);
   await form.getByLabel("Name").fill("Order lines");
   await form.getByRole("radio", { name: "The first send" }).click();
+  await form.getByLabel("Unique id").fill("line_id");
   await form.getByRole("button", { name: "Create and get API key" }).click();
   await expect(page).toHaveURL(/\?source=conn_/);
   const source = new URL(page.url()).searchParams.get("source")!;

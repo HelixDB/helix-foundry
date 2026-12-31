@@ -781,6 +781,33 @@ describe("an API source in the Data routes", () => {
     ).toEqual(next);
   });
 
+  it("keeps the field its pieces' ids come from, changed at any time", async () => {
+    const { connector: c } = ok(
+      await call("POST", `${base(ACME)}/connectors`, {
+        name: "Incidents",
+        config: { events: { idField: "incident_id" } },
+      }),
+    );
+    expect(c.config.events.idField).toBe("incident_id");
+    sent(c.id, [{ id: "1", data: { name: "a" } }]);
+    const update = (events: object) =>
+      call("PATCH", `${base(ACME)}/connectors/${c.id}`, { config: { events } });
+    for (const idField of ["id", "", "sku"])
+      expect(
+        ok(await update({ idField })).connector.config.events,
+      ).toMatchObject({
+        idField,
+        fields: [{ name: "name", type: "string" }],
+      });
+    expect(
+      ok(await update({ description: "One" })).connector.config.events.idField,
+    ).toBe("sku");
+    expect(refusal(await update({ idField: "received_at" }))).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("received_at"),
+    });
+  });
+
   it.each([
     ["an unknown type", [{ name: "a", type: "date" }], "use string, number"],
     ["no name", [{ name: "", type: "string" }], "1 to 64 bytes"],
@@ -1625,6 +1652,7 @@ describe("an API source's text field", () => {
     const c = await replies();
     expect(c.config).toEqual({
       events: {
+        idField: "",
         description: "A support reply",
         fields: [{ name: "reply", type: "string" }],
         textField: "reply",
@@ -1671,6 +1699,7 @@ describe("an API source's text field", () => {
       ok(await patch(c.id, { description: "A reply we sent" })).connector.config
         .events,
     ).toEqual({
+      idField: "",
       description: "A reply we sent",
       fields: [{ name: "reply", type: "string" }],
       textField: "reply",
@@ -1687,7 +1716,8 @@ describe("an API source's text field", () => {
         refusal(await call("PATCH", `${base()}/connectors/${c.id}`, body)),
       ).toEqual({
         status: 400,
-        message: "set a name, description, text field or fields to update",
+        message:
+          "set a name, description, text field, id field or fields to update",
         reason: undefined,
       });
     expect(
