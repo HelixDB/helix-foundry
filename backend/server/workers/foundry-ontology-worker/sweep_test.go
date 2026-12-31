@@ -69,6 +69,8 @@ func (sweepWorkspaces) Deleting(ctx context.Context, q store.Executor, id string
 	return deleting, err
 }
 
+func (sweepWorkspaces) Stopped(string) string { return "FALSE" }
+
 func openSweepSchema() (*sql.DB, error) {
 	rootDSN := os.Getenv("HELIX_TEST_ROOT_DSN")
 	if rootDSN == "" {

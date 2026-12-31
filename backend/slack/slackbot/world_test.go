@@ -122,6 +122,8 @@ func (workspaces) Deleting(ctx context.Context, q store.Executor, id string) (bo
 	return deleting, err
 }
 
+func (workspaces) Stopped(string) string { return "FALSE" }
+
 // The fixtures' Slack team, bot, people and channels.
 const (
 	team    = "T0TEAM"

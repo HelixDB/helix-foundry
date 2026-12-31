@@ -87,6 +87,13 @@ type Workspaces interface {
 	// Deleting reports whether a workspace is deleted or being deleted:
 	// ErrNotFound when it is absent.
 	Deleting(ctx context.Context, q Executor, id string) (bool, error)
+	// Stopped is SQL that is true while the workspace in column may start no
+	// work, as its plan ended (plan.Ended), and false otherwise, never null:
+	// a workspace the host has no plan row of isn't stopped. The statements
+	// that claim or queue work join it to theirs, so it takes no arguments,
+	// reads by the workspace's key, locks nothing and is the same for every
+	// call with one column, which is a column of theirs and never input.
+	Stopped(column string) string
 }
 
 // ReadStore is the read-only surface.

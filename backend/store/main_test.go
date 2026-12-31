@@ -128,6 +128,8 @@ func (hostWorkspaces) Deleting(ctx context.Context, q store.Executor, id string)
 	return deleting, err
 }
 
+func (hostWorkspaces) Stopped(string) string { return "FALSE" }
+
 func ptr[T any](v T) *T { return &v }
 
 // id26 pads a short tag to a deterministic 26-char id matching the CHAR(26)

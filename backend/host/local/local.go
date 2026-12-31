@@ -11,8 +11,7 @@
 //     serves in every workspace they make;
 //   - one HelixDB, at local.helix_url, every database is queried at;
 //   - one plan, sold to nobody: Plans and PlanReader are nil, so every
-//     workspace is on the catalog's first plan, which the install's
-//     configuration makes allow every connector kind;
+//     workspace is on the catalog's first plan, for good;
 //   - no rate-limit boosts (Boosts is nil), no People enrichment, and no
 //     door for event sources' senders (their send tokens are refused).
 //
@@ -92,6 +91,9 @@ func (Workspaces) Deleting(ctx context.Context, q store.Executor, id string) (bo
 	}
 	return deleting, err
 }
+
+// Stopped is never true: an install sells no plan, so none ends.
+func (Workspaces) Stopped(string) string { return "FALSE" }
 
 // FoundryWorkspaces is Foundry's side of deleting a standalone install's
 // workspace (directory.WorkspaceData), over Foundry's store on the same
