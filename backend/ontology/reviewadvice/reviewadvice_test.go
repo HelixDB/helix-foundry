@@ -46,6 +46,7 @@ func TestWhyMatchesTheSite(t *testing.T) {
 		}
 		assert.Equal(t, want, Why(in), c.Name)
 		assert.Equal(t, want != "", Abstains(in), c.Name)
+		assert.Equal(t, c.Settles, Settles(in), c.Name)
 		if !c.Settles {
 			_, ok := CardOf(&reviewcards.Card{Kind: kind, ReviewKey: c.Key}, []*reviewcards.Review{reviews[c.Key]})
 			assert.False(t, ok, "%s: a card the walk doesn't show is never sent", c.Name)

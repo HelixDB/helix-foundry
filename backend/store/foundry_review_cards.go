@@ -74,29 +74,51 @@ const (
 // drew is that spot check, not a card to decide. The two kinds of card are
 // read apart, so each reads its own index.
 func openFoundryReviewCard(c string) string {
-	return `(CASE ` + c + `.kind WHEN 'release' THEN NOT EXISTS (SELECT 1 FROM foundry_review_decisions d WHERE ` + foundryDecidesCard("d", c, true) + `)
- ELSE NOT EXISTS (SELECT 1 FROM foundry_review_decisions d WHERE ` + foundryDecidesCard("d", c, false) + `) END
+	undecided := func(by foundryDecidedBy) string {
+		return `NOT EXISTS (SELECT 1 FROM foundry_review_decisions d WHERE ` + foundryDecidesCard("d", c, by) + `)`
+	}
+	return `(CASE ` + c + `.kind WHEN 'release' THEN ` + undecided(foundryDecidedByClaim) + `
+ ELSE ` + undecided(foundryDecidedByIdentity) + ` AND ` + undecided(foundryDecidedByRejection) + ` END
  AND NOT EXISTS (SELECT 1 FROM foundry_review_draws w WHERE w.load_id=` + c + `.load_id AND w.kind='held'
   AND w.doc_id=` + c + `.doc_id AND w.claim_section=` + c + `.claim_section AND w.claim_start=` + c + `.claim_start
   AND w.claim_end=` + c + `.claim_end AND w.claim_key=` + c + `.claim_key))`
 }
 
+// foundryDecidedBy is one way a decision decides a card.
+type foundryDecidedBy int
+
+const (
+	// foundryDecidedByClaim: a held claim, by a rejection at its place under
+	// its key or of the statement it reads, or an approval of the statement
+	// it reads now (an approval of what it said before is not: the load
+	// refuses it, and the card asks to be read again), as foundryClaimAt
+	// reads a claim.
+	foundryDecidedByClaim foundryDecidedBy = iota
+	// foundryDecidedByIdentity: a name or a value, by a decision of its
+	// identity (identity_key, the decisions' own expression). Another
+	// document's link of a name (an alias) decides no card.
+	foundryDecidedByIdentity
+	// foundryDecidedByRejection: a held value, also by a rejection at its
+	// place of what it reads (model.FoundryHeldValue.Hash). A name's or
+	// another value's card has no place, so none decides it.
+	foundryDecidedByRejection
+)
+
 // foundryDecidesCard is the SQL condition that decision d decides card c
-// (aliases), of a held claim (claim) or of a name or a value: the only
-// definition of deciding a card, which openFoundryReviewCard and a settle
-// that expects its card open (foundryDecidedElsewhere) both read. A held
-// claim is decided by a rejection at its place under its key or of the
-// statement it reads, or an approval of the statement it reads now (an
-// approval of what it said before is not: the load refuses it, and the card
-// asks to be read again), as foundryClaimAt reads a claim; a name or a value
-// by a decision of its identity (identity_key, the decisions' own
-// expression). Another document's link of a name (an alias) decides no card.
-func foundryDecidesCard(d, c string, claim bool) string {
-	if !claim {
-		return d + `.ontology_id=` + c + `.ontology_id AND ` + d + `.identity_key=` + c + `.identity_key`
+// (aliases) as by says: the only definition of deciding a card, which
+// openFoundryReviewCard and a settle that expects its card open
+// (foundryDecidedElsewhere) both read.
+func foundryDecidesCard(d, c string, by foundryDecidedBy) string {
+	at := d + `.ontology_id=` + c + `.ontology_id AND `
+	if by == foundryDecidedByIdentity {
+		return at + d + `.identity_key=` + c + `.identity_key`
 	}
-	return d + `.ontology_id=` + c + `.ontology_id AND ` + d + `.kind IN ('release', 'reject') AND ` + d + `.doc_id=` + c + `.doc_id
-    AND ` + d + `.claim_section=` + c + `.claim_section AND ` + d + `.claim_start=` + c + `.claim_start AND ` + d + `.claim_end=` + c + `.claim_end
+	at += d + `.doc_id=` + c + `.doc_id AND ` + d + `.claim_section=` + c + `.claim_section AND ` + d + `.claim_start=` + c + `.claim_start
+    AND ` + d + `.claim_end=` + c + `.claim_end AND `
+	if by == foundryDecidedByRejection {
+		return at + d + `.kind='reject' AND ` + d + `.statement_hash=` + c + `.statement_hash`
+	}
+	return at + d + `.kind IN ('release', 'reject')
     AND (` + d + `.statement_hash=` + c + `.statement_hash OR (` + d + `.kind='reject' AND ` + d + `.claim_key=` + c + `.claim_key))`
 }
 

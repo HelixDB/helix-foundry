@@ -145,6 +145,8 @@ type runner struct {
 
 // run runs an attempt of job.
 //  1. Check the agent speaks the vendored contract; another fails the job.
+//     A load job that continues a load (store.RetryFoundryLoad) runs as any
+//     later attempt of the job it goes on from.
 //  2. A delete job binds a proxy to the ontology's database and deletes its
 //     load (deleteLoad). Otherwise:
 //  3. Read the version's ontology and mappings. Unless the tables are in,
@@ -203,7 +205,7 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		return a, retry("the ontology agent is unavailable; Helix will retry", err)
 	}
 	if info.GetContractVersion() != engine.ContractVersion {
-		return a, permanent(fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), engine.ContractVersion), nil)
+		return a, fixable(fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), engine.ContractVersion), nil)
 	}
 	if job.Kind == model.FoundryGraphJobDelete {
 		defer r.timeStep("delete", r.now())
@@ -326,7 +328,8 @@ func (r *runner) loadLabel(ctx context.Context, job *model.FoundryGraphJob) (mod
 }
 
 // unread ends a load job whose documents the model left unread as they
-// make the load: failed when the model read none of them, else partial
+// make the load: failed when the model read none of them, though it can be
+// continued, as its tables are in, else partial
 // (FoundryGraphJobOutcome.ModelUnread: a person's replaces the current load,
 // a refresh only once it holds what that load held), its message saying how
 // many went unread and why (ai.UnreadMessage). A
@@ -365,7 +368,7 @@ func (r *runner) unread(ctx context.Context, job *model.FoundryGraphJob, err err
 	}
 	documentsUnread.WithLabelValues(string(class)).Add(float64(unread))
 	if u.Read == 0 {
-		return &failure{Message: message, Permanent: true, Err: cause}
+		return fixable(message, cause)
 	}
 	return &failure{Message: message, Budget: true, Model: true, Err: cause}
 }

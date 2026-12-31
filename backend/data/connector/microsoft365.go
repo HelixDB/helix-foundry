@@ -1464,7 +1464,7 @@ func (f *m365Fetcher) offer(ctx context.Context, doc m365Doc) error {
 			return err
 		}
 		m365DocsSkipped.Inc()
-		return nil
+		return f.docs.Missed(doc.stream, doc.id, MissUnanswered)
 	}
 	f.failed = 0
 	switch {

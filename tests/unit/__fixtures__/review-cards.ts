@@ -6,7 +6,12 @@ import type {
 } from "@/shared/wfe";
 import type { EntityRow } from "@/web/areas/explore/model";
 import { adviceContext } from "@/web/areas/reviews/advice";
-import { statementHash, type Unsettled } from "@/web/areas/reviews/model";
+import {
+  heldValueHash,
+  statementHash,
+  type StatedValue,
+  type Unsettled,
+} from "@/web/areas/reviews/model";
 import {
   bandOf,
   type ClaimCard,
@@ -159,6 +164,49 @@ export function valueCard(
           end: 1,
         })),
         ...(table !== undefined ? { table } : {}),
+      },
+    },
+  };
+}
+
+/** The claim key of heldValueCard's value. */
+export const HELD_VALUE_KEY = "ab".repeat(32);
+
+/** A card of a value held back as unsure, of a customer's property. */
+export function heldValueCard(
+  value: StatedValue,
+  {
+    table = undefined as string | number | boolean | undefined,
+    confidence = 0.7,
+    prop = "currency",
+  } = {},
+): ValueCard {
+  const at = { documentId: "doc-1", section: 2, start: 0, end: 5 },
+    quote = "perhaps billed in GBP";
+  return {
+    kind: "value",
+    key: "hv-1",
+    lane: table === undefined ? "decide" : "fyi",
+    review: {
+      ...at,
+      quote,
+      reason: "attribute_low_confidence",
+      prop,
+      confidence,
+      candidates: [],
+      settle: {
+        kind: "prop",
+        reviewId: "hv-1",
+        type: "Customer",
+        entityKey: "c1",
+        prop,
+        values: [{ ...at, quote, value }],
+        ...(table !== undefined ? { table } : {}),
+        held: {
+          entity: entity("c1", "Globex"),
+          claimKey: HELD_VALUE_KEY,
+          hash: heldValueHash("Customer", "c1", prop, HELD_VALUE_KEY),
+        },
       },
     },
   };

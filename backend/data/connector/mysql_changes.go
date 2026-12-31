@@ -200,7 +200,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		}
 		next.Tables[t.Name] = cursor
 		switch {
-		case w == nil:
+		case w == nil || readsInFull(w, t.Name):
 		case len(t.PrimaryKey) == 0:
 			w.Reset(t.Name, "no primary key")
 		case !seen || old.Column != column:

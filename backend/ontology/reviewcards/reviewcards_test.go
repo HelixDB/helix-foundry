@@ -41,6 +41,11 @@ type wantCard struct {
 	PerDecision float64   `json:"per_decision"`
 	Band        string    `json:"band,omitempty"`
 	On          *[]string `json:"on,omitempty"`
+	// A held value's claim's place and what a rejection of it binds.
+	ClaimSection  *uint32 `json:"claim_section,omitempty"`
+	ClaimStart    *uint32 `json:"claim_start,omitempty"`
+	ClaimEnd      *uint32 `json:"claim_end,omitempty"`
+	StatementHash *string `json:"statement_hash,omitempty"`
 }
 
 func TestBuild(t *testing.T) {
@@ -70,6 +75,9 @@ func TestBuild(t *testing.T) {
 					ReviewCount: card.ReviewCount, Blocked: card.Blocked, Facts: card.Facts, PerDecision: card.PerDecision}
 				if card.Band != nil {
 					w.Band = *card.Band
+				}
+				if card.Kind == reviewcards.KindValue {
+					w.ClaimSection, w.ClaimStart, w.ClaimEnd, w.StatementHash = card.ClaimSection, card.ClaimStart, card.ClaimEnd, card.StatementHash
 				}
 				if card.OnCard != nil {
 					for _, n := range built.Cards {
@@ -112,12 +120,15 @@ func TestBuildIDsAndKeys(t *testing.T) {
 			{Key: key + "-value", Reason: "prop_conflict", DocID: doc, Type: "Customer", EntityKey: "scus_1", Prop: "currency",
 				Values:    `[{"value":"GBP","doc_id":"` + doc + `","quote":"q","span":{"section":0,"start":0,"end":1}}]`,
 				Concerned: []reviewcards.Entity{{Type: "Customer", Key: "scus_1"}}},
+			{Key: key + "-held", Reason: "attribute_low_confidence", DocID: doc, Type: "Customer", EntityKey: "scus_1", Prop: "currency",
+				Value: json.RawMessage(`"EUR"`), ClaimKey: strings.Repeat("cd", 32), Section: &section, Start: &start, End: &end,
+				Concerned: []reviewcards.Entity{{Type: "Customer", Key: "scus_1"}}},
 		}
 	}
 	none := func(string) bool { return false }
 	before := reviewcards.Build("L", doc, review("a"), nil, none)
 	after := reviewcards.Build("L", doc, review("b"), nil, none)
-	if len(before.Cards) != 3 || len(after.Cards) != 3 {
+	if len(before.Cards) != 4 || len(after.Cards) != 4 {
 		t.Fatalf("cards = %d, %d", len(before.Cards), len(after.Cards))
 	}
 	for i := range before.Cards {
@@ -137,6 +148,26 @@ func TestBuildIDsAndKeys(t *testing.T) {
 	name := built.Cards[0]
 	if name.ReviewCount != 205 || len(name.ReviewKeys) != reviewcards.MaxReviewKeys || name.ReviewKeys[0] != "r150" || name.ReviewKeys[1] != "r000" {
 		t.Errorf("a name of 205 reviews names %d (first %s, then %s) of %d", len(name.ReviewKeys), name.ReviewKeys[0], name.ReviewKeys[1], name.ReviewCount)
+	}
+}
+
+// Both reads of a load's reviews ask for all a held value's card is built
+// from: without its value, HoldsValue takes none of them.
+func TestReadsHeldValues(t *testing.T) {
+	documents, err := reviewcards.ReadQuery("load-1", []string{"doc-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey, err := reviewcards.ReviewsByKeyQuery("load-1", []string{"r-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range [][]byte{documents, byKey} {
+		for _, field := range []string{"review_key", "reason", "type", "entity_key", "prop", "value", "claim_key", "section", "start", "end"} {
+			if !strings.Contains(string(query), `"`+field+`"`) {
+				t.Errorf("no %s in the read %s", field, query)
+			}
+		}
 	}
 }
 

@@ -1467,9 +1467,11 @@ func TestPinnedObserved(t *testing.T) {
 		ID: "doc-csv", Name: "orders.csv", MediaType: model.FoundryMediaCSV, UploadedAt: &uploaded,
 		Read: &model.FoundryFileRead{Status: model.FoundryFileReadSucceeded, ArtifactKey: &rowsKey},
 	}}}
+	coverage := model.TableCoverage{Days: &model.CoveredDays{From: "2026-07-01", Through: "2026-10-20", Settings: "s1"},
+		Short: []model.TableShortfall{{Of: "customers", Period: "2026-08", Counted: 3, Read: 1}}}
 	newCache := func(t *testing.T) *SnapshotCache {
 		store := &memStore{workspace: &workspace{ID: "ws-1"}, tables: []*model.ConnectorTable{
-			{ConnectorID: "conn-1", TableName: "customers", S3Key: "s1-customers.jsonl.gz", SyncID: "sync-1", SyncedAt: synced, ChangeSeq: 42},
+			{ConnectorID: "conn-1", TableName: "customers", S3Key: "s1-customers.jsonl.gz", SyncID: "sync-1", SyncedAt: synced, ChangeSeq: 42, Coverage: coverage},
 			{ConnectorID: "conn-1", TableName: "refunds", S3Key: "s1-refunds.jsonl.gz", SyncID: "sync-1", SyncedAt: synced},
 		}}
 		objects := map[string][]byte{rowsKey: gz.Bytes()}
@@ -1512,7 +1514,7 @@ func TestPinnedObserved(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantPins := []model.FoundryLoadSource{
-			{ConnectorID: "conn-1", Table: "customers", S3Key: "s1-customers.jsonl.gz", SyncID: "sync-1", SyncedAt: synced.UTC(), ChangeSeq: 42},
+			{ConnectorID: "conn-1", Table: "customers", S3Key: "s1-customers.jsonl.gz", SyncID: "sync-1", SyncedAt: synced.UTC(), ChangeSeq: 42, Coverage: coverage},
 			{ConnectorID: "conn-1", Table: "refunds", S3Key: "s1-refunds.jsonl.gz", SyncID: "sync-1", SyncedAt: synced.UTC()},
 		}
 		if !reflect.DeepEqual(recorded, wantPins) || !reflect.DeepEqual(pins, wantPins) {

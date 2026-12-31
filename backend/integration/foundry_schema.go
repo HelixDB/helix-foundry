@@ -77,6 +77,9 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "set_current_load", doc: "{load_id}: a ready or partial load, a staged one included, becomes the one the Explorer, Records and questions read."},
 	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing), a staged one included, and deletes what it wrote so far; the current load and version stay as they are. " +
 		"The current load, or one no job is writing, is refused."},
+	{name: "retry_load", doc: "{load_id}: continues a load that stopped, in the same load: what it wrote stays and isn't written again, and the new job has a budget of its own. " +
+		"A failed load goes on from the synced data it started from and becomes current when it is ready; a partial one reads the documents its budget left. " +
+		"Only a load whose continuable is true; the refusal of any other says why, and create_load then starts a new one."},
 	{name: "reload_subgraphs", doc: "{load_id, subgraphs, version_id}: brings 1 to 16 subgraphs of the ontology's current load up to their tables' newest sync in place, " +
 		"every other table as the load holds it, then reads the documents the load waits for; a person's, not an agent key's. Only where helix_foundry_get_load lists the load's subgraphs: " +
 		"each says its tables_behind, documents_waiting and why it is blocked, if it is. A subgraph that shares a table with another (shared_with) diffs that one's rows of it too. " +
@@ -117,7 +120,7 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "settle_review",
 		doc: "{review_id, decision}: the review_key of a review the current load holds (" + toolFoundryListReviews + "), and the decision its settle names: " +
 			"resolve {resolve: {entity_key}} with one of its candidates or {resolve: {not_in_data: true}}; " +
-			"prop {prop: {text|integer|number|boolean: value}} (an integer as a string of digits) or {prop: {null: true}} to remove the property; " +
+			"prop {prop: {text|integer|number|boolean: value}} (an integer as a string of digits) or {prop: {null: true}} to remove the property, a value held back (attribute_low_confidence) with the value read, once you have checked its quote names entity_key, or another, or say that value is wrong with {reject: {statement_hash}}; " +
 			"release {release: {statement_hash}} to approve the statement it holds back or {reject: {statement_hash}} to say it is wrong, with its statement_hash. " +
 			"A release of a review whose not_approvable is set is refused: with two_readings, a reject rejects every statement of its claim at its place, and none can be approved in this load. " +
 			"No decision settles a table row's review (row). " +
@@ -133,7 +136,7 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"kept_until_next_load, a resolve that load already applied: it stays applied there until a new load " +
 			"(a link stays linked wherever it was linked, and that load goes on linking the name in documents it reads later, uploads and documents read again; not_in_data stays settled in its document); " +
 			"unconfirmed, a resolve whose job failed before saying what it did: that load stops applying it, but the name may already be linked where the job reached; " +
-			"listed_again, a reject: people see its claim under Needs review again; " +
+			"listed_again, a reject: people see its claim or value under Needs review again; " +
 			"dropped, anything that load has not written. A withdraw is not a saved decision, and is refused. " +
 			"The confirmation names the decision by its id alone, and the result's decision is the one removed. Removing is not undone: settle the review again."},
 	{name: "create_dashboard",

@@ -10,7 +10,9 @@ type FoundryGraphJobKind string
 
 const (
 	// FoundryGraphJobLoad creates a load, whose id is its own, and fills it
-	// with a version's tables, then the documents. The website's Load queues it.
+	// with a version's tables, then the documents. The website's Load queues
+	// it. A load that failed may be continued by another load job, with an id
+	// of its own (store.RetryFoundryLoad).
 	FoundryGraphJobLoad FoundryGraphJobKind = "load"
 	// FoundryGraphJobExtract extracts documents into a load: the current one
 	// when it was queued, by an upload, a change of current load or the end
@@ -143,7 +145,8 @@ type FoundryGraphJob struct {
 	// VersionID is the version of its load, whose ontology and mappings the
 	// job writes.
 	VersionID string
-	// LoadID is the load the job writes or deletes: a load job's own id.
+	// LoadID is the load the job writes or deletes: a load job's own id,
+	// unless it continues a load an earlier job left failed (Continues).
 	LoadID string
 	Kind   FoundryGraphJobKind
 	Status FoundryGraphJobStatus
@@ -168,8 +171,12 @@ type FoundryGraphJob struct {
 	// IndexesPendingSince is when the job's attempts began finding an index
 	// still building, kept across those retries; nil while none is pending.
 	IndexesPendingSince *time.Time
+	// Continuable is a load job that ended failed for a reason a later job of
+	// the same load may get past (FoundryGraphJobOutcome.Continuable).
+	Continuable bool
 	// Sources are the snapshots a load job reads, pinned on its first
-	// attempt; a reload's, pinned when it is queued.
+	// attempt; a reload's, pinned when it is queued, and those of a load job
+	// that continues a load, which the job that failed pinned.
 	Sources []FoundryLoadSource
 	// Reload is a reload job's selection, and for a remap the version its
 	// load moves from: set exactly when Kind is FoundryGraphJobReload.
@@ -182,6 +189,12 @@ type FoundryGraphJob struct {
 	// a claim reads both back from the job's load.
 	Origin          FoundryLoadOrigin
 	RefreshesLoadID *string
+}
+
+// Continues reports a load job that continues a load an earlier job left
+// failed: it writes that load, whose id isn't its own.
+func (j *FoundryGraphJob) Continues() bool {
+	return j.Kind == FoundryGraphJobLoad && j.ID != j.LoadID
 }
 
 // FoundryGraphJobUpdate is what a running attempt records as it goes.
@@ -251,6 +264,11 @@ type FoundryGraphJobOutcome struct {
 	// ready one would, so they are read again (QueueFoundryReread); one a
 	// budget stopped waits for a person.
 	ModelUnread bool
+	// Continuable, only with Status failed, means what failed the job may
+	// have passed: its attempts ran out, or no document could be read. A load
+	// job's load can then be continued (store.RetryFoundryLoad); one refused
+	// for good, by the engine or for what it reads, would fail the same way.
+	Continuable bool
 	// Next is what an ended job may queue after it; a retry ignores it.
 	Next FoundryGraphNext
 }

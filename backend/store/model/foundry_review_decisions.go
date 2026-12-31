@@ -166,6 +166,24 @@ func FoundryStatementHash(link, statement string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// FoundryHeldValue is a value the engine held back for a person (a review of
+// reason attribute_low_confidence): whose and which property's it is, and the
+// claim that states it, by its key and place in its document. The key hashes
+// the claim, its value with it, and is the same in every load.
+type FoundryHeldValue struct {
+	Type, EntityKey, Prop string
+	DocID, ClaimKey       string
+	Span                  FoundryClaimSpan
+}
+
+// Hash binds a rejection of h to what a person read: whose value it is and
+// which claim states it, as the cards index (reviewcards.HeldValueHash) and
+// the site (reviews/model.ts heldValueHash) hash it. A load that reads the
+// claim as another entity's asks again.
+func (h FoundryHeldValue) Hash() string {
+	return FoundryStatementHash(h.Type+"\x1f"+h.EntityKey+"\x1f"+h.Prop, h.ClaimKey)
+}
+
 // foundrySHA256 reports whether hash is one the engine takes
 // (held::ClaimKey::parse, held::StatementHash::parse): 64 lowercase hexadecimal
 // digits. One it doesn't fails the whole Extract, so none is stored.
@@ -575,10 +593,12 @@ func FoundryNormName(name string) string {
 // FoundrySettle is one item of a batch settle (store.SettleFoundryReviews):
 // a decision read from a review, and, for a resolve, how the load the review
 // was read from holds its name. Name is set exactly when D is a resolve
-// (Validate).
+// (Validate). Held is the value the review held back, if it held one: D is
+// then a value of its property or a rejection of it.
 type FoundrySettle struct {
 	D    *FoundryReviewDecision
 	Name FoundryNameLink
+	Held *FoundryHeldValue
 }
 
 // FoundryNameLink is how the reviewed load holds a resolve's name: exactly
@@ -613,6 +633,14 @@ func (s FoundrySettle) Validate() error {
 	}
 	if (s.Name != nil) != (s.D.Kind == FoundryReviewResolve) {
 		return fmt.Errorf("decision %s: a resolve, and only a resolve, says how its load holds the name", s.D.ID)
+	}
+	if h := s.Held; h != nil {
+		switch d := s.D; {
+		case d.Kind == FoundryReviewProp && d.Type == h.Type && *d.EntityKey == h.EntityKey && *d.Prop == h.Prop:
+		case d.Kind == FoundryReviewReject && *d.DocID == h.DocID && *d.ClaimKey == h.ClaimKey && *d.ClaimSpan == h.Span && *d.StatementHash == h.Hash():
+		default:
+			return fmt.Errorf("decision %s is not of the value its review held back", s.D.ID)
+		}
 	}
 	return nil
 }

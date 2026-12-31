@@ -756,12 +756,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
-        by the day it happened); customers; products, variants and inventory;
-        purchase orders; inventory transfers with their lines and their
-        shipments’ lines; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        by the day it happened); customers; products, variants, the components
+        of bundles, and inventory; purchase orders; inventory transfers with
+        their lines and their shipments’ lines; abandoned checkouts; discounts;
+        gift cards with their transactions; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it.
+        payments_balance_history keeps each UTC day’s last read balance per
+        currency from the first sync on: a day without a sync has no row, nor
+        has a currency Shopify left out. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete days in the store’s
         time zone, starting at Reports history start (two years back if blank),
         and counts human sessions with browser activity (Shopify tells bots
@@ -845,12 +848,14 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
         <strong>Create</strong>. A Custom key works too with Read access to
         Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics, Events,
-        Coupons and Coupon Codes (<code>accounts:read</code>,{" "}
-        <code>profiles:read</code>, <code>lists:read</code>,{" "}
-        <code>segments:read</code>, <code>campaigns:read</code>,{" "}
-        <code>flows:read</code>, <code>metrics:read</code>,{" "}
-        <code>events:read</code>, <code>coupons:read</code>,{" "}
-        <code>coupon-codes:read</code>); tables whose scope it lacks aren’t
+        Coupons, Coupon Codes, Templates, Forms and Tracking Settings (
+        <code>accounts:read</code>, <code>profiles:read</code>,{" "}
+        <code>lists:read</code>, <code>segments:read</code>,{" "}
+        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
+        <code>metrics:read</code>, <code>events:read</code>,{" "}
+        <code>coupons:read</code>, <code>coupon-codes:read</code>,{" "}
+        <code>templates:read</code>, <code>forms:read</code>,{" "}
+        <code>tracking-settings:read</code>); tables whose scope it lacks aren’t
         read.
       </li>
       <li>
@@ -858,11 +863,13 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         only reads: the account, profiles with their consent, lists and their
         members, segments, campaigns with their audiences, messages and
         variations, flows with their actions and messages, metrics, coupons and
-        their codes, and the events of the metrics you choose (Placed Order
-        unless you name others). It also reads statistics: each campaign
-        message’s, each flow message’s by day and by month (the latest 36
-        months), each metric’s count and value by day and by the channel it is
-        attributed to, each message’s email metrics and attributed orders by
+        their codes, email templates (HTML and plain text), forms with their
+        versions and daily statistics (the latest 36 months), custom and mapped
+        metrics, UTM tracking settings, and the events of the metrics you choose
+        (Placed Order unless you name others). It also reads statistics: each
+        campaign message’s, each flow message’s by day and by month (the latest
+        36 months), each metric’s count and value by day and by the channel it
+        is attributed to, each message’s email metrics and attributed orders by
         month (from two years back), and the chosen segments’ membership by day.
       </li>
       <li>
@@ -2328,6 +2335,17 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           <code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>, on NOT
           NULL columns), and rows deleted since are found when Helix next reads
           the table in full, a day or more after it last did.
+        </p>
+        <p>
+          Metric views come as their definitions, in the tables{" "}
+          <code>metric_views</code>, <code>metric_view_measures</code> and{" "}
+          <code>metric_view_dimensions</code>: how each measure is computed, not
+          its values. To read values too, make a view of the metric view at the
+          grain you report on (
+          <code>
+            SELECT day, MEASURE(revenue) AS revenue FROM … GROUP BY day
+          </code>
+          ), and don’t add one grain’s values up into another’s.
         </p>
         {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
           <p>

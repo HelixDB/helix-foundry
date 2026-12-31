@@ -41,6 +41,11 @@ type failure struct {
 	// refused its key, account or models (ai.DocumentFailure), so every
 	// document after would fail the same way.
 	Model bool
+	// Continuable, only with Permanent, means no retry helps but a person may
+	// fix what failed the attempt: a load can then be continued
+	// (store.RetryFoundryLoad), where any other Permanent one would fail the
+	// same way again.
+	Continuable bool
 	// Unsupported is an apply the agent can't do in place (unsupported).
 	Unsupported bool
 	// TooLarge is an Extract that was never sent, as it is past what one
@@ -73,6 +78,12 @@ func retry(message string, err error) error { return &failure{Message: message, 
 
 func permanent(message string, err error) error {
 	return &failure{Message: message, Permanent: true, Err: err}
+}
+
+// fixable fails an attempt no retry gets past until a person fixes what it
+// names, after which a failed load can be continued.
+func fixable(message string, err error) error {
+	return &failure{Message: message, Permanent: true, Continuable: true, Err: err}
 }
 
 // tooLarge fails for good an Extract past what one request takes, in
@@ -227,9 +238,9 @@ func callFailure(what string, err error, streamed bool) error {
 	case codes.InvalidArgument:
 		return permanent("the ontology agent refused the request to "+what, err)
 	case codes.Unimplemented:
-		return permanent("the ontology agent does not "+what+"; it must serve contract "+engine.ContractVersion, err)
+		return fixable("the ontology agent does not "+what+"; it must serve contract "+engine.ContractVersion, err)
 	case codes.FailedPrecondition:
-		return permanent("the ontology agent can't run these models, so it can't "+what, err)
+		return fixable("the ontology agent can't run these models, so it can't "+what, err)
 	case codes.Aborted:
 		if !streamed {
 			return &failure{Message: "another job is writing this database; Helix will retry", Busy: true, Err: err}

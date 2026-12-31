@@ -62,7 +62,7 @@ func (o *databuddyOrg) serve(t *testing.T) string {
 					// One occurrence today; every other day has none.
 					if body.StartDate == time.Now().UTC().Format(time.DateOnly) {
 						rows = []string{fmt.Sprintf(`{"event_name":"signup","properties":"{\"plan\":\"pro\"}","session_id":"s1","timestamp":%q}`,
-							time.Now().UTC().Format(time.DateTime))}
+							time.Now().UTC().Truncate(24*time.Hour).Format(time.DateTime))}
 					}
 				case "session_list":
 					for _, id := range slices.Sorted(maps.Keys(o.sessions)) {

@@ -168,6 +168,45 @@ export function workflowsOffBy(
   );
 }
 
+/** Whether a principal's Sync status permission is on, as saved: off unless turned on. */
+export const syncStatusOn = (
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+) =>
+  (access.syncStatusOn || []).some(
+    (p) => principalKey(p) === principalKey(principal),
+  );
+
+/**
+ * The ontologies a principal is limited to, as saved, those deleted since
+ * included; undefined while none limits it. An empty limit reads none.
+ *
+ *     ontologyLimitOf({ ontologyLimits: [{ principal: key, ontologyIds: ["o"] }] }, key) // ["o"]
+ */
+export function ontologyLimitOf(
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+): string[] | undefined {
+  const limit = (access.ontologyLimits || []).find(
+    (l) => principalKey(l.principal || {}) === principalKey(principal),
+  );
+  return limit && (limit.ontologyIds || []);
+}
+
+/**
+ * Whether an ontology limit would limit the principal, once it holds
+ * sources or not (`holds`): an agent's key, or a member who is restricted
+ * or whom those sources restrict. A team's members are limited one by one.
+ */
+export const limitable = (
+  access: ListFoundryAccessResponse,
+  principal: Principal,
+  holds: boolean,
+) =>
+  principal.kind === "KIND_SERVICE_CREDENTIAL" ||
+  (principal.kind === "KIND_USER" &&
+    (holds || !!access.restrictedUserIds?.includes(principal.id)));
+
 /** A principal and, for a member, its teams: whose grants it reads with. */
 function readersOf(
   access: ListFoundryAccessResponse,
@@ -688,7 +727,8 @@ export type Reading = {
  * Each ontology with a current load, as `grants` see it: those they cover
  * first, then those they hold part of, then the rest, each group in the list's
  * order. The WFE's word for `principal` settles what the inputs can't say (a
- * decision whose documents weren't recorded leaves the rest readable).
+ * decision whose documents weren't recorded leaves the rest readable), and
+ * an ontology its limit leaves out is left out here.
  */
 export function readings(
   access: ListFoundryAccessResponse,
@@ -698,7 +738,11 @@ export function readings(
 ): Reading[] {
   // Subgraph grants give their sources wherever any ontology reads them.
   const grants = [...given, ...subgraphTargets(access, subgraphs)];
-  const all = (access.ontologies || []).map((o): Reading => {
+  const limit = principal && ontologyLimitOf(access, principal);
+  const within = (access.ontologies || []).filter(
+    (o) => !limit || limit.includes(o.ontologyId || ""),
+  );
+  const all = within.map((o): Reading => {
     const lacks = missing(grants, o.inputs || {});
     const told =
       !!principal &&

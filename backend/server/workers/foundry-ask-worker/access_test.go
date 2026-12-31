@@ -240,6 +240,9 @@ func TestGranteeQuestions(t *testing.T) {
 			h.store.holdings["load-1"] = holdings
 		},
 		"it no longer holds any of it": func(h *harness) { h.store.grants = nil },
+		"its limit takes the ontology away": func(h *harness) {
+			h.store.limits = []model.FoundryAccessOntologyLimit{{Principal: h.store.grants[0].Principal, OntologyIDs: []string{"ont-other"}}}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, q := partHarness(t)

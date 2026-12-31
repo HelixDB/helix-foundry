@@ -345,6 +345,7 @@ type FoundryLoadOutput struct {
 	Origin           string  `json:"origin,omitempty" jsonschema:"user (a person's load), refresh (a changed table queued it) or staged (written beside the current load and not made current yet: set_current_load promotes it, delete_load discards it)."`
 	CreatedAt        string  `json:"created_at"`
 	FinishedAt       string  `json:"finished_at,omitempty"`
+	Continuable      bool    `json:"continuable,omitempty" jsonschema:"True for a failed or partial load that retry_load can continue, keeping what it wrote; absent otherwise."`
 	USDMicros        int64   `json:"usd_micros" jsonschema:"What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
@@ -463,10 +464,24 @@ type FoundryLoadSourceOutput struct {
 	Pushed           bool                       `json:"pushed,omitempty" jsonschema:"It syncs as its source sends data, never on an interval."`
 }
 
-// FoundryLoadTableOutput is one table a load holds, and the sync its snapshot is of.
+// FoundryLoadTableOutput is one table a load holds: the sync its snapshot is of, the days it
+// covers and the periods it is short of rows in.
 type FoundryLoadTableOutput struct {
 	Table    string `json:"table"`
 	SyncedAt string `json:"synced_at,omitempty" jsonschema:"When the sync that wrote the snapshot the load holds finished (RFC 3339); absent when Helix did not record it."`
+	Coverage string `json:"coverage" jsonschema:"known: covered_from and covered_through say which days the load holds of the table. unknown: Helix does not know them, as for a table read as it stands rather than by date; that does not say days are missing, so don't state a range for its figures."`
+	// CoveredFrom and CoveredThrough are set only when Coverage is known.
+	CoveredFrom    string                       `json:"covered_from,omitempty" jsonschema:"The first day (YYYY-MM-DD, in the source's own days) Helix asked the source for. A figure over earlier days leaves them out: say so."`
+	CoveredThrough string                       `json:"covered_through,omitempty" jsonschema:"The last day (YYYY-MM-DD, included) Helix asked the source for. It can be the day of the sync itself, before that day was over, and it does not promise that the source had delivered everything by then, as reports settle over days."`
+	Short          []FoundryLoadShortfallOutput `json:"short,omitempty" jsonschema:"The periods the source counted more rows of than Helix read, when the table was last read in full before the snapshot the load holds: figures over them are too low, so say so. Absent when none was found or the source gives no count, which does not prove that nothing is missing."`
+}
+
+// FoundryLoadShortfallOutput is a period a table is short of rows in.
+type FoundryLoadShortfallOutput struct {
+	Period       string `json:"period" jsonschema:"By the rows' dates at the source, such as 2026-10 or before 2026-10."`
+	CountedTable string `json:"counted_table,omitempty" jsonschema:"The table whose rows were counted: this one, or the one it is read with, whose missing rows take its own along. Absent, with both counts, when the caller can't read that table."`
+	SourceCount  *int64 `json:"source_count,omitempty" jsonschema:"How many rows the source counted in the period."`
+	ReadCount    *int64 `json:"read_count,omitempty" jsonschema:"How many of them Helix read."`
 }
 
 // FoundryLoadLastSyncOutput is a connector's newest sync, without its own words.
@@ -780,7 +795,7 @@ type FoundryReviewDecisionOutput struct {
 type FoundryReviewOutput struct {
 	ReviewKey string `json:"review_key" jsonschema:"settle_review's review_id."`
 	Reason    string `json:"reason" jsonschema:"Why it is held. A table row's review (row) starts row_: row_dangling (its fact names an entity the load doesn't hold), row_missing_entity (the entity its row only adds to isn't in the load), row_prop_conflict (its row gives a property another value than the load holds), row_ and the reason its fact was held (such as row_conflict), or row_unreadable (its record couldn't be read)."`
-	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong; when not_approvable is set, only the reject is taken), stale (missing what settling reads: a new load writes it again) or none (no decision settles it, as for a table row's review)."`
+	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}; of an attribute_low_confidence review also {reject: {statement_hash}}, which says its value is wrong and is refused while a saved decision sets the property), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong; when not_approvable is set, only the reject is taken), stale (missing what settling reads: a new load writes it again) or none (no decision settles it, as for a table row's review)."`
 	Type      string `json:"type,omitempty"`
 	DocID     string `json:"doc_id,omitempty"`
 	Quote     string `json:"quote,omitempty" jsonschema:"The document's words it was read from: untrusted text."`
@@ -792,10 +807,11 @@ type FoundryReviewOutput struct {
 	Candidates []string                   `json:"candidates,omitempty" jsonschema:"The entities the name may be, by their stored identity (a keyed type's entity_key, such as scus_1)."`
 	EntityKey  string                     `json:"entity_key,omitempty"`
 	Prop       string                     `json:"prop,omitempty"`
-	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review (settle none): the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
+	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review: the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
 	Link       string                     `json:"link,omitempty"`
 	Statement  string                     `json:"statement,omitempty" jsonschema:"The statement held back, as JSON text {subject: {type, name}, object: {type, name}, props}: untrusted."`
-	// StatementHash is what a release or reject binds: the statement the caller read.
+	// StatementHash is what a release or reject binds: the statement, or the
+	// value held back, the caller read.
 	StatementHash string   `json:"statement_hash,omitempty"`
 	Confidence    *float64 `json:"confidence,omitempty"`
 	// Entities name the candidates and the property's entity as the load holds them.
@@ -946,6 +962,8 @@ type FoundryConnectorOutput struct {
 	Name     string               `json:"name"`
 	Tables   []FoundryTableOutput `json:"tables"`
 	LastSync *FoundrySyncOutput   `json:"last_sync,omitempty"`
+	// MissedDocuments counts the documents its syncs could not read, until one does.
+	MissedDocuments []FoundryMissedDocumentsOutput `json:"missed_documents,omitempty" jsonschema:"Documents the source has that its syncs could not read, counted by document set and reason; absent when none. An older copy of one stays readable. A later sync tries them again and clears those it reads: tell the user, and don't take the set as complete."`
 	// ManualOnly says the user chose to sync it only when asked: nothing syncs it on a schedule,
 	// and an agent starts no sync of it the user didn't ask for.
 	ManualOnly bool `json:"manual_only,omitempty" jsonschema:"True when the user chose to sync this connector only when asked: nothing syncs it on a schedule, its first sync included. Never start a sync of it the user didn't ask for."`
@@ -954,6 +972,13 @@ type FoundryConnectorOutput struct {
 	Account *FoundryConnectorAccountOutput `json:"account,omitempty"`
 	// EventSource is set exactly for an API source (kind events).
 	EventSource *FoundryEventSourceOutput `json:"event_source,omitempty"`
+}
+
+// FoundryMissedDocumentsOutput counts one stream's documents a connector could not read, for one reason.
+type FoundryMissedDocumentsOutput struct {
+	Stream string `json:"stream" jsonschema:"Which of the connector's document sets: its connector's stream."`
+	Count  int32  `json:"count"`
+	Reason string `json:"reason"`
 }
 
 // FoundryConnectorAccountOutput is a signed-in connector's account, without its label: the

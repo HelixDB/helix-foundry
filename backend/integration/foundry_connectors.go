@@ -54,8 +54,8 @@ func (s *Service) ListFoundryConnectors(
 	return out, len(out.Connectors), nil
 }
 
-// FoundryConnector is a connector's kind, name, tables, last sync, account and whether it syncs
-// only when asked, with its page.
+// FoundryConnector is a connector's kind, name, tables, last sync, missed documents, account and
+// whether it syncs only when asked, with its page.
 func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) FoundryConnectorOutput {
 	connector := FoundryConnectorOutput{
 		ID: c.GetId(), URL: s.FoundryLink(workspaceID, "data", "connections", c.GetId()), Kind: c.GetKind(), Name: c.GetName(),
@@ -69,6 +69,11 @@ func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) F
 		}
 		connector.Tables = append(connector.Tables, FoundryTableOutput{
 			Name: table.GetName(), RowCount: table.GetRowCount(), SyncedAt: protoTimestamp(table.GetSyncedAt()), Columns: columns,
+		})
+	}
+	for _, missed := range c.GetMissedDocuments() {
+		connector.MissedDocuments = append(connector.MissedDocuments, FoundryMissedDocumentsOutput{
+			Stream: missed.GetStream(), Count: missed.GetCount(), Reason: missed.GetReason(),
 		})
 	}
 	if c.GetLastSync() != nil {

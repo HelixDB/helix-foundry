@@ -11,6 +11,7 @@ import { ApiError } from "@/web/api";
 import {
   LOAD_LIMITS,
   budgetStopText,
+  continueText,
   WORKSPACE_GATES,
   pausedLine,
   workspaceGate,
@@ -34,6 +35,7 @@ import {
   loadPaused,
   loadRefusal,
   loadRetry,
+  loadCoverage,
   loadSources,
   loadSteps,
   phaseLabel,
@@ -56,6 +58,49 @@ import {
 // and what a load of the ontology's database is doing.
 
 const job = (j: Partial<GraphJob>): GraphJob => ({ id: "j", ...j });
+
+describe("continuing a load", () => {
+  const load = (l: Partial<FoundryLoad>): FoundryLoad => ({ id: "l", ...l });
+  it("is offered only where the WFE says so and no job runs", () => {
+    expect(
+      loadActions(load({ status: "failed", continuable: true })).resume,
+    ).toBe(true);
+    expect(
+      loadActions(load({ status: "partial", current: true, continuable: true }))
+        .resume,
+    ).toBe(true);
+    expect(loadActions(load({ status: "failed" })).resume).toBe(false);
+    expect(
+      loadActions(
+        load({
+          status: "partial",
+          continuable: true,
+          jobs: [job({ kind: "extract", status: "queued" })],
+        }),
+      ).resume,
+    ).toBe(false);
+  });
+
+  it("says what a failed load goes on with, and what it becomes", () => {
+    const failed = continueText(load({ status: "failed", origin: "user" }));
+    expect(failed).toContain("What it wrote stays, and only the rest");
+    expect(failed).toContain("as they were when it started");
+    expect(failed).toContain(`$${LOAD_LIMITS.jobUsd} more`);
+    expect(failed).toContain("becomes the current load once it’s ready");
+    expect(
+      continueText(load({ status: "failed", origin: "staged" })),
+    ).toContain("The current load keeps serving until you make this one");
+  });
+
+  it("says what a partial load reads, and whether it serves", () => {
+    const current = continueText(load({ status: "partial", current: true }));
+    expect(current).toContain("reads the documents it didn’t reach");
+    expect(current).toContain("keeps serving meanwhile");
+    expect(continueText(load({ status: "partial" }))).toContain(
+      "The current load keeps serving",
+    );
+  });
+});
 
 describe("databases", () => {
   it("slugs a name for a project or database", () => {
@@ -263,6 +308,93 @@ describe("loads", () => {
         m("d", { kind: "source", source: "src_2" }),
       ]),
     ).toEqual(["src_1", "src_2"]);
+  });
+
+  it("says which days a load covers of each table, and where rows are missing", () => {
+    const connectors = [
+      { connectorId: "c1", name: "Shop", kind: "shopify" },
+      { connectorId: "c2", name: "Ads", kind: "google_ads" },
+    ];
+    const short = (period: string, sourceCount: string, readCount: string) => ({
+      period,
+      countedTable: "orders",
+      sourceCount,
+      readCount,
+    });
+    const of = (sources: FoundryLoad["sources"]) =>
+      loadCoverage({ sources, connectors });
+    expect(
+      of([
+        { connectorId: "c1", table: "products" },
+        {
+          connectorId: "c2",
+          table: "campaign_daily",
+          coveredFrom: "2025-07-01",
+          coveredThrough: "2025-11-30",
+        },
+        {
+          connectorId: "c1",
+          table: "order_line_items",
+          // Its orders are a table this caller can't read.
+          short: [{ period: "2025-09" }],
+        },
+        {
+          connectorId: "c1",
+          table: "orders",
+          short: [
+            short("before 2025-01", "9", "5"),
+            short("2025-08", "1204", "0"),
+          ],
+        },
+        { connectorId: "gone", table: "old" },
+      ]),
+    ).toEqual([
+      {
+        key: "c1 order_line_items",
+        connector: "Shop",
+        kind: "shopify",
+        table: "order_line_items",
+        days: "",
+        short: "Sep 2025: some rows missing",
+      },
+      {
+        key: "c1 orders",
+        connector: "Shop",
+        kind: "shopify",
+        table: "orders",
+        days: "",
+        short:
+          "before Jan 2025: 5 of 9 orders read, Aug 2025: 0 of 1,204 orders read",
+      },
+      {
+        key: "c2 campaign_daily",
+        connector: "Ads",
+        kind: "google_ads",
+        table: "campaign_daily",
+        days: "Jul 1, 2025 to Nov 30, 2025",
+        short: "",
+      },
+      {
+        key: "c1 products",
+        connector: "Shop",
+        kind: "shopify",
+        table: "products",
+        days: "",
+        short: "",
+      },
+      {
+        key: "gone old",
+        connector: "Deleted connection",
+        kind: "",
+        table: "old",
+        days: "",
+        short: "",
+      },
+    ]);
+    // Nothing known of any table, or an older backend: nothing to show.
+    expect(of([{ connectorId: "c1", table: "products" }])).toEqual([]);
+    expect(of([{ connectorId: "c1", table: "x", short: [] }])).toEqual([]);
+    expect(loadCoverage({})).toEqual([]);
   });
 
   it("badges a load by its status and step", () => {
@@ -836,18 +968,21 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadActions(load({}))).toEqual({
       setCurrent: true,
       remove: true,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadActions(load({ status: "failed" }))).toEqual({
       setCurrent: false,
       remove: true,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     // Only a load its load job is writing is cancelled, never the current one.
     const writing = [{ id: "j", kind: "load", status: "running" }] as const;
@@ -858,6 +993,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: true,
+      resume: false,
     });
     expect(
       loadActions(
@@ -895,6 +1031,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: true,
       cancel: false,
+      resume: false,
     });
     // A load whose extract is running is neither made current nor deleted.
     expect(
@@ -906,6 +1043,7 @@ describe("versioned loads", () => {
       remove: false,
       retryDelete: false,
       cancel: false,
+      resume: false,
     });
     expect(loadBadge(load({ status: "partial" }))).toEqual({
       status: "stale",

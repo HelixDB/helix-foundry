@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Counts reports the tables read with the orders, which shortOrders counts.
@@ -19,9 +20,9 @@ func (k *shopifyKind) Counts(table string) bool {
 
 // shortOrders holds the orders a full read that began at began gave, counted
 // by the month of processed_at (YYYY-MM, UTC), against Shopify's own count,
-// and says which months are short, or "", and whether every month was
-// counted: a bulk read's result can leave orders out that its rootObjectCount
-// leaves out too. It is asked a month at a time, as Shopify times out counting a large store's orders at once.
+// and gives the months that are short, and whether every month was counted: a
+// bulk read's result can leave orders out that its rootObjectCount leaves out
+// too. It is asked a month at a time, as Shopify times out counting a large store's orders at once.
 //
 // A good read must never look short, so it leaves out what the two may
 // differ in: the month the read began in and later ones, where orders still
@@ -31,7 +32,7 @@ func (k *shopifyKind) Counts(table string) bool {
 // log alone, with the months found short before it stopped still reported.
 // It takes at most half the time the attempt has left, which leaves the rest
 // to publish what was read.
-func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read map[string]int) (why string, counted bool) {
+func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read map[string]int) (short []model.TableShortfall, counted bool) {
 	if end, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Until(end)/2)
@@ -46,7 +47,6 @@ func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read m
 			break
 		}
 	}
-	var short []string
 	exact := true
 	bound := func(at time.Time) string { return "'" + at.Format(time.RFC3339) + "'" }
 	compare := func(label, months string, have int) error {
@@ -63,7 +63,7 @@ func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read m
 		if data.Count.Precision != "EXACT" {
 			exact = false
 		} else if data.Count.Count > have {
-			short = append(short, fmt.Sprintf("%s (Shopify counts %d, %d read)", label, data.Count.Count, have))
+			short = append(short, model.TableShortfall{Of: "orders", Period: label, Counted: int64(data.Count.Count), Read: int64(have)})
 		}
 		return nil
 	}
@@ -76,8 +76,14 @@ func (c *shopifyClient) shortOrders(ctx context.Context, began time.Time, read m
 	if err != nil {
 		log.From(ctx).Warn("shopify: the check of the orders read against Shopify's count did not finish", "err", err)
 	}
-	if len(short) == 0 {
-		return "", err == nil && exact
+	return short, err == nil && exact
+}
+
+// shopifyShort says which months the orders read are short of, in words.
+func shopifyShort(months []model.TableShortfall) string {
+	said := make([]string, len(months))
+	for i, m := range months {
+		said[i] = fmt.Sprintf("%s (Shopify counts %d, %d read)", m.Period, m.Counted, m.Read)
 	}
-	return "the orders read may be incomplete by month of processed_at: " + strings.Join(short, ", "), err == nil && exact
+	return "the orders read may be incomplete by month of processed_at: " + strings.Join(said, ", ")
 }

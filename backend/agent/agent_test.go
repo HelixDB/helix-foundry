@@ -90,6 +90,8 @@ type memStore struct {
 	// grants are the workspace's source grants; teams each user's teams.
 	grants []model.FoundryAccessGrant
 	teams  map[string][]string
+	// limits are the workspace's ontology limits.
+	limits []model.FoundryAccessOntologyLimit
 	// subgraphGrants are the workspace's subgraph grants, and current each
 	// ontology's current load's version: none unless a test says.
 	subgraphGrants []model.FoundryAccessSubgraphGrant
@@ -205,6 +207,10 @@ func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id 
 
 func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string, error) {
 	return s.teams[userID], nil
+}
+
+func (s *memStore) ListFoundryAccessOntologyLimits(context.Context, string) ([]model.FoundryAccessOntologyLimit, error) {
+	return s.limits, nil
 }
 
 // ListFoundryAccessGrants returns the grants of principals.

@@ -122,17 +122,41 @@ func TestScopedCredentialSyncs(t *testing.T) {
 	_, err = client.GetConnectorSync(key, &foundryv1.GetConnectorSyncRequest{WorkspaceId: ws, Id: ownerSync.GetSync().GetId()})
 	require.Equal(t, codes.NotFound, status.Code(err), "another connection's sync")
 	_, err = client.ListConnectorSyncs(key, &foundryv1.ListConnectorSyncsRequest{WorkspaceId: ws, ConnectorId: warehouse})
-	require.Equal(t, codes.PermissionDenied, status.Code(err), "never the list, which says who asked for each")
+	require.Equal(t, codes.PermissionDenied, status.Code(err), "never the list, which Sync status gives")
 
 	require.False(t, grant(&off).GetSyncs())
 	_, err = client.SyncConnector(key, follow)
 	require.Equal(t, codes.PermissionDenied, status.Code(err), "off again")
+
+	// Sync status alone reads the connection it holds and its syncs, and
+	// starts and cancels none.
+	statusOnly, err := client.SetFoundryAccessGrants(owner, &foundryv1.SetFoundryAccessGrantsRequest{WorkspaceId: ws, Principal: principal,
+		Targets: []*foundryv1.FoundryAccessTarget{{Kind: foundryv1.FoundryAccessTarget_KIND_CONNECTOR, ConnectorId: warehouse}}, SyncStatus: &on})
+	require.NoError(t, err)
+	require.True(t, statusOnly.GetSyncStatus())
+	require.False(t, statusOnly.GetSyncs())
+	connectors, err := client.ListConnectors(key, &foundryv1.ListConnectorsRequest{WorkspaceId: ws})
+	require.NoError(t, err)
+	require.Len(t, connectors.GetConnectors(), 1)
+	require.Equal(t, warehouse, connectors.GetConnectors()[0].GetId())
+	require.Equal(t, followUp.GetSync().GetId(), connectors.GetConnectors()[0].GetLastSync().GetId())
+	require.Nil(t, connectors.GetConnectors()[0].GetConfig())
+	history, err := client.ListConnectorSyncs(key, &foundryv1.ListConnectorSyncsRequest{WorkspaceId: ws, ConnectorId: warehouse})
+	require.NoError(t, err)
+	require.Len(t, history.GetSyncs(), 2)
+	_, err = client.ListConnectorSyncs(key, &foundryv1.ListConnectorSyncsRequest{WorkspaceId: ws, ConnectorId: other})
+	require.Equal(t, codes.NotFound, status.Code(err), "a connection it doesn't hold")
+	_, err = client.SyncConnector(key, follow)
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, err = client.CancelConnectorSync(key, &foundryv1.CancelConnectorSyncRequest{WorkspaceId: ws, Id: followUp.GetSync().GetId()})
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
 	require.True(t, grant(&on).GetSyncs())
 	_, err = directoryClient.RevokeServiceCredential(owner, &directoryv1.RevokeServiceCredentialRequest{WorkspaceId: ws, Id: principal.GetId()})
 	require.NoError(t, err)
 	_, err = client.SyncConnector(key, follow)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	var left int
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_access_syncs_on WHERE principal_id=?`, principal.GetId()).Scan(&left))
-	require.Zero(t, left, "revoking the credential takes the permission away")
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM foundry_access_syncs_on WHERE principal_id=?) + (SELECT COUNT(*) FROM foundry_access_sync_status_on WHERE principal_id=?)`,
+		principal.GetId(), principal.GetId()).Scan(&left))
+	require.Zero(t, left, "revoking the credential takes its permissions away")
 }

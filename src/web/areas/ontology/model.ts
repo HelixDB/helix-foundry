@@ -1039,6 +1039,55 @@ export function scopeReadsText(
   return `Reads ${andList(names(read))}${unread.length ? `; stores ${unread.length} more ${unread.length === 1 ? "set" : "sets"} unread` : ""}`;
 }
 
+// A plain date within a period ("before 2026-10"), as the page writes dates.
+const dayText = (period: string) =>
+  period.replace(/\d{4}(-\d\d){1,2}/g, (d) =>
+    formatDate(d, false, { year: "always" }),
+  );
+
+/**
+ * What a load's page says of each table the load holds (FoundryLoad.sources):
+ * `days`, the days Helix asked its source for, and `short`, the periods the
+ * source counted more rows in; each "" when nothing is known. Tables with
+ * rows missing come first, then those whose days are known. None when
+ * neither is known of any table.
+ *
+ * @example
+ * loadCoverage({ sources: [{ connectorId: "c", table: "orders", coveredFrom: "2025-07-01", coveredThrough: "2025-07-31" }], connectors: [{ connectorId: "c", name: "Shop", kind: "shopify" }] });
+ * // [{ key: "c orders", connector: "Shop", kind: "shopify", table: "orders", days: "Jul 1, 2025 to Jul 31, 2025", short: "" }]
+ */
+export function loadCoverage(
+  load: Pick<FoundryLoad, "sources" | "connectors">,
+) {
+  const rows = (load.sources || []).map((s) => {
+    const c = load.connectors?.find((x) => x.connectorId === s.connectorId);
+    return {
+      key: `${s.connectorId} ${s.table}`,
+      connector: c ? c.name || c.kind || "" : "Deleted connection",
+      kind: c?.kind || "",
+      table: s.table || "",
+      days:
+        s.coveredFrom && s.coveredThrough
+          ? `${dayText(s.coveredFrom)} to ${dayText(s.coveredThrough)}`
+          : "",
+      short: (s.short || [])
+        .map(
+          (x) =>
+            `${dayText(x.period || "")}: ${
+              x.countedTable
+                ? `${formatNumber(Number(x.readCount || 0))} of ${formatNumber(Number(x.sourceCount || 0))} ${x.countedTable} read`
+                : "some rows missing"
+            }`,
+        )
+        .join(", "),
+    };
+  });
+  const rank = (r: (typeof rows)[number]) => (r.short ? 0 : r.days ? 1 : 2);
+  return rows.some((r) => rank(r) < 2)
+    ? rows.sort((a, b) => rank(a) - rank(b))
+    : [];
+}
+
 /**
  * What a load made of its documents, added up over its document sets
  * (FoundryLoad.documentSets): the sets it holds documents of, how many of
@@ -2017,6 +2066,23 @@ export function budgetStopText(j: GraphJob): string {
 }
 
 /**
+ * What Continue does with a load that failed or stopped at its budget: what
+ * it keeps, what it still reads, what that may cost and which load serves.
+ *
+ * @example
+ * continueText({ id: "l", status: "partial", current: true });
+ * // "It reads the documents it didn’t reach, … This load keeps serving meanwhile."
+ */
+export function continueText(
+  l: Pick<FoundryLoad, "status" | "origin" | "current">,
+): string {
+  const cost = `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`;
+  if (l.status === "partial")
+    return `It reads the documents it didn’t reach, for ${cost}. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
+  return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents costs ${cost}. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
+}
+
+/**
  * Whether a version can be loaded: only an agent draft whose status is done
  * (its mappings were checked to the end). Otherwise, why not.
  *
@@ -2663,13 +2729,14 @@ export const stagedLoad = (loads: readonly FoundryLoad[] | undefined) =>
 /**
  * What may be done to a load, by its status and whether it is current. Only
  * a load its own load job is writing (queued or running), never the current
- * one, can be cancelled.
+ * one, can be cancelled. `resume` is Continue, where the WFE offers it.
  */
 export function loadActions(l: FoundryLoad): {
   setCurrent: boolean;
   remove: boolean;
   retryDelete: boolean;
   cancel: boolean;
+  resume: boolean;
 } {
   const busy = !!l.jobs?.some(
     (j) => j.status === "queued" || j.status === "running",
@@ -2690,6 +2757,7 @@ export function loadActions(l: FoundryLoad): {
           j.kind === "load" &&
           (j.status === "queued" || j.status === "running"),
       ),
+    resume: !busy && !!l.continuable,
   };
 }
 

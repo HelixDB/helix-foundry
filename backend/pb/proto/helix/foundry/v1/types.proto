@@ -314,6 +314,13 @@ message GoogleDriveFolders {
   // Folder ids, as in a folder's link after /folders/ (a shared drive's id
   // is its top folder's), 1 to 50; repeats are dropped.
   repeated string folder_ids = 1;
+  // Keeps each folder's PDFs in a document set of their own, each with its
+  // own limit, instead of one set for them all; at most 16 folders then. A
+  // PDF is in the set of the nearest folder named that holds it. Turning it
+  // on or off moves the PDFs to other sets, as new documents: an ontology
+  // reads them again once a version of it names those sets. Unset is off for
+  // a new connector, and keeps the stored choice in an update.
+  optional bool pdf_set_per_folder = 2;
 }
 
 // DatabuddyConnectorConfig reads a Databuddy organization's web analytics:
@@ -975,7 +982,7 @@ message SevdeskConnectorConfig {
   // Tables to sync, such as vouchers and voucher_positions; empty means
   // every table. A test and every sync ask sevdesk for these lists alone.
   repeated string tables = 2;
-  // Also read the PDF of each voucher and invoice as a document.
+  // Also read the PDF of each voucher and each sent invoice as a document.
   bool files = 3;
 }
 
@@ -1155,6 +1162,19 @@ message Connector {
   ConnectorAccount account = 13;
   // Set for a Slack connection through Helix's Slack app, or switching to it.
   ConnectorSlackStatus slack_status = 14;
+  // Documents its last syncs could not read, until one does.
+  repeated ConnectorMissedDocuments missed_documents = 15;
+}
+
+// ConnectorMissedDocuments counts one stream's documents that the source has
+// and a connector's syncs could not read, for one reason. The stream keeps
+// what it held of them.
+message ConnectorMissedDocuments {
+  // As in FoundryDocumentSetConnector.stream.
+  string stream = 1;
+  int32 count = 2;
+  // In words that follow "couldn't be read: ".
+  string reason = 3;
 }
 
 // ConnectorSlackStatus is how a Slack connection through Helix's Slack app
@@ -2814,6 +2834,12 @@ message FoundryLoad {
   // (foundry.graph.remap_in_place): ReloadFoundryLoad with it as version_id
   // remaps the load. Unset otherwise, and for a grantee.
   optional string remap_version_id = 20;
+  // Whether RetryFoundryLoad may continue it: it failed for a reason that may
+  // pass and no other load took its place, or it is partial with no job of
+  // its own queued or running. The call checks the rest (its synced tables
+  // are still there, the month's budget, the ontology's live job). False for a
+  // grantee.
+  bool continuable = 21;
   // What its tables' rows left out as it was written, however many attempts
   // that took; an update in place doesn't change it. Unset until its tables
   // are in, and when their rows weren't counted. Only GetFoundryLoad fills
@@ -3005,6 +3031,34 @@ message FoundryLoadSource {
   // load written before Helix recorded them.
   string sync_id = 3;
   google.protobuf.Timestamp synced_at = 4;
+  // The first and last days (YYYY-MM-DD, both included, in the source's own
+  // days) that the syncs behind the snapshot asked its source for.
+  // covered_through is the end of the window Helix asked for, which can be
+  // the day of the sync itself, before it was over: it does not promise that
+  // the source had delivered everything by then. Both unset when the days are
+  // unknown, as for a table read as it stands rather than by date: that says
+  // nothing of whether days are missing.
+  string covered_from = 5;
+  string covered_through = 6;
+  // The periods the source counted more rows of than Helix read, when the
+  // table was last read in full before this snapshot. Empty when none was
+  // found, or the source gives no count to hold a read against.
+  repeated FoundryLoadShortfall short = 7;
+}
+
+// FoundryLoadShortfall is a period a snapshot is short of rows in, by its
+// source's own count.
+message FoundryLoadShortfall {
+  // In the source's words for its rows' dates, such as 2026-10 or
+  // "before 2026-10".
+  string period = 1;
+  // The table whose rows the source counted: the table itself, or the one it
+  // is read with (Shopify's order lines are short with their orders). Unset,
+  // with both counts, for a caller who can't read that table.
+  string counted_table = 2;
+  // How many rows the source counted in the period, and how many Helix read.
+  optional int64 source_count = 3;
+  optional int64 read_count = 4;
 }
 
 // FoundryLoadEnrichment is a load's People enrichment step: whom it looked up
@@ -3368,7 +3422,8 @@ enum FoundryReviewSettle {
   // resolve: link its name to one of its candidates, or say it is not in
   // the data.
   FOUNDRY_REVIEW_SETTLE_RESOLVE = 1;
-  // prop: choose the property's value, or remove it.
+  // prop: choose the property's value, or remove it. Of a value held back,
+  // choose the value read, or another, or reject it by its statement_hash.
   FOUNDRY_REVIEW_SETTLE_PROP = 2;
   // release or reject the statement it holds back, by its statement_hash.
   FOUNDRY_REVIEW_SETTLE_RELEASE = 3;
@@ -3384,7 +3439,8 @@ message FoundryReview {
   string review_key = 1;
   // Why it is held: unresolved, ambiguous, collision, identifier_conflict,
   // adjudicated, legal_form, part_name or own_name (a name to resolve);
-  // prop_conflict (documents state a property differently); low_confidence,
+  // prop_conflict (documents state a property differently);
+  // attribute_low_confidence (a property's value held back); low_confidence,
   // unverified or conflict (a statement held back); or another of the
   // engine's. A table row's review (row) starts row_: row_dangling (its fact
   // names an entity the load doesn't hold), row_missing_entity (the entity
@@ -3406,14 +3462,13 @@ message FoundryReview {
   // The entity and property of a prop_conflict or an
   // attribute_low_confidence review, and the values its documents state:
   // each that disputes the property, or the one value held back for a person
-  // (scored under the bar, or its passage doesn't name whose it is), which
-  // no decision settles.
+  // (scored under the bar, or its passage doesn't name whose it is).
   string entity_key = 10;
   string prop = 11;
   repeated FoundryReviewValue values = 12;
   // A held statement: its link, the statement as the load stores it (JSON
   // with subject, object and props), and the hash a release or reject
-  // binds.
+  // binds. A value held back has a hash too, which a reject of it binds.
   string link = 13;
   string statement_json = 14;
   string statement_hash = 15;
@@ -3489,12 +3544,12 @@ message FoundryReviewChoice {
   reserved 2;
   oneof choice {
     FoundryResolveChoice resolve = 1;
-    // A value a person chose for a property documents state differently. It
-    // applies to the current load at once: a job sends the load its value
-    // decisions, at no model cost, and the engine holds the value as a
-    // statement of the property from when it was decided, which a document
-    // dated later still beats (FoundryReviewDecision.applied). Later loads
-    // read it too.
+    // A value a person chose for a property documents state differently, or
+    // one a value of which is held back. It applies to the current load at
+    // once: a job sends the load its value decisions, at no model cost, and
+    // the engine holds the value as a statement of the property from when it
+    // was decided, which a document dated later still beats
+    // (FoundryReviewDecision.applied). Later loads read it too.
     FoundryPropValue prop = 3;
     // A person's word that what the review holds back holds. It applies to the
     // current load at once: a job replays the claim's document from its saved
@@ -3519,7 +3574,9 @@ message FoundryReviewChoice {
     // load, and readers leave it out of what needs review in this load and
     // every later one while the decision stands. It takes the place of an
     // approval of the same claim, as an approval takes its place; removing
-    // it lists the claim for review again.
+    // it lists the claim for review again. A value held back
+    // (attribute_low_confidence) is rejected so too, but not while a prop
+    // decision of its property stands: that is removed first.
     FoundryRejectChoice reject = 5;
   }
 }
@@ -3532,11 +3589,12 @@ message FoundryReleaseChoice {
   string statement_hash = 1;
 }
 
-// A rejection of the statement a person read: a review that reads otherwise
-// now is refused, as an approval of it would be.
+// A rejection of the statement, or the value held back, a person read: a
+// review that reads otherwise now is refused, as an approval of it would be.
 message FoundryRejectChoice {
   // SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit
-  // separator (0x1f) and its stored statement.
+  // separator (0x1f) and its stored statement; of a value held back, of its
+  // type, entity_key, prop and claim_key joined by unit separators.
   string statement_hash = 1;
 }
 
@@ -3673,8 +3731,8 @@ message FoundryDecisionApplied {
 // release the load may have written (contract 4.16.0): the load's copy
 // becomes a withdraw, listed here, kind withdraw, with what became of it,
 // while that load is current; it is no saved decision, and can't be removed.
-// A reject changes no load: it tells readers which held claims a person said
-// are wrong.
+// A reject changes no load: it tells readers which held claims and values a
+// person said are wrong.
 message FoundryReviewDecision {
   string id = 1;
   // resolve, prop, release or reject; withdraw is an approval taken back
@@ -3701,7 +3759,8 @@ message FoundryReviewDecision {
   // rebuild may key the same sentence otherwise, by the statement it read
   // there (the engine binds a release so from contract 4.14.0). A reader
   // leaves out of what needs review each review of a held claim that a
-  // reject names so; approving a claim saved under another key approves that
+  // reject names so, and each held value whose hash and place it names;
+  // approving a claim saved under another key approves that
   // decision again, under the key the review has now, and a reject takes
   // every approval of the claim back.
   optional string claim_key = 12;

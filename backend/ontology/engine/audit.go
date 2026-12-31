@@ -187,8 +187,8 @@ type MappingRowsLeftOut struct {
 // maxRowsLeftOutExamples is how many reasons a mapping's rows left out carry.
 const maxRowsLeftOutExamples = 3
 
-// LoadRowsLeftOut is what a load's own job, whose id is the load's, says of
-// the rows it left out; nil until its Ingest ended, and when its report
+// LoadRowsLeftOut is what the report of a load's newest load job says of the
+// rows the load left out; nil until its Ingest ended, and when the report
 // doesn't count them.
 func LoadRowsLeftOut(jobReport json.RawMessage) *RowsLeftOut {
 	rows := IngestRowErrors(jobReport)

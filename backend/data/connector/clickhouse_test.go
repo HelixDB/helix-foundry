@@ -893,6 +893,11 @@ func TestClickHouseChanges(t *testing.T) {
 		if got.Tables["shop.orders"].After != f.now || got.Tables["shop.events"].After != "7" {
 			t.Fatalf("next = %+v", got)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		if got := nextReadInFull(t, r, src, tables, prev); got != string(next) || len(f.reads) != 2 {
+			t.Fatalf("read in full: next = %s, reads = %+v", got, f.reads)
+		}
 	})
 	t.Run("a date cursor reads from the day before, and an empty integer cursor every row", func(t *testing.T) {
 		f, r, src, tables := setup(t)
