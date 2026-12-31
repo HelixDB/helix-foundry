@@ -11,34 +11,36 @@ import { ASK_TOOL, approvalCovers, type GmailAsk } from "./gmail-asks";
 // form, so Enter doesn't either. Loaded on its own (react-markdown), when a
 // question shows.
 
-/** Text with its marks gone: what Google's Markdown keeps of a link, a heading or a list. */
-const Words = ({ children }: { children?: ReactNode }) => <>{children}</>;
-const Line = ({ children }: { children?: ReactNode }) => <p>{children}</p>;
-/**
- * Google's Markdown quotes what a stranger wrote in an email, so all it
- * renders is lines, breaks and bold: anything else, every element of
- * CommonMark's, is its text. HTML is text too (react-markdown's default).
- */
-const INERT: Components = {
-  a: Words,
-  blockquote: Words,
-  code: Words,
-  em: Words,
-  h1: Line,
-  h2: Line,
-  h3: Line,
-  h4: Line,
-  h5: Line,
-  h6: Line,
-  hr: () => null,
-  img: ({ alt }) => <>{alt}</>,
-  li: Line,
-  ol: Words,
-  p: Line,
-  pre: Line,
-  strong: ({ children }) => <strong>{children}</strong>,
-  ul: Words,
-};
+// Google's Markdown quotes what a stranger wrote in an email, and what the
+// card doesn't show the person can't weigh: a subject that opens a link and
+// another that closes it would take every one between them for its address,
+// and a fence's first line, or a link's definition, shows nowhere. So of
+// CommonMark only lines, breaks, bold and escapes are read, and all else
+// stays the characters it is, HTML too.
+const UNREAD = [
+  "autolink",
+  "blockQuote",
+  "codeFenced",
+  "codeIndented",
+  "codeText",
+  "definition",
+  "headingAtx",
+  "htmlFlow",
+  "htmlText",
+  "labelEnd",
+  "labelStartImage",
+  "labelStartLink",
+  "list",
+  "setextUnderline",
+  "thematicBreak",
+];
+function plain(this: { data(): object }) {
+  // Read by remark-parse, as remark-gfm's own extensions are.
+  const data: { micromarkExtensions?: object[] } = this.data();
+  (data.micromarkExtensions ??= []).push({ disable: { null: UNREAD } });
+}
+const PLUGINS = [plain];
+const INERT: Components = { em: ({ children }) => <>{children}</> };
 
 export default function GmailApproval({
   asks,
@@ -97,7 +99,9 @@ export default function GmailApproval({
                 From Google. It may include words from the email.
               </p>
               <blockquote>
-                <ReactMarkdown components={INERT}>{ask.message}</ReactMarkdown>
+                <ReactMarkdown components={INERT} remarkPlugins={PLUGINS}>
+                  {ask.message}
+                </ReactMarkdown>
                 {ask.title.trim() && <p>{ask.title}</p>}
               </blockquote>
             </div>

@@ -1907,6 +1907,7 @@ describe("calls a limit kept from running", () => {
         "searched",
         "searches",
         "time",
+        "unapproved",
       ].sort(),
     );
     for (const text of Object.values(NOT_RUN_TEXT)) {

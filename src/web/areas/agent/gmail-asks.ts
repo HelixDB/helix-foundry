@@ -1,6 +1,6 @@
 import type { FoundryAgentTurn } from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
-import { GMAIL_READ, GMAIL_SEARCH, isLiveTurn, type AgentStep } from "./model";
+import { isLiveTurn, type AgentStep } from "./model";
 
 // Google's own questions before Founder reads some of a person's Gmail
 // (backend agent/mail_approval.go), as pure functions: what they ask, read
@@ -160,19 +160,47 @@ export function concealedTurns(
 const answeredBy = (turns: readonly FoundryAgentTurn[], t: FoundryAgentTurn) =>
   t.answers ? turns.find((x) => x.id === t.answers!.turnId) : undefined;
 
+/**
+ * An answer whose send may have arrived though the page heard nothing: the
+ * choices by their questions' ids, and as Google words them. Its key is the
+ * send's, so the same choices sent again are the same one.
+ */
+export type SentAnswer = {
+  key: string;
+  picked: Readonly<Record<string, string>>;
+  words: string;
+};
+
+/**
+ * What to say once Google's question is answered, of the answers that may
+ * have gone though the page heard nothing, where one that may have isn't what
+ * the card holds now: an "always" the person took back must be told. Only
+ * Google has the answer that went, so when several may have, each is named.
+ *
+ * @example
+ * sentInstead([{ key: "1", picked: { c: "ALLOW_ONCE" }, words: "“Allow once”" }], { c: "DENY_ONCE" });
+ * // "Your earlier answer, “Allow once”, had already been sent."
+ */
+export function sentInstead(
+  unsure: readonly SentAnswer[],
+  picked: Readonly<Record<string, string>>,
+): string | undefined {
+  const other = (s: SentAnswer) =>
+      Object.entries(s.picked).some(([id, value]) => picked[id] !== value),
+    words = [...new Set(unsure.map((s) => s.words))];
+  if (!unsure.some(other)) return undefined;
+  return words.length === 1
+    ? `Your earlier answer, ${words[0]}, had already been sent.`
+    : `One of your earlier answers had already been sent, and Foundry can’t tell which: ${words.join(", or ")}.`;
+}
+
 /** Whether a step is a read Google asked its person about first. */
 export const askedFirst = (step: AgentStep) =>
   step.result?.kind === "not_run" && step.result.reason === "approval";
 
-// What Founder is told of a read its person refused, and of one after it
-// (backend agent.mailRefusedByPerson and mailRefusedBefore).
-const NOT_ALLOWED: readonly string[] = [
-  "The person didn't allow this read. Don't try it again or look for another way to it. Say so in one sentence and answer with what you have.",
-  "The person didn't allow a read, so no more mail in this message. Answer with what you have.",
-];
-
-/** Whether a step is a read of mail its person refused: their choice, not a failure. */
-export const notAllowed = (step: AgentStep) =>
-  (step.name === GMAIL_SEARCH || step.name === GMAIL_READ) &&
-  step.result?.kind === "failed" &&
-  NOT_ALLOWED.includes(step.result.error);
+/**
+ * Whether a step is a read of mail Google wanted its person's approval for
+ * and didn't have: no failure. Whether they refused it isn't kept.
+ */
+export const unapproved = (step: AgentStep) =>
+  step.result?.kind === "not_run" && step.result.reason === "unapproved";

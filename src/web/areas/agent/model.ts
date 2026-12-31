@@ -666,6 +666,8 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
     "One message searches Gmail at most 5 times and reads at most 10 threads, and this was past them.",
   approval:
     "Google asks before this one. Founder makes it again once Google has an answer.",
+  unapproved:
+    "Google wanted approval for this read and didn’t have it, so nothing was read.",
 };
 const NOT_RUN = Object.keys(NOT_RUN_TEXT) as AgentNotRunReason[];
 

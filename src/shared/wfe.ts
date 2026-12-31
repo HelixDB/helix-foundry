@@ -6313,7 +6313,8 @@ export type AgentStopReason =
  * thread that read its person's mail; `mail_calls`, a turn's searches of Gmail
  * past its 5 or thread reads past its 10; `approval`, a read of Gmail that
  * Google asks the person about first (and a question of the turn's own beside
- * one).
+ * one); `unapproved`, one Google wanted their approval for and didn't have,
+ * whatever they chose.
  */
 export type AgentNotRunReason =
   | "calls"
@@ -6326,7 +6327,8 @@ export type AgentNotRunReason =
   | "searched"
   | "mail_read"
   | "mail_calls"
-  | "approval";
+  | "approval"
+  | "unapproved";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as

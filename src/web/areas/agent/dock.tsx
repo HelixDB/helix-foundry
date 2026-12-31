@@ -157,9 +157,11 @@ import {
   askedFirst,
   askedState,
   concealedTurns,
-  notAllowed,
   readGmailAsks,
+  sentInstead,
+  unapproved,
   type AskedState,
+  type SentAnswer,
 } from "./gmail-asks";
 import { TurnTraceContext, type TurnTrace } from "./turn-trace";
 import { PromptInput } from "./prompt-input";
@@ -1221,22 +1223,22 @@ function StepRail({
               : "done";
         const label = stepLabel(s),
           time = stepTime(s),
-          refused = notAllowed(s);
+          unread = unapproved(s);
         return (
           <li key={s.id} className={cx("ag-rail-step", `is-${state}`)}>
             <details className="ag-step">
               <summary title={label}>
                 <span className="ag-rail-text">{label}</span>
-                {refused ? (
-                  <span className="ag-step-skipped">Not allowed</span>
-                ) : (
-                  state === "failed" && (
-                    <span className="ag-step-failed">Failed</span>
-                  )
+                {state === "failed" && (
+                  <span className="ag-step-failed">Failed</span>
                 )}
                 {state === "skipped" && (
                   <span className="ag-step-skipped">
-                    {askedFirst(s) ? "Asked you" : "Not run"}
+                    {askedFirst(s)
+                      ? "Asked you"
+                      : unread
+                        ? "Not read"
+                        : "Not run"}
                   </span>
                 )}
                 {time && <span className="ag-step-time">{time}</span>}
@@ -1244,14 +1246,8 @@ function StepRail({
               <div className="ag-step-body">
                 <span className="ag-label">Input</span>
                 <pre className="ag-code">{pretty(s.input ?? {})}</pre>
-                {refused ? (
-                  <p className="ag-note">
-                    You didn’t let Founder read this for that message.
-                  </p>
-                ) : (
-                  s.result?.kind === "failed" && (
-                    <p className="ag-card-error">{sentence(s.result.error)}</p>
-                  )
+                {s.result?.kind === "failed" && (
+                  <p className="ag-card-error">{sentence(s.result.error)}</p>
                 )}
                 {s.result?.kind === "not_run" && (
                   <p className="ag-note">{NOT_RUN_TEXT[s.result.reason]}</p>
@@ -1564,8 +1560,9 @@ function AskedBlock({
  * thread's next turn; once they went, nothing (that turn says so); once it
  * closed unanswered, a line saying so. Foundry keeps the choices nowhere, so
  * they are this card's alone, and each set of them has a client token of its
- * own: one sent again after a failure is the same answer. When other choices
- * are refused since an earlier send had arrived after all, it says which did.
+ * own: one sent again after a failure is the same answer. Every send the page
+ * heard nothing of is remembered here, so once the question is answered it
+ * says which may have gone where the card holds other choices (sentInstead).
  */
 function GoogleAsks({
   turn,
@@ -1586,19 +1583,15 @@ function GoogleAsks({
   const [picked, setPicked] = useState<Record<string, string>>({}),
     [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
-    // The choices, by Google's labels, of a send that may have arrived.
-    [unsure, setUnsure] = useState(""),
-    [arrived, setArrived] = useState(""),
+    [unsure, setUnsure] = useState<readonly SentAnswer[]>([]),
     tokens = useRef(new Map<string, string>());
   // They run on the pick of the turn that asked, as AskedBlock's do.
   const { choices } = useFounderChoices(runtime);
   const pick = choices ? offeredPick(choices, turnPick(turn)) : turnPick(turn);
-  if (state === "answered")
-    return arrived ? (
-      <p className="ag-note">
-        Your earlier answer, {arrived}, had already been sent.
-      </p>
-    ) : null;
+  if (state === "answered") {
+    const gone = sentInstead(unsure, picked);
+    return gone ? <p className="ag-note">{gone}</p> : null;
+  }
   if (state !== "open")
     return (
       <p className="ag-ran">
@@ -1624,7 +1617,9 @@ function GoogleAsks({
         .map((a) => a.choices.find((c) => c.value === picked[a.id])!.label)
         .map((label) => `“${label}”`)
         .join(" and "),
-      key = JSON.stringify([answers, pick]);
+      key = JSON.stringify([answers, pick]),
+      others = (sent: readonly SentAnswer[]) =>
+        sent.filter((s) => s.key !== key);
     if (!tokens.current.has(key)) tokens.current.set(key, crypto.randomUUID());
     setPending(true);
     setError(null);
@@ -1639,14 +1634,14 @@ function GoogleAsks({
         },
         activeSection(location.pathname) ?? "none",
       );
+      setUnsure([]);
     } catch (e) {
       setError(e);
-      if (refusalOf(e) === "error") setUnsure(words);
-      else if (
-        agentRefusal(e) === "FOUNDRY_AGENT_QUESTIONS_CLOSED" &&
-        unsure !== words
-      )
-        setArrived(unsure);
+      if (refusalOf(e) === "error")
+        setUnsure((sent) => [...others(sent), { key, picked, words }]);
+      // Its token would have found the turn it made: it never went.
+      else if (agentRefusal(e) === "FOUNDRY_AGENT_QUESTIONS_CLOSED")
+        setUnsure(others);
     } finally {
       await qc.invalidateQueries({
         queryKey: [ws, "agent", "thread", turn.threadId],

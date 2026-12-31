@@ -6126,17 +6126,16 @@ type MailRun = {
   every: boolean;
   found: readonly MailThread[];
   read: MailThread[];
+  // Its calls Google gave without asking: what they gave isn't kept, so the
+  // turn an answer makes has them made again (backend turnRun.rereads).
+  unasked: MailCall[];
   // Its person refused a read: no more mail.
   denied: boolean;
   // Google or Foundry gave nothing.
   refused: boolean;
 };
-/** One of its calls: a search, or a thread read. */
-type MailCall = { id: string; threadId?: string };
-
-/** What Founder is told of a read its person refused (backend agent.mailRefusedByPerson). */
-const MAIL_DENIED =
-  "The person didn't allow this read. Don't try it again or look for another way to it. Say so in one sentence and answer with what you have.";
+/** One of its calls: a search, or a thread read; `again`, one of `unasked` made again. */
+type MailCall = { id: string; threadId?: string; again?: true };
 
 /** Replaces what is left of the turn's script by what `next` makes of what came so far. */
 const then =
@@ -6164,6 +6163,7 @@ function mailSearch(text: string, account: GmailAccount): Step[] {
     every: /\b(?:each|every|both)\b/i.test(text),
     found: [],
     read: [],
+    unasked: [],
     denied: false,
     refused: false,
   };
@@ -6177,8 +6177,9 @@ function mailSearch(text: string, account: GmailAccount): Step[] {
  * sender or a word of the mail. The thread is marked before anything is
  * read. Where Google asks first, the turn ends on its questions, and with
  * its person's `choices` the same calls are made again, those they refused
- * first; a refusal by Google is the call's error. Then the threads a search
- * found are read, or the answer said.
+ * first and those never asked about last; one without approval says no more
+ * than that (`unapproved`), and a refusal by Google is the call's error. Then
+ * the threads a search found are read, or the answer said.
  */
 function mailCalls(
   run: MailRun,
@@ -6188,7 +6189,7 @@ function mailCalls(
   const { account, query } = run,
     asks: FoundryAgentGmailAsk[] = [];
   return [
-    ...calls.flatMap(({ id, threadId }): Step[] => {
+    ...calls.flatMap(({ id, threadId, again }): Step[] => {
       const name = threadId ? GMAIL_READ : GMAIL_SEARCH;
       return [
         call(id, name, threadId ? { thread_id: threadId } : { query }),
@@ -6217,11 +6218,13 @@ function mailCalls(
           } as const;
           switch (got.kind) {
             case "asks":
+              if (again)
+                return { ...result, is_error: true, not_run: "unapproved" };
               asks.push({ id, ...got.ask });
               return { ...result, is_error: true, not_run: "approval" };
             case "denied":
               run.denied = true;
-              return { ...result, is_error: true, error: MAIL_DENIED };
+              return { ...result, is_error: true, not_run: "unapproved" };
             case "refused":
               run.refused = true;
               return { ...result, is_error: true, error: got.why };
@@ -6229,8 +6232,11 @@ function mailCalls(
               const links = got.threads.map((t) =>
                 mailLink(account.address, t.id),
               );
-              if (threadId) run.read.push(...got.threads);
-              else run.found = got.threads;
+              if (!again) {
+                if (threadId) run.read.push(...got.threads);
+                else run.found = got.threads;
+                if (!choices?.has(id)) run.unasked.push({ id, threadId });
+              }
               return {
                 ...result,
                 is_error: false,
@@ -6257,9 +6263,12 @@ function mailCalls(
               goOn: (chosen) =>
                 mailCalls(
                   run,
-                  calls
-                    .filter((x) => chosen.has(x.id))
-                    .sort((a, b) => denies(chosen, b) - denies(chosen, a)),
+                  [
+                    ...calls
+                      .filter((x) => chosen.has(x.id))
+                      .sort((a, b) => denies(chosen, b) - denies(chosen, a)),
+                    ...run.unasked.map((x) => ({ ...x, again: true as const })),
+                  ],
                   chosen,
                 ),
             };

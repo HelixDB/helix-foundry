@@ -508,10 +508,10 @@ test("not allowed, Founder says so and reads no more", async ({ page }) => {
     page.getByText(/you didn’t allow me to open the newest/),
   ).toBeVisible();
   await expect(cardOf(page)).toHaveCount(0);
-  // Their choice, not a failure.
+  // No failure, and it doesn't say what they chose.
   const work = page.getByRole("group", { name: "Founder’s steps" }).last();
   await work.locator("summary.ag-work-head").click();
-  await expect(work.getByText("Not allowed")).toBeVisible();
+  await expect(work.getByText("Not read", { exact: true })).toBeVisible();
   await expect(work.getByText("Failed")).toHaveCount(0);
 });
 
@@ -601,6 +601,40 @@ test("a send that failed keeps the choices, and one that had arrived says which 
   await sendOf(page).click();
   await expect(
     page.getByText("Your earlier answer, “Allow once”, had already been sent."),
+  ).toBeVisible();
+});
+
+test("an always that arrived is told after a refusal the page heard nothing of either", async ({
+  page,
+}) => {
+  await askingFirst(page);
+  await say(page, RENEWAL);
+  const turns = "**/foundry/agent/turns",
+    lost: Request[] = [];
+  await page.route(turns, (r) => {
+    lost.push(r.request());
+    return r.abort();
+  });
+  for (const label of ["Always allow this tool", "Don't allow"]) {
+    await choose(page, label);
+    await sendOf(page).click();
+    await expect(sendOf(page)).toBeEnabled();
+  }
+  expect(lost).toHaveLength(2);
+  await page.unroute(turns);
+
+  // The first had arrived; the page learns of it by reading the thread.
+  const arrived = await page.request.post(lost[0]!.url(), {
+    headers: await lost[0]!.allHeaders(),
+    data: lost[0]!.postData()!,
+  });
+  expect(arrived.ok()).toBe(true);
+  // Sent again, the refusal is refused: it never went, so the other did.
+  await sendOf(page).click();
+  await expect(
+    page.getByText(
+      "Your earlier answer, “Always allow this tool”, had already been sent.",
+    ),
   ).toBeVisible();
 });
 

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -10,15 +9,12 @@ import {
   askedFirst,
   askedState,
   concealedTurns,
-  notAllowed,
   readGmailAsks,
+  sentInstead,
+  unapproved,
   type GmailAsk,
 } from "@/web/areas/agent/gmail-asks";
-import {
-  GMAIL_READ,
-  GMAIL_SEARCH,
-  type AgentStep,
-} from "@/web/areas/agent/model";
+import { GMAIL_READ, type AgentStep } from "@/web/areas/agent/model";
 
 // Google's questions before Founder reads mail (areas/agent/gmail-asks.ts,
 // gmail-approval.tsx): read whole or not at all, their words shown as text
@@ -185,22 +181,44 @@ describe("a read's step", () => {
     ).toBe(false);
     expect(askedFirst(step(GMAIL_READ, undefined))).toBe(false);
   });
-  it("knows a refusal by the very words the backend tells Founder", () => {
-    const go = readFileSync("backend/agent/mail_approval.go", "utf8");
-    const words = [
-      ...go.matchAll(/mailRefused(?:ByPerson|Before)\s+= "([^"]+)"/g),
-    ].map((m) => m[1]!);
-    expect(words).toHaveLength(2);
-    for (const error of words) {
-      for (const name of [GMAIL_READ, GMAIL_SEARCH])
-        expect(notAllowed(step(name, { kind: "failed", error }))).toBe(true);
-      expect(
-        notAllowed(step("helix_foundry_ask", { kind: "failed", error })),
-      ).toBe(false);
-    }
+  it("tells a read that had no approval, and from no words of the person's choice", () => {
     expect(
-      notAllowed(step(GMAIL_READ, { kind: "failed", error: "Google is away" })),
-    ).toBe(false);
+      unapproved(step(GMAIL_READ, { kind: "not_run", reason: "unapproved" })),
+    ).toBe(true);
+    for (const result of [
+      { kind: "not_run", reason: "approval" },
+      { kind: "failed", error: "Google is away" },
+      undefined,
+    ] as AgentStep["result"][])
+      expect(unapproved(step(GMAIL_READ, result))).toBe(false);
+  });
+});
+
+describe("sentInstead", () => {
+  const sent = (key: string, value: string, words: string) => ({
+    key,
+    picked: { c: value },
+    words,
+  });
+  const always = sent("1", "ALLOW_TOOL_ALWAYS", "“Always allow this tool”"),
+    deny = sent("2", DENY, "“Don't allow”");
+  it("says nothing where what went can only be what the card holds", () => {
+    expect(sentInstead([], { c: DENY })).toBeUndefined();
+    expect(sentInstead([deny], { c: DENY })).toBeUndefined();
+    // Sent again on another model, it is the same answer.
+    expect(
+      sentInstead([deny, { ...deny, key: "3" }], { c: DENY }),
+    ).toBeUndefined();
+  });
+  it("names the answer that went before the one the card holds", () => {
+    expect(sentInstead([always], { c: DENY })).toBe(
+      "Your earlier answer, “Always allow this tool”, had already been sent.",
+    );
+  });
+  it("keeps the first of two unsure sends in view after the second", () => {
+    expect(sentInstead([always, deny], { c: DENY })).toBe(
+      "One of your earlier answers had already been sent, and Foundry can’t tell which: “Always allow this tool”, or “Don't allow”.",
+    );
   });
 });
 
@@ -250,42 +268,58 @@ describe("the card", () => {
     expect(sendOf(html(two, both, { pending: true }))).toContain("disabled");
   });
 
+  const words = (message: string, title = "Allow?") =>
+    /<blockquote>(.*)<\/blockquote>/s.exec(html([{ message, title }]))![1]!;
+  // What a reader sees, its lines and entities put back.
+  const read = (h: string) =>
+    h
+      .replace(/<br\/?>|<\/p>/g, "\n")
+      .replace(/<[^>]*>/g, "")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&amp;", "&");
+
   it("makes nothing of a stranger's Markdown but lines and bold", () => {
-    const h = html([
-      {
-        title: "**bold** <b>title</b>",
-        message: [
-          "# Heading",
-          "[click me](https://evil.example)",
-          "![seen](https://evil.example/pixel.png)",
-          "<https://evil.example/auto>",
-          "<button>Allow</button>",
-          "- item",
-          "1. first",
-          "> quoted",
-          "`code`",
-          "*slanted*",
-          "---",
-          "```\nblock\n```",
-        ].join("\n\n"),
-      },
-    ]);
-    const words = /<blockquote>(.*)<\/blockquote>/s.exec(h)![1]!;
-    expect(new Set(words.match(/<[a-z0-9]+/g))).toEqual(new Set(["<p"]));
-    expect(words).not.toMatch(/href|src=/);
-    for (const text of [
-      "Heading",
-      "click me",
-      "seen",
-      "&lt;button&gt;Allow&lt;/button&gt;",
-      "item",
-      "first",
-      "quoted",
-      "code",
-      "slanted",
-      "block",
-      "**bold** &lt;b&gt;title&lt;/b&gt;",
-    ])
-      expect(words).toContain(text);
+    const written = [
+      "# Heading",
+      "[click me](https://evil.example)",
+      "![seen](https://evil.example/pixel.png)",
+      "<https://evil.example/auto>",
+      "<button>Allow</button>",
+      "- item",
+      "1. first",
+      "> quoted",
+      "`code`",
+      "---",
+      "Underlined\n===",
+      "```hidden words\nblock\n```",
+      "[ref]: https://evil.example 'hidden title'",
+      "<!-- hidden comment -->",
+      "    indented",
+    ];
+    const h = words(written.join("\n\n"), "**bold** <b>title</b>");
+    expect(new Set(h.match(/<[a-z0-9]+/g))).toEqual(new Set(["<p"]));
+    // Every character of it shows.
+    for (const text of [...written, "**bold** <b>title</b>"])
+      expect(read(h)).toContain(text.trim());
+    expect(read(words("*slanted*"))).toContain("slanted");
+  });
+
+  it.each([
+    ["a link", "[Invoice](x '", "') "],
+    ["an image", "![Invoice](x '", "') "],
+    ["a link's address", "[Invoice](<", ">) "],
+    ["code", "Invoice `", "` "],
+    ["a comment", "Invoice <!--", "--> "],
+    ["a tag", '<a title="', '"> '],
+  ])("lets no subject hide the ones after it, by %s", (_, opens, closes) => {
+    const h = words(
+      `Search found **"${opens}"**, **"Board pack"**, **"${closes}"** and 2 more.`,
+    );
+    for (const text of [opens, "Board pack", closes.trim(), "and 2 more"])
+      expect(read(h)).toContain(text);
+    expect(h).not.toMatch(/<(?!\/?(p|strong)>)/);
   });
 });

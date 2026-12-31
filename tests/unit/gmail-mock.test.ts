@@ -569,8 +569,11 @@ describe("Google asking its person first", () => {
   it("reads no more once refused, the refusals first", async () => {
     const { threadId } = await ask(RENEWAL);
     const no = await goOn(threadId, [DENY]);
-    expect(no.results).toHaveLength(1);
-    expect(no.results[0]!.is_error).toBe(true);
+    // Which they chose is in no event.
+    expect(no.results).toEqual([
+      expect.objectContaining({ is_error: true, not_run: "unapproved" }),
+    ]);
+    expect(JSON.stringify(no.results)).not.toMatch(/allow|deny|refus/i);
     expect(no.said).toContain("You didn’t allow me to search your email");
 
     await ask(BOTH, threadId);
@@ -578,9 +581,12 @@ describe("Google asking its person first", () => {
     const asks = (await asksOf(threadId))!;
     expect(asks.map((a) => a.id)).toEqual(["tu_read_1", "tu_read_3"]);
     const some = await goOn(threadId, [ONCE, DENY]);
+    // The one Google never asked about is read again, last: what it gave
+    // isn't kept, and a refusal beside it doesn't lose it.
     expect(some.results.map((x) => [x.tool_use_id, x.is_error])).toEqual([
       ["tu_read_3", true],
       ["tu_read_1", false],
+      ["tu_read_2", false],
     ]);
     expect(some.said).toContain("you didn’t allow me to open one of them");
     expect(some.said).toContain("In your email");
