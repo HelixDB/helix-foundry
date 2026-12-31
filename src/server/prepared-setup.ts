@@ -8,8 +8,8 @@ import {
 
 // Where the setups Helix prepared for companies are read from
 // (src/shared/prepared-setup.ts): one JSON file each on Helix's public
-// assets CDN, foundry/setups/<token>.json. The CDN lists nothing, so a setup
-// is as private as its link. Only the hosted site has them.
+// assets CDN, docs/foundry/setups/<token>.json. The CDN lists nothing, so a
+// setup is as private as its link. Only the hosted site has them.
 
 const ASSETS = "https://assets.helix-db.com";
 const TIMEOUT_MS = 5000;
@@ -45,7 +45,7 @@ export async function readPreparedSetup(
 ): Promise<PreparedSetupRead> {
   if (!origin || !SETUP_TOKEN.test(token)) return { kind: "missing" };
   try {
-    const res = await fetch(`${origin}/foundry/setups/${token}.json`, {
+    const res = await fetch(`${origin}/docs/foundry/setups/${token}.json`, {
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),

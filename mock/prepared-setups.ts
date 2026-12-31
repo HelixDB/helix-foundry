@@ -2,8 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PreparedSetup } from "../src/shared/prepared-setup";
 
 // Helix's assets CDN, for the setups prepared for a company
-// (src/server/prepared-setup.ts): GET /foundry/setups/<token>.json. It holds
-// one, for Globex, and answers 403 for any other, as the CDN does.
+// (src/server/prepared-setup.ts): GET /docs/foundry/setups/<token>.json. It
+// holds one, for Globex, and answers 403 for any other, as the CDN does.
 
 export const MOCK_SETUP_TOKEN = "globex-abcdefghij234567klmn";
 
@@ -38,9 +38,10 @@ export function handlePreparedSetup(
   res: ServerResponse,
   url: URL,
 ): boolean {
-  if (req.method !== "GET" || !url.pathname.startsWith("/foundry/setups/"))
+  if (req.method !== "GET" || !url.pathname.startsWith("/docs/foundry/setups/"))
     return false;
-  const found = url.pathname === `/foundry/setups/${MOCK_SETUP_TOKEN}.json`;
+  const found =
+    url.pathname === `/docs/foundry/setups/${MOCK_SETUP_TOKEN}.json`;
   res.writeHead(found ? 200 : 403, {
     "Content-Type": found ? "application/json" : "application/xml",
   });

@@ -135,7 +135,7 @@ describe("readPreparedSetup", () => {
     const fetch = answer(() => Response.json(MOCK_SETUP));
     expect(await read()).toEqual({ kind: "found", setup: SETUP });
     expect(fetch).toHaveBeenCalledWith(
-      `https://cdn.example/foundry/setups/${MOCK_SETUP_TOKEN}.json`,
+      `https://cdn.example/docs/foundry/setups/${MOCK_SETUP_TOKEN}.json`,
       expect.objectContaining({ redirect: "error" }),
     );
   });
