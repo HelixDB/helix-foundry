@@ -227,6 +227,25 @@ JOIN foundry_ontology_generations g ON g.ontology_id=o.id WHERE o.workspace_id=?
 	return false, nil
 }
 
+// QueueFoundryPlanEmail queues e under id, pending, and says whether it did:
+// false when its kind already told of its trial, whatever became of that
+// email. The foundry-notify-worker sends it only while it is still true of the
+// workspace's plan, so the host queues it as it finds it due and needn't take
+// it back.
+func (s *mysqlDB) QueueFoundryPlanEmail(ctx context.Context, id string, e model.FoundryPlanEmail) (bool, error) {
+	switch e.Kind {
+	case model.FoundryNotifyTrialLaunch, model.FoundryNotifyTrialEnding, model.FoundryNotifyTrialEnded:
+	default:
+		return false, fmt.Errorf("%q is no email about a plan", e.Kind)
+	}
+	if e.NoticeID == "" || e.WorkspaceID == "" || e.UserID == "" {
+		return false, fmt.Errorf("a %s email needs its trial, workspace and owner", e.Kind)
+	}
+	return s.insertFoundryNotification(ctx, &model.FoundryNotification{
+		ID: id, Kind: e.Kind, SubjectID: e.NoticeID, WorkspaceID: e.WorkspaceID, UserID: e.UserID, Status: model.FoundryNotificationPending,
+	})
+}
+
 // insertFoundryNotification writes n, pending or skipped, unless its kind
 // already has an email of its subject; false when it had.
 func (s *mysqlDB) insertFoundryNotification(ctx context.Context, n *model.FoundryNotification) (bool, error) {
