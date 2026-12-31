@@ -1708,7 +1708,8 @@ service FoundryService {
     };
   }
   // Ends the draft for good, unsent. One being sent, or over, is answered as
-  // it stands.
+  // it stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED
+  // for another revision than the draft's now.
   rpc CloseFoundryGmailDraft(CloseFoundryGmailDraftRequest) returns (FoundryGmailDraftResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/gmail-drafts/{id}:close"
@@ -4155,7 +4156,8 @@ message SendFoundryAgentMessageRequest {
   // once. The message then can't wait for a live turn: it is refused
   // (FOUNDRY_AGENT_THREAD_BUSY). FAILED_PRECONDITION
   // FOUNDRY_GMAIL_DRAFT_CHANGED for another revision than a draft's now, and
-  // nothing is queued. One no longer open keeps what it says.
+  // nothing is queued. One Google asks about is open again when its email
+  // changed; one that is being sent, or over, keeps what it says.
   repeated FoundryGmailDraftEdit gmail_drafts = 13;
 }
 // FoundryGmailDraftEdit is an open draft as its person left it on the page.
@@ -4194,6 +4196,11 @@ message FoundryGmailDraftAnswer {
 message CloseFoundryGmailDraftRequest {
   string workspace_id = 1;
   string id = 2;
+  // The revision the page shows, with email.
+  int32 revision = 3;
+  // The email as the page shows it, which the draft keeps; without it, the
+  // draft keeps what it says.
+  FoundryGmailEmail email = 4;
 }
 message FoundryGmailDraftResponse {
   FoundryGmailDraft draft = 1;

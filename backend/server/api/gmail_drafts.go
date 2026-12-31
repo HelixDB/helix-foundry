@@ -88,7 +88,8 @@ func (s *Service) GetFoundryGmailDraft(ctx context.Context, req *foundryv1.GetFo
 	return s.gmailDraftResponse(ctx, call)
 }
 
-// CloseFoundryGmailDraft ends the caller's draft for good, unsent.
+// CloseFoundryGmailDraft ends the caller's draft for good, unsent, keeping
+// their version of it when the call brings one.
 func (s *Service) CloseFoundryGmailDraft(ctx context.Context, req *foundryv1.CloseFoundryGmailDraftRequest) (*foundryv1.FoundryGmailDraftResponse, error) {
 	call, err := s.gmailDraft(ctx, req.GetWorkspaceId(), req.GetId())
 	if err != nil {
@@ -99,11 +100,23 @@ func (s *Service) CloseFoundryGmailDraft(ctx context.Context, req *foundryv1.Clo
 		if err != nil {
 			return model.GmailSealed{}, err
 		}
+		if req.GetEmail() != nil {
+			if held.Revision != int(req.GetRevision()) {
+				return model.GmailSealed{}, foundryPrecondition(held.WorkspaceID, "FOUNDRY_GMAIL_DRAFT_CHANGED", "the email changed since you read it: read it again, then press Done")
+			}
+			email, err := d.Given(gmailEmail(req.GetEmail()))
+			if err != nil {
+				return model.GmailSealed{}, status.Error(codes.InvalidArgument, err.Error())
+			}
+			d, _ = d.Took(email)
+		}
 		return d.Leaves(held).Done().Seal(s.deps.ConnectorKeys, held.ID)
 	})
-	switch {
+	switch _, refusal := status.FromError(err); {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, errGmailDraftNotFound
+	case err != nil && refusal:
+		return nil, err
 	case err != nil && !errors.Is(err, foundrystore.ErrConflict): // being sent, or over
 		return nil, status.Errorf(codes.Internal, "close the email draft: %v", err)
 	}
@@ -235,6 +248,9 @@ func (s *Service) gmailDraftResponse(ctx context.Context, call gmailDraftCall) (
 	if d.SentThreadID != "" {
 		out.ThreadUrl = gmail.ThreadLink(account.Address, d.SentThreadID)
 	}
+	if row.SendingAt != nil {
+		out.UpdatedAt = timestamppb.New(*row.SendingAt)
+	}
 	if d.Before != nil {
 		out.Before = gmailEmailToProto(*d.Before)
 	}
@@ -265,7 +281,7 @@ func (s *Service) gmailDraftResponse(ctx context.Context, call gmailDraftCall) (
 	for _, p := range d.People {
 		out.People = append(out.People, &foundryv1.FoundryGmailPerson{Address: p.Address, Name: p.Name})
 	}
-	chat, err := s.gmailDraftChat(ctx, row, d.MailThreadID)
+	chat, err := s.gmailDraftChat(ctx, row, d)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read what the chat did: %v", err)
 	}
@@ -275,10 +291,10 @@ func (s *Service) gmailDraftResponse(ctx context.Context, call gmailDraftCall) (
 	return &foundryv1.FoundryGmailDraftResponse{Draft: out}, nil
 }
 
-// gmailDraftChat is what row's chat did, which its card points out: what its
-// person typed, what else Founder read, and whether another draft of it may
-// have been sent.
-func (s *Service) gmailDraftChat(ctx context.Context, row *model.GmailDraft, mailThreadID string) (gmaildraft.Chat, error) {
+// gmailDraftChat is what the chat of row, which holds d, did, which its card
+// points out: what its person typed, what else Founder read, and whether a
+// draft of it may have been sent.
+func (s *Service) gmailDraftChat(ctx context.Context, row *model.GmailDraft, d gmaildraft.Draft) (gmaildraft.Chat, error) {
 	words, err := s.deps.DB.ListFoundryAgentPersonWords(ctx, row.ThreadID)
 	if err != nil {
 		return gmaildraft.Chat{}, err
@@ -291,10 +307,21 @@ func (s *Service) gmailDraftChat(ctx context.Context, row *model.GmailDraft, mai
 	if err != nil {
 		return gmaildraft.Chat{}, err
 	}
-	chat := gmaildraft.Chat{Typed: gmaildraft.TypedIn(words), MaybeSent: slices.ContainsFunc(others, func(o *model.GmailDraft) bool {
-		return o.ID != row.ID && (o.Status == model.GmailDraftSending || o.Refusal == model.GmailRefusalGone)
-	})}
-	chat.OtherThreads, chat.Workspace = foundryagent.DraftChat(calls, mailThreadID)
+	chat := gmaildraft.Chat{Typed: gmaildraft.TypedIn(words), MaybeSent: d.MaybeSent}
+	for _, o := range others {
+		switch {
+		case chat.MaybeSent || o.ID == row.ID || o.Status == model.GmailDraftSent || o.Status == model.GmailDraftDone:
+		case o.Status == model.GmailDraftSending:
+			chat.MaybeSent = true
+		default:
+			other, err := gmaildraft.Open(s.deps.ConnectorKeys, o)
+			if err != nil {
+				return gmaildraft.Chat{}, err
+			}
+			chat.MaybeSent = other.MaybeSent
+		}
+	}
+	chat.OtherThreads, chat.Workspace = foundryagent.DraftChat(calls, d.MailThreadID)
 	return chat, nil
 }
 

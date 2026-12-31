@@ -190,7 +190,8 @@ WHERE t.id=? AND t.principal_kind=? AND t.surface=? AND t.kind<>?`, w.AccountID,
 // saveFoundryGmailDraftEdits folds what a message of the locked thread brings
 // of its open drafts into them. One of another chat or person is ErrNotFound,
 // and one Founder changed since is refused (FoundryAgentDraftChanged). One
-// that isn't open any more keeps what it says.
+// Google asks about is open again once its email changed; one that is being
+// sent, or over, keeps what it says.
 func (s *mysqlDB) saveFoundryGmailDraftEdits(ctx context.Context, t *model.FoundryAgentTurn) error {
 	edits := slices.Clone(t.GmailDrafts)
 	// In one order, so two messages never wait on each other's.
@@ -202,7 +203,7 @@ func (s *mysqlDB) saveFoundryGmailDraftEdits(ctx context.Context, t *model.Found
 			return err
 		case held.ThreadID != t.ThreadID || held.UserID != t.Principal.Access().ID:
 			return ErrNotFound
-		case held.Status != model.GmailDraftOpen:
+		case held.Status != model.GmailDraftOpen && held.Status != model.GmailDraftAsking:
 			continue
 		case held.Revision != edit.Revision:
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentDraftChanged, Detail: "the email changed since you read it: read it again, then send your message"}
@@ -219,15 +220,17 @@ func (s *mysqlDB) saveFoundryGmailDraftEdits(ctx context.Context, t *model.Found
 }
 
 // setFoundryGmailDraftEmail keeps the person's version of the locked draft
-// held. When the email itself changed it is another revision, which no draft
-// in their Gmail holds and no Send was refused.
+// held, open or asking. When the email itself changed it is another revision,
+// open, which no draft in their Gmail holds, no question is about and no Send
+// was refused.
 func (s *mysqlDB) setFoundryGmailDraftEmail(ctx context.Context, held *model.GmailDraft, email model.GmailSealed, changed bool) error {
 	if err := email.Validate(); err != nil {
 		return err
 	}
-	query := `UPDATE foundry_gmail_drafts SET sealed=?, key_id=?, updated_at=NOW(6) WHERE id=?`
+	query := `UPDATE foundry_gmail_drafts SET sealed=?, key_id=? WHERE id=?`
 	if changed {
-		query = `UPDATE foundry_gmail_drafts SET sealed=?, key_id=?, updated_at=NOW(6), revision=revision+1, gmail_draft_id=NULL, refusal=NULL WHERE id=?`
+		query = `UPDATE foundry_gmail_drafts SET sealed=?, key_id=?, status='open', revision=revision+1, gmail_draft_id=NULL, refusal=NULL, ` + noGmailQuestion + `,
+  updated_at=NOW(6) WHERE id=?`
 	}
 	_, err := s.db.ExecContext(ctx, query, email.Sealed, email.KeyID, held.ID)
 	return err
@@ -291,12 +294,15 @@ func (s *mysqlDB) KeepFoundryGmailDraftID(ctx context.Context, id string, starte
 	if !model.ValidGoogleDraftID(googleID) {
 		return fmt.Errorf("Gmail draft %s: Google's id of it isn't one", id)
 	}
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_drafts SET gmail_draft_id=?, updated_at=NOW(6)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_drafts SET gmail_draft_id=?
 WHERE id=? AND status='sending' AND sending_at=? AND gmail_draft_id IS NULL`, googleID, id, started.UTC())
 }
 
 // EndFoundryGmailSend ends the Send started at started with end, once:
-// ErrNotFound when that Send doesn't hold the draft any more.
+// ErrNotFound when that Send doesn't hold the draft any more. An end that
+// changes what its person is to know before another Send (model.GmailRefusal's
+// NeedsReading) is another revision, so no page still showing the draft as it
+// was sends it.
 func (s *mysqlDB) EndFoundryGmailSend(ctx context.Context, id string, started time.Time, end model.GmailSendEnd) error {
 	email := model.GmailSendEmail(end)
 	if err := email.Validate(); err != nil {
@@ -305,7 +311,7 @@ func (s *mysqlDB) EndFoundryGmailSend(ctx context.Context, id string, started ti
 	set, args := "", []any{email.Sealed, email.KeyID}
 	switch end := end.(type) {
 	case model.GmailSendDone:
-		set = `status='sent'`
+		set = `status='sent', updated_at=NOW(6)`
 	case model.GmailSendAsks:
 		if err := end.Question.Validate(); err != nil {
 			return err
@@ -321,8 +327,14 @@ func (s *mysqlDB) EndFoundryGmailSend(ctx context.Context, id string, started ti
 		if end.Forget {
 			set += `, gmail_draft_id=NULL`
 		}
+		if end.Refusal.NeedsReading() {
+			set += `, revision=revision+1`
+		}
+		if end.Refusal == model.GmailRefusalBelow {
+			set += `, updated_at=NOW(6)`
+		}
 	}
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_drafts SET sealed=?, key_id=?, `+set+`, sending_at=NULL, updated_at=NOW(6)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_drafts SET sealed=?, key_id=?, `+set+`, sending_at=NULL
 WHERE id=? AND status='sending' AND sending_at=?`, append(args, id, started.UTC())...)
 }
 
@@ -359,20 +371,23 @@ WHERE id=? AND `+openGmailDraft, says.Sealed, says.KeyID, id); err != nil {
 // sweepFoundryGmailDrafts opens again what no request will: a Send that
 // stopped before it had a draft in Gmail, so nothing was sent, and a question
 // no one answered in time. It then deletes the drafts model.GmailDraftKept
-// after their last change, and those whose sign-in is gone. A Send that
-// stopped with a draft in Gmail waits for its person: only Google knows.
+// after their last change, but for one a Send still holds, and those whose
+// sign-in or chat is gone, which a binary before them deletes alone. A Send
+// that stopped with a draft in Gmail waits for its person: only Google knows.
 func (s *mysqlDB) sweepFoundryGmailDrafts(ctx context.Context) error {
 	for _, sweep := range []struct {
 		stmt string
 		args []any
 	}{
-		{`UPDATE foundry_gmail_drafts SET status='open', sending_at=NULL, refusal=?, updated_at=NOW(6)
+		{`UPDATE foundry_gmail_drafts SET status='open', sending_at=NULL, refusal=?
 WHERE status='sending' AND gmail_draft_id IS NULL AND sending_at < NOW(6) - INTERVAL ? MICROSECOND`,
 			[]any{string(model.GmailRefusalAwayCopied), model.GmailSendLost.Microseconds()}},
-		{`UPDATE foundry_gmail_drafts SET status='open', refusal=?, ` + noGmailQuestion + `, updated_at=NOW(6) WHERE status='asking' AND question_until < NOW(6)`,
+		{`UPDATE foundry_gmail_drafts SET status='open', refusal=?, ` + noGmailQuestion + ` WHERE status='asking' AND question_until < NOW(6)`,
 			[]any{string(model.GmailRefusalApproval)}},
-		{`DELETE FROM foundry_gmail_drafts WHERE updated_at < NOW(6) - INTERVAL ? MICROSECOND`, []any{model.GmailDraftKept.Microseconds()}},
+		{`DELETE FROM foundry_gmail_drafts WHERE updated_at < NOW(6) - INTERVAL ? MICROSECOND
+AND (sending_at IS NULL OR sending_at < NOW(6) - INTERVAL ? MICROSECOND)`, []any{model.GmailDraftKept.Microseconds(), model.GmailSendLost.Microseconds()}},
 		{`DELETE FROM foundry_gmail_drafts WHERE NOT EXISTS (SELECT 1 FROM foundry_gmail_accounts a WHERE a.id=foundry_gmail_drafts.gmail_account_id)`, nil},
+		{`DELETE FROM foundry_gmail_drafts WHERE NOT EXISTS (SELECT 1 FROM foundry_agent_threads t WHERE t.id=foundry_gmail_drafts.thread_id AND t.deleted_at IS NULL)`, nil},
 	} {
 		if _, err := s.db.ExecContext(ctx, sweep.stmt, sweep.args...); err != nil {
 			return err

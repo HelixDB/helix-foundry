@@ -77,6 +77,10 @@ const (
 var GmailRefusals = []GmailRefusal{GmailRefusalDenied, GmailRefusalBlocked, GmailRefusalLimit, GmailRefusalRefused, GmailRefusalAway, GmailRefusalAwayCopied,
 	GmailRefusalBelow, GmailRefusalLarge, GmailRefusalDiffers, GmailRefusalSender, GmailRefusalGone, GmailRefusalSignedOut, GmailRefusalApproval}
 
+// NeedsReading reports whether a refusal tells the person something they must
+// read before they send again: what Gmail adds, or that it may have gone.
+func (r GmailRefusal) NeedsReading() bool { return r == GmailRefusalBelow || r == GmailRefusalGone }
+
 // GmailDraft is an email Founder drafted for a person in a chat of theirs,
 // through their sign-in AccountID. What it says is sealed (GmailSealed under
 // GmailDraftContext): the store never opens it.
@@ -89,7 +93,8 @@ type GmailDraft struct {
 	UserID    string
 	AccountID string
 	Status    GmailDraftStatus
-	// Revision goes up by one at every change of the email.
+	// Revision goes up by one at every change of the email, and at a refusal
+	// its person must read first (NeedsReading).
 	Revision int
 	Email    GmailSealed
 	// GoogleID is the draft in their Gmail that holds this revision; "" for
@@ -101,6 +106,8 @@ type GmailDraft struct {
 	// SendingAt is when the Send that holds it started, only while sending:
 	// its name, too, to the writes that end it.
 	SendingAt *time.Time
+	// UpdatedAt is when what it says last changed, and GmailDraftKept runs
+	// from it: no Send or question that changed nothing of it counts.
 	UpdatedAt time.Time
 }
 

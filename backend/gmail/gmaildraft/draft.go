@@ -35,6 +35,9 @@ const (
 	maxThreadSubject = 900
 	maxTyped         = 320
 	maxPeople        = 200
+	// maxWrote is how many addresses and links Founder wrote are kept, the
+	// newest.
+	maxWrote = 1000
 )
 
 // Email is what the person sends.
@@ -74,6 +77,46 @@ type Typed struct {
 	Hosts     []string `json:"hosts,omitempty"`
 }
 
+// Wrote are the addresses and links of every version Founder wrote: an older
+// one a page still shows may bring one back, which is no more its person's
+// than it was.
+type Wrote struct {
+	Addresses []string `json:"addresses,omitempty"`
+	// Links are whole: a web address of the host alone, or an email address.
+	Links []string `json:"links,omitempty"`
+}
+
+// and is w with the version e.
+func (w Wrote) and(e Email) Wrote {
+	out := Wrote{Addresses: slices.Clone(w.Addresses), Links: slices.Clone(w.Links)}
+	for _, a := range e.recipients() {
+		if !contains(out.Addresses, a) {
+			out.Addresses = append(out.Addresses, a)
+		}
+	}
+	for _, match := range weblink.Pattern.FindAllString(e.Body, -1) {
+		var links []string
+		// Lines tells an address of someone here from a link.
+		if a := addresses.FindString(match); a != "" && !strings.Contains(match, "://") {
+			links = append(links, strings.TrimRight(a, "."))
+		} else {
+			for _, h := range hosts(match) {
+				links = append(links, "https://"+h)
+			}
+		}
+		for _, l := range links {
+			if !contains(out.Links, l) {
+				out.Links = append(out.Links, l)
+			}
+		}
+	}
+	out.Addresses, out.Links = out.Addresses[max(0, len(out.Addresses)-maxWrote):], out.Links[max(0, len(out.Links)-maxWrote):]
+	return out
+}
+
+// version is w as one version of an email that holds it all.
+func (w Wrote) version() Email { return Email{To: w.Addresses, Body: strings.Join(w.Links, " ")} }
+
 // Draft is what an email Founder drafted holds, as its row seals it.
 type Draft struct {
 	// MailThreadID and ReplyTo are the thread and the message a reply
@@ -89,6 +132,8 @@ type Draft struct {
 	Why string `json:"why,omitempty"`
 	// Typed is what the person added on the card.
 	Typed Typed `json:"typed,omitzero"`
+	// Wrote is what Founder ever wrote in it.
+	Wrote Wrote `json:"wrote,omitzero"`
 	// Before is the last version the person had, only while Founder has
 	// changed it since.
 	Before *Email `json:"before,omitempty"`
@@ -98,6 +143,9 @@ type Draft struct {
 	Steer  bool `json:"steer,omitempty"`
 	// Copies is that an older draft of it stayed in their Gmail.
 	Copies bool `json:"copies,omitempty"`
+	// MaybeSent is that a version of it was gone from their Gmail before
+	// Foundry sent it: they sent it there, or deleted it.
+	MaybeSent bool `json:"maybe_sent,omitempty"`
 	// SentThreadID is the thread it was sent in, "" when only the draft's
 	// absence from their Gmail says it was.
 	SentThreadID string `json:"sent_thread_id,omitempty"`
@@ -260,7 +308,7 @@ func (f Founders) Write(base Draft, held bool) (Draft, error) {
 	if out.Before != nil && out.Before.equal(out.Email) {
 		out.Before = nil
 	}
-	out.Edited, out.Steer = false, false
+	out.Edited, out.Steer, out.Wrote = false, false, base.Wrote.and(out.Email)
 	return out, nil
 }
 
@@ -318,11 +366,11 @@ func (e Email) Sendable() error {
 
 // Took is d once its person sent e, their version of it, with a message or a
 // Send, and whether the email itself changed. What they added themselves is
-// theirs from then on: the addresses and links that are in neither d nor the
-// version Founder changed.
+// theirs from then on: the addresses and links that are in neither d, nor the
+// version Founder changed, nor any it wrote.
 func (d Draft) Took(e Email) (Draft, bool) {
 	out, changed := d, !d.equal(e)
-	ours := []Email{d.Email}
+	ours := []Email{d.Email, d.Wrote.version()}
 	if d.Before != nil {
 		ours = append(ours, *d.Before)
 	}

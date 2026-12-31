@@ -91,13 +91,14 @@ func TypedIn(words []string) Typed {
 }
 
 // Lines are what d's card points out to the person whose address is own: of
-// every recipient and link of the email, and of the version Founder changed,
-// which Undo brings back.
+// every recipient and link of the email, of the version Founder changed, which
+// Undo brings back, and of any it wrote, which an older page may.
 func (d Draft) Lines(own string, chat Chat) []Line {
 	versions := []Email{d.Email}
 	if d.Before != nil {
 		versions = append(versions, *d.Before)
 	}
+	versions = append(versions, d.Wrote.version())
 	typed := Typed{Addresses: slices.Concat(d.Typed.Addresses, chat.Typed.Addresses), Hosts: slices.Concat(d.Typed.Hosts, chat.Typed.Hosts)}
 	var out []Line
 	alsoRead := chat.OtherThreads > 0 || chat.Workspace

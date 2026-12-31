@@ -126,13 +126,37 @@ func (f *certsFetch) RoundTrip(req *http.Request) (*http.Response, error) {
 // for one read or one Send and never kept. KindGrantEnded when Google refuses the
 // refresh token for good.
 func (c *Client) AccessToken(ctx context.Context, refreshToken string) (string, error) {
+	tok, err := c.refresh(ctx, refreshToken)
+	if err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
+}
+
+// ErrReadsOnly is a sign-in Google says may read and not send.
+var ErrReadsOnly = errors.New("gmail: the sign-in may only read")
+
+// SendToken is AccessToken for a Send: ErrReadsOnly when what Google says the
+// token may do, as it does at each refresh, holds no sending.
+func (c *Client) SendToken(ctx context.Context, refreshToken string) (string, error) {
+	tok, err := c.refresh(ctx, refreshToken)
+	if err != nil {
+		return "", err
+	}
+	if scope, _ := tok.Extra("scope").(string); scope != "" && !slices.Contains(strings.Fields(scope), scopeSend) {
+		return "", ErrReadsOnly
+	}
+	return tok.AccessToken, nil
+}
+
+func (c *Client) refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
 	ctx, cancel := c.bounded(ctx)
 	defer cancel()
 	tok, err := c.oauth().TokenSource(oidc.ClientContext(ctx, c.http), &oauth2.Token{RefreshToken: refreshToken}).Token()
 	if err != nil {
-		return "", tokenError(err)
+		return nil, tokenError(err)
 	}
-	return tok.AccessToken, nil
+	return tok, nil
 }
 
 // tokenError classifies a token request's failure, dropping what Google

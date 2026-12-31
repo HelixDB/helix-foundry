@@ -883,7 +883,8 @@ type FoundryServiceClient interface {
 	// send as them: StartFoundryGmail with send).
 	SendFoundryGmailDraft(ctx context.Context, in *SendFoundryGmailDraftRequest, opts ...grpc.CallOption) (*FoundryGmailDraftResponse, error)
 	// Ends the draft for good, unsent. One being sent, or over, is answered as
-	// it stands.
+	// it stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED
+	// for another revision than the draft's now.
 	CloseFoundryGmailDraft(ctx context.Context, in *CloseFoundryGmailDraftRequest, opts ...grpc.CallOption) (*FoundryGmailDraftResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
@@ -3711,7 +3712,8 @@ type FoundryServiceServer interface {
 	// send as them: StartFoundryGmail with send).
 	SendFoundryGmailDraft(context.Context, *SendFoundryGmailDraftRequest) (*FoundryGmailDraftResponse, error)
 	// Ends the draft for good, unsent. One being sent, or over, is answered as
-	// it stands.
+	// it stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED
+	// for another revision than the draft's now.
 	CloseFoundryGmailDraft(context.Context, *CloseFoundryGmailDraftRequest) (*FoundryGmailDraftResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.

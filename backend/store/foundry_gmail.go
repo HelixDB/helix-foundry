@@ -171,6 +171,17 @@ func (s *mysqlDB) EndFoundryGmailAccount(ctx context.Context, a *model.GmailAcco
 WHERE id=? AND key_id=? AND token_sealed=?`, a.ID, live.KeyID, live.Sealed)
 }
 
+// EndFoundryGmailSending records that a's token may only read, whatever its
+// row said: a binary before foundry_gmail_accounts.sends signs a person in
+// again to read alone and leaves it. ErrNotFound as EndFoundryGmailAccount's.
+func (s *mysqlDB) EndFoundryGmailSending(ctx context.Context, a *model.GmailAccount) error {
+	live, ok := a.Status.(model.GmailLive)
+	if !ok {
+		return fmt.Errorf("Gmail sign-in %s has ended already", a.ID)
+	}
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_gmail_accounts SET sends=FALSE WHERE id=? AND key_id=? AND token_sealed=?`, a.ID, live.KeyID, live.Sealed)
+}
+
 // RemoveFoundryGmailAccount deletes the sign-in the person has in the
 // workspace as it commits, live or ended, whichever was read before, and
 // hides the threads that read mail through it (deleteFoundryGmailAccount),

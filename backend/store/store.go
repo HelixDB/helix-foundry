@@ -800,6 +800,7 @@ type Store interface {
 	SpendFoundryGmailState(ctx context.Context, workspaceID, userID, stateHash string) (*model.GmailState, error)
 	ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(id string) (model.GmailLive, error)) (stored, replaced *model.GmailAccount, err error)
 	EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
+	EndFoundryGmailSending(ctx context.Context, a *model.GmailAccount) error
 	RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
 	SweepFoundryGmail(ctx context.Context, limit int) (int, error)
 	// What Google asks a person before a read: a turn asks it, and the

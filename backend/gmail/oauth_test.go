@@ -180,6 +180,34 @@ func TestTokenFailuresNameNoAnswer(t *testing.T) {
 	})
 }
 
+// Google says at each refresh what the token may do: one that may only read
+// is no token for a Send, and is one for a read.
+func TestSendToken(t *testing.T) {
+	g := gmailtest.New(t)
+	c := g.Client(site)
+	ctx := context.Background()
+	token, err := c.SendToken(ctx, g.Grant("sub-ada"))
+	require.NoError(t, err)
+	assert.Equal(t, "access-sub-ada", token)
+	verifier := oauth2.GenerateVerifier()
+	_, code := g.Approve(c.AuthorizeURL("s", verifier, gmail.Ask{}), ada)
+	_, err = c.Exchange(ctx, code, verifier)
+	require.NoError(t, err)
+	_, err = c.SendToken(ctx, g.RefreshToken("sub-ada"))
+	require.ErrorIs(t, err, gmail.ErrReadsOnly)
+	token, err = c.AccessToken(ctx, g.RefreshToken("sub-ada"))
+	require.NoError(t, err)
+	assert.Equal(t, "access-sub-ada", token)
+
+	// OAuth lets the scope go unsaid when it is what was asked for.
+	g.TokenStatus, g.TokenBody = 200, `{"access_token": "a", "token_type": "Bearer"}`
+	_, err = c.SendToken(ctx, "r")
+	require.NoError(t, err)
+	g.TokenStatus, g.TokenBody = 400, `{"error": "invalid_grant"}`
+	_, err = c.SendToken(ctx, "r")
+	assert.True(t, gmail.IsKind(err, gmail.KindGrantEnded))
+}
+
 func TestRevoke(t *testing.T) {
 	g := gmailtest.New(t)
 	c := g.Client(site)

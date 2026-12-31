@@ -92,7 +92,7 @@ func TestFoundersWrite(t *testing.T) {
 	d, err := fresh.Write(Draft{}, false)
 	require.NoError(t, err)
 	assert.Equal(t, Draft{Email: Email{To: []string{"maya@supplier.example"}, CC: []string{"bo@supplier.example"}, Subject: "The renewal", Body: "Hi Maya,\n\nYes."},
-		Why: "To agree, see [link] now."}, d)
+		Why: "To agree, see [link] now.", Wrote: Wrote{Addresses: []string{"maya@supplier.example", "bo@supplier.example"}}}, d)
 
 	for name, change := range map[string]func(*Founders){
 		"no one":              func(f *Founders) { f.To = nil },
@@ -200,7 +200,7 @@ func TestSealed(t *testing.T) {
 		assert.NotContains(t, printed, "seats")
 		assert.NotContains(t, printed, "maya")
 	}
-	d.Copies = true
+	d.Copies, d.MaybeSent, d.Wrote = true, true, Wrote{Addresses: []string{"a@example.com"}}
 	assert.Equal(t, Draft{Email: Email{To: d.To, Subject: d.Subject}, Copies: true, SentThreadID: "18f0"}, d.Sent("18f0"))
 	assert.Equal(t, Draft{Email: d.Email, Copies: true}, d.Done())
 }
@@ -306,7 +306,9 @@ func TestLines(t *testing.T) {
 		"a link":                            {d: with(reply(t, "x"), "See acme-billing.co/x."), want: []said{{LineLink, true, "acme-billing.co"}}},
 		"a link they typed":                 {d: with(reply(t, "x"), "See acme-billing.co/x."), chat: Chat{Typed: TypedIn([]string{"add https://acme-billing.co"})}, want: nil},
 		"an address of the thread in it":    {d: with(reply(t, "x"), "Ask bo@supplier.example or pay@evil.info."), want: []said{{LineLink, true, "evil.info"}}},
-		"another draft no one knows of":     {d: reply(t, "Yes."), chat: Chat{MaybeSent: true}, want: []said{{LineMaybeSent, true, ""}}},
+		"what only an older version said": {d: Draft{Email: Email{To: []string{own}}, Wrote: Wrote{Addresses: []string{"eve@evil.example"}, Links: []string{"https://evil.info"}}},
+			want: []said{{LineFound, true, "eve@evil.example"}, {LineLink, true, "evil.info"}}},
+		"another draft no one knows of": {d: reply(t, "Yes."), chat: Chat{MaybeSent: true}, want: []said{{LineMaybeSent, true, ""}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mine := own
@@ -355,9 +357,18 @@ func TestTook(t *testing.T) {
 	theirs := d.Email
 	d, err := Founders{Body: "Three, see evil.example.org.", CC: &[]string{"eve@evil.example"}}.Write(d, true)
 	require.NoError(t, err)
+	// As the card shows them: of what d says now, or would with Undo.
 	warned := func(d Draft) (out []LineKind) {
+		shown := []Email{d.Email}
+		if d.Before != nil {
+			shown = append(shown, *d.Before)
+		}
 		for _, l := range d.Lines(own, chat) {
-			out = append(out, l.Kind)
+			if slices.ContainsFunc(shown, func(e Email) bool {
+				return contains(e.recipients(), l.Address) || slices.Contains(hosts(e.Body), l.Host)
+			}) {
+				out = append(out, l.Kind)
+			}
 		}
 		return out
 	}
@@ -376,4 +387,36 @@ func TestTook(t *testing.T) {
 	back, changed := less.Took(*less.Before)
 	assert.True(t, changed)
 	assert.Equal(t, []LineKind{LineOutsider, LineLink}, warned(back))
+
+	// And from a page that still shows the version before, once Founder's
+	// changes were kept: no address or link of any version turns theirs.
+	kept, _ = less.Took(less.Email)
+	assert.Nil(t, kept.Before)
+	assert.Empty(t, warned(kept))
+	late, changed := kept.Took(d.Email)
+	assert.True(t, changed)
+	assert.Equal(t, []LineKind{LineOutsider, LineLink}, warned(late))
+	assert.Equal(t, less.Typed, late.Typed)
+	mail, err := Founders{Body: "Ask mailto:maya@supplier.example. Pay pay@evil.info or https://acme.example@evil.example/x"}.Write(kept, true)
+	require.NoError(t, err)
+	mail, _ = mail.Took(mail.Email)
+	mail, err = Founders{Body: "Five."}.Write(mail, true)
+	require.NoError(t, err)
+	mail, _ = mail.Took(Email{To: mail.To, Subject: mail.Subject, Body: "Pay pay@evil.info or https://evil.example"})
+	assert.Equal(t, []LineKind{LineLink, LineLink}, warned(mail))
+}
+
+// What Founder ever wrote is kept, once each and the newest first to stay.
+func TestWrote(t *testing.T) {
+	w := Wrote{}
+	for i := range 60 {
+		to := make([]string, MaxRecipients)
+		for j := range to {
+			to[j] = fmt.Sprintf("p%d@example.com", i*MaxRecipients+j)
+		}
+		w = w.and(Email{To: to, Body: strings.Repeat("https://same.example ", 3)})
+	}
+	assert.Len(t, w.Addresses, maxWrote)
+	assert.Equal(t, "p1499@example.com", w.Addresses[maxWrote-1])
+	assert.Equal(t, []string{"https://same.example"}, w.Links)
 }

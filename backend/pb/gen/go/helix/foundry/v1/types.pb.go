@@ -3347,7 +3347,8 @@ const (
 	FoundryGmailDraftLineKind_FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS FoundryGmailDraftLineKind = 6
 	// A link Founder added.
 	FoundryGmailDraftLineKind_FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK FoundryGmailDraftLineKind = 7
-	// Whether another draft of this chat was sent isn't known.
+	// Whether another draft of this chat, or an earlier version of this one,
+	// was sent isn't known. With a refusal of GONE, which says so too.
 	FoundryGmailDraftLineKind_FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT FoundryGmailDraftLineKind = 8
 )
 
@@ -31459,7 +31460,8 @@ type FoundryGmailDraft struct {
 	ThreadId string                  `protobuf:"bytes,2,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
 	TurnId   string                  `protobuf:"bytes,3,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	Status   FoundryGmailDraftStatus `protobuf:"varint,4,opt,name=status,proto3,enum=helix.foundry.v1.FoundryGmailDraftStatus" json:"status,omitempty"`
-	// Up by one at every change of the email.
+	// Up by one at every change of the email, and at a refusal they must read
+	// before they send again (BELOW, GONE).
 	Revision int32 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	// Without a body once sent.
 	Email *FoundryGmailEmail `protobuf:"bytes,6,opt,name=email,proto3" json:"email,omitempty"`
@@ -31490,9 +31492,10 @@ type FoundryGmailDraft struct {
 	Sending FoundryGmailSending `protobuf:"varint,17,opt,name=sending,proto3,enum=helix.foundry.v1.FoundryGmailSending" json:"sending,omitempty"`
 	// Their Gmail's drafts and sent mail, and, once sent, the thread it is in
 	// when Google said; empty when there is none to link.
-	DraftsUrl string                 `protobuf:"bytes,18,opt,name=drafts_url,json=draftsUrl,proto3" json:"drafts_url,omitempty"`
-	SentUrl   string                 `protobuf:"bytes,19,opt,name=sent_url,json=sentUrl,proto3" json:"sent_url,omitempty"`
-	ThreadUrl string                 `protobuf:"bytes,20,opt,name=thread_url,json=threadUrl,proto3" json:"thread_url,omitempty"`
+	DraftsUrl string `protobuf:"bytes,18,opt,name=drafts_url,json=draftsUrl,proto3" json:"drafts_url,omitempty"`
+	SentUrl   string `protobuf:"bytes,19,opt,name=sent_url,json=sentUrl,proto3" json:"sent_url,omitempty"`
+	ThreadUrl string `protobuf:"bytes,20,opt,name=thread_url,json=threadUrl,proto3" json:"thread_url,omitempty"`
+	// When what it says last changed; while SENDING, when that Send started.
 	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 }
 

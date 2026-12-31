@@ -170,7 +170,7 @@ func (g gmailSend) answerTo(tool gmail.Tool) *gmail.Answer {
 // run asks Google for each step in turn and stops at the first that doesn't
 // end well. Nothing here is tried twice.
 func (g gmailSend) run(ctx context.Context) gmailSendEnd {
-	token, err := g.s.gmailToken(ctx, g.account)
+	token, err := g.s.gmailToken(ctx, g.account, g.s.deps.Gmail.SendToken)
 	if err != nil {
 		return g.refused(err)
 	}
@@ -251,7 +251,7 @@ func (g gmailSend) refused(err error) gmailSendEnd {
 	case errors.Is(err, gmail.ErrDenied):
 		end.refusal = model.GmailRefusalDenied
 	case errors.Is(err, gmail.ErrNoDraft):
-		end.refusal, end.forget = model.GmailRefusalGone, true
+		end.refusal, end.forget, end.d.MaybeSent = model.GmailRefusalGone, true, true
 	case errors.Is(err, gmail.ErrDiffers), errors.Is(err, gmail.ErrOtherParts):
 		end.refusal, end.forget, end.d.Copies = model.GmailRefusalDiffers, true, true
 	case errors.Is(err, gmail.ErrSender):
@@ -264,7 +264,7 @@ func (g gmailSend) refused(err error) gmailSendEnd {
 		end.refusal = model.GmailRefusalLimit
 	case gmail.IsKind(err, gmail.KindRejected), gmail.IsKind(err, gmail.KindNotFound):
 		end.refusal = model.GmailRefusalRefused
-	case gmail.IsKind(err, gmail.KindNeedsApproval):
+	case gmail.IsKind(err, gmail.KindNeedsApproval), errors.Is(err, gmail.ErrReadsOnly):
 		end.refusal = model.GmailRefusalApproval
 	}
 	return end
@@ -328,7 +328,7 @@ func (s *Service) settleGmailSend(ctx context.Context, call gmailDraftCall) {
 		if _, live := call.account.Status.(model.GmailLive); !live {
 			return
 		}
-		token, err := s.gmailToken(ctx, call.account)
+		token, err := s.gmailToken(ctx, call.account, s.deps.Gmail.AccessToken)
 		if err == nil {
 			err = s.gmailDraftExists(ctx, token, call.row.GoogleID)
 		}
@@ -356,9 +356,10 @@ func (s *Service) gmailDraftExists(ctx context.Context, token, googleID string) 
 	return drafts.Exists(ctx, googleID)
 }
 
-// gmailToken is a fresh access token of a's, which is live. A refresh token
-// Google refuses for good ends the sign-in.
-func (s *Service) gmailToken(ctx context.Context, a *model.GmailAccount) (string, error) {
+// gmailToken is a fresh access token of a's, which is live, as exchange gives
+// it for a's refresh token. One Google refuses for good ends the sign-in, and
+// one that may only read ends its sending.
+func (s *Service) gmailToken(ctx context.Context, a *model.GmailAccount, exchange func(ctx context.Context, refreshToken string) (string, error)) (string, error) {
 	live, ok := a.Status.(model.GmailLive)
 	if !ok {
 		return "", gmail.Error{Kind: gmail.KindGrantEnded}
@@ -367,11 +368,16 @@ func (s *Service) gmailToken(ctx context.Context, a *model.GmailAccount) (string
 	if err != nil {
 		return "", err
 	}
-	token, err := s.deps.Gmail.AccessToken(ctx, string(refresh))
-	if gmail.IsKind(err, gmail.KindGrantEnded) {
-		if ended := s.deps.DB.EndFoundryGmailAccount(ctx, a); ended != nil && !errors.Is(ended, foundrystore.ErrNotFound) {
-			log.From(ctx).Warn("record that Google ended a Gmail sign-in", "workspace_id", a.WorkspaceID, "err", ended)
-		}
+	token, err := exchange(ctx, string(refresh))
+	var ended error
+	switch {
+	case gmail.IsKind(err, gmail.KindGrantEnded):
+		ended = s.deps.DB.EndFoundryGmailAccount(ctx, a)
+	case errors.Is(err, gmail.ErrReadsOnly):
+		ended = s.deps.DB.EndFoundryGmailSending(ctx, a)
+	}
+	if ended != nil && !errors.Is(ended, foundrystore.ErrNotFound) {
+		log.From(ctx).Warn("record what a Gmail sign-in may no longer do", "workspace_id", a.WorkspaceID, "err", ended)
 	}
 	return token, err
 }

@@ -327,6 +327,25 @@ func TestFoundryGmailDraftAsks(t *testing.T) {
 	assert.Nil(t, d.Question)
 	assert.Empty(t, d.GoogleID)
 	asks()
+	f.settle(t, f.turn)
+	bring := func(n int, text string, changed bool) *model.GmailDraft {
+		held := f.draft(t, 1)
+		require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, &model.FoundryAgentTurn{ID: f.turnID(n), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+			Kind: model.FoundryAgentTurnMessage, Input: "shorter", MaxUSDMicros: 500_000, GmailDrafts: []model.GmailDraftEdit{{ID: held.ID, Revision: held.Revision,
+				Email: func(*model.GmailDraft) (model.GmailSealed, bool, error) { return says(text), changed, nil }}}}, nil, f.limits(), nil))
+		f.turn = f.claimed(t)
+		f.settle(t, f.turn)
+		return f.draft(t, 1)
+	}
+	d = bring(3, "founder's, about this", false)
+	assert.Equal(t, []any{model.GmailDraftAsking, says("founder's, about this"), 3, "g1"}, []any{d.Status, d.Email, d.Revision, d.GoogleID})
+	require.NotNil(t, d.Question, "a message that changes nothing of it leaves the question")
+	d = bring(4, "theirs", true)
+	assert.Equal(t, []any{model.GmailDraftOpen, says("theirs"), 4, ""}, []any{d.Status, d.Email, d.Revision, d.GoogleID})
+	assert.Nil(t, d.Question)
+	require.NoError(t, f.send(5, 1))
+	f.turn = f.claimed(t)
+	asks()
 	d, err = f.db.CloseFoundryGmailDraft(ctx, f.workspaceID, agentUser, f.draftID(1), func(held *model.GmailDraft) (model.GmailSealed, error) {
 		assert.Equal(t, "g1", held.GoogleID)
 		return says("done"), nil
@@ -340,6 +359,49 @@ func TestFoundryGmailDraftAsks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Error(t, f.db.EndFoundryGmailSend(ctx, f.draftID(2), *sending.SendingAt, model.GmailSendNothing{Email: sending.Email, Refusal: "because"}))
 	assert.Error(t, f.db.EndFoundryGmailSend(ctx, f.draftID(2), *sending.SendingAt, model.GmailSendDone{}))
+}
+
+// An end its person must read before another Send is another revision; no
+// other end is, and neither they nor a Send that changed nothing keep the
+// draft any longer.
+func TestFoundryGmailSendEndsMoveTheDraft(t *testing.T) {
+	ctx := context.Background()
+	f := newDraftFixture(t, "gdends")
+	f.drafted(t, 1, "hello")
+	const old = `updated_at BETWEEN NOW(6) - INTERVAL 11 DAY AND NOW(6) - INTERVAL 9 DAY`
+	aged := func() {
+		dbExec(t, `UPDATE foundry_gmail_drafts SET updated_at=NOW(6) - INTERVAL 10 DAY WHERE id=?`, f.draftID(1))
+	}
+	still := func() bool {
+		return dbTrue(t, `SELECT COUNT(*)=1 FROM foundry_gmail_drafts WHERE id=? AND `+old, f.draftID(1))
+	}
+	revision := 1
+	for _, refusal := range model.GmailRefusals {
+		aged()
+		_, sending, err := f.pressed(1, "")
+		require.NoError(t, err)
+		require.NoError(t, f.db.KeepFoundryGmailDraftID(ctx, f.draftID(1), *sending.SendingAt, "g1"))
+		assert.True(t, still(), "a Send that starts changes nothing of it")
+		require.NoError(t, f.db.EndFoundryGmailSend(ctx, f.draftID(1), *sending.SendingAt, model.GmailSendNothing{Email: sending.Email, Refusal: refusal, Forget: true}))
+		if refusal == model.GmailRefusalBelow || refusal == model.GmailRefusalGone {
+			revision++
+		}
+		assert.Equal(t, revision, f.draft(t, 1).Revision, refusal)
+		assert.Equal(t, refusal != model.GmailRefusalBelow, still(), refusal)
+	}
+	aged()
+	_, sending, err := f.pressed(1, "")
+	require.NoError(t, err)
+	require.NoError(t, f.db.EndFoundryGmailSend(ctx, f.draftID(1), *sending.SendingAt, model.GmailSendAsks{Email: sending.Email, Question: says("?")}))
+	assert.True(t, still())
+	dbExec(t, `UPDATE foundry_gmail_drafts SET question_until=NOW(6) - INTERVAL 1 SECOND WHERE id=?`, f.draftID(1))
+	_, err = f.db.SweepFoundryGmail(ctx, 10)
+	require.NoError(t, err)
+	assert.Equal(t, model.GmailDraftOpen, f.draft(t, 1).Status)
+	assert.True(t, still(), "nor does a question no one answered")
+	_, _, err = f.pressed(1, "changed")
+	require.NoError(t, err)
+	assert.False(t, still(), "what they changed does")
 }
 
 // A message brings the person's own version of its chat's open drafts, saved
@@ -416,14 +478,39 @@ func TestSweepFoundryGmailDrafts(t *testing.T) {
 
 	dbExec(t, `UPDATE foundry_gmail_drafts SET updated_at=NOW(6) - INTERVAL 29 DAY WHERE id=?`, f.draftID(1))
 	dbExec(t, `UPDATE foundry_gmail_drafts SET updated_at=NOW(6) - INTERVAL 31 DAY WHERE id=?`, f.draftID(3))
+	// Pressed at the last moment: the Send keeps it until it ends.
+	_, _, err := f.pressed(3, "")
+	require.NoError(t, err)
+	dbExec(t, `UPDATE foundry_gmail_drafts SET updated_at=NOW(6) - INTERVAL 31 DAY WHERE id=?`, f.draftID(3))
 	sweep()
 	f.draft(t, 1)
-	_, err := f.db.GetFoundryGmailDraft(ctx, f.workspaceID, agentUser, f.draftID(3))
+	assert.Equal(t, model.GmailDraftSending, f.draft(t, 3).Status)
+	dbExec(t, `UPDATE foundry_gmail_drafts SET sending_at=NOW(6) - INTERVAL 121 SECOND WHERE id=?`, f.draftID(3))
+	sweep()
+	_, err = f.db.GetFoundryGmailDraft(ctx, f.workspaceID, agentUser, f.draftID(3))
 	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	dbExec(t, `DELETE FROM foundry_gmail_accounts WHERE id=?`, f.account.ID)
 	sweep()
 	assert.True(t, dbTrue(t, `SELECT COUNT(*)=0 FROM foundry_gmail_drafts WHERE workspace_id=?`, f.workspaceID), "nor outlives its sign-in")
+}
+
+// A binary before the drafts deletes a chat and leaves them: the sweep takes
+// those too, and no other chat's.
+func TestSweepFoundryGmailDraftsOfDeletedChats(t *testing.T) {
+	ctx := context.Background()
+	f := newDraftFixture(t, "gdorphan")
+	f.drafted(t, 1, "hello")
+	gone := func() bool { return dbTrue(t, `SELECT COUNT(*)=0 FROM foundry_gmail_drafts WHERE id=?`, f.draftID(1)) }
+	sweep := func() {
+		_, err := f.db.SweepFoundryGmail(ctx, 10)
+		require.NoError(t, err)
+	}
+	sweep()
+	assert.False(t, gone())
+	dbExec(t, `UPDATE foundry_agent_threads SET deleted_at=NOW(6) WHERE id=?`, f.threadID(1))
+	sweep()
+	assert.True(t, gone())
 }
 
 // An email drafted goes with its chat, whether or not that read mail, with

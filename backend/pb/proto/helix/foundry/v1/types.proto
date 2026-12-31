@@ -5969,7 +5969,8 @@ message FoundryGmailDraft {
   string thread_id = 2;
   string turn_id = 3;
   FoundryGmailDraftStatus status = 4;
-  // Up by one at every change of the email.
+  // Up by one at every change of the email, and at a refusal they must read
+  // before they send again (BELOW, GONE).
   int32 revision = 5;
   // Without a body once sent.
   FoundryGmailEmail email = 6;
@@ -6003,6 +6004,7 @@ message FoundryGmailDraft {
   string drafts_url = 18;
   string sent_url = 19;
   string thread_url = 20;
+  // When what it says last changed; while SENDING, when that Send started.
   google.protobuf.Timestamp updated_at = 21;
 }
 
@@ -6104,7 +6106,8 @@ enum FoundryGmailDraftLineKind {
   FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS = 6;
   // A link Founder added.
   FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK = 7;
-  // Whether another draft of this chat was sent isn't known.
+  // Whether another draft of this chat, or an earlier version of this one,
+  // was sent isn't known. With a refusal of GONE, which says so too.
   FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT = 8;
 }
 

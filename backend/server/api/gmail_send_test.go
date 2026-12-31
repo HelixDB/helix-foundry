@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -258,6 +259,7 @@ func TestTextGmailAddsIsShownFirst(t *testing.T) {
 	f := newDraftsFixture(t)
 	f.box.KeepsQuote = true
 	draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+	seen := f.read(draftID)
 	first := f.send(draftID)
 	assert.Equal(t, draftOpen, first.GetStatus())
 	assert.Equal(t, "BELOW", refusalOf(first))
@@ -265,7 +267,10 @@ func TestTextGmailAddsIsShownFirst(t *testing.T) {
 	assert.Contains(t, first.GetBelow(), "canary-quote: shall we renew?")
 	assert.Equal(t, "Hi Maya,\n\ncanary-body: yes, we will.", first.GetEmail().GetBody())
 	assert.Empty(t, f.box.Sent())
-	assert.EqualValues(t, 1, first.GetRevision(), "the email itself didn't change")
+	assert.EqualValues(t, 2, first.GetRevision())
+	_, err := f.press(sendAs(seen, seen.GetEmail()))
+	assert.Equal(t, "FOUNDRY_GMAIL_DRAFT_CHANGED", reason(err), "a page that hasn't shown it sends nothing")
+	assert.Empty(t, f.box.Sent())
 
 	sent := f.send(draftID)
 	assert.Equal(t, draftSent, sent.GetStatus())
@@ -594,7 +599,7 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 	})
 	t.Run("a send landing late, then Send again", func(t *testing.T) {
 		f := newDraftsFixture(t)
-		draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+		draftID, thread := f.drafted(theReply(), gmailDraftSeed{})
 		f.box.Fail("send_message", gmailtest.Fault{Instead: gmailtest.Answer{Status: 504}})
 		f.send(draftID)
 		f.later(draftID)
@@ -602,8 +607,36 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		assert.Equal(t, []any{draftOpen, "AWAY"}, []any{got.GetStatus(), refusalOf(got)})
 		require.True(t, f.box.Deliver("r-1"))
 		gone := f.send(draftID)
-		assert.Equal(t, []any{draftOpen, "GONE", false}, []any{gone.GetStatus(), refusalOf(gone), gone.GetCopies()})
+		assert.Equal(t, []any{draftOpen, "GONE", false, got.GetRevision() + 1}, []any{gone.GetStatus(), refusalOf(gone), gone.GetCopies(), gone.GetRevision()})
 		assert.Len(t, f.box.Sent(), 1, "the same draft can go only once")
+		_, err := f.press(sendAs(got, got.GetEmail()))
+		assert.Equal(t, "FOUNDRY_GMAIL_DRAFT_CHANGED", reason(err), "a page that doesn't say it may have gone sends nothing")
+
+		// Every later version says it too, and so do the chat's others.
+		maybe := func(d *foundryv1.FoundryGmailDraft) bool {
+			return slices.ContainsFunc(d.GetLines(), func(l *foundryv1.FoundryGmailDraftLine) bool {
+				return l.GetKind() == foundryv1.FoundryGmailDraftLineKind_FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT
+			})
+		}
+		f.box.Fail("create_draft", gmailtest.Fault{Instead: gmailtest.Refused(429, "slow")})
+		edited := gone.GetEmail()
+		edited.Body = "Another body"
+		limited, err := f.press(sendAs(gone, edited))
+		require.NoError(t, err)
+		assert.Equal(t, []any{"LIMIT", true}, []any{refusalOf(limited), maybe(limited)})
+		another, _ := f.drafted(theEmail(), gmailDraftSeed{thread: thread})
+		assert.True(t, maybe(f.read(another)))
+		assert.Equal(t, draftSent, f.send(draftID).GetStatus())
+		assert.False(t, maybe(f.read(another)), "it went")
+	})
+	t.Run("a server that won't hear it is off", func(t *testing.T) {
+		f := newDraftsFixture(t)
+		f.s.deps.Gmail = f.google.Client("https://foundry.example.com", gmail.WithTimeout(500*time.Millisecond))
+		f.google.NotifyStatus = 400
+		draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+		f.box.Fail("send_message", gmailtest.Fault{Instead: gmailtest.Answer{Hang: true}})
+		got := f.send(draftID)
+		assert.Equal(t, []any{draftSending, "UNSPECIFIED"}, []any{got.GetStatus(), refusalOf(got)}, "it may have gone, and may yet")
 	})
 	t.Run("the draft deleted by hand", func(t *testing.T) {
 		f := newDraftsFixture(t)
@@ -842,6 +875,28 @@ func TestCloseFoundryGmailDraft(t *testing.T) {
 	assert.Empty(t, f.box.Sent())
 }
 
+// Done keeps the email as the card shows it, the person's last words too.
+func TestCloseFoundryGmailDraftKeepsTheirVersion(t *testing.T) {
+	f := newDraftsFixture(t)
+	draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+	shown := f.read(draftID)
+	theirs := &foundryv1.FoundryGmailEmail{To: []string{"maya@supplier.example", "half@typed"}, Subject: "Re: Renewal", Body: "As I wrote it"}
+	done := func(revision int32, body string) (*foundryv1.FoundryGmailDraft, error) {
+		email := &foundryv1.FoundryGmailEmail{To: theirs.GetTo(), Subject: theirs.GetSubject(), Body: body}
+		resp, err := f.s.CloseFoundryGmailDraft(as("user-2"), &foundryv1.CloseFoundryGmailDraftRequest{WorkspaceId: f.ws, Id: draftID, Revision: revision, Email: email})
+		return resp.GetDraft(), err
+	}
+	_, err := done(shown.GetRevision()+1, "x")
+	assert.Equal(t, "FOUNDRY_GMAIL_DRAFT_CHANGED", reason(err))
+	_, err = done(shown.GetRevision(), strings.Repeat("a", gmaildraft.MaxBody+1))
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Equal(t, draftOpen, f.read(draftID).GetStatus())
+	got, err := done(shown.GetRevision(), "As I wrote it")
+	require.NoError(t, err)
+	assert.Equal(t, draftDone, got.GetStatus())
+	assert.Equal(t, []any{theirs.GetTo(), theirs.GetBody()}, []any{got.GetEmail().GetTo(), got.GetEmail().GetBody()})
+}
+
 // The audit log says that they pressed Send, once an email and by the row of
 // their sign-in: nothing of the email, and nothing of a press that did
 // nothing. Neither do Foundry's own logs.
@@ -957,6 +1012,64 @@ func TestAMessageBringsItsDrafts(t *testing.T) {
 	d, err := gmaildraft.Open(f.keys, row)
 	require.NoError(t, err)
 	assert.Equal(t, []any{true, true, []string{"cy@supplier.example"}}, []any{d.Steer, d.Edited, d.Typed.Addresses})
+}
+
+// While Google asks about it, a message that changes the draft opens it again,
+// and one that doesn't leaves the question, Founder told of it all the same.
+func TestAMessageBringsADraftGoogleAsksAbout(t *testing.T) {
+	f := newDraftsFixture(t)
+	draftID, thread := f.drafted(theReply(), gmailDraftSeed{})
+	f.box.Asks["send_message"] = gmailtest.Asks{Message: "Send?", Title: "Allow?"}
+	asked := f.send(draftID)
+	require.Equal(t, draftAsking, asked.GetStatus())
+	bring := func(body string) gmaildraft.Draft {
+		email := asked.GetEmail()
+		email.Body = body
+		edits, err := f.s.gmailDraftEdits(as("user-2"), &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: f.ws, ThreadId: thread,
+			Input:       &foundryv1.SendFoundryAgentMessageRequest_Text{Text: "Make it shorter"},
+			GmailDrafts: []*foundryv1.FoundryGmailDraftEdit{{Id: draftID, Revision: asked.GetRevision(), Email: email, Steer: true}}})
+		require.NoError(t, err)
+		turnID, token := id.New(), id.New()
+		require.NoError(t, f.db.CreateFoundryAgentTurn(context.Background(), &model.FoundryAgentTurn{ID: turnID, WorkspaceID: f.ws, ThreadID: thread,
+			Principal: model.AgentPerson{UserID: "user-2"}, Kind: model.FoundryAgentTurnMessage, Surface: model.FoundryAgentSurfaceSite, Input: "Make it shorter",
+			ClientToken: &token, MaxUSDMicros: 1, GmailDrafts: edits}, nil, model.FoundryAgentLimits{CapMicros: 1 << 40, PerHour: 100, Running: 10}, nil))
+		_, err = f.sql.Exec(`UPDATE foundry_agent_turns SET status='done', finished_at=NOW(6) WHERE id=?`, turnID)
+		require.NoError(t, err)
+		row, err := f.db.GetFoundryGmailDraft(context.Background(), f.ws, "user-2", draftID)
+		require.NoError(t, err)
+		d, err := gmaildraft.Open(f.keys, row)
+		require.NoError(t, err)
+		return d
+	}
+	assert.True(t, bring(asked.GetEmail().GetBody()).Steer)
+	still := f.read(draftID)
+	assert.Equal(t, []any{draftAsking, asked.GetRevision(), asked.GetQuestion().GetId()}, []any{still.GetStatus(), still.GetRevision(), still.GetQuestion().GetId()})
+	assert.Equal(t, "As I wrote it", bring("As I wrote it").Body)
+	got := f.read(draftID)
+	assert.Equal(t, []any{draftOpen, asked.GetRevision() + 1, true}, []any{got.GetStatus(), got.GetRevision(), got.GetCopies()})
+	assert.Nil(t, got.GetQuestion())
+	_, err := f.answer(asked, "ALLOW_ONCE")
+	assert.Error(t, err)
+	assert.Empty(t, f.box.Sent())
+}
+
+// A token Google says may only read sends nothing, whatever the sign-in's row
+// says, as after a binary that knew no sending signed its person in again.
+func TestATokenThatMayOnlyRead(t *testing.T) {
+	f := newDraftsFixture(t)
+	draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
+	readOnly := f.ada
+	readOnly.Scope = "openid email " + gmailtest.ScopeRead
+	f.signIn(readOnly, true)
+	_, err := f.sql.Exec(`UPDATE foundry_gmail_accounts SET sends=TRUE WHERE id=?`, f.account(f.ws, "user-2").ID)
+	require.NoError(t, err)
+	got := f.send(draftID)
+	assert.Equal(t, []any{draftOpen, "APPROVAL", foundryv1.FoundryGmailSending_FOUNDRY_GMAIL_SENDING_NEEDS_PERMISSION},
+		[]any{got.GetStatus(), refusalOf(got), got.GetSending()})
+	assert.Empty(t, f.google.Called(), "Google is asked for nothing it can't give")
+	assert.False(t, f.get(f.ws, "user-2").GetSends())
+	f.signIn(f.ada, true)
+	assert.Equal(t, draftSent, f.send(draftID).GetStatus())
 }
 
 // The sign-in that lets Foundry send asks for it with reading, of the account
