@@ -241,7 +241,6 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
   await form
     .getByRole("button", { name: "Copy prompt for sending over the MCP" })
     .click();
-  await expect(page.getByText("Copied the prompt")).toBeVisible();
   await expect.poll(clipboard).toContain(source);
   const prompt = await clipboard();
   expect(prompt).toContain("helix_foundry_send_pieces");

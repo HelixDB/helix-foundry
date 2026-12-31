@@ -218,7 +218,7 @@ export const sharepointConfig = (c: Connector) =>
  * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
  * // {
  * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
- * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<API key>",
  * //   host: "ingest.helix-db.com",
  * // }
  * ```
