@@ -859,9 +859,9 @@ func (s *lateLoadTokenStore) GetFoundryGraphJobByClientToken(ctx context.Context
 	return s.foundryStore.GetFoundryGraphJobByClientToken(ctx, ontologyID, token)
 }
 
-func (s *foundryStore) GetFoundryGraphJob(_ context.Context, ontologyID, id string) (*foundrymodel.FoundryGraphJob, error) {
-	for _, j := range s.jobs {
-		if j.ID == id && j.OntologyID == ontologyID {
+func (s *foundryStore) GetFoundryLoadJob(_ context.Context, ontologyID, loadID string) (*foundrymodel.FoundryGraphJob, error) {
+	for _, j := range slices.Backward(s.jobs) {
+		if j.LoadID == loadID && j.Kind == foundrymodel.FoundryGraphJobLoad && j.OntologyID == ontologyID {
 			return j, nil
 		}
 	}
@@ -2325,6 +2325,62 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		store.load(loadID).IngestViolations = nil
 		if got, _ := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID}); got.GetLoad().IngestViolations != nil {
 			t.Fatalf("an uncounted load shows %d violations", got.GetLoad().GetIngestViolations())
+		}
+	})
+
+	// The rows a load left out are its newest load job's to say, however many
+	// jobs of other kinds came after it, and only GetFoundryLoad reads them.
+	t.Run("says which rows it left out", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, err := load(s, "v-done", "load-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		loadID := first.GetLoad().GetId()
+		reader := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1", QueryRead: ports.AllProjects()})
+		get := func(ctx context.Context) *foundryv1.FoundryLoad {
+			t.Helper()
+			got, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.GetLoad()
+		}
+		if left := get(reader).GetRowsLeftOut(); left != nil {
+			t.Fatalf("a load still being written left out %v", left)
+		}
+		job := store.jobs[slices.IndexFunc(store.jobs, func(j *foundrymodel.FoundryGraphJob) bool { return j.ID == loadID })]
+		job.Report = json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[` +
+			`{"mapping":"orders","create":{"row_errors":{"count":0,"examples":[]}},"resolve":{"row_errors":{"count":0,"examples":[]}}},` +
+			`{"mapping":"surveys","create":{"row_errors":{"count":2,"examples":["row 4: the same key"]}},"resolve":{"row_errors":{"count":0,"examples":[]}}}]}}}`)
+		ended(store, loadID, foundrymodel.FoundryLoadReady, true)
+		store.jobs = append(store.jobs, &foundrymodel.FoundryGraphJob{ID: "x-1", LoadID: loadID, OntologyID: "ont-1", Kind: foundrymodel.FoundryGraphJobApply,
+			Status: foundrymodel.FoundryGraphJobSucceeded, Report: json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[]}}}`)})
+		want := &foundryv1.FoundryLoadRowsLeftOut{Count: 2, Mappings: []*foundryv1.FoundryMappingRowsLeftOut{
+			{Mapping: "surveys", Count: 2, Examples: []string{"row 4: the same key"}},
+		}}
+		if left := get(reader).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("left out %v, want %v", left, want)
+		}
+		// A reason quotes a row: a member who can't query the database reads
+		// the counts alone.
+		want.Mappings[0].Examples = nil
+		blind := asActor(ports.Actor{Source: ports.SourceUser, UserID: "user-2", WorkspaceID: "ws-1"})
+		if left := get(blind).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("a member who can't query the database is told %v, want %v", left, want)
+		}
+		list, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || list.GetLoads()[0].GetRowsLeftOut() != nil {
+			t.Fatalf("a listed load = (%v, %v)", list.GetLoads(), err)
+		}
+		// Its first job failed before its tables were in: the job that
+		// continued the load wrote them, and says what they left out.
+		continued := *job
+		continued.ID, job.Report = "load-job-2", json.RawMessage(`{"continuable":true}`)
+		store.jobs = append(store.jobs, &continued)
+		if left := get(blind).GetRowsLeftOut(); !proto.Equal(left, want) {
+			t.Fatalf("a continued load left out %v, want %v", left, want)
 		}
 	})
 

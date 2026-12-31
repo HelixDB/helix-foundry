@@ -765,7 +765,7 @@ describe("edits on a split version", () => {
       "none",
     );
     const message =
-      "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads; subgraphs change with a partition.";
+      "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads. Remove those, or an existing mapping, type, link or relation; a competency question or a link's or relation's declaration only with what it refers to; subgraphs change with a partition, but for dropping exports of types the batch removes.";
     expect(r).toEqual({
       status: "refused",
       cards: [],

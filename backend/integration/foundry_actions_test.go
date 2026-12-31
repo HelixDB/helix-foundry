@@ -203,3 +203,12 @@ func TestFoundryOutputsSaySubgraphs(t *testing.T) {
 		assert.JSONEq(t, c.want, field(out, "load_move"), name)
 	}
 }
+
+// An agent is told a revision may leave tables out, and what must go with
+// them.
+func TestRemovingATableIsDocumented(t *testing.T) {
+	_, payloads := foundryOperations(&Service{}, func(string) bool { return true })
+	assert.Contains(t, payloads, "For a version of fewer tables, remove their mapping.* items together with everything only they fill")
+	assert.Contains(t, payloads, "naming each item to remove in the same batch")
+	assert.Contains(t, payloads, "The version revised stays as it is")
+}
