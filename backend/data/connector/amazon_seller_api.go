@@ -46,6 +46,7 @@ var amazonOps = map[string]amazonOp{
 	"getReport":                    {2, 15},
 	"getReports":                   {0.0222, 10},
 	"getReportDocument":            {0.0167, 15},
+	"createRestrictedDataToken":    {1, 10},
 	"listTransactions":             {0.5, 10},
 	"listFinancialEventGroups":     {0.5, 30},
 	"getInventorySummaries":        {2, 2},
@@ -229,6 +230,10 @@ func amazonMessage(body []byte) string {
 // it calls expired is refused as a rejected credential. Every other answer
 // comes back as it is.
 func (c *amazonClient) do(ctx context.Context, op, method, path string, query url.Values, body any) (int, []byte, error) {
+	return c.doWithToken(ctx, op, method, path, query, body, "")
+}
+
+func (c *amazonClient) doWithToken(ctx context.Context, op, method, path string, query url.Values, body any, fixedToken string) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
@@ -245,9 +250,13 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 		if err := limiter.Wait(ctx); err != nil {
 			return 0, nil, err
 		}
-		token, err := c.accessToken(ctx)
-		if err != nil {
-			return 0, nil, err
+		token := fixedToken
+		if token == "" {
+			var err error
+			token, err = c.accessToken(ctx)
+			if err != nil {
+				return 0, nil, err
+			}
 		}
 		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
 		if err != nil {
@@ -280,7 +289,7 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 		switch {
 		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "secret token you provided has expired"):
 			return 0, nil, amazonRejectedSecret()
-		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "access token") && strings.Contains(message, "expired") && !renewed:
+		case res.StatusCode == http.StatusForbidden && strings.Contains(message, "access token") && strings.Contains(message, "expired") && fixedToken == "" && !renewed:
 			c.acct.mu.Lock()
 			c.acct.token = ""
 			c.acct.mu.Unlock()
@@ -844,18 +853,56 @@ func (c *amazonClient) documentURL(u *url.URL) bool {
 	return err == nil && u.Scheme == base.Scheme && u.Host == base.Host
 }
 
+// restrictedDataToken exchanges the app's access token for a Restricted Data
+// Token scoped to GET path (needed by restricted report documents such as
+// GET_VAT_TRANSACTION_DATA).
+func (c *amazonClient) restrictedDataToken(ctx context.Context, path string, roles []string) (string, error) {
+	body := map[string]any{
+		"restrictedResources": []map[string]any{
+			{"method": http.MethodGet, "path": path},
+		},
+	}
+	var answer struct {
+		RestrictedDataToken string `json:"restrictedDataToken"`
+	}
+	if err := c.call(ctx, "createRestrictedDataToken", http.MethodPost, "/tokens/2021-03-01/restrictedDataToken", nil, body, roles, &answer); err != nil {
+		return "", err
+	}
+	if answer.RestrictedDataToken == "" {
+		return "", fmt.Errorf("amazon createRestrictedDataToken: the answer has no token")
+	}
+	return answer.RestrictedDataToken, nil
+}
+
 // document fetches a report's or query's document (op at path gives its
 // presigned URL) and hands its bytes, uncompressed and as UTF-8, to read. A
 // connection dropped before the answer is asked again (resend); one dropped
 // later isn't, as read has taken rows by then.
 func (c *amazonClient) document(ctx context.Context, op, path string, read func(io.Reader) error) error {
+	return c.documentWithToken(ctx, op, path, "", nil, read)
+}
+
+func (c *amazonClient) documentWithToken(ctx context.Context, op, path, token string, roles []string, read func(io.Reader) error) error {
 	var d struct {
 		URL                  string `json:"url"`
 		DocumentURL          string `json:"documentUrl"`
 		CompressionAlgorithm string `json:"compressionAlgorithm"`
 	}
-	if err := c.call(ctx, op, http.MethodGet, path, nil, nil, nil, &d); err != nil {
-		return err
+	if token == "" {
+		if err := c.call(ctx, op, http.MethodGet, path, nil, nil, roles, &d); err != nil {
+			return err
+		}
+	} else {
+		status, raw, err := c.doWithToken(ctx, op, http.MethodGet, path, nil, nil, token)
+		if err != nil {
+			return err
+		}
+		if err := amazonRefusal(op, status, raw, roles); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return fmt.Errorf("decode amazon %s: %w", op, err)
+		}
 	}
 	u, err := url.Parse(cmp.Or(d.URL, d.DocumentURL))
 	if err != nil || !c.documentURL(u) {
