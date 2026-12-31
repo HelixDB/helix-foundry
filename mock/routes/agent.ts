@@ -52,6 +52,7 @@ import type {
   FoundryDashboard,
   FoundryDocument,
   FoundryDocumentSet,
+  FoundryGmailDraftEdit,
   FoundryLoad,
   FoundryOntology,
   FoundryQuestion,
@@ -153,6 +154,7 @@ import {
   gmailDeletesAt,
   gmailExpired,
   gmailOffer,
+  gmailSendOffered,
   gmailSignInId,
   gmailUrges,
   mailLink,
@@ -163,6 +165,12 @@ import {
   type GmailOffer,
   type MailThread,
 } from "./gmail";
+import {
+  bringDrafts,
+  openDrafts,
+  writeDraft,
+  type StoredMailDraft,
+} from "./gmail-drafts";
 import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
@@ -258,6 +266,14 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   then on the thread uses nothing but their mail (a call of
 //   anything else shows as not run, "mail_read"), says when it is deleted,
 //   and is gone 30 days on, or with the sign-in it read through;
+// - "reply to <who> about …" ("both" or "every", each thread found), where
+//   Gmail and drafting are offered (`gmailSend`): their mail searched and read
+//   the same way, then helix_foundry_gmail_draft, whose email is on a card
+//   (./gmail-drafts.ts) and in no event, and the turn ends ("drafted").
+//   "email <address> about …" drafts a new one without reading any; a name in
+//   the address's place gets one Founder found. With a draft open, what asks
+//   for a change ("make it shorter", "add dana@…", "copy their billing team",
+//   "put a link in", …) changes the one its person steered, else the newest;
 // - on a local install, "run new threads on my Claude subscription" (or
 //   "on Codex", once its owner confirmed it in Settings, or "on Foundry's
 //   model") and "revoke the helper" (set_assistant_runtime,
@@ -1631,6 +1647,8 @@ type Ask = {
   searchSlack?: boolean;
   // What the turn may do with the person's mail; none on a continuation.
   mail?: GmailOffer;
+  // The drafts its person pressed Steer on, by id.
+  steer?: string[];
 };
 
 /** A plan on an ontology's target. */
@@ -4976,6 +4994,62 @@ const googleAsks = (t: StoredTurn) =>
 /** Whether the caller is a person on the site, and no agent of theirs. */
 const onSite = (req: MockRequest) => req.principal.sessionId !== "agent";
 
+/** What an email drafted in a chat is checked against (backend gmaildraft.Chat). */
+export type MailChat = {
+  // What its person wrote in it, but where that holds a line of an email.
+  words: string[];
+  // The email threads Founder read in it.
+  read: string[];
+  // It read mail and used the workspace too.
+  workspace: boolean;
+};
+/** A person's chat as its drafts are read in it; undefined once it is gone, or not theirs to read. */
+export function mailChat(
+  workspaceId: string,
+  userId: string,
+  threadId: string,
+  grantee?: MockGrantee,
+): MailChat | undefined {
+  const t = threadOf(workspaceId, userId, threadId, grantee);
+  if (!t) return undefined;
+  const turns = state.turns.filter((x) => x.threadId === threadId),
+    ran = turns.flatMap((x) => {
+      const events = x.events.map((e) => JSON.parse(e.eventJson) as AgentEvent);
+      return events.flatMap((e) =>
+        e.type === "tool_result" && !e.is_error
+          ? events.filter(
+              (y) => y.type === "tool_call" && y.tool_use_id === e.tool_use_id,
+            )
+          : [],
+      );
+    }) as Extract<AgentEvent, { type: "tool_call" }>[];
+  return {
+    words: turns
+      .flatMap((x) => [
+        x.text,
+        ...(x.answers?.answers || []).map((y) => y.text || ""),
+      ])
+      .filter(
+        (w) =>
+          !/^[\s*_]*(?:>|(?:from|to|cc|bcc|reply-to|sent|subject)[\s*_]*:)|\bon\b[^]{1,300}?\bwrote\s*:/im.test(
+            w,
+          ),
+      ),
+    read: [
+      ...new Set(
+        ran
+          .filter((x) => x.name === GMAIL_READ)
+          .map((x) => String((x.input as { thread_id?: string }).thread_id)),
+      ),
+    ],
+    workspace:
+      !!t.mailRead &&
+      ran.some(
+        (x) => ![GMAIL_SEARCH, GMAIL_READ, GMAIL_DRAFT].includes(x.name),
+      ),
+  };
+}
+
 // ---------------------------------------------------------------- routes
 
 const BASE = "/v1/workspaces/{workspaceId}/foundry/agent" as const;
@@ -5151,6 +5225,7 @@ export const agentRoutes: MockRoute[] = [
           surface: string;
           model: string;
           effort: string;
+          gmailDrafts: FoundryGmailDraftEdit[];
         }
       >;
       const text = (body.text || "").trim(),
@@ -5325,6 +5400,23 @@ export const agentRoutes: MockRoute[] = [
         : undefined;
       if (body.threadId && !thread)
         return fail("NOT_FOUND", "thread not found");
+      // The open drafts it brings, as its person left them.
+      const drafts = body.gmailDrafts || [];
+      if (drafts.length && !onSite(req))
+        return fail(
+          "PERMISSION_DENIED",
+          "an email Founder drafted is its person's alone, on Foundry's site",
+        );
+      if (
+        drafts.length &&
+        (reply || body.surface === "FOUNDRY_AGENT_SURFACE_SLACK")
+      )
+        return fail(
+          "INVALID_ARGUMENT",
+          "gmail_drafts comes with the text of a message to a thread, on Foundry's site",
+        );
+      const brought = bringDrafts(ws, p.userId, body.threadId, drafts);
+      if ("status" in brought) return brought;
       // A thread keeps its runtime (unless it leaves a helper that isn't
       // online, leaveHelper); a new one takes the workspace's. A helper's
       // runs on its owner's subscription, not the workspace's model.
@@ -5426,6 +5518,13 @@ export const agentRoutes: MockRoute[] = [
         if (busyWhy && !holds)
           return refused(ws, "FOUNDRY_AGENT_THREAD_BUSY", draftHas(busyWhy));
         hold = holds && (!!busyWhy || held > 0);
+        // A draft may be changed while a message waits, so it brings none.
+        if (hold && drafts.length)
+          return refused(
+            ws,
+            "FOUNDRY_AGENT_THREAD_BUSY",
+            busyWhy || "messages wait in this thread",
+          );
         if (hold && held >= MAX_HELD)
           return refused(
             ws,
@@ -5520,6 +5619,7 @@ export const agentRoutes: MockRoute[] = [
           ...p.grantee.items().filter((i) => !hadItems.has(JSON.stringify(i))),
         );
       }
+      brought.save();
       const turn = queueTurn(
         thread,
         {
@@ -5602,6 +5702,7 @@ export const agentRoutes: MockRoute[] = [
             inFoundry && chat.kind === "chat"
               ? gmailOffer(ws, p.userId)
               : { kind: "off" },
+          steer: drafts.flatMap((d) => (d.steer ? [d.id] : [])),
         };
         if (google) return ending([started, ...google]);
         return reply
@@ -6070,10 +6171,16 @@ function slackSearch(a: Ask): Step[] {
 
 /** helix_foundry_gmail_search and helix_foundry_gmail_read_thread (backend agent/mail.go). */
 const GMAIL_SEARCH = "helix_foundry_gmail_search",
-  GMAIL_READ = "helix_foundry_gmail_read_thread";
+  GMAIL_READ = "helix_foundry_gmail_read_thread",
+  GMAIL_DRAFT = "helix_foundry_gmail_draft";
 /** A message that asks Founder to look in the person's mail. */
 const MAIL_WORDS =
   /\b(?:search|check|read|look|in|through|from)\s+(?:in\s+|through\s+)?my\s+(?:e-?mails?|gmail|inbox|mail)\b/i;
+/** One that asks for a reply, for a new email (to whom, about what), or for a change to a draft. */
+const REPLY_WORDS = /\breply to\b/i,
+  EMAIL_WORDS = /\be-?mail\s+(?!me\b)(\S+)\s+about\s+(.+)/i,
+  CHANGE_WORDS =
+    /\b(?:add|change|copy|cc|friendlier|link|longer|make|mention|put|remove|rewrite|say|shorter|sign)\b/i;
 
 /** A thread that read mail, asked for anything else: the call isn't run, and it says so. */
 const mailClosed: Step[] = [
@@ -6095,9 +6202,19 @@ const mailClosed: Step[] = [
 /** What a message about the person's mail, or in a thread that read it, gets; undefined for any other. */
 function mailScript(a: Ask): Step[] | undefined {
   const closed = !!state.threads.find((t) => t.id === a.threadId)?.mailRead,
-    asks = MAIL_WORDS.test(a.text);
-  if (asks && a.mail?.kind === "connected")
-    return mailSearch(a.text, a.mail.account);
+    drafts = gmailSendOffered(a.ws),
+    replies = drafts && REPLY_WORDS.test(a.text),
+    writes = drafts ? EMAIL_WORDS.exec(a.text) : null,
+    asks = MAIL_WORDS.test(a.text) || replies || !!writes;
+  if (a.mail?.kind === "connected") {
+    const { account } = a.mail,
+      open = drafts ? openDrafts(a.threadId) : [],
+      steered = open.find((d) => a.steer?.includes(d.id));
+    if (steered || (open.length && !asks && CHANGE_WORDS.test(a.text)))
+      return mailRedraft(a.text, account, steered ?? open.at(-1)!);
+    if (writes && !replies) return mailNew(a, account, writes[1]!, writes[2]!);
+    if (asks) return mailSearch(a.text, account, replies);
+  }
   if (closed && asks)
     return [
       started,
@@ -6124,6 +6241,8 @@ type MailRun = {
   query: string;
   // Every thread found is read, not the newest alone.
   every: boolean;
+  // It is to answer what it reads.
+  replies: boolean;
   found: readonly MailThread[];
   read: MailThread[];
   // Its calls Google gave without asking: what they gave isn't kept, so the
@@ -6149,10 +6268,15 @@ const then =
  * The person's mail searched as them, and what it found read (mailCalls),
  * then an answer in Founder's own words that links the threads.
  */
-function mailSearch(text: string, account: GmailAccount): Step[] {
+function mailSearch(
+  text: string,
+  account: GmailAccount,
+  replies = false,
+): Step[] {
   const query =
     text
       .replace(MAIL_WORDS, " ")
+      .replace(REPLY_WORDS, " ")
       .replace(/[?!.]+/g, " ")
       .replace(/\s+/g, " ")
       .trim()
@@ -6161,6 +6285,7 @@ function mailSearch(text: string, account: GmailAccount): Step[] {
     account,
     query,
     every: /\b(?:each|every|both)\b/i.test(text),
+    replies,
     found: [],
     read: [],
     unasked: [],
@@ -6289,12 +6414,184 @@ function mailCalls(
               next.map((t, i) => ({ id: `tu_read_${i + 1}`, threadId: t.id })),
             ),
           ]
-        : [said((c) => mailAnswer(c, run)), answered];
+        : run.replies && run.read.length && !run.denied
+          ? mailReplies(run)
+          : [said((c) => mailAnswer(c, run)), answered];
     }),
   ];
 }
 const denies = (chosen: ReadonlyMap<string, string>, x: MailCall) =>
   Number(chosen.get(x.id) === "DENY_ONCE");
+
+/** An email Founder writes: whom to, what it says, and what for. */
+type Written = Pick<StoredMailDraft, "id" | "answers" | "why" | "email">;
+
+/** Who Founder signs as: its person's first name. */
+const signature = (c: Context) => db.users.get(c.userId)?.firstName || "";
+
+/**
+ * Its drafts, each on a card: the calls' events keep their ids alone
+ * (agent.keptDraftInput), never a word of an email, and a turn that drafted
+ * ends there; one past the three a chat holds open says so instead.
+ */
+function mailDrafts(
+  account: GmailAccount,
+  intro: string,
+  written: ((c: Context) => Written)[],
+): Step[] {
+  let refused = false;
+  return [
+    said(() => intro),
+    ...written.flatMap((write, i): Step[] => {
+      const tool = { tool_use_id: `tu_draft_${i + 1}`, name: GMAIL_DRAFT };
+      let w: Written;
+      return [
+        (c) => {
+          w = write(c);
+          return {
+            type: "tool_call",
+            ...tool,
+            title: "Draft an email",
+            input: {
+              draft_id: w.id,
+              ...(w.answers && { thread_id: w.answers.id }),
+              left_out: "the email: see gmail_drafts",
+            },
+          };
+        },
+        (c) => {
+          const { email, ...of } = w,
+            wrote = writeDraft(
+              {
+                ...of,
+                workspaceId: c.workspaceId,
+                userId: c.userId,
+                threadId: c.turn.threadId,
+                turnId: c.turn.id,
+                signInId: account.id,
+              },
+              email,
+            );
+          refused ||= !wrote;
+          return wrote
+            ? { type: "tool_result", ...tool, is_error: false, output: wrote }
+            : {
+                type: "tool_result",
+                ...tool,
+                is_error: true,
+                error:
+                  "Three drafts are open: ask the person to send one or press Done.",
+              };
+        },
+      ];
+    }),
+    then(() =>
+      refused
+        ? [
+            said(
+              () =>
+                "Three drafts are open in this chat. Send one or press Done on it, then ask me again.",
+            ),
+            answered,
+          ]
+        : [() => ({ type: "finished", status: "done", reason: "drafted" })],
+    ),
+  ];
+}
+
+/** A reply to each thread it read, the open draft of one written again. */
+function mailReplies({ account, read }: MailRun): Step[] {
+  const names = read.map((t) => t.people[0]!.name.split(" ")[0]);
+  return mailDrafts(
+    account,
+    `I drafted ${read.length === 1 ? "a reply" : "replies"} to ${names.join(" and ")}.`,
+    read.map((t, i) => (c) => ({
+      id:
+        openDrafts(c.turn.threadId).find((d) => d.answers?.id === t.id)?.id ??
+        id("gmd"),
+      answers: t,
+      why: t.reply.why,
+      email: {
+        to: [t.from],
+        cc: [],
+        subject: `Re: ${t.subject}`,
+        body: `Hi ${names[i]},\n\n${t.reply.body}\n\nThanks,\n${signature(c)}`,
+      },
+    })),
+  );
+}
+
+/** A new email, to the address its person typed, else to one Founder found for a name. */
+function mailNew(a: Ask, account: GmailAccount, who: string, about: string) {
+  const to = who.replace(/[,.;:]+$/, ""),
+    found = to.includes("@")
+      ? to
+      : `${to.toLowerCase().replace(/[^a-z]/g, "")}@partner.example.com`,
+    name = found.split("@")[0]!.split(".")[0]!,
+    called = name[0]!.toUpperCase() + name.slice(1),
+    topic = about.replace(/[.!?]+$/, "");
+  return [
+    started,
+    ...mailDrafts(account, `I drafted an email to ${called}.`, [
+      (c) => ({
+        id: id("gmd"),
+        answers: null,
+        why: `You asked me to write to ${called} about ${topic}. I kept it short and left the day for you to fill in.`,
+        email: {
+          to: [found],
+          cc: [],
+          subject: topic[0]!.toUpperCase() + topic.slice(1),
+          body: `Hi ${called},\n\nI'd like to talk about ${topic}. Would [date] work for you?\n\nThanks,\n${signature(c)}`,
+        },
+      }),
+    ]),
+  ];
+}
+
+/** An open draft changed as its person asks, from what they left on its card. */
+function mailRedraft(text: string, account: GmailAccount, d: StoredMailDraft) {
+  const { email } = d,
+    [hello, ...rest] = email.body.split("\n\n"),
+    bye = rest.length > 1 ? rest.pop()! : "",
+    typed = text.match(/[^\s,;<>]+@[^\s,;<>]+\.[a-z]+/gi) || [],
+    shorter = /\bshorter\b/i.test(text),
+    link = /\blink\b/i.test(text),
+    cc = [
+      ...typed,
+      ...(/\bbilling team\b/i.test(text)
+        ? [`billing@${email.to[0]?.split("@")[1]}`]
+        : []),
+    ].filter((x) => ![...email.to, ...email.cc].includes(x)),
+    said = shorter
+      ? rest.join(" ").replace(/([.!?])\s[^]*$/, "$1")
+      : [
+          ...rest,
+          ...(link
+            ? ["The terms are at https://supplier-portal.example.net/renewals."]
+            : typed.length || cc.length
+              ? []
+              : ["Let me know if you need anything else from me."]),
+        ].join("\n\n");
+  return [
+    started,
+    ...mailDrafts(
+      account,
+      shorter ? "I made it shorter." : "I changed the draft.",
+      [
+        () => ({
+          id: d.id,
+          answers: d.answers,
+          why: d.why,
+          email: {
+            ...email,
+            cc: [...email.cc, ...cc],
+            body: [hello, said, bye].filter(Boolean).join("\n\n"),
+          },
+        }),
+      ],
+    ),
+  ];
+}
 
 /** What Founder says of the mail it read, or of why it read none. */
 function mailAnswer(c: Context, { account, query, ...run }: MailRun) {

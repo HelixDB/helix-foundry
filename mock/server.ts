@@ -27,6 +27,7 @@ import {
   slackLinkToken,
 } from "./routes/slack";
 import { handleGmailPage } from "./routes/gmail";
+import { googleDrafts, sentMail } from "./routes/gmail-drafts";
 import { slackFeedPost } from "./routes/data";
 import { handleTeam, teamPrincipal } from "./routes/team";
 import {
@@ -75,7 +76,8 @@ import { handleWorkos } from "./workos";
 // slackInstallerMember, slackEventsLimited, slackBackfillMs, slackLossyDays,
 // slackUserSearch, slackSearchApi, slackSearchScopes, slackSearchRevoked,
 // slackConnectUser, gmail, gmailOwnProvider, gmailRevoked, gmailNeedsApproval,
-// gmailApprovalMs, gmailUrges, gmailClockDays,
+// gmailApprovalMs, gmailUrges, gmailClockDays, gmailSend, gmailSendOutcome,
+// gmailKeepsQuote, gmailCheckMs,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
 // companyResearchOutcome, auditScanWindow, subgraphSplit, subgraphFixture,
@@ -118,6 +120,9 @@ import { handleWorkos } from "./workos";
 //
 // GET /__mock/feedback lists the feedback POST /v1/feedback took
 // (./routes/feedback.ts), which the WFE would tell Helix's team of.
+//
+// GET /__mock/gmail lists the emails the mock Google sent and the drafts it
+// holds (./routes/gmail-drafts.ts).
 //
 // /mock/directory-portal is WorkOS's Admin Portal for directory sync
 // (./routes/access.ts).
@@ -358,6 +363,11 @@ const server = createServer(async (req, res) => {
       if (url.pathname === "/__mock/feedback" && req.method === "GET") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ feedback: mockFeedback() }));
+        return;
+      }
+      if (url.pathname === "/__mock/gmail" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ sent: sentMail(), drafts: googleDrafts() }));
         return;
       }
       if (url.pathname === "/__mock/invitations" && req.method === "GET") {

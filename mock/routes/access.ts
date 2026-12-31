@@ -1609,6 +1609,9 @@ const RULES: Record<string, Rule> = {
   [`POST ${W}/gmail:start`]: "workspace",
   [`POST ${W}/gmail:finish`]: "workspace",
   [`DELETE ${W}/gmail`]: "workspace",
+  [`GET ${W}/agent/gmail-drafts/{id}`]: "workspace",
+  [`POST ${W}/agent/gmail-drafts/{id}:send`]: "workspace",
+  [`POST ${W}/agent/gmail-drafts/{id}:close`]: "workspace",
 };
 /**
  * The Foundry routes the WFE gates on reading the ontology's database: a

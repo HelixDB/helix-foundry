@@ -432,6 +432,7 @@ describe("Founder reading it", () => {
 
     await connect();
     const second = (await ask(RENEWAL)).threadId;
+    await call("DELETE", G);
     await connect("usr_ada", "other@example.com");
     expect(await threadIds()).toEqual([plain]);
 
@@ -607,11 +608,13 @@ describe("Google asking its person first", () => {
     await call("DELETE", G);
     await connect();
     expect((await ask(RENEWAL)).called).toEqual([SEARCH, READ]);
+    await call("DELETE", G);
     await connect("usr_ada", "someone@example.com");
     expect((await ask(RENEWAL)).called).toEqual([SEARCH]);
   });
 
   it("asks nothing about mail from inside the company", async () => {
+    await call("DELETE", G);
     await connect("usr_ada", "ada@supplier.example.com");
     expect(
       (await ask("Search my email for the November invoice")).called,

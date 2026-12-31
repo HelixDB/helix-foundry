@@ -251,6 +251,10 @@ describe("mock source grants", () => {
       `POST ${F}/gmail:start`,
       `POST ${F}/gmail:finish`,
       `DELETE ${F}/gmail`,
+      // And the emails Founder drafted for it.
+      `GET ${F}/agent/gmail-drafts/{id}`,
+      `POST ${F}/agent/gmail-drafts/{id}:send`,
+      `POST ${F}/agent/gmail-drafts/{id}:close`,
     ]);
     const foundry = routes.filter((r) =>
       /^\/v1\/(foundry|workspaces\/\{workspaceId\}\/foundry)/.test(r.path),

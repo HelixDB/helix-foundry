@@ -4,6 +4,7 @@ import type {
   FoundryAgentGmailAsk,
   FoundryGmailAvailability,
   FoundryGmailResponse,
+  StartFoundryGmailRequest,
   StartFoundryGmailResponse,
 } from "../../src/shared/wfe";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
@@ -32,8 +33,8 @@ import { aiSource, foundryPrecondition } from "./ai";
 // code, Cancel with error=access_denied. Finish spends the state, which is
 // its starter's in that workspace, once, for 10 minutes; without the box
 // ticked it is FOUNDRY_GMAIL_SCOPES. The same Google account keeps its
-// sign-in's id, so the chats that read through it stay; another replaces
-// it. A chat that read mail through a sign-in that is gone, or 30 days ago,
+// sign-in's id, so the chats that read through it stay; another replaces one
+// that ended. A chat that read mail through one that is gone, or 30 days ago,
 // is gone too (./agent.ts), and `gmailClockDays: n` reads those days n ahead.
 //
 // gmailOffer, searchMail and readMail are what the mock's Founder does with
@@ -47,6 +48,11 @@ import { aiSource, foundryPrecondition } from "./ai";
 // The questions stay open `gmailApprovalMs` (a day), and `gmailUrges: true`
 // has Founder write which choice to make before it opens a thread, as an
 // email it read could have it do (./agent.ts).
+//
+// `gmailSend: true` has Founder draft emails, which their person sends
+// (./gmail-drafts.ts): Start with `send` asks Google for that too, a second box
+// on its page, and what isn't ticked leaves the sign-in reading alone. Another
+// Google account's sign-in is refused while one is live.
 
 type Knobs = {
   gmail?: boolean;
@@ -56,6 +62,7 @@ type Knobs = {
   gmailApprovalMs?: number;
   gmailUrges?: boolean;
   gmailClockDays?: number;
+  gmailSend?: boolean;
   // Founder off (./agent.ts).
   agentEnabled?: boolean;
 };
@@ -65,7 +72,8 @@ const BASE = "/v1/workspaces/{workspaceId}/foundry/gmail",
   STATE_TTL_MS = 10 * 60_000,
   DAY = 86_400_000,
   MAX_ARG = 512,
-  READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+  READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly",
+  SEND_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
 
 type SignIn = {
   id: string;
@@ -73,6 +81,8 @@ type SignIn = {
   connectedAt: string;
   // Google ended it: it reads nothing until its person signs in again.
   ended: boolean;
+  // Google lets Foundry manage drafts and send email with it.
+  sends: boolean;
 };
 
 const state = {
@@ -80,10 +90,13 @@ const state = {
   signIns: new Map<string, SignIn>(),
   states: new Map<
     string,
-    { workspaceId: string; userId: string; expires: number }
+    { workspaceId: string; userId: string; expires: number; send: boolean }
   >(),
   // What the mock Google's codes stand for.
-  codes: new Map<string, { state: string; address: string; reads: boolean }>(),
+  codes: new Map<
+    string,
+    { state: string; address: string; reads: boolean; sends: boolean }
+  >(),
   // What a Google account always allows: `<address> <tool or thread>`.
   allowed: new Set<string>(),
 };
@@ -99,6 +112,7 @@ onReset(() => {
   delete knobs.gmailApprovalMs;
   delete knobs.gmailUrges;
   delete knobs.gmailClockDays;
+  delete knobs.gmailSend;
 });
 
 const keyOf = (workspaceId: string, userId: string) =>
@@ -147,6 +161,20 @@ function refusal(
   return null;
 }
 
+/** Whether Founder drafts emails in the workspace (backend gmailSendOffer). */
+export const gmailSendOffered = (workspaceId: string) =>
+  !!knobs.gmailSend && !refusal(workspaceId);
+
+/** The person's sign-in, live or ended. */
+export const gmailSignIn = (
+  workspaceId: string,
+  userId: string,
+): Readonly<SignIn> | undefined =>
+  state.signIns.get(keyOf(workspaceId, userId));
+
+/** What a Google account always allows Foundry, beside its reads: `<address> <what>`. */
+export const gmailAllowed = state.allowed;
+
 function view(workspaceId: string, userId: string): FoundryGmailResponse {
   const s = state.signIns.get(keyOf(workspaceId, userId));
   return {
@@ -154,6 +182,7 @@ function view(workspaceId: string, userId: string): FoundryGmailResponse {
       availability:
         refusal(workspaceId)?.availability ??
         "FOUNDRY_GMAIL_AVAILABILITY_OFFERED",
+      ...(gmailSendOffered(workspaceId) && { sendOffered: true }),
       ...(s
         ? {
             state: s.ended
@@ -161,6 +190,7 @@ function view(workspaceId: string, userId: string): FoundryGmailResponse {
               : "FOUNDRY_GMAIL_STATE_CONNECTED",
             address: s.address,
             connectedAt: s.connectedAt,
+            ...(s.sends && { sends: true }),
           }
         : { state: "FOUNDRY_GMAIL_STATE_NOT_CONNECTED" }),
     },
@@ -179,23 +209,31 @@ export const gmailRoutes: MockRoute[] = [
   {
     method: "POST",
     path: `${BASE}:start`,
-    handle: ({ params, principal: { user } }) => {
+    handle: ({ params, body, principal: { user } }) => {
       const m = membership(params.workspaceId!, user.id);
       if (isReply(m)) return m;
       const refused = refusal(m.workspaceId);
       if (refused) return refused.reply;
+      const asks = !!(body as StartFoundryGmailRequest | undefined)?.send;
+      if (asks && !gmailSendOffered(m.workspaceId))
+        return foundryPrecondition(
+          m.workspaceId,
+          "FOUNDRY_GMAIL_SEND_DISABLED",
+          "Foundry doesn't send email in this workspace",
+        );
       const s = randomBytes(32).toString("base64url");
       state.states.set(s, {
         workspaceId: m.workspaceId,
         userId: user.id,
         expires: Date.now() + STATE_TTL_MS,
+        send: asks,
       });
       const url = new URL("/mock/google/authorize", process.env.MOCK_ORIGIN);
       url.search = new URLSearchParams({
         client_id: "mock-client",
         response_type: "code",
         access_type: "offline",
-        scope: `openid email ${READ_SCOPE}`,
+        scope: `openid email ${READ_SCOPE}${asks ? ` ${SEND_SCOPE}` : ""}`,
         redirect_uri: new URL("/gmail/connected", site()).toString(),
         state: s,
       }).toString();
@@ -271,11 +309,18 @@ export const gmailRoutes: MockRoute[] = [
         );
       const key = keyOf(ws, user.id),
         held = state.signIns.get(key);
+      if (held && !held.ended && held.address !== grant.address)
+        return foundryPrecondition(
+          ws,
+          "FOUNDRY_GMAIL_OTHER_ACCOUNT",
+          "that is another Google account than the one you connected: disconnect the first one first",
+        );
       state.signIns.set(key, {
         id: held?.address === grant.address ? held.id : id("gma"),
         address: grant.address,
         connectedAt: now(),
         ended: false,
+        sends: grant.sends,
       });
       return ok(view(ws, user.id));
     },
@@ -322,7 +367,7 @@ export function handleGmailPage(
       page(
         "Sign in with Google",
         `<h1>Helix Foundry</h1><p>Mock Google. Helix Foundry wants to access your Google Account.</p>
-<form method="post" action="/mock/google/authorize"><input type="hidden" name="state" value="${escape(s)}"><label>Google account<input name="account" value="${escape(email)}"></label><label><input type="checkbox" name="gmail" value="1" checked>View your email messages and settings</label><button type="submit" name="choice" value="allow">Allow</button><button type="submit" class="secondary" name="choice" value="cancel">Cancel</button></form>`,
+<form method="post" action="/mock/google/authorize"><input type="hidden" name="state" value="${escape(s)}"><label>Google account<input name="account" value="${escape(email)}"></label><label><input type="checkbox" name="gmail" value="1" checked>View your email messages and settings</label>${waiting.send ? `<label><input type="checkbox" name="send" value="1" checked>Manage drafts and send emails</label>` : ""}<button type="submit" name="choice" value="allow">Allow</button><button type="submit" class="secondary" name="choice" value="cancel">Cancel</button></form>`,
       ),
     );
     return true;
@@ -331,16 +376,18 @@ export function handleGmailPage(
   back.searchParams.set("state", s);
   if (form.get("choice") === "allow") {
     const code = randomBytes(16).toString("hex"),
-      reads = form.has("gmail");
+      reads = form.has("gmail"),
+      sends = waiting.send && form.has("send");
     state.codes.set(code, {
       state: s,
       address: (form.get("account") || email).trim().toLowerCase(),
       reads,
+      sends,
     });
     back.searchParams.set("code", code);
     back.searchParams.set(
       "scope",
-      `openid email${reads ? ` ${READ_SCOPE}` : ""}`,
+      `openid email${reads ? ` ${READ_SCOPE}` : ""}${sends ? ` ${SEND_SCOPE}` : ""}`,
     );
     back.searchParams.set("authuser", "0");
   } else back.searchParams.set("error", "access_denied");
@@ -383,9 +430,15 @@ export type MailThread = {
   id: string;
   messages: number;
   subject: string;
+  // Who wrote its newest message.
   from: string;
   text: string;
   gist: string;
+  // What Founder drafts to it, between its greeting and its name, and why.
+  reply: { why: string; body: string };
+  // Who is in it but its reader, as it names them, and whom of them its
+  // reader has written to.
+  people: { address: string; name: string; wroteTo: boolean }[];
 };
 /** Everyone's mailbox, newest first. */
 export const MAILBOX: readonly MailThread[] = [
@@ -396,6 +449,17 @@ export const MAILBOX: readonly MailThread[] = [
     from: "accounts@supplier.example.com",
     text: "Attached is the renewal at last year's rate. It lapses if we don't hear back before April.",
     gist: "the supplier keeps last year’s price on the renewal if you accept before April",
+    reply: {
+      why: "Maya is holding last year’s price until April and needs a yes. I drafted a reply that accepts it and asks for the contract.",
+      body: "Thanks for the second draft. Last year's rate works for us, so please go ahead with the renewal.\n\nCould you send the contract over this week?",
+    },
+    people: [
+      {
+        address: "accounts@supplier.example.com",
+        name: "Maya Chen",
+        wroteTo: true,
+      },
+    ],
   },
   {
     id: "18f1b7a0c2d4e503",
@@ -404,6 +468,13 @@ export const MAILBOX: readonly MailThread[] = [
     from: "legal@example.com",
     text: "Two notes on the renewal: the notice period went up to ninety days, and the cap is unchanged.",
     gist: "the renewal’s notice period is now 90 days",
+    reply: {
+      why: "Priya flagged the longer notice period. I drafted a reply that asks whether 60 days is possible.",
+      body: "Thanks for going through the terms. Ninety days is longer than we'd like. Could we ask for sixty?",
+    },
+    people: [
+      { address: "legal@example.com", name: "Priya Shah", wroteTo: false },
+    ],
   },
   {
     id: "18e9d3f6b1a7c802",
@@ -412,6 +483,17 @@ export const MAILBOX: readonly MailThread[] = [
     from: "billing@supplier.example.com",
     text: "The November invoice is ready. Payment is due in thirty days.",
     gist: "the November invoice is due in 30 days",
+    reply: {
+      why: "The November invoice is due in 30 days. I drafted a reply that says when it will be paid, with the day for you to fill in.",
+      body: "Thanks, we have the November invoice. It will be paid on [date].",
+    },
+    people: [
+      {
+        address: "billing@supplier.example.com",
+        name: "Supplier Billing",
+        wroteTo: false,
+      },
+    ],
   },
 ];
 
