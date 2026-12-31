@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cannotAnswerKind } from "@/shared/foundry-ask";
 import type { CitationTarget } from "@/shared/wfe";
 import {
@@ -145,7 +145,16 @@ describe("valid-time citations", () => {
 
   describe("in any time zone", () => {
     const zone = process.env.TZ;
+    // A date of this year leaves the year out, and on New Year's Eve it is
+    // already another year in the east.
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-10-04T12:00:00Z"),
+      });
+    });
     afterEach(() => {
+      vi.useRealTimers();
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;
     });
