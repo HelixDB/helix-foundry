@@ -2337,6 +2337,17 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           NULL columns), and rows deleted since are found when Helix next reads
           the table in full, a day or more after it last did.
         </p>
+        <p>
+          Metric views come as their definitions, in the tables{" "}
+          <code>metric_views</code>, <code>metric_view_measures</code> and{" "}
+          <code>metric_view_dimensions</code>: how each measure is computed, not
+          its values. To read values too, make a view of the metric view at the
+          grain you report on (
+          <code>
+            SELECT day, MEASURE(revenue) AS revenue FROM … GROUP BY day
+          </code>
+          ), and don’t add one grain’s values up into another’s.
+        </p>
         {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
           <p>
             If an IP access list limits the workspace, allow <HelixAddresses />

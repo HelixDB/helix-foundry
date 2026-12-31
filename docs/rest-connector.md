@@ -85,8 +85,9 @@ REST connections need Foundry Pro or Max on Helix Cloud.
   up to 8 query names to response paths. All values are required when the
   `pagination.has_more` path returns `true`; `false` ends the read.
   Repeated cursors and duplicate keys fail. For APIs with inclusive
-  cursors, `allow_boundary_overlap` accepts only an identical last row of
-  the preceding page as the first row of the next page.
+  cursors, `allow_boundary_overlap` skips identical leading rows that match
+  the end of the last page with rows in the same order. Changed rows
+  and repeats after the first new row fail.
 - For numbered pages set `pagination.page_param`, `page_path`, and
   `total_pages`. Foundry requests pages starting at 1. The response must
   echo the page number and report a stable total page count. Without

@@ -5484,16 +5484,74 @@ const databricksType = (pg: string) => {
 // The Shop database as a Unity Catalog catalog holds it: its tables in the
 // sales schema of the connection's first catalog, named
 // CATALOG.SCHEMA.TABLE, in lower case.
-const databricksShop = (catalog: string): DbTable[] =>
-  shop.map((t) => ({
-    ...t,
-    name: `${catalog}.sales.${t.name}`,
-    foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
-      column,
-      `${catalog}.sales.${table}`,
-      referenced,
-    ]),
-  }));
+const databricksShop = (catalog: string): DbTable[] => [
+  ...shop.map(
+    (t): DbTable => ({
+      ...t,
+      name: `${catalog}.sales.${t.name}`,
+      foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+        column,
+        `${catalog}.sales.${table}`,
+        referenced,
+      ]),
+    }),
+  ),
+  ...(catalog.includes("metrics") ? databricksMetrics : []),
+];
+
+// The definitions of a catalog's metric views, as
+// connector/databricks_metrics.go lists them: one view of three measures and
+// two dimensions.
+const databricksMetricPart = (
+  name: string,
+  rows: number,
+  extra: string[] = [],
+): DbTable => ({
+  name,
+  primaryKey: ["metric_view", "name"],
+  foreignKeys: [["metric_view", "metric_views", "name"]],
+  rows,
+  columns: [
+    ["metric_view", "text", "text"],
+    ["name", "text", "text"],
+    ...[
+      "expression",
+      "description",
+      "display_name",
+      "synonyms",
+      "data_type",
+      "format",
+      ...extra,
+    ].map((c): DbTable["columns"][number] => [c, "text", "text", true]),
+  ],
+});
+const databricksMetrics: DbTable[] = [
+  {
+    name: "metric_views",
+    primaryKey: ["name"],
+    foreignKeys: [],
+    rows: 1,
+    columns: [
+      ["name", "text", "text"],
+      ...[
+        "comment",
+        "owner",
+        "source",
+        "filter",
+        "joins",
+        "yaml_version",
+        "definition",
+      ].map((c): DbTable["columns"][number] => [c, "text", "text", true]),
+      ["last_altered", "timestamp with time zone", "datetime", true],
+      ["last_altered_by", "text", "text", true],
+      ["problem", "text", "text", true],
+    ],
+  },
+  databricksMetricPart("metric_view_measures", 3, ["window", "partition"]),
+  databricksMetricPart("metric_view_dimensions", 2),
+];
+const databricksMetricTable = (name: string) =>
+  databricksMetrics.some((t) => t.name === name);
 
 // A column's type as SAP HANA's SYS.TABLE_COLUMNS names it, from its
 // PostgreSQL and MySQL types (connector/sap_hana.go): a DECIMAL with its
@@ -6223,8 +6281,9 @@ function discoverRedshift(
 // is one Databricks rejects, a warehouse ID containing "nouse" one the
 // principal hasn't Can use on, a catalog containing "noaccess" one it hasn't
 // USE CATALOG on; the shop's tables are in the first catalog's sales schema,
-// another catalog or schema holds no table the principal can read, and a
-// test warns of the tables read in full on every sync.
+// another catalog or schema holds no table the principal can read, a catalog
+// containing "metrics" has metric views too, and a test warns of the tables
+// read in full on every sync.
 function discoverDatabricks(
   s: DatabricksConnectorConfig,
   secret: string,
@@ -6266,6 +6325,7 @@ function discoverDatabricks(
     );
   const full = tables.filter(
     (t) =>
+      !databricksMetricTable(t.name) &&
       (!s.tables?.length || s.tables.includes(t.name)) &&
       !s.cursorColumns?.[t.name],
   ).length;
@@ -6410,13 +6470,18 @@ function prepareDatabricks(
     )
       return `table ${table} is in schema ${catalog}.${schema}, which is not chosen`;
   };
-  const tables = within(names(raw.tables), 3);
-  for (const t of tables) {
+  const chosen = names(raw.tables),
+    named = within(
+      chosen.filter((t) => !databricksMetricTable(t)),
+      3,
+    );
+  for (const t of named) {
     if (t.split(".").length !== 3 || t.split(".").some((p) => !p))
       return invalid(`name ${t} as CATALOG.SCHEMA.TABLE`);
     const outside = covers(t);
     if (outside) return invalid(outside);
   }
+  const tables = [...named, ...chosen.filter(databricksMetricTable).sort()];
   const cursorColumns: Record<string, string> = {};
   for (const [typedTable, column] of Object.entries(
     (raw.cursorColumns || {}) as Record<string, string>,

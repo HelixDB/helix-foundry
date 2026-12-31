@@ -25,6 +25,10 @@ type databricksWorkspace struct {
 	// full counts the reads of the whole table.
 	full    int
 	results map[string][][]any
+	// describe is the metric view main.sales.kpis as Databricks describes
+	// it, "" with none; describeFails fails that statement instead.
+	describe      string
+	describeFails bool
 }
 
 func (a *databricksWorkspace) serve(t *testing.T) string {
@@ -64,6 +68,16 @@ func (a *databricksWorkspace) serve(t *testing.T) string {
 		switch s := body.Statement; {
 		case strings.Contains(s, "information_schema.columns"):
 			rows = [][]any{{"sales", "orders", "id", "bigint", "NO"}, {"sales", "orders", "total", "decimal(12,2)", "YES"}}
+		case strings.Contains(s, "table_type = 'METRIC_VIEW'"):
+			if a.describe != "" {
+				rows = [][]any{{"sales", "kpis", "finance", nil, nil, nil}}
+			}
+		case strings.HasPrefix(s, "DESCRIBE TABLE EXTENDED") && a.describeFails:
+			_ = json.NewEncoder(w).Encode(map[string]any{"statement_id": "st-failed", "status": map[string]any{"state": "FAILED",
+				"error": map[string]string{"message": "[INTERNAL_ERROR] The Spark SQL phase failed. SQLSTATE: XX000"}}})
+			return
+		case s == "DESCRIBE TABLE EXTENDED `main`.`sales`.`kpis` AS JSON":
+			rows = [][]any{{a.describe}}
 		case strings.Contains(s, "information_schema.table_constraints"):
 			rows = [][]any{{"P", "sales", "orders", "id", "1", nil, nil, nil, nil}}
 		case s == "SELECT unix_micros(current_timestamp())":
@@ -147,5 +161,54 @@ func TestDatabricksSyncs(t *testing.T) {
 	full := databricksFixture(t, "pro", settings+`}`, &databricksWorkspace{orders: 1})
 	if res := full.run(t, "sync-1"); res.MinEvery != 6*time.Hour {
 		t.Fatalf("floor of a connector read in full = %s", res.MinEvery)
+	}
+}
+
+// TestDatabricksMetricViewsSync syncs a connection that names no table and
+// sees a metric view: its definition is stored beside the followed table; and
+// while Databricks can't describe it, only its tables fail, keeping what they
+// held, as the followed table goes on from its cursor.
+func TestDatabricksMetricViewsSync(t *testing.T) {
+	describe := func(expr string) string {
+		return `{"view_text":"version: 1.1\nsource: main.sales.orders\nmeasures: [{name: revenue, expr: ` + expr + `}]",` +
+			`"columns":[{"name":"revenue","type":{"name":"decimal","precision":22,"scale":2},"is_measure":true}]}`
+	}
+	workspace := &databricksWorkspace{orders: 1, describe: describe("SUM(total)")}
+	f := databricksFixture(t, "pro", `{"host":"dbc-1.cloud.databricks.com","warehouse_id":"abcdef0123456789","catalogs":["main"],`+
+		`"cursor_columns":{"main.sales.orders":"id"}}`, workspace)
+	measures := func(expr string) {
+		t.Helper()
+		want := fmt.Sprintf(`"expression":%q`, expr)
+		if rows := f.snapshotRows(t, "metric_view_measures"); len(rows) != 1 || !strings.Contains(rows[0], want) ||
+			!strings.Contains(rows[0], `"data_type":"DECIMAL(22,2)"`) || !strings.Contains(rows[0], `"metric_view":"main.sales.kpis"`) {
+			t.Fatalf("measures = %v, want %s", rows, want)
+		}
+	}
+	f.run(t, "sync-1")
+	measures("SUM(total)")
+	if rows := f.snapshotRows(t, "metric_view_dimensions"); strings.Join(rows, "") != "" {
+		t.Fatalf("dimensions = %v", rows)
+	}
+
+	workspace.mu.Lock()
+	workspace.orders, workspace.describeFails = 2, true
+	workspace.mu.Unlock()
+	res, err := f.syncer.Run(t.Context(), newSync("sync-2"))
+	if fl := failure(t, err); !fl.TablesFailed || fl.Permanent || !strings.Contains(fl.Message, "metric_view_measures") {
+		t.Fatalf("Run = %v", err)
+	}
+	f.store.finish(res)
+	measures("SUM(total)")
+	if rows := f.snapshotRows(t, "main.sales.orders"); len(rows) != 2 {
+		t.Fatalf("orders = %v", rows)
+	}
+
+	workspace.mu.Lock()
+	workspace.orders, workspace.describeFails, workspace.describe = 3, false, describe("SUM(total) / 100")
+	workspace.mu.Unlock()
+	f.run(t, "sync-3")
+	measures("SUM(total) / 100")
+	if workspace.full != 1 {
+		t.Fatalf("the followed table was read in full %d times", workspace.full)
 	}
 }
