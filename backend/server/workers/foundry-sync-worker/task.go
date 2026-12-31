@@ -214,7 +214,7 @@ func New(d Deps) (*Task, error) {
 	catalog := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: d.Cfg.Foundry.Connectors.AllowPrivateHosts},
 		connector.NewS3Options(d.Cfg, d.AWS), connector.EventsOptions{Batches: d.DB, Objects: snapshots,
 			Budget:    events.ReadBudget{Batches: ev.MaxBatchesPerSync, Pieces: ev.MaxPiecesPerSync, Bytes: ev.MaxBytesPerSync},
-			Extracted: ev.MaxExtracted}).WithGatewayPushes(d.DB)
+			Extracted: ev.MaxExtracted}).WithGatewayPushes(d.DB).Offering(d.Cfg.Foundry.Connectors.Kinds)
 	// Slack connectors read through Helix's Slack app fold its feed into
 	// their day mirror, beside the snapshots; hosted holds the installs'
 	// bot tokens they read with, and a standalone install reaches Slack
@@ -230,7 +230,7 @@ func New(d Deps) (*Task, error) {
 				OrphanRetention: sl.Feed.OrphanRetention, Caller: d.SlackRelay}
 		}
 	}
-	planCatalog, err := foundryplan.NewCatalog(d.Cfg.Billing.Plans, connector.KindNames())
+	planCatalog, err := foundryplan.NewCatalog(d.Cfg.Billing.Plans)
 	if err != nil {
 		return nil, err
 	}

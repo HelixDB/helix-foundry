@@ -196,11 +196,18 @@ func TestConvexSyncs(t *testing.T) {
 	}
 }
 
-// Convex is a Pro kind: a Free workspace's sync is refused.
-func TestConvexNeedsPro(t *testing.T) {
-	f := convexFixture(t, "free", newConvexDeployment())
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil {
-		t.Fatal("a Free workspace synced Convex")
+// A Free workspace syncs a database as any other source, reading it in full
+// each time: its plan has every source, and no way to follow changes.
+func TestConvexOnFree(t *testing.T) {
+	d := newConvexDeployment()
+	f := convexFixture(t, "free", d)
+	for _, id := range []string{"sync-1", "sync-2"} {
+		if res := f.run(t, id); res.Mode != model.ConnectorSyncFull || res.Plan.Code != "free" {
+			t.Fatalf("%s: mode = %s on %s", id, res.Mode, res.Plan.Code)
+		}
+	}
+	if rows := f.snapshotRows(t, "users"); len(rows) != 2 {
+		t.Fatalf("users = %v", rows)
 	}
 }
 

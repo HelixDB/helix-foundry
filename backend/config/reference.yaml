@@ -22,6 +22,10 @@ foundry:
     current_key: ""
     previous_key_id: ""
     previous_key: ""
+    # Kinds are the connector kinds the deployment offers, the same on every
+    # plan. Name them where connectors are on; a connector of a kind left
+    # out stays, can't sync, and starts again once the kind is back.
+    kinds: []
     # AllowPrivateHosts lets database connectors dial loopback and private
     # addresses. Local installs only: hosted, it would open the host's own network to customers.
     allow_private_hosts: false
@@ -1067,7 +1071,6 @@ billing:
         - code: "free"
           display_name: "Free"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 24h0m0s
@@ -1082,7 +1085,6 @@ billing:
         - code: "pro"
           display_name: "Pro"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 1h0m0s
@@ -1097,7 +1099,6 @@ billing:
         - code: "max"
           display_name: "Max"
           autumn_plan_id: ""
-          kinds: ["stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "clay", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "microsoft_ads", "amazon_seller", "paypal", "mollie", "triple_whale", "sevdesk", "dealhub", "apollo", "ebay", "sharepoint_server", "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex", "rest"]
           sync:
             # Every is the interval a connector gets unless its owner picks a longer one.
             every: 15m0s

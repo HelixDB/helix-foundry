@@ -114,12 +114,3 @@ func TestSAPHanaSyncs(t *testing.T) {
 		t.Fatalf("customers = %v", rows)
 	}
 }
-
-// SAP HANA is a Pro kind: a Free workspace's sync is refused before the
-// database is dialed.
-func TestSAPHanaNeedsPro(t *testing.T) {
-	f := newFixture(t, "http://unused", "sap_hana", `{"host":"hana.example.com","port":443,"user":"U"}`, plan{code: "free"})
-	if _, err := f.syncer.Run(t.Context(), f.sync); err == nil || !strings.Contains(err.Error(), "Pro") {
-		t.Fatalf("a Free workspace synced SAP HANA: %v", err)
-	}
-}

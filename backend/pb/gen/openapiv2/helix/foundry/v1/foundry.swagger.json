@@ -11594,11 +11594,12 @@
           "type": "string"
         },
         "requiresPro": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "No longer set: no kind needs a plan."
         },
         "available": {
           "type": "boolean",
-          "description": "False when the workspace's plan does not include the kind."
+          "description": "Always true: only the kinds the deployment offers are listed, the same on\nevery plan. Sites from before that read it."
         },
         "s3": {
           "$ref": "#/definitions/v1S3ConnectorSetup"
@@ -11611,7 +11612,7 @@
         },
         "planCode": {
           "type": "string",
-          "description": "The lowest catalog plan that includes the kind."
+          "description": "No longer set: every plan has the kind."
         },
         "signIn": {
           "type": "boolean",
@@ -14439,7 +14440,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "No longer set: every plan has the sources ListConnectorKinds lists."
         },
         "sync": {
           "$ref": "#/definitions/v1FoundrySyncRules"

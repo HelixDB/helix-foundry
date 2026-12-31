@@ -273,10 +273,10 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 	if floor, ok := kind.(connector.IntervalFloor); ok {
 		res.MinEvery = floor.MinInterval(connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID})
 	}
-	plan, err := s.plan(ctx, c.WorkspaceID, kind)
-	if err != nil {
-		return res, err
+	if !s.Catalog.Offers(kind.Name()) {
+		return res, &Failure{Message: kind.DisplayName() + " connections are switched off here", Permanent: true, NotOffered: true}
 	}
+	plan := s.plan(ctx, c.WorkspaceID)
 	res.Plan = plan
 	credentials := s.credentials()
 	src, err := credentials.Source(ctx, c)
@@ -631,30 +631,18 @@ func (s *Syncer) ReleaserKinds() []string {
 	return kinds
 }
 
-// plan reads the workspace's plan and refuses a kind it doesn't include. An
-// Autumn outage runs a kind Free includes on Free's rules, so it never stops
-// a Free connector, and retries any other.
-func (s *Syncer) plan(ctx context.Context, workspaceID string, kind connector.Kind) (*foundryplan.Plan, error) {
-	free := s.PlanCatalog.Free()
-	plan := free
-	if s.Plans != nil {
-		status, err := s.Plans.Status(ctx, workspaceID)
-		switch {
-		case err != nil && free.Includes(kind.Name()):
-		case err != nil:
-			return nil, retryable(fmt.Errorf("read foundry plan: %w", err))
-		default:
-			plan = status.Plan
-		}
+// plan is the workspace's plan, Free's while it can't be read, so a billing
+// outage stops no sync.
+func (s *Syncer) plan(ctx context.Context, workspaceID string) *foundryplan.Plan {
+	if s.Plans == nil {
+		return s.PlanCatalog.Free()
 	}
-	if plan.Includes(kind.Name()) {
-		return plan, nil
+	status, err := s.Plans.Status(ctx, workspaceID)
+	if err != nil {
+		log.From(ctx).Warn("read a workspace's plan failed: its sync runs on Free's rules", "workspace", workspaceID, "err", err)
+		return s.PlanCatalog.Free()
 	}
-	needed := "a plan this installation does not sell"
-	if lowest := s.PlanCatalog.LowestWith(kind.Name()); lowest != nil {
-		needed = "Foundry " + lowest.DisplayName
-	}
-	return nil, &Failure{Message: "this connector needs " + needed, Permanent: true, PlanRequired: true}
+	return status.Plan
 }
 
 // run is one attempt's state: what it read, and the tables it wrote.

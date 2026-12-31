@@ -160,9 +160,10 @@ func New(d Deps) (*Service, error) {
 		endpoints := connector.DefaultEndpoints()
 		endpoints.GitHubAppInstall = cfg.Foundry.Connectors.GitHubAppInstallURL
 		connectorCatalog = connector.NewCatalog(endpoints,
-			connector.Guard{AllowPrivate: cfg.Foundry.Connectors.AllowPrivateHosts}, connector.NewS3Options(cfg, d.AWS), connector.EventsOptions{})
+			connector.Guard{AllowPrivate: cfg.Foundry.Connectors.AllowPrivateHosts}, connector.NewS3Options(cfg, d.AWS), connector.EventsOptions{}).
+			Offering(cfg.Foundry.Connectors.Kinds)
 	}
-	catalog, err := foundryplan.NewCatalog(cfg.Billing.Plans, connector.KindNames())
+	catalog, err := foundryplan.NewCatalog(cfg.Billing.Plans)
 	if err != nil {
 		return nil, err
 	}

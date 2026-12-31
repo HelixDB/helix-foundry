@@ -358,24 +358,12 @@ func TestReadModeOfAnUnfinishedRead(t *testing.T) {
 	}
 	f := newFixture(t, "http://unused", "stripe", `{"mode":"test"}`, plan{code: "pro"})
 	tables, previous, followed := []connector.Table{{Name: "t"}}, map[string]*model.ConnectorTable{"t": {ContentDigest: []byte("x")}}, map[string]bool{"t": true}
-	pro, err := f.syncer.plan(context.Background(), "ws-1", mustKind(t, f, "stripe"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	pro := f.syncer.plan(context.Background(), "ws-1")
 	for cursor, want := range map[string]model.ConnectorSyncMode{string(part): model.ConnectorSyncFull, string(cursor): model.ConnectorSyncChanges} {
 		if got := f.syncer.readMode(newSync("sync-2"), &model.Connector{ChangeCursor: json.RawMessage(cursor)}, pro, tables, previous, followed, false, false); got != want {
 			t.Errorf("%s: mode = %s, want %s", cursor, got, want)
 		}
 	}
-}
-
-func mustKind(t *testing.T, f fixture, name string) connector.Kind {
-	t.Helper()
-	k, err := f.syncer.Catalog.KindFor(name, json.RawMessage(`{"mode":"test"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
 }
 
 // storeRow adds a row to the snapshot of a stored table, as an earlier

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -243,6 +244,8 @@ type LogConfig struct {
 func defaults() Config {
 	f := foundryconfig.Defaults()
 	f.Foundry.Audit.Retention = 0
+	// Every connector but Clay, which sends through the hosted API sources door.
+	f.Foundry.Connectors.Kinds = slices.DeleteFunc(foundryconfig.ConnectorKinds(), func(kind string) bool { return kind == model.ConnectorKindClay })
 	const noCapUSD = float64(model.NoCap)
 	f.Foundry.AI.Probe.PerHour = model.NoCap
 	f.Foundry.Agent.PerHour, f.Foundry.Agent.MonthlyUSD = model.NoCap, noCapUSD

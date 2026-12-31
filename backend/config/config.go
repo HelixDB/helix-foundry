@@ -375,19 +375,17 @@ func (c *Config) validateLocal() error {
 			return fmt.Errorf("local mode needs %s", required.name)
 		}
 	}
-	// With no plan sold every workspace is on the first, Free: locally that
-	// one plan is everything, so no connector is behind a plan.
+	// With no plan sold every workspace is on the first: locally the only one.
 	plans := c.Billing.Plans
 	if len(plans) != 1 || plans[0].AutumnPlanID != "" {
 		return fmt.Errorf("local mode sells no plan: billing.autumn.foundry.plans must be one plan with no autumn_plan_id")
 	}
 	// Clay sends only through the foundry-events door, a hosted role an
-	// install hasn't (below), so a local plan needs every kind but Clay
-	// (cmd/foundry/foundry.yaml's leaves it out).
-	defaults := DefaultPlans()
-	for _, kind := range defaults[len(defaults)-1].Kinds {
-		if kind != model.ConnectorKindClay && !slices.Contains(plans[0].Kinds, kind) {
-			return fmt.Errorf("local mode's plan must allow every connector kind; it lacks %q", kind)
+	// install hasn't (below), so an install offers every kind but Clay
+	// (cmd/foundry's defaults).
+	for _, kind := range ConnectorKinds() {
+		if kind != model.ConnectorKindClay && !slices.Contains(c.Foundry.Connectors.Kinds, kind) {
+			return fmt.Errorf("local mode offers every connector kind: foundry.connectors.kinds lacks %q", kind)
 		}
 	}
 	// A boost lifts a database's limit at the gateway and waits for its sync;

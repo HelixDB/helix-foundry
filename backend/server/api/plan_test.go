@@ -20,7 +20,7 @@ import (
 func testCatalog() *foundryplan.Catalog {
 	plans := foundryconfig.DefaultPlans()
 	plans[1].AutumnPlanID, plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
-	c, err := foundryplan.NewCatalog(plans, nil)
+	c, err := foundryplan.NewCatalog(plans)
 	if err != nil {
 		panic(err)
 	}
@@ -69,16 +69,6 @@ func (s *stubFoundryPlans) Resume(context.Context, string) (foundryplan.Status, 
 	return s.current(), s.err
 }
 
-func (s *stubFoundryPlans) RequireKind(_ context.Context, _, kind string) error {
-	if s.err != nil {
-		return s.err
-	}
-	if !s.current().Plan.Includes(kind) {
-		return &foundryplan.PlanRequiredError{Kind: kind, Plan: testCatalog().LowestWith(kind)}
-	}
-	return nil
-}
-
 func foundryPlanService(plans ports.Plans) *Service {
 	return &Service{deps: &runtimeDeps{Plans: plans, Catalog: testCatalog()}}
 }
@@ -125,9 +115,9 @@ func TestFoundryPlanRPCs(t *testing.T) {
 	t.Run("returns a plan outside the three tiers by its code", func(t *testing.T) {
 		plans := foundryconfig.DefaultPlans()
 		plans = append(plans, foundryconfig.PlanConfig{Code: "starter", DisplayName: "Starter", AutumnPlanID: "foundry-starter",
-			Kinds: []string{"stripe"}, Sync: foundryconfig.SyncRulesConfig{Every: 6 * time.Hour, Shortest: 6 * time.Hour,
+			Sync: foundryconfig.SyncRulesConfig{Every: 6 * time.Hour, Shortest: 6 * time.Hour,
 				Capture: []string{"full"}, RefreshEvery: 6 * time.Hour}})
-		c, err := foundryplan.NewCatalog(plans, nil)
+		c, err := foundryplan.NewCatalog(plans)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +139,7 @@ func TestFoundryPlanRPCs(t *testing.T) {
 				codes = append(codes, p.GetCode())
 			}
 			if !slices.Equal(codes, []string{"free", "pro", "max"}) || resp.GetPlans()[0].GetSold() ||
-				resp.GetPlans()[1].GetSold() != (name == "selling") || !slices.Contains(resp.GetPlans()[1].GetKinds(), "postgres") {
+				resp.GetPlans()[1].GetSold() != (name == "selling") {
 				t.Fatalf("%s: plans = %+v", name, resp.GetPlans())
 			}
 		}

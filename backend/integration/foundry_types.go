@@ -871,9 +871,6 @@ type GetFoundrySyncOutput struct {
 type FoundryConnectorKindOutput struct {
 	Kind        string `json:"kind"`
 	DisplayName string `json:"display_name"`
-	RequiresPro bool   `json:"requires_pro"`
-	// Available is false when the Workspace's plan doesn't include the kind.
-	Available bool `json:"available"`
 	// SignIn is true when helix_foundry_connect connects the kind by signing in at its provider
 	// rather than with a key entered in its form.
 	SignIn bool `json:"sign_in"`

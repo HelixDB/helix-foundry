@@ -52,7 +52,8 @@ message FoundryCatalogPlan {
   string display_name = 2;
   // False for Free and for a plan the deployment does not sell.
   bool sold = 3;
-  repeated string kinds = 4;
+  // No longer set: every plan has the sources ListConnectorKinds lists.
+  repeated string kinds = 4 [deprecated = true];
   FoundrySyncRules sync = 5;
 }
 
@@ -65,8 +66,10 @@ message ConnectorKind {
   // dealhub, apollo, rest, ebay, clay or events.
   string kind = 1;
   string display_name = 2;
-  bool requires_pro = 3;
-  // False when the workspace's plan does not include the kind.
+  // No longer set: no kind needs a plan.
+  bool requires_pro = 3 [deprecated = true];
+  // Always true: only the kinds the deployment offers are listed, the same on
+  // every plan. Sites from before that read it.
   bool available = 4;
   // What a customer sets up for the kind: s3 where role access is configured,
   // github where connectors sign in through Helix Foundry's GitHub App,
@@ -77,8 +80,8 @@ message ConnectorKind {
     GitHubConnectorSetup github = 8;
     SlackConnectorSetup slack = 9;
   }
-  // The lowest catalog plan that includes the kind.
-  string plan_code = 6;
+  // No longer set: every plan has the kind.
+  string plan_code = 6 [deprecated = true];
   // True when the caller can connect the kind by signing in at its provider
   // (StartConnectorSignIn) instead of entering a key.
   bool sign_in = 7;

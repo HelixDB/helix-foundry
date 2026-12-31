@@ -822,6 +822,8 @@ func DefaultEndpoints() Endpoints {
 // Catalog holds every kind Foundry can connect, in display order.
 type Catalog struct {
 	kinds []Kind
+	// off are the names of the kinds the deployment doesn't offer.
+	off []string
 }
 
 // NewCatalog wires the kinds to the network: fixed SaaS hosts through http,
@@ -908,19 +910,30 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 	}}
 }
 
-// KindNames lists every kind's name in display order; the plan catalog checks its kinds against it.
-func KindNames() []string {
-	var names []string
-	for _, k := range NewCatalog(Endpoints{}, Guard{}, S3Options{}, EventsOptions{}).Kinds() {
-		names = append(names, k.Name())
-	}
-	return names
-}
-
 // NewCatalogOf holds exactly kinds, so tests can stand in for one.
 func NewCatalogOf(kinds ...Kind) *Catalog { return &Catalog{kinds: kinds} }
 
 func (c *Catalog) Kinds() []Kind { return slices.Clone(c.kinds) }
+
+// Offering is the catalog with only the kinds named offered
+// (config.ConnectorsConfig.Kinds). It still holds the rest, so a connector of
+// one switched off is described and deleted as any is, but none is made or
+// synced (Offers). c is unchanged, and offers every kind it holds until this
+// says otherwise.
+func (c *Catalog) Offering(names []string) *Catalog {
+	out := *c
+	out.off = nil
+	for _, k := range c.kinds {
+		if !slices.Contains(names, k.Name()) {
+			out.off = append(out.off, k.Name())
+		}
+	}
+	return &out
+}
+
+// Offers reports whether the deployment offers the kind named, on every plan
+// alike.
+func (c *Catalog) Offers(name string) bool { return !slices.Contains(c.off, name) }
 
 // WithSlackFeed is the catalog with its Slack kind wired to Helix's Slack
 // app: the app connectors' feeds and mirror (opts), and Helix's own app,
@@ -935,7 +948,7 @@ func (c *Catalog) WithSlackFeed(opts SlackFeedOptions) *Catalog {
 			kinds[i] = slack
 		}
 	}
-	return &Catalog{kinds: kinds}
+	return &Catalog{kinds: kinds, off: c.off}
 }
 
 // WithGatewayPushes is the catalog with its sharepoint_server kind reading
@@ -948,7 +961,7 @@ func (c *Catalog) WithGatewayPushes(pushes GatewayPushes) *Catalog {
 			kinds[i] = &sharepointServerKind{pushes: pushes}
 		}
 	}
-	return &Catalog{kinds: kinds}
+	return &Catalog{kinds: kinds, off: c.off}
 }
 
 // ErrUnknownKind is a kind the catalog does not hold.

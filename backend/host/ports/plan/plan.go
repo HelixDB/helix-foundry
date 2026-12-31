@@ -1,12 +1,11 @@
-// Package plan is Foundry's plan catalog: the plans a deployment offers, the
-// connector kinds each allows and how often its connectors sync and its
-// graphs refresh. A host that sells plans reports the one a workspace holds
-// (ports.PlanReader); where none is sold, every workspace is on the first.
+// Package plan is Foundry's plan catalog: the plans a deployment offers and
+// how often each one's connectors sync and its graphs refresh. A host that
+// sells plans reports the one a workspace holds (ports.PlanReader); where none
+// is sold, every workspace is on the first.
 package plan
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -63,12 +62,8 @@ type Plan struct {
 	DisplayName  string
 	AutumnPlanID string
 	Rank         int
-	Kinds        []string
 	Sync         SyncRules
 }
-
-// Includes reports whether the plan may create and sync connectors of kind.
-func (p *Plan) Includes(kind string) bool { return slices.Contains(p.Kinds, kind) }
 
 // Sold reports whether an Autumn plan grants it; Free never is.
 func (p *Plan) Sold() bool { return p.AutumnPlanID != "" }
@@ -78,26 +73,19 @@ type Catalog struct {
 	plans []*Plan
 }
 
-// NewCatalog builds the catalog the config validated. known lists the
-// connector kinds that exist; a plan naming another is refused. Nil skips the check.
-func NewCatalog(plans []config.PlanConfig, known []string) (*Catalog, error) {
+// NewCatalog builds the catalog the config validated.
+func NewCatalog(plans []config.PlanConfig) (*Catalog, error) {
 	if len(plans) == 0 || plans[0].AutumnPlanID != "" {
 		return nil, errors.New("foundry plans: the first plan must be Free, sold by no Autumn plan")
 	}
 	c := &Catalog{}
 	for i, cfg := range plans {
-		for _, kind := range cfg.Kinds {
-			if known != nil && !slices.Contains(known, kind) {
-				return nil, fmt.Errorf("foundry plans: plan %s names unknown connector kind %q", cfg.Code, kind)
-			}
-		}
 		rules := SyncRules{Every: cfg.Sync.Every, Shortest: cfg.Sync.Shortest, ReconcileEvery: cfg.Sync.ReconcileEvery,
 			RefreshEvery: cfg.Sync.RefreshEvery}
 		for _, m := range cfg.Sync.Capture {
 			rules.Capture = append(rules.Capture, Capture(m))
 		}
-		c.plans = append(c.plans, &Plan{Code: cfg.Code, DisplayName: cfg.DisplayName, AutumnPlanID: cfg.AutumnPlanID, Rank: i,
-			Kinds: slices.Clone(cfg.Kinds), Sync: rules})
+		c.plans = append(c.plans, &Plan{Code: cfg.Code, DisplayName: cfg.DisplayName, AutumnPlanID: cfg.AutumnPlanID, Rank: i, Sync: rules})
 	}
 	return c, nil
 }
@@ -110,16 +98,6 @@ func (c *Catalog) Plans() []*Plan { return slices.Clone(c.plans) }
 func (c *Catalog) Get(code string) *Plan {
 	for _, p := range c.plans {
 		if p.Code == code {
-			return p
-		}
-	}
-	return nil
-}
-
-// LowestWith returns the lowest-ranked plan that includes kind, or nil.
-func (c *Catalog) LowestWith(kind string) *Plan {
-	for _, p := range c.plans {
-		if p.Includes(kind) {
 			return p
 		}
 	}
@@ -155,20 +133,6 @@ type CheckoutResult struct {
 	// Status is the plan held once the call returns: the current one while a
 	// checkout page waits for payment.
 	Status Status
-}
-
-// PlanRequiredError is a kind the workspace's plan does not include. Plan is
-// the lowest plan that does, nil when none does.
-type PlanRequiredError struct {
-	Kind string
-	Plan *Plan
-}
-
-func (e *PlanRequiredError) Error() string {
-	if e.Plan == nil {
-		return fmt.Sprintf("foundry: no plan includes %s connectors", e.Kind)
-	}
-	return fmt.Sprintf("foundry: %s connectors need Foundry %s", e.Kind, e.Plan.DisplayName)
 }
 
 var (

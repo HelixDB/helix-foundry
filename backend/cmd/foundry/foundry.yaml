@@ -42,9 +42,7 @@ local:
   # it is AWS S3 itself, as a team install's is.
 
 # No plan is sold, so every workspace is on the first plan: here the only
-# one, with every connector kind but clay (a Clay table sends through the
-# hosted API sources door, which an install hasn't) and Max's sync rules.
-# Change its sync to sync less often; it must keep every other kind and stay
+# one, with Max's sync rules. Change its sync to sync less often; it must stay
 # unsold.
 billing:
   autumn:
@@ -52,7 +50,6 @@ billing:
       plans:
         - code: local
           display_name: Local
-          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, salesforce, atlassian, microsoft365, powerbi, hubspot, convex, shopify, klaviyo, meta_ads, google_ads, microsoft_ads, amazon_seller, paypal, mollie, triple_whale, sevdesk, dealhub, apollo, rest, ebay, sharepoint_server]
           sync: { every: 15m, shortest: 15m, capture: [full, cursor, events, log], reconcile_every: 24h, refresh_every: 15m }
 
 backend:

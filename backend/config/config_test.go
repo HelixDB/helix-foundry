@@ -35,7 +35,7 @@ func TestValidateRoles(t *testing.T) {
 		c := Defaults()
 		c.Foundry.AI.Default = helixClaude()
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		return c
 	}
 	if c := valid(); c.Validate(every) != nil {
@@ -161,10 +161,10 @@ func TestValidateLocal(t *testing.T) {
 		c := Defaults()
 		c.Host.Local = true
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		c.Read.Address = "127.0.0.1:50068"
 		plans := DefaultPlans()
-		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 		return c
 	}
 	if c := local(); c.Validate(every) != nil {
@@ -179,10 +179,10 @@ func TestValidateLocal(t *testing.T) {
 		"no foundry-read":    {func(c *Config) { c.Read.Address = " " }, "local mode needs backend.foundry_read.address"},
 		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
 		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
-		"a kind left out":    {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
+		"a kind left out":    {func(c *Config) { c.Foundry.Connectors.Kinds = []string{"stripe"} }, "lacks"},
 		// Clay sends through the door alone, which an install hasn't.
 		"no Clay": {func(c *Config) {
-			c.Billing.Plans[0].Kinds = slices.DeleteFunc(slices.Clone(c.Billing.Plans[0].Kinds), func(k string) bool { return k == "clay" })
+			c.Foundry.Connectors.Kinds = slices.DeleteFunc(ConnectorKinds(), func(k string) bool { return k == "clay" })
 		}, ""},
 		"a load rate limit": {func(c *Config) { c.Foundry.Graph.LoadRateLimit = GraphLoadRateLimit{RequestsPerSecond: 1, Burst: 1} },
 			"no gateway to rate limit"},
@@ -291,8 +291,8 @@ func TestFoundryConnectorsValidate(t *testing.T) {
 	})
 	t.Run("accepts a current key and an optional previous key", func(t *testing.T) {
 		for _, c := range []ConnectorsConfig{
-			{CurrentKeyID: "k2", CurrentKey: key},
-			{CurrentKeyID: "k2", CurrentKey: key, PreviousKeyID: "k1", PreviousKey: key},
+			{CurrentKeyID: "k2", CurrentKey: key, Kinds: []string{"stripe"}},
+			{CurrentKeyID: "k2", CurrentKey: key, PreviousKeyID: "k1", PreviousKey: key, Kinds: ConnectorKinds()},
 		} {
 			if err := c.validate(); err != nil {
 				t.Fatalf("validate(%+v): %v", c, err)
@@ -309,8 +309,26 @@ func TestFoundryConnectorsValidate(t *testing.T) {
 		"only a previous key":           {PreviousKeyID: "k1", PreviousKey: key},
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {
-			if err := c.validate(); err == nil {
-				t.Fatal("validate succeeded, want error")
+			c.Kinds = []string{"stripe"}
+			if err := c.validate(); err == nil || contains(err.Error(), "kinds") {
+				t.Fatalf("validate = %v, want the keys refused", err)
+			}
+		})
+	}
+	// The deployment names what it offers: nothing turns on by itself, and a
+	// misspelt kind would be missing from the site with no word of why.
+	for name, tc := range map[string]struct {
+		kinds []string
+		want  string
+	}{
+		"no kinds":        {nil, "must name the connector kinds"},
+		"an unknown kind": {[]string{"stripe", "zendesk"}, `unknown connector kind "zendesk"`},
+		"a kind twice":    {[]string{"stripe", "mysql", "stripe"}, `"stripe" twice`},
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			err := (ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: key, Kinds: tc.kinds}).validate()
+			if err == nil || !contains(err.Error(), tc.want) {
+				t.Fatalf("validate = %v, want %q", err, tc.want)
 			}
 		})
 	}
@@ -505,7 +523,7 @@ func TestFoundryAuditRetention(t *testing.T) {
 	}
 	valid := Defaults()
 	valid.Foundry.AI.Default = helixClaude()
-	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	for name, tc := range map[string]struct {
 		retention time.Duration
 		ok        bool
@@ -933,10 +951,10 @@ func TestSlackLocal(t *testing.T) {
 		c := Defaults()
 		c.Host.Local = true
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		c.Read.Address = "127.0.0.1:50068"
 		plans := DefaultPlans()
-		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+		c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 		c.Foundry.Slack.Enabled = true
 		return c
 	}
@@ -1135,7 +1153,7 @@ func TestSlackRelayValidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := slackOn()
 			c.Foundry.Sync.DataBucket = "foundry-data"
-			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 			c.Foundry.Slack.Relay.Enabled = true
 			tc.mutate(&c.Foundry.Slack.Relay)
 			for _, roles := range []Roles{{API: true}, {SlackWorker: true}} {
@@ -1286,7 +1304,7 @@ func TestSlackFeedDefaults(t *testing.T) {
 	// Both on, the defaults pass every role.
 	c := slackOn()
 	c.Foundry.Sync.DataBucket = "foundry-data"
-	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = true, true
 	if err := c.Validate(every); err != nil {
 		t.Fatalf("defaults with both on: %v", err)
@@ -1397,7 +1415,7 @@ func TestSlackFeedValidate(t *testing.T) {
 			for _, mode := range []on{feed, follow, both} {
 				c := slackOn()
 				c.Foundry.Sync.DataBucket = "foundry-data"
-				c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+				c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 				c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = mode.feed, mode.follow
 				tc.mutate(&c.Foundry.Slack)
 				want := tc.want
@@ -1441,7 +1459,7 @@ func TestSlackFeedNeedsTheDataBucket(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := slackOn()
-			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+			c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 			c.Foundry.Slack.Feed.Enabled, c.Foundry.Slack.Follow.Enabled = tc.feed, tc.follow
 			c.Foundry.Sync.DataBucket = ""
 			if err := c.Validate(tc.roles); tc.want == "" && err != nil || tc.want != "" && (err == nil || !contains(err.Error(), tc.want)) {
@@ -1548,13 +1566,13 @@ func TestCaps(t *testing.T) {
 		c := Defaults()
 		c.Foundry.Agent.Enabled, c.Foundry.Automations.Enabled = true, true
 		c.Foundry.Sync.DataBucket = "foundry-data"
-		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+		c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 		c.Foundry.AI.Default = helixClaude()
 		if local {
 			c.Host.Local = true
 			c.Read.Address = "127.0.0.1:50068"
 			plans := DefaultPlans()
-			c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+			c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 		}
 		s.set(&c.Foundry, v)
 		return c.Validate(everywhere)
@@ -1711,10 +1729,10 @@ func TestGmail(t *testing.T) {
 	c := gmailOn()
 	c.Host.Local = true
 	c.Foundry.Sync.DataBucket = "foundry-data"
-	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Kinds: ConnectorKinds()}
 	c.Read.Address = "127.0.0.1:50068"
 	plans := DefaultPlans()
-	c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+	c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Sync: plans[len(plans)-1].Sync}}
 	if err := c.Validate(Roles{}); err == nil || !contains(err.Error(), "local mode reads no one's Gmail") {
 		t.Fatalf("Gmail on an install: %v", err)
 	}

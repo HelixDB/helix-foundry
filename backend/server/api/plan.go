@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -74,7 +73,7 @@ func (s *Service) ListFoundryPlans(_ context.Context, req *foundryv1.ListFoundry
 	for _, p := range s.foundryCatalog().Plans() {
 		resp.Plans = append(resp.Plans, &foundryv1.FoundryCatalogPlan{
 			Code: p.Code, DisplayName: p.DisplayName, Sold: p.Sold() && s.deps.Plans != nil,
-			Kinds: p.Kinds, Sync: syncRulesToProto(p.Sync),
+			Sync: syncRulesToProto(p.Sync),
 		})
 	}
 	return resp, nil
@@ -120,7 +119,7 @@ func (s *Service) foundryCatalog() *foundryplan.Catalog {
 	if s.deps.Catalog != nil {
 		return s.deps.Catalog
 	}
-	c, err := foundryplan.NewCatalog(foundryconfig.DefaultPlans(), nil)
+	c, err := foundryplan.NewCatalog(foundryconfig.DefaultPlans())
 	if err != nil {
 		panic(err) // the default catalog is valid by construction
 	}
@@ -137,31 +136,6 @@ func (s *Service) workspacePlan(ctx context.Context, workspaceID string) (*found
 		return nil, status.Errorf(codes.Unavailable, "read foundry plan: %v", err)
 	}
 	return current.Plan, nil
-}
-
-// requireKind refuses a kind the workspace's plan doesn't include, naming the
-// lowest plan that does.
-func (s *Service) requireKind(ctx context.Context, workspaceID string, kind connector.Kind) error {
-	var err error
-	if s.deps.Plans == nil {
-		if !s.foundryCatalog().Free().Includes(kind.Name()) {
-			err = &foundryplan.PlanRequiredError{Kind: kind.Name(), Plan: s.foundryCatalog().LowestWith(kind.Name())}
-		}
-	} else {
-		err = s.deps.Plans.RequireKind(ctx, workspaceID, kind.Name())
-	}
-	var required *foundryplan.PlanRequiredError
-	switch {
-	case errors.As(err, &required):
-		name := "a plan this installation does not sell"
-		if required.Plan != nil {
-			name = "Foundry " + required.Plan.DisplayName
-		}
-		return billingPrecondition(workspaceID, "FOUNDRY_PRO_REQUIRED", fmt.Sprintf("%s connectors need %s", kind.DisplayName(), name))
-	case err != nil:
-		return status.Errorf(codes.Unavailable, "read foundry plan: %v", err)
-	}
-	return nil
 }
 
 // requireLogCapture refuses database settings that read the log (CDC) on a

@@ -48,11 +48,7 @@ func newTableSyncs(t *testing.T, kind string, settings json.RawMessage, secret s
 	require.NoError(t, err)
 	require.NoError(t, db.CreateConnector(context.Background(), &model.Connector{ID: connectorID, WorkspaceID: ws, Kind: kind, Name: "Helpdesk",
 		Config: settings, SecretCiphertext: sealed, SecretKeyID: keyID, SecretHint: "…"}))
-	plans := config.DefaultPlans()
-	for i := range plans {
-		plans[i].Kinds = append(plans[i].Kinds, kind)
-	}
-	planCatalog, err := foundryplan.NewCatalog(plans, nil)
+	planCatalog, err := foundryplan.NewCatalog(config.DefaultPlans())
 	require.NoError(t, err)
 	bucket := &syncBucket{objects: map[string][]byte{}}
 	return tableSyncs{db: db, ws: ws, connector: connectorID, sealed: sealed, keyID: keyID, bucket: bucket, syncer: &syncer.Syncer{

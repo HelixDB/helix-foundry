@@ -305,10 +305,6 @@ type PlanReader interface {
 // API refuses checkout, cancel and resume.
 type Plans interface {
 	PlanReader
-	// RequireKind returns a *plan.PlanRequiredError unless the workspace's
-	// plan includes the connector kind. It fails closed, unless the free
-	// plan includes the kind.
-	RequireKind(ctx context.Context, workspaceID, kind string) error
 	// Checkout buys the plan with code; clientToken keys the charge, so a
 	// retried click is not a second purchase. Errors: plan.ErrPlanNotSold,
 	// plan.ErrNoCustomer, plan.ErrPromotionCode, plan.ErrDeclined and
