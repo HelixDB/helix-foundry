@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useInfiniteQuery,
@@ -10,6 +10,8 @@ import {
   Folder,
   MoreHorizontal,
   Pencil,
+  Settings2,
+  Shapes,
   Table2,
   Trash2,
 } from "lucide-react";
@@ -31,6 +33,7 @@ import {
   RelativeTime,
   Section,
   Select,
+  SkeletonText,
   SourceLogo,
   Tag,
   connectorLabel,
@@ -53,6 +56,7 @@ import {
   useSetsAfterSyncs,
 } from "./data-api";
 import { EventSourceForm } from "./event-source-form";
+import { AddToOntology, EventSourceSetup } from "./event-source-setup";
 import {
   EventSourceSend,
   EventSourceSendDialog,
@@ -75,10 +79,6 @@ import {
 import { useAccessCheck } from "../workspace/access-guard";
 import { errorText } from "../../api";
 
-// Set per stamp in next.config.ts: empty where API sources take pieces only
-// over the Helix MCP (prod, local mode).
-const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
-
 const crumbs = [{ label: "Connectors", to: paths.data() }];
 // As the connection page's sync history: four columns of one width.
 const COL = 170;
@@ -93,7 +93,9 @@ const COL = 170;
  * that failed shows why, with Resume. While it waits for pieces, or a sync
  * of it is live (a new text field's), it polls its sends and itself, so its
  * state moves on without a reload, and its set is read again as each sync
- * ends. ?token=new (the Helix MCP's token link) opens the send panel in a
+ * ends. While nothing has been sent to an API source the page is its setup
+ * (event-source-setup.tsx), and once it has records Add to an ontology
+ * drafts with them. ?token=new (the Helix MCP's token link) opens the send panel in a
  * dialog. Its text field (owners and admins choose it; members read it) makes
  * its newest pieces documents of its own set (Documents), which shows how
  * many it holds of how many, with a link into its folder of the Documents
@@ -128,7 +130,18 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
       ? listed.data?.pages[0]?.documents?.[0]
       : undefined;
   const [editing, setEditing] = useState(false),
+    [adding, setAdding] = useState(false),
+    // An API source nothing was sent to when the page opened is still being
+    // set up: undefined until its sends say. It stays so as its first
+    // records arrive, for the step after them.
+    [setup, setSetup] = useState<boolean | undefined>(
+      c.kind === "events" ? undefined : false,
+    ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null);
+  useEffect(() => {
+    if (setup === undefined && !sends.isPending)
+      setSetup(state?.type === "empty");
+  }, [setup, sends.isPending]);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
   const tokenDialog = params.get("token") === "new",
@@ -188,29 +201,41 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                   : "Couldn’t read its sends"}
             </span>
             {last && (
-              <RelativeTime value={last} prefix="Last piece received " />
+              <RelativeTime value={last} prefix="Last record received " />
             )}
           </>
         }
         actions={
-          manage && (
-            <DropdownMenu
-              label={`${noun} actions`}
-              align="end"
-              trigger={<MoreHorizontal size={16} aria-hidden />}
-            >
-              <MenuItem icon={Pencil} onSelect={() => setEditing(true)}>
-                Edit {noun}
-              </MenuItem>
-              <MenuItem
-                icon={Trash2}
-                danger
-                onSelect={() => setDeleting("confirm")}
+          <>
+            {manage && setup === false && state?.type === "synced" && (
+              <Button icon={Shapes} onClick={() => setAdding(true)}>
+                Add to an ontology
+              </Button>
+            )}
+            {manage && (
+              <DropdownMenu
+                label={`${noun} actions`}
+                align="end"
+                trigger={<MoreHorizontal size={16} aria-hidden />}
               >
-                Delete {noun}
-              </MenuItem>
-            </DropdownMenu>
-          )
+                {setup && (
+                  <MenuItem icon={Settings2} onSelect={() => setSetup(false)}>
+                    Show its details
+                  </MenuItem>
+                )}
+                <MenuItem icon={Pencil} onSelect={() => setEditing(true)}>
+                  Edit {noun}
+                </MenuItem>
+                <MenuItem
+                  icon={Trash2}
+                  danger
+                  onSelect={() => setDeleting("confirm")}
+                >
+                  Delete {noun}
+                </MenuItem>
+              </DropdownMenu>
+            )}
+          </>
         }
       />
       <RefreshFailed query={sends} />
@@ -235,248 +260,266 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
           )}
         </div>
       )}
-      <div className="dc-connection-grid">
-        <Panel title="Recent sends" padded={false}>
-          <DataGrid<FoundryEventBatch>
-            label="Recent sends"
-            typeIcons={false}
-            loading={sends.isPending}
-            rows={batches}
-            getRowKey={(b) => b.id}
-            maxHeight={360}
-            emptyText={
-              sends.error && !sends.data
-                ? `Couldn’t load its sends. ${errorText(sends.error)}`
-                : "Nothing sent yet."
-            }
-            columns={[
-              {
-                key: "createdAt",
-                label: "Received",
-                type: "timestamp",
-                width: COL,
-                render: (b) => (
-                  <span className="dc-clip">
-                    {b.createdAt ? (
-                      <RelativeTime value={b.createdAt} />
-                    ) : (
-                      <NoValue />
-                    )}
-                  </span>
-                ),
-              },
-              {
-                key: "pieces",
-                label: "Pieces",
-                type: "integer",
-                width: COL,
-                render: (b) => formatNumber(b.pieces || 0),
-              },
-              {
-                key: "bytes",
-                label: "Size",
-                width: COL,
-                sortValue: (b) => Number(b.bytes || 0),
-                render: (b) => formatBytes(b.bytes),
-              },
-              {
-                key: "synced",
-                label: "Table",
-                width: COL,
-                render: (b) => (b.synced ? "Synced" : "Arriving"),
-              },
-            ]}
-          />
-        </Panel>
-        <Panel title="Details">
-          <KeyValue
-            items={[
-              { label: "Connector", value: connectorLabel(c.kind) },
-              { label: "Description", value: description },
-              {
-                label: "Text field",
-                value: textField ? (
-                  <span className="hf-mono">{textField}</span>
-                ) : (
-                  "None"
-                ),
-              },
-              ...(spend
-                ? [
-                    {
-                      label: "Extraction",
-                      value: (
-                        <span
-                          className={
-                            spend.level === "room"
-                              ? undefined
-                              : "dc-capacity-warn"
-                          }
-                        >
-                          {spend.text}
-                        </span>
-                      ),
-                      hint:
-                        spend.level === "paused"
-                          ? `Paused until ${spend.until}: its syncs add no new pieces as documents until then, so ontologies keep the pieces they have.`
-                          : spend.level === "warn"
-                            ? "Once it is spent, its syncs add no new pieces as documents until next month."
-                            : "Extracting its pieces as they arrive and at refreshes, for every ontology that reads them. A load a person starts spends its own budget.",
-                    },
-                  ]
-                : []),
-              {
-                label: "Capacity",
-                value: capacity && (
-                  <span
-                    className={capacity.warn ? "dc-capacity-warn" : undefined}
-                  >
-                    {capacity.text}
-                  </span>
-                ),
-                hint: capacity?.warn
-                  ? "Once it is full, sends are refused: send new pieces to a new API source before then."
-                  : undefined,
-              },
-              {
-                label: "Created",
-                value: c.createdAt && formatDate(c.createdAt),
-              },
-            ]}
-          />
-        </Panel>
-      </div>
-      <Section
-        title="Fields"
-        id="es-fields"
-        description="The top-level keys its pieces have carried, each with the JSON type it first had. A field keeps its first type."
-      >
-        {fields.length ? (
-          <DataGrid
-            label="Fields"
-            rows={fields}
-            getRowKey={(f) => f.name}
-            maxHeight={320}
-            columns={[
-              {
-                key: "name",
-                label: "Field",
-                width: 260,
-                render: (f) => <span className="hf-mono">{f.name}</span>,
-              },
-              {
-                key: "type",
-                label: "Type",
-                width: 200,
-                render: (f) =>
-                  !f.type || f.type === "null" ? "null so far" : f.type,
-              },
-            ]}
-          />
-        ) : (
-          <EmptyState
-            size="sm"
-            icon={Braces}
-            title="No fields yet"
-            text="Its fields are learned from the pieces sent to it."
-          />
-        )}
-      </Section>
-      <Section
-        title="Table"
-        id="es-table"
-        description="Its pieces, one row per id: a later piece with the same id replaces the earlier one."
-      >
-        {table ? (
-          <ul className="dc-dataset-list" aria-label="Synced tables">
-            <li>
-              <Link to={paths.syncedTable(c.id, table.name)}>
-                <Table2 size={15} aria-hidden />
-                <strong className="ds-name" title={table.name}>
-                  {table.name}
-                </strong>
-                <span className="dc-dataset-meta">
-                  {plural(Number(table.rowCount || 0), "row")} ·{" "}
-                  {plural((table.columns || []).length, "column")}
-                </span>
-                <span className="dc-dataset-meta">Key id</span>
-              </Link>
-            </li>
-          </ul>
-        ) : (
-          <EmptyState
-            size="sm"
-            icon={Table2}
-            title="No table yet"
-            text="Its table appears with the first sync, about a minute after the first pieces arrive."
-          />
-        )}
-      </Section>
-      <Section
-        title="Documents"
-        id="es-documents"
-        description="With a text field, its newest pieces are Markdown documents of a set of its own, which ontologies read by entity extraction. Extracting them as they arrive is about 1 cent a piece for each ontology, within the API source’s allowance for the month."
-      >
-        <div className="dc-event-documents">
-          {manage && <EventSourceTextField source={c} />}
-          {pieces ? (
-            <ul className="dt-sets" aria-label="Document sets">
-              <li aria-label={piecesLabel}>
-                <Folder size={16} className="dt-icon" aria-hidden />
-                <span className="dt-set-text">
-                  <strong>
-                    {newest ? (
-                      <Link
-                        to={paths.dataDocument(newest.id)}
-                        title="Its newest piece, in its folder of the Documents panel"
-                      >
-                        {piecesLabel}
-                      </Link>
-                    ) : (
-                      piecesLabel
-                    )}
-                  </strong>
-                  <span>
-                    {setHolding(pieces)} pieces ·{" "}
-                    {readersText(piecesLabel, readers, ontologyName)}
-                  </span>
-                </span>
-                <Tag tone={readers.length ? "success" : "neutral"}>
-                  {readers.length
-                    ? `Read by ${readers.length === 1 ? ontologyName(readers[0]!.ontologyId) : plural(readers.length, "ontology", "ontologies")}`
-                    : "Not read"}
-                </Tag>
-              </li>
-            </ul>
-          ) : (
-            <EmptyState
-              size="sm"
-              icon={Folder}
-              title={textField ? "No documents yet" : "No text field"}
-              text={
-                textField
-                  ? "Its pieces become documents at its next sync."
-                  : manage
-                    ? "Choose the field that holds each piece’s text, and its newest pieces become documents."
-                    : "An owner or admin of the workspace chooses the field that holds each piece’s text."
-              }
-            />
-          )}
+      {setup === undefined ? (
+        <SkeletonText lines={6} />
+      ) : setup ? (
+        <div className="dc-connect-page">
+          <EventSourceSetup source={c} draft onDone={() => setSetup(false)} />
         </div>
-      </Section>
-      <Section
-        title="Send pieces"
-        id="es-send"
-        description={
-          c.kind === "clay"
-            ? "A Clay table’s HTTP API column sends each row as a piece, with a send token as its bearer. Anyone who can send can replace a piece by its id."
-            : OVER_HTTP
-              ? "Apps and agents send pieces over HTTP or the Helix MCP, with a send token as their bearer, or over the MCP signed in as an owner or admin. Anyone who can send can replace a piece by its id."
-              : "Apps and agents send pieces over the Helix MCP, with a send token as their bearer or signed in as an owner or admin. Anyone who can send can replace a piece by its id."
-        }
-      >
-        <EventSourceSend source={c} />
-      </Section>
+      ) : (
+        <>
+          <div className="dc-connection-grid">
+            <Panel title="Recent sends" padded={false}>
+              <DataGrid<FoundryEventBatch>
+                label="Recent sends"
+                typeIcons={false}
+                loading={sends.isPending}
+                rows={batches}
+                getRowKey={(b) => b.id}
+                maxHeight={360}
+                emptyText={
+                  sends.error && !sends.data
+                    ? `Couldn’t load its sends. ${errorText(sends.error)}`
+                    : "Nothing sent yet."
+                }
+                columns={[
+                  {
+                    key: "createdAt",
+                    label: "Received",
+                    type: "timestamp",
+                    width: COL,
+                    render: (b) => (
+                      <span className="dc-clip">
+                        {b.createdAt ? (
+                          <RelativeTime value={b.createdAt} />
+                        ) : (
+                          <NoValue />
+                        )}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "pieces",
+                    label: "Records",
+                    type: "integer",
+                    width: COL,
+                    render: (b) => formatNumber(b.pieces || 0),
+                  },
+                  {
+                    key: "bytes",
+                    label: "Size",
+                    width: COL,
+                    sortValue: (b) => Number(b.bytes || 0),
+                    render: (b) => formatBytes(b.bytes),
+                  },
+                  {
+                    key: "synced",
+                    label: "Table",
+                    width: COL,
+                    render: (b) => (b.synced ? "Synced" : "Arriving"),
+                  },
+                ]}
+              />
+            </Panel>
+            <Panel title="Details">
+              <KeyValue
+                items={[
+                  { label: "Connector", value: connectorLabel(c.kind) },
+                  { label: "Description", value: description },
+                  {
+                    label: "Text field",
+                    value: textField ? (
+                      <span className="hf-mono">{textField}</span>
+                    ) : (
+                      "None"
+                    ),
+                  },
+                  ...(spend
+                    ? [
+                        {
+                          label: "Extraction",
+                          value: (
+                            <span
+                              className={
+                                spend.level === "room"
+                                  ? undefined
+                                  : "dc-capacity-warn"
+                              }
+                            >
+                              {spend.text}
+                            </span>
+                          ),
+                          hint:
+                            spend.level === "paused"
+                              ? `Paused until ${spend.until}: its syncs add no new records as documents until then, so ontologies keep the records they have.`
+                              : spend.level === "warn"
+                                ? "Once it is spent, its syncs add no new records as documents until next month."
+                                : "Extracting its records as they arrive and at refreshes, for every ontology that reads them. A load a person starts spends its own budget.",
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Capacity",
+                    value: capacity && (
+                      <span
+                        className={
+                          capacity.warn ? "dc-capacity-warn" : undefined
+                        }
+                      >
+                        {capacity.text}
+                      </span>
+                    ),
+                    hint: capacity?.warn
+                      ? "Once it is full, sends are refused: send new records to a new API source before then."
+                      : undefined,
+                  },
+                  {
+                    label: "Created",
+                    value: c.createdAt && formatDate(c.createdAt),
+                  },
+                ]}
+              />
+            </Panel>
+          </div>
+          <Section
+            title="Fields"
+            id="es-fields"
+            description="The top-level keys its records have carried, each with the JSON type it first had. A field keeps its first type."
+          >
+            {fields.length ? (
+              <DataGrid
+                label="Fields"
+                rows={fields}
+                getRowKey={(f) => f.name}
+                maxHeight={320}
+                columns={[
+                  {
+                    key: "name",
+                    label: "Field",
+                    width: 260,
+                    render: (f) => <span className="hf-mono">{f.name}</span>,
+                  },
+                  {
+                    key: "type",
+                    label: "Type",
+                    width: 200,
+                    render: (f) =>
+                      !f.type || f.type === "null" ? "null so far" : f.type,
+                  },
+                ]}
+              />
+            ) : (
+              <EmptyState
+                size="sm"
+                icon={Braces}
+                title="No fields yet"
+                text="Its fields are learned from the records sent to it."
+              />
+            )}
+          </Section>
+          <Section
+            title="Table"
+            id="es-table"
+            description="Its records, one row per id: a later record with the same id replaces the earlier one."
+          >
+            {table ? (
+              <ul className="dc-dataset-list" aria-label="Synced tables">
+                <li>
+                  <Link to={paths.syncedTable(c.id, table.name)}>
+                    <Table2 size={15} aria-hidden />
+                    <strong className="ds-name" title={table.name}>
+                      {table.name}
+                    </strong>
+                    <span className="dc-dataset-meta">
+                      {plural(Number(table.rowCount || 0), "row")} ·{" "}
+                      {plural((table.columns || []).length, "column")}
+                    </span>
+                    <span className="dc-dataset-meta">Key id</span>
+                  </Link>
+                </li>
+              </ul>
+            ) : (
+              <EmptyState
+                size="sm"
+                icon={Table2}
+                title="No table yet"
+                text="Its table appears with the first sync, about a minute after the first records arrive."
+              />
+            )}
+          </Section>
+          <Section
+            title="Documents"
+            id="es-documents"
+            description="With a text field, its newest records are Markdown documents of a set of its own, which ontologies read by entity extraction. Extracting them as they arrive is about 1 cent a record for each ontology, within the API source’s allowance for the month."
+          >
+            <div className="dc-event-documents">
+              {manage && <EventSourceTextField source={c} />}
+              {pieces ? (
+                <ul className="dt-sets" aria-label="Document sets">
+                  <li aria-label={piecesLabel}>
+                    <Folder size={16} className="dt-icon" aria-hidden />
+                    <span className="dt-set-text">
+                      <strong>
+                        {newest ? (
+                          <Link
+                            to={paths.dataDocument(newest.id)}
+                            title="Its newest record, in its folder of the Documents panel"
+                          >
+                            {piecesLabel}
+                          </Link>
+                        ) : (
+                          piecesLabel
+                        )}
+                      </strong>
+                      <span>
+                        {setHolding(pieces)} records ·{" "}
+                        {readersText(piecesLabel, readers, ontologyName)}
+                      </span>
+                    </span>
+                    <Tag tone={readers.length ? "success" : "neutral"}>
+                      {readers.length
+                        ? `Read by ${readers.length === 1 ? ontologyName(readers[0]!.ontologyId) : plural(readers.length, "ontology", "ontologies")}`
+                        : "Not read"}
+                    </Tag>
+                  </li>
+                </ul>
+              ) : (
+                <EmptyState
+                  size="sm"
+                  icon={Folder}
+                  title={textField ? "No documents yet" : "No text field"}
+                  text={
+                    textField
+                      ? "Its records become documents at its next sync."
+                      : manage
+                        ? "Choose the field that holds each record’s text, and its newest records become documents."
+                        : "An owner or admin of the workspace chooses the field that holds each record’s text."
+                  }
+                />
+              )}
+            </div>
+          </Section>
+          <Section
+            title="Send records"
+            id="es-send"
+            description={
+              c.kind === "clay"
+                ? "A Clay table’s HTTP API column sends each row as a record, with an API key as its bearer. Anyone who can send can replace a record by its id."
+                : "From your server, with an API key. A record sent again with the same id replaces it."
+            }
+          >
+            <EventSourceSend source={c} />
+          </Section>
+        </>
+      )}
+      {adding && (
+        <Dialog
+          title={`Add ${name} to an ontology`}
+          onClose={() => setAdding(false)}
+        >
+          <AddToOntology source={c} />
+        </Dialog>
+      )}
       {editing && (
         <Dialog
           title={`Edit ${name}`}
@@ -501,7 +544,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
       {deleting && (
         <ConfirmDialog
           title={`Delete “${name}”?`}
-          description="Deletes its pieces and their documents, and revokes its tokens."
+          description="Deletes its records and their documents, and revokes its API keys."
           confirmLabel={`Delete ${noun}`}
           permanent
           tone="danger"
@@ -623,8 +666,8 @@ export function EventSourceTextField({
             ]}
           />
           <small className="muted">
-            The top-level field holding each piece’s text. Once chosen, later
-            pieces must send it as a string.
+            The top-level field holding each record’s text. Once chosen, later
+            records must send it as a string.
           </small>
         </label>
         {choice === OTHER && (
@@ -641,7 +684,7 @@ export function EventSourceTextField({
             />
             <small className="muted">
               {(typed && problem) ||
-                "A field its pieces haven’t carried yet, which they must then send as a string."}
+                "A field its records haven’t carried yet, which they must then send as a string."}
             </small>
           </label>
         )}

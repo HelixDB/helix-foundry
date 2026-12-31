@@ -66,6 +66,7 @@ import {
   companyDomain,
   companyFlow,
   databaseChoices,
+  eventSourceLinks,
   databasePlan,
   isNoSubscription,
   newDatabase,
@@ -369,14 +370,21 @@ export function NewOntologyPage() {
   // Onboarding asks how to start until the user picks Set up here, or a
   // link (a step, a connector's form, an API source's token) says so.
   const [own, setOwn] = useState(() =>
-      ["step", "add", "event_source", "sign_in", "connected"].some((k) =>
-        params.has(k),
-      ),
+      [
+        "step",
+        "add",
+        "event_source",
+        "add_event_source",
+        "sign_in",
+        "connected",
+      ].some((k) => params.has(k)),
     ),
     [adding, setAdding] = useState(() => params.get("add")),
     // The sign-in an agent's link names, for its form.
     [signIn] = useState(() => params.get("sign_in")),
     // The API source a token link opens the send panel of.
+    // The API source its own setup starts an ontology from.
+    [adds] = useState(() => eventSourceLinks(params.get("add_event_source"))),
     [sending, setSending] = useState(() =>
       params.get("token") === "new" ? params.get("event_source") : null,
     );
@@ -384,6 +392,7 @@ export function NewOntologyPage() {
     const read = [
       "add",
       "event_source",
+      "add_event_source",
       "token",
       "sign_in",
       "connected",
@@ -463,13 +472,15 @@ export function NewOntologyPage() {
     // here does (every synced one, when none was chosen, includes it).
     [chosen, setChosen] = useState<Set<string> | null>(() => {
       const connected = params.get("connected");
+      // Started from an API source, it reads that alone until told more.
+      if (adds.length && !saved.connectorIds) return new Set();
       return (
         saved.connectorIds &&
         new Set([...saved.connectorIds, ...(connected ? [connected] : [])])
       );
     }),
     [chosenEvents, setChosenEvents] = useState<EventChoices | null>(
-      () => new Map(saved.eventSources),
+      () => new Map([...saved.eventSources, ...adds]),
     ),
     [chosenSets, setChosenSets] = useState<Set<string> | null>(
       new Set(saved.setIds),

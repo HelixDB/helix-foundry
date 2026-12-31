@@ -229,7 +229,7 @@ export const gatewaySettings = (url: string, connectorId: string) => ({
     null,
     2,
   ),
-  secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+  secrets: "SP_MCP_FOUNDRY_TOKEN=<API key>",
   host: url.replace(/^[a-z]+:\/\//i, "").replace(/[/?#].*$/, ""),
 });
 /** The kinds that share the database form and config (host, port, password). */
@@ -1277,12 +1277,12 @@ export function eventSourceState(
 export function eventSourceLine(s: EventSourceState, now = Date.now()) {
   switch (s.type) {
     case "empty":
-      return "Waiting for its first pieces";
+      return "Waiting for its first records";
     case "received":
-      return `${plural(s.pieces, "piece")} received; its first sync is about a minute away`;
+      return `${plural(s.pieces, "record")} received; its first sync is about a minute away`;
     case "synced":
       return [
-        plural(s.rows, "piece"),
+        plural(s.rows, "record"),
         s.syncedAt && `synced ${formatRelative(s.syncedAt, now)}`,
         s.arriving > 0 && `${formatNumber(s.arriving)} more arriving`,
       ]
@@ -1342,7 +1342,7 @@ export function eventCapacity(
   return {
     percent,
     warn: percent >= EVENT_CAPACITY_WARNING,
-    text: `${percent}% full: ${formatNumber(rows)} of ${formatNumber(maxRows)} pieces, ${size(bytes)} of ${size(maxBytes)} ${SIZE_UNITS[unit]}`,
+    text: `${percent}% full: ${formatNumber(rows)} of ${formatNumber(maxRows)} records, ${size(bytes)} of ${size(maxBytes)} ${SIZE_UNITS[unit]}`,
   };
 }
 
@@ -1402,11 +1402,31 @@ const PIECE_COLUMNS = ["id", "received_at", "occurred_at"];
 const MAX_FIELD_NAME_BYTES = 64;
 
 /**
+ * Why `name` can't be a field of a record, or undefined when it can,
+ * checked as the WFE checks it (events.ValidFieldName): 1 to 64 bytes of
+ * UTF-8, no control character or backtick, and not a column every record
+ * has (id, received_at, occurred_at).
+ *
+ * @example
+ * fieldNameProblem("a`b"); // "A field’s name has no backticks."
+ */
+export function fieldNameProblem(name: string): string | undefined {
+  const size = utf8.encode(name).length;
+  if (size < 1 || size > MAX_FIELD_NAME_BYTES)
+    return `A field’s name is 1 to ${MAX_FIELD_NAME_BYTES} bytes; this one is ${size}.`;
+  // Go's unicode.IsControl: C0, DEL and C1.
+  if (/\p{Cc}/u.test(name)) return "A field’s name has no control characters.";
+  if (name.includes("`")) return "A field’s name has no backticks.";
+  return PIECE_COLUMNS.includes(name)
+    ? `${name} is a column of every record, not a field of its data.`
+    : undefined;
+}
+
+/**
  * Why `name` can't be an API source's text field, or undefined when it can,
- * checked as the WFE checks it (events.ValidFieldName, then
- * Schema.WithText): 1 to 64 bytes of UTF-8, no control character or
- * backtick, not a column every piece has (id, received_at, occurred_at),
- * and not a field `fields` hold as anything but a string or null. A field
+ * checked as the WFE checks it: a field's name (fieldNameProblem), and
+ * (Schema.WithText) not one `fields` hold as anything but a string or null.
+ * A field
  * no piece has carried yet is one, which it then locks as a string. The WFE
  * alone refuses a new field past the 200 a source may have. "" is no name:
  * choosing none clears the text field, and is never checked.
@@ -1419,15 +1439,9 @@ export function textFieldProblem(
   name: string,
   fields: readonly EventSourceField[] = [],
 ): string | undefined {
-  const size = utf8.encode(name).length,
-    held = fields.find((f) => f.name === name)?.type;
-  if (size < 1 || size > MAX_FIELD_NAME_BYTES)
-    return `A field’s name is 1 to ${MAX_FIELD_NAME_BYTES} bytes; this one is ${size}.`;
-  // Go's unicode.IsControl: C0, DEL and C1.
-  if (/\p{Cc}/u.test(name)) return "A field’s name has no control characters.";
-  if (name.includes("`")) return "A field’s name has no backticks.";
-  if (PIECE_COLUMNS.includes(name))
-    return `${name} is a column of every piece, not a field of its data.`;
+  const held = fields.find((f) => f.name === name)?.type,
+    problem = fieldNameProblem(name);
+  if (problem) return problem;
   return held && held !== "string" && held !== "null"
     ? `A text field holds strings; this API source holds ${name} as ${/^[aeiou]/.test(held) ? "an" : "a"} ${held}.`
     : undefined;
@@ -1473,15 +1487,15 @@ export function textFieldConfirm(
   if (!next)
     return {
       title: `Stop using ${held} as the text field?`,
-      text: `Foundry removes this API source’s pieces as documents at its next sync.${read}`,
+      text: `Foundry removes this API source’s records as documents at its next sync.${read}`,
       action: "Clear text field",
     };
   return {
     title: `Use ${next} as the text field?`,
     text:
       spend?.level === "paused"
-        ? `Foundry re-reads this API source’s newest ${max} pieces. Its extraction is paused until ${spend.until}, so ontologies read the new text from then, or from a load a person starts.${read}`
-        : `Foundry re-reads this API source’s newest ${max} pieces. Extracting them comes out of its ${usd} for the month.${read}`,
+        ? `Foundry re-reads this API source’s newest ${max} records. Its extraction is paused until ${spend.until}, so ontologies read the new text from then, or from a load a person starts.${read}`
+        : `Foundry re-reads this API source’s newest ${max} records. Extracting them comes out of its ${usd} for the month.${read}`,
     action: "Save text field",
   };
 }
@@ -1864,7 +1878,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   [
     "events",
     "API source",
-    "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
+    "Push records from your agent, over the Helix MCP.",
     "agent",
   ],
 ].flatMap(([kind, title, description, group]): CatalogEntry[] => {
@@ -1957,7 +1971,7 @@ export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
 export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
   // events-only: a Clay source's tile says Clay sends it, never HTTP.
   entry.kind === "events" && overHttp
-    ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
+    ? "Push JSON from your own app into Foundry."
     : entry.description;
 
 /** A kind the workspace may add: its catalog entry, and whether its plan includes it. */

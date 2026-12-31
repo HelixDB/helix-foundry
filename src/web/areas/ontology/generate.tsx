@@ -84,7 +84,8 @@ import { useSampleOntology } from "./use-sample-ontology";
 // drafts the routes that say what they fill. An API source's own set is
 // never among them: the API sources start the same way
 // (startingEventSources), a link's (`event_sources=`, none for none), else
-// those the current version's generation read, through mappings (its
+// those the current version's generation read (and, beside either, the one a
+// source's setup adds, `add_event_source=`), through mappings (its
 // tables) or by extraction (its sets), once the connectors, the sets, the
 // version and its generation have loaded. A generation that can't be read
 // starts with none. Connecting by signing in leaves the page: its callback
@@ -183,6 +184,7 @@ export function GeneratePage() {
           (eventsPrefill === null && drafted.data?.generation) || undefined,
           connectors.data!.connectors || [],
           sets.data!,
+          params.get("add_event_source"),
         ),
       );
   }, [eventsLoaded]);
