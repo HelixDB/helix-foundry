@@ -24,9 +24,9 @@ import (
 // local install's slots all run its one workspace's) never spend past the
 // month together, and none stops short for money another holds and doesn't
 // spend. A grant still counts what its Extract has recorded of it, so the
-// wait is conservative. It is per process: hosted replicas of one workspace
-// can still each spend up to what the month leaves. Its zero value holds
-// none.
+// wait is conservative. It is per process: a workspace whose loads run on
+// several workers at once can pass its month, by what each but one of them was
+// granted. Its zero value holds none.
 type monthGrants struct {
 	mu   sync.Mutex
 	held map[string]int64
