@@ -1,0 +1,18 @@
+/* A prepared setup's sources to connect first (./prepared.tsx), in the
+   connectors' rows (ontology.css). */
+.on-start-with {
+  gap: 12px;
+}
+.on-start-with .on-connector-text {
+  flex: 1;
+}
+.on-start-with .on-set-icon {
+  display: grid;
+  place-items: center;
+}
+.on-start-with-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
