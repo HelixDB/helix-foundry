@@ -123,6 +123,9 @@ const (
 	// NotRunMailCalls is a search or read of Gmail past a turn's
 	// maxMailSearchesPerTurn or maxMailReadsPerTurn.
 	NotRunMailCalls NotRunReason = "mail_calls"
+	// NotRunApproval is a read of Gmail that Google asks the person about
+	// first, and a question of the turn's own in the reply that made one.
+	NotRunApproval NotRunReason = "approval"
 )
 
 // ActionCard is an action the agent prepared, for its person to run or
