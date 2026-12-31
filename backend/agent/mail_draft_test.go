@@ -204,6 +204,8 @@ func TestANewEmailIsKeptNowhereElse(t *testing.T) {
 		"a to that isn't a list":           {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, `{"to":{"canary-draft-to":"x"},"body":"canary-draft-body"}`), say("Sorry.")}, stop: StopAnswered},
 		"ids that aren't":                  {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, `{"draft_id":"canary-draft-body","thread_id":"canary-draft-why","body":"canary-draft-body"}`), say("Sorry.")}, stop: StopAnswered},
 		"no one it could go to":            {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, `{"to":["canary-draft-to"],"subject":"canary-draft-subject","body":"canary-draft-body"}`), say("Sorry.")}, stop: StopAnswered},
+		"refused, then thought over":       {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, `{"to":["canary-draft-to"],"body":"canary-draft-body"}`), pondered("Sorry.")}, stop: StopAnswered},
+		"cut off, then thought over":       {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, newDraft[:60]), pondered("Sorry.")}, stop: StopAnswered},
 		"a store that's away, quoting it":  {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, newDraft), say("Sorry.")}, stop: StopAnswered, mutate: func(h *harness) { h.db.draftErr = errors.New("insert canary-draft-body") }},
 		"a provider that quotes it, later": {steps: [][]llm.Chunk{thinking("toolu_1", toolMailDraft, `{"to":["canary-draft-to"],"body":"canary-draft-body"}`)}, err: true, mutate: func(h *harness) { h.runner.Models = quotesAt(h, 1) }},
 	} {
@@ -229,6 +231,11 @@ func TestANewEmailIsKeptNowhereElse(t *testing.T) {
 			holdsNoDraft(t, "the log", lines.String())
 		})
 	}
+}
+
+// pondered is a reply of words after reasoning on the draft before it.
+func pondered(words string) []llm.Chunk {
+	return append([]llm.Chunk{llm.Reasoning{Writer: "w", Signature: "sig", Text: "canary-thought canary-draft-body"}}, say(words)...)
 }
 
 // quotesAt is the harness's model, whose call n fails quoting the draft.

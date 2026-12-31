@@ -522,6 +522,9 @@ type turnRun struct {
 	// marked is that the thread read its person's Gmail, in this turn or one
 	// before, or is about to: nothing but mailThreadTools runs.
 	marked atomic.Bool
+	// drafting is that the model wrote an email in this attempt, kept or
+	// refused: it has the words before it from then on.
+	drafting bool
 	// taken is that this attempt took its person's answers to Google, and
 	// ending that it began the write that ends the turn (onceTaken).
 	taken, ending bool
@@ -984,11 +987,13 @@ func (t *turnRun) loop(ctx context.Context) error {
 		if stop == StopRefused {
 			return t.refused(ctx, streamed)
 		}
+		drafts := func(u llm.ToolUse) bool { return u.Name == toolMailDraft }
+		t.drafting = t.drafting || slices.ContainsFunc(toolUses(answer), drafts) || slices.ContainsFunc(dropped, drafts)
 		empty := saysNothing(answer)
 		if !empty {
 			answer = t.named(answer)
 			t.ending = len(toolUses(answer)) == 0
-			if err := t.commit(ctx, t.kept(answer, dropped), answer); err != nil {
+			if err := t.commit(ctx, t.kept(answer), answer); err != nil {
 				return err
 			}
 		}

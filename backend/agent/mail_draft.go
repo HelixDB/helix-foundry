@@ -30,7 +30,8 @@ import (
 // The words are kept in that row and nowhere else. The transcript and the
 // event keep the call's ids alone (keptDraftInput); a later turn is shown the
 // open drafts as they stand, in memory (showDrafts); and the reasoning of a
-// reply that wrote one, or was shown one, isn't kept (turnRun.kept).
+// reply that wrote one, or came after one was written or shown, isn't kept
+// (turnRun.kept).
 
 // toolMailDraft writes an email for the turn's person to send.
 const toolMailDraft = "helix_foundry_gmail_draft"
@@ -296,17 +297,15 @@ func keptDraftInput(input json.RawMessage) json.RawMessage {
 
 // kept is a reply as the transcript keeps it: a draft call by its ids, and
 // without the reasoning that followed a read of mail, or that may hold a
-// draft's words, dropped calls' too.
-func (t *turnRun) kept(answer llm.Message, dropped []llm.ToolUse) llm.Message {
-	drafts := func(u llm.ToolUse) bool { return u.Name == toolMailDraft }
+// draft's words.
+func (t *turnRun) kept(answer llm.Message) llm.Message {
 	reader, ok := t.mail.(*mailReader)
-	private := t.marked.Load() || ok && reader.drafts != nil && reader.drafts.shown || slices.ContainsFunc(toolUses(answer), drafts) || slices.ContainsFunc(dropped, drafts)
-	if !private {
+	if !t.marked.Load() && !t.drafting && (!ok || reader.drafts == nil || !reader.drafts.shown) {
 		return answer
 	}
 	out := unreasoned(answer)
 	for i, b := range out.Content {
-		if use, ok := b.(llm.ToolUse); ok && drafts(use) {
+		if use, ok := b.(llm.ToolUse); ok && use.Name == toolMailDraft {
 			use.Input = keptDraftInput(use.Input)
 			out.Content[i] = use
 		}
