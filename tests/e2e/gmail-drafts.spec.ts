@@ -586,11 +586,13 @@ test("signing in again only to read works with sending off, and another account'
   await start(page);
   const card = await drafted(page, REPLY);
   await allowSending(page, card);
-  await body(card).fill("Hi Maya,\n\nNot yet.");
-  expect(await kept(page)).toContain("Not yet.");
   await mock.configure({ gmailSend: false, gmailRevoked: true });
   await say(page, "Search my email for the renewal");
   await expect(log(page)).toContainText("Google ended your sign-in");
+  // Edited since any message took it.
+  await expect(send(card)).toBeVisible();
+  await body(card).fill("Hi Maya,\n\nNot yet.");
+  expect(await kept(page)).toContain("Not yet.");
   await page.goto("/data/gmail");
   await page.getByRole("button", { name: "Sign in again" }).click();
   await page.waitForURL(/\/mock\/google\/authorize\?/);
