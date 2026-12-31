@@ -23,6 +23,7 @@ import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
 import { connectorKindsQuery, connectorsQuery, signInQuery } from "./data-api";
 import { EventSourceForm } from "./event-source-form";
+import { EventSourceSetup } from "./event-source-setup";
 import { GATEWAY_URL, GatewaySourceForm } from "./gateway-source";
 import {
   DATABASE_PROVIDERS,
@@ -288,8 +289,8 @@ export function ConnectorPicker({
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
  * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on, and
  * `provider` a hosted database's engine's with its guide (a choice of its
- * engines the WFE offers above it). An event source's form (an API
- * source's, or a Clay source's with Clay's steps) asks for no credential.
+ * engines the WFE offers above it). An API source's setup and a
+ * Clay source's form (with Clay's steps) ask for no credential.
  * `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
@@ -303,6 +304,7 @@ export function KindForm({
   onKind,
   onUnbind,
   returnPath,
+  draft = false,
   onCreated,
   onDone,
 }: {
@@ -313,6 +315,9 @@ export function KindForm({
   onKind: (kind: ConnectorKindName) => void;
   onUnbind: () => void;
   returnPath?: string;
+  // Whether an API source's setup ends with adding it to an ontology: a page
+  // that chooses it itself (the wizard, Generate) leaves that out.
+  draft?: boolean;
   onCreated?: (connector: Connector) => void;
   onDone: (connector: Connector, message: string) => void | Promise<void>;
 }) {
@@ -395,12 +400,10 @@ export function KindForm({
       </>
     );
   if (isEventSource(kind))
-    return (
-      <EventSourceForm
-        clay={kind === "clay"}
-        onCreated={onCreated}
-        onDone={onDone}
-      />
+    return kind === "clay" ? (
+      <EventSourceForm onCreated={onCreated} onDone={onDone} />
+    ) : (
+      <EventSourceSetup draft={draft} onCreated={onCreated} onDone={onDone} />
     );
   if (isGatewaySource(kind))
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;

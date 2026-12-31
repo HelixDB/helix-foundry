@@ -205,7 +205,7 @@ describe("the catalog", () => {
     expect(catalogDescription(events, false)).toContain("over the Helix MCP");
     expect(catalogDescription(events, false)).not.toContain("HTTP");
     expect(catalogDescription(events, true)).toBe(
-      "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece.",
+      "Push JSON from your own app into Foundry, over HTTP.",
     );
     const stripe = CATALOG.find((e) => e.kind === "stripe")!;
     expect(catalogDescription(stripe, true)).toBe(stripe.description);

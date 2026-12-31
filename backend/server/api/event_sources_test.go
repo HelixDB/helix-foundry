@@ -380,6 +380,23 @@ func (s *eventStore) UpdateEventSource(ctx context.Context, workspaceID, id stri
 	if u.KeyColumn != nil {
 		config["key_column"], _ = json.Marshal(*u.KeyColumn)
 	}
+	if u.IDField != nil {
+		config["id_field"], _ = json.Marshal(*u.IDField)
+	}
+	if declared := u.Fields; declared != nil {
+		schema := declared.Schema
+		if stored.TextField != "" {
+			var err error
+			if schema, err = schema.WithText(stored.TextField, declared.MaxFields); err != nil {
+				return err
+			}
+		}
+		if fmt.Sprint(schema.Fields()) != fmt.Sprint(stored.Schema.Fields()) && len(s.sends) > 0 {
+			return foundrystore.ErrEventSourceSent
+		}
+		stored.Schema = schema
+		config["schema"], _ = json.Marshal(schema)
+	}
 	if text := u.Text; text != nil && text.Field != stored.TextField {
 		if text.Field != "" {
 			locked, err := stored.Schema.WithText(text.Field, text.MaxFields)
@@ -1983,6 +2000,24 @@ func TestFoundryEventSourceTokens(t *testing.T) {
 	})
 }
 
+// declares is an API source's config declaring fields: names and types in turn.
+func declares(namesAndTypes ...string) *foundryv1.ConnectorConfig {
+	events := &foundryv1.EventsConnectorConfig{}
+	for pair := range slices.Chunk(namesAndTypes, 2) {
+		events.Fields = append(events.Fields, &foundryv1.EventSourceField{Name: pair[0], Type: pair[1]})
+	}
+	return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: events}}
+}
+
+// fieldsOf is an API source's fields as "name type, ...".
+func fieldsOf(c *foundryv1.Connector) string {
+	var out []string
+	for _, f := range c.GetConfig().GetEvents().GetFields() {
+		out = append(out, f.GetName()+" "+f.GetType())
+	}
+	return strings.Join(out, ", ")
+}
+
 func TestEventSourceConnectorRPCs(t *testing.T) {
 	ctx := context.Background()
 	// An event source has no credential and nothing to dial. It syncs when
@@ -2051,6 +2086,89 @@ func TestEventSourceConnectorRPCs(t *testing.T) {
 		}
 		if f := resp.GetConnector().GetConfig().GetEvents().GetFields(); len(f) != 1 || f[0].GetName() != "amount" || f[0].GetType() != "number" {
 			t.Fatalf("fields = %v", f)
+		}
+	})
+	// Whoever makes a source may say what its records hold, so the first one
+	// that differs is refused rather than settling the type.
+	t.Run("declares a source's fields, its text field locked in them", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		config := declares("severity", "number", "title", "string", "notes", "null")
+		config.GetEvents().TextField, config.GetEvents().IdField = proto.String("notes"), proto.String("title")
+		resp, err := h.s.CreateConnector(ports.WithActor(ctx, person), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Incidents", Config: config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := resp.GetConnector()
+		if got := fieldsOf(c); got != "notes string, severity number, title string" {
+			t.Fatalf("fields = %s", got)
+		}
+		if got := c.GetConfig().GetEvents().GetIdField(); got != "title" {
+			t.Fatalf("id field = %q", got)
+		}
+		// Changed alone, even once something is sent, it leaves the rest.
+		updated, err := h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: c.GetId(),
+			Config: &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Events{Events: &foundryv1.EventsConnectorConfig{IdField: proto.String("id")}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := updated.GetConnector(); got.GetConfig().GetEvents().GetIdField() != "id" || got.GetConfig().GetEvents().GetTextField() != "notes" ||
+			fieldsOf(got) != "notes string, severity number, title string" {
+			t.Fatalf("after its id field changed = %+v", got.GetConfig())
+		}
+		_, err = h.send(c.GetId(), "", `i-1={"severity":"high"}`)
+		if status.Code(err) != codes.InvalidArgument || !strings.Contains(status.Convert(err).Message(), `this source holds "severity" as a number`) {
+			t.Fatalf("a send of another type = %v", err)
+		}
+		if _, err := h.send(c.GetId(), "", `i-1={"severity":2,"region":"eu"}`); err != nil {
+			t.Fatalf("a send that adds a field = %v", err)
+		}
+	})
+	t.Run("refuses fields no piece could carry", func(t *testing.T) {
+		for name, tt := range map[string]struct {
+			config *foundryv1.ConnectorConfig
+			code   codes.Code
+			says   string
+		}{
+			"an unknown type":  {declares("a", "integer"), codes.InvalidArgument, `field "a" has the type "integer"`},
+			"no type":          {declares("a", ""), codes.InvalidArgument, `field "a" has the type ""`},
+			"a reserved name":  {declares("received_at", "string"), codes.InvalidArgument, "received_at is a column of every piece"},
+			"a name twice":     {declares("a", "string", "a", "number"), codes.InvalidArgument, `"a" is declared twice`},
+			"more than it may": {declares("a", "string", "b", "string", "c", "string"), codes.FailedPrecondition, "a source may have 2 fields"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newEventHarness(t, func(c *config.Config) { c.Foundry.Events.MaxFields = 2 })
+				_, err := h.s.CreateConnector(ports.WithActor(ctx, person), &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Incidents", Config: tt.config})
+				if status.Code(err) != tt.code || !strings.Contains(status.Convert(err).Message(), tt.says) {
+					t.Errorf("create = %v", err)
+				}
+				_, err = h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: h.source, Config: tt.config})
+				if status.Code(err) != tt.code || !strings.Contains(status.Convert(err).Message(), tt.says) {
+					t.Errorf("update = %v", err)
+				}
+			})
+		}
+	})
+	// A wrong type is only found by sending, and a refused send stores
+	// nothing, so the fields can still be put right; then they are the data's.
+	t.Run("changes declared fields until something is sent", func(t *testing.T) {
+		h := newEventHarness(t, nil)
+		update := func(config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorResponse, error) {
+			return h.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: h.source, Config: config})
+		}
+		if resp, err := update(declares("severity", "number")); err != nil || fieldsOf(resp.GetConnector()) != "severity number" {
+			t.Fatalf("declare = %+v, %v", resp, err)
+		}
+		if resp, err := update(declares("severity", "string")); err != nil || fieldsOf(resp.GetConnector()) != "severity string" {
+			t.Fatalf("change = %+v, %v", resp, err)
+		}
+		if _, err := h.send(h.source, "", `i-1={"severity":"high"}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := update(declares("severity", "number")); status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "data has arrived") {
+			t.Fatalf("change after a send = %v", err)
+		}
+		if _, err := update(declares("severity", "string")); err != nil {
+			t.Fatalf("the fields it has, again = %v", err)
 		}
 	})
 	t.Run("renames a source, refusing a name another has", func(t *testing.T) {

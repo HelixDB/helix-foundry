@@ -49,7 +49,7 @@ import type {
 // - `{"eventCaps": {"maxRows": 10, "maxBytes": 100000}}` lowers the caps
 //   every table has (2,000,000 rows and 2 GiB), to fill a source.
 // - A source's text field (./data.ts takes it on create and update) is
-//   locked as a string in its schema (lockTextField). With one, every sync
+//   locked as a string in its schema (settleFields). With one, every sync
 //   also offers its Pieces stream (pieceStreams): the newest 500 rows of its
 //   table by receipt as Markdown documents, which ./documents.ts keeps in
 //   the source's own set, the newest 500 at every sync. Without one the set
@@ -145,22 +145,36 @@ export function forgetEventSource(connectorId: string) {
 }
 
 /**
- * UpdateEventSource's lock of a text field on the source's schema
- * (events.Schema.WithText): the refusal, with the send's codes, or what
- * stores it. Nothing is stored until that is called, so an update refused
- * for another reason writes nothing.
+ * What a create or an UpdateEventSource makes of the source's schema: its
+ * declared `fields` (rules.declare), `held` its text field staying locked in
+ * them, then a new text field's lock (events.Schema.WithText). It is the
+ * refusal, with the send's codes, or what stores it: nothing is stored until
+ * that is called, so an update refused for another reason writes nothing.
+ * Once something was sent, declared fields other than the source's own are
+ * FAILED_PRECONDITION.
  */
-export function lockTextField(
+export function settleFields(
   connectorId: string,
-  name: string,
+  {
+    fields,
+    held,
+    textField,
+  }: { fields?: EventSourceField[]; held?: string; textField?: string },
 ): MockReply | (() => void) {
-  const locked = rules.withText(
-    sources.get(connectorId)?.schema || new Map(),
-    name,
-  );
-  if (rules.isRefusal(locked)) return refusal(locked);
+  const before = sources.get(connectorId)?.schema || new Map();
+  let schema = rules.declare(before, fields, held);
+  if (rules.isRefusal(schema)) return refusal(schema);
+  const shown = (s: rules.Schema) => JSON.stringify(rules.fieldsOf(s));
+  if (holdsBatches(connectorId) && shown(schema) !== shown(before))
+    return fail(
+      "FAILED_PRECONDITION",
+      "data has arrived at this API source, so its fields are now its data's: a new field joins them with the first send that has it",
+    );
+  if (textField) schema = rules.withText(schema, textField);
+  if (rules.isRefusal(schema)) return refusal(schema);
+  const settled = schema;
   return () => {
-    sourceOf(connectorId).schema = locked;
+    sourceOf(connectorId).schema = settled;
   };
 }
 

@@ -98,13 +98,26 @@ type FoundryEventSourceToken struct {
 // EventSourceUpdate is an owner's edit of an event source. A nil field stays
 // as it is, and at least one must be set. Nothing else of a source is edited:
 // its learned schema, change cursor and next sync are its sends' and syncs',
-// but for the lock a new text field puts on the schema.
+// but for the lock a new text field puts on the schema, and the fields its
+// maker declares before its first send.
 type EventSourceUpdate struct {
 	Name        *string
 	Description *string
 	// KeyColumn is a Clay source's key column (config.key_column).
 	KeyColumn *string
-	Text      *EventSourceText
+	// IDField is an API source's id field (config.id_field).
+	IDField *string
+	// Fields replaces the fields declared for a source nothing was ever sent
+	// to (events.Declare); its text field stays locked in them.
+	Fields *EventSourceFields
+	Text   *EventSourceText
+}
+
+// EventSourceFields are the fields a source's maker declares, within
+// MaxFields fields (foundry.events max_fields) with its text field's.
+type EventSourceFields struct {
+	Schema    events.Schema
+	MaxFields int
 }
 
 // EventSourceText makes Field an event source's text field

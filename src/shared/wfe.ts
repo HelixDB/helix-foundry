@@ -1929,8 +1929,10 @@ export type EventsConnectorConfig = {
   // What each piece is; at most 1000 characters. Left out of an update, it
   // stays as it is.
   description?: string;
-  // Output only: the fields its pieces have carried, by byte order of name.
-  // Ignored on create and update.
+  // Its fields, by byte order of name: those declared here and those its
+  // pieces have carried. A create may declare them, so a piece that holds one
+  // as another type is refused from the first; an update replaces the
+  // declared ones until something is sent, then is FAILED_PRECONDITION.
   fields?: EventSourceField[];
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set ("Pieces"), which entity extraction
@@ -1941,6 +1943,10 @@ export type EventsConnectorConfig = {
   // Changing it queues one full sync, which re-renders the newest pieces,
   // and is FAILED_PRECONDITION while a sync of the source is live.
   textField?: string;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes; "id" for one beside the data. Left out of an
+  // update, it stays; "" clears it. No Clay source has one.
+  idField?: string;
 };
 /**
  * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
@@ -1949,7 +1955,7 @@ export type EventsConnectorConfig = {
  * foundry-events door, its one table `events` and, with a text field, its
  * Pieces set. It has no credential.
  */
-export type ClayConnectorConfig = EventsConnectorConfig & {
+export type ClayConnectorConfig = Omit<EventsConnectorConfig, "idField"> & {
   // The Clay column whose value is each row's piece id, as the source's send
   // steps write it into the body Clay sends; at most 100 characters. Foundry
   // reads a piece's id from the piece, never by this name. Left out of an
