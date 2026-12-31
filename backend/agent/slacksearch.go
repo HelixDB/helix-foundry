@@ -25,8 +25,9 @@ import (
 // Slack's terms forbid keeping or copying what a search returns, so:
 //   - it is offered only where no one else reads the turn or its results
 //     (offeredSlackSearch): a person's own turn on the site, or in a direct
-//     message with the app, in a thread never answered in a channel, never
-//     the shared bot, an automation or a helper (whose CLI keeps tool
+//     message with the app, in a chat never answered in a channel, never
+//     the shared bot, an automation, its run's thread (whose next step goes
+//     on from what is said there) or a helper (whose CLI keeps tool
 //     results on disk), and a thread that searched is never answered in a
 //     channel after (the store's CreateFoundryAgentTurn);
 //   - the model reads the messages in memory, for the attempt running only:
@@ -149,7 +150,9 @@ type slackSearcher struct {
 // in Slack anywhere but a direct message with the app (a channel thread's
 // answer posts to the channel), or for a turn that doesn't say who in
 // Slack asked; in a thread a channel turn answered, even from the site
-// (that channel's next turn reads what this one says); and for a person
+// (that channel's next turn reads what this one says); in an automation
+// run's thread, whoever's turn it is, since the run's next step goes on
+// from what was said there and may send it on; and for a person
 // who connected no Slack account, or, in Slack, connected one other than
 // the asker's, whose full link must name the turn's person: a standalone
 // install's colleagues, who ask as its owner through read links, never get
@@ -167,7 +170,7 @@ func offeredSlackSearch(ctx context.Context, search SlackSearch, db Store, turn 
 	case err != nil:
 		log.From(ctx).Warn("where the thread is answered couldn't be read; the turn runs without Slack's search", "turn", turn.ID, "err", err)
 		return nil
-	case thread.SlackChannel:
+	case thread.SlackChannel || thread.Kind != model.FoundryAgentThreadChat:
 		return nil
 	}
 	connected, err := search.Connected(ctx, turn.WorkspaceID, person.UserID)
