@@ -1578,7 +1578,7 @@ type Ask = {
   text: string;
   page: AgentPageContext | null;
   // The turn offers helix_foundry_slack_search: search is on, the person
-  // connected their Slack, and it runs on the site.
+  // connected their Slack, and it runs on the site, in a chat.
   searchSlack?: boolean;
 };
 
@@ -5464,7 +5464,8 @@ export const agentRoutes: MockRoute[] = [
       // tool check failed: it fails the turn for good, before it starts,
       // in its words (agent.checkFailure). A held message's is written once
       // it is queued, from its text then.
-      const threadId = thread.id,
+      const chat = thread,
+        threadId = thread.id,
         who = p.grantee ? "grantee" : manages(p.m) ? "manager" : "member";
       const compose = (said: string): Step[] => {
         const unusable =
@@ -5492,8 +5493,11 @@ export const agentRoutes: MockRoute[] = [
           text: said,
           page: pageContext,
           // Founder's Slack search, on the site only here: the mock tells
-          // no Slack turn's direct message from a channel's.
+          // no Slack turn's direct message from a channel's. Never in an
+          // agent's run's thread: its next step goes on from what was said
+          // there.
           searchSlack:
+            chat.kind === "chat" &&
             turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK" &&
             slackSearchConnected(ws, p.userId),
         };

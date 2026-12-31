@@ -409,6 +409,12 @@ func TestFoundryAgentThreadSlackSearched(t *testing.T) {
 	assert.ErrorIs(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, id26("AWS-slacksearched-other"), f.threadID(1)), store.ErrNotFound,
 		"another workspace's")
 	assert.ErrorIs(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, f.workspaceID, f.threadID(9)), store.ErrNotFound)
+	dbExec(t, `UPDATE foundry_agent_threads SET kind='automation' WHERE id=?`, f.threadID(1))
+	assert.ErrorIs(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, f.workspaceID, f.threadID(1)), store.ErrNotFound, "an automation run's")
+	thread, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(1))
+	require.NoError(t, err)
+	assert.False(t, thread.SlackSearched)
+	dbExec(t, `UPDATE foundry_agent_threads SET kind='chat' WHERE id=?`, f.threadID(1))
 	require.NoError(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, f.workspaceID, f.threadID(1)))
 	require.NoError(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, f.workspaceID, f.threadID(1)), "again")
 	thread, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(1))
