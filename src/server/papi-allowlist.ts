@@ -1150,6 +1150,23 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/gmail",
   },
+  // An email Founder drafted for the caller: read, sent by their own press
+  // of Send (or their answer to Google's question about it), or finished with.
+  {
+    area: "agent",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}",
+  },
+  {
+    area: "agent",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}:send",
+  },
+  {
+    area: "agent",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}:close",
+  },
   // A local install's Slack, through Helix's relay: its owner links it to
   // Helix (start, then complete with what Helix handed back), turns
   // approving changes from Slack on or off, unlinks it, and allows Slack
