@@ -107,42 +107,36 @@ func tripleWhaleOrderCosts(without tripleWhaleLeftOut) tripleWhaleReport {
 }
 
 // goodsCost is what an order's items cost together: each product's quantity
-// times its unit cost. It is unknown (nil), never a part of the sum, for an
-// order without items or with one of no quantity or no cost.
-func goodsCost(what string, input map[string]any) (any, error) {
-	quantities, counted := input["products_"+tripleWhaleItemFields[0]].([]any)
-	costs, priced := input["products_"+tripleWhaleItemFields[1]].([]any)
-	if !counted || !priced || len(quantities) != len(costs) {
-		return nil, tripleWhaleUnread(what, "an order whose items and their costs don't match")
+// times its unit cost, to a millionth, as the rest is only how floats add up.
+// It is unknown (nil), never a part of the sum, for an order without items or
+// with one whose quantity or cost is missing or can't be read.
+func goodsCost(order map[string]any) any {
+	quantities, _ := order["products_"+tripleWhaleItemFields[0]].([]any)
+	costs, _ := order["products_"+tripleWhaleItemFields[1]].([]any)
+	if len(costs) == 0 || len(quantities) != len(costs) {
+		return nil
 	}
-	sum, known := 0.0, len(costs) > 0
+	sum := 0.0
 	for i := range costs {
-		if quantities[i] == nil || costs[i] == nil {
-			known = false
-			continue
-		}
-		quantity, isQuantity := tripleWhaleNumber(quantities[i])
-		cost, isCost := tripleWhaleNumber(costs[i])
+		quantity, counted := tripleWhaleNumber(quantities[i])
+		cost, priced := tripleWhaleNumber(costs[i])
 		n, badQuantity := quantity.Float64()
 		each, badCost := cost.Float64()
-		if !isQuantity || !isCost || badQuantity != nil || badCost != nil {
-			return nil, tripleWhaleUnread(what, "an item's quantity or cost that is not a number")
+		if !counted || !priced || badQuantity != nil || badCost != nil {
+			return nil
 		}
 		sum += n * each
 	}
-	if !known {
-		return nil, nil
-	}
+	sum = math.Round(sum*1e6) / 1e6
 	if math.IsInf(sum, 0) || math.IsNaN(sum) {
-		return nil, tripleWhaleUnread(what, "items that cost more than a number holds")
+		return nil
 	}
-	// To a millionth: the rest is only how floats add up.
-	return json.Number(strconv.FormatFloat(math.Round(sum*1e6)/1e6, 'f', -1, 64)), nil
+	return json.Number(strconv.FormatFloat(sum, 'f', -1, 64))
 }
 
 // leaveOut says whether to ask a window of order_costs again without its
-// goods cost, or then its refunds: Triple Whale refused the query, answered an
-// order twice or sent items that can't be read. An outage or a slow answer isn't proof against a column,
+// goods cost, or then its refunds: Triple Whale refused the query or answered
+// an order twice. An outage or a slow answer isn't proof against a column,
 // and dropping one would empty values the table holds.
 func (c *tripleWhaleClient) leaveOut(ctx context.Context, r tripleWhaleReport, err error) bool {
 	var columns tripleWhaleColumnsError

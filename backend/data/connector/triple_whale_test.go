@@ -867,31 +867,31 @@ func TestTripleWhaleOrderCostsRefused(t *testing.T) {
 	}
 }
 
-// An order costs what its items do, or nothing is known of it; items Triple
-// Whale doesn't answer for, or that can't be read, leave the rest of the
-// table as it was.
+// An order costs what its items do, or nothing is known of it; items that
+// can't be read cost neither the order its other columns nor another order.
 func TestTripleWhaleGoodsCost(t *testing.T) {
 	const day = "2026-01-31"
 	number := func(n string) any { return json.Number(n) }
 	for _, tc := range []struct {
 		name, quantities, costs string
 		want                    any
-		again                   bool // asked again without the items
 	}{
-		{"one item", "[1]", "[9.99]", number("9.99"), false},
-		{"several, as text or numbers", `[2,"1"]`, `["12.50",3]`, number("28"), false},
-		{"cents add up exactly", "[3,1]", "[0.1,0.2]", number("0.5"), false},
-		{"free items", "[2]", "[0]", number("0"), false},
-		{"an item without a cost", "[1,1]", "[5,null]", nil, false},
-		{"an item without a quantity", "[null,1]", "[5,6]", nil, false},
-		{"no items", "[]", "[]", nil, false},
-		{"an item short", "[1,1]", "[5]", nil, true},
-		{"no list", "[1]", "5", nil, true},
-		{"not a number", "[1]", `["free"]`, nil, true},
-		{"past what a number holds", "[1e308]", "[1e308]", nil, true},
+		{"one item", "[1]", "[9.99]", number("9.99")},
+		{"several, as text or numbers", `[2,"1"]`, `["12.50",3]`, number("28")},
+		{"cents add up exactly", "[3,1]", "[0.1,0.2]", number("0.5")},
+		{"free items", "[2]", "[0]", number("0")},
+		{"an item without a cost", "[1,1]", "[5,null]", nil},
+		{"an item without a quantity", "[null,1]", "[5,6]", nil},
+		{"no items", "[]", "[]", nil},
+		{"an item short", "[1,1]", "[5]", nil},
+		{"no list", "[1]", "5", nil},
+		{"not a number", "[1]", `["free"]`, nil},
+		{"past what a number holds", "[1e308]", "[1e308]", nil},
+		{"past what a number holds once rounded", "[1]", "[1e303]", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &fakeWhale{rows: map[string][]string{"order_costs": {fmt.Sprintf(`{"day":%q,"order_id":"o1","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":%s,"products_single_product_cost":%s}`, day, tc.quantities, tc.costs)}}}
+			const whole = `{"day":"2026-01-31","order_id":"o1","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":[1],"products_single_product_cost":[7]}`
+			f := &fakeWhale{rows: map[string][]string{"order_costs": {whole, fmt.Sprintf(`{"day":%q,"order_id":"o2","discount_amount":1,"discount_amount_for_shipping":0,"discount_amount_for_product":1,"fees":2,"handling_fees":0,"refund_money":3,"products_discount_amount_for_product":[1],"products_net_discount_amount_for_product":[1],"products_product_name_quantity_sold":%s,"products_single_product_cost":%s}`, day, tc.quantities, tc.costs)}}}
 			src := whaleSource(day)
 			src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true}`...)
 			var costs failedWhaleRows
@@ -899,19 +899,18 @@ func TestTripleWhaleGoodsCost(t *testing.T) {
 				map[string]RowWriter{"order_costs": &costs}); err != nil {
 				t.Fatal(err)
 			}
-			if costs.why != nil || len(costs.whaleRows) != 1 {
+			if costs.why != nil || len(costs.whaleRows) != 2 {
 				t.Fatalf("not published: %+v", costs)
 			}
-			row := costs.whaleRows[0]
+			row := costs.whaleRows[1]
 			if got, exists := row["cost_of_goods"]; !exists || got != tc.want {
 				t.Fatalf("cost_of_goods = %v (present %v), want %v", got, exists, tc.want)
 			}
 			if row["refund_money"] != json.Number("3") || row["fees"] != json.Number("2") {
 				t.Fatalf("the other columns changed: %v", row)
 			}
-			last := f.requests[len(f.requests)-1].Query
-			if !strings.Contains(last, "refund_money") || strings.Contains(last, "single_product_cost") == tc.again {
-				t.Fatalf("last asked %s", last)
+			if costs.whaleRows[0]["cost_of_goods"] != json.Number("7") {
+				t.Fatalf("another order's cost changed: %v", costs.whaleRows[0])
 			}
 		})
 	}

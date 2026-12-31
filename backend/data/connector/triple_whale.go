@@ -799,11 +799,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			}
 			row[tripleWhaleGoods] = nil
 			if r.without < leftOutGoods {
-				cost, err := goodsCost(what, input)
-				if err != nil {
-					return nil, tripleWhaleColumnsError{err}
-				}
-				row[tripleWhaleGoods] = cost
+				row[tripleWhaleGoods] = goodsCost(input)
 			}
 			rows = append(rows, stored{key: order, row: row})
 			continue
