@@ -198,14 +198,20 @@ WHERE workspace_id=? AND created_at >= ?`, workspaceID, since.UTC()).Scan(&micro
 // refresh's is counted from created_at: every retry moves next_attempt_at.
 const foundryRefreshAging = 15 * time.Minute
 
+// foundryRefreshOverdue is how long past its rank (foundryGraphJobRank) a
+// refresh's job or a delete goes by age alone, whatever its workspace runs.
+const foundryRefreshOverdue = time.Hour
+
+// foundryRefreshLoad is whether a job writes a load a refresh started.
+const foundryRefreshLoad = `(foundry_load_jobs.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = foundry_load_jobs.load_id AND l.origin = 'refresh'))`
+
 // foundryGraphJobRank is when the claim takes a job to be due: when it became
 // due (next_attempt_at), so a retried or merged job goes behind those due
 // before it, except that
 //   - a refresh's job is due no sooner than foundryRefreshAging after it was
 //     queued, so it yields to every job users queue meanwhile, and after that
-//     only waits its turn: a chain of users' jobs can't hold it back for
-//     good. Extracts and resends into a refresh's load are users' work, as is
-//     anything else;
+//     waits its workspace's turn (foundryGraphJobTurns). Extracts and
+//     resends into a refresh's load are users' work, as is anything else;
 //   - a delete is due foundryRefreshAging late, so one that gave its slot to
 //     a waiting job (FoundryGraphJobWaiting) goes behind it, however few jobs
 //     the delete's own workspace runs.
@@ -214,9 +220,7 @@ const foundryRefreshAging = 15 * time.Minute
 // due.
 var foundryGraphJobRank = fmt.Sprintf(`CASE
     WHEN foundry_load_jobs.kind = 'delete' THEN foundry_load_jobs.next_attempt_at + INTERVAL %[1]d MICROSECOND
-    WHEN foundry_load_jobs.kind = 'apply'
-      OR foundry_load_jobs.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = foundry_load_jobs.load_id AND l.origin = 'refresh')
-      THEN GREATEST(foundry_load_jobs.next_attempt_at, foundry_load_jobs.created_at + INTERVAL %[1]d MICROSECOND)
+    WHEN foundry_load_jobs.kind = 'apply' OR `+foundryRefreshLoad+` THEN GREATEST(foundry_load_jobs.next_attempt_at, foundry_load_jobs.created_at + INTERVAL %[1]d MICROSECOND)
     ELSE foundry_load_jobs.next_attempt_at END`, foundryRefreshAging.Microseconds())
 
 // foundryGraphJobsRunning is how many jobs a job's workspace runs under a
@@ -231,13 +235,18 @@ const foundryGraphJobRoom = `(foundry_load_jobs.kind = 'delete' OR ` + foundryGr
 
 // foundryGraphJobTurns claims graph jobs: a refresh or a delete that still
 // gives way (foundryGraphJobRank) goes after every other job, whatever its
-// workspace runs; then the workspace running fewest goes first, then the job
-// due longest.
+// workspace runs. One an hour overdue (foundryRefreshOverdue) goes first, by
+// age: else a workspace always running a load could have its deletes and
+// refreshes held back for good by others' jobs, each of a workspace running
+// fewer. Then the workspace running fewest goes first, then the job due
+// longest.
 var foundryGraphJobTurns = claimTurns[model.FoundryGraphJob]{
 	what: "foundry graph job", table: "foundry_load_jobs", columns: foundryGraphJobColumns, scan: scanFoundryGraphJob,
 	due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
   AND ` + foundryGraphJobRoom,
-	first: `(` + foundryGraphJobRank + `) > NOW(6), ` + foundryGraphJobsRunning + `, ` + foundryGraphJobRank + `, id`,
+	first: `(` + foundryGraphJobRank + `) > NOW(6),
+  (foundry_load_jobs.kind IN ('delete', 'apply') OR ` + foundryRefreshLoad + `) AND (` + foundryGraphJobRank + fmt.Sprintf(`) <= NOW(6) - INTERVAL %d MICROSECOND DESC, `, foundryRefreshOverdue.Microseconds()) +
+		foundryGraphJobsRunning + `, ` + foundryGraphJobRank + `, id`,
 	order: foundryGraphJobRank + `, id`,
 }
 

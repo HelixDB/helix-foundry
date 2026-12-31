@@ -341,6 +341,32 @@ func TestFoundryGraphJobTurns(t *testing.T) {
 		assert.Equal(t, old, claim(t, db, 3), "a chain of loads can't hold it back for good")
 		assert.Equal(t, newer, claim(t, db, 3))
 	})
+
+	// A workspace always running a load runs more than those whose loads keep
+	// coming: only age lets its delete and its refresh ahead of them.
+	t.Run("an overdue delete or refresh of a busy workspace goes before the loads just queued elsewhere", func(t *testing.T) {
+		db := newTestStore(t)
+		running, own := load(t, db, busy, "OV0"), load(t, db, busy, "OV1")
+		backdate(t, "next_attempt_at", running, time.Hour)
+		require.Equal(t, running, claim(t, db, 3))
+		backdate(t, "next_attempt_at", own, 5*time.Hour)
+		deleted, refreshed := asDelete(t, load(t, db, busy, "OV2")), asRefresh(t, load(t, db, busy, "OV3"))
+		const late = store.FoundryRefreshAging + store.FoundryRefreshOverdue
+		backdate(t, "next_attempt_at", deleted, late-time.Minute)
+		backdate(t, "created_at", refreshed, late-time.Minute)
+		backdate(t, "next_attempt_at", refreshed, late-time.Minute)
+		fresh := func(tag string) string { return load(t, db, id26("GJT-"+tag), tag) }
+		first := fresh("OVA")
+		assert.Equal(t, first, claim(t, db, 3), "nothing is overdue, a person's load however long due included, so the workspace running none goes first")
+		backdate(t, "next_attempt_at", deleted, late+2*time.Minute)
+		backdate(t, "created_at", refreshed, late+time.Minute)
+		backdate(t, "next_attempt_at", refreshed, late+time.Minute)
+		second := fresh("OVB")
+		assert.Equal(t, own, claim(t, db, 3), "the delete brings its workspace's turn, which its load due longer takes")
+		assert.Equal(t, deleted, claim(t, db, 3))
+		assert.Equal(t, refreshed, claim(t, db, 3))
+		assert.Equal(t, second, claim(t, db, 3))
+	})
 }
 
 // Every worker polls these: each table the pick reads, the running rows it

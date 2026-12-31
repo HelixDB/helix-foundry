@@ -28,6 +28,9 @@ const (
 // for the tests that age one.
 const FoundryRefreshAging = foundryRefreshAging
 
+// FoundryRefreshOverdue is how long after that it goes by age alone.
+const FoundryRefreshOverdue = foundryRefreshOverdue
+
 // FoundryGraphJobTurn and OntologyGenerationTurn are the claims' reads of
 // whose turn it is, for the tests that explain their plans.
 var (
