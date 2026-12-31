@@ -14,7 +14,6 @@ import {
 } from "../../kit";
 import { trackBeforeLeaving } from "../../analytics";
 import { canManage, useWorkspace, LoadFailed } from "../../ui";
-import { connectorKindsQuery } from "../data/data-api";
 import {
   PAID_TIERS,
   PLAN_FEATURES,
@@ -341,9 +340,6 @@ export function BillingTab() {
       forgetCheckout();
       setConfirm({ step: "idle" });
       notify(`${name} is on Foundry ${TIER_NAME[confirm.tier]}`);
-      // A paid plan opens the database connectors: Data's picker reads them
-      // afresh.
-      void qc.invalidateQueries({ queryKey: connectorKindsQuery(id).queryKey });
       return;
     }
     if (confirm.step !== "checking") return;

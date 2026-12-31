@@ -103,7 +103,6 @@ export function AgentSetup({
             .map((k) => ({
               kind: k.kind,
               label: k.displayName || connectorLabel(k.kind),
-              available: k.available !== false,
             })),
         }),
       )

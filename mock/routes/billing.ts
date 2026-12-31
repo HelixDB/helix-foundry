@@ -28,9 +28,8 @@ import { manages } from "./workspaces";
 // the other one switches at once, charging the card on file. The billing
 // portal is /mock/billing-portal.
 //
-// This is the mock's one plan: the Data routes' Pro gate reads isFoundryPro,
-// which Max passes. Acme starts on Pro (its seeded PostgreSQL database needs
-// it); a new workspace starts on Free. A local API passes every workspace.
+// This is the mock's one plan: every Pro gate reads isFoundryPro, which Max
+// passes. Acme starts on Pro; a new workspace starts on Free. A local API passes every workspace.
 // `foundryPeriodEnded: true` (POST /__mock/config) brings a cancelled plan's
 // period end: the workspace reads Free from then on.
 

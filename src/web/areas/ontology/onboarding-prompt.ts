@@ -43,8 +43,6 @@ export type PromptKind = {
   kind: string;
   // "PostgreSQL".
   label: string;
-  // False when the workspace's plan doesn't include it: it needs Foundry Pro.
-  available: boolean;
 };
 
 /** Where the workspace stands, from the app's reads. */
@@ -215,7 +213,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
         "",
         "#### Connect a source",
         "",
-        "Read the kinds with `helix_foundry_list_connector_kinds`. Each kind’s `sign_in` says whether I connect it by signing in at its provider: that depends on the kind, on where Helix offers it and on me, so read it every time and never assume it. If a kind’s `available` is false, it needs Foundry Pro (see the rules). No credential passes through you either way.",
+        "Read the kinds with `helix_foundry_list_connector_kinds`. Each kind’s `sign_in` says whether I connect it by signing in at its provider: that depends on the kind, on where Helix offers it and on me, so read it every time and never assume it. No credential passes through you either way.",
         "",
         `1. Ask me first. Call \`helix_foundry_connect\` with \`{"workspace_id": "${ws}", "kind": "<kind>"}\`. If its \`sign_in\` is true, add \`"client_token": "<a new UUID>"\`, and \`"name": "<name>"\` for a name other than the kind’s. Its other settings start at the kind’s defaults, which I change on the connector’s page, except for two kinds whose settings you ask me for first when their \`sign_in\` is true:`,
         `   - GitHub’s repositories: \`{"workspace_id": "${ws}", "kind": "github", "repos": ["<owner>/<repository>"], "client_token": "<a new UUID>"}\` reads only those. Without \`repos\`, it reads every repository the Helix Foundry GitHub App is installed on that I can see.`,
@@ -409,10 +407,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
             ? [
                 "### Not connected yet",
                 "",
-                ...known.kinds.map(
-                  (k) =>
-                    `- ${k.label}: \`${k.kind}\`${k.available ? "" : ", needs Foundry Pro"}`,
-                ),
+                ...known.kinds.map((k) => `- ${k.label}: \`${k.kind}\``),
                 "",
               ]
             : []),
@@ -439,7 +434,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
           "  - “Load it” when a version is current, following the load in `active_job` if there is one;",
           "  - “Connect your data or upload documents” otherwise.",
           "- `helix_foundry_list_connectors`: its connectors and API sources, with their synced tables, and any whose `account` needs signing in again.",
-          "- `helix_foundry_list_connector_kinds`: the kinds it can connect, which need Foundry Pro, and which I connect by signing in (`sign_in`).",
+          "- `helix_foundry_list_connector_kinds`: the kinds it can connect, and which I connect by signing in (`sign_in`).",
           "- `helix_foundry_get_ontology`: the workspace’s document sets, in `document_sets` (those its current version reads) and `other_document_sets` (the rest).",
           "",
         ]),
@@ -459,7 +454,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
     "",
     "- `resource_exhausted`: from `generate_ontology`, the workspace has started its 10 generations for this hour, so tell me, and try again later. From `helix_foundry_send_pieces`, wait as it says, then retry with the same `client_token`. From anything else, tell me what it says.",
     "- `already_exists`: from `helix_foundry_execute_operation`, `confirmation is already consumed` means it ran, so read the state back. Otherwise a sync of that connector or a generation of that ontology is already under way, so follow it rather than start another; or, from `create_ontology`, the database already holds an ontology, so choose another; or, from `create_event_source`, the API source exists: use the id it names (find it with `helix_foundry_list_connectors`); or, from `create_document_set`, a set has that name: use it (its id is in `helix_foundry_get_ontology`’s `document_sets` or `other_document_sets`).",
-    `- \`foundry_pro_required\`, or a connector kind with \`available\` false: it needs Foundry Pro. Give me ${billing} to upgrade, and carry on without it if I don’t.`,
+    `- \`foundry_pro_required\`: it needs Foundry Pro. Give me ${billing} to upgrade, and carry on without it if I don’t.`,
     "- `account_needs_sign_in`: from `sync_connector`, the connector’s account needs signing in again: offer it, as the rules say.",
     "- `failed_precondition`: its message says what has to happen first. From `helix_foundry_execute_operation`, a confirmation that is expired or doesn’t match: prepare it again with the same operation, target and payload. From `create_load`, a load or extract already running: follow it with `helix_foundry_get_load`, using the ontology’s `active_job.load_id`.",
     "- `not_found`: the id is wrong, or I can’t do that there (I’m not an owner or admin of the workspace). Check the id once, then tell me.",

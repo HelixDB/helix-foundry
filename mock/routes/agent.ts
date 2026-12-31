@@ -2564,7 +2564,6 @@ function connect(a: Ask): Step[] {
       url: `${SITE}/data?${new URLSearchParams({ add: k.kind, workspace: a.ws })}`,
       kind: k.kind,
       display_name: display,
-      available: k.available !== false,
       next: `Give the user this link to open in a browser signed in to Foundry: it opens the ${display} form, where they enter the credentials and save. Then helix_foundry_list_connectors lists the new connector.`,
     })),
     said(

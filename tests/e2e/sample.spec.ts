@@ -24,26 +24,13 @@ import {
 // ended. Its data is its own
 // ontology's alone: making or drafting one of the user's own never offers it.
 
-/** A new workspace, on the plan the mock sells databases with, on the sample's page. */
+/** A new workspace, on the sample's page. */
 async function openSample(page: Page) {
   await mock.configure({
     ontologyStepMs: 300,
     loadStepMs: 200,
-    checkoutCardOnFile: true,
   });
   await signInToNewWorkspace(page);
-  // The mock still sells databases with Pro; both stamps offer them on every
-  // plan, Free included.
-  await page.goto("/settings/billing");
-  await page.getByRole("button", { name: "Upgrade", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Upgrade Foundry" })
-    .getByRole("button", { name: "Upgrade to Pro" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: /Foundry Pro/ }),
-  ).toContainText("Active", { timeout: 15_000 });
-  await page.goto("/");
   // The quiet link under Get started's two cards.
   await page
     .getByRole("link", { name: "Or look around a sample company first" })

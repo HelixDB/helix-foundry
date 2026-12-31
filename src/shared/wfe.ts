@@ -1230,9 +1230,6 @@ export type SlackConnectorSetup = {
 export type ConnectorKind = {
   kind: string;
   displayName?: string;
-  requiresPro?: boolean;
-  // False when the workspace's plan does not include the kind.
-  available?: boolean;
   // s3 only, and only where role access is configured (proto oneof setup).
   s3?: S3ConnectorSetup | null;
   // github only, where it connects by signing in (the same oneof).

@@ -258,34 +258,29 @@ describe("the kinds a workspace may add", () => {
       addableKinds(
         [
           { kind: "stripe" },
-          { kind: "snowflake", available: false },
+          { kind: "snowflake" },
           { kind: "sharepoint_server" },
         ],
         { gateway: false },
-      ).map((k) => [k.kind, k.available]),
-    ).toEqual([
-      ["snowflake", false],
-      ["stripe", true],
-    ]);
+      ).map((k) => k.kind),
+    ).toEqual(["snowflake", "stripe"]);
     expect(
       addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug),
     ).toEqual(["mysql", "rds", "cloudsql", "azure", "planetscale"]);
   });
 
-  it("offers a hosted database as the first engine offered, available while either engine is", () => {
-    const hosted = (offered: { kind: string; available?: boolean }[]) =>
+  it("offers a hosted database as the first engine offered", () => {
+    const hosted = (offered: { kind: string }[]) =>
       addableKinds(offered, { gateway: true })
         .filter((k) => k.provider)
-        .map((k) => [catalogSlug(k), k.kind, k.available]);
-    expect(
-      hosted([{ kind: "postgres", available: false }, { kind: "mysql" }]),
-    ).toEqual([
-      ["supabase", "postgres", false],
-      ["neon", "postgres", false],
-      ["rds", "postgres", true],
-      ["cloudsql", "postgres", true],
-      ["azure", "postgres", true],
-      ["planetscale", "postgres", true],
+        .map((k) => [catalogSlug(k), k.kind]);
+    expect(hosted([{ kind: "postgres" }, { kind: "mysql" }])).toEqual([
+      ["supabase", "postgres"],
+      ["neon", "postgres"],
+      ["rds", "postgres"],
+      ["cloudsql", "postgres"],
+      ["azure", "postgres"],
+      ["planetscale", "postgres"],
     ]);
     expect(hosted([{ kind: "stripe" }])).toEqual([]);
   });

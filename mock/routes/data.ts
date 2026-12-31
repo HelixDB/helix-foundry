@@ -1786,7 +1786,7 @@ const discoveryJson = (
 
 const sourceFailure = (e: SourceError) => fail(e.code, e.message);
 
-// testSource: the Pro gate, the settings check, then discovery. A
+// testSource: the settings check, then discovery. A
 // signed-in connector's (`signIn`) reads with the broker's token.
 export function testSource(
   workspaceId: string,
@@ -1795,12 +1795,6 @@ export function testSource(
 ): { source: Source; discovery: ConnectorDiscovery } | MockReply {
   const prepared = prepare(config, workspaceId, signIn);
   if ("code" in prepared) return sourceFailure(prepared);
-  const kind = kinds.find((k) => k.name === prepared.kind)!;
-  if (kind.requiresPro && !isFoundryPro(workspaceId))
-    return proRequired(
-      workspaceId,
-      `${kind.displayName} connectors need Foundry Pro`,
-    );
   // The WFE's requireLogCapture: CDC reads the log, which only Max allows.
   const settings = prepared.settings as Record<
     string,
@@ -1898,8 +1892,6 @@ export const dataRoutes: MockRoute[] = [
         kinds: kinds.map((k) => ({
           kind: k.name,
           displayName: k.displayName,
-          requiresPro: k.requiresPro,
-          available: !k.requiresPro || isFoundryPro(req.params.workspaceId!),
           signIn: signInOffered(k.name),
           // The setup oneof: set for s3 (and redshift, whose roles trust
           // the same principal) where role access is configured,
@@ -2453,12 +2445,6 @@ export const dataRoutes: MockRoute[] = [
     handle: (req) => {
       const c = access(req, true) || load(req, req.params.id!);
       if (!isConnector(c)) return c;
-      const kind = kinds.find((k) => k.name === c.kind)!;
-      if (kind.requiresPro && !isFoundryPro(c.workspaceId))
-        return proRequired(
-          c.workspaceId,
-          `${kind.displayName} connectors need Foundry Pro`,
-        );
       const { followUp } = (req.body ?? {}) as SyncConnectorRequest;
       if (c.account?.broken)
         return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));

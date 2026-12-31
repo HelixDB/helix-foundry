@@ -117,7 +117,7 @@ describe("isProRequired", () => {
   it("finds FOUNDRY_PRO_REQUIRED in the WFE's details", () => {
     expect(
       isProRequired(
-        new ApiError("PostgreSQL connectors need Foundry Pro", 400, 9, [
+        new ApiError("People enrichment needs Foundry Pro", 400, 9, [
           info("FOUNDRY_PRO_REQUIRED"),
         ]),
       ),
@@ -401,7 +401,7 @@ describe("plan calls", () => {
     replies.push(
       json(400, {
         code: 9,
-        message: "PostgreSQL connectors need Foundry Pro",
+        message: "Bringing your own model key needs Foundry Pro",
         details: [
           {
             "@type": "type.googleapis.com/google.rpc.ErrorInfo",

@@ -432,7 +432,7 @@ test("offers every connector to a new workspace", async ({ page }) => {
   for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
     await expect(
       picker.getByRole("button", { name, exact: true }),
-    ).not.toHaveAccessibleDescription(/Foundry Pro/);
+    ).toBeVisible();
   // Local MCP supports connectors and documents; API sources remain hosted-only.
   await expect(picker.getByText(/From your/)).toHaveCount(0);
   await expect(

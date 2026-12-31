@@ -66,7 +66,6 @@ import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
 import { mapsTablesText } from "../ontology/model";
 import { Callout } from "../ontology/parts";
-import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
 import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
@@ -1081,9 +1080,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
     kind = kinds.data?.kinds?.find((k) => k.kind === c.kind),
-    // A Pro connection on a workspace that left Pro: the WFE refuses its
-    // syncs until it upgrades again.
-    gated = kind?.available === false,
     installUrl = kind?.github?.installUrl,
     // Installing Helix Foundry's GitHub App from here comes back here.
     install = {
@@ -1104,13 +1100,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     installShown =
       installAfterSync && needsGitHubInstall(arrival.discoveryProblem),
     // Paused, editing the connection is the fix, unless another is: signing
-    // in again, adding Helix's Slack app again (its notices say how), a
-    // plan's gate or GitHub's install step.
+    // in again, adding Helix's Slack app again (its notices say how) or
+    // GitHub's install step.
     fixByEdit =
       !!paused &&
       !broken &&
       !pushed &&
-      !gated &&
       !installAfterSync &&
       isKnownKind(c.kind);
   const cdc = cdcLine(c);
@@ -1141,7 +1136,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             <>
               {/* Stopped until someone fixes it, its fix takes Sync now's
                   place: signing in again, or editing the connection with
-                  its key field focused. A plan's gate has its own way. */}
+                  its key field focused. */}
               {!pushed &&
                 (broken ? (
                   <SignInAgainButton connector={c} size="md" />
@@ -1157,7 +1152,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   <Button
                     icon={RefreshCw}
                     pending={action.pending}
-                    disabled={live || gated}
+                    disabled={live}
                     // A gateway pushes on its own schedule: this syncs
                     // what it has sent, and never asks it for more.
                     title={
@@ -1247,12 +1242,6 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       <SlackNotices connector={c} current={current} setup={kind?.slack} />
       {/* Its Helix Gateway pushes with the connection's send tokens. */}
       {isGatewaySource(c.kind) && <GatewaySetup source={c} />}
-      {gated && (
-        <ProGate
-          feature={`${connectorLabel(c.kind)} connections`}
-          className="dc-pro-gate"
-        />
-      )}
       {installAfterSync && !installShown && (
         <GitHubInstallStep
           problem={current!.error!}
@@ -1283,7 +1272,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
               text={<span className="dc-error-text">{current.error}</span>}
             >
               <span className="dc-callout-actions">
-                {manage && !pushed && !gated && (
+                {manage && !pushed && (
                   <Button
                     size="sm"
                     icon={RefreshCw}

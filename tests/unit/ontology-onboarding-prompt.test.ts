@@ -35,8 +35,8 @@ const input = (
     },
   ],
   kinds: [
-    { kind: "mysql", label: "MySQL", available: false },
-    { kind: "posthog", label: "PostHog", available: true },
+    { kind: "mysql", label: "MySQL" },
+    { kind: "posthog", label: "PostHog" },
   ],
   ...over,
 });
@@ -85,7 +85,7 @@ describe("onboardingPrompt without an ontology", () => {
       "### Also connected\n\n- Billing (Stripe, id `c2`), not synced yet\n",
     );
     expect(text).toContain(
-      "### Not connected yet\n\n- MySQL: `mysql`, needs Foundry Pro\n- PostHog: `posthog`\n",
+      "### Not connected yet\n\n- MySQL: `mysql`\n- PostHog: `posthog`\n",
     );
   });
 
@@ -627,7 +627,7 @@ describe("onboardingPrompt's connectors that sign in", () => {
       },
     ]);
     expect(landing).toContain(
-      "- `helix_foundry_list_connector_kinds`: the kinds it can connect, which need Foundry Pro, and which I connect by signing in (`sign_in`).",
+      "- `helix_foundry_list_connector_kinds`: the kinds it can connect, and which I connect by signing in (`sign_in`).",
     );
     expect(landing).toContain(
       "- `helix_foundry_list_connectors`: its connectors and API sources, with their synced tables, and any whose `account` needs signing in again.",

@@ -2730,7 +2730,7 @@ describe("operations", () => {
       add: "slack",
       workspace: "ws_acme",
     });
-    expect(out.output).toMatchObject({ kind: "slack", available: true });
+    expect(out.output).toMatchObject({ kind: "slack" });
     expect(c.action).toBeUndefined();
     expect((await card("Connect something")).said).toMatch(
       /^Which kind of data\?/,

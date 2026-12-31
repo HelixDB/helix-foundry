@@ -12,10 +12,8 @@ import { ApiError, api } from "../../api";
 
 // Foundry Free, Pro and Max.
 // Autumn is the system of record and the WFE reads it live on every call, so
-// the plan is cached for a minute here. Every stamp's plans offer every
-// connector kind; a kind a plan leaves out is refused with
-// FAILED_PRECONDITION and reason FOUNDRY_PRO_REQUIRED, at create, test and
-// sync time. Max grants everything Pro grants, so every Pro gate passes it.
+// the plan is cached for a minute here. Every plan offers the same connector
+// kinds. Max grants everything Pro grants, so every Pro gate passes it.
 
 /** Foundry's paid plans, in price order. */
 export const PAID_TIERS = ["pro", "max"] as const;
