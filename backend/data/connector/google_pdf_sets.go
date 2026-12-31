@@ -14,8 +14,8 @@ import (
 )
 
 // maxGooglePDFSets is how many Drive folders may have a PDF set each: with
-// the Docs, transcripts and office files they are 19 of the 20 sets one
-// ontology's version may read.
+// the Docs, transcripts, office files, and Slides and text files they are the
+// 20 sets one ontology's version may read.
 const maxGooglePDFSets = 16
 
 // googleFolderNameMax is how many characters of a folder's name its PDF

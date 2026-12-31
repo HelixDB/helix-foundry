@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -40,14 +41,15 @@ const (
 	googleWordTableDepth = 16
 	// googleWordColumns is the most columns a table in a Word file has.
 	googleWordColumns = 63
-	// googleSheetRetries is how often a Sheet's export is tried again after a
-	// 5xx: one Drive can't make fails each time, after minutes.
+	// googleSheetRetries is how often a Sheet's or presentation's export is
+	// tried again after a 5xx: one Drive can't make fails each time, after
+	// minutes.
 	googleSheetRetries = 1
-	// googleSheetStalled is how long a read spends on Sheets Drive fails to
-	// export before it asks for each one left once, for at most
-	// googleSheetHurriedTimeout: the others still get their turn. Past
-	// googleSheetGivenUp it asks for no more, so that Sheets' exports alone
-	// being down leaves the read time for everything else.
+	// googleSheetStalled is how long a read spends on Sheets and
+	// presentations Drive fails to export before it asks for each one left
+	// once, for at most googleSheetHurriedTimeout: the others still get their
+	// turn. Past googleSheetGivenUp it asks for no more, so that their exports
+	// alone being down leaves the read time for everything else.
 	googleSheetStalled        = 10 * time.Minute
 	googleSheetGivenUp        = 30 * time.Minute
 	googleSheetHurriedTimeout = 20 * time.Second
@@ -68,6 +70,56 @@ var googleOfficeStream = Stream{Name: "office", Table: "files", Title: "Sheets a
 		"footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
 		"content was not read."}
 
+const googleSlidesType = "application/vnd.google-apps.presentation"
+
+// googleTextTypes are the types of the text stream. It is a stream of its
+// own so that its files never take the places of Sheets and Office files
+// under the syncer's cap, and plain text, whose lines show as they are.
+var googleTextTypes = map[string]bool{googleSlidesType: true, "text/plain": true, "text/csv": true,
+	"text/xml": true, "application/xml": true}
+
+var googleTextStream = Stream{Name: "text", Table: "files", Title: "Slides and text files", Format: PlainText,
+	Description: "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
+		"download in Drive, as plain text: its name, owner, last modified time and file id, then its text. A CSV or XML " +
+		"file is its text as written, not typed rows. A file over 10 MiB or not in UTF-8 says that its content was not read."}
+
+// textText is a Slides or text file's document.
+func (e *googleExporter) textText(ctx context.Context, doc googleDoc) ([]byte, error) {
+	content, err := e.textContent(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	return googleFileText(doc.name, doc, content), nil
+}
+
+// textContent is the file's text, or a sentence saying why it was not read.
+func (e *googleExporter) textContent(ctx context.Context, doc googleDoc) (string, error) {
+	if doc.mimeType == googleSlidesType {
+		body, err := e.c.exportConverted(ctx, doc.id, "text/plain", e.stalled >= googleSheetStalled)
+		if errors.Is(err, errExportTooLarge) {
+			return "Content not read: the presentation is over Drive's 10 MB export limit.", nil
+		}
+		return strings.TrimSpace(googlePlainExport(body)), err
+	}
+	const tooLarge = "Content not read: the file is over 10 MiB."
+	if doc.size > googleOfficeMaxBytes {
+		return tooLarge, nil
+	}
+	// One byte more than is kept: the listed size may be missing or stale.
+	body, err := e.c.downloadUpTo(ctx, doc.id, googleOfficeMaxBytes+1)
+	if err != nil {
+		return "", err
+	}
+	if len(body) > googleOfficeMaxBytes {
+		return tooLarge, nil
+	}
+	// A NUL is UTF-16 without its byte order mark, or no text at all.
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		return "Content not read: the file is not UTF-8 text.", nil
+	}
+	return strings.TrimPrefix(string(body), "\ufeff"), nil
+}
+
 // officeText is a Sheet's, Excel or Word file's document.
 func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte, error) {
 	content, skipped, err := e.officeContent(ctx, doc)
@@ -77,13 +129,19 @@ func (e *googleExporter) officeText(ctx context.Context, doc googleDoc) ([]byte,
 	if skipped != "" {
 		content = "Content not read: " + skipped + "."
 	}
+	return googleFileText("# "+doc.name, doc, content), nil
+}
+
+// googleFileText is content under title, its file's name, and the file's
+// owner, last modified time and id.
+func googleFileText(title string, doc googleDoc, content string) []byte {
 	var text strings.Builder
-	fmt.Fprintf(&text, "# %s\n\n", strings.Join(strings.Fields(doc.name), " "))
+	fmt.Fprintf(&text, "%s\n\n", strings.Join(strings.Fields(title), " "))
 	if doc.owner != "" {
 		fmt.Fprintf(&text, "Owner: %s\n", doc.owner)
 	}
 	fmt.Fprintf(&text, "Last modified: %s\nFile id: %s\n\n%s\n", doc.modified.UTC().Format("2006-01-02 15:04 UTC"), doc.id, content)
-	return []byte(text.String()), nil
+	return []byte(text.String())
 }
 
 // officeContent is the file's text, or why it has none.
@@ -91,7 +149,7 @@ func (e *googleExporter) officeContent(ctx context.Context, doc googleDoc) (cont
 	var body []byte
 	switch {
 	case doc.mimeType == googleSheetType:
-		body, err = e.c.exportSheet(ctx, doc.id, e.stalled >= googleSheetStalled)
+		body, err = e.c.exportConverted(ctx, doc.id, googleExcelType, e.stalled >= googleSheetStalled)
 		if errors.Is(err, errExportTooLarge) {
 			return "", "the spreadsheet is over Drive's 10 MB export limit", nil
 		}

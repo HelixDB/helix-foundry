@@ -3774,6 +3774,7 @@ describe("credential forms", () => {
       campaigns: false,
       orderCosts: false,
       adBids: false,
+      reports: false,
     });
     const form: ConnectionForm = {
       kind: "triple_whale",
@@ -3785,6 +3786,7 @@ describe("credential forms", () => {
       campaigns: false,
       orderCosts: false,
       adBids: false,
+      reports: false,
     };
     const stored = {
       tripleWhale: {
@@ -3811,7 +3813,12 @@ describe("credential forms", () => {
       ...empty,
       ...stored.tripleWhale,
     });
-    const enabled = { campaigns: true, orderCosts: true, adBids: true };
+    const enabled = {
+      campaigns: true,
+      orderCosts: true,
+      adBids: true,
+      reports: true,
+    };
     expect(toConfig({ ...form, ...enabled })).toMatchObject({
       tripleWhale: enabled,
     });

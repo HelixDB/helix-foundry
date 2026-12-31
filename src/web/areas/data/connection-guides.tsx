@@ -1185,8 +1185,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
-        10 MiB) they can open and download becomes a document.
+        (.vtt file), PDF (up to 3 MiB), Google Slides presentation, Google
+        Sheet, Excel, Word, text, CSV and XML file (up to 10 MiB) they can open
+        and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -2930,8 +2931,9 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
-        MiB) you can open and download becomes a document.
+        file), PDF (up to 3 MiB), Google Slides presentation, Google Sheet,
+        Excel, Word, text, CSV and XML file (up to 10 MiB) you can open and
+        download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;

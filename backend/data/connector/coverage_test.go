@@ -148,16 +148,27 @@ func TestMicrosoftAdsCovers(t *testing.T) {
 func TestTripleWhaleCovers(t *testing.T) {
 	f := &fakeWhale{}
 	k := f.kind(t)
-	spend, attribution := &rowSink{}, &rowSink{}
-	if err := k.read(t.Context(), whaleSource("2026-01-10"), time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0,
-		map[string]RowWriter{"daily_spend": spend, "order_attribution": attribution}); err != nil {
+	src := whaleSource("2026-01-10")
+	src.Settings = append(src.Settings[:len(src.Settings)-1], `,"order_costs":true,"ad_bids":true,"reports":true}`...)
+	sinks, writers, covered, want := map[string]*rowSink{}, map[string]RowWriter{}, map[string]string{}, map[string]string{}
+	for _, table := range append(tripleWhaleFinanceTables(TripleWhaleSettings{OrderCosts: true, AdBids: true, Reports: true}),
+		Table{Name: "daily_spend"}, Table{Name: "order_attribution"}) {
+		sinks[table.Name] = &rowSink{}
+		writers[table.Name] = sinks[table.Name]
+		// Today is 2026-02-01 at the shop, and a day is read once it is over.
+		// An optional table keeps its rows of the days before.
+		want[table.Name] = "2026-01-10..2026-01-31 after every day"
+	}
+	want["daily_spend"], want["order_attribution"] = "2026-01-10..2026-01-31", "2026-01-10..2026-01-31"
+	if err := k.read(t.Context(), src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0, writers); err != nil {
 		t.Fatal(err)
 	}
-	// Today is 2026-02-01 at the shop, and a day is read once it is over.
-	wantCovered(t, map[string]string{"daily_spend": spend.covered, "order_attribution": attribution.covered}, map[string]string{
-		"daily_spend": "2026-01-10..2026-01-31", "order_attribution": "2026-01-10..2026-01-31"})
+	for name, sink := range sinks {
+		covered[name] = sink.covered
+	}
+	wantCovered(t, covered, want)
 
-	src := whaleSource(whaleDaysAgo(t, 200))
+	src = whaleSource(whaleDaysAgo(t, 200))
 	settings, _, _, err := tripleWhaleDates(src, time.Now())
 	if err != nil {
 		t.Fatal(err)
