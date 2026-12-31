@@ -2660,7 +2660,7 @@ func TestLoadOutcomes(t *testing.T) {
 				if tc.fails {
 					if outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || outcome.Uncounted ||
 						outcome.IndexesPendingSince != nil ||
-						outcome.Error != "the database's indexes were still building 2 hours after Helix first found them building; start a new load" {
+						outcome.Error != "the database's indexes were still building 2 hours after Helix first found them building; continue this load or start a new one" {
 						t.Fatalf("%s, %s: outcome = %+v, want a failure", name, tc.when, outcome)
 					}
 					continue
@@ -4672,7 +4672,7 @@ func TestLoadUnsyncedTable(t *testing.T) {
 		if outcome := h.run(t, refreshJob()); outcome.Status != model.FoundryGraphJobSucceeded {
 			t.Fatalf("outcome = %+v", outcome)
 		}
-		if pins := h.store.pins["job-1"]; len(pins) != 1 || pins[0] != firstPin {
+		if pins := h.store.pins["job-1"]; !reflect.DeepEqual(pins, []model.FoundryLoadSource{firstPin}) {
 			t.Fatalf("pins = %+v", pins)
 		}
 	})
@@ -4684,7 +4684,7 @@ func TestLoadUnsyncedTable(t *testing.T) {
 			if outcome := h.run(t, job()); outcome.Status != model.FoundryGraphJobSucceeded {
 				t.Fatalf("%s: outcome = %+v", name, outcome)
 			}
-			if pins := h.store.pins["job-1"]; len(pins) != 2 || pins[0] != firstPin || pins[1].Table != "orders" {
+			if pins := h.store.pins["job-1"]; len(pins) != 2 || !reflect.DeepEqual(pins[0], firstPin) || pins[1].Table != "orders" {
 				t.Fatalf("%s: pins = %+v", name, pins)
 			}
 		}

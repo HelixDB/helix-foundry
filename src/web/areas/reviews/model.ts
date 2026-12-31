@@ -45,6 +45,75 @@ function statedValue(v: unknown): StatedValue | undefined {
 }
 
 /**
+ * The value an attribute_low_confidence review holds back (its stored
+ * `value`). An integer past 2^53 reads its digits from the review's claim,
+ * whose JSON text keeps them; undefined where that doesn't say them, so no
+ * one approves a rounded one.
+ */
+function heldValue(value: unknown, claim: unknown): StatedValue | undefined {
+  if (typeof value !== "number" || !Number.isInteger(value))
+    return statedValue(value);
+  if (Number.isSafeInteger(value)) return { integer: String(value) };
+  let digits: unknown;
+  try {
+    digits = (
+      JSON.parse(String(claim), (_, v, context?: { source?: string }) =>
+        typeof v === "number" ? (context?.source ?? "") : v,
+      ) as { value?: unknown } | null
+    )?.value;
+  } catch {
+    return undefined;
+  }
+  return typeof digits === "string" &&
+    /^-?\d+$/.test(digits) &&
+    Number(digits) === value
+    ? { integer: digits }
+    : undefined;
+}
+
+/**
+ * What a person typed as a value of a property's declared `type`, as
+ * SettleFoundryReview takes it; undefined while it isn't one. The backend
+ * checks it again.
+ *
+ * @example
+ * typedValue("integer", " 036 "); // { integer: "36" }
+ * typedValue("date", "2026-02-30"); // undefined
+ */
+export function typedValue(type: string, raw: string): StatedValue | undefined {
+  const s = raw.trim();
+  switch (type) {
+    case "string":
+      return s ? { text: s } : undefined;
+    case "integer":
+      return /^-?\d+$/.test(s) && BigInt.asIntN(64, BigInt(s)) === BigInt(s)
+        ? { integer: BigInt(s).toString() }
+        : undefined;
+    case "float":
+      return /^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) &&
+        Number.isFinite(Number(s))
+        ? { number: Number(s) }
+        : undefined;
+    case "boolean":
+      return s === "true" || s === "false"
+        ? { boolean: s === "true" }
+        : undefined;
+    case "date": {
+      // YYYY, YYYY-MM or YYYY-MM-DD, a day the calendar has.
+      const whole = s + "-01-01".slice(Math.max(0, s.length - 4));
+      return /^\d{4}(-\d{2}){0,2}$/.test(s) &&
+        helixDateTime(`${whole}T00:00:00Z`)
+        ? { text: s }
+        : undefined;
+    }
+    case "datetime":
+      return helixDateTime(s) ? { text: s } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
  * Engine `values` is JSON text containing PropQuote records, never markup.
  * A value written as an integer is read from its JSON text, so one past
  * 2^53 keeps every digit.
@@ -217,7 +286,11 @@ export type Statement = {
  *   differently, which the current load is sent at once. `table` is the
  *   value stored for it, if any: only a table row's value survives a
  *   conflict, so it is the table's, and a chosen document value replaces it
- *   in this load and every later one;
+ *   in this load and every later one. `held` is a value one document states
+ *   that the checker wasn't sure of (attribute_low_confidence), and whose it
+ *   is: `values` is that one, approved, corrected or rejected by a person (a
+ *   rejection binds `hash`, heldValueHash, at its place), and `table`
+ *   whatever the entity holds;
  * - `release`: approve one review of a claim code holds back, so the current
  *   load writes what it states as a fact, at once, or reject it, which hides
  *   its card and writes nothing. `statement` is what that is, and
@@ -252,6 +325,12 @@ export type Settle =
       prop: string;
       values: ReviewValue[];
       table?: string | number | boolean;
+      held?: {
+        entity: EntityRow;
+        claimKey: string;
+        /** heldValueHash of what it reads: what a rejection of it binds. */
+        hash: string;
+      };
     }
   | {
       kind: "release";
@@ -365,6 +444,25 @@ export function settleable(
   };
 }
 
+/**
+ * The value a held value's review holds back, at its place in its document;
+ * none where the review doesn't say all the backend settles it by.
+ */
+function heldValues(r: Record<string, unknown>): ReviewValue[] {
+  const documentId = text(r.doc_id),
+    value = heldValue(r.value, r.claim),
+    { section, start, end } = r;
+  return value &&
+    documentId &&
+    text(r.claim_key) &&
+    isOffset(section) &&
+    isOffset(start) &&
+    isOffset(end) &&
+    end > start
+    ? [{ value, documentId, quote: text(r.quote) ?? "", section, start, end }]
+    : [];
+}
+
 function settleOf(
   r: Record<string, unknown>,
   concerned: readonly EntityRow[],
@@ -433,15 +531,17 @@ function settleOf(
       },
     };
   }
-  if (reason !== "prop_conflict") return { candidates };
+  const held = reason === "attribute_low_confidence";
+  if (reason !== "prop_conflict" && !held) return { candidates };
   const entityKey = text(r.entity_key),
     prop = text(r.prop),
-    values = reviewValues(r.values);
+    values = held ? heldValues(r) : reviewValues(r.values);
   const entity =
     type && entityKey && concerned.find((e) => isEntity(e, type, entityKey));
   if (!reviewId || !type || !entityKey || !prop || !entity || !values.length)
     return { candidates, settle: { kind: "stale" } };
-  const stored = entity.props[prop];
+  const stored = entity.props[prop],
+    claimKey = held && text(r.claim_key);
   return {
     candidates,
     settle: {
@@ -452,6 +552,15 @@ function settleOf(
       prop,
       values,
       ...(isScalar(stored) ? { table: stored } : {}),
+      ...(claimKey
+        ? {
+            held: {
+              entity,
+              claimKey,
+              hash: heldValueHash(type, entityKey, prop, claimKey),
+            },
+          }
+        : {}),
     },
   };
 }
@@ -468,6 +577,21 @@ function settleOf(
 export function statementHash(link: string, stored: string): string {
   return bytesToHex(sha256(new TextEncoder().encode(`${link}\u001f${stored}`)));
 }
+
+/**
+ * What binds a rejection to the held value a person read: the SHA-256 of
+ * whose and which property's value it is, and its claim's key, which the
+ * value is part of, as the backend hashes it (model.FoundryHeldValue).
+ *
+ * @example
+ * heldValueHash("Customer", "scus_1", "currency", claimKey); // 64 lowercase hexadecimal digits
+ */
+export const heldValueHash = (
+  type: string,
+  entityKey: string,
+  prop: string,
+  claimKey: string,
+) => statementHash([type, entityKey, prop].join("\u001f"), claimKey);
 
 /** A review as markDiffering reads it: what settles it, its reason and its place. */
 type Placed = Settleable & {
@@ -556,7 +680,7 @@ export function markDiffering<T extends Placed>(
  * Needs review's groups in order: held claims to approve (those a verifier
  * doubted, then those that conflict with what their link holds), names linked on
  * less than a name (by legal form, by part of a name, by an own-name
- * identifier), values in conflict, then links the ontology doesn't have. Any
+ * identifier), values held back as unsure, values in conflict, then links the ontology doesn't have. Any
  * other reason follows, in the order it first appears.
  */
 const GROUP_ORDER: readonly string[] = [
@@ -564,6 +688,7 @@ const GROUP_ORDER: readonly string[] = [
   "unverified",
   "conflict",
   ...WEAK_LINKS,
+  "attribute_low_confidence",
   "prop_conflict",
   "unmatched",
 ];
@@ -643,20 +768,39 @@ const ofClaim = (d: ReviewDecision, s: Extract<Settle, { kind: "release" }>) =>
   (d.claimKey === s.claimKey || d.statementHash === s.hash);
 
 /**
- * The saved rejection of this held claim's review, if any (ofClaim).
+ * Whether a saved decision rejects this review: a held claim's (ofClaim), or
+ * a held value's, at its document and place, of what it reads.
+ */
+const rejects = (d: ReviewDecision, s: Settle): boolean => {
+  if (d.kind !== "reject") return false;
+  if (s.kind === "release") return ofClaim(d, s);
+  if (s.kind !== "prop" || !s.held) return false;
+  const at = s.values[0]!;
+  return (
+    d.docId === at.documentId &&
+    d.claimSection === at.section &&
+    d.claimStart === at.start &&
+    d.claimEnd === at.end &&
+    d.statementHash === s.held.hash
+  );
+};
+
+/**
+ * The saved rejection of this held claim's or held value's review, if any.
  *
  * @example
  * rejectionOf([{ kind: "reject", ...placeOf(held) }], held.settle); // that rejection
  */
 export const rejectionOf = <D extends ReviewDecision>(
   decisions: readonly D[],
-  s: Extract<Settle, { kind: "release" }>,
-): D | undefined => decisions.find((d) => d.kind === "reject" && ofClaim(d, s));
+  s: Settle,
+): D | undefined => decisions.find((d) => rejects(d, s));
 
 /**
- * `reviews` without the held claims a person rejected: each review of a held
- * claim that a saved reject names (ofClaim: by its document and its quote's
- * place, and its claim's key or the statement it reads). A rejection changes
+ * `reviews` without the held claims and values a person rejected: each review
+ * of a held claim that a saved reject names (ofClaim: by its document and its
+ * quote's place, and its claim's key or the statement it reads), and of a held
+ * value that one names (by its place and what it reads). A rejection changes
  * no load, so the review is still in the graph: leaving it out here is what
  * hides its card, drops it from a page's counts and keeps Approve all from
  * it, in this load and every later one, until the decision is removed. By its
@@ -671,12 +815,9 @@ export function unrejected<R extends Settleable>(
   reviews: readonly R[],
   decisions: readonly ReviewDecision[],
 ): R[] {
-  const rejects = decisions.filter((d) => d.kind === "reject");
-  if (!rejects.length) return [...reviews];
-  return reviews.filter(({ settle: s }) => {
-    if (s?.kind !== "release") return true;
-    return !rejects.some((d) => ofClaim(d, s));
-  });
+  const saved = decisions.filter((d) => d.kind === "reject");
+  if (!saved.length) return [...reviews];
+  return reviews.filter(({ settle: s }) => !s || !rejectionOf(saved, s));
 }
 
 /**
@@ -860,6 +1001,27 @@ export function matchesReview(d: ReviewDecision, s: Settle) {
   }
 }
 
+/**
+ * How many of a page's reviews still ask for a person: a held value whose
+ * property a saved decision sets is settled, though the load goes on
+ * listing its review and its card says what was decided.
+ *
+ * @example
+ * toSettle([held, claim], [decisionOfHeldsProperty]); // 1
+ */
+export const toSettle = (
+  reviews: readonly Settleable[],
+  decisions: readonly ReviewDecision[],
+): number =>
+  reviews.filter(
+    ({ settle: s }) =>
+      !(
+        s?.kind === "prop" &&
+        s.held &&
+        decisions.some((d) => matchesReview(d, s))
+      ),
+  ).length;
+
 /** The choice a saved decision made. */
 export const choiceOf = (d: FoundryReviewDecision): FoundryReviewChoice =>
   d.kind === "release"
@@ -890,7 +1052,9 @@ export const savedChoice = (
     (d) =>
       d.decidedByUserId === user &&
       d.kind !== "withdraw" &&
-      (s.kind === "release" ? ofClaim(d, s) : matchesReview(d, s)) &&
+      (s.kind === "release"
+        ? ofClaim(d, s)
+        : matchesReview(d, s) || rejects(d, s)) &&
       JSON.stringify(choiceOf(d)) === JSON.stringify(choice),
   );
 

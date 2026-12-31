@@ -405,9 +405,9 @@ func UnreadFailure(failed map[string]int) engine.ModelFailure {
 
 // UnreadMessage is what a load job says of a load whose documents the model
 // left unread: unread of them, by the class most failed with (f), none of
-// the rest read when read is 0. A load with none read failed, and a new
-// load reads them; one with some read is partial, and Foundry reads the
-// rest again on its own when f passes (Rereads).
+// the rest read when read is 0. A load with none read failed, and reads
+// them when a person continues it; one with some read is partial, and
+// Foundry reads the rest again on its own when f passes (Rereads).
 func UnreadMessage(unread, read int, f engine.ModelFailure) string {
 	why := map[string]string{
 		"provider quota":         "the model provider's quota or credit ran out",
@@ -423,7 +423,7 @@ func UnreadMessage(unread, read int, f engine.ModelFailure) string {
 		docs, were = "document", "wasn't"
 	}
 	if read == 0 {
-		return fmt.Sprintf("none of the load's documents could be read (%d %s): %s; start a new load to read them", unread, docs, why)
+		return fmt.Sprintf("none of the load's documents could be read (%d %s): %s; continue this load to read them", unread, docs, why)
 	}
 	then := "the next load reads them"
 	if Rereads(f) {

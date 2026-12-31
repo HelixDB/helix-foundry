@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -256,6 +257,36 @@ func TestAGranteesTurnNeedsItsThreadsGrants(t *testing.T) {
 		assert.True(t, f.Permanent)
 		assert.Contains(t, f.Message, "no longer lets you read")
 		assert.Empty(t, h.model.requests, "no model call")
+	})
+	// A limit takes an ontology away from every thread begun before it, which
+	// may have read it, and none from one begun since.
+	t.Run("its ontology limit narrowed", func(t *testing.T) {
+		narrowed := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		for name, tc := range map[string]struct {
+			begun time.Time
+			stops bool
+		}{
+			"since it began":  {narrowed.Add(-time.Minute), true},
+			"before it began": {narrowed.Add(time.Minute), false},
+		} {
+			h := newHarness(t, say("Hello."))
+			h.backend.grantee = true
+			h.db.thread("thread1").Granted = &model.FoundryAgentThreadGrants{Targets: []access.Target{stripe}}
+			h.db.thread("thread1").CreatedAt = tc.begun
+			me := access.Principal{Kind: access.PrincipalUser, ID: user}
+			h.db.grants = []model.FoundryAccessGrant{{Principal: me, Target: stripe}}
+			h.db.limits = []model.FoundryAccessOntologyLimit{{Principal: me, OntologyIDs: []string{"ont1"}, NarrowedAt: narrowed}}
+			_, err := h.runner.Run(context.Background(), message("What did you read before?"))
+			if !tc.stops {
+				require.NoError(t, err, name)
+				continue
+			}
+			var f *Failure
+			require.ErrorAs(t, err, &f, name)
+			assert.True(t, f.Permanent, name)
+			assert.Contains(t, f.Message, "no longer lets you read", name)
+			assert.Empty(t, h.model.requests, "no model call")
+		}
 	})
 	t.Run("its grants still held", func(t *testing.T) {
 		h := newHarness(t, say("Hello."))

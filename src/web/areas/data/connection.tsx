@@ -109,6 +109,7 @@ import {
   noTlsLabel,
   pausedReason,
   readsThroughApp,
+  missedNotice,
   setLimitNotice,
   sourceSummary,
   syncBadge,
@@ -402,6 +403,9 @@ function details(
           : "Every folder",
         mono: !!config.google.driveFolders,
       },
+      ...(config.google.driveFolders?.pdfSetPerFolder
+        ? [{ label: "PDF sets", value: "One for each Drive folder" }]
+        : []),
     );
   if (config && "github" in config) {
     const g = config.github;
@@ -640,10 +644,14 @@ function details(
         : []),
       { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
       {
-        label: "Order discounts and fees",
+        label: "Order discounts, fees and refunds",
         value: tw.orderCosts ? "Read" : "Not read",
       },
       { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },
+      {
+        label: "Marketing and sales reports",
+        value: tw.reports ? "Read" : "Not read",
+      },
     );
   }
   if (config && "klaviyo" in config) {
@@ -1447,6 +1455,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             {own.map((s) => {
               const label = s.name || s.id,
                 held = s.documents || 0,
+                missed = missedNotice(c.missedDocuments, s.connector?.stream),
                 readers = s.readBy || [];
               return (
                 <li key={s.id} aria-label={label}>
@@ -1462,6 +1471,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
+                    {missed && <span title={missed}>{missed}</span>}
                   </span>
                   <Tag tone={readers.length ? "success" : "neutral"}>
                     {readers.length

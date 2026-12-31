@@ -828,5 +828,501 @@
   "doc": "D0000000000000000000000001",
   "single": [],
   "invalid": 0
+ },
+ {
+  "name": "each held value of a property is a card of its own, beside the property's conflict",
+  "reviews": [
+   {
+    "review_key": "a1",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "a2",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "EUR",
+    "claim_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "section": 0,
+    "start": 30,
+    "end": 40,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "a3",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_2",
+    "prop": "currency",
+    "value": 0,
+    "claim_key": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "section": 1,
+    "start": 0,
+    "end": 5,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_2",
+      "props": {
+       "name": "Globex"
+      }
+     }
+    ]
+   },
+   {
+    "review_key": "v1",
+    "reason": "prop_conflict",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "values": "[{\"value\": \"USD\", \"doc_id\": \"D0000000000000000000000001\", \"quote\": \"billed in USD\", \"span\": {\"section\": 0, \"start\": 1, \"end\": 5}}]",
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   }
+  ],
+  "want": [
+   {
+    "kind": "prop",
+    "lane": "decide",
+    "review_key": "a1",
+    "review_keys": [
+     "a1"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "d91a448f92468bfb4b3acc624b7f4f9ad4b4c34f63daad672c738edfdd77c899"
+   },
+   {
+    "kind": "prop",
+    "lane": "decide",
+    "review_key": "a2",
+    "review_keys": [
+     "a2"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 30,
+    "claim_end": 40,
+    "statement_hash": "197eba3d1de916d1f6b8a33e58c05e351ea12f72d6031fc6251982774647127e"
+   },
+   {
+    "kind": "prop",
+    "lane": "decide",
+    "review_key": "a3",
+    "review_keys": [
+     "a3"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1,
+    "claim_section": 1,
+    "claim_start": 0,
+    "claim_end": 5,
+    "statement_hash": "39e519ac00716e928fde1500b9ace70e450a64b8e03943fc9d87daf411181d39"
+   },
+   {
+    "kind": "prop",
+    "lane": "decide",
+    "review_key": "v1",
+    "review_keys": [
+     "v1"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1
+   }
+  ],
+  "load": "L0000000000000000000000001",
+  "doc": "D0000000000000000000000001",
+  "single": [],
+  "decisions": [],
+  "invalid": 0
+ },
+ {
+  "name": "a held value of a property the graph holds is for information",
+  "reviews": [
+   {
+    "review_key": "a1",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {
+       "currency": "USD"
+      }
+     }
+    ]
+   },
+   {
+    "review_key": "a2",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {
+       "currency": null
+      }
+     }
+    ]
+   }
+  ],
+  "want": [
+   {
+    "kind": "prop",
+    "lane": "fyi",
+    "review_key": "a1",
+    "review_keys": [
+     "a1"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "d91a448f92468bfb4b3acc624b7f4f9ad4b4c34f63daad672c738edfdd77c899"
+   },
+   {
+    "kind": "prop",
+    "lane": "decide",
+    "review_key": "a2",
+    "review_keys": [
+     "a2"
+    ],
+    "review_count": 1,
+    "blocked": 0,
+    "facts": 0,
+    "per_decision": 1,
+    "claim_section": 0,
+    "claim_start": 10,
+    "claim_end": 20,
+    "statement_hash": "197eba3d1de916d1f6b8a33e58c05e351ea12f72d6031fc6251982774647127e"
+   }
+  ],
+  "load": "L0000000000000000000000001",
+  "doc": "D0000000000000000000000001",
+  "single": [],
+  "decisions": [],
+  "invalid": 0
+ },
+ {
+  "name": "a held value that doesn't name its entity, or that no one can read, is no card",
+  "reviews": [
+   {
+    "review_key": "s1",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s2",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": []
+   },
+   {
+    "review_key": "s3",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Person",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s4",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s5",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": [
+     "GBP"
+    ],
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s6",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s7",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s8",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "s9",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "i1",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "i2",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "currency",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 5,
+    "end": 5,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   },
+   {
+    "review_key": "i3",
+    "reason": "attribute_low_confidence",
+    "doc_id": "D0000000000000000000000001",
+    "type": "Customer",
+    "entity_key": "scus_1",
+    "prop": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+    "value": "GBP",
+    "claim_key": "abababababababababababababababababababababababababababababababab",
+    "section": 0,
+    "start": 10,
+    "end": 20,
+    "confidence": 0.65,
+    "concerned": [
+     {
+      "type": "Customer",
+      "key": "scus_1",
+      "props": {}
+     }
+    ]
+   }
+  ],
+  "want": [],
+  "load": "L0000000000000000000000001",
+  "doc": "D0000000000000000000000001",
+  "single": [],
+  "decisions": [],
+  "invalid": 3
  }
 ]

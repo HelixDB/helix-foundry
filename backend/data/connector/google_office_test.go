@@ -595,6 +595,9 @@ func TestGoogleOfficeHurriedSheets(t *testing.T) {
 	if fmt.Sprint(docs.putNames()) != "[office old]" || len(w.requested("/drive/v3/files/good/export")) != 1 {
 		t.Fatalf("puts = %v, exports = %v", docs.putNames(), w.requested("/drive/v3/files/good/export"))
 	}
+	if want := map[string]MissReason{"bad": MissUnanswered, "good": MissSkipped}; !maps.Equal(docs.missed, want) {
+		t.Errorf("missed %v, want %v", docs.missed, want)
+	}
 	if c.exports.Timeout != googleExportTimeout {
 		t.Errorf("the client's own timeout became %s", c.exports.Timeout)
 	}
@@ -656,5 +659,59 @@ func TestGoogleOfficeStops(t *testing.T) {
 		if err := parse(ctx, z, &officeOutput{}); name == "sheet" && !errors.Is(err, context.Canceled) || err == nil {
 			t.Errorf("%s: err = %v", name, err)
 		}
+	}
+}
+
+func TestGoogleText(t *testing.T) {
+	file := func(id, mimeType, size string) string {
+		return `{"id":"` + id + `","name":"` + id + `","mimeType":"` + mimeType + `",` + size + `"modifiedTime":"2026-11-01T08:00:00Z","version":"1"}`
+	}
+	files := `{"files":[` + strings.Join([]string{
+		file("plain", "text/plain", `"size":"9",`),
+		file("csv", "text/csv", `"size":"9",`),
+		file("latin", "text/xml", `"size":"2",`),
+		file("wide", "text/csv", `"size":"8",`),
+		file("huge", "application/xml", `"size":"10485761",`),
+		file("slides", googleSlidesType, ""),
+		strings.Replace(file("call", "text/plain", `"size":"9",`), `"name":"call"`, `"name":"call.vtt"`, 1),
+	}, ",") + `]}`
+	answer := func(body string) func(*http.Request) (int, string) {
+		return func(*http.Request) (int, string) { return http.StatusOK, body }
+	}
+	w := &googleWorkspace{routes: map[string]func(*http.Request) (int, string){
+		"/drive/v3/files":               answer(files),
+		"/drive/v3/drives":              googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`}),
+		"/drive/v3/files/plain":         answer("note\n"),
+		"/drive/v3/files/csv":           answer("\ufeffa,b\n1,2\n"),
+		"/drive/v3/files/latin":         answer("\xfc"),
+		"/drive/v3/files/wide":          answer("a\x00,\x00b\x00\n\x00"), // UTF-16 without its mark
+		"/drive/v3/files/slides/export": answer("Title\r\nPoint"),
+	}}
+	docs := &granolaDocs{want: map[string]bool{"text": true}}
+	if _, err := googleAt(t, w).SyncPass(context.Background(), googleSource(), []Table{{Name: "files"}}, map[string]RowWriter{"files": &rowSink{}}, docs); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, put := range docs.puts {
+		_, body, _ := strings.Cut(string(put.doc.Text), "File id: "+put.doc.ExternalID+"\n\n")
+		got[put.doc.ExternalID] = strings.TrimSpace(body)
+		// Stored as plain text, so its header is no Markdown.
+		if !strings.HasPrefix(string(put.doc.Text), put.doc.ExternalID+"\n\nLast modified: ") {
+			t.Errorf("%s starts %.40q", put.doc.ExternalID, put.doc.Text)
+		}
+	}
+	want := map[string]string{
+		"wide":   "Content not read: the file is not UTF-8 text.",
+		"plain":  "note",
+		"csv":    "a,b\n1,2",
+		"latin":  "Content not read: the file is not UTF-8 text.",
+		"huge":   "Content not read: the file is over 10 MiB.",
+		"slides": "Title\nPoint",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("documents = %q, want %q", got, want)
+	}
+	if asked := w.requested("/drive/v3/files/huge"); len(asked) != 0 {
+		t.Errorf("downloaded %v", asked)
 	}
 }

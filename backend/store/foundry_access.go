@@ -143,9 +143,10 @@ VALUES `+strings.Join(rows, ", "), args...)
 }
 
 // DeleteFoundryAccessPrincipal deletes every grant principal holds in the
-// workspace, source and subgraph, its Workflows permission being off and its Syncs permission
-// being on: the host calls it when it revokes a service credential, in its
-// own transaction or not.
+// workspace, source and subgraph, its Workflows permission being off, its
+// Syncs and Sync status permissions being on, and its ontology limit, last,
+// so nothing it holds is ever read without it: the host calls it when it
+// revokes a service credential, in its own transaction or not.
 func (s *mysqlDB) DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error {
 	return DeleteFoundryAccessPrincipal(ctx, s.db, workspaceID, principal)
 }
@@ -153,7 +154,8 @@ func (s *mysqlDB) DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID 
 // DeleteFoundryAccessPrincipal removes a revoked host credential's grants using
 // the host's database or transaction, without needing a workspace adapter.
 func DeleteFoundryAccessPrincipal(ctx context.Context, db Executor, workspaceID string, principal access.Principal) error {
-	for _, table := range []string{"foundry_access_grants", "foundry_access_subgraph_grants", "foundry_access_workflows_off", "foundry_access_syncs_on"} {
+	for _, table := range []string{"foundry_access_grants", "foundry_access_subgraph_grants", "foundry_access_workflows_off", "foundry_access_syncs_on",
+		"foundry_access_sync_status_on", "foundry_access_ontology_limits"} {
 		if _, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=? AND principal_kind=? AND principal_id=?`,
 			workspaceID, principal.Kind.String(), principal.ID); err != nil {
 			return err
@@ -176,9 +178,46 @@ func (s *mysqlDB) ListFoundryAccessSyncsOn(ctx context.Context, workspaceID stri
 	return s.listAccessPrincipals(ctx, "foundry_access_syncs_on", workspaceID, principals)
 }
 
+// ListFoundryAccessSyncStatusOn returns the service credentials of the
+// workspace whose Sync status permission is on, of principals when it names
+// any (all of them otherwise), in the order they were turned on.
+func (s *mysqlDB) ListFoundryAccessSyncStatusOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error) {
+	return s.listAccessPrincipals(ctx, "foundry_access_sync_status_on", workspaceID, principals)
+}
+
+// ListFoundryAccessOntologyLimits returns the workspace's ontology limits, in
+// the order their principals were first limited. A principal it doesn't list
+// reads whatever ontology its grants give.
+func (s *mysqlDB) ListFoundryAccessOntologyLimits(ctx context.Context, workspaceID string) ([]model.FoundryAccessOntologyLimit, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT principal_kind, principal_id, ontology_ids, narrowed_at FROM foundry_access_ontology_limits
+WHERE workspace_id=? ORDER BY created_at, principal_kind, principal_id`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.FoundryAccessOntologyLimit
+	for rows.Next() {
+		var l model.FoundryAccessOntologyLimit
+		var kind string
+		var ids []byte
+		if err := rows.Scan(&kind, &l.Principal.ID, &ids, &l.NarrowedAt); err != nil {
+			return nil, err
+		}
+		if l.Principal.Kind, err = access.ParsePrincipalKind(kind); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(ids, &l.OntologyIDs); err != nil {
+			return nil, fmt.Errorf("store: read %s's ontology limit: %w", l.Principal.ID, err)
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
 // listAccessPrincipals returns the principals a permission's table of the
-// workspace lists (foundry_access_workflows_off or foundry_access_syncs_on),
-// of principals when it names any, in the order they were listed.
+// workspace lists (foundry_access_workflows_off, foundry_access_syncs_on or
+// foundry_access_sync_status_on), of principals when it names any, in the
+// order they were listed.
 func (s *mysqlDB) listAccessPrincipals(ctx context.Context, table, workspaceID string, principals []access.Principal) ([]access.Principal, error) {
 	query := `SELECT principal_kind, principal_id FROM ` + table + ` WHERE workspace_id=?`
 	args := []any{workspaceID}
@@ -236,6 +275,77 @@ func (s *mysqlDB) SetFoundryAccessSyncs(ctx context.Context, workspaceID string,
 	// Not INSERT IGNORE, which would let a row past the table's checks.
 	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_access_syncs_on (workspace_id, principal_kind, principal_id, created_by_user_id)
 VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE principal_id = principal_id`, workspaceID, principal.Kind.String(), principal.ID, byUserID)
+	return err
+}
+
+// SetFoundryAccessSyncStatus turns principal's Sync status permission on or
+// off in the workspace, as SetFoundryAccessSyncs does its Syncs permission.
+func (s *mysqlDB) SetFoundryAccessSyncStatus(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error {
+	if !on {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_access_sync_status_on WHERE workspace_id=? AND principal_kind=? AND principal_id=?`,
+			workspaceID, principal.Kind.String(), principal.ID)
+		return err
+	}
+	// Not INSERT IGNORE, which would let a row past the table's checks.
+	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_access_sync_status_on (workspace_id, principal_kind, principal_id, created_by_user_id)
+VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE principal_id = principal_id`, workspaceID, principal.Kind.String(), principal.ID, byUserID)
+	return err
+}
+
+// LimitFoundryAccessOntologies limits principal, a user or a service
+// credential (the table's check refuses a team), to ontologyIDs, or to no
+// ontology when it names none, in place of its limit so far. An ontology its
+// limit lacks must be the workspace's and not deleted (ErrOntologyNotFound
+// otherwise, writing nothing); one it names already is kept, deleted or not.
+// Taking away one the principal could read, as its first limit does, moves
+// NarrowedAt.
+func (s *mysqlDB) LimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal, ontologyIDs []string,
+	byUserID *string) error {
+	ids := slices.Compact(slices.Sorted(slices.Values(ontologyIDs)))
+	if ids == nil {
+		ids = []string{} // [] in the column, never null
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
+			return err
+		}
+		limits, err := tx.ListFoundryAccessOntologyLimits(ctx, workspaceID)
+		if err != nil {
+			return err
+		}
+		var held []string
+		narrows := true
+		if i := slices.IndexFunc(limits, func(l model.FoundryAccessOntologyLimit) bool { return l.Principal == principal }); i >= 0 {
+			held = limits[i].OntologyIDs
+			narrows = slices.ContainsFunc(held, func(id string) bool { return !slices.Contains(ids, id) })
+		}
+		added := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(held, id) })
+		if len(added) > 0 {
+			var live int
+			if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontologies WHERE workspace_id=? AND deleted_at IS NULL AND id IN (`+
+				idPlaceholders(len(added))+`)`, append([]any{workspaceID}, toAnySlice(added)...)...).Scan(&live); err != nil {
+				return err
+			}
+			if live != len(added) {
+				return ErrOntologyNotFound
+			}
+		}
+		_, err = tx.db.ExecContext(ctx, `INSERT INTO foundry_access_ontology_limits (workspace_id, principal_kind, principal_id, ontology_ids, created_by_user_id)
+VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE ontology_ids=VALUES(ontology_ids), narrowed_at=IF(?, NOW(6), narrowed_at)`,
+			workspaceID, principal.Kind.String(), principal.ID, string(raw), byUserID, narrows)
+		return err
+	})
+}
+
+// UnlimitFoundryAccessOntologies takes principal's ontology limit away, if it
+// has one.
+func (s *mysqlDB) UnlimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_access_ontology_limits WHERE workspace_id=? AND principal_kind=? AND principal_id=?`,
+		workspaceID, principal.Kind.String(), principal.ID)
 	return err
 }
 

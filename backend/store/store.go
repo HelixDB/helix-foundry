@@ -231,6 +231,7 @@ type ReadStore interface {
 	GetActiveFoundryGraphJob(ctx context.Context, ontologyID string) (*model.FoundryGraphJob, error)
 	GetLatestFoundryGraphJob(ctx context.Context, ontologyID string, kind model.FoundryGraphJobKind) (*model.FoundryGraphJob, error)
 	GetFoundryGraphJob(ctx context.Context, ontologyID, id string) (*model.FoundryGraphJob, error)
+	GetFoundryLoadJob(ctx context.Context, ontologyID, loadID string) (*model.FoundryGraphJob, error)
 	GetFoundryGraphJobByClientToken(ctx context.Context, ontologyID, clientToken string) (*model.FoundryGraphJob, error)
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	GetFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error)
@@ -265,6 +266,8 @@ type ReadStore interface {
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessWorkflowsOff(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
 	ListFoundryAccessSyncsOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessSyncStatusOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessOntologyLimits(ctx context.Context, workspaceID string) ([]model.FoundryAccessOntologyLimit, error)
 	// Subgraph grants as stored (not expanded), and the version of each
 	// ontology's current load, which their expansion reads them at.
 	ListFoundryAccessSubgraphGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessSubgraphGrant, error)
@@ -480,10 +483,12 @@ type Store interface {
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
 	SetConnectorTablesReconciled(ctx context.Context, connectorID string, tables []string, syncID string, at *time.Time, workerID string) error
+	SetConnectorTableCoverage(ctx context.Context, t *model.ConnectorTable, syncID, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	DropExcludedConnectorTables(ctx context.Context, workspaceID, connectorID string, excluded []string, syncID, workerID string) ([]string, error)
 	QueueDueConnectorSyncs(ctx context.Context, limit int, eventsAfter time.Duration) (int, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
+	KeepConnectorReadPart(ctx context.Context, workspaceID, connectorID string, generation int, cursor json.RawMessage, s3Key, syncID, workerID string) error
 	ListStrandedConnectorCursors(ctx context.Context, kinds []string, limit int) ([]*model.Connector, error)
 	ListCancelledFirstReads(ctx context.Context, kinds []string, within time.Duration, limit int) ([]*model.Connector, error)
 	ClearConnectorCursor(ctx context.Context, connectorID string, cursor json.RawMessage) error
@@ -618,6 +623,7 @@ type Store interface {
 		reads model.FoundryReloadReads) ([]model.FoundryLoadSubgraph, error)
 	SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget) (bool, error)
+	RetryFoundryLoad(ctx context.Context, job *model.FoundryGraphJob) error
 	DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
 	CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
 	ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error)
@@ -632,6 +638,9 @@ type Store interface {
 	DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryAccessWorkflows(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
 	SetFoundryAccessSyncs(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	SetFoundryAccessSyncStatus(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	LimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal, ontologyIDs []string, byUserID *string) error
+	UnlimitFoundryAccessOntologies(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error
 	CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error
 	UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error

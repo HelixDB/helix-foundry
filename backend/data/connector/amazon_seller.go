@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,6 +51,12 @@ import (
 // 24. Nothing at Amazon reports deletes, and the windowed tables never treat
 // a row that left the window as one.
 //
+// Amazon cancels a report it has no data for, and some fail: such a period
+// is unread (amazonRead.reports), never read as empty. Its stored rows stay,
+// the table's covered days leave it out and the sync names it. A retry of a
+// full read keeps the tables an earlier attempt read (KeepsFullRead) and
+// reads the reports it had accepted for the one it failed on.
+//
 // Limits this kind can't lift without changes the owner hasn't approved:
 //   - Every full read, the daily reconcile included, reads the whole history
 //     of the tables every connector reads again, closed settlement months
@@ -57,17 +64,18 @@ import (
 //     their last report_months, keeping closed months): about one
 //     report a minute after a burst of 15 (getReportDocument's 0.0167 rps),
 //     so two years cost about 1.5 hours of the app's report quota a day.
-//   - A full read longer than one sync attempt (foundry.sync.timeout, 2
-//     hours) starts its followed tables again on the next attempt, so a
-//     history start too far back never finishes: a test warns of it
+//   - A full read goes on over the sync's attempts, each at most
+//     foundry.sync.timeout (2 hours), then starts again at the next sync, so
+//     a history start too far back may never finish: a test warns of it
 //     (amazonFirstReadWarning), and a local install can raise the timeout.
 //   - The secret holds the client secret and the refresh token together: an
 //     edit that changes either enters both. Amazon makes the client secret
 //     rotate every 180 days.
 
 var (
-	_ FullReadSpacer = (*amazonSellerKind)(nil)
-	_ Targeted       = (*amazonSellerKind)(nil)
+	_ FullReadSpacer  = (*amazonSellerKind)(nil)
+	_ FullReadResumer = (*amazonSellerKind)(nil)
+	_ Targeted        = (*amazonSellerKind)(nil)
 )
 
 // amazonRegion is a Selling Partner API region: the host it reads and the
@@ -488,6 +496,61 @@ type amazonRead struct {
 	client       *amazonClient
 	marketplaces []amazonMarketplace
 	historyStart time.Time
+	// unread are the periods Amazon gave no report for, and gap, when set,
+	// is told each.
+	unread []amazonReportSpec
+	gap    func(ReadGap)
+	// accepted are the reports a full read asked for, by
+	// amazonReportSpec.key, which part keeps for a retry of the sync.
+	accepted map[string]amazonAccepted
+	part     PartKeeper
+}
+
+// unreadRow says a stored row of t may be of a period Amazon gave no report
+// for. One whose period can't be told may.
+func (r *amazonRead) unreadRow(t amazonTable, row map[string]json.RawMessage) bool {
+	text := func(column string) (s string) {
+		_ = json.Unmarshal(row[column], &s) // no text is no value
+		return s
+	}
+	for _, spec := range r.unread {
+		if spec.Start.IsZero() || t.span == amazonSnapshot {
+			if m := text("marketplace_id"); m == "" || slices.Contains(spec.Marketplaces, m) {
+				return true
+			}
+			continue
+		}
+		if t.span == amazonMonthly && t.report != amazonLedger {
+			if m := text("month"); m == "" || m == amazonMonthOf(spec.Start).Format(time.DateOnly) {
+				return true
+			}
+			continue
+		}
+		at := cmp.Or(text("purchase_date"), text("return_date"), text("return_request_date"), text("date"))
+		if when, err := ParseRowTime(at); err == nil {
+			if !when.Before(spec.Start) && when.Before(spec.End) {
+				return true
+			}
+			continue
+		}
+		if day, err := time.Parse(time.DateOnly, at); err != nil || spec.touches(day) {
+			return true
+		}
+	}
+	return false
+}
+
+// covered is the last run of whole days from first to last that Amazon gave
+// reports for: all of them when no period is unread.
+func (r *amazonRead) covered(first, last time.Time) (from, through time.Time) {
+	from, through = first, last
+	for _, spec := range slices.Backward(r.unread) { // the newest first, as read
+		if spec.End.Before(through) {
+			return maxTime(first, spec.End), through
+		}
+		through = spec.Start.UTC().Truncate(24 * time.Hour).Add(-time.Second)
+	}
+	return from, through
 }
 
 // read opens a read: the settings, a client, and the marketplaces it reads,
@@ -654,6 +717,22 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	if err != nil {
 		return table, err
 	}
+	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
+		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
+		if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
+			return table, err
+		}
+		r.gap = keeper.Unread
+	}
+	if part, ok := w.(PartKeeper); ok {
+		r.part, r.accepted = part, map[string]amazonAccepted{}
+		_ = json.Unmarshal(part.Part(), &r.accepted) // none left by an earlier attempt
+		part.NotePart(encodeJSON(r.accepted))        // so a read that fails before it asks for one keeps the sync's gaps too
+	}
+	from := r.historyStart
+	if t.span == amazonMonthly {
+		from = r.streamFloor(now)
+	}
 	switch t.source {
 	case amazonFromParticipations:
 		for _, m := range r.marketplaces {
@@ -669,7 +748,8 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
 		if t.report == amazonLedger {
-			return table, r.ledger(ctx, t, now, w)
+			err = r.ledger(ctx, t, now, w)
+			break
 		}
 		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
 	case amazonFromEventGroups:
@@ -681,7 +761,40 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	case amazonFromKiosk:
 		err = r.kiosk(ctx, t, r.historyStart, now, w.Write)
 	}
-	return table, err
+	if err != nil {
+		return table, err
+	}
+	if first, last, ok := r.asked(t, from, now); ok {
+		covered, through := r.covered(first, last)
+		// Rows from before its first day are kept where that is later than
+		// the history start (above, and ledger).
+		kept := covered
+		if covered.Equal(first) && first.After(r.historyStart) {
+			kept = time.Time{}
+		}
+		coversKeeping(w, covered, through, kept)
+	}
+	return table, nil
+}
+
+// asked are the first and last times a read of t from from to now asks
+// Amazon for rows of; ok is false for a table asked for as it stands
+// (listings, stock), and for settlements, which Amazon lists by when their
+// reports were made.
+func (r *amazonRead) asked(t amazonTable, from, now time.Time) (first, last time.Time, ok bool) {
+	switch {
+	case t.source == amazonFromKiosk:
+		return amazonKioskRange(from, now)
+	case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns || t.source == amazonFromEventGroups:
+		return maxTime(from, amazonFinanceFloor(now)), now, true
+	case t.report == amazonLedger:
+		return maxTime(amazonMonthOf(from), r.historyStart), now.AddDate(0, 0, -1), true
+	case t.span == amazonMonthly:
+		return amazonMonthOf(from), now, true
+	case t.name == "order_items" || t.name == "fba_returns" || t.name == "merchant_returns":
+		return from, now, true
+	}
+	return time.Time{}, time.Time{}, false
 }
 
 // fullReport writes every row of a report table: one report a window from
@@ -691,7 +804,7 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	switch t.name {
 	case "listings":
 		for _, m := range r.marketplaces {
-			err := r.client.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, func(_ amazonReportSpec, row map[string]any) error {
+			err := r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, func(_ amazonReportSpec, row map[string]any) error {
 				row["marketplace_id"] = m.ID
 				return write(row)
 			})
@@ -703,29 +816,29 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 	case "settlement_lines":
 		return r.settlements(ctx, now.AddDate(0, 0, -90), nil, write)
 	case "order_items":
-		return r.client.reports(ctx, amazonOrderSpecs(r.ids(), r.historyStart, now), r.orderRow(write))
+		return r.reports(ctx, amazonOrderSpecs(r.ids(), r.historyStart, now), r.orderRow(write))
 	}
 	var specs []amazonReportSpec
 	for _, w := range amazonWindows(r.historyStart, now, t.windowDays) {
 		specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 	}
-	return r.client.reports(ctx, specs, amazonDedupe(t.key, write))
+	return r.reports(ctx, specs, amazonDedupe(t.key, write))
 }
 
 // amazonOrderSpecs are the order reports from start to now, 30 days each:
 // the archived-orders report for the part older than amazonArchiveAge, the
-// order-date report for the rest.
+// order-date report for the rest. All but the one that part ends in and the
+// newest stay the same as now moves on, so a retry finds their reports.
 func amazonOrderSpecs(marketplaces []string, start, now time.Time) []amazonReportSpec {
 	var specs []amazonReportSpec
 	boundary := now.Add(-amazonArchiveAge).Truncate(time.Second)
-	if start.Before(boundary) {
-		for _, w := range amazonWindows(start, boundary, 30) {
-			specs = append(specs, amazonReportSpec{Type: amazonOrdersArchived, Marketplaces: marketplaces, Start: w[0], End: w[1]})
-		}
-		start = boundary
-	}
 	for _, w := range amazonWindows(start, now, 30) {
-		specs = append(specs, amazonReportSpec{Type: amazonOrdersByDate, Marketplaces: marketplaces, Start: w[0], End: w[1]})
+		if w[0].Before(boundary) {
+			specs = append(specs, amazonReportSpec{Type: amazonOrdersArchived, Marketplaces: marketplaces, Start: w[0], End: minTime(w[1], boundary)})
+		}
+		if w[1].After(boundary) {
+			specs = append(specs, amazonReportSpec{Type: amazonOrdersByDate, Marketplaces: marketplaces, Start: maxTime(w[0], boundary), End: w[1]})
+		}
 	}
 	return specs
 }

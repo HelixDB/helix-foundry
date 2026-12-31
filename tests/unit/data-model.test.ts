@@ -79,6 +79,7 @@ import {
   setFolders,
   s3TrustPolicy,
   setHolding,
+  missedNotice,
   setLimitNotice,
   setSpend,
   mongodbHost,
@@ -409,6 +410,16 @@ describe("syncs", () => {
         sync({ status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", attempts: 1, ...at }),
       ),
     ).toBe("Took 4s");
+    // Its error is no failure: it lists what its source gave nothing about.
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+          error: "storage_fees: Amazon cancelled the report (2026-12-01)",
+          ...at,
+        }),
+      ),
+    ).toBe("Took 4s · Some periods not read");
     expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
       "—",
     );
@@ -979,6 +990,24 @@ describe("API sources' documents", () => {
       }),
     ).toBe("Last full sync left out 1 document (current limit 1,000)");
     expect(setLimitNotice({ id: "uploads", documents: 1200 })).toBe("");
+  });
+
+  it("says how many of a set's documents couldn't be read, and why", () => {
+    const missed = [
+      { stream: "files", count: 1, reason: "sevdesk didn't answer" },
+      { stream: "files", count: 1200, reason: "sevdesk refused" },
+      { stream: "notes", count: 1, reason: "Granola didn't answer" },
+      { stream: "empty", reason: "sevdesk refused" },
+    ];
+    expect(missedNotice(missed, "notes")).toBe(
+      "1 document couldn’t be read: Granola didn't answer",
+    );
+    expect(missedNotice(missed, "files")).toBe(
+      "1,201 documents couldn’t be read: sevdesk refused (1,200), sevdesk didn't answer (1)",
+    );
+    for (const stream of ["empty", "other", undefined])
+      expect(missedNotice(missed, stream)).toBe("");
+    expect(missedNotice(undefined, "files")).toBe("");
   });
 
   it("says how many documents a set holds of how many", () => {
@@ -1570,6 +1599,7 @@ describe("credential forms", () => {
       subject: "",
       eventDays: "90",
       folders: null,
+      pdfSets: true,
     });
   });
 
@@ -1605,6 +1635,7 @@ describe("credential forms", () => {
         subject: " ada@example.com ",
         eventDays: "14",
         folders: null,
+        pdfSets: true,
       }),
     ).toEqual({
       google: {
@@ -1620,8 +1651,8 @@ describe("credential forms", () => {
     });
     // Only these Drive folders: their ids, from ids or links; a blank list
     // is still a scope, which the WFE refuses, never every file.
-    const scoped = (folders: string) =>
-      toConfig({ ...emptyForm("google"), folders } as ConnectionForm);
+    const scoped = (folders: string, pdfSets = true) =>
+      toConfig({ ...emptyForm("google"), folders, pdfSets } as ConnectionForm);
     expect(
       scoped(
         "https://drive.google.com/drive/folders/1AbC?usp=sharing\n0ADrv1, 1AbC",
@@ -1631,8 +1662,12 @@ describe("credential forms", () => {
         serviceAccountKey: "",
         subject: "",
         eventDays: 90,
-        driveFolders: { folderIds: ["1AbC", "0ADrv1"] },
+        driveFolders: { folderIds: ["1AbC", "0ADrv1"], pdfSetPerFolder: true },
       },
+    });
+    // One PDFs set is said, so an edit can turn a set per folder off.
+    expect(scoped("1AbC", false)).toMatchObject({
+      google: { driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: false } },
     });
     expect(scoped(" \n")).toMatchObject({
       google: { driveFolders: { folderIds: [] } },
@@ -1926,8 +1961,10 @@ describe("credential forms", () => {
       ),
     ).toEqual(["1AbC_d-9", "0ADrv1", "1Open", "1Bare", "not", "a", "link"]);
     expect(driveFolderIds(" , \n")).toEqual([]);
-    expect(driveFolders(null)).toEqual({});
-    expect(driveFolders("")).toEqual({ driveFolders: { folderIds: [] } });
+    expect(driveFolders({ folders: null, pdfSets: true })).toEqual({});
+    expect(driveFolders({ folders: "", pdfSets: false })).toEqual({
+      driveFolders: { folderIds: [], pdfSetPerFolder: false },
+    });
     expect(hasCredential(emptyForm("databuddy"))).toBe(false);
     expect(
       hasCredential({
@@ -3737,6 +3774,7 @@ describe("credential forms", () => {
       campaigns: false,
       orderCosts: false,
       adBids: false,
+      reports: false,
     });
     const form: ConnectionForm = {
       kind: "triple_whale",
@@ -3748,6 +3786,7 @@ describe("credential forms", () => {
       campaigns: false,
       orderCosts: false,
       adBids: false,
+      reports: false,
     };
     const stored = {
       tripleWhale: {
@@ -3774,7 +3813,12 @@ describe("credential forms", () => {
       ...empty,
       ...stored.tripleWhale,
     });
-    const enabled = { campaigns: true, orderCosts: true, adBids: true };
+    const enabled = {
+      campaigns: true,
+      orderCosts: true,
+      adBids: true,
+      reports: true,
+    };
     expect(toConfig({ ...form, ...enabled })).toMatchObject({
       tripleWhale: enabled,
     });
@@ -4508,16 +4552,27 @@ describe("editing a stored connector", () => {
       subject: "ada@example.com",
       eventDays: "14",
       folders: null,
+      pdfSets: false,
     });
-    expect(formFromConfig("google", { google: {} })).toEqual(
-      emptyForm("google"),
-    );
+    // A stored connection keeps its one PDFs set until someone turns a set
+    // per folder on, also when an edit first names folders.
+    expect(formFromConfig("google", { google: {} })).toEqual({
+      ...emptyForm("google"),
+      pdfSets: false,
+    });
     // An edit keeps the folders, one per line; a scope stored empty stays one.
     expect(
       formFromConfig("google", {
         google: { driveFolders: { folderIds: ["1AbC", "0ADrv1"] } },
       }),
-    ).toMatchObject({ folders: "1AbC\n0ADrv1" });
+    ).toMatchObject({ folders: "1AbC\n0ADrv1", pdfSets: false });
+    expect(
+      formFromConfig("google", {
+        google: {
+          driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: true },
+        },
+      }),
+    ).toMatchObject({ folders: "1AbC", pdfSets: true });
     expect(
       formFromConfig("google", { google: { driveFolders: {} } }),
     ).toMatchObject({ folders: "" });
@@ -5411,6 +5466,7 @@ describe("signInConfig", () => {
         subject: "admin@example.com",
         eventDays: "30",
         folders: null,
+        pdfSets: true,
       }),
     ).toEqual({ google: { eventDays: 30 } });
     // Its Drive folders go with it.
@@ -5420,7 +5476,10 @@ describe("signInConfig", () => {
         folders: "1AbC",
       } as ConnectionForm),
     ).toEqual({
-      google: { eventDays: 90, driveFolders: { folderIds: ["1AbC"] } },
+      google: {
+        eventDays: 90,
+        driveFolders: { folderIds: ["1AbC"], pdfSetPerFolder: true },
+      },
     });
     for (const kind of [
       "linear",

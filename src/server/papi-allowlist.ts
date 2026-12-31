@@ -557,6 +557,12 @@ export const papiRoutes = [
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:cancel",
   },
+  // Continuing a load that failed or stopped at its budget, in place.
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:retry",
+  },
   // Reloading subgraphs of the current load in place (behind the
   // deployment's split flag), at its version or moved to the current one.
   {

@@ -1470,6 +1470,37 @@ describe("cardView", () => {
     expect(of("the sample's draft").does).toMatch(/ready-made/);
   });
 
+  it("says which value a reject is of", () => {
+    const reject = view("settle_review", {
+      ontology: ONT,
+      load_id: "load1",
+      review: {
+        review_key: "r3",
+        reason: "attribute_low_confidence",
+        settle: "prop",
+        type: "Customer",
+        entity_key: "scus_1",
+        prop: "currency",
+        values: [{ value: "GBP", doc_id: "doc1", quote: "maybe GBP" }],
+        statement_hash: "ab".repeat(32),
+        entities: [
+          {
+            type: "Customer",
+            entity_key: "scus_1",
+            name: "Globex Corporation",
+          },
+        ],
+      },
+      decision: { kind: "reject" },
+    });
+    expect(reject.title).toBe(
+      "Reject the value read for Globex Corporation’s currency",
+    );
+    expect(reject.facts).toContainEqual({ label: "Value read", value: "GBP" });
+    expect(reject.does).toBe("Writes nothing, and the review no longer shows.");
+    expect(of("a reject").title).toBe("Reject the held statement");
+  });
+
   it("says how far a link reaches, by whether the load still asks about the name", () => {
     const link = (reason: string) =>
       view("settle_review", {

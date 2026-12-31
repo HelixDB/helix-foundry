@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/data/snapshot"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // passWriter is a table's snapshot in a full read, keeping the error that
@@ -25,8 +26,12 @@ type passWriter struct {
 	// short is what the source counts beyond this read, and uncounted that
 	// its count couldn't be read (connector.Shortfaller).
 	short            string
+	missing          []model.TableShortfall
 	uncounted        bool
 	countUnavailable bool
+	// asked are the days the read asked its source for, nil when it names
+	// none (connector.CoverageWriter).
+	asked *askedDays
 	// key is the table's key. written, set once the kind keeps the stored
 	// rows its read leaves out, holds the keys of the rows it wrote.
 	key     []string
@@ -41,20 +46,78 @@ type passWriter struct {
 	beforeValues  map[string]time.Time
 	parent        *passWriter
 	parentColumn  string
+	// keepAll keeps every unwritten row where neither narrows them
+	// (KeepUnwritten); unread keeps those of the periods the source gave
+	// nothing about (KeepUnread), which gaps are, whatever the rest say.
+	keepAll bool
+	unread  func(map[string]json.RawMessage) bool
+	gaps    []connector.ReadGap
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
 	keptDone bool
-	keptErr  error
+	// keptStored says the last snapshot was there to keep rows of.
+	keptStored bool
+	keptErr    error
 	// keptColumns are the columns of those rows, for a table whose columns
 	// are known only from its rows (connector.Table.Learned); nil for others.
 	keptColumns map[string]bool
 	// progress notes each row the source gave (run.progress).
 	progress *progress
+	// stored are the rows of the table's last snapshot
+	// (connector.StoredReader); part and partNote what an earlier attempt of
+	// the sync read of the table, and note how far this one is
+	// (connector.PartKeeper). Each is nil when there is none.
+	stored, part   *storedRows
+	partNote, note json.RawMessage
+}
+
+func (w *passWriter) EachStored(fn func(row []byte) error) error { return w.stored.each(fn) }
+
+func (w *passWriter) Part() json.RawMessage { return w.partNote }
+
+func (w *passWriter) EachPartRow(fn func(row []byte) error) error { return w.part.each(fn) }
+
+func (w *passWriter) NotePart(note json.RawMessage) { w.note = note }
+
+// storedRows are the rows of the object at key, copied to a local file when
+// first read.
+type storedRows struct {
+	ctx       context.Context
+	s         *Syncer
+	key, path string
+}
+
+// each calls fn with every row; nil has none.
+func (o *storedRows) each(fn func(row []byte) error) error {
+	if o == nil {
+		return nil
+	}
+	if o.path == "" {
+		path, err := snapshot.Download(o.ctx, o.s.Snapshots, o.key, o.s.TempDir)
+		if err != nil {
+			return err
+		}
+		o.path = path
+	}
+	return snapshot.EachRow(o.path, fn)
+}
+
+func (o *storedRows) close() {
+	if o.path != "" {
+		_ = os.Remove(o.path) // best-effort: scratch file
+	}
 }
 
 // Short keeps what the source counts beyond this read (connector.Shortfaller).
-func (w *passWriter) Short(why string) { w.short = why }
+func (w *passWriter) Short(why string, missing []model.TableShortfall) {
+	w.short, w.missing = why, missing
+}
+
+// Covers keeps the days this read asked for (connector.CoverageWriter).
+func (w *passWriter) Covers(from, through, kept time.Time) {
+	w.asked = &askedDays{from: from, through: through, kept: kept}
+}
 
 // Uncounted keeps that nothing says whether this read is short.
 func (w *passWriter) Uncounted(unavailable bool) { w.uncounted, w.countUnavailable = true, unavailable }
@@ -82,6 +145,19 @@ func (w *passWriter) KeepWhere(column string, value any) error {
 // KeepUnwritten is asked for before the read writes a row of a keyed
 // table: the keys of every row it writes are noted from then on.
 func (w *passWriter) KeepUnwritten() error {
+	w.keepAll = true
+	return w.noteWritten()
+}
+
+func (w *passWriter) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
+	w.unread = unread
+	return w.noteWritten()
+}
+
+func (w *passWriter) Unread(gap connector.ReadGap) { w.gaps = append(w.gaps, gap) }
+
+// noteWritten notes the key of every row written from now on.
+func (w *passWriter) noteWritten() error {
 	switch {
 	case len(w.key) == 0:
 		return errors.New("syncer: only a keyed table keeps the stored rows its read leaves out")
@@ -175,6 +251,7 @@ func (w *passWriter) keep(err error) error {
 type discard struct {
 	progress         *progress
 	short            string
+	missing          []model.TableShortfall
 	uncounted        bool
 	countUnavailable bool
 }
@@ -185,7 +262,9 @@ func (d *discard) WriteJSON([]byte) error { d.progress.read(); return nil }
 
 // Short keeps the shortfall: the earlier attempt's own is gone with it, and
 // what it published may miss the same rows (connector.Shortfaller).
-func (d *discard) Short(why string) { d.short = why }
+func (d *discard) Short(why string, missing []model.TableShortfall) {
+	d.short, d.missing = why, missing
+}
 
 // Uncounted keeps that nothing says whether what was published is short.
 func (d *discard) Uncounted(unavailable bool) { d.uncounted, d.countUnavailable = true, unavailable }
@@ -220,10 +299,12 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		}
 	}
 	prev := r.previous[table]
-	if len(pw.kept) == 0 && pw.written == nil || prev == nil || prev.S3Key == "" ||
+	keeps := len(pw.kept) > 0 || pw.keepAll || len(pw.gaps) > 0
+	if !keeps || prev == nil || prev.S3Key == "" ||
 		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
+	pw.keptStored = true
 	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
 	if err != nil {
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
@@ -264,8 +345,12 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // unseen says a stored row the read left out is one its source no longer
 // shows, so it stays: one of its columns holds a time (RFC 3339, or a date
 // as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
-// kept (KeepUnwrittenOf); with neither, every one.
+// kept (KeepUnwrittenOf); with neither, every one KeepUnwritten asked for.
+// One of a period the source gave nothing about stays anyway (KeepUnread).
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
+	if len(w.gaps) > 0 && w.unread(fields) {
+		return true, nil
+	}
 	switch {
 	case !w.before.IsZero() || w.beforeValues != nil:
 		before := w.before
@@ -302,5 +387,5 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 		_, ok := w.parent.keptKeys[k]
 		return ok, nil
 	}
-	return true, nil
+	return w.keepAll, nil
 }

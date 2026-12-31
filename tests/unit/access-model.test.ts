@@ -46,6 +46,9 @@ import {
   targetOf,
   targetsOf,
   toggle,
+  limitable,
+  ontologyLimitOf,
+  syncStatusOn,
   workflowsOffBy,
   workflowsOn,
   alsoReadableIn,
@@ -846,6 +849,52 @@ describe("restricted mode", () => {
     ).toEqual(["Support"]);
     expect(workflowsOffBy(access, { kind: "KIND_USER", id: "u2" })).toEqual([]);
     expect(workflowsOffBy(access, { kind: "KIND_TEAM", id: "t2" })).toEqual([]);
+  });
+
+  it("reads the Sync status permission: off unless turned on", () => {
+    const key = (id: string) =>
+      ({ kind: "KIND_SERVICE_CREDENTIAL", id }) as const;
+    const access = { syncStatusOn: [key("k1")] };
+    expect(syncStatusOn(access, key("k1"))).toBe(true);
+    expect(syncStatusOn(access, key("k2"))).toBe(false);
+    expect(syncStatusOn({}, key("k1"))).toBe(false);
+  });
+
+  it("reads only the ontologies a principal's own limit names", () => {
+    const eve = { kind: "KIND_USER", id: "u1" } as const,
+      team = { kind: "KIND_TEAM", id: "t1" } as const;
+    const access: wfe.ListFoundryAccessResponse = {
+      ontologies: ["a", "b"].map((ontologyId) => ({
+        ontologyId,
+        inputs: { tables: [{ connectorId: "c", table: "t" }] },
+      })),
+      ontologyLimits: [{ principal: eve, ontologyIds: ["b", "gone"] }],
+    };
+    const reads = (p: wfe.FoundryPrincipal) =>
+      readings(access, [EVERYTHING], p as never).map((r) => r.ontologyId);
+    expect(ontologyLimitOf(access, eve)).toEqual(["b", "gone"]);
+    expect(ontologyLimitOf(access, team)).toBeUndefined();
+    expect(reads(eve)).toEqual(["b"]);
+    expect(reads(team)).toEqual(["a", "b"]);
+    // Naming none is a limit still: it reads nothing.
+    access.ontologyLimits = [{ principal: eve }];
+    expect(ontologyLimitOf(access, eve)).toEqual([]);
+    expect(reads(eve)).toEqual([]);
+  });
+
+  it("offers a limit only where it would limit someone", () => {
+    const access = { restrictedUserIds: ["u1"] };
+    const key = { kind: "KIND_SERVICE_CREDENTIAL", id: "k" } as const;
+    expect(limitable(access, key, false)).toBe(true);
+    expect(limitable(access, { kind: "KIND_USER", id: "u1" }, false)).toBe(
+      true,
+    );
+    expect(limitable(access, { kind: "KIND_USER", id: "u2" }, false)).toBe(
+      false,
+    );
+    // Sources restrict whoever is given them.
+    expect(limitable(access, { kind: "KIND_USER", id: "u2" }, true)).toBe(true);
+    expect(limitable(access, { kind: "KIND_TEAM", id: "t" }, true)).toBe(false);
   });
 
   it("reads through grants where the user can't query the database", () => {

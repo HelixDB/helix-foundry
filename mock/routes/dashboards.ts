@@ -354,6 +354,8 @@ function caller(req: MockRequest) {
   return {
     m,
     grantee: !!req.grantee,
+    // A grantee's ontology limit: it sees no tile of any other.
+    limit: req.grantee?.limit,
     manager: manages(m),
     view: roleLevel(m, "dashboards") !== "edit",
   };
@@ -404,11 +406,35 @@ function toDashboard(
   };
 }
 
+/**
+ * The dashboard as `c` sees it (visibleDashboard): a grantee only a pinned
+ * one, without the tiles its ontology limit leaves out, and none that has
+ * no other tile.
+ */
+function seenBy(d: Stored, c: Caller): Stored | undefined {
+  if (d.workspaceId !== c.m.workspaceId || (c.grantee && !d.pinnedAt))
+    return undefined;
+  const { limit } = c;
+  if (!limit) return d;
+  const tiles = d.spec.tiles.filter((t) =>
+      limit.ontologyIds.includes(t.ontology_id),
+    ),
+    kept = new Set(tiles.map((t) => t.id));
+  return d.spec.tiles.length && !tiles.length
+    ? undefined
+    : {
+        ...d,
+        spec: {
+          tiles,
+          rows: d.spec.rows
+            .map((r) => r.filter((id) => kept.has(id)))
+            .filter((r) => r.length),
+        },
+      };
+}
 function visible(req: MockRequest, c: Caller): Stored | MockReply {
   const d = dashboards.get(req.params.id!);
-  return d && d.workspaceId === c.m.workspaceId && (!c.grantee || d.pinnedAt)
-    ? d
-    : fail("NOT_FOUND", "dashboard not found");
+  return (d && seenBy(d, c)) || fail("NOT_FOUND", "dashboard not found");
 }
 const isStored = (x: Stored | MockReply): x is Stored => "spec" in x;
 
@@ -568,10 +594,7 @@ export const dashboardRoutes: MockRoute[] = [
       const c = caller(req);
       if (!isCaller(c)) return c;
       const listed = [...dashboards.values()]
-        .filter(
-          (d) =>
-            d.workspaceId === c.m.workspaceId && (!c.grantee || d.pinnedAt),
-        )
+        .filter((d) => seenBy(d, c))
         .sort(
           (a, b) =>
             Number(!a.pinnedAt) - Number(!b.pinnedAt) ||

@@ -8,7 +8,7 @@ import (
 
 // foundryGmail stores each person's own Gmail sign-in and which Founder
 // threads read mail through one.
-const foundryGmail = 20270205300000
+const foundryGmail = 20270210400000
 
 // A thread from before read no mail; a person has one sign-in a workspace;
 // and the migration goes down and up again cleanly.

@@ -79,7 +79,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		google := connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
 		// Unset reads every file; set, even empty, is a scope, which Prepare checks.
 		if folders := g.GetDriveFolders(); folders != nil {
-			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds()}
+			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds(), PDFSetPerFolder: folders.GetPdfSetPerFolder()}
 		}
 		settings = google
 	case *foundryv1.ConnectorConfig_Databuddy:
@@ -252,7 +252,7 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_TripleWhale:
 		tw := k.TripleWhale
 		name, secret = "triple_whale", strings.TrimSpace(tw.GetApiKey())
-		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart()), Campaigns: tw.GetCampaigns(), OrderCosts: tw.GetOrderCosts(), AdBids: tw.GetAdBids()}
+		settings = connector.TripleWhaleSettings{ShopID: strings.TrimSpace(tw.GetShopId()), Currency: strings.TrimSpace(tw.GetCurrency()), Timezone: strings.TrimSpace(tw.GetTimezone()), HistoryStart: strings.TrimSpace(tw.GetHistoryStart()), Campaigns: tw.GetCampaigns(), OrderCosts: tw.GetOrderCosts(), AdBids: tw.GetAdBids(), Reports: tw.GetReports()}
 	case *foundryv1.ConnectorConfig_Paypal:
 		p := k.Paypal
 		name, secret = "paypal", strings.TrimSpace(p.GetClientSecret())
@@ -384,6 +384,9 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		out := &foundryv1.GoogleWorkspaceConnectorConfig{Subject: g.Subject, EventDays: int32(g.EventDays)}
 		if g.Folders != nil {
 			out.DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: g.Folders.IDs}
+			if g.Folders.PDFSetPerFolder {
+				out.DriveFolders.PdfSetPerFolder = &g.Folders.PDFSetPerFolder
+			}
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: out}}, nil
 	case "databuddy":
@@ -620,7 +623,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &tw); err != nil {
 			return nil, err
 		}
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart, Campaigns: tw.Campaigns, OrderCosts: tw.OrderCosts, AdBids: tw.AdBids}}}, nil
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_TripleWhale{TripleWhale: &foundryv1.TripleWhaleConnectorConfig{ShopId: tw.ShopID, Currency: tw.Currency, Timezone: tw.Timezone, HistoryStart: tw.HistoryStart, Campaigns: tw.Campaigns, OrderCosts: tw.OrderCosts, AdBids: tw.AdBids, Reports: tw.Reports}}}, nil
 	case "paypal":
 		var p connector.PayPalSettings
 		if err := json.Unmarshal(settings, &p); err != nil {

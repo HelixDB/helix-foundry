@@ -12,7 +12,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/workspace/audit"
 )
 
-// Each person's own Gmail sign-in (migrations/20270205300000_foundry_gmail
+// Each person's own Gmail sign-in (migrations/20270210400000_foundry_gmail
 // .sql), and the Founder threads that read mail through one. Nothing here
 // holds mail: a thread's answers may, so a marked thread is erased, never
 // only hidden, once its sign-in is gone or model.GmailThreadKept after it

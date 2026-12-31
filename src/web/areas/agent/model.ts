@@ -2363,7 +2363,9 @@ const VIEWS: {
       what =
         r.type && r.prop
           ? `${owner?.to ? owner.text : r.type}’s ${r.prop}`
-          : "the value";
+          : "the value",
+      // A value held back: its review states no statement.
+      heldValue = r.settle === "prop" && d.decision.kind === "reject";
     const decided: Record<
       AgentDecision["kind"],
       { title: string; does: string; run: string }
@@ -2394,7 +2396,9 @@ const VIEWS: {
         run: "Approve",
       },
       reject: {
-        title: "Reject the held statement",
+        title: heldValue
+          ? `Reject the value read for ${what}`
+          : "Reject the held statement",
         does: "Writes nothing, and the review no longer shows.",
         run: "Reject",
       },
@@ -2413,6 +2417,12 @@ const VIEWS: {
         },
         ...(statement ? [{ label: "Statement", value: statement }] : []),
         ...(owner ? [{ label: "Entity", entities: [owner] }] : []),
+        ...(heldValue
+          ? (r.values ?? []).map((v) => ({
+              label: "Value read",
+              value: String(v.value),
+            }))
+          : []),
         ...(linked ? [{ label: "Links to", entities: [linked] }] : []),
         ...(r.candidates?.length
           ? [{ label: "Suggested", entities: r.candidates.map(named) }]

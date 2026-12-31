@@ -79,6 +79,28 @@ func (k *amazonSellerKind) Start(ctx context.Context, src Source, tables []Table
 	return Start{Cursor: encodeJSON(c)}, nil
 }
 
+// KeepsFullRead keeps a followed table read for the same app, marketplaces
+// and history start: saved follows it from before that read, and every other
+// table fresh does.
+func (k *amazonSellerKind) KeepsFullRead(saved, fresh json.RawMessage, table string) bool {
+	var a, b amazonCursor
+	if json.Unmarshal(saved, &a) != nil || json.Unmarshal(fresh, &b) != nil {
+		return false
+	}
+	for t := range b.Tables {
+		if _, ok := a.Tables[t]; !ok {
+			return false
+		}
+	}
+	_, follows := a.Tables[table]
+	return follows && a.sameRead(b)
+}
+
+// sameRead says both cursors follow the same rows.
+func (c amazonCursor) sameRead(o amazonCursor) bool {
+	return c.V == o.V && c.Target == o.Target && slices.Equal(c.Marketplaces, o.Marketplaces) && c.HistoryStart == o.HistoryStart
+}
+
 // cursor is an empty cursor of the read's settings.
 func (r *amazonRead) cursor() amazonCursor {
 	return amazonCursor{V: amazonCursorVersion, Target: r.settings.Region + "|" + r.settings.ClientID, Marketplaces: r.ids(),
@@ -100,7 +122,7 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 		return nil, err
 	}
 	next := r.cursor()
-	if prev.Target != next.Target || !slices.Equal(prev.Marketplaces, next.Marketplaces) || prev.HistoryStart != next.HistoryStart {
+	if !prev.sameRead(next) {
 		return nil, fmt.Errorf("amazon change cursor of another app, marketplaces or history start: %w", ErrCursorExpired)
 	}
 	next.Settlements = maps.Clone(prev.Settlements)
@@ -131,6 +153,11 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				next.Tables[table.Name] = fresh
 				continue
 			}
+			if readsInFull(w, table.Name) {
+				// The full read replaces what this one would give, and may
+				// leave a period unread: the next sync asks for these changes.
+				continue
+			}
 			spec := amazonReportSpec{Type: amazonOrdersByUpdate, Marketplaces: r.ids(), Start: from, End: to}
 			// The report holds every line of an updated order: its stored
 			// lines go first, so a line it no longer has goes too.
@@ -148,9 +175,14 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				}
 				return upsert(row)
 			})
-			if err := r.client.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
+			r.unread, r.gap = nil, nil
+			if err := r.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
 				return nil, err
 			}
+			if len(r.unread) > 0 {
+				continue // next holds the cursor as it was: the next sync asks for these changes too
+			}
+			coversChanges(w, table.Name, from, to)
 			next.Tables[table.Name] = amazonTableCursor{At: to, Read: at.Read}
 		case amazonRecent:
 			read := at.Read
@@ -179,8 +211,16 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 					return upsert(row)
 				}
 			}
+			r.unread, r.gap = nil, nil
+			if gaps, ok := w.(ChangeGapWriter); ok {
+				r.gap = func(gap ReadGap) { gaps.ChangeGap(table.Name, gap) }
+			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
 				return nil, err
+			}
+			if first, last, ok := r.asked(t, since, now); ok {
+				first, last = r.covered(first, last)
+				coversChanges(w, table.Name, first, last)
 			}
 			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}
 		case amazonNewReports:
@@ -219,7 +259,7 @@ func (r *amazonRead) recent(ctx context.Context, t amazonTable, since, now time.
 		for _, w := range amazonWindows(since, now, t.windowDays) {
 			specs = append(specs, amazonReportSpec{Type: t.report, Marketplaces: r.ids(), Start: w[0], End: w[1]})
 		}
-		return r.client.reports(ctx, specs, amazonDedupe(t.key, write))
+		return r.reports(ctx, specs, amazonDedupe(t.key, write))
 	}
 	return fmt.Errorf("amazon %s has no recent read", t.name)
 }

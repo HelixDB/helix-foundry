@@ -278,10 +278,10 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				write(`{"error":{"code":404,"message":"Shared drive not found","errors":[{"reason":"notFound"}]}}`)
 				return
 			}
-			// A presentation in My Drive is a row and never a document.
+			// A drawing in My Drive is a row and never a document.
 			var files []string
 			if drive == "" {
-				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.presentation","modifiedTime":"2026-10-01T09:00:00Z"}`)
+				files = append(files, `{"id":"sheet1","name":"Budget","mimeType":"application/vnd.google-apps.drawing","modifiedTime":"2026-10-01T09:00:00Z"}`)
 			}
 			for _, id := range slices.Sorted(maps.Keys(w.docs)) {
 				if doc := w.docs[id]; doc.drive == drive && (!doc.trashed || q.Get("q") != "trashed=false") {
@@ -289,6 +289,10 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 				}
 			}
 			write(`{"files":[%s]}`, strings.Join(files, ","))
+		case strings.HasPrefix(path, "/drive/v3/files/") && q.Get("alt") == "media":
+			id := strings.TrimPrefix(path, "/drive/v3/files/")
+			w.asked["download "+id]++
+			write("%s", w.docs[id].text)
 		case strings.HasPrefix(path, "/drive/v3/files/") && strings.HasSuffix(path, "/export"):
 			id := strings.TrimSuffix(strings.TrimPrefix(path, "/drive/v3/files/"), "/export")
 			w.asked["export "+id]++
@@ -353,7 +357,14 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 // googleFixture is a Google Workspace connector on plan code, reading w.
 func googleFixture(t *testing.T, code string, w *googleTestWorkspace) fixture {
 	t.Helper()
-	f := newFixture(t, "http://unused", "google", `{"subject":"ada@acme.com","event_days":90}`, plan{code: code})
+	return googleFixtureAt(t, code, `{"subject":"ada@acme.com","event_days":90}`, w.serve(t))
+}
+
+// googleFixtureAt is a Google Workspace connector of settings on plan code,
+// reading the Google at url.
+func googleFixtureAt(t *testing.T, code, settings, url string) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "google", settings, plan{code: code})
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +382,7 @@ func googleFixture(t *testing.T, code string, w *googleTestWorkspace) fixture {
 		t.Fatal(err)
 	}
 	endpoints := connector.DefaultEndpoints()
-	endpoints.Google = w.serve(t)
+	endpoints.Google = url
 	endpoints.GoogleToken = endpoints.Google + "/token"
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
 	return f
@@ -516,7 +527,7 @@ func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
 	doc1 := f.liveID("docs", "doc1")
 
 	conn := f.store.connectors["conn-1"]
-	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":1,`), nil, 1)
+	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":2,`), nil, 1)
 	drive.mu.Lock()
 	drive.docs["terms"] = googleTestDoc{modified: "2026-10-02T10:00:00Z", text: book.String(), owner: "ada@acme.com",
 		mimeType: "application/vnd.google-apps.spreadsheet"}
@@ -529,8 +540,44 @@ func TestGoogleSyncOfficeAfterUpgrade(t *testing.T) {
 	if held := f.held(t, "office"); len(held) != 1 || !strings.Contains(held["terms"], "14 days") || f.liveID("docs", "doc1") != doc1 {
 		t.Fatalf("office = %q, doc1 = %s, was %s", held, f.liveID("docs", "doc1"), doc1)
 	}
-	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":1,`)) {
+	if !bytes.Contains(f.store.connectors["conn-1"].ChangeCursor, []byte(`"version":2,`)) {
 		t.Fatalf("cursor = %s", f.store.connectors["conn-1"].ChangeCursor)
+	}
+}
+
+// TestGoogleSyncText syncs a connection whose cursor is of version 1, from
+// before text files were read: the sync reads files in full once, which
+// publishes the text file, and removing the file then takes its document.
+func TestGoogleSyncText(t *testing.T) {
+	drive := newGoogleTestWorkspace(map[string]googleTestDoc{}, map[string]googleTestEvent{})
+	f := googleFixture(t, "pro", drive)
+	f.run(t, "sync-1")
+
+	conn := f.store.connectors["conn-1"]
+	conn.ChangeCursor = bytes.Replace(conn.ChangeCursor, []byte(`"version":2,`), []byte(`"version":1,`), 1)
+	// Put in no feed, so only a full read finds it.
+	drive.mu.Lock()
+	drive.docs["list"] = googleTestDoc{modified: "2026-10-02T10:00:00Z", owner: "ada@acme.com", mimeType: "text/xml",
+		text: `<?xml version="1.0"?><list><item>Starter</item></list>`}
+	drive.mu.Unlock()
+	drive.took()
+	f.run(t, "sync-2")
+	if asked := drive.took(); asked["files"] == 0 || asked["download list"] != 1 {
+		t.Fatalf("asked = %v", asked)
+	}
+	if held := f.held(t, "text"); len(held) != 1 || !strings.Contains(held["list"], "<item>Starter</item>") {
+		t.Fatalf("text = %q", held)
+	}
+
+	drive.edit("list", googleTestDoc{})
+	if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if asked := drive.took(); asked["files"] != 0 || asked["changes"] != 1 {
+		t.Fatalf("asked = %v", asked)
+	}
+	if held := f.held(t, "text"); len(held) != 0 {
+		t.Fatalf("text = %q", held)
 	}
 }
 

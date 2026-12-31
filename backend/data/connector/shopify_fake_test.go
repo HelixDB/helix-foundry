@@ -365,6 +365,13 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 	case strings.HasPrefix(q, "query Probe"):
 		field := strings.Fields(strings.TrimPrefix(q, "query Probe { "))[0]
 		field = field[:strings.IndexByte(field, '(')]
+		if strings.Contains(q, "has_variant_with_components:true") {
+			// Of the store's bundles, not of all its products.
+			if s.firstNode["product_variant_components"] {
+				return `{"products":{"edges":[{"node":{"id":"gid://shopify/Product/1"}}]}}`, ""
+			}
+			return `{"products":{"edges":[]}}`, ""
+		}
 		if s.firstNode[field] {
 			return fmt.Sprintf(`{%q:{"edges":[{"node":{"id":"gid://shopify/Thing/1"}}]}}`, field), ""
 		}
@@ -648,14 +655,16 @@ func (s *shopifyStore) download(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
-// shopifyFakeFilter is a read's search filter, its root's query argument.
+// shopifyFakeFilter is a read's change filter, its root's query argument; the
+// bundles' read has one of its own on every sync, which is none.
 func shopifyFakeFilter(q string) (string, bool) {
 	_, rest, ok := strings.Cut(q, "query: ")
 	if !ok {
 		return "", false
 	}
 	var filter string
-	return filter, json.NewDecoder(strings.NewReader(rest)).Decode(&filter) == nil
+	err := json.NewDecoder(strings.NewReader(rest)).Decode(&filter)
+	return filter, err == nil && filter != "has_variant_with_components:true"
 }
 
 // shopifyFakeName is the name of the read (shopifyOp.name) a query is.
@@ -672,6 +681,11 @@ func shopifyFakeName(q string) string {
 			return "order_journeys"
 		}
 		return "orders"
+	case "products":
+		if strings.Contains(q, "productVariantComponents") {
+			return "product_variant_components"
+		}
+		return "products"
 	case "inventoryItems":
 		return "inventory"
 	case "inventoryTransfers":
@@ -745,8 +759,14 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 	)
 	s.bulk["products"] = shopifyLines(
 		`{"__typename":"Product","id":"gid://shopify/Product/100","title":"Mug","status":"ACTIVE","updatedAt":"2026-12-01T00:00:00Z"}`,
-		`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/101","sku":"MUG","price":"15.00",`+
+		`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/101","sku":"MUG","price":"15.00","requiresComponents":true,`+
 			`"inventoryItem":{"id":"gid://shopify/InventoryItem/200","unitCost":{"amount":"4.00"}},"__parentId":"gid://shopify/Product/100"}`,
+	)
+	s.bulk["product_variant_components"] = shopifyLines(
+		`{"__typename":"Product","id":"gid://shopify/Product/100"}`,
+		`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/101","__parentId":"gid://shopify/Product/100"}`,
+		`{"__typename":"ProductVariantComponent","id":"gid://shopify/ProductVariantComponent/103","quantity":2,`+
+			`"productVariant":{"id":"gid://shopify/ProductVariant/102"},"__parentId":"gid://shopify/ProductVariant/101"}`,
 	)
 	s.bulk["inventory"] = shopifyLines(
 		`{"__typename":"InventoryItem","id":"gid://shopify/InventoryItem/200","sku":"MUG","tracked":true}`,

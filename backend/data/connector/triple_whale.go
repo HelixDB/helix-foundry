@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -48,9 +49,10 @@ import (
 // counts are read again (tripleWhaleReads) before the read fails. A read
 // that fails stores nothing. triple-whale.md says more.
 var (
-	_ PassKind      = (*tripleWhaleKind)(nil)
-	_ ChangeReader  = (*tripleWhaleKind)(nil)
-	_ IntervalFloor = (*tripleWhaleKind)(nil)
+	_ PassKind       = (*tripleWhaleKind)(nil)
+	_ ChangeReader   = (*tripleWhaleKind)(nil)
+	_ IntervalFloor  = (*tripleWhaleKind)(nil)
+	_ FullReadSpacer = (*tripleWhaleKind)(nil)
 )
 
 // errTripleWhaleMoved is a window whose rows and counts disagree: a row came
@@ -62,9 +64,10 @@ var errTripleWhaleMoved = errors.New("triple whale: a report's rows don't match 
 // and a day is read in pages. Tests lower it.
 var tripleWhalePage = 10_000
 
-// tripleWhalePace keeps a connector under Triple Whale's 600 queries a
-// minute. Tests raise it.
-var tripleWhalePace = rate.Limit(8)
+// tripleWhalePace is Triple Whale's limit of queries a second, for a user's
+// every key. Past its other one, 100 a minute, a 429 says when to go on
+// (Retry-After). Tests raise it.
+var tripleWhalePace = rate.Limit(5)
 
 // tripleWhaleInteractiveTimeout bounds a query a person waits on: the site
 // gives up on the answer after 60 seconds. Tests shorten it.
@@ -105,6 +108,8 @@ type TripleWhaleSettings struct {
 	Campaigns  bool `json:"campaigns,omitempty"`
 	OrderCosts bool `json:"order_costs,omitempty"`
 	AdBids     bool `json:"ad_bids,omitempty"`
+	// Reports adds the tables of tripleWhaleExtras.
+	Reports bool `json:"reports,omitempty"`
 }
 
 type tripleWhaleKind struct {
@@ -151,10 +156,10 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// Discover lists the two tables, and the campaign ones where chosen. A test also reads yesterday's rows of every
-// report, which proves the key, the shop and each query, and counts each
-// table's rows since the history start (EstimatedRows), where Triple Whale
-// answers that in time.
+// Discover lists the two tables, and the optional ones chosen. A test also
+// reads yesterday's rows of every report but tripleWhaleExtras, which proves
+// the key, the shop and each query, and counts the two tables' rows since the
+// history start (EstimatedRows), where Triple Whale answers that in time.
 func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	tables := []Table{
 		{Name: "daily_spend", PrimaryKey: []string{"shop_id", "account_id", "channel", "day"},
@@ -186,7 +191,11 @@ func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, 
 	if !src.ForSync {
 		writers := make(map[string]RowWriter, len(tables))
 		for i := range tables {
-			writers[tables[i].Name] = tripleWhalePreview{&tables[i]}
+			// A person waits on this. Each report takes two more queries, and
+			// one the account can't read fails only its own table at the sync.
+			if _, extra := tripleWhaleExtraOf(tables[i].Name); !extra {
+				writers[tables[i].Name] = tripleWhalePreview{&tables[i]}
+			}
 		}
 		now := time.Now()
 		if err := k.read(ctx, src, now, 1, writers); err != nil {
@@ -243,14 +252,18 @@ func (k *tripleWhaleKind) SyncPass(ctx context.Context, src Source, tables []Tab
 
 // tripleWhaleReport is one query's rows: a table's, of one attribution model
 // for order_attribution. control counts them per day.
-type tripleWhaleReport struct{ table, model, query, control string }
+type tripleWhaleReport struct {
+	table, model, query, control string
+	// noRefunds is order_costs without tripleWhaleRefund.
+	noRefunds bool
+}
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
 
 var tripleWhaleReports = []tripleWhaleReport{
 	{"daily_spend", "",
 		"SELECT " + tripleWhaleAccounts + ", SUM(spend) AS amount" + tripleWhaleSpend + tripleWhaleGroups,
-		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day"},
+		"SELECT day, COUNT(*) AS row_count FROM (SELECT " + tripleWhaleAccounts + tripleWhaleSpend + tripleWhaleGroups + ") AS accounts GROUP BY day", false},
 	tripleWhaleAttribution("First Click"),
 	tripleWhaleAttribution("Last Click"),
 	tripleWhaleAttribution("Triple Attribution"),
@@ -262,7 +275,7 @@ func tripleWhaleAttribution(model string) tripleWhaleReport {
 	return tripleWhaleReport{"order_attribution", model,
 		"SELECT event_date AS day, order_id, channel, " + strings.Join(tripleWhaleTouchFields, ", ") +
 			", is_new_customer, currency AS order_currency, order_revenue, orders_quantity" + from,
-		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date"}
+		"SELECT event_date AS day, COUNT(*) AS row_count" + from + " GROUP BY event_date", false}
 }
 
 // page reads the report's rows from offset, ordered by every column it
@@ -274,14 +287,34 @@ func (r tripleWhaleReport) page(offset int) string {
 		columns = 7
 	case "order_costs":
 		columns = 2 + len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
+		if r.noRefunds {
+			columns--
+		}
 	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
+	}
+	if e, ok := tripleWhaleExtraOf(r.table); ok {
+		columns = 1 + len(strings.Fields(e.keys+" "+e.text+" "+e.numbers))
 	}
 	order := make([]string, columns)
 	for i := range order {
 		order[i] = strconv.Itoa(i + 1)
 	}
 	return fmt.Sprintf("%s ORDER BY %s LIMIT %d OFFSET %d", r.query, strings.Join(order, ", "), tripleWhalePage, offset)
+}
+
+// sameRow says whether a page starts on the row the last one ended on. A sum
+// of a grouped report may round otherwise each time it is asked; its keys and
+// names may not.
+func (r tripleWhaleReport) sameRow(a, b map[string]any) bool {
+	if e, ok := tripleWhaleExtraOf(r.table); ok {
+		a, b = maps.Clone(a), maps.Clone(b)
+		for _, field := range strings.Fields(e.numbers) {
+			delete(a, "sum_"+field)
+			delete(b, "sum_"+field)
+		}
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 // window names the report and days (inclusive) in a refusal.
@@ -334,9 +367,12 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		defer file.Close()
 		staged[name] = &tripleWhaleStage{limits: src.Limits, file: file, buffer: bufio.NewWriter(file)}
 	}
-	c := k.client(src, s)
+	c, staging := k.client(src, s), stagingOf(ctx)
 	if err := c.readRange(ctx, first, today,
-		func(table string, row map[string]any) error { return staged[table].write(row) },
+		func(table string, row map[string]any) error {
+			staging.Staged()
+			return staged[table].write(row)
+		},
 		func(table string) bool { return staged[table] != nil && !staged[table].over() }); err != nil {
 		return err
 	}
@@ -392,37 +428,45 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 		over := staged[table].over()
 		delete(staged, table)
-		if err := failer.FailTable(&TableLimitError{Message: failure.Error(), Err: failure, Passing: !over}); err != nil {
+		why, _ := oneTables(ctx, failure)
+		if err := failer.FailTable(&TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", table, why), Err: failure, Passing: !over}); err != nil {
 			return err
 		}
 	}
 	for name, stage := range staged {
-		if name == "order_costs" || name == "ad_bids" {
+		kept := first
+		if _, extra := tripleWhaleExtraOf(name); extra || name == "order_costs" || name == "ad_bids" {
 			if err := keepUnwrittenBefore(writers[name], first, "day"); err != nil {
 				return err
 			}
+			kept = time.Time{}
 		}
+		coversKeeping(writers[name], first, today.AddDate(0, 0, -1), kept)
 		if err := stage.buffer.Flush(); err != nil {
 			return err
 		}
 		if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		d := json.NewDecoder(stage.file)
-		d.UseNumber()
-		for {
-			var row map[string]any
-			if err := d.Decode(&row); err == io.EOF {
-				break
-			} else if err != nil {
-				return err
+		if err := staging.Replay(func() error {
+			d := json.NewDecoder(stage.file)
+			d.UseNumber()
+			for {
+				var row map[string]any
+				if err := d.Decode(&row); err == io.EOF {
+					return nil
+				} else if err != nil {
+					return err
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := writers[name].Write(row); err != nil {
+					return err
+				}
 			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := writers[name].Write(row); err != nil {
-				return err
-			}
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -465,6 +509,9 @@ type tripleWhaleClient struct {
 	// campaignErr ends the campaign report alone: the other tables go on.
 	campaignErr   error
 	financeErrors map[string]error
+	// noRefunds is set once Triple Whale didn't answer order_costs with its
+	// refunds: the sync reads the rest without them.
+	noRefunds bool
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -529,6 +576,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 	if !wanted(r.table) {
 		return nil
 	}
+	if r.table == "order_costs" && c.noRefunds {
+		r = tripleWhaleOrderCosts(false)
+	}
 	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
 	for read := range tripleWhaleReads {
 		if read > 0 {
@@ -540,6 +590,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		counts, total, err := c.count(ctx, r, first, last)
 		if err != nil {
+			if c.dropRefunds(ctx, r, err) {
+				return c.readWindow(ctx, r, start, until, write, wanted)
+			}
 			return err
 		}
 		if days := int(until.Sub(start) / (24 * time.Hour)); total > int64(tripleWhalePage) && days > 1 {
@@ -554,6 +607,9 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 			continue
 		}
 		if err != nil {
+			if c.dropRefunds(ctx, r, err) {
+				return c.readWindow(ctx, r, start, until, write, wanted)
+			}
 			return err
 		}
 		for _, row := range rows {
@@ -631,7 +687,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			return nil, err
 		}
 		if n := len(inputs); n > 0 {
-			if len(page) == 0 || !reflect.DeepEqual(page[0], inputs[n-1]) {
+			if len(page) == 0 || !r.sameRow(page[0], inputs[n-1]) {
 				return nil, errTripleWhaleMoved
 			}
 			page = page[1:]
@@ -695,6 +751,14 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			rows = append(rows, stored{key: string(key), row: row})
 			continue
 		}
+		if e, ok := tripleWhaleExtraOf(r.table); ok {
+			key, err := e.row(what, input, row)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, stored{key: key, row: row})
+			continue
+		}
 		if r.table == "order_costs" {
 			order := tripleWhaleID(input["order_id"])
 			if order == "" {
@@ -704,6 +768,9 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 			for _, field := range tripleWhaleOrderFields {
 				value, exists := input[field]
 				row[field] = nil
+				if r.noRefunds && field == tripleWhaleRefund {
+					continue // unknown, not zero
+				}
 				if !exists {
 					return nil, tripleWhaleUnread(what, "missing "+field)
 				}
@@ -820,7 +887,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 		if r.model != "" {
 			s.row["touch_key"] = fmt.Sprintf("%s:%d", s.key, seen[s.key])
 		} else if seen[s.key] > 0 {
-			return nil, tripleWhaleUnread(what, "the same report key twice")
+			return nil, tripleWhaleColumnsError{tripleWhaleUnread(what, "the same report key twice")}
 		}
 		seen[s.key]++
 		out[i] = s.row
@@ -929,7 +996,11 @@ func (c *tripleWhaleClient) query(ctx context.Context, what, first, last, sql st
 				why += ", " + reply.Message
 			}
 		}
-		return nil, refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
+		err := refused(nil, "Triple Whale refused Helix's query for its %s (%s)", what, why)
+		if status == http.StatusBadRequest {
+			err = tripleWhaleColumnsError{err}
+		}
+		return nil, err
 	}
 	part := bytes.TrimSpace(raw)
 	if len(part) > 0 && part[0] == '{' {

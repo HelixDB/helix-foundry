@@ -51,6 +51,8 @@ const readGuideNotes = "Each read is an object with exactly one key, its kind: r
 	"An entity, pattern, explain, violations or query answer may carry unfilled: each rule it depends on whose `not` " +
 	"reads a property few or none of its type's entities have in the load (filled of of, and a note), so that rule " +
 	"holds there because the property is empty and checked nothing; say so rather than trusting the rule. " +
+	"A row an answer cites comes as its source, mapping and row_key, without values: an evidence read of its entity with prop " +
+	"lists the rows that set that property (of a fact, the rows that state the link), and a query of the entity gives the value. " +
 	"Every read in a call has its own result, in order."
 
 func (s *Service) ReadFoundryGraph(

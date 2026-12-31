@@ -1693,10 +1693,18 @@ const RECORDED: Record<
         typeof req.body.workflows === "boolean"
           ? String(req.body.workflows)
           : undefined,
+      sync_status:
+        typeof req.body.syncStatus === "boolean"
+          ? String(req.body.syncStatus)
+          : undefined,
+      "ontology_limit.limit": Object.keys(req.body.ontologyLimit ?? {})[0],
     }),
     count: (req.body.targets ?? []).length,
-    // That it set them, never the subgraphs' names.
-    changed: req.body.subgraphGrants ? ["subgraph_grants"] : [],
+    // That it set them, never the subgraphs' names or the ontologies.
+    changed: [
+      ...(req.body.subgraphGrants ? ["subgraph_grants"] : []),
+      ...(req.body.ontologyLimit ? ["ontology_limit"] : []),
+    ],
   }),
   [`POST ${W}/dashboards/{id}:publish`]: (req) => {
     const name = storedDashboard(req.params.workspaceId!, req.params.id!)?.name;

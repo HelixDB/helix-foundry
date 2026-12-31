@@ -756,12 +756,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
-        by the day it happened); customers; products, variants and inventory;
-        purchase orders; inventory transfers with their lines and their
-        shipments’ lines; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        by the day it happened); customers; products, variants, the components
+        of bundles, and inventory; purchase orders; inventory transfers with
+        their lines and their shipments’ lines; abandoned checkouts; discounts;
+        gift cards with their transactions; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it.
+        payments_balance_history keeps each UTC day’s last read balance per
+        currency from the first sync on: a day without a sync has no row, nor
+        has a currency Shopify left out. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete days in the store’s
         time zone, starting at Reports history start (two years back if blank),
         and counts human sessions with browser activity (Shopify tells bots
@@ -1182,8 +1185,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Paste the JSON key below, and an admin’s email as Acts as. Foundry reads
         Drive and Calendar as that user, and each Google Doc, meeting transcript
-        (.vtt file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to
-        10 MiB) they can open and download becomes a document.
+        (.vtt file), PDF (up to 3 MiB), Google Slides presentation, Google
+        Sheet, Excel, Word, text, CSV and XML file (up to 10 MiB) they can open
+        and download becomes a document.
       </li>
       <li>
         To read only a shared drive, skip domain-wide delegation: add the
@@ -2333,6 +2337,17 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           NULL columns), and rows deleted since are found when Helix next reads
           the table in full, a day or more after it last did.
         </p>
+        <p>
+          Metric views come as their definitions, in the tables{" "}
+          <code>metric_views</code>, <code>metric_view_measures</code> and{" "}
+          <code>metric_view_dimensions</code>: how each measure is computed, not
+          its values. To read values too, make a view of the metric view at the
+          grain you report on (
+          <code>
+            SELECT day, MEASURE(revenue) AS revenue FROM … GROUP BY day
+          </code>
+          ), and don’t add one grain’s values up into another’s.
+        </p>
         {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
           <p>
             If an IP access list limits the workspace, allow <HelixAddresses />
@@ -2916,8 +2931,9 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
         Click <strong>Connect with Google</strong> and allow Helix Foundry to
         read your Drive and Calendar. Signed in, it reads as you: the files and
         calendars you can see, and each Google Doc, meeting transcript (.vtt
-        file), PDF (up to 3 MiB), Google Sheet, Excel and Word file (up to 10
-        MiB) you can open and download becomes a document.
+        file), PDF (up to 3 MiB), Google Slides presentation, Google Sheet,
+        Excel, Word, text, CSV and XML file (up to 10 MiB) you can open and
+        download becomes a document.
       </li>
       <li>
         The directory of your organization’s people needs an admin to sign in;

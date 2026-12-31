@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -732,6 +733,92 @@ func TestRESTEmptyKeyPart(t *testing.T) {
 	}
 }
 
+func TestRESTPageBoundaryOverlap(t *testing.T) {
+	const a = `{"id":1,"value":"a"}`
+	const b = `{"id":2,"value":"b"}`
+	const c = `{"id":3,"value":"c"}`
+	const d = `{"id":4,"value":"d"}`
+	const e = `{"id":5,"value":"e"}`
+	const f = `{"id":6,"value":"f"}`
+	const first = a + "," + b + "," + c + "," + d + "," + e
+	for _, tc := range []struct {
+		name, second, third string
+		disabled            bool
+		want                []string
+	}{
+		{name: "four row suffix", second: b + "," + c + "," + d + "," + e + "," + f, want: []string{a, b, c, d, e, f}},
+		{name: "one row suffix", second: e + "," + f, want: []string{a, b, c, d, e, f}},
+		{name: "no overlap", second: f, want: []string{a, b, c, d, e, f}},
+		{name: "changed row", second: b + `,{"id":3,"value":"changed"},` + d + "," + e + "," + f},
+		{name: "repeat after new row", second: e + "," + f + "," + e},
+		{name: "repeat inside the overlap", second: e + "," + e + "," + f},
+		{name: "skipped end of suffix", second: b + "," + c + "," + f},
+		{name: "partial suffix at end of read", second: b + "," + c},
+		{name: "repeat from older page", second: e + "," + f, third: a},
+		{name: "empty page before the overlap", third: d + "," + e + "," + f, want: []string{a, b, c, d, e, f}},
+		{name: "overlap disabled", second: e + "," + f, disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch page := req.URL.Query().Get("cursor"); page {
+				case "":
+					_, _ = io.WriteString(w, `{"data":[`+first+`],"has_more":true,"next":"second"}`)
+				case "second":
+					if tc.third != "" {
+						_, _ = io.WriteString(w, `{"data":[`+tc.second+`],"has_more":true,"next":"third"}`)
+					} else {
+						_, _ = io.WriteString(w, `{"data":[`+tc.second+`],"has_more":false}`)
+					}
+				case "third":
+					_, _ = io.WriteString(w, `{"data":[`+tc.third+`],"has_more":false}`)
+				default:
+					t.Errorf("unexpected cursor %q", page)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+			kind := &restKind{http: server.Client()}
+			src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL +
+				`","auth":"bearer","root":{"name":"rows","path":"/rows","rows":"data","key":["id"],
+				"pagination":{"cursor_params":{"cursor":"next"},"has_more":"has_more",
+				"allow_boundary_overlap":` + strconv.FormatBool(!tc.disabled) + `}}}`)}
+			var rows []string
+			_, err := kind.Sync(t.Context(), src, Table{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}, rowsInto(&rows))
+			if tc.want == nil {
+				if err == nil || !strings.Contains(err.Error(), "it repeats a row key") {
+					t.Fatalf("err = %v, want repeated key error", err)
+				}
+			} else if err != nil || !reflect.DeepEqual(rows, tc.want) {
+				t.Fatalf("stored %q, err = %v, want %q", rows, err, tc.want)
+			}
+		})
+	}
+}
+
+// A page may repeat rows of several times, which come before the last one read:
+// a backfill of a start-only list must not take them for a list out of order.
+func TestRESTPageBoundaryOverlapInABackfill(t *testing.T) {
+	row := func(day int) string { return fmt.Sprintf(`{"day":"2026-01-%02d","id":%d}`, day, day) }
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("cursor") == "" {
+			_, _ = io.WriteString(w, `{"data":[`+row(2)+`,`+row(3)+`,`+row(4)+`],"has_more":true,"next":"second"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[`+row(3)+`,`+row(4)+`,`+row(5)+`],"has_more":false}`)
+	}))
+	defer server.Close()
+	src := Source{Secret: "synthetic-read-key", Settings: json.RawMessage(`{"url":"` + server.URL + `","auth":"bearer",
+		"root":{"name":"rows","path":"/rows","rows":"data","key":["id"],"query":{"since":"{from}"},
+		"pagination":{"cursor_params":{"cursor":"next"},"has_more":"has_more","allow_boundary_overlap":true}},
+		"window":{"days":7,"column":"day","backfill_from":"2026-01-01"}}`)}
+	var rows []string
+	_, _, _, err := (&restKind{http: server.Client()}).ResumePass(t.Context(), src,
+		[]Table{{Name: "rows", PrimaryKey: []string{"id"}, Learned: true}}, map[string]RowWriter{"rows": rowsInto(&rows)}, nil, nil)
+	if want := []string{row(2), row(3), row(4), row(5)}; err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("stored %q, err = %v, want %q", rows, err, want)
+	}
+}
+
 func TestRESTDiscoveryIndexesTopLevelArray(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "\n  "+`[{"data":[{"values":[1]}]}]`)
@@ -1025,14 +1112,66 @@ func TestRESTBackfillSettings(t *testing.T) {
 			}
 		})
 	}
-	oneBound := strings.Replace(string(definition(`"days":30,"backfill_from":"2024-01-01"`, "")), `,"to":"{to}"`, "", 1)
-	if _, err := parseRESTSettings(json.RawMessage(oneBound)); err == nil || !strings.Contains(err.Error(), "needs {from} and {to}") {
-		t.Fatalf("a root with one bound: %v", err)
+	// A root may take {from} alone, where its rows can say how far a sync got.
+	for name, c := range map[string]struct{ window, root, want string }{
+		"from alone":               {`"days":30,"backfill_from":"2024-01-01"`, "", ""},
+		"from alone, by links":     {`"days":30,"backfill_from":"2024-01-01"`, `,"pagination":{"next_link":"next"}`, ""},
+		"from alone, no backfill":  {`"days":30`, "", "{from} alone needs window.backfill_from"},
+		"from alone, a history":    {`"days":30,"history_start":"2024-01-01"`, "", "needs {from} and {to}"},
+		"from alone, two starts":   {`"days":30,"backfill_from":"2024-01-01","history_start":"2024-01-01"`, "", "without history_start"},
+		"from alone, today left":   {`"days":30,"completed_days":true,"backfill_from":"2024-01-01"`, "", "completed_days needs a {to}"},
+		"from alone, today only":   {`"days":1,"backfill_from":"2024-01-01"`, "", "at least 2"},
+		"from alone, by numbers":   {`"days":30,"backfill_from":"2024-01-01"`, `,"pagination":{"page_param":"page","page_path":"page","total_pages":"pages"}`, "needs cursor or next_link pagination"},
+		"from alone, by an offset": {`"days":30,"backfill_from":"2024-01-01"`, `,"total_rows":"total","pagination":{"offset_param":"skip"}`, "needs cursor or next_link pagination"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := strings.NewReplacer(`,"to":"{to}"}`, "}"+c.root).Replace(string(definition(c.window, "")))
+			_, err := parseRESTSettings(json.RawMessage(raw))
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+	toOnly := strings.Replace(string(definition(`"days":30,"backfill_from":"2024-01-01"`, "")), `"from":"{from}",`, "", 1)
+	if _, err := parseRESTSettings(json.RawMessage(toOnly)); err == nil || !strings.Contains(err.Error(), "needs {from} and {to}") {
+		t.Fatalf("a root with an end alone: %v", err)
 	}
 	tables := []Table{{Name: "returns"}}
 	_, _, _, err := (&restKind{}).ResumePass(context.Background(), Source{Settings: definition(`"days":2,"backfill_from":"2024-01-01"`, "")},
 		tables, map[string]RowWriter{"returns": &rowSink{}}, noDocuments{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "all of its tables") {
 		t.Fatalf("a backfill without its child table: %v", err)
+	}
+}
+
+// A test of a root that takes {from} alone reads the page its first sync does,
+// the oldest, and refuses one that isn't in order or has no rows.
+func TestRESTEndlessRootDiscover(t *testing.T) {
+	for name, c := range map[string]struct{ rows, more, want string }{
+		"oldest first":   {`{"id":1,"changed":"2024-01-01T00:00:00Z"},{"id":2,"changed":"2024-01-01T00:00:00Z"},{"id":3,"changed":"2025-06-01T10:00:00+0200"}`, "", ""},
+		"newest first":   {`{"id":3,"changed":"2025-06-01T10:00:00Z"},{"id":1,"changed":"2024-01-01T00:00:00Z"}`, "", "isn't ordered by its window column changed, oldest first"},
+		"bound ignored":  {`{"id":1,"changed":"2023-12-31T22:59:59Z"}`, "", "dated outside the window"},
+		"no rows":        {"", "", "came back with no rows"},
+		"no rows is all": {"", `"allow_empty":true,`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct{ Since string }
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				asked = append(asked, body.Since)
+				_, _ = io.WriteString(w, `{"data":[`+c.rows+`]}`)
+			}))
+			t.Cleanup(server.Close)
+			_, err := (&restKind{http: server.Client()}).Discover(context.Background(), Source{Secret: "synthetic-read-key", Settings: json.RawMessage(
+				`{"url":"` + server.URL + `","auth":"bearer",` + c.more + `"root":{"name":"tickets","path":"/tickets","method":"REPORT_POST","rows":"data","key":["id"],"body":{"since":"{from}"}},
+				  "window":{"days":30,"column":"changed","timezone":"Europe/Berlin","format":"rfc3339","backfill_from":"2024-01-01"}}`)})
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+			if !slices.Equal(asked, []string{"2024-01-01T00:00:00+01:00"}) {
+				t.Fatalf("asked from %v", asked)
+			}
+		})
 	}
 }

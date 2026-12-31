@@ -57,6 +57,11 @@ type Case = {
     per_decision: number;
     band?: string;
     on?: string[];
+    // A held value's: where it was read, and what a rejection of it binds.
+    claim_section?: number;
+    claim_start?: number;
+    claim_end?: number;
+    statement_hash?: string;
   }[];
 };
 const read = (name: string) =>
@@ -101,6 +106,14 @@ describe("the index's rules, as the backend's table has them", () => {
           per_decision: card.perDecision,
           ...(card.band ? { band: card.band } : {}),
           ...(on ? { on: [on.type!, on.normName!] } : {}),
+          ...(card.kind === "prop" && card.statementHash
+            ? {
+                claim_section: card.claimSection,
+                claim_start: card.claimStart,
+                claim_end: card.claimEnd,
+                statement_hash: card.statementHash,
+              }
+            : {}),
         };
       });
       expect(got.sort(order)).toEqual(c.want.toSorted(order));

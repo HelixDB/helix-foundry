@@ -123,6 +123,22 @@ func (s *founderStore) CancelFoundryAgentTurn(_ context.Context, ws string, prin
 	return t, nil
 }
 
+func (s *founderStore) GetFoundryDashboardSettings(_ context.Context, ws string) (foundrymodel.FoundryDashboardSettings, error) {
+	return foundrymodel.FoundryDashboardSettings{WorkspaceID: ws, PublicLinks: true}, nil
+}
+
+// ListFoundryDashboards lists the pinned dashboards alone, without specs.
+func (s *founderStore) ListFoundryDashboards(_ context.Context, ws string, _ bool) ([]*foundrymodel.FoundryDashboard, error) {
+	var out []*foundrymodel.FoundryDashboard
+	for _, d := range s.dashboards {
+		if listed := *d; d.WorkspaceID == ws && d.PinnedAt != nil {
+			listed.Spec = nil
+			out = append(out, &listed)
+		}
+	}
+	return out, nil
+}
+
 func (s *founderStore) GetFoundryDashboard(_ context.Context, ws, id string) (*foundrymodel.FoundryDashboard, error) {
 	d, ok := s.dashboards[id]
 	if !ok || d.WorkspaceID != ws {

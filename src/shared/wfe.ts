@@ -914,6 +914,7 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
   | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
   | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED"
   | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED"
   | "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED";
@@ -1330,6 +1331,10 @@ export type GoogleWorkspaceConnectorConfig = {
 /** v1GoogleDriveFolders: Drive folder ids, a shared drive's id being its top folder's. */
 export type GoogleDriveFolders = {
   folderIds?: string[];
+  // Each folder's PDFs are a document set of their own, each with its own
+  // limit, instead of one set for them all: at most 16 folders. Unset, an
+  // update keeps the stored choice.
+  pdfSetPerFolder?: boolean;
 };
 /** v1DatabuddyConnectorConfig: a Databuddy API key (dbdy_…) with the read:data scope. */
 export type DatabuddyConnectorConfig = {
@@ -1377,6 +1382,7 @@ export type TripleWhaleConnectorConfig = {
   campaigns?: boolean;
   orderCosts?: boolean;
   adBids?: boolean;
+  reports?: boolean;
 };
 /**
  * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
@@ -1388,7 +1394,7 @@ export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
   tables?: string[];
-  // Also read the PDF of each voucher and invoice as a document.
+  // Also read the PDF of each voucher and each sent invoice as a document.
   files?: boolean;
 };
 /**
@@ -2136,7 +2142,8 @@ export type ConnectorSync = {
   attempts?: number;
   // Why the last attempt failed, written for the customer: on a queued sync,
   // why it waits to be tried again. Unset while an attempt claimed from the
-  // queue runs.
+  // queue runs. On a succeeded sync, the periods its source gave nothing
+  // about, a line for each table.
   error?: string;
   // The rows the connector's tables held once the sync ended (the sum of
   // their snapshots), not the rows it changed.
@@ -2221,6 +2228,20 @@ export type Connector = {
   slackStatus?: ConnectorSlackStatus | null;
   // Where change data capture reads from; set once a CDC sync has run.
   cdcStatus?: ConnectorCDCStatus | null;
+  // Documents its last syncs could not read, until one does.
+  missedDocuments?: ConnectorMissedDocuments[];
+};
+
+/**
+ * v1ConnectorMissedDocuments: how many of one stream's documents a
+ * connector's syncs could not read, for one reason.
+ */
+export type ConnectorMissedDocuments = {
+  // As in FoundryDocumentSetConnector.stream.
+  stream?: string;
+  count?: number;
+  // In words that follow "couldn't be read: ".
+  reason?: string;
 };
 
 /** v1ConnectorCDCStatus: a CDC connector's place in its database's log. */
@@ -3348,7 +3369,8 @@ export type FoundryOntology = {
   // Its current version's subgraphs, in name order; empty, null or missing
   // when it declares none, and for a caller who holds only part of its load.
   subgraphs?: OntologyVersionSubgraph[] | null;
-  // The newest load job (kind "load"), live or finished.
+  // The newest load job (kind "load"), live or finished; jobId is its load's
+  // id, also once the load was continued.
   lastLoad?: {
     jobId?: string;
     status?: JobStatus;
@@ -4610,6 +4632,10 @@ export type FoundryLoad = {
   // on: ReloadFoundryLoad with it as `versionId` remaps the load. Unset
   // otherwise, and for a grantee.
   remapVersionId?: string;
+  // Whether :retry may continue it: it failed for a reason that may pass and
+  // no other load took its place, or it is partial with no job of its own
+  // queued or running. Never for a grantee.
+  continuable?: boolean;
 };
 
 /** v1FoundryLoadSource: the snapshot of one table a load holds. */
@@ -4619,6 +4645,24 @@ export type FoundryLoadSource = {
   // The sync that wrote it, and when it finished; unset when not recorded.
   syncId?: string;
   syncedAt?: string | null;
+  // The first and last days (YYYY-MM-DD, both included) Helix asked the
+  // source for, not a promise that the source had delivered everything by
+  // then. Both empty when unknown.
+  coveredFrom?: string;
+  coveredThrough?: string;
+  // The periods its source counted more rows of than Helix read.
+  short?: FoundryLoadShortfall[];
+};
+
+/** v1FoundryLoadShortfall: a period a table is short of rows in. */
+export type FoundryLoadShortfall = {
+  // "2026-10", or "before 2026-10".
+  period?: string;
+  // The table whose rows were counted, and (int64) how many the source has
+  // and Helix read; all unset for a grantee who can't read that table.
+  countedTable?: string;
+  sourceCount?: string;
+  readCount?: string;
 };
 
 /**
@@ -4760,6 +4804,17 @@ export type CreateLoadRequest = {
   clientToken: string;
   staged?: boolean;
 };
+
+/**
+ * FoundryServiceRetryFoundryLoadBody: POST .../loads/{id}:retry. Continues a
+ * load that stopped (`continuable`), in the same load: what it wrote stays,
+ * and a new job, with a budget of its own, writes the rest. A failed load
+ * reads the synced tables it started from and becomes current as any load
+ * does; a partial one reads the documents its budget left. The same
+ * `clientToken` returns the same load. FAILED_PRECONDITION says why a load
+ * can't be continued, and while a load or extract is live.
+ */
+export type RetryLoadRequest = { clientToken: string };
 
 /**
  * FoundryServiceReloadFoundryLoadBody: POST .../loads/{id}:reload, on the
@@ -8694,6 +8749,12 @@ export type ListFoundryAccessResponse = {
   // The service credentials whose Syncs permission is on; off for every
   // other principal.
   syncsOn?: FoundryPrincipal[];
+  // The service credentials whose Sync status permission is on; off for
+  // every other principal.
+  syncStatusOn?: FoundryPrincipal[];
+  // The principals limited to some ontologies; every other one reads
+  // whatever ontology its grants give.
+  ontologyLimits?: FoundryAccessOntologyLimit[];
   // Every subgraph grant, oldest first, with what each gives now; listed
   // also where granting by subgraph is off.
   subgraphGrants?: FoundrySubgraphGrant[];
@@ -8701,6 +8762,20 @@ export type ListFoundryAccessResponse = {
   // may add subgraph grants. Off, those held still give and can be removed.
   subgraphGrantsOn?: boolean;
 };
+
+/**
+ * v1FoundryAccessOntologyLimit: a principal limited to some ontologies, and
+ * their ids, those deleted since included: one that names none, or only
+ * deleted ones, reads none.
+ */
+export type FoundryAccessOntologyLimit = {
+  principal?: FoundryPrincipal;
+  ontologyIds?: string[];
+};
+/** v1FoundryOntologyLimit: the ontologies to limit a principal to, or that none limits it. */
+export type FoundryOntologyLimit =
+  | { none: Record<string, never> }
+  | { only: { ontologyIds: string[] } };
 
 /**
  * FoundryServiceSetFoundryAccessGrantsBody: PUT .../foundry/access/grants
@@ -8719,6 +8794,17 @@ export type SetFoundryAccessGrantsRequest = {
   // in full and read that connector's syncs. Left out, it stays (off unless
   // turned on).
   syncs?: boolean;
+  // Its Sync status permission, a service credential's only, as Syncs: it
+  // lists the connectors its grants hold in full (never their settings) and
+  // reads their syncs without who asked for each; it starts, cancels and
+  // changes nothing. Left out, it stays (off unless turned on).
+  syncStatus?: boolean;
+  // The ontologies it is limited to: of those its grants give it reads only
+  // these, and any other is NOT_FOUND. A service credential's or a
+  // restricted member's, never a team's (INVALID_ARGUMENT); at most 200,
+  // and one added must be live (NOT_FOUND). Left out, it stays (none
+  // unless set).
+  ontologyLimit?: FoundryOntologyLimit;
   // Its subgraph grants, which replace those it holds (none takes them all
   // away); left out, they stay as they are. At most 100, each once. A new
   // one must be of a live ontology (NOT_FOUND "the ontology was not found")
@@ -8732,6 +8818,9 @@ export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
   syncs?: boolean;
+  syncStatus?: boolean;
+  // Its limit now; unset while none limits it.
+  ontologyLimit?: FoundryAccessOntologyLimit;
   // Its subgraph grants now, with what each gives.
   subgraphGrants?: FoundrySubgraphGrant[];
 };

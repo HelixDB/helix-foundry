@@ -153,7 +153,7 @@ func (k *sqlserverKind) cursorChanges(ctx context.Context, src Source, tables []
 		next.Tables[t.Name] = cursor
 		_, unreadable := strconv.ParseInt(old.After, 10, 64)
 		switch {
-		case w == nil:
+		case w == nil || readsInFull(w, t.Name):
 		case len(t.PrimaryKey) == 0:
 			w.Reset(t.Name, "no primary key")
 		case !seen || old.Column != column:

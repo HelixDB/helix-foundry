@@ -33,6 +33,7 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		}
 		return err
 	}
+	r.setGaps(table.Name, pw.gaps)
 	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {
@@ -46,6 +47,17 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 	columns := written.Columns
 	if len(columns) == 0 {
 		for _, name := range w.Columns() {
+			columns = append(columns, connector.Column{Name: name})
+		}
+	}
+	prev := r.previous[table.Name]
+	// A table read without a row of its own shows the columns it was last
+	// read with, or its key's.
+	if len(columns) == 0 && prev != nil && (w.Rows() == 0 || pw.keptStored) {
+		_ = json.Unmarshal(prev.Columns, &columns) // written by jsonArray, always an array
+	}
+	if len(columns) == 0 && w.Rows() == 0 {
+		for _, name := range written.PrimaryKey {
 			columns = append(columns, connector.Column{Name: name})
 		}
 	}
@@ -75,10 +87,11 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		r.settle = append(r.settle, table.Name)
 		row.ReconciledAt = nil
 	}
-	prev := r.previous[table.Name]
-	if prev != nil && bytes.Equal(prev.ContentDigest, digest) {
-		// A new scope is recorded below with the snapshot kept.
-		if row.ReconciledAt != nil && prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
+	same := prev != nil && bytes.Equal(prev.ContentDigest, digest)
+	row.Coverage = r.fullCoverage(prev, pw, same)
+	if same {
+		// A new scope, or other days, are recorded below with the snapshot kept.
+		if row.ReconciledAt != nil && reflect.DeepEqual(prev.Coverage, row.Coverage) && prev.SourceScope == row.SourceScope && sameJSON(prev.Columns, row.Columns) && sameJSON(prev.PrimaryKey, row.PrimaryKey) && sameJSON(prev.ForeignKeys, row.ForeignKeys) {
 			if err := s.DB.TouchConnectorTable(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, true, leaseOwner(r.sync)); err != nil {
 				return published(err, "record table "+table.Name)
 			}
@@ -146,8 +159,10 @@ func (r *run) compare(ctx context.Context, prev *model.ConnectorTable, w *snapsh
 // mergeTable applies one table's changes to its snapshot. A Dense table
 // whose read declared its columns has its stored rows padded to them, and
 // stores them, types included, in place of the stored columns: a column
-// stored while its type was still null takes its locked type.
-func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapshot.ChangeSet, declared []connector.Column) error {
+// stored while its type was still null takes its locked type. coverage is
+// what is known of the table's days once they are in (extend).
+func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapshot.ChangeSet, declared []connector.Column,
+	coverage model.TableCoverage) error {
 	s := r.s
 	prev := r.previous[table.Name]
 	key := prevKey(prev)
@@ -183,6 +198,9 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 	}
 	if !counts.Changed() {
 		r.keep(prev)
+		if err := r.cover(ctx, prev, coverage); err != nil {
+			return err
+		}
 		return r.docs.finish(ctx, table.Name, nil, nil)
 	}
 	pairs, err := w.Hash(key)
@@ -204,7 +222,7 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: columns, PrimaryKey: prev.PrimaryKey, ForeignKeys: prev.ForeignKeys,
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: s.now(), ContentDigest: snapshot.Digest(pairs, len(key) > 0),
-		ReconciledAt: reconciledAt, SourceScope: prev.SourceScope,
+		ReconciledAt: reconciledAt, SourceScope: prev.SourceScope, Coverage: coverage,
 	}
 	batch := r.batch(table.Name, model.ConnectorChangesBatch)
 	batch.Inserts, batch.Updates, batch.Deletes = counts.Inserts, counts.Updates, counts.Deletes

@@ -241,7 +241,7 @@ func (s *mysqlDB) newestFoundryTableSnapshots(ctx context.Context, workspaceID s
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT connector_id, table_name, s3_key, sync_id, synced_at, change_seq FROM connector_tables
+	rows, err := s.db.QueryContext(ctx, `SELECT connector_id, table_name, s3_key, sync_id, synced_at, change_seq, coverage FROM connector_tables
 WHERE workspace_id=? AND connector_id IN (`+idPlaceholders(len(ids))+`)`, append([]any{workspaceID}, toAnySlice(ids)...)...)
 	if err != nil {
 		return nil, err
@@ -249,10 +249,11 @@ WHERE workspace_id=? AND connector_id IN (`+idPlaceholders(len(ids))+`)`, append
 	defer rows.Close()
 	for rows.Next() {
 		var p model.FoundryLoadSource
-		if err := rows.Scan(&p.ConnectorID, &p.Table, &p.S3Key, &p.SyncID, &p.SyncedAt, &p.ChangeSeq); err != nil {
+		var coverage sql.NullString
+		if err := rows.Scan(&p.ConnectorID, &p.Table, &p.S3Key, &p.SyncID, &p.SyncedAt, &p.ChangeSeq, &coverage); err != nil {
 			return nil, err
 		}
-		p.SyncedAt = p.SyncedAt.UTC()
+		p.SyncedAt, p.Coverage = p.SyncedAt.UTC(), coverageOf(coverage, p.S3Key)
 		out[model.FoundryTableRef{ConnectorID: p.ConnectorID, Table: p.Table}] = p
 	}
 	return out, rows.Err()

@@ -651,6 +651,13 @@ service FoundryService {
     };
   }
 
+  rpc RetryFoundryLoad(RetryFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:retry"
+      body: "*"
+    };
+  }
+
   // Subgraph reload (behind foundry.ontology.split_subgraphs; a remap also
   // behind foundry.graph.remap_in_place): brings subgraphs of the current
   // load up to date in place.
@@ -2018,9 +2025,10 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN = 126;
   FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED = 127;
   FOUNDRY_AUDIT_ACTION_LOAD_RELOADED = 128;
-  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED = 129;
-  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED = 130;
-  FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED = 131;
+  FOUNDRY_AUDIT_ACTION_LOAD_RETRIED = 129;
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED = 130;
+  FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED = 131;
+  FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED = 132;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -3279,6 +3287,25 @@ message CancelFoundryLoadRequest {
   string id = 3;
 }
 
+// RetryFoundryLoadRequest continues a load that stopped, in the same load:
+// what it wrote stays and isn't written again. A failed load is written on
+// from the snapshots of the synced tables it started from, at its version
+// and with the review decisions it was created with, and becomes current as
+// any load does; a partial one reads the documents its budget left, serving
+// meanwhile. The new job has a budget of its own and counts to the
+// workspace's month. FAILED_PRECONDITION says why a load can't be continued:
+// one that was refused for good (its mappings don't fit its tables, its
+// tables or version are gone), one another load took the place of, one
+// neither failed nor partial, a month already spent, or a load or extract of
+// the ontology queued or running.
+message RetryFoundryLoadRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string id = 3;
+  // Makes the request idempotent: the same token returns the same load.
+  string client_token = 4;
+}
+
 // ReloadFoundryLoadRequest brings subgraphs of the ontology's current load
 // up to their tables' newest snapshots, every other table as the load holds
 // it, in place: a reload job (kind reload) diffs them into the load, then
@@ -3602,6 +3629,12 @@ message ListFoundryAccessResponse {
   repeated FoundrySubgraphGrant subgraph_grants = 7;
   // Granting by subgraph is on: a save may add subgraph grants.
   bool subgraph_grants_on = 8;
+  // The service credentials whose Sync status permission is on, in the order
+  // it was turned on; it is off for every other principal.
+  repeated FoundryPrincipal sync_status_on = 9;
+  // The principals limited to some ontologies, in the order they were first
+  // limited; every other principal reads whatever ontology its grants give.
+  repeated FoundryAccessOntologyLimit ontology_limits = 10;
 }
 
 // SetFoundryAccessGrantsRequest replaces a principal's grants with targets,
@@ -3631,6 +3664,46 @@ message SetFoundryAccessGrantsRequest {
   // (FOUNDRY_SUBGRAPH_SPLIT_OFF otherwise); one it holds already is kept
   // as it is, whatever it gives now.
   optional FoundrySubgraphGrantList subgraph_grants = 6;
+  // The ontologies the principal is limited to. It only ever takes away: of
+  // the ontologies its grants give it reads those the limit names, and any
+  // other is NOT_FOUND, as one it holds nothing of. An ontology deleted since
+  // stays named, so a limit whose ontologies are all gone gives none. For a
+  // service credential or a restricted member, never a team
+  // (INVALID_ARGUMENT). Absent leaves it as it is (none, unless set).
+  optional FoundryOntologyLimit ontology_limit = 7;
+  // The principal's Sync status permission, for a service credential only
+  // (INVALID_ARGUMENT turning it on for anyone else): on, it lists the
+  // connectors its grants hold in full (ListConnectors: their names, kinds
+  // and newest sync, none of their settings, credentials or accounts) and
+  // reads their syncs (ListConnectorSyncs, GetConnectorSync) without who
+  // asked for each (their origin is unset), and starts, cancels and changes
+  // nothing. Any other connector is NOT_FOUND. Absent
+  // leaves it as it is (off, unless turned on).
+  optional bool sync_status = 8;
+}
+
+// FoundryOntologyLimit sets which ontologies a principal is limited to, or
+// that none limits it. It must say one of them (INVALID_ARGUMENT).
+message FoundryOntologyLimit {
+  // The ontologies, at most 200. One added must be a live ontology of the
+  // workspace (NOT_FOUND otherwise); one it holds already may be deleted. No
+  // id at all limits the principal to no ontology.
+  message Only {
+    repeated string ontology_ids = 1;
+  }
+  oneof limit {
+    // No limit.
+    google.protobuf.Empty none = 1;
+    // These ontologies alone.
+    Only only = 2;
+  }
+}
+
+// FoundryAccessOntologyLimit is a principal limited to some ontologies, and
+// their ids, those deleted since included.
+message FoundryAccessOntologyLimit {
+  FoundryPrincipal principal = 1;
+  repeated string ontology_ids = 2;
 }
 message SetFoundryAccessGrantsResponse {
   // The principal's grants now.
@@ -3641,6 +3714,10 @@ message SetFoundryAccessGrantsResponse {
   bool syncs = 3;
   // The principal's subgraph grants now, with what each gives.
   repeated FoundrySubgraphGrant subgraph_grants = 4;
+  // The principal's limit now; unset while none limits it.
+  FoundryAccessOntologyLimit ontology_limit = 5;
+  // The principal's Sync status permission now.
+  bool sync_status = 6;
 }
 
 // PreviewFoundryAccessChangeRequest asks what a change would take away.

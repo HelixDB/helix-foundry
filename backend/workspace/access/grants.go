@@ -145,6 +145,7 @@ type Grants struct {
 	enrichment bool
 	workspace  bool
 	sharing    Sharing
+	ontologies OntologyLimit
 }
 
 // NewGrants indexes targets, as the grants give them. They give nothing of

@@ -40,11 +40,22 @@ export const aType = (type: string) =>
 export const notInDataText = (name: string, type: string) =>
   `“${name}” isn’t ${aType(type)} in your data: it stays unlinked in this document and no ${type} is made. Facts and held claims that name it here are dropped.`;
 
+/** Rejecting what a held claim's or held value's card reads, by its hash. */
+const rejectOf = (statementHash: string): Choice => ({
+  id: "reject",
+  label: "Reject",
+  done: "Rejected",
+  decision: { reject: { statementHash } },
+  kind: "reject",
+});
+
 /**
  * Every choice a review offers, in the order a card numbers them: a name's
  * candidates (by `nameOf`, with their keys where two read the same), then
  * that it is none of its type's records ("Not a Customer we have",
- * `notInDataText` says what that does); a value's stated values, each once; a held claim's Approve
+ * `notInDataText` says what that does); a value's stated values, each once,
+ * or a held value's Approve and Reject (a person may also type another:
+ * EnterValue in ./settle.tsx); a held claim's Approve
  * and Reject, bound to the statement read. None for a review no decision
  * settles here (stale, or no settle).
  *
@@ -83,6 +94,19 @@ export function choicesOf(
         },
       ];
     case "prop":
+      if (settle.held)
+        return [
+          ...settle.values.map(
+            ({ value }): Choice => ({
+              id: "approve",
+              label: "Approve",
+              done: "Approved",
+              decision: { prop: value },
+              kind: "approve",
+            }),
+          ),
+          rejectOf(settle.held.hash),
+        ];
       return [
         ...new Map(
           settle.values.map((v) => [JSON.stringify(v.value), v.value]),
@@ -103,13 +127,7 @@ export function choicesOf(
           decision: { release: { statementHash: settle.hash } },
           kind: "approve",
         },
-        {
-          id: "reject",
-          label: "Reject",
-          done: "Rejected",
-          decision: { reject: { statementHash: settle.hash } },
-          kind: "reject",
-        },
+        rejectOf(settle.hash),
       ];
     case "stale":
     case undefined:

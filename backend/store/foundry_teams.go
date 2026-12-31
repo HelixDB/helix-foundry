@@ -253,9 +253,9 @@ func (s *mysqlDB) FoundryTeamsOf(ctx context.Context, workspaceID, userID string
 // workspace: their own grants, source and subgraph, and their teams, and
 // deletes the Gmail sign-in Founder read as them, with the threads that read
 // it out of sight and their turns cancelled (removeFoundryGmailAccount;
-// SweepFoundryGmail then erases them). Their restriction stays, so one let
-// back in is still restricted. The host calls it when it removes a member,
-// in its own transaction or not.
+// SweepFoundryGmail then erases them). Their restriction and ontology limit
+// stay, so one let back in is still held to them. The host calls it when it
+// removes a member, in its own transaction or not.
 func (s *mysqlDB) RemoveFoundryAccessMember(ctx context.Context, workspaceID, userID string) error {
 	for _, q := range []string{`DELETE FROM foundry_team_members WHERE workspace_id=? AND user_id=?`,
 		`DELETE FROM foundry_team_left_out WHERE workspace_id=? AND user_id=?`,

@@ -640,6 +640,11 @@
     "label": "Reloaded subgraphs of a load"
   },
   {
+    "key": "load_retried",
+    "area": "ontology",
+    "label": "Continued a load"
+  },
+  {
     "key": "gmail_connect_started",
     "area": "gmail",
     "label": "Started connecting Gmail"

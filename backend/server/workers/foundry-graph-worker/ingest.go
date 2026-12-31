@@ -64,8 +64,14 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		sources = append(slices.Clip(tables), engine.EnrichmentSource(path, profiles.SHA256))
 	}
+	// A load job that continues a load asks for it as the job that created
+	// it did, whose id is the load's: the engine skips the chunks it stored.
+	requestID := job.ID
+	if job.Continues() {
+		requestID = job.LoadID
+	}
 	req := engine.IngestRequest{
-		RequestID: job.ID, Database: binding.TenantID, Load: job.LoadID, OntologyTOML: def.OntologyTOML, OntologyVersion: ontologyVersion,
+		RequestID: requestID, Database: binding.TenantID, Load: job.LoadID, OntologyTOML: def.OntologyTOML, OntologyVersion: ontologyVersion,
 		Helix: target, MappingsTOML: def.MappingsTOML, Sources: sources, ChunkRows: uint64(r.cfg.Foundry.Graph.ChunkRows),
 	}
 	var moved func(json.RawMessage) error

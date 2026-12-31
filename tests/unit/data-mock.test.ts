@@ -354,6 +354,32 @@ describe("testing and creating", () => {
       ).toEqual({ status: 400, message });
   });
 
+  it("takes a REST root with {from} alone for a backfill by cursor", () => {
+    const test = (window: object, root: object = {}) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: restConfig({
+          ...helpdesk,
+          root: { ...helpdesk.root, query: { since: "{from}" }, ...root },
+          window: {
+            days: 5,
+            column: "id",
+            backfill_from: "2024-01-01",
+            ...window,
+          },
+        }),
+      });
+    ok(test({}));
+    expect(refusal(test({ completed_days: true })).message).toMatch(
+      /^window.completed_days needs a \{to\} or \{through\}/,
+    );
+    const numbered = { pagination: { page_param: "page" } };
+    expect(refusal(test({}, numbered)).message).toMatch(
+      /needs cursor or next_link pagination/,
+    );
+    const query = { since: "{from}", until: "{through}" };
+    ok(test({ completed_days: true }, { ...numbered, query }));
+  });
+
   it("refuses a REST source that denies, limits or shows nothing", () => {
     const test = (credential: string, definition: object = helpdesk) =>
       call("POST", `${base()}/connectors:test`, {
@@ -1618,14 +1644,18 @@ describe("testing and creating", () => {
       ),
     ).toEqual(["1460", "9840", undefined, undefined]);
 
-    const finance = tested(tw({ orderCosts: true, adBids: true }));
+    const finance = tested(
+      tw({ orderCosts: true, adBids: true, reports: true }),
+    );
     expect(finance.config.tripleWhale).toMatchObject({
       orderCosts: true,
       adBids: true,
+      reports: true,
     });
     expect(keys(finance)).toMatchObject({
       order_costs: "shop_id+order_id",
       ad_bids: "shop_id+account_id+channel+day+adset_id+ad_id",
+      keywords: "shop_id+day+channel+account_id+adset_id+keyword_id",
     });
 
     const made = create(tw(), "Example (Triple Whale)");
@@ -1982,6 +2012,35 @@ describe("testing and creating", () => {
         call("GET", `${base()}/connectors/${chosen.id}`),
       ).connector.tables!.map((t) => t.name),
     ).toEqual(["voucher_positions", "vouchers"]);
+
+    // Files sevdesk refuses are counted until a sync reads them; those of a
+    // stream turned off are not.
+    const filed = create({
+      sevdesk: { apiKey: token("beef"), files: true },
+    });
+    const missedAfter = (config?: object) => {
+      if (config)
+        ok(
+          call("PATCH", `${base()}/connectors/${filed.id}`, {
+            config: { sevdesk: config },
+          }),
+        );
+      // Refused where the save queued one itself.
+      call("POST", `${base()}/connectors/${filed.id}:sync`, {});
+      vi.advanceTimersByTime(3000);
+      return ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${filed.id}`),
+      ).connector.missedDocuments;
+    };
+    const reason = "sevdesk refused the download or sent nothing";
+    expect(filed.missedDocuments).toEqual([]);
+    expect(missedAfter()).toEqual([
+      { stream: "voucher_files", count: 2, reason },
+      { stream: "invoice_files", count: 2, reason },
+    ]);
+    expect(missedAfter({ apiKey: token("beef"), files: false })).toEqual([]);
+    expect(missedAfter({ apiKey: token("beef"), files: true })).toHaveLength(2);
+    expect(missedAfter({ apiKey: token(), files: true })).toEqual([]);
   });
 
   it("checks a DealHub host and token, lists its quotes, and says what a token can't read", () => {
@@ -2535,6 +2594,7 @@ describe("testing and creating", () => {
       "customers",
       "products",
       "product_variants",
+      "product_variant_components",
       "inventory_items",
       "inventory_levels",
       "purchase_orders",
@@ -2547,11 +2607,21 @@ describe("testing and creating", () => {
       "gift_cards",
       "gift_card_transactions",
       "payments_balances",
+      "payments_balance_history",
       "payouts",
       "balance_transactions",
       "disputes",
     ]);
-    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["id"]));
+    // Each keyed by id, but a bundle's components, by their two variants.
+    const { product_variant_components, ...others } = keys(all);
+    expect(product_variant_components).toBe(
+      "product_variant_id+component_variant_id",
+    );
+    expect(new Set(Object.values(others))).toEqual(new Set(["id"]));
+    expect(links(all, "product_variant_components")).toEqual([
+      "product_variant_id>product_variants.id",
+      "component_variant_id>product_variants.id",
+    ]);
     expect(links(all, "order_lines")).toEqual([
       "order_id>orders.id",
       "product_id>products.id",
@@ -2654,6 +2724,7 @@ describe("testing and creating", () => {
     ).toEqual(["inventory_item_id>inventory_items"]);
     expect(tested(app("nopayments")).discovery.unavailable).toEqual([
       "payments_balances: the store doesn't use Shopify Payments",
+      "payments_balance_history: the store doesn't use Shopify Payments",
       "payouts: the store doesn't use Shopify Payments",
       "balance_transactions: the store doesn't use Shopify Payments",
       "disputes: the store doesn't use Shopify Payments",
@@ -4348,6 +4419,37 @@ describe("testing and creating", () => {
     expect(scoped.config.google.driveFolders).toEqual({
       folderIds: ["1AbC", "0ADrv"],
     });
+    // A PDF set per folder: said only when on, for at most 16 folders.
+    const perFolder = (folderIds: string[], pdfSetPerFolder: boolean) =>
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          google: {
+            serviceAccountKey: googleKey(),
+            subject,
+            driveFolders: { folderIds, pdfSetPerFolder },
+          },
+        },
+      });
+    const many = Array.from({ length: 17 }, (_, i) => `f${i}`);
+    expect(
+      ok<any>(perFolder(many.slice(1), true)).config.google.driveFolders,
+    ).toEqual({ folderIds: many.slice(1), pdfSetPerFolder: true });
+    expect(ok<any>(perFolder(many, false)).config.google.driveFolders).toEqual({
+      folderIds: many,
+    });
+    expect(
+      test({
+        google: {
+          serviceAccountKey: googleKey(),
+          subject,
+          driveFolders: { folderIds: many, pdfSetPerFolder: true },
+        },
+      }),
+    ).toEqual({
+      status: 400,
+      message:
+        "a PDF set for each folder takes at most 16 Drive folders; name fewer, or keep every folder's PDFs in one set",
+    });
   });
 
   it("lists Slack's tables and says which scope a token lacks, or that the app is in no channel", () => {
@@ -5512,6 +5614,47 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: db() }))
         .message,
     ).toBe("Databricks connectors need Foundry Pro");
+  });
+
+  // A catalog with metric views lists their definitions as three tables of
+  // their own names, chosen beside the catalog's own and never warned of.
+  it("lists a Databricks workspace's metric views", () => {
+    const test = (extra: object = {}) =>
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: {
+            databricks: {
+              workspaceUrl: "https://dbc-1.cloud.databricks.com",
+              warehouseId: "abcdef0123456789",
+              catalogs: ["metrics"],
+              token: { token: "dapi0123456789abcdef" },
+              ...extra,
+            },
+          },
+        }),
+      ).discovery;
+    const all = test();
+    expect(all.tables.slice(-3).map((t: any) => t.name)).toEqual([
+      "metric_views",
+      "metric_view_measures",
+      "metric_view_dimensions",
+    ]);
+    expect(
+      all.tables.find((t: any) => t.name === "metric_view_measures"),
+    ).toMatchObject({
+      primaryKey: ["metric_view", "name"],
+      foreignKeys: [
+        {
+          column: "metric_view",
+          referencedTable: "metric_views",
+          referencedColumn: "name",
+        },
+      ],
+    });
+    expect(all.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    expect(
+      test({ tables: ["Metric_Views", "metric_view_measures"] }).warnings,
+    ).toEqual([]);
   });
 
   // SAP HANA takes SAP HANA Cloud Central's endpoint, folds names as SAP
