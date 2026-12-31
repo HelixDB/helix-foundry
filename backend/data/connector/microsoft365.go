@@ -134,7 +134,7 @@ var (
 	m365FilesStream = Stream{Name: "files", Table: "files", Title: "Files", Format: PDF,
 		Description: "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
 			"libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
-			"converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages)."}
+			"converts it. Its text is read once, page by page, as an uploaded PDF's is."}
 	m365FileTextsStream = Stream{Name: "files_text", Table: "files", Title: "Text files", Format: Markdown,
 		Description: "Each Markdown (.md) and plain text (.txt) file in the SharePoint sites' document libraries: its name, path, " +
 			"last modified time and editor, then its text."}

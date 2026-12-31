@@ -126,7 +126,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s agents budget.",
+              "text": "Its Founder steps use the workspace’s AI model.",
               "verbatim": true
             },
             {
@@ -590,7 +590,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -674,7 +674,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -758,7 +758,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -816,7 +816,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -874,7 +874,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -947,7 +947,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -1005,7 +1005,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -1063,7 +1063,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -1121,7 +1121,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -1406,7 +1406,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s agents budget.",
+              "text": "Its Founder steps use the workspace’s AI model.",
               "verbatim": true
             },
             {
@@ -3543,7 +3543,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "New threads run on Claude Code through the helper on your computer, billed to the account it’s signed in to instead of the workspace’s Founder budget. Threads already started keep where they run.",
+            "text": "New threads run on Claude Code through the helper on your computer, billed to the account it’s signed in to, not to the workspace’s AI model. Threads already started keep where they run.",
             "verbatim": true
           }
         },
@@ -3632,7 +3632,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "New threads run on Codex through the helper on your computer, billed to the account it’s signed in to instead of the workspace’s Founder budget. Threads already started keep where they run.",
+            "text": "New threads run on Codex through the helper on your computer, billed to the account it’s signed in to, not to the workspace’s AI model. Threads already started keep where they run.",
             "verbatim": true
           }
         },
@@ -3706,7 +3706,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "New threads run on the workspace’s AI model and count toward its Founder budget. Threads already started keep where they run.",
+            "text": "New threads run on the workspace’s AI model. Threads already started keep where they run.",
             "verbatim": true
           }
         },
@@ -3785,7 +3785,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "New threads run on future through the helper on your computer, billed to the account it’s signed in to instead of the workspace’s Founder budget. Threads already started keep where they run.",
+            "text": "New threads run on future through the helper on your computer, billed to the account it’s signed in to, not to the workspace’s AI model. Threads already started keep where they run.",
             "verbatim": true
           }
         },

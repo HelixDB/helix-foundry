@@ -118,7 +118,8 @@ var usageDayTasks = map[foundrymodel.FoundryUsageDayTask]foundryv1.FoundryUsageT
 }
 
 // foundryLimits are the fixed limits c holds every workspace to, each read
-// where the check that enforces it reads it; 0 is no limit.
+// where the check that enforces it reads it; 0 is no limit, so a client never
+// reads model.NoCap.
 func foundryLimits(c *config.Config) *foundryv1.FoundryLimits {
 	cfg := &c.Foundry
 	return &foundryv1.FoundryLimits{

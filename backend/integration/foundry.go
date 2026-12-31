@@ -363,7 +363,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
 				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
 				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". " +
-				"Each question counts against the workspace's question limits: questions an hour, running at once, and, on a priced model, a monthly budget. " +
+				"The workspace may limit how many questions are asked in an hour, how many run at once and, on a priced model, what a month of them spends: " + toolFoundryListQuestions + " gives the limits it has. " +
 				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged the question's cap. " +
 				askScopeText,
 			InputSchema: askInputSchema(),
@@ -371,7 +371,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish. "+
-			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a workspace limit (questions running at once, or the month's budget). "+
+			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a limit the workspace has (questions running at once, or a month's budget). "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
 			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. "+
 			"For a cited row's values, call "+toolFoundryReadGraph+". "+citedRowText)
@@ -379,8 +379,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
 			"List the questions asked of a Foundry ontology, or of one thread, newest first and without their answers, with the workspace's question limits "+
-				"(budget: questions an hour, running at once, the steps and time one question may take, and, on a priced model, the month's budget; "+
-				"unmetered says its model is counted at no cost, so nothing is charged)."), s.ListFoundryQuestions)
+				"(budget: questions an hour, running at once, the steps and time one question may take, and the month's budget; a limit the workspace doesn't have is absent, "+
+				"and unmetered says no monthly budget applies)."), s.ListFoundryQuestions)
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryCancelQuestion,
 			Description: "Stop a queued or running Foundry question. " +
 				"On a priced model, a running question that is cancelled is charged its cap, since what its attempt spent is unknown. A question that ended is returned as it is.",

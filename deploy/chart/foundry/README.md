@@ -10,7 +10,8 @@ Helix Foundry on Kubernetes, in one of two modes:
 Both run the same `foundry` image (API and workers in one process) with the
 ontology agent beside it in one pod, and a single-node HelixDB. Team mode
 runs the team build of the site (`ghcr.io/helixdb/foundry-site-team`) and
-talks to nothing of Helix's: no telemetry, no Slack relay.
+talks to nothing of Helix's: no telemetry, no Slack relay. Either is free,
+with no usage limits: you bring the machine and the model key.
 
 Published to `oci://ghcr.io/helixdb/charts/foundry` by
 `.github/workflows/chart.yml`. Companies' installs are made through Ryvn from

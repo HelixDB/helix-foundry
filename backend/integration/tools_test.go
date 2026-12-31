@@ -1534,10 +1534,10 @@ func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.List
 	return &foundryv1.ListFoundryQuestionsResponse{Questions: b.questions, Budget: b.budget}, nil
 }
 
-// On a model counted at no cost a question is charged nothing, so nothing says it costs money:
+// With no monthly budget, or on a model counted at no cost, nothing meters a question:
 // list_questions' budget leaves the month's money out and says unmetered, carrying the counts
 // and the steps and time a question may take, and a question charged nothing says 0 in its
-// usd_micros, which stays in the contract. A priced model's budget says its money as before. The tools that ask, list
+// usd_micros, which stays in the contract. A metered budget says its money as before. The tools that ask, list
 // and cancel name no dollar amount and qualify every charge by a priced model.
 func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
@@ -1571,6 +1571,12 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}}, toolFoundryListQuestions, args)["budget"].(map[string]any)
 	assert.Equal(t, 0.0, fresh["spent_usd_micros"], "a priced month that spent nothing says so")
 
+	// An install has no monthly budget and no hourly limit: neither is said, as 0 would read as
+	// none allowed.
+	install := &foundryv1.FoundryQuestionBudget{QuestionUsdMicros: 2_000_000, MaxSteps: 40, MaxWallSecs: 299, ConcurrentLimit: 4, Unmetered: true}
+	assert.Equal(t, map[string]any{"unmetered": true, "max_steps": 40.0, "max_wall_secs": 299.0, "concurrent_limit": 4.0},
+		called(t, &Service{Foundry: &questionsBackend{budget: install}}, toolFoundryListQuestions, args)["budget"])
+
 	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
 	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -1594,7 +1600,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 			continue
 		}
 		schema := mustJSON(t, tool.OutputSchema)
-		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered."} {
+		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered.", "Absent when there is no hourly limit."} {
 			assert.Contains(t, schema, text)
 		}
 	}

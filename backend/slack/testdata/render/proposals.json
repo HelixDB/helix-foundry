@@ -317,7 +317,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Reading its documents spends the workspace’s load budget.",
+              "text": "Reading its documents uses the workspace’s AI model.",
               "verbatim": true
             }
           ]
@@ -532,7 +532,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s agents budget.",
+              "text": "Its Founder steps use the workspace’s AI model.",
               "verbatim": true
             },
             {

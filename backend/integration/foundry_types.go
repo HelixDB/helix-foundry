@@ -670,11 +670,11 @@ type FoundryExtractionNameOutput struct {
 // FoundryFileReadOutput is how ontologies read a document and what reading
 // it has come to.
 type FoundryFileReadOutput struct {
-	Kind         string `json:"kind" jsonschema:"How ontologies read the document: text (Markdown, MDX and plain text, extracted through routes as they are, and WebVTT transcripts, extracted as their turns, a line each), table (a CSV, TSV, JSON, JSONL or Parquet file, read once at upload as a table of its own that mappings name by the document's id; it counts with synced tables toward the 200 tables a generation covers, and its cells are not extracted) or pdf (read once to its text, at upload or, for a Google Drive PDF, when its connection's sync writes it; loads extract that text through routes and generations read it as text)."`
+	Kind         string `json:"kind" jsonschema:"How ontologies read the document: text (Markdown, MDX and plain text, extracted through routes as they are, and WebVTT transcripts, extracted as their turns, a line each), table (a CSV, TSV, JSON, JSONL or Parquet file, read once at upload as a table of its own that mappings name by the document's id; it counts with synced tables toward the most a generation covers, 200 hosted and any number on a self-hosted install, and its cells are not extracted) or pdf (read once to its text, at upload or, for a Google Drive PDF, when its connection's sync writes it; loads extract that text through routes and generations read it as text)."`
 	State        string `json:"state" jsonschema:"ready (ontologies can read it: text, or a file whose read succeeded), reading (being read, or waiting to be: a generation started now leaves it out, and a load holding a PDF waits and reads it once the read ends) or failed (it can't be read: error_code and error_message say why, and a load records a failed PDF with the same code; upload a fixed file, or fix a connection's at its source)."`
 	Rows         *int64 `json:"rows,omitempty" jsonschema:"A table file's rows, once read."`
 	Pages        *int32 `json:"pages,omitempty" jsonschema:"A PDF's pages, once read."`
-	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more than 150 pages or with more than 1 MiB of text, or a table file past its size, record, column or nesting limits) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer). This is the file's read; a document a load found too large says so in extraction.error_code."`
+	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more pages than are read here or with more than 1 MiB of text, or a table file past its size, record, column or nesting limits) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer). This is the file's read; a document a load found too large says so in extraction.error_code."`
 	ErrorMessage string `json:"error_message,omitempty" jsonschema:"For failed: why, and what to fix."`
 	Retrying     bool   `json:"retrying,omitempty" jsonschema:"A reading read waiting to run again after a failure that was not the file's."`
 }
@@ -723,19 +723,19 @@ type GetFoundryDocumentTextOutput struct {
 	Text string `json:"text"`
 }
 
-// FoundryQuestionBudgetOutput is what bounds the caller's questions: the counts always, the
-// month's money only while its questions run on a priced model. Unmetered, the money says
-// nothing of what a question costs (nothing), so it is left out rather than read as billing.
+// FoundryQuestionBudgetOutput is what bounds the caller's questions, a limit there is none of
+// left out: questions an hour, and the month's money, which bounds nothing while the questions
+// are unmetered, so it isn't read as billing.
 type FoundryQuestionBudgetOutput struct {
-	Unmetered         bool   `json:"unmetered,omitempty" jsonschema:"The workspace's questions run on a model counted at no cost (its owner's own server): they are charged nothing, and the money fields are absent. Only the counts and the per-question steps and time bound them."`
-	MonthlyUSDMicros  *int64 `json:"monthly_usd_micros,omitempty" jsonschema:"On a priced model, the month's question budget, in millionths of a US dollar (UTC calendar month): a question is refused once what the month spent plus question_usd_micros passes it. Absent when unmetered."`
-	SpentUSDMicros    *int64 `json:"spent_usd_micros,omitempty" jsonschema:"On a priced model, what the month's questions were charged, in millionths of a US dollar. Absent when unmetered."`
-	ReservedUSDMicros *int64 `json:"reserved_usd_micros,omitempty" jsonschema:"On a priced model, what running questions hold back of the month until they settle, in millionths of a US dollar. Absent when unmetered."`
-	QuestionUSDMicros *int64 `json:"question_usd_micros,omitempty" jsonschema:"On a priced model, the most one question may spend, in millionths of a US dollar. Absent when unmetered."`
+	Unmetered         bool   `json:"unmetered,omitempty" jsonschema:"No monthly budget applies to the workspace's questions (it has none, or its model is counted at no cost), so the money fields are absent. Only the counts and the per-question caps bound them."`
+	MonthlyUSDMicros  *int64 `json:"monthly_usd_micros,omitempty" jsonschema:"The month's question budget, in millionths of a US dollar (UTC calendar month): a question is refused once what the month spent plus question_usd_micros passes it. Absent when unmetered."`
+	SpentUSDMicros    *int64 `json:"spent_usd_micros,omitempty" jsonschema:"What the month's questions were charged, in millionths of a US dollar. Absent when unmetered."`
+	ReservedUSDMicros *int64 `json:"reserved_usd_micros,omitempty" jsonschema:"What running questions hold back of the month until they settle, in millionths of a US dollar. Absent when unmetered."`
+	QuestionUSDMicros *int64 `json:"question_usd_micros,omitempty" jsonschema:"The most one question may spend, in millionths of a US dollar. Absent when unmetered."`
 	MaxSteps          int32  `json:"max_steps" jsonschema:"The most steps one question takes before it stops at its limit."`
 	MaxWallSecs       int32  `json:"max_wall_secs" jsonschema:"The most seconds one question runs before it stops at its limit."`
 	ConcurrentLimit   int32  `json:"concurrent_limit" jsonschema:"Questions the workspace runs at once; more wait, queued, with an error saying so."`
-	HourlyLimit       int32  `json:"hourly_limit" jsonschema:"Questions that may be asked in an hour; more are refused."`
+	HourlyLimit       int32  `json:"hourly_limit,omitempty" jsonschema:"Questions that may be asked in an hour; more are refused. Absent when there is no hourly limit."`
 }
 
 type ListFoundryQuestionsOutput struct {
@@ -1034,11 +1034,11 @@ type FoundryQuestionOutput struct {
 	Result any `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer, and kept for a failed question whose agent sent one. A question that ran out of its caps is failed with a result whose status is budget_exhausted and whose limit names the cap that ended it: spend, steps, wall_time or context (the model's context window); absent for one that ended before that was recorded. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: the rows the answer's visuals showed, as recorded when it was answered, are in visual_outputs when helix_foundry_get_question is called with include_outputs. Reading a query (queries[].query) again with helix_foundry_read_graph on the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since: it can differ from what the answer read."`
 	// Error is why it failed or waits; the claim that takes a question from
 	// the queue clears it (ClaimFoundryQuestion).
-	Error string `json:"error,omitempty" jsonschema:"Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). For a budget stop, it names the cap that ended it (result.limit) and its value. Absent while an attempt claimed from the queue runs."`
+	Error string `json:"error,omitempty" jsonschema:"Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or a month's budget). For a budget stop, it names the cap that ended it (result.limit) and its value. Absent while an attempt claimed from the queue runs."`
 	// Attempts and USDMicros say the same: an attempt that is charged is counted (the ask
 	// worker's outcome), so foundry.ask.max_attempts bounds how often a cap is charged.
 	Attempts  int32 `json:"attempts" jsonschema:"Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."`
-	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."`
+	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the month's question budget where the workspace has one. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."`
 	// EarlierAttemptsUSDMicros is earlierAttemptsMicros: derived, since only the settle that
 	// stores a result adds that result's usage.
 	EarlierAttemptsUSDMicros int64  `json:"earlier_attempts_usd_micros,omitempty" jsonschema:"What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."`

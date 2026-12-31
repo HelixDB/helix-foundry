@@ -10073,7 +10073,8 @@ func (x *SetCurrentFoundryLoadRequest) GetId() string {
 
 // AskFoundryQuestionRequest queues a question of a ready or partial load
 // (FAILED_PRECONDITION otherwise, or when the workspace has spent this
-// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour).
+// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour:
+// where it has those limits, FoundryQuestionBudget).
 // The same client_token returns the question it queued.
 type AskFoundryQuestionRequest struct {
 	state         protoimpl.MessageState
@@ -10401,7 +10402,7 @@ type ListFoundryQuestionsResponse struct {
 
 	Questions     []*FoundryQuestion `protobuf:"bytes,1,rep,name=questions,proto3" json:"questions,omitempty"`
 	NextPageToken string             `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	// The workspace's questions budget this month.
+	// What bounds the workspace's questions now.
 	Budget *FoundryQuestionBudget `protobuf:"bytes,3,opt,name=budget,proto3" json:"budget,omitempty"`
 }
 

@@ -161,7 +161,7 @@ var googleTranscriptsStream = Stream{Name: "transcripts", Table: "files", Title:
 // document worker reads once, as it reads an uploaded PDF's.
 var googlePDFsStream = Stream{Name: "pdfs", Table: "files", Title: "PDFs", Format: PDF,
 	Description: "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
-		"its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
+		"its text is read once, page by page, as an uploaded PDF's is. A scan with no text layer, or an " +
 		"encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
 		"says too_large in document_exclusion."}
 

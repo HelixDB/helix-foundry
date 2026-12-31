@@ -257,9 +257,9 @@ service FoundryService {
   }
 
   // StartFoundryDeepRead queues a scanned PDF's deep read, which owners and
-  // admins ask for, within the month's deep read budget. Once it reads, the
-  // document reads as its text, as a born-digital PDF does, and the loads
-  // that hold it read it again.
+  // admins ask for, within the month's deep read budget where there is one.
+  // Once it reads, the document reads as its text, as a born-digital PDF
+  // does, and the loads that hold it read it again.
   rpc StartFoundryDeepRead(StartFoundryDeepReadRequest) returns (FoundryDocumentResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/documents/{id}:deep-read"
@@ -3116,7 +3116,8 @@ message SetCurrentFoundryLoadRequest {
 
 // AskFoundryQuestionRequest queues a question of a ready or partial load
 // (FAILED_PRECONDITION otherwise, or when the workspace has spent this
-// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour).
+// month's questions budget; RESOURCE_EXHAUSTED past its questions an hour:
+// where it has those limits, FoundryQuestionBudget).
 // The same client_token returns the question it queued.
 message AskFoundryQuestionRequest {
   string workspace_id = 1;
@@ -3175,7 +3176,7 @@ message ListFoundryQuestionsRequest {
 message ListFoundryQuestionsResponse {
   repeated FoundryQuestion questions = 1;
   string next_page_token = 2;
-  // The workspace's questions budget this month.
+  // What bounds the workspace's questions now.
   FoundryQuestionBudget budget = 3;
 }
 

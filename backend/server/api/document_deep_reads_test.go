@@ -92,10 +92,16 @@ func TestFoundryDeepReadQuote(t *testing.T) {
 			t.Fatalf("quote = %v", q)
 		}
 	})
+	t.Run("says nothing is left, not that no budget binds, once the month is spent", func(t *testing.T) {
+		q := quote(deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 11_000_000}}))
+		if q.GetUnavailable() != foundryv1.FoundryDeepReadUnavailable_FOUNDRY_DEEP_READ_UNAVAILABLE_BUDGET || q.MonthLeftUsdMicros == nil || *q.MonthLeftUsdMicros != 0 {
+			t.Fatalf("quote = %v", q)
+		}
+	})
 	t.Run("has no month's end with no cap", func(t *testing.T) {
 		s := deepReadService(t, &deepReadStore{doc: scannedDoc(), spend: foundrymodel.FoundryDeepReadSpend{SpentMicros: 1_000_000_000_000}})
 		s.deps.Cfg.Foundry.Documents.DeepRead.MonthlyUSD = -1
-		if q := quote(s); !q.GetAvailable() || q.GetMonthLeftUsdMicros() != 0 {
+		if q := quote(s); !q.GetAvailable() || q.MonthLeftUsdMicros != nil {
 			t.Fatalf("quote = %v", q)
 		}
 	})
