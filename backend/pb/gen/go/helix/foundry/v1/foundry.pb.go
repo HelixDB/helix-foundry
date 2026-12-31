@@ -16038,6 +16038,9 @@ type SendFoundryAgentMessageRequest_Answers struct {
 	// reason FOUNDRY_AGENT_QUESTIONS_CLOSED. A refusal of the send (the
 	// caller may not answer it) is FAILED_PRECONDITION and queues nothing; a
 	// refusal of the turn after it says the answers reached the draft.
+	// Answers to Google's own questions (FoundryAgentGmailApproval) are taken
+	// from their person on Foundry's site alone, every one answered with one
+	// of its choices' values and no text.
 	Answers *FoundryAgentAnswers `protobuf:"bytes,6,opt,name=answers,proto3,oneof"`
 }
 

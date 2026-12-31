@@ -56,6 +56,10 @@ func (s *founderStore) GetFoundryAgentThread(ctx context.Context, ws, id string)
 	return s.agent.GetFoundryAgentThread(ctx, ws, id)
 }
 
+func (s *founderStore) GetFoundryGmailApproval(ctx context.Context, turnID string) (*foundrymodel.GmailApproval, error) {
+	return s.agent.GetFoundryGmailApproval(ctx, turnID)
+}
+
 func (s *founderStore) ListFoundryAgentTurns(ctx context.Context, threadID string, limit int) ([]*foundrymodel.FoundryAgentTurn, error) {
 	return s.agent.ListFoundryAgentTurns(ctx, threadID, limit)
 }
@@ -282,6 +286,24 @@ func TestRestrictedMembersTalkToFounder(t *testing.T) {
 			Input: &foundryv1.SendFoundryAgentMessageRequest_Answers{Answers: &foundryv1.FoundryAgentAnswers{TurnId: "turn-asked",
 				Answers: []*foundryv1.AgentQuestionAnswer{{QuestionId: "q1", Text: "All of them"}}}}})
 		assert.Equal(t, "FOUNDRY_AGENT_QUESTIONS_CLOSED", reasonOf(err))
+	})
+
+	t.Run("answers what Google asks about their own mail", func(t *testing.T) {
+		s.deps.ConnectorKeys = aiKeyring(t)
+		started := time.Now()
+		store.agent.threads["th-mail"] = &foundrymodel.FoundryAgentThread{ID: "th-mail", WorkspaceID: "ws-1", Principal: foundrymodel.AgentPerson{UserID: "user-9"},
+			Kind: foundrymodel.FoundryAgentThreadChat, CreatedAt: started, Granted: &foundrymodel.FoundryAgentThreadGrants{}}
+		store.agent.turns["turn-mail"] = &foundrymodel.FoundryAgentTurn{ID: "turn-mail", WorkspaceID: "ws-1", ThreadID: "th-mail", Principal: foundrymodel.AgentPerson{UserID: "user-9"},
+			Kind: foundrymodel.FoundryAgentTurnMessage, Status: foundrymodel.FoundryAgentTurnDone, StartedAt: &started, Asked: foundrymodel.GmailAsked()}
+		store.agent.approvals = map[string]*foundrymodel.GmailApproval{"turn-mail": googleApproval(t, s.deps.ConnectorKeys, "turn-mail")}
+		got, err := client.GetFoundryAgentThread(eve, &foundryv1.GetFoundryAgentThreadRequest{WorkspaceId: "ws-1", Id: "th-mail"})
+		require.NoError(t, err)
+		require.Len(t, got.GetTurns()[0].GetAsked().GetGmail().GetAsks(), 2)
+		send := googleAnswers("eve-google", "ALLOW_ONCE", "DENY_ONCE")
+		send.ThreadId, send.GetAnswers().TurnId = "th-mail", "turn-mail"
+		_, err = client.SendFoundryAgentMessage(eve, send)
+		require.NoError(t, err)
+		assert.Len(t, store.agent.approvals["turn-mail"].Choices, 2)
 	})
 
 	t.Run("cards, the runtime and helpers stay refused", func(t *testing.T) {
