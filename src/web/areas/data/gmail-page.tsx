@@ -18,6 +18,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
   disconnectGmail,
+  forgetChats,
   gmailFailed,
   gmailFailure,
   gmailQuery,
@@ -163,7 +164,7 @@ function Kept({ view }: { view: Extract<GmailView, { kind: "kept" }> }) {
     try {
       qc.setQueryData(gmailQuery(id).queryKey, await disconnectGmail(id));
       // The chats that read it went with it.
-      void qc.invalidateQueries({ queryKey: [id, "agent"] });
+      forgetChats(qc, id);
       notify("Gmail disconnected");
     } catch (e) {
       setError(errorText(e));

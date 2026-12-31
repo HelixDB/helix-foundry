@@ -156,6 +156,104 @@ test("a person connects their Gmail, Founder reads it as them and links it, and 
   expect(sent.filter((r) => /ada(@|%40)example\.com/i.test(r))).toEqual([]);
 });
 
+test("nothing reads a chat with mail ahead, or shows it once it is deleted", async ({
+  page,
+}) => {
+  await mock.configure({ gmail: true, agentStepMs: 50, agentDeltaMs: 5 });
+  await signIn(page);
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().startsWith(APP_ORIGIN))
+      sent.push(`${r.method()} ${r.url()} ${r.postData() ?? ""}`);
+  });
+  await toGoogle(page);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(panelOf(page, "Connected")).toBeVisible();
+  // Google's code is in the address it returned to and in the finish, and in
+  // nothing else the page starts early.
+  const finish = sent.find((r) => r.includes("/foundry/gmail:finish"))!,
+    { code } = JSON.parse(finish.slice(finish.indexOf("{"))) as {
+      code: string;
+    };
+  expect(
+    sent
+      .filter((r) => decodeURIComponent(r).includes(code))
+      .map((r) => {
+        const [method, url] = r.split(" ") as [string, string];
+        return `${method} ${new URL(url).pathname}`;
+      }),
+  ).toEqual([
+    "GET /gmail/connected",
+    "POST /papi/v1/workspaces/ws_acme/foundry/gmail:finish",
+  ]);
+  // Nor in the page's HTML, which every visitor to the path is given.
+  const html = await page.request.get("/gmail/connected?code=c0de&state=5tate");
+  expect(await html.text()).not.toMatch(/c0de|5tate/);
+
+  await page.goto("/ask/ont_acme_contracts");
+  await page
+    .getByRole("textbox", { name: "Message" })
+    .fill("Search my email for the renewal");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const answer = page.getByText(/the supplier keeps last year’s price/),
+    note = page.getByText(/This chat read your email/);
+  await expect(answer).toBeVisible();
+  await expect(note).toBeVisible();
+  await expect(page).toHaveURL(/[?&]chat=/);
+  const chat = new URL(page.url()).searchParams.get("chat")!;
+
+  // Pointing at it in the threads reads nothing; opening it does.
+  const reads = () => sent.filter((r) => r.includes(`/threads/${chat}`));
+  await page.goto("/dashboards");
+  const row = page.locator(`a[href*="chat=${chat}"]`);
+  await expect(row).toBeVisible();
+  sent.length = 0;
+  await row.hover();
+  await row.focus();
+  await page.waitForTimeout(500);
+  expect(reads()).toEqual([]);
+  await row.click();
+  await expect(answer).toBeVisible();
+  expect(reads()).not.toEqual([]);
+
+  // Disconnected without the page loading again, Back never shows it.
+  await page
+    .getByRole("navigation")
+    .first()
+    .getByRole("link", { name: "Connectors", exact: true })
+    .click();
+  await page
+    .getByRole("complementary", { name: "Connectors" })
+    .getByRole("link", { name: "Gmail" })
+    .click();
+  await panelOf(page, "Connected")
+    .getByRole("button", { name: "Disconnect" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Disconnect your Gmail?" })
+    .getByRole("button", { name: "Disconnect" })
+    .click();
+  await expect(panelOf(page, "Connect your Gmail")).toBeVisible();
+  let answerRead = () => {};
+  const held = new Promise<void>((r) => (answerRead = r));
+  await page.route(`**/threads/${chat}`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const asked = page.waitForRequest(`**/threads/${chat}`);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/data$/);
+  await page.goBack();
+  await asked;
+  await expect(page).toHaveURL(new RegExp(`chat=${chat}`));
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  expect(await answer.count()).toBe(0);
+  expect(await note.count()).toBe(0);
+  answerRead();
+  await expect(page).not.toHaveURL(new RegExp(`chat=${chat}`));
+  expect(await answer.count()).toBe(0);
+});
+
 test("a cancel, reading not ticked and an admin's block are said in fixed words", async ({
   page,
 }, info) => {

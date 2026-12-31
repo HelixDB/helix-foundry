@@ -10,6 +10,7 @@ import {
   GMAIL_FAILURE_COPY,
   clearGmailConnect,
   finishGmail,
+  forgetChats,
   gmailConnectWorkspace,
   gmailFailed,
   gmailFailureCopy,
@@ -82,7 +83,7 @@ export function GmailConnectedPage() {
         qc.setQueryData(gmailQuery(ws).queryKey, view);
         // Another Google account's sign-in deleted the chats that read the
         // one before.
-        void qc.invalidateQueries({ queryKey: [ws, "agent"] });
+        forgetChats(qc, ws);
         notify("Founder can read your Gmail now");
         navigate(`${paths.dataGmail()}?workspace=${encodeURIComponent(ws)}`, {
           replace: true,

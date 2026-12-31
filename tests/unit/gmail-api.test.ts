@@ -8,6 +8,7 @@ import {
   clearGmailConnect,
   disconnectGmail,
   finishGmail,
+  forgetChats,
   gmailConnectWorkspace,
   gmailFailure,
   gmailFailureCopy,
@@ -285,6 +286,32 @@ describe("signing in", () => {
     call.mockRejectedValueOnce(new ApiError("not found", 404, 5));
     await expect(disconnectGmail("ws_1")).rejects.toThrow("not found");
     expect(tracked.mock.calls).toEqual([["gmail_disconnected"]]);
+  });
+});
+
+describe("forgetChats", () => {
+  it("drops the chats' messages and answers, and reads the list again", async () => {
+    const qc = new QueryClient();
+    const keys = {
+      thread: ["ws_1", "agent", "thread", "t1"],
+      events: ["ws_1", "agent", "events", "turn1"],
+      threads: ["ws_1", "agent", "threads"],
+      runtime: ["ws_1", "agent", "runtime"],
+      elsewhere: ["ws_2", "agent", "thread", "t2"],
+    };
+    for (const queryKey of Object.values(keys)) qc.setQueryData(queryKey, "x");
+    forgetChats(qc, "ws_1");
+    expect(qc.getQueryData(keys.thread)).toBeUndefined();
+    expect(qc.getQueryData(keys.events)).toBeUndefined();
+    expect(qc.getQueryState(keys.threads)).toMatchObject({
+      data: "x",
+      isInvalidated: true,
+    });
+    for (const kept of [keys.runtime, keys.elsewhere])
+      expect(qc.getQueryState(kept)).toMatchObject({
+        data: "x",
+        isInvalidated: false,
+      });
   });
 });
 

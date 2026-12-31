@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type {
   FinishFoundryGmailRequest,
   FoundryGmail,
@@ -294,4 +295,16 @@ export async function disconnectGmail(ws: string): Promise<GmailView> {
   );
   trackEvent("gmail_disconnected");
   return gmailView(gmail);
+}
+
+/**
+ * Forgets what this tab read of the caller's chats, once some of them went
+ * with a sign-in: a chat's messages and answers are otherwise kept for some
+ * minutes after its page closes, and one opened again shows them first. An
+ * open chat is read afresh, and says it is gone.
+ */
+export function forgetChats(qc: QueryClient, ws: string) {
+  for (const kept of ["thread", "events"])
+    void qc.resetQueries({ queryKey: [ws, "agent", kept] });
+  void qc.invalidateQueries({ queryKey: [ws, "agent", "threads"] });
 }
