@@ -134,6 +134,8 @@ func (s *Service) audit(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	if e.durability == inTx {
 		if p.Staged() {
 			auditWrites.WithLabelValues(auditPathTx, auditOutcomeOK).Inc()
+		} else if e.onlyStaged {
+			return resp, nil
 		} else {
 			auditTxUnstaged.WithLabelValues(info.FullMethod).Inc()
 		}

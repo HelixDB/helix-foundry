@@ -52,6 +52,22 @@ type MailDraftOutput struct {
 	Revision int    `json:"revision"`
 }
 
+// DraftChat is what a chat's calls read beside an email drafted in it that
+// answers the thread mailThreadID ("" for a new one): how many other email
+// threads, and whether, having read mail, it also used the workspace.
+func DraftChat(calls []model.FoundryAgentToolCall, mailThreadID string) (otherThreads int, workspace bool) {
+	threads := map[string]bool{}
+	var mail, other bool
+	for _, c := range calls {
+		mail = mail || c.Name == toolMailSearch || c.Name == toolMailRead
+		other = other || !mailThreadTools[c.Name]
+		if c.Name == toolMailRead && c.MailThreadID != "" && c.MailThreadID != mailThreadID {
+			threads[c.MailThreadID] = true
+		}
+	}
+	return len(threads), mail && other
+}
+
 // The tool's refusals, all it ever says of a failure: a decoder's or a
 // store's own words may quote the email.
 const (

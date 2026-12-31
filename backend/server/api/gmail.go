@@ -112,7 +112,8 @@ func (s *Service) gmailResponse(ctx context.Context, workspaceID, userID string)
 	if err != nil {
 		return nil, err
 	}
-	out := &foundryv1.FoundryGmail{Availability: offer, State: foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_NOT_CONNECTED}
+	out := &foundryv1.FoundryGmail{Availability: offer, State: foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_NOT_CONNECTED,
+		SendOffered: offer == foundryv1.FoundryGmailAvailability_FOUNDRY_GMAIL_AVAILABILITY_OFFERED && s.deps.Cfg.Foundry.Gmail.Sends(workspaceID)}
 	a, err := s.deps.DB.GetFoundryGmailAccount(ctx, workspaceID, userID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
@@ -120,7 +121,7 @@ func (s *Service) gmailResponse(ctx context.Context, workspaceID, userID string)
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "read your Gmail sign-in: %v", err)
 	}
-	out.Address, out.ConnectedAt = a.Address, timestamppb.New(a.ConnectedAt)
+	out.Address, out.ConnectedAt, out.Sends = a.Address, timestamppb.New(a.ConnectedAt), a.Sends
 	switch a.Status.(type) {
 	case model.GmailLive:
 		out.State = foundryv1.FoundryGmailState_FOUNDRY_GMAIL_STATE_CONNECTED
@@ -148,7 +149,8 @@ func (s *Service) GetFoundryGmail(ctx context.Context, req *foundryv1.GetFoundry
 // StartFoundryGmail starts the caller's sign-in: a state bound to them and the
 // workspace for gmailStateTTL, once, with the PKCE verifier its code needs,
 // and Google's page asking to read their mail, which returns to the site's
-// /gmail/connected.
+// /gmail/connected. With send, or when they let Foundry send before, it asks
+// for that too, of the Google account they have here.
 func (s *Service) StartFoundryGmail(ctx context.Context, req *foundryv1.StartFoundryGmailRequest) (*foundryv1.StartFoundryGmailResponse, error) {
 	ws := req.GetWorkspaceId()
 	userID, err := gmailPerson(ctx, ws)
@@ -157,6 +159,21 @@ func (s *Service) StartFoundryGmail(ctx context.Context, req *foundryv1.StartFou
 	}
 	if err := s.requireGmail(ctx, ws, userID); err != nil {
 		return nil, err
+	}
+	var ask gmail.Ask
+	switch offered := s.deps.Cfg.Foundry.Gmail.Sends(ws); {
+	case req.GetSend() && !offered:
+		return nil, foundryPrecondition(ws, "FOUNDRY_GMAIL_SEND_DISABLED", "Foundry doesn't send email in this workspace yet")
+	case offered:
+		held, err := s.deps.DB.GetFoundryGmailAccount(ctx, ws, userID)
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			ask.Send = req.GetSend()
+		case err != nil:
+			return nil, status.Errorf(codes.Internal, "read your Gmail sign-in: %v", err)
+		case req.GetSend() || held.Sends:
+			ask = gmail.Ask{Send: true, Subject: held.GoogleSub}
+		}
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -167,7 +184,7 @@ func (s *Service) StartFoundryGmail(ctx context.Context, req *foundryv1.StartFou
 		gmailStateTTL); err != nil {
 		return nil, status.Errorf(codes.Internal, "record the sign-in's state: %v", err)
 	}
-	return &foundryv1.StartFoundryGmailResponse{AuthorizeUrl: s.deps.Gmail.AuthorizeURL(state, verifier, gmail.Ask{})}, nil
+	return &foundryv1.StartFoundryGmailResponse{AuthorizeUrl: s.deps.Gmail.AuthorizeURL(state, verifier, ask)}, nil
 }
 
 // gmailDeclined is the refusal for Google's error in place of a code. A
@@ -187,9 +204,10 @@ func gmailDeclined(workspaceID, code string) error {
 // workspace, asks again that they may sign in (requireGmail), and exchanges
 // the code; the Google account is the id token's Google signed, and nothing
 // is trusted, looked up or revoked without one. The refresh token is kept
-// sealed under the row's id. Signing in to another Google account replaces the
-// sign-in they had and its threads; the old grant is revoked, as is one not
-// kept (revokeGmail). Someone removed from the workspace meanwhile keeps none.
+// sealed under the row's id. Signing in to another Google account is refused
+// while the sign-in they have is live, and replaces it and its threads once
+// Google ended it; a grant not kept is revoked (revokeGmail). Someone removed
+// from the workspace meanwhile keeps none.
 func (s *Service) FinishFoundryGmail(ctx context.Context, req *foundryv1.FinishFoundryGmailRequest) (*foundryv1.FoundryGmailResponse, error) {
 	ws := req.GetWorkspaceId()
 	userID, err := gmailPerson(ctx, ws)
@@ -249,11 +267,15 @@ func (s *Service) FinishFoundryGmail(ctx context.Context, req *foundryv1.FinishF
 		return nil, err
 	}
 	_, replaced, err := s.deps.DB.ConnectFoundryGmail(ctx, model.GmailConnection{NewID: id.New(), WorkspaceID: ws, UserID: userID,
-		GoogleSub: grant.Subject, Address: grant.Address}, func(id string) (model.GmailLive, error) {
+		GoogleSub: grant.Subject, Address: grant.Address, Sends: grant.SendsMail}, func(id string) (model.GmailLive, error) {
 		sealed, keyID, err := s.deps.ConnectorKeys.Seal([]byte(grant.RefreshToken), model.GmailTokenContext(id))
 		return model.GmailLive{Sealed: sealed, KeyID: keyID}, err
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, foundrystore.ErrGmailOtherAccount):
+		return nil, foundryPrecondition(ws, "FOUNDRY_GMAIL_OTHER_ACCOUNT",
+			"another Google account is connected, and the chats that read its mail go with it. Disconnect the first one first")
+	case err != nil:
 		return nil, status.Errorf(codes.Internal, "keep your Gmail sign-in: %v", err)
 	}
 	kept = true

@@ -479,3 +479,32 @@ func TestADraftThatCantBeOpened(t *testing.T) {
 	assert.Equal(t, mailDraftNoThread, toolResultOf(t, h, 2).Content)
 	assert.Empty(t, h.db.drafts)
 }
+
+// What a card says its chat's calls read beside the email it answers.
+func TestDraftChat(t *testing.T) {
+	read := func(thread string) model.FoundryAgentToolCall {
+		return model.FoundryAgentToolCall{Name: toolMailRead, MailThreadID: thread}
+	}
+	search, draft := model.FoundryAgentToolCall{Name: toolMailSearch}, model.FoundryAgentToolCall{Name: toolMailDraft}
+	data := model.FoundryAgentToolCall{Name: "helix_foundry_ask"}
+	for name, tc := range map[string]struct {
+		calls     []model.FoundryAgentToolCall
+		thread    string
+		others    int
+		workspace bool
+	}{
+		"nothing":                            {thread: "18f0"},
+		"the thread it answers":              {calls: []model.FoundryAgentToolCall{search, read("18f0"), read("18f0"), draft}, thread: "18f0"},
+		"two others, one of them twice":      {calls: []model.FoundryAgentToolCall{read("18f0"), read("a"), read("b"), read("a")}, thread: "18f0", others: 2},
+		"any, for a new email":               {calls: []model.FoundryAgentToolCall{read("18f0")}, others: 1},
+		"a read that named none":             {calls: []model.FoundryAgentToolCall{read("")}},
+		"workspace data, then mail":          {calls: []model.FoundryAgentToolCall{data, read("18f0")}, thread: "18f0", workspace: true},
+		"workspace data, then a search only": {calls: []model.FoundryAgentToolCall{data, search}, workspace: true},
+		"workspace data and no mail":         {calls: []model.FoundryAgentToolCall{data}},
+	} {
+		others, workspace := DraftChat(tc.calls, tc.thread)
+		if others != tc.others || workspace != tc.workspace {
+			t.Errorf("%s: %d, %v", name, others, workspace)
+		}
+	}
+}
