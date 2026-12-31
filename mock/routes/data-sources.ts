@@ -11311,6 +11311,7 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
             "discount_amount_for_product",
             "fees",
             "handling_fees",
+            "refund_money",
             "products_discount_amount_for_product",
             "products_net_discount_amount_for_product",
           ],
@@ -11376,6 +11377,52 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
         ),
       ]
     : []),
+  // triple_whale_report_columns.go's tables: their keys, then their values.
+  ...(s.reports
+    ? (
+        [
+          [
+            "ad_delivery",
+            ["channel", "account_id", "campaign_id", "adset_id", "ad_id"],
+            ["campaign_name", "adset_name", "ad_name", "impressions", "clicks"],
+          ],
+          [
+            "creatives",
+            ["asset_type", "channel", "ad_id", "asset_id"],
+            ["ad_title", "spend", "orders_quantity"],
+          ],
+          [
+            "keywords",
+            ["channel", "account_id", "adset_id", "keyword_id"],
+            ["keyword_text", "spend", "all_conversions", "conversion_value"],
+          ],
+          [
+            "custom_spend",
+            ["channel", "category", "title", "is_ad_spend"],
+            ["amount"],
+          ],
+          [
+            "summary_metrics",
+            ["platform"],
+            [
+              "spend",
+              "gross_product_sales",
+              "discount_amount_for_product",
+              "total_refunded_price",
+            ],
+          ],
+          ["product_analytics", ["entity", "id"], ["name", "revenue"]],
+        ] as [string, string[], string[]][]
+      ).map(([name, keys, values]) => {
+        const key = ["shop_id", "day", ...keys];
+        return object(
+          name,
+          key,
+          [...key, "currency", "timezone", ...values],
+          2460,
+        );
+      })
+    : []),
 ];
 
 // A day in a time zone, YYYY-MM-DD, or undefined for no zone Intl knows.
@@ -11439,6 +11486,7 @@ function prepareTripleWhale(
         ...(raw.campaigns && { campaigns: true }),
         ...(raw.orderCosts && { orderCosts: true }),
         ...(raw.adBids && { adBids: true }),
+        ...(raw.reports && { reports: true }),
       },
     },
     secret,

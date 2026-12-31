@@ -1064,6 +1064,8 @@ message TripleWhaleConnectorConfig {
   bool order_costs = 7;
   // Also read ad and ad set bids by day.
   bool ad_bids = 8;
+  // Also read ad delivery, creative, keyword, custom spend, summary and product reports.
+  bool reports = 9;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
