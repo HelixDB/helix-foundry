@@ -66,6 +66,7 @@ const ORDER_LINES = [
   id: `${order}-${line}`,
   occurredAt: `2026-10-2${i}T09:${10 + i * 7}:00Z`,
   data: {
+    line_id: `${order}-${line}`,
     order_id: order,
     customer,
     product,
@@ -445,7 +446,7 @@ test("data: an API source, its setup and its page", async ({ page }) => {
   await addData(page)
     .getByRole("textbox", { name: "Example record" })
     .fill(JSON.stringify(ORDER_LINES[0]!.data, null, 2));
-  await shot(page, "data", "api-source-form");
+  await shot(page, "data", "api-source-describe");
   await addData(page)
     .getByRole("button", { name: "Create and get API key" })
     .click();
@@ -457,12 +458,18 @@ test("data: an API source, its setup and its page", async ({ page }) => {
   await expect(
     addData(page).getByText("Waiting for your first record"),
   ).toBeVisible();
-  await shot(page, "data", "api-source-send");
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await shot(page, "data", "api-source-send-records");
   const id = new URL(page.url()).searchParams.get("source")!;
 
-  // An app sends order lines; they sync into the source's table.
+  // An app sends order lines; once they sync, they can go in an ontology.
   expect((await mock.sendPieces(id, { pieces: ORDER_LINES })).status).toBe(200);
+  await expect(
+    page.getByRole("button", { name: "Draft with this data" }),
+  ).toBeEnabled({ timeout: 20_000 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot(page, "data", "api-source-add-to-ontology");
+
   await page.goto(`/data/connections/${id}`);
   await expect(page.getByRole("grid", { name: "Fields" })).toContainText(
     "unit_price",
@@ -473,7 +480,7 @@ test("data: an API source, its setup and its page", async ({ page }) => {
     { timeout: 20_000 },
   );
   await page.waitForTimeout(800);
-  await shot(page, "data", "api-source");
+  await shot(page, "data", "api-source-page");
 
   // Generate reads it through mappings, or by entity extraction.
   await page.goto(`${CONTRACTS}/generate`);
@@ -483,7 +490,7 @@ test("data: an API source, its setup and its page", async ({ page }) => {
   await shot(
     page,
     "ontology",
-    "generate-api-sources",
+    "generate-api-source-records",
     page.locator(".hf-panel", { has: sources }),
   );
 });
