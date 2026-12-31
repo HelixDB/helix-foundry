@@ -53,7 +53,7 @@ export const TASKS: readonly {
   {
     task: "FOUNDRY_USAGE_TASK_API_SOURCES",
     label: "API sources",
-    hint: "Part of Loads: reading API sources’ pieces no one asked for",
+    hint: "Part of Loads: reading API sources’ records no one asked for",
     within: true,
   },
   {

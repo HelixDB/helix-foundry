@@ -181,9 +181,10 @@ export function CommandPalette({
                     group: "Actions",
                     title: "New API source",
                     subtitle: OVER_HTTP
-                      ? "Send pieces of data from your app or agent"
-                      : "Send pieces of data from your agent",
-                    terms: "new api source event agent pieces send mcp json",
+                      ? "Push JSON from your own app"
+                      : "Push records from your agent",
+                    terms:
+                      "new api source event agent pieces records push send mcp json webhook",
                     icon: Braces,
                     run: go(paths.newConnector("events")),
                   },

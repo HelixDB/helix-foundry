@@ -324,11 +324,11 @@ export function limitsView(
         held(
           "apiSources",
           "API sources",
-          "Each takes pieces from your apps and agents",
+          "Each takes records from your apps and agents",
         ),
         {
           key: "apiSourceTokens",
-          label: "Send tokens per API source",
+          label: "API keys per API source",
           limit: count(l?.apiSourceTokens),
         },
         {

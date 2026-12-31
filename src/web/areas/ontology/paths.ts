@@ -19,13 +19,23 @@ export const EVENT_SOURCE_MODE_WORDS: Record<FoundryEventSourceMode, string> = {
   FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION: "extraction",
 };
 
+/** One API source and its mode, as a link writes them. */
+const pick = (p: FoundryEventSourcePick) =>
+  `${p.connectorId}:${EVENT_SOURCE_MODE_WORDS[p.mode]}`;
+
 const enc = encodeURIComponent;
 const at = (ontologyId: string) => "/ontology/" + enc(ontologyId),
   explorer = (ontologyId: string) => "/explore/" + enc(ontologyId);
 export const ontologyPaths = {
   // The workspace's ontologies, and creating one.
   ontologies: () => "/ontology",
-  newOntology: () => "/ontology/new",
+  // On its sources with only `source` chosen, for a new API source.
+  newOntology: (source?: FoundryEventSourcePick) =>
+    "/ontology/new" +
+    (source
+      ? "?" +
+        new URLSearchParams({ step: "sources", add_event_source: pick(source) })
+      : ""),
   // The sample company, step by step (a local install's).
   sampleTour: () => "/ontology/sample",
   // Its last step: connecting the user's own data.
@@ -81,7 +91,8 @@ export const ontologyPaths = {
   // none; the current version's generation's when left out), connectors
   // (none for an empty list; every synced one when left out),
   // API sources with their modes (none for an empty list; the current
-  // version's generation's when left out) and document sets; and, where
+  // version's generation's when left out), one more API source read beside
+  // those (`addEventSource`) and document sets; and, where
   // the deployment drafts subgraphs, the mode to open on (One draft when
   // left out) with the subgraph a redraft starts on.
   generate: (
@@ -90,6 +101,7 @@ export const ontologyPaths = {
       goal?: string;
       connectorIds?: string[];
       eventSources?: FoundryEventSourcePick[];
+      addEventSource?: FoundryEventSourcePick;
       documentSetIds?: string[];
       mode?: "plan" | "add" | "redraft";
       subgraph?: string;
@@ -102,12 +114,9 @@ export const ontologyPaths = {
     if (prefill?.connectorIds)
       q.set("connectors", prefill.connectorIds.join(","));
     if (prefill?.eventSources)
-      q.set(
-        "event_sources",
-        prefill.eventSources
-          .map((p) => `${p.connectorId}:${EVENT_SOURCE_MODE_WORDS[p.mode]}`)
-          .join(","),
-      );
+      q.set("event_sources", prefill.eventSources.map(pick).join(","));
+    if (prefill?.addEventSource)
+      q.set("add_event_source", pick(prefill.addEventSource));
     if (prefill?.documentSetIds)
       q.set("sets", prefill.documentSetIds.join(","));
     return at(ontologyId) + "/generate" + (q.size ? "?" + q : "");

@@ -36,10 +36,10 @@ export function ClayGuide({
         icon={Sheet}
         tone="muted"
         title="Send from Clay"
-        text="An HTTP API column sends each row of a Clay table here as a piece. It needs Clay’s Growth or Enterprise plan, and each run uses a Clay action."
+        text="An HTTP API column sends each row of a Clay table here as a record. It needs Clay’s Growth or Enterprise plan, and each run uses a Clay action."
       />
       <ol className="dc-steps">
-        <li>Create a send token above, and copy it.</li>
+        <li>Create an API key above, and copy it.</li>
         <li>
           In your Clay table, add a column: <strong>Add enrichment</strong>,
           then <strong>HTTP API</strong>.
@@ -47,8 +47,8 @@ export function ClayGuide({
         <li>
           Under <strong>Account</strong>, add a new account with one header,{" "}
           <code>Authorization</code>, whose value is <code>Bearer </code> and
-          the token. Clay keeps an account’s headers encrypted. Never put the
-          token in the column’s own headers: anyone who can open the table reads
+          the API key. Clay keeps an account’s headers encrypted. Never put the
+          key in the column’s own headers: anyone who can open the table reads
           those.
         </li>
         <li>
@@ -67,9 +67,9 @@ export function ClayGuide({
           </figure>
         </li>
         <li>
-          The body: one piece a row. Type <code>/</code> to put your own columns
-          where these are. Quote text columns; leave number columns unquoted,
-          and a field stays the type it first arrived as.
+          The body: one record a row. Type <code>/</code> to put your own
+          columns where these are. Quote text columns; leave number columns
+          unquoted, and a field stays the type it first arrived as.
           <figure className="dc-policy" aria-label="Body">
             <pre>{body}</pre>
             <CopyButton
@@ -102,7 +102,7 @@ export function ClayGuide({
         </li>
         <li>
           Set the column’s rate limit to at most 5 requests every 1,000 ms: a
-          source takes 5 sends a second. Then run the column. Pieces reach the
+          source takes 5 sends a second. Then run the column. Records reach the
           source’s table about a minute after they arrive.
         </li>
       </ol>
@@ -110,7 +110,7 @@ export function ClayGuide({
         <li>
           Clay can’t give each send its own <code>client_token</code>, so the
           body leaves it out: Foundry takes each call as a send of its own, and
-          a row sent again replaces its piece, which changes nothing.
+          a row sent again replaces its record, which changes nothing.
         </li>
         <li>
           A cell that already holds a result doesn’t run again while the table’s{" "}
@@ -125,7 +125,7 @@ export function ClayGuide({
         <li>
           {textField ? (
             <>
-              Foundry reads each piece’s <code>{textField}</code> as a document
+              Foundry reads each record’s <code>{textField}</code> as a document
               of the source’s Pieces set: send a text column there, such as a
               Claygent summary.
             </>
@@ -133,12 +133,12 @@ export function ClayGuide({
             <>
               To read a text column as documents, such as a Claygent summary,
               send it in <code>data</code> and choose it as this source’s text
-              field on its page once a piece has arrived.
+              field on its page once a record has arrived.
             </>
           )}
         </li>
         <li>
-          If Clay shows 401, the token is wrong or was revoked: create another
+          If Clay shows 401, the API key is wrong or was revoked: create another
           and put it in the account.
         </li>
       </ul>
