@@ -15,7 +15,7 @@ func Defaults() Config {
 		Lease:                  2 * time.Minute,
 		Timeout:                2 * time.Hour,
 		Concurrency:            1,
-		MaxRunningPerWorkspace: 1,
+		MaxRunningPerWorkspace: 2,
 		MaxAttempts:            3,
 		MaxRowsPerTable:        2_000_000,
 		MaxTableBytes:          2 << 30,
@@ -154,7 +154,7 @@ func Defaults() Config {
 		MaxTableBytes:   3 << 20,
 		MaxPDFBytes:     3 << 20,
 		MediaTypes:      model.FoundryMediaTypes(),
-		MaxPerWorkspace: 200,
+		MaxPerWorkspace: 2_000,
 		MaxPerStream:    MaxDocumentsPerStream,
 		UploadTTL:       15 * time.Minute,
 		Worker: DocumentWorkerConfig{
@@ -206,8 +206,8 @@ func Defaults() Config {
 		ReadWallMS:       5000,
 		ReadScanEntities: 20000,
 		MonthlyUSD:       30,
-		MaxRunning:       2,
-		PerHour:          30,
+		MaxRunning:       4,
+		PerHour:          200,
 		// A third of the workspace's: several grantees can ask in the same
 		// month, and none of them can spend it all.
 		GranteeMonthlyUSD: 10,
@@ -263,7 +263,7 @@ func Defaults() Config {
 		MaxWallSecs:       240,
 		PerHour:           30,
 		MonthlyUSD:        30,
-		MaxRunning:        2,
+		MaxRunning:        4,
 		ContextTokens:     100_000,
 		MaxPendingActions: 3,
 	}, Automations: AutomationsConfig{
@@ -276,7 +276,7 @@ func Defaults() Config {
 		WatchEvery:         30 * time.Second,
 		WatchBatch:         200,
 		MaxPerWorkspace:    50,
-		RunsPerDay:         200,
+		RunsPerDay:         2_000,
 		MonthlyUSD:         20,
 		MaxUSD:             0.5,
 		MaxRunning:         2,

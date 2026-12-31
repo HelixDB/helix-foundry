@@ -89,7 +89,7 @@ import { manages } from "./workspaces";
 // on the ontology's read-only routes (GET .../ontologies/{o}/documents...).
 //
 // - The formats of FORMATS, each by its extensions, 1 byte to 1 MiB of
-//   text and 3 MiB for any other, at most 200 documents a workspace:
+//   text and 3 MiB for any other, at most 2,000 documents a workspace:
 //   uploaded ones and uploads still within their 15 minutes (an abandoned
 //   one asked for again counts again). :content serves the text types'
 //   text, :bytes any type's bytes (base64).
@@ -160,7 +160,7 @@ import { manages } from "./workspaces";
 //   into such a set, renaming, describing or deleting it, and renaming,
 //   moving or deleting such a document is FAILED_PRECONDITION, saying which
 //   connection to change. They take no place among the 20 sets or their
-//   names; the 200-document cap, the same-bytes answer of a create and the
+//   names; the 2,000-document cap, the same-bytes answer of a create and the
 //   workspace's list (no setId or ids) are uploads only. `ids` lists those
 //   documents of either origin, deleted ones too. Deleting the connector
 //   deletes its sets and their documents. An API source's set (Pieces,
@@ -179,7 +179,7 @@ export const MAX_BYTES: Record<ReadKind, number> = {
     table: 3_145_728,
     pdf: 3_145_728,
   },
-  MAX_DOCUMENTS = 200;
+  MAX_DOCUMENTS = 2000;
 const PAGE = 50,
   // The most `pageSize` asks for.
   MAX_PAGE = 200,

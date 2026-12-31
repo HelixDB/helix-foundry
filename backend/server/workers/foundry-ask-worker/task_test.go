@@ -552,7 +552,7 @@ func (s *memStore) SyncedRevision(context.Context, string) (uint64, error) {
 func (s *memStore) ClaimFoundryQuestion(_ context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if workerID != "w1" || claim.Limits.CapMicros != 30_000_000 || claim.Limits.Running != 2 || claim.Defer <= 0 {
+	if workerID != "w1" || claim.Limits.CapMicros != 30_000_000 || claim.Limits.Running != 4 || claim.Defer <= 0 {
 		return nil, fmt.Errorf("unexpected claim %+v", claim)
 	}
 	if len(s.claims) == 0 {

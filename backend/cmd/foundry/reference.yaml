@@ -62,7 +62,7 @@ foundry:
     # MaxRunningPerWorkspace is how many syncs of one workspace run at once
     # across the workers, in each of two classes (event sources' syncs, and
     # the rest), so a workspace with many connectors can't hold every worker.
-    max_running_per_workspace: 1
+    max_running_per_workspace: 2
     max_attempts: 3
     max_rows_per_table: 2000000
     # MaxTableBytes caps one table's snapshot, uncompressed, for every kind.
@@ -234,7 +234,7 @@ foundry:
     # waiting for their bytes for less than UploadTTL (an older one was
     # abandoned). A connector's documents take no place in it. -1 is no cap,
     # on a self-hosted install.
-    max_per_workspace: 200
+    max_per_workspace: 2000
     # MaxPerStream caps the documents a connector keeps of one stream: a
     # full read keeps the newest MaxPerStream at the source, 1 to
     # MaxDocumentsPerStream.
@@ -427,8 +427,8 @@ foundry:
     # questions at once and asked in an hour. MonthlyUSD, PerHour and the
     # grantee's two may be -1, no cap, on a self-hosted install.
     monthly_usd: 30
-    max_running: 2
-    per_hour: 30
+    max_running: 4
+    per_hour: 200
     # GranteeMonthlyUSD and GranteePerHour bound one grantee of a workspace's
     # source grants (a member, or an agent's key) within those, so one of them
     # can't spend the workspace's questions.
@@ -804,7 +804,7 @@ foundry:
     # -1, no cap, on a self-hosted install.
     per_hour: 30
     monthly_usd: 30
-    max_running: 2
+    max_running: 4
     # ContextTokens is about how much of the transcript a call sends: the
     # oldest turns past it are left out (the first message stays).
     context_tokens: 100000
@@ -849,7 +849,7 @@ foundry:
     max_per_workspace: 50
     # RunsPerDay is how many runs a workspace's automations start in any 24
     # hours; past it a trigger's run is recorded skipped, and Run now refused.
-    runs_per_day: 200
+    runs_per_day: 2000
     # MonthlyUSD is a workspace's monthly budget for its automations'
     # Assistant steps, reserved as each turn is claimed; MaxUSD caps one
     # step's turn; MaxRunning is how many of those turns run at once.

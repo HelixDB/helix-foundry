@@ -213,7 +213,7 @@ func TestAskFoundryQuestion(t *testing.T) {
 			t.Fatalf("stored = %+v", stored)
 		}
 		limits := store.limits[0]
-		if limits.CapMicros != 30_000_000 || limits.PerHour != 30 || limits.Running != 2 || limits.Since.Day() != 1 || limits.Unmetered == nil {
+		if limits.CapMicros != 30_000_000 || limits.PerHour != 200 || limits.Running != 4 || limits.Since.Day() != 1 || limits.Unmetered == nil {
 			t.Fatalf("limits = %+v", limits)
 		}
 		again, err := ask(s, "c1", "Which customers signed?")
@@ -387,7 +387,7 @@ func TestAskFoundryQuestion(t *testing.T) {
 		if _, err := ask(s, "c1", "Who?"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "$30.00") {
 			t.Fatalf("budget: %v", err)
 		}
-		store.refusal = foundrymodel.FoundryQuestionRefusal{Reason: "the workspace has asked 30 questions in the last hour"}
+		store.refusal = foundrymodel.FoundryQuestionRefusal{Reason: "the workspace has asked 200 questions in the last hour"}
 		if _, err := ask(s, "c1", "Who?"); status.Code(err) != codes.ResourceExhausted {
 			t.Fatalf("hour: %v", err)
 		}
@@ -667,7 +667,7 @@ func TestFoundryQuestionReads(t *testing.T) {
 		}
 		want := &foundryv1.FoundryQuestionBudget{
 			MonthlyUsdMicros: 30_000_000, SpentUsdMicros: 1_250_000, ReservedUsdMicros: 500_000, QuestionUsdMicros: 500_000,
-			MaxSteps: 20, MaxWallSecs: 240, ConcurrentLimit: 2, HourlyLimit: 30,
+			MaxSteps: 20, MaxWallSecs: 240, ConcurrentLimit: 4, HourlyLimit: 200,
 		}
 		if !proto.Equal(list.GetBudget(), want) {
 			t.Fatalf("budget = %+v", list.GetBudget())
@@ -733,7 +733,7 @@ func TestFoundryQuestionReads(t *testing.T) {
 		s.deps.Cfg.Foundry.Ask.MonthlyUSD, s.deps.Cfg.Foundry.Ask.PerHour = -1, foundrymodel.NoCap
 		s.deps.AI = hostedAI(t)
 		list, err := s.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
-		if b := list.GetBudget(); err != nil || !b.GetUnmetered() || b.GetMonthlyUsdMicros() != 0 || b.GetHourlyLimit() != 0 || b.GetConcurrentLimit() != 2 {
+		if b := list.GetBudget(); err != nil || !b.GetUnmetered() || b.GetMonthlyUsdMicros() != 0 || b.GetHourlyLimit() != 0 || b.GetConcurrentLimit() != 4 {
 			t.Fatalf("budget = %+v, %v", b, err)
 		}
 	})

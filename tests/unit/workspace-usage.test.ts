@@ -909,9 +909,9 @@ describe("the mock's usage route", () => {
     });
     expect(r.body.limits).toMatchObject({
       loadMaxUsdMicros: "20000000",
-      uploadedDocuments: 200,
+      uploadedDocuments: 2000,
       documentSets: 20,
-      questionsPerHour: 30,
+      questionsPerHour: 200,
     });
   });
 

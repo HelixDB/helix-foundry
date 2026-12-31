@@ -65,11 +65,11 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // An ontology's questions, as the backend's API and foundry-ask-worker
 // run them: a question about one ready or partial
 // load (the current one when unset) is queued, claimed oldest first once
-// its workspace runs fewer than 2 and the month's questions budget can hold
+// its workspace runs fewer than 4 and the month's questions budget can hold
 // its reservation ($0.50 of $30 a month; else it waits, queued), runs as
 // the engine's Ask stream (events the page polls by afterSeq, with the
 // question's status and last seq), and ends with the engine's result, its
-// spend settled. Ask is refused past 30 questions an hour per workspace
+// spend settled. Ask is refused past 200 questions an hour per workspace
 // (RESOURCE_EXHAUSTED), and once what the month spent plus a question's cap
 // passes the budget (FAILED_PRECONDITION), with the WFE's messages. A grantee
 // also has limits of its own (`GRANTEE_LIMITS`, its live questions counting at
@@ -175,8 +175,8 @@ export const ASK_LIMITS = {
   questionUsdMicros: 500_000,
   maxSteps: 20,
   maxWallSecs: 240,
-  concurrent: 2,
-  hourly: 30,
+  concurrent: 4,
+  hourly: 200,
 } as const;
 const STEP_MS = 700,
   MODEL = "claude-sonnet-5-5",

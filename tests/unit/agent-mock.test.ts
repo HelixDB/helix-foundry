@@ -3375,7 +3375,7 @@ describe("the Analyst", () => {
   it("says a limit of the Analyst's is the Analyst's, in its words", async () => {
     await loaded("limits");
     Object.assign(config, { askStepMs: 1 });
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 200; i++) {
       const q = await call("POST", `${CONTRACTS}/questions`, {
         question: "Who signed it?",
         clientToken: `q${i}`,
@@ -3387,7 +3387,7 @@ describe("the Analyst", () => {
     expect(resultOf(hour.events, ASK)).toMatchObject({
       is_error: true,
       error:
-        "the workspace has asked 30 questions in the last hour; try again later",
+        "the workspace has asked 200 questions in the last hour; try again later",
     });
     expect(
       hour.events.some(
@@ -3395,7 +3395,7 @@ describe("the Analyst", () => {
       ),
     ).toBe(false);
     expect(hour.said).toBe(
-      "This workspace has asked its 30 questions of the data this hour: that limit is on questions, not on me. Ask again later.",
+      "This workspace has asked its 200 questions of the data this hour: that limit is on questions, not on me. Ask again later.",
     );
     // The month's question budget, a dashboard asked for: nothing is made.
     later(3_600_000);

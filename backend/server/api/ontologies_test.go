@@ -1466,7 +1466,7 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 		}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's set: %v", err)
 		}
-		for i := range 200 {
+		for i := range 2000 {
 			store.documents = append(store.documents, &foundrymodel.FoundryDocument{ID: fmt.Sprint(i), WorkspaceID: "ws-1", Status: foundrymodel.FoundryDocumentUploaded})
 		}
 		if _, err := create(s, "one-more.md", "text/markdown", "t-cap", 10); status.Code(err) != codes.FailedPrecondition {
@@ -1485,7 +1485,7 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 	t.Run("counts abandoned uploads only when they are asked for again", func(t *testing.T) {
 		s, store, _ := foundryService(t)
 		ttl := s.deps.Cfg.Foundry.Documents.UploadTTL
-		for i := range 200 {
+		for i := range 2000 {
 			store.documents = append(store.documents, &foundrymodel.FoundryDocument{
 				ID: fmt.Sprint(i), WorkspaceID: "ws-1", SetID: "set-general", Status: foundrymodel.FoundryDocumentPendingUpload,
 				ClientToken: new(fmt.Sprint("old-", i)), SHA256: fmt.Sprintf("%064x", i), CreatedAt: time.Now().Add(-ttl - time.Minute),
@@ -1497,13 +1497,13 @@ func TestFoundryDocumentRPCs(t *testing.T) {
 		if again, err := create(s, "fresh.md", "text/markdown", "t-fresh", 10); err != nil || again.GetUpload() == nil {
 			t.Fatalf("the new upload asked for again = (%+v, %v)", again, err)
 		}
-		for i := range 199 {
+		for i := range 1999 {
 			store.documents[i].Status = foundrymodel.FoundryDocumentUploaded
 		}
 		revive := func() error {
 			_, err := s.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
 				WorkspaceId: "ws-1", Name: "old.md", MediaType: "text/markdown", SizeBytes: 10,
-				Sha256: fmt.Sprintf("%064x", 199), ClientToken: "old-199", SetId: "set-general",
+				Sha256: fmt.Sprintf("%064x", 1999), ClientToken: "old-1999", SetId: "set-general",
 			})
 			return err
 		}

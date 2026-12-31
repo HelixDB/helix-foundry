@@ -1827,24 +1827,24 @@ describe("mock document dedupe and the cap", () => {
   });
 
   it("counts uploaded documents and live uploads, not abandoned ones", async () => {
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 2000; i++)
       expect((await create(`d${i}.md`, Buffer.from(`# ${i}\n`))).status).toBe(
         200,
       );
     expect(refusal(await create("over.md", Buffer.from("# over\n")))).toEqual([
       400,
-      "a workspace holds up to 200 documents; delete one first",
+      "a workspace holds up to 2000 documents; delete one first",
     ]);
     // Fifteen minutes on, the uploads that never came are abandoned.
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 2000; i++)
       expect(
         (await create(`n${i}.md`, Buffer.from(`# new ${i}\n`))).status,
       ).toBe(200);
     // Asked for again, an abandoned one takes a place again: there is none.
     expect(refusal(await create("d0.md", Buffer.from("# 0\n")))).toEqual([
       400,
-      "a workspace holds up to 200 documents; delete one first",
+      "a workspace holds up to 2000 documents; delete one first",
     ]);
   });
 });

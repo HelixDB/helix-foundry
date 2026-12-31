@@ -174,7 +174,7 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   helix_foundry_get_question until it ends, both naming the question for
 //   the dock), then makes a dashboard of its answer's tables and charts at
 //   once, a tile each with the query it recorded; an answer with none makes
-//   nothing. A limit the Analyst keeps (30 questions an hour, the month's
+//   nothing. A limit the Analyst keeps (200 questions an hour, the month's
 //   budget) is said to be the Analyst's;
 // - a question of the data about invoices, customers or accounts ("which
 //   customers …", "how many invoices …") goes to the Analyst the same way,
@@ -2913,7 +2913,7 @@ const questionRef = (ontologyId: string, q: FoundryQuestion) => ({
 
 /**
  * What Founder says when the Analyst refused its question: a limit the
- * Analyst keeps (30 questions an hour, the month's question budget; a
+ * Analyst keeps (200 questions an hour, the month's question budget; a
  * grantee's own 10 an hour and month's $10) is the limit on questions,
  * said in those words, not Founder's own. People never read the name
  * Analyst: Founder's answers from the data are its own.
@@ -2923,7 +2923,7 @@ function askRefusal(r: MockReply, o: StoredOntology, who: Who) {
   if (who === "grantee" && (r.status === 429 || /\bmonth\b/.test(message)))
     return `Your question was refused: ${message}. That's the limit on your questions, not on me.`;
   if (r.status === 429)
-    return "This workspace has asked its 30 questions of the data this hour: that limit is on questions, not on me. Ask again later.";
+    return "This workspace has asked its 200 questions of the data this hour: that limit is on questions, not on me. Ask again later.";
   if (/\bmonth\b/.test(message))
     return "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.";
   if (/\bno load to ask\b/.test(message))

@@ -109,7 +109,7 @@ import { roleLevel } from "./roles";
 //   and whoami's `sendsEmail` say too). A failure stops
 //   the steps after it.
 // A failed run holds the next back 5 minutes, doubling; 3 in a row pause
-// an active automation. A workspace keeps 50 automations and starts 200
+// an active automation. A workspace keeps 50 automations and starts 2,000
 // runs a day (`automationRunsPerDay`). `automationClockMs` moves the
 // worker's clock this far ahead, so a test fires a schedule without
 // waiting; `automationsDisabled` refuses every route as a stamp with
@@ -130,7 +130,7 @@ const knobs = config as typeof config & Knobs;
 
 const STEP_MS = 500,
   MAX_PER_WORKSPACE = 50,
-  RUNS_PER_DAY = 200,
+  RUNS_PER_DAY = 2000,
   PAUSE_AFTER = 3,
   FAILURE_BACKOFF_MS = 5 * 60_000,
   DAY_MS = 24 * 3_600_000,

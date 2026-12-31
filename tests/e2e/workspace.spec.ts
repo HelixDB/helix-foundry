@@ -330,7 +330,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   await expect(section("Documents")).toHaveAttribute("open");
   // What Acme holds (its General set, empty, and no API source).
   for (const [table, name, said] of [
-    ["Documents", "Uploaded documents", "0 of 200, 0% used"],
+    ["Documents", "Uploaded documents", "0 of 2,000, 0% used"],
     ["Documents", "Document sets", "1 of 20, 5% used"],
     ["Synced data", "API sources", "0 of 20, 0% used"],
   ])
@@ -351,7 +351,7 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     limits
       .getByRole("table", { name: "Analyst" })
       .getByRole("row", { name: /^Questions asked an hour/ }),
-  ).toContainText("30");
+  ).toContainText("200");
   await limits.getByRole("link", { name: "Spend by day" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
 
