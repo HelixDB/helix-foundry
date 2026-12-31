@@ -107,6 +107,9 @@ export function mockEnv({ mock, app }: MockPorts): Record<string, string> {
     // go to it (mock/reminders.ts), with its secret.
     HELIX_INGEST_ORIGIN: mockOrigin,
     FOUNDRY_REMINDERS_SECRET: MOCK_REMINDERS_SECRET,
+    // Setups prepared for a company (src/server/prepared-setup.ts), the
+    // mock's own fixture (mock/prepared-setups.ts).
+    FOUNDRY_SETUPS_ORIGIN: mockOrigin,
     MOCK_PORT: String(mock),
     MOCK_ORIGIN: mockOrigin,
     NEXT_TELEMETRY_DISABLED: "1",

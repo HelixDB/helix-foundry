@@ -244,7 +244,7 @@ describe("next.config.ts", () => {
     expect(sources).toContain("/");
     expect(sources.some((s) => s.endsWith("/a-4-a/c.js"))).toBe(on);
     const headers = (await built.headers?.()) ?? [];
-    expect(headers.length).toBe(on ? 3 : 2);
+    expect(headers.length).toBe(on ? 4 : 3);
   });
 
   it("sends no referrer from a published dashboard's page, and keeps it from search and caches", async () => {
