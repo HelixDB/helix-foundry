@@ -115,6 +115,7 @@ type amazonFake struct {
 	ledgerCloses bool
 
 	reports  map[string]*amazonFakeReport
+	rdts     map[string]string
 	queries  []string
 	calls    []string
 	accessed int
@@ -230,8 +231,15 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	op := amazonFakeOp(r)
 	f.calls = append(f.calls, op)
+	tokenOK := r.Header.Get("X-Amz-Access-Token") == amazonTestAccess
+	if op == "getReportDocument" {
+		id := strings.TrimPrefix(path, "/reports/2021-06-30/documents/")
+		if rep := f.reports[strings.TrimPrefix(id, "doc-")]; rep != nil && rep.typ == amazonVATTransactions {
+			tokenOK = f.rdts[r.Header.Get("X-Amz-Access-Token")] == path
+		}
+	}
 	switch {
-	case r.Header.Get("X-Amz-Access-Token") != amazonTestAccess || !strings.Contains(r.Header.Get("User-Agent"), "Language=Go"):
+	case !tokenOK || !strings.Contains(r.Header.Get("User-Agent"), "Language=Go"):
 		f.json(w, http.StatusForbidden, amazonFakeError("Unauthorized", "Access to requested resource is denied.", ""))
 		return
 	case f.expired != "":
@@ -252,13 +260,17 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	reportType := r.URL.Query().Get("reportTypes")
 	var create struct {
-		Options        map[string]string `json:"reportOptions"`
-		ReportType     string            `json:"reportType"`
-		MarketplaceIDs []string          `json:"marketplaceIds"`
-		Start          string            `json:"dataStartTime"`
-		End            string            `json:"dataEndTime"`
-		Query          string            `json:"query"`
-		Token          string            `json:"paginationToken"`
+		Options             map[string]string `json:"reportOptions"`
+		ReportType          string            `json:"reportType"`
+		MarketplaceIDs      []string          `json:"marketplaceIds"`
+		Start               string            `json:"dataStartTime"`
+		End                 string            `json:"dataEndTime"`
+		Query               string            `json:"query"`
+		Token               string            `json:"paginationToken"`
+		RestrictedResources []struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		} `json:"restrictedResources"`
 	}
 	if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&create)
@@ -307,6 +319,17 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 			body["reportDocumentId"] = "doc-" + id
 		}
 		f.json(w, http.StatusOK, body)
+	case op == "createRestrictedDataToken":
+		if len(create.RestrictedResources) != 1 || create.RestrictedResources[0].Method != http.MethodGet || create.RestrictedResources[0].Path == "" {
+			f.json(w, http.StatusBadRequest, amazonFakeError("InvalidInput", "restrictedResources is invalid.", ""))
+			return
+		}
+		if f.rdts == nil {
+			f.rdts = map[string]string{}
+		}
+		tok := "Atza|rdt-" + strconv.Itoa(len(f.rdts)+1)
+		f.rdts[tok] = create.RestrictedResources[0].Path
+		f.json(w, http.StatusOK, map[string]any{"restrictedDataToken": tok, "expiresIn": 3600})
 	case op == "getReportDocument":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/documents/")
 		files := f.srv.URL
@@ -396,6 +419,8 @@ func amazonFakeOp(r *http.Request) string {
 		return "getReport"
 	case strings.HasPrefix(p, "/reports/2021-06-30/documents/"):
 		return "getReportDocument"
+	case p == "/tokens/2021-03-01/restrictedDataToken":
+		return "createRestrictedDataToken"
 	case p == "/finances/2024-06-19/transactions":
 		return "listTransactions"
 	case p == "/finances/v0/financialEventGroups":
