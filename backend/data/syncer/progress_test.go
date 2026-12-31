@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
+	"github.com/helixdb/helix-foundry/backend/data/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -163,6 +164,52 @@ func TestSyncProgress(t *testing.T) {
 		}
 		if !slices.Equal(f.store.progress, []string{"sync-1@worker-1"}) {
 			t.Fatalf("progress = %v", f.store.progress)
+		}
+	})
+
+	// Rows a kind stages count as it stages them, at most one write an
+	// interval, and not again as they are written, by any writer; a replay
+	// that fails leaves the rows after it counted.
+	t.Run("counts staged rows once", func(t *testing.T) {
+		f := newFixture(t, "http://unused", "fake", `{}`, nil)
+		at := start
+		f.syncer.Now = func() time.Time { return at }
+		p := &progress{ctx: context.Background(), s: f.syncer, sync: newSync("sync-1")}
+		for range 1000 {
+			p.Staged()
+		}
+		if p.rows.Load() != 1000 || len(f.store.progress) != 1 {
+			t.Fatalf("staged %d rows in %d writes", p.rows.Load(), len(f.store.progress))
+		}
+		at = at.Add(progressEvery)
+		failed := errors.New("the disk is full")
+		sets := &changeSets{progress: p, dir: t.TempDir(), sets: map[string]*snapshot.ChangeSet{}}
+		defer sets.close()
+		out, err := snapshot.NewWriter(t.TempDir(), 10, 1<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = out.Close() }()
+		pw := &passWriter{Writer: out, progress: p}
+		if err := p.Replay(func() error {
+			for _, write := range []func(map[string]any) error{pw.Write, (&discard{progress: p}).Write,
+				func(row map[string]any) error { return sets.Upsert("orders", row) }} {
+				if err := write(map[string]any{"id": 1}); err != nil {
+					return err
+				}
+			}
+			return failed
+		}); !errors.Is(err, failed) {
+			t.Fatalf("Replay = %v", err)
+		}
+		if p.rows.Load() != 1000 || len(f.store.progress) != 1 {
+			t.Fatalf("a replay noted rows: %d in %d writes", p.rows.Load(), len(f.store.progress))
+		}
+		if err := pw.Write(map[string]any{"id": 2}); err != nil {
+			t.Fatal(err)
+		}
+		if p.rows.Load() != 1001 || f.rowsRead() != 1001 || len(f.store.progress) != 2 {
+			t.Fatalf("after the replay: %d rows, states %+v", p.rows.Load(), f.store.states)
 		}
 	})
 }

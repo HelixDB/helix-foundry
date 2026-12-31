@@ -4528,6 +4528,93 @@
   ],
   "settle_review 10": [
     {
+      "text": "Reject the value read for scus_1’s currency",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Reject the value read for scus_1’s currency",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Entity*\nscus_1",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Value read*\nGBP",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Quote*\n_maybe billed in GBP_",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Writes nothing, and the review no longer shows.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Reject",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "settle_review 11": [
+    {
       "text": "Link “globex” to Globex",
       "blocks": [
         {

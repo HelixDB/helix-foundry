@@ -756,12 +756,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
-        by the day it happened); customers; products, variants and inventory;
-        purchase orders; inventory transfers with their lines and their
-        shipments’ lines; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        by the day it happened); customers; products, variants, the components
+        of bundles, and inventory; purchase orders; inventory transfers with
+        their lines and their shipments’ lines; abandoned checkouts; discounts;
+        gift cards with their transactions; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it.
+        payments_balance_history keeps each UTC day’s last read balance per
+        currency from the first sync on: a day without a sync has no row, nor
+        has a currency Shopify left out. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete days in the store’s
         time zone, starting at Reports history start (two years back if blank),
         and counts human sessions with browser activity (Shopify tells bots

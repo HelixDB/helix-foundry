@@ -595,6 +595,9 @@ func TestGoogleOfficeHurriedSheets(t *testing.T) {
 	if fmt.Sprint(docs.putNames()) != "[office old]" || len(w.requested("/drive/v3/files/good/export")) != 1 {
 		t.Fatalf("puts = %v, exports = %v", docs.putNames(), w.requested("/drive/v3/files/good/export"))
 	}
+	if want := map[string]MissReason{"bad": MissUnanswered, "good": MissSkipped}; !maps.Equal(docs.missed, want) {
+		t.Errorf("missed %v, want %v", docs.missed, want)
+	}
 	if c.exports.Timeout != googleExportTimeout {
 		t.Errorf("the client's own timeout became %s", c.exports.Timeout)
 	}

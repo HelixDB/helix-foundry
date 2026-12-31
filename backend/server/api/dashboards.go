@@ -83,6 +83,9 @@ type dashboardCaller struct {
 	// view is a role whose level in dashboards is View (Settings › Roles):
 	// it changes none.
 	view bool
+	// ontologies is the grantee's ontology limit: it sees no tile of any
+	// other, nor a dashboard of nothing else.
+	ontologies access.OntologyLimit
 }
 
 // dashboardCallerOf is the person calling for workspaceID: a user signed in
@@ -97,7 +100,11 @@ func (s *Service) dashboardCallerOf(ctx context.Context, workspaceID string) (da
 		if g.Principal.Kind != access.PrincipalUser {
 			return dashboardCaller{}, status.Error(codes.PermissionDenied, "dashboards are people's: sign in to Foundry")
 		}
-		return dashboardCaller{userID: g.Principal.ID, grantee: true, view: !areaEditable(ctx, access.AreaDashboards)}, nil
+		limit, err := s.sourceReads(ctx).Limit(ctx, g.WorkspaceID, g.Principal)
+		if err != nil {
+			return dashboardCaller{}, status.Errorf(codes.Internal, "read your ontology limit: %v", err)
+		}
+		return dashboardCaller{userID: g.Principal.ID, grantee: true, view: !areaEditable(ctx, access.AreaDashboards), ontologies: limit}, nil
 	}
 	a := actor(ctx)
 	if (a.Source != ports.SourceUser && a.Source != ports.SourceMCP) || a.UserID == "" || a.ServiceCredentialID != "" {
@@ -156,7 +163,8 @@ func dashboardRefusal(workspaceID string, err error) (error, bool) {
 	}
 }
 
-// visibleDashboard is the workspace's dashboard as c sees it: NotFound for
+// visibleDashboard is the workspace's dashboard as c sees it, without the
+// tiles its ontology limit leaves out: NotFound for
 // one that isn't there, or isn't pinned, for a grantee.
 func (s *Service) visibleDashboard(ctx context.Context, c dashboardCaller, workspaceID, dashboardID string) (*foundrymodel.FoundryDashboard, error) {
 	if dashboardID == "" {
@@ -169,7 +177,24 @@ func (s *Service) visibleDashboard(ctx context.Context, c dashboardCaller, works
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "read the dashboard: %v", err)
 	}
-	return d, nil
+	if !c.ontologies.Limits() {
+		return d, nil
+	}
+	// Its tiles of the ontologies the limit allows alone. One that can't be
+	// read says nothing of what it names, so it is not shown.
+	spec, err := dashboard.ParseSpec(d.Spec)
+	if err != nil {
+		return nil, status.Error(codes.NotFound, "dashboard not found")
+	}
+	only := spec.Only(func(t dashboard.Tile) bool { return c.ontologies.Allows(t.OntologyID) })
+	if len(only.Tiles()) == 0 && len(spec.Tiles()) > 0 {
+		return nil, status.Error(codes.NotFound, "dashboard not found")
+	}
+	narrowed := *d
+	if narrowed.Spec, err = json.Marshal(only); err != nil {
+		return nil, status.Errorf(codes.Internal, "write the dashboard's spec: %v", err)
+	}
+	return &narrowed, nil
 }
 
 // dashboardResponse reads the dashboard again, as c sees it.
@@ -280,6 +305,16 @@ func (s *Service) ListFoundryDashboards(ctx context.Context, req *foundryv1.List
 	now := time.Now()
 	out := &foundryv1.ListFoundryDashboardsResponse{CanCreate: !c.grantee && !c.view, Dashboards: make([]*foundryv1.FoundryDashboard, 0, len(list))}
 	for _, d := range list {
+		if c.ontologies.Limits() {
+			// The list has no specs, which say whose tiles a dashboard has; a
+			// limited member lists the pinned ones, at most maxPinnedDashboards.
+			switch _, err := s.visibleDashboard(ctx, c, req.GetWorkspaceId(), d.ID); {
+			case status.Code(err) == codes.NotFound:
+				continue
+			case err != nil:
+				return nil, err
+			}
+		}
 		out.Dashboards = append(out.Dashboards, s.dashboardToProto(d, c, settings, now))
 	}
 	return out, nil

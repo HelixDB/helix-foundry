@@ -46,8 +46,10 @@ type store interface {
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
 	// sourceaccess.TargetStore reads a grantee's effective targets: its
-	// source grants and what its subgraph grants give.
+	// source grants and what its subgraph grants give; LimitStore its
+	// ontology limit.
 	sourceaccess.TargetStore
+	sourceaccess.LimitStore
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -303,8 +305,9 @@ func (h heldLoad) within(before heldLoad) bool {
 // now) hold of its load, narrowed by what its sources share with it as the
 // API narrows them (package sourceaccess), none for a question someone else
 // asked, or the Slack bot asked while its scope is the workspace (the API's
-// access.Reader): q's load must still be its ontology's current one, and
-// they must hold some of it, or the question fails (errNoLongerGranted).
+// access.Reader): q's load must still be its ontology's current one, their
+// limit must allow that ontology, and they must hold some of it, or the
+// question fails (errNoLongerGranted).
 func (r *runner) granted(ctx context.Context, q *model.FoundryQuestion) (heldLoad, error) {
 	if q.Grantee == nil {
 		return heldLoad{}, nil
@@ -336,7 +339,7 @@ func (r *runner) granted(ctx context.Context, q *model.FoundryQuestion) (heldLoa
 		return heldLoad{}, retry("could not read your access; Helix will retry", err)
 	}
 	load, ok := loads[q.OntologyID]
-	if !ok || load.LoadID != q.LoadID || !grants.Reaches(load.Inputs) {
+	if !ok || load.LoadID != q.LoadID || !grants.ReadsOntology(q.OntologyID) || !grants.Reaches(load.Inputs) {
 		return heldLoad{}, errNoLongerGranted
 	}
 	holdings, err := r.db.FoundryLoadHoldings(ctx, q.WorkspaceID, q.LoadID)

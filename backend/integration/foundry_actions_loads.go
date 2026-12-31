@@ -67,6 +67,28 @@ func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identit
 	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
 }
 
+type RetryLoadPayload struct {
+	LoadID string `json:"load_id"`
+}
+
+type RetryLoadOperation struct {
+	payload RetryLoadPayload
+	req     *foundryv1.RetryFoundryLoadRequest
+}
+
+func (o RetryLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// Execute continues the load under the confirmation's id as its client token: running the same
+// confirmation again returns the same load.
+func (o RetryLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, confirmationID string) (any, error) {
+	o.req.ClientToken = confirmationID
+	response, err := s.Actions.RetryFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
 type ReloadSubgraphsPayload struct {
 	LoadID string `json:"load_id"`
 	// Subgraphs are 1 to 16 distinct names the load's version declares, sorted once prepared.

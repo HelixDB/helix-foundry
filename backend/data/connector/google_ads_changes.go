@@ -95,6 +95,8 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		case today.Sub(read) > googleAdsFollowedDays*24*time.Hour:
 			w.Reset(table.Name, "the connector was off too long; reading it in full")
 			continue
+		case readsInFull(w, table.Name):
+			continue
 		}
 		if columns, ok := w.(ColumnWriter); ok {
 			columns.Columns(table.Name, t.schema().Columns)
@@ -106,7 +108,9 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 			since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -t.restatedDays())
 			first := slices.MaxFunc([]time.Time{t.since(start, today, s.recentDays()), t.floor(today)}, time.Time.Compare)
 			from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
-			err = c.replace(ctx, t, s, from, to, w)
+			if err = c.replace(ctx, t, s, from, to, w); err == nil {
+				coversChanges(w, table.Name, from, to)
+			}
 		}
 		var e *GoogleAdsError
 		switch {
@@ -195,6 +199,7 @@ func (k *googleAdsKind) Window(ctx context.Context, src Source, tables []Table, 
 		if err := c.replace(ctx, t, s, first, last, w); err != nil {
 			return err
 		}
+		coversChanges(w, table.Name, first, last)
 		read = true
 	}
 	if !read {

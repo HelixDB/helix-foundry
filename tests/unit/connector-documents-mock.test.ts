@@ -749,6 +749,60 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
     expect(await held("Empty Drive")).toEqual([0, 0, 0]);
   });
 
+  it("keeps each Drive folder's PDFs in a set of their own when asked, and in one again when not", async () => {
+    const SALES = "1mockFolderSalesaBcDeFgHiJkLmNoPq",
+      LEGAL = "0AmockDriveLegalUk9PVA";
+    const google = (folderIds: string[], pdfSetPerFolder?: boolean) => ({
+      google: {
+        serviceAccountKey: googleKey,
+        subject: "ada@example.com",
+        driveFolders: { folderIds, pdfSetPerFolder },
+      },
+    });
+    // The connection's PDF sets, by name, with how many PDFs each holds.
+    const pdfSets = async () =>
+      Object.fromEntries(
+        (await sets())
+          .filter((s) => s.connector?.stream?.startsWith("pdfs"))
+          .map((s) => [s.name, s.documents]),
+      );
+    const id = await connect("Acme Drive", google([SALES, LEGAL]));
+    expect(await pdfSets()).toEqual({ PDFs: 3 });
+    const update = async (folderIds: string[], perFolder?: boolean) => {
+      const patched = await call("PATCH", `${WS}/connectors/${id}`, {
+        config: google(folderIds, perFolder),
+      });
+      expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+      vi.setSystemTime(Date.now() + 3000);
+      return patched.body.connector.config.google.driveFolders;
+    };
+    // On, the one set empties and stays, for the versions that name it.
+    expect(await update([SALES, LEGAL], true)).toEqual({
+      folderIds: [SALES, LEGAL],
+      pdfSetPerFolder: true,
+    });
+    expect(await pdfSets()).toEqual({
+      PDFs: 0,
+      "PDFs in Sales": 0,
+      "PDFs in Legal": 3,
+    });
+    // A client that doesn't know the choice keeps it; a folder no longer
+    // named empties its set, and a folder of no known name goes by its id.
+    expect(await update([SALES, "1mockEmptyFolder"])).toMatchObject({
+      pdfSetPerFolder: true,
+    });
+    expect(await pdfSets()).toEqual({
+      PDFs: 0,
+      "PDFs in Sales": 0,
+      "PDFs in Legal": 0,
+      "PDFs in folder …Folder": 0,
+    });
+    expect(await update([SALES, LEGAL], false)).toEqual({
+      folderIds: [SALES, LEGAL],
+    });
+    expect(await pdfSets()).toMatchObject({ PDFs: 3, "PDFs in Legal": 0 });
+  });
+
   it("fills Google Workspace's Transcripts with each .vtt file in Drive, read as its turns", async () => {
     const connectorId = await connect("Acme Drive", {
       google: { serviceAccountKey: googleKey, subject: "ada@example.com" },

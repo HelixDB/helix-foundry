@@ -30,7 +30,7 @@ const (
 )
 
 // settleReviewProperties are what a settle reads of each review.
-var settleReviewProperties = []string{"review_key", "reason", "type", "doc_id", "norm_name", "entity_key", "prop", "values", "claim_key",
+var settleReviewProperties = []string{"review_key", "reason", "type", "doc_id", "norm_name", "entity_key", "prop", "values", "value", "claim_key",
 	"section", "start", "end", "suggested_link", "statement", "confidence", "chunk_key"}
 
 // SettleFoundryReview reads trusted identity from the current load's review
@@ -81,7 +81,7 @@ func (s *Service) SettleFoundryReview(ctx context.Context, req *foundryv1.Settle
 	if it.refused != nil {
 		return nil, it.refused.Err
 	}
-	if drawn != nil && *drawn == foundrymodel.FoundryDrawnRandom && it.d.OfClaim() {
+	if drawn != nil && *drawn == foundrymodel.FoundryDrawnRandom && it.d.OfClaim() && heldValueOf(it.review) == nil {
 		if err := s.labelDrawnClaim(ctx, o, load.ID, it.d, it.review); err != nil {
 			return nil, err
 		}
@@ -209,7 +209,8 @@ type settleSchema struct {
 // call (SettleFoundryReviews), so nothing is read under the ontology's lock.
 // The reviews are read 50 a read by review_key, and mapped back by it; each
 // item's decision is made from its review and choice (decisionOf); no two
-// items may decide one thing (settleKey), as the last would silently win; a
+// items may decide one thing (settleKey), as the last would silently win, nor
+// approve and reject one held value; a
 // release of a claim whose place holds two statements is refused, as the
 // engine would refuse it once saved (twoReadings, one read per 50 of the
 // batch's claim keys); each chosen entity is checked with one read per type
@@ -246,7 +247,7 @@ func (s *Service) settleReviews(ctx context.Context, o *foundrymodel.FoundryOnto
 	schema.types, schema.err = foundrymodel.FoundryDecisionTypes(schema.toml)
 
 	out := make([]settled, len(items))
-	byKey := map[string]int{}
+	byKey := map[string]bool{}
 	for i, it := range items {
 		review := reviews[it.GetReviewId()]
 		out[i].review = review
@@ -263,11 +264,16 @@ func (s *Service) settleReviews(ctx context.Context, o *foundrymodel.FoundryOnto
 			out[i].refused = refused
 			continue
 		}
-		key := settleKey(d)
-		if _, twice := byKey[key]; twice {
-			return nil, status.Error(codes.InvalidArgument, "two items decide the same review; send one")
+		decides := []string{settleKey(d)}
+		if heldValueOf(review) != nil {
+			decides = append(decides, "review\x00"+it.GetReviewId())
 		}
-		byKey[key] = i
+		for _, key := range decides {
+			if byKey[key] {
+				return nil, status.Error(codes.InvalidArgument, "two items decide the same review; send one")
+			}
+			byKey[key] = true
+		}
 		out[i].d = d
 	}
 
@@ -360,7 +366,7 @@ func (s *Service) settleReviews(ctx context.Context, o *foundrymodel.FoundryOnto
 		if it.d == nil {
 			continue
 		}
-		item := &foundrymodel.FoundrySettle{D: it.d}
+		item := &foundrymodel.FoundrySettle{D: it.d, Held: heldValueOf(it.review)}
 		if it.d.Kind == foundrymodel.FoundryReviewResolve {
 			item.Name = foundrymodel.FoundryNameLinked{}
 			if engine.AsksAboutName(text(it.review, "reason")) {
@@ -487,9 +493,22 @@ func decisionOf(review map[string]json.RawMessage, choice *foundryv1.FoundryRevi
 		default:
 			return invalid("choose an entity or not_in_data")
 		}
-	case "prop_conflict":
+	case "prop_conflict", "attribute_low_confidence":
+		held := heldValueOf(review)
+		if held == nil && text(review, "reason") == "attribute_low_confidence" {
+			return nil, refuse(foundrymodel.FoundrySettleInvalid, codes.FailedPrecondition, "this review is missing its identity; start a new load before settling it"), nil
+		}
+		if reject := choice.GetReject(); held != nil && reject != nil {
+			if refused := rejectHeldValue(reject, d, held); refused != nil {
+				return nil, refused, nil
+			}
+			return d, nil, nil
+		}
 		value := choice.GetProp()
 		if value.GetValue() == nil {
+			if held != nil {
+				return invalid("this review requires a prop or a reject decision")
+			}
 			return invalid("this review requires a prop decision")
 		}
 		entity, prop := text(review, "entity_key"), text(review, "prop")
@@ -497,11 +516,14 @@ func decisionOf(review map[string]json.RawMessage, choice *foundryv1.FoundryRevi
 		// The engine's PropQuote records, each naming the document it quotes:
 		// what the value chosen came from, so a grantee covers it only by
 		// covering them. Unreadable quotes record none, and leave the decision
-		// covered by no one.
+		// covered by no one. A value held back came from its review's document.
 		var quotes []struct {
 			DocID string `json:"doc_id"`
 		}
 		_ = json.Unmarshal([]byte(text(review, "values")), &quotes)
+		if held != nil {
+			d.DocumentIDs = []string{held.DocID}
+		}
 		for _, q := range quotes {
 			if q.DocID != "" && !slices.Contains(d.DocumentIDs, q.DocID) {
 				d.DocumentIDs = append(d.DocumentIDs, q.DocID)
@@ -622,6 +644,22 @@ func settleHeldClaim(choice *foundryv1.FoundryReviewChoice, d *foundrymodel.Foun
 	return nil
 }
 
+// rejectHeldValue makes d the rejection of the value h a review held back, by
+// the hash of what the person read: its claim, at its place in its document,
+// is wrong. It is no claim of the review queue's to check again
+// (ListFoundryReviewRechecks), so it keeps no drawn.
+func rejectHeldValue(choice *foundryv1.FoundryRejectChoice, d *foundrymodel.FoundryReviewDecision, h *foundrymodel.FoundryHeldValue) *foundrymodel.FoundrySettleRefusal {
+	hash := h.Hash()
+	d.Kind, d.Type, d.DocID, d.ClaimKey, d.ClaimSpan, d.StatementHash, d.Drawn = foundrymodel.FoundryReviewReject, "", &h.DocID, &h.ClaimKey, &h.Span, &hash, nil
+	if err := d.Validate(); err != nil {
+		return refuse(foundrymodel.FoundrySettleInvalid, codes.FailedPrecondition, "this review is missing its identity; start a new load before settling it")
+	}
+	if choice.GetStatementHash() != hash {
+		return refuse(foundrymodel.FoundrySettleStale, codes.FailedPrecondition, "this value reads differently now; reload the review and decide on what it says")
+	}
+	return nil
+}
+
 // labelDrawnClaim keeps the decision d of a held claim the review queue drew
 // at random as a label of that claim (a release says it is right, a reject
 // that it is wrong), with the link and the verifier's score its review was
@@ -691,6 +729,9 @@ func settleFoundryReviewError(err error) error {
 	}
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return status.Error(codes.NotFound, "ontology not found")
+	}
+	if errors.Is(err, foundrystore.FoundryValueDecided) {
+		return status.Error(codes.FailedPrecondition, "a saved decision sets this property's value; remove that decision before rejecting this one")
 	}
 	if errors.Is(err, foundrystore.FoundryValueDecisionsFull) {
 		return status.Errorf(codes.FailedPrecondition, "this ontology holds %d value decisions, the most a load can be sent; remove one before deciding another",

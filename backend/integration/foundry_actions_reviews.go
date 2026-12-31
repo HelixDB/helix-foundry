@@ -23,8 +23,8 @@ type PropValuePayload struct {
 type ReviewDecisionPayload struct {
 	Resolve *ReviewResolvePayload `json:"resolve,omitempty"`
 	Prop    *PropValuePayload     `json:"prop,omitempty"`
-	// Release approves the statement a review holds back, Reject says it is wrong: each names
-	// the statement read by its hash (helix_foundry_list_reviews' statement_hash).
+	// Release approves the statement a review holds back, Reject says it, or a value held
+	// back, is wrong: each names what was read by its hash (helix_foundry_list_reviews' statement_hash).
 	Release *StatementPayload `json:"release,omitempty"`
 	Reject  *StatementPayload `json:"reject,omitempty"`
 }
@@ -104,7 +104,7 @@ const (
 	removalKept = "kept_until_next_load"
 	// removalUnconfirmed: a resolve whose job failed before saying what it did.
 	removalUnconfirmed = "unconfirmed"
-	// removalListedAgain: a reject, whose claim people see again.
+	// removalListedAgain: a reject, whose claim or value people see again.
 	removalListedAgain = "listed_again"
 	// removalDropped: nothing of the decision is in the load.
 	removalDropped = "dropped"

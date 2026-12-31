@@ -780,7 +780,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 // metaInsight is an insights row of Meta's for account 1's ad a1.
 func metaInsight(date, breakdown string, extra map[string]any) map[string]any {
 	row := map[string]any{"account_id": "1", "campaign_id": "c1", "adset_id": "s1", "ad_id": "a1", "date_start": date, "date_stop": date,
-		"breakdown": breakdown}
+		"breakdown": breakdown, "impressions": "1"}
 	for k, v := range extra {
 		row[k] = v
 	}
@@ -1456,8 +1456,10 @@ func TestMetaAdsReportWait(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	k := &metaAdsKind{base: server.URL, http: server.Client()}
-	err := k.client(metaSource(`{}`)).await(context.Background(), &metaAdsJob{run: "7001"})
-	if got, want := metaRefusal(err), "Meta did not finish a report within 0s (Job Running, 40%); Helix will retry"; got != want {
+	day := metaTestNow.Truncate(24 * time.Hour)
+	err := k.client(metaSource(`{}`)).await(context.Background(), "1", metaAdsReports[0], &metaAdsJob{from: day.AddDate(0, 0, -3), to: day, run: "7001"})
+	if got, want := metaRefusal(err), "Meta did not finish the report of ad_insights_daily of ad account act_1, 2026-12-11 to 2026-12-14, within 0s "+
+		"(Job Running, 40%); Helix will retry"; got != want {
 		t.Fatalf("error = %q", got)
 	}
 }

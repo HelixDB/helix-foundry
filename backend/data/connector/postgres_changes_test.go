@@ -193,6 +193,11 @@ INSERT INTO events VALUES (1, '2020-01-01T00:00:00Z', 5, 'old');`
 		if err := json.Unmarshal(next, &cur); err != nil || cur.Columns["events"] == nil || *cur.Columns["events"] != "7" {
 			t.Fatalf("next cursor = %s", next)
 		}
+		// A table the sync then reads in full is asked nothing, and its next
+		// read starts where this one did.
+		if got := nextReadInFull(t, k, src, tables, start.Cursor); got != string(start.Cursor) {
+			t.Fatalf("read in full: next = %s, want %s", got, start.Cursor)
+		}
 	})
 	// A table the cursor does not know yet was not followed before, so its
 	// snapshot may miss changes; it is read in full once.

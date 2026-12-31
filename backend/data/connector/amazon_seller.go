@@ -654,6 +654,19 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 	if err != nil {
 		return table, err
 	}
+	from := r.historyStart
+	if t.span == amazonMonthly {
+		from = r.streamFloor(now)
+	}
+	if first, last, ok := r.asked(t, from, now); ok {
+		// Rows from before its first day are kept where that is later than
+		// the history start (above, and ledger).
+		kept := first
+		if first.After(r.historyStart) {
+			kept = time.Time{}
+		}
+		coversKeeping(w, first, last, kept)
+	}
 	switch t.source {
 	case amazonFromParticipations:
 		for _, m := range r.marketplaces {
@@ -682,6 +695,26 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		err = r.kiosk(ctx, t, r.historyStart, now, w.Write)
 	}
 	return table, err
+}
+
+// asked are the first and last times a read of t from from to now asks
+// Amazon for rows of; ok is false for a table asked for as it stands
+// (listings, stock), and for settlements, which Amazon lists by when their
+// reports were made.
+func (r *amazonRead) asked(t amazonTable, from, now time.Time) (first, last time.Time, ok bool) {
+	switch {
+	case t.source == amazonFromKiosk:
+		return amazonKioskRange(from, now)
+	case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns || t.source == amazonFromEventGroups:
+		return maxTime(from, amazonFinanceFloor(now)), now, true
+	case t.report == amazonLedger:
+		return maxTime(amazonMonthOf(from), r.historyStart), now.AddDate(0, 0, -1), true
+	case t.span == amazonMonthly:
+		return amazonMonthOf(from), now, true
+	case t.name == "order_items" || t.name == "fba_returns" || t.name == "merchant_returns":
+		return from, now, true
+	}
+	return time.Time{}, time.Time{}, false
 }
 
 // fullReport writes every row of a report table: one report a window from

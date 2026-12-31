@@ -136,6 +136,15 @@ const (
 	// sections a search, in document order, oldest first) or by its set's name, never by the
 	// document's own name.
 	askDocumentText = "To ask about a document added just now, quote its heading or a phrase from it, and name its document set."
+	// citedRowText: a row citation's evidence_id is the step that showed the row, often no
+	// query, so the answer holds no values for it. get_question and HTTP Ask's contract say
+	// how to read them, in these words.
+	citedRowText = `A citation of a table row names the row, not its values, and its evidence_id is the step that showed the row: ` +
+		`queries lists only typed queries, so it may not have that id. ` +
+		`Read the entity the row is about on the question's load_id (the answer's entity citations usually name it): ` +
+		`{"evidence": {"entity": {"type", "id"}, "prop"}} lists the rows that set that property, to match by source, mapping and row_key, ` +
+		`and a query of that entity gives the property's value. ` +
+		`Both show the load as it is now. A caller on source grants reads only the rows it holds, and only of the current load.`
 	// askScopeText is the ask tool's alone: HTTP Ask takes no scope, so it routes (or, where
 	// choosing subgraphs is off, reads all), as a question sent none starting a thread does.
 	askScopeText = "On an ontology with subgraphs (" + toolFoundryGetOntology + "'s current_load.subgraphs), scope picks where the answer reads: " +
@@ -272,7 +281,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
 				"documents can be absent though the load holds documents: its description says when. "+
 				"sources says how fresh each connector behind its tables is (when the load's snapshots and the connector's newest were synced, its newest sync and any problem): "+
-				"read it to say how current the data is before stating a figure; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
+				"read it to say how current the data is before stating a figure, and each table's coverage and short to say which days it holds and where rows are missing; through source grants it names only the connectors of the tables the caller reads. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
 				"A load runs for several minutes, and a new database's first may wait up to 15 more minutes for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
@@ -364,7 +373,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish. "+
 			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a workspace limit (questions running at once, or the month's budget). "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
-			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
+			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. "+
+			"For a cited row's values, call "+toolFoundryReadGraph+". "+citedRowText)
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
@@ -379,13 +389,13 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,
 			"List the reviews a Foundry ontology's current load holds, or a staged load's (load_id): what its documents state that it didn't write as it stands. "+
 				"A name it matched to no one record (settle resolve, with its candidates), a property its documents state differently (prop, with each value and its quote), "+
-				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; no decision settles it, and values holds the value read), "+
+				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; prop, with the value read, or reject it by its statement_hash), "+
 				"or a statement it held back (release: approve or reject it by its statement_hash), each with the entities it concerns by name. "+
 				"A review of a table row (row) is listed too: no decision settles it, and left_for_review doesn't count it. "+
 				"50 a page of one load, or the ones review_keys names. "+
 				"Settle one with the settle_review action. A review someone settled stays listed until a load writes the decision: "+toolFoundryListReviewDecisions+" lists those."), s.ListFoundryReviews)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviewDecisions,
-			"List the review decisions settled on a Foundry ontology: the overrides each load after them applies. An approval of a held claim (release), a chosen value (prop) and a resolve also apply to the current load at once (a resolve of a name that load already links another way only from the next load). A reject is a person's word that a held claim is wrong: it is sent to no load, its review stays in the graph and stays counted in left_for_review, and people no longer see it under Needs review or in the review queue. A decision made on a card of the site's review queue says how it was drawn (drawn). A withdraw is an approval a person took back from the current load, which may have written it: that load is sent it at once, and it is listed only while that load is current. applied says what became of each in the current load; of a withdraw, withdrawn means the claim is held for review again, and refused that what the approval wrote stays."), s.ListFoundryReviewDecisions)
+			"List the review decisions settled on a Foundry ontology: the overrides each load after them applies. An approval of a held claim (release), a chosen value (prop) and a resolve also apply to the current load at once (a resolve of a name that load already links another way only from the next load). A reject is a person's word that a held claim or value is wrong: it is sent to no load, its review stays in the graph and stays counted in left_for_review, and people no longer see it under Needs review or in the review queue. A decision made on a card of the site's review queue says how it was drawn (drawn). A withdraw is an approval a person took back from the current load, which may have written it: that load is sent it at once, and it is listed only while that load is current. applied says what became of each in the current load; of a withdraw, withdrawn means the claim is held for review again, and refused that what the approval wrote stays."), s.ListFoundryReviewDecisions)
 	}
 	if s.Workflows != nil && browse {
 		// A grantee, whose reads source grants admit, gets them too: Foundry

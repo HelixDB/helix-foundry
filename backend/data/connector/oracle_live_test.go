@@ -337,6 +337,13 @@ func TestOracleLive(t *testing.T) {
 			t.Errorf("%s: row 2 read as %s", table, upserts["[2]"])
 		}
 	}
+	// A table the sync then reads in full is asked nothing, and its next read
+	// starts where this one's does.
+	var whole, after oracleCursors
+	if err := errors.Join(json.Unmarshal([]byte(nextReadInFull(t, kind, own, cursorTables, start.Cursor)), &whole), json.Unmarshal(next, &after)); err != nil ||
+		len(whole.Tables) != len(cursorTables) || whole.Tables[q("BY_NUM")] != after.Tables[q("BY_NUM")] {
+		t.Errorf("read in full: next = %+v, want %+v; %v", whole, after, err)
+	}
 	// From the new cursor, the number cursor reads nothing more.
 	again := &mysqlChangeLog{}
 	if _, err := kind.Changes(ctx, own, cursorTables, next, again); err != nil {

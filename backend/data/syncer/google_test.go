@@ -353,7 +353,14 @@ func (w *googleTestWorkspace) serve(t *testing.T) string {
 // googleFixture is a Google Workspace connector on plan code, reading w.
 func googleFixture(t *testing.T, code string, w *googleTestWorkspace) fixture {
 	t.Helper()
-	f := newFixture(t, "http://unused", "google", `{"subject":"ada@acme.com","event_days":90}`, plan{code: code})
+	return googleFixtureAt(t, code, `{"subject":"ada@acme.com","event_days":90}`, w.serve(t))
+}
+
+// googleFixtureAt is a Google Workspace connector of settings on plan code,
+// reading the Google at url.
+func googleFixtureAt(t *testing.T, code, settings, url string) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "google", settings, plan{code: code})
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +378,7 @@ func googleFixture(t *testing.T, code string, w *googleTestWorkspace) fixture {
 		t.Fatal(err)
 	}
 	endpoints := connector.DefaultEndpoints()
-	endpoints.Google = w.serve(t)
+	endpoints.Google = url
 	endpoints.GoogleToken = endpoints.Google + "/token"
 	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
 	return f

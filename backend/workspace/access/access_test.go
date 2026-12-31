@@ -61,7 +61,8 @@ func TestUnknownMethodsDeny(t *testing.T) {
 // own workflow runs, a partner app's install sending to its API sources, and a
 // key with the Syncs permission syncing a connector: no other method whose name
 // says it writes admits one, the runs need the Workflows permission, sending
-// needs Sources, syncing needs Syncs, and Founder's cards stay refused.
+// needs Sources, syncing needs Syncs, reading syncs Syncs or Sync status, and
+// Founder's cards stay refused.
 func TestGranteesNeverWrite(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Validate", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss"}
@@ -76,8 +77,7 @@ func TestGranteesNeverWrite(t *testing.T) {
 		foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName, foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
 		foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName}
 	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
-	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_GetConnectorSync_FullMethodName,
-		foundryv1.FoundryService_CancelConnectorSync_FullMethodName}
+	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_CancelConnectorSync_FullMethodName}
 	for _, m := range methods() {
 		name := m[strings.LastIndex(m, "/")+1:]
 		for _, w := range writes {
@@ -97,29 +97,24 @@ func TestGranteesNeverWrite(t *testing.T) {
 			t.Errorf("%s: rule %v, want Workflows", m, access.RuleOf(m))
 		}
 	}
-	// Sources admits exactly listing connectors (narrowed to the API sources given) and sending
-	// to them, and never a Reader, which changes nothing.
-	for _, m := range methods() {
-		want := slices.Contains(sends, m) || m == foundryv1.FoundryService_ListConnectors_FullMethodName
-		if got := access.RuleOf(m) == access.Sources; got != want {
-			t.Errorf("%s: Sources is %v, want %v", m, got, want)
+	// Each of the connectors' rules admits exactly these, and never a Reader:
+	// sending to API sources, starting and cancelling a sync, and the reads
+	// Sync status gives alone or beside another.
+	for rule, want := range map[access.Rule][]string{
+		access.Sources:    sends,
+		access.Syncs:      syncs,
+		access.Connectors: {foundryv1.FoundryService_ListConnectors_FullMethodName},
+		access.SyncRead:   {foundryv1.FoundryService_GetConnectorSync_FullMethodName},
+		access.SyncStatus: {foundryv1.FoundryService_ListConnectorSyncs_FullMethodName},
+	} {
+		for _, m := range methods() {
+			if got, want := access.RuleOf(m) == rule, slices.Contains(want, m); got != want {
+				t.Errorf("%s: rule %v is %v, want %v", m, rule, got, want)
+			}
+			if access.RuleOf(m) == rule && access.ReaderAdmits(m) {
+				t.Errorf("%s admits a Reader", m)
+			}
 		}
-		if access.RuleOf(m) == access.Sources && access.ReaderAdmits(m) {
-			t.Errorf("%s admits a Reader", m)
-		}
-	}
-	// Syncs admits exactly starting a sync, reading one and cancelling one,
-	// never listing a connector's syncs, and never a Reader.
-	for _, m := range methods() {
-		if got, want := access.RuleOf(m) == access.Syncs, slices.Contains(syncs, m); got != want {
-			t.Errorf("%s: Syncs is %v, want %v", m, got, want)
-		}
-		if access.RuleOf(m) == access.Syncs && access.ReaderAdmits(m) {
-			t.Errorf("%s admits a Reader", m)
-		}
-	}
-	if access.GranteeAdmits(foundryv1.FoundryService_ListConnectorSyncs_FullMethodName) {
-		t.Error("ListConnectorSyncs admits a grantee")
 	}
 }
 

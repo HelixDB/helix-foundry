@@ -617,6 +617,7 @@ type granolaDocs struct {
 	puts   []granolaPut
 	drops  []string
 	fail   error
+	missed map[string]MissReason
 }
 
 type granolaPut struct {
@@ -636,6 +637,14 @@ func (d *granolaDocs) Put(_ context.Context, stream string, doc Document) error 
 
 func (d *granolaDocs) Drop(stream, id string) error {
 	d.drops = append(d.drops, stream+" "+id)
+	return nil
+}
+
+func (d *granolaDocs) Missed(_, id string, why MissReason) error {
+	if d.missed == nil {
+		d.missed = map[string]MissReason{}
+	}
+	d.missed[id] = why
 	return nil
 }
 

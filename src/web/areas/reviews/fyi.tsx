@@ -1,7 +1,8 @@
 // The walkthrough's lanes beside Decide (./walkthrough.tsx): FYI, what the
 // load settled on its own and a person may still change (a name the model
 // linked, with Undo link; a value a table row keeps against documents, with
-// Replace the table's value), and Covered, names in documents a link of the
+// Replace the table's value; a value held back as unsure of a property that
+// holds one), and Covered, names in documents a link of the
 // same name settles (the backend links it in every document asking at once).
 // Neither blocks the walk's finish.
 import { Info, Link2 } from "lucide-react";
@@ -42,7 +43,7 @@ export function FyiCards({
       <EmptyState
         icon={Info}
         title="Nothing for information"
-        text="Names the model linked and values a table keeps against documents show here."
+        text="Names the model linked, and values the graph holds another of, show here."
       />
     );
   return (
@@ -53,7 +54,9 @@ export function FyiCards({
             title={
               c.kind === "name"
                 ? "A name the model linked"
-                : "A value the table keeps"
+                : c.review.reason === "attribute_low_confidence"
+                  ? "A value the model wasn’t sure of"
+                  : "A value the table keeps"
             }
           />
           <Evidence at={c.review} quote={c.review.quote} />
