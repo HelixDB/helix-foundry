@@ -3,16 +3,20 @@ import { QueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "@/web/api";
 import { isGmailFolderLink } from "@/shared/gmail-link";
 import type { FoundryGmailDraft, FoundryGmailDraftRefusal } from "@/shared/wfe";
+import { keepEdit, keptOf } from "@/web/areas/agent/gmail-draft-edits";
 import {
+  forgetGoneMail,
   mailBrought,
   mailDraftQuery,
   mailTaken,
   closeMailDraft,
   sendMailDraft,
+  sendingMail,
 } from "@/web/areas/agent/gmail-draft-api";
 import {
   REFUSAL_TEXT,
   addressesIn,
+  askedOf,
   emailIn,
   fieldsOf,
   firstName,
@@ -79,6 +83,18 @@ const wire = (over: Partial<FoundryGmailDraft> = {}): FoundryGmailDraft => ({
 });
 const draft = (over?: Partial<FoundryGmailDraft>): MailDraft =>
   readMailDraft(wire(over))!;
+const ASKING: Partial<FoundryGmailDraft> = {
+  status: "FOUNDRY_GMAIL_DRAFT_STATUS_ASKING",
+  question: {
+    id: "gmq_1",
+    tool: "send_message",
+    message: "Send it?",
+    choices: [
+      { value: "ALLOW_ONCE", label: "Allow once" },
+      { value: "DENY_ONCE", label: "Don't allow" },
+    ],
+  },
+};
 
 describe("a draft, read without trust", () => {
   it("is itself, or nothing it can't be read as", () => {
@@ -297,6 +313,23 @@ describe("whose version it holds", () => {
         .mine,
     ).toEqual(theirs);
   });
+  it("asks Google's question only of the email it is about", () => {
+    const asking = draft(ASKING),
+      { question } = asking.state as { question: unknown };
+    expect(askedOf(draft(), undefined)).toBeNull();
+    expect(askedOf(asking, undefined)).toBe(question);
+    // An edit of the revision it is about, kept by a reload or another tab.
+    expect(askedOf(asking, { revision: 2, fields: theirs })).toBeNull();
+    // Typed another way it is the same email, and an older edit isn't shown.
+    const same = fieldsOf(asking.email);
+    expect(
+      askedOf(asking, {
+        revision: 2,
+        fields: { ...same, to: `Maya <${same.to}>;` },
+      }),
+    ).toBe(question);
+    expect(askedOf(asking, { revision: 1, fields: theirs })).toBe(question);
+  });
   it("says what Founder changed", () => {
     const e = {
       to: ["a@example.com"],
@@ -368,6 +401,11 @@ describe("its words", () => {
           warning: true,
           text: "Founder also read 1 other email thread.",
         },
+        {
+          kind: "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT",
+          warning: true,
+          text: "An earlier version may already have been sent.",
+        },
         {},
       ],
     });
@@ -379,11 +417,16 @@ describe("its words", () => {
     expect(now.recipients.map((l) => l.text)).toEqual([
       "x@example.com isn’t in this email thread.",
     ]);
-    expect(now.email).toHaveLength(2);
+    expect(now.email.map((l) => l.about.kind)).toEqual([
+      "host",
+      "email",
+      "maybe_sent",
+    ]);
     const gone = mailLines(d, d.email);
     expect(gone.recipients).toEqual([]);
     expect(gone.email.map((l) => l.text)).toEqual([
       "Founder also read 1 other email thread.",
+      "An earlier version may already have been sent.",
     ]);
     expect(holdsHost("at \u0430cme.com", "xn--cme-7cd.com")).toBe(true);
     expect(holdsHost("at acme.com", "xn--cme-7cd.com")).toBe(false);
@@ -610,16 +653,89 @@ describe("its calls", () => {
     ).toBe("error");
   });
 
-  it("finishes with one", async () => {
+  it("shows a Send whose answer never came as one being sent, and reads it", () => {
+    const email = { ...draft().email, body: "Mine" };
+    qc.setQueryData(KEY, draft());
+    sendingMail(qc, "ws_1", draft(), email);
+    const now = qc.getQueryData<MailDraft>(KEY)!;
+    expect(now).toMatchObject({ email, state: { kind: "sending" } });
+    expect(
+      mailDraftQuery(qc, "ws_1", "thr_1", "gmd_1").refetchInterval({
+        state: { data: now },
+      }),
+    ).toBe(2_000);
+  });
+
+  it("finishes with one as its card holds it", async () => {
     call.mockResolvedValueOnce({
       draft: wire({ status: "FOUNDRY_GMAIL_DRAFT_STATUS_DONE" }),
     });
-    await closeMailDraft(qc, "ws_1", draft());
-    expect(call).toHaveBeenCalledWith(`${D}:close`, {});
+    const email = { ...draft().email, body: "Mine" };
+    await closeMailDraft(qc, "ws_1", draft(), email);
+    expect(call).toHaveBeenCalledWith(`${D}:close`, { revision: 2, email });
     expect(tracked).toHaveBeenCalledWith("gmail_draft_closed");
   });
 
-  it("brings a chat's open drafts with a message, the steered one marked", () => {
+  const CHAT = { workspaceId: "ws_1", threadId: "thr_1" },
+    edited = {
+      revision: 2,
+      fields: { ...fieldsOf(draft().email), body: "Mine" },
+    };
+
+  it("brings one Google asks about as its person left it, which is open then", async () => {
+    qc.setQueryData(KEY, draft(ASKING));
+    const [same] = await mailBrought(qc, "ws_1", "thr_1", "usr_1", undefined);
+    mailTaken(qc, "ws_1", "thr_1", [same!]);
+    expect(qc.getQueryData<MailDraft>(KEY)!.state.kind).toBe("asking");
+    keepEdit("usr_1", "gmd_1", CHAT, edited);
+    const [brought] = await mailBrought(qc, "ws_1", "thr_1", "usr_1", {
+      threadId: "thr_1",
+      draftId: "gmd_1",
+      placeholder: "",
+    });
+    expect(brought).toMatchObject({ email: { body: "Mine" }, steer: true });
+    mailTaken(qc, "ws_1", "thr_1", [brought!]);
+    expect(qc.getQueryData<MailDraft>(KEY)).toMatchObject({
+      state: { kind: "open" },
+      email: { body: "Mine" },
+    });
+  });
+
+  it("reads an edited one its card never drew, and brings none unread", async () => {
+    const bring = () => mailBrought(qc, "ws_1", "thr_1", "usr_2", undefined);
+    keepEdit("usr_2", "gmd_1", CHAT, edited);
+    call.mockRejectedValueOnce(new ApiError("away", 503, 14));
+    await expect(bring()).rejects.toThrow("away");
+    call.mockResolvedValueOnce({ draft: wire() });
+    expect(await bring()).toMatchObject([
+      { id: "gmd_1", email: { body: "Mine" } },
+    ]);
+    expect(call).toHaveBeenCalledTimes(2);
+    // Read already, and one that is gone is left out.
+    keepEdit("usr_2", "gmd_2", CHAT, edited);
+    call.mockRejectedValueOnce(new ApiError("not found", 404, 5));
+    expect(await bring()).toHaveLength(1);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it("forgets the edits of drafts that went with a sign-in, and no other", async () => {
+    keepEdit("usr_3", "gmd_1", CHAT, edited);
+    keepEdit("usr_3", "gmd_2", CHAT, edited);
+    keepEdit("usr_3", "gmd_3", { ...CHAT, workspaceId: "ws_2" }, edited);
+    call.mockImplementation((path) =>
+      String(path).endsWith("gmd_2")
+        ? Promise.reject(new ApiError("not found", 404, 5))
+        : Promise.resolve({ draft: wire() }),
+    );
+    await forgetGoneMail(qc, "ws_1", "usr_3");
+    expect(keptOf("usr_3", "ws_1")).toEqual([
+      { id: "gmd_1", threadId: "thr_1" },
+    ]);
+    expect(keptOf("usr_3", "ws_2")).toHaveLength(1);
+    call.mockReset();
+  });
+
+  it("brings a chat's open drafts with a message, the steered one marked", async () => {
     qc.setQueryData(KEY, draft({ before: wire().email }));
     qc.setQueryData([...KEY.slice(0, -1), "gmd_2"], "gone");
     qc.setQueryData(
@@ -630,7 +746,7 @@ describe("its calls", () => {
       ["ws_1", "agent", "gmail-draft", "thr_2", "gmd_4"],
       draft({ id: "gmd_4", threadId: "thr_2" }),
     );
-    const brought = mailBrought(qc, "ws_1", "thr_1", "usr_ada", {
+    const brought = await mailBrought(qc, "ws_1", "thr_1", "usr_ada", {
       threadId: "thr_1",
       draftId: "gmd_1",
       placeholder: "",
@@ -638,7 +754,9 @@ describe("its calls", () => {
     expect(brought).toEqual([
       { id: "gmd_1", revision: 2, email: draft().email, steer: true },
     ]);
-    expect(mailBrought(qc, "ws_1", "thr_1", "usr_ada", undefined)[0]).toEqual({
+    expect(
+      (await mailBrought(qc, "ws_1", "thr_1", "usr_ada", undefined))[0],
+    ).toEqual({
       id: "gmd_1",
       revision: 2,
       email: draft().email,

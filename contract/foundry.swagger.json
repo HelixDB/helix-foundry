@@ -715,7 +715,7 @@
     },
     "/v1/workspaces/{workspaceId}/foundry/agent/gmail-drafts/{id}:close": {
       "post": {
-        "summary": "Ends the draft for good, unsent. One being sent, or over, is answered as\nit stands.",
+        "summary": "Ends the draft for good, unsent. One being sent, or over, is answered as\nit stands. With the email, FAILED_PRECONDITION FOUNDRY_GMAIL_DRAFT_CHANGED\nfor another revision than the draft's now.",
         "operationId": "FoundryService_CloseFoundryGmailDraft",
         "responses": {
           "200": {
@@ -9684,7 +9684,18 @@
       "description": "CancelOntologyGenerationRequest ends a generation that is queued, running\nor waiting for answers, storing no draft, so the ontology may generate\nagain; a running one's turn stops at the worker's next lease renewal. One\nthat ended is FAILED_PRECONDITION. It needs what GenerateOntology needs."
     },
     "FoundryServiceCloseFoundryGmailDraftBody": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The revision the page shows, with email."
+        },
+        "email": {
+          "$ref": "#/definitions/v1FoundryGmailEmail",
+          "description": "The email as the page shows it, which the draft keeps; without it, the\ndraft keeps what it says."
+        }
+      }
     },
     "FoundryServiceCompleteFoundryDocumentUploadBody": {
       "type": "object",
@@ -10446,7 +10457,7 @@
             "type": "object",
             "$ref": "#/definitions/v1FoundryGmailDraftEdit"
           },
-          "description": "The thread's open emails as the caller left them on the page, which are\nkept with the message, so Founder sees and changes those. With text and\nthread_id only, from their person on Foundry's site, at most 3, each draft\nonce. The message then can't wait for a live turn: it is refused\n(FOUNDRY_AGENT_THREAD_BUSY). FAILED_PRECONDITION\nFOUNDRY_GMAIL_DRAFT_CHANGED for another revision than a draft's now, and\nnothing is queued. One no longer open keeps what it says."
+          "description": "The thread's open emails as the caller left them on the page, which are\nkept with the message, so Founder sees and changes those. With text and\nthread_id only, from their person on Foundry's site, at most 3, each draft\nonce. The message then can't wait for a live turn: it is refused\n(FOUNDRY_AGENT_THREAD_BUSY). FAILED_PRECONDITION\nFOUNDRY_GMAIL_DRAFT_CHANGED for another revision than a draft's now, and\nnothing is queued. One Google asks about is open again when its email\nchanged; one that is being sent, or over, keeps what it says."
         }
       },
       "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."
@@ -15746,7 +15757,7 @@
         "revision": {
           "type": "integer",
           "format": "int32",
-          "description": "Up by one at every change of the email."
+          "description": "Up by one at every change of the email, and at a refusal they must read\nbefore they send again (BELOW, GONE)."
         },
         "email": {
           "$ref": "#/definitions/v1FoundryGmailEmail",
@@ -15816,7 +15827,8 @@
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "When what it says last changed; while SENDING, when that Send started."
         }
       },
       "description": "FoundryGmailDraft is an email Founder drafted for a person, whom alone it is\nanswered to. Every text of it is untrusted: Founder's, or from an email."
@@ -15891,7 +15903,7 @@
         "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT"
       ],
       "default": "FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED",
-      "description": "FoundryGmailDraftLineKind is what a line points out.\n\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME: Another address in the thread has the same name.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER: It isn't in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND: A new email's address that Founder found.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD: The person wrote in the thread before, never to it.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME: The person never wrote in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS: Founder read other email, or the workspace, in this chat.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK: A link Founder added.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT: Whether another draft of this chat was sent isn't known."
+      "description": "FoundryGmailDraftLineKind is what a line points out.\n\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_SAME_NAME: Another address in the thread has the same name.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OUTSIDER: It isn't in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FOUND: A new email's address that Founder found.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_NEW_IN_THREAD: The person wrote in the thread before, never to it.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_FIRST_TIME: The person never wrote in the thread.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_OTHER_READS: Founder read other email, or the workspace, in this chat.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_LINK: A link Founder added.\n - FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT: Whether another draft of this chat, or an earlier version of this one,\nwas sent isn't known. With a refusal of GONE, which says so too."
     },
     "v1FoundryGmailDraftQuestion": {
       "type": "object",

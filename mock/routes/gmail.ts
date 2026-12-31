@@ -214,8 +214,14 @@ export const gmailRoutes: MockRoute[] = [
       if (isReply(m)) return m;
       const refused = refusal(m.workspaceId);
       if (refused) return refused.reply;
-      const asks = !!(body as StartFoundryGmailRequest | undefined)?.send;
-      if (asks && !gmailSendOffered(m.workspaceId))
+      const offered = gmailSendOffered(m.workspaceId),
+        send = !!(body as StartFoundryGmailRequest | undefined)?.send,
+        // Again, for someone who allowed it before.
+        asks =
+          send ||
+          (offered &&
+            !!state.signIns.get(keyOf(m.workspaceId, user.id))?.sends);
+      if (send && !offered)
         return foundryPrecondition(
           m.workspaceId,
           "FOUNDRY_GMAIL_SEND_DISABLED",

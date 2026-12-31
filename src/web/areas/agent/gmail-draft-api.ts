@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type {
+  CloseFoundryGmailDraftRequest,
   FoundryGmailDraftEdit,
   FoundryGmailDraftResponse,
   SendFoundryGmailDraftRequest,
@@ -14,12 +15,15 @@ import {
   readMailDraft,
   sendFailure,
   SETTLES_MS,
+  type Email,
   type Kept,
   type MailDraft,
 } from "./gmail-drafts";
 import {
+  forgetEdits,
   keptEdit,
   keptIn,
+  keptOf,
   steeredIn,
   subscribeEdits,
   type Steer,
@@ -128,17 +132,40 @@ export async function sendMailDraft(
   }
 }
 
-/** Finishes with a draft, unsent. */
+/**
+ * Shows a Send whose answer never came, of `email`, as one no one knows the
+ * end of: it is read until the WFE says, and nothing offers to send it again.
+ */
+export function sendingMail(
+  qc: QueryClient,
+  ws: string,
+  d: MailDraft,
+  email: Email,
+) {
+  const next: MailDraft = {
+    ...d,
+    email,
+    state: { kind: "sending" },
+    updatedAt: Date.now(),
+  };
+  qc.setQueryData(keyOf(ws, d.threadId, d.id), next);
+}
+
+/** Finishes with a draft, unsent, as its card holds it. */
 export async function closeMailDraft(
   qc: QueryClient,
   ws: string,
   d: MailDraft,
+  email: Email,
 ): Promise<MailDraft> {
   const next = taken(
     qc,
     ws,
     d.threadId,
-    await api<FoundryGmailDraftResponse>(`${at(ws, d.id)}:close`, {}),
+    await api<FoundryGmailDraftResponse>(`${at(ws, d.id)}:close`, {
+      revision: d.revision,
+      email,
+    } satisfies CloseFoundryGmailDraftRequest),
   );
   qc.setQueryData(keyOf(ws, d.threadId, d.id), next);
   if (next.state.kind === "done") trackEvent("gmail_draft_closed");
@@ -186,19 +213,24 @@ const openMail = (qc: QueryClient, ws: string, threadId: string) =>
 
 /**
  * The emails a message of the chat brings: each open one as its card holds
- * it, so Founder goes on from what its person sees. At most three, as the
- * WFE takes: a chat has no more open.
+ * it, so Founder goes on from what its person sees, one Google asks about
+ * too. An edited one whose card this page hasn't drawn is read first. At most
+ * three, as the WFE takes: a chat has no more open.
  */
-export const mailBrought = (
+export async function mailBrought(
   qc: QueryClient,
   ws: string,
   threadId: string,
   userId: string,
   about: Steer | undefined,
-): FoundryGmailDraftEdit[] => {
+): Promise<FoundryGmailDraftEdit[]> {
+  await Promise.all(
+    keptIn(userId, threadId)
+      .filter(([id]) => !qc.getQueryData(keyOf(ws, threadId, id)))
+      .map(([id]) => qc.fetchQuery(mailDraftQuery(qc, ws, threadId, id))),
+  );
   const kept = new Map(keptIn(userId, threadId));
   return openMail(qc, ws, threadId)
-    .filter((d) => d.state.kind === "open")
     .slice(0, 3)
     .map((d) => ({
       id: d.id,
@@ -206,11 +238,30 @@ export const mailBrought = (
       email: emailIn(d, heldBy(d, kept.get(d.id)).fields),
       ...(about?.draftId === d.id ? { steer: true } : {}),
     }));
-};
+}
+
+/**
+ * Drops the person's edits of drafts that are gone, once a sign-in may have
+ * replaced another account's, whose chats and drafts went with it.
+ */
+export async function forgetGoneMail(
+  qc: QueryClient,
+  ws: string,
+  userId: string,
+) {
+  await Promise.all(
+    keptOf(userId, ws).map(async ({ id, threadId }) => {
+      const read = await qc
+        .fetchQuery({ ...mailDraftQuery(qc, ws, threadId, id), retry: 2 })
+        .catch(() => undefined);
+      if (read === "gone") forgetEdits({ ids: [id] });
+    }),
+  );
+}
 
 /**
  * Shows the emails a message brought as they went, which the WFE keeps now,
- * until each is read again.
+ * until each is read again: another email than Google asks about is open.
  */
 export function mailTaken(
   qc: QueryClient,
@@ -220,7 +271,17 @@ export function mailTaken(
 ) {
   for (const b of brought)
     qc.setQueryData<MailDraftRead>(keyOf(ws, threadId, b.id), (d) =>
-      d && d !== "gone" ? { ...d, before: undefined, email: b.email } : d,
+      d && d !== "gone"
+        ? {
+            ...d,
+            before: undefined,
+            email: b.email,
+            ...(d.state.kind === "asking" &&
+            JSON.stringify(d.email) !== JSON.stringify(b.email)
+              ? { state: { kind: "open" as const } }
+              : {}),
+          }
+        : d,
     );
 }
 

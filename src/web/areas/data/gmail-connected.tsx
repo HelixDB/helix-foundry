@@ -5,6 +5,7 @@ import { LoaderCircle, Mail, TriangleAlert } from "lucide-react";
 import { ButtonLink, EmptyState, Page, PageHeader, useTitle } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { forgetGoneMail } from "../agent/gmail-draft-api";
 import { clearSlackReturn, readSlackReturn } from "../workspace/slack-return";
 import {
   GMAIL_FAILURE_COPY,
@@ -41,7 +42,7 @@ type Phase =
 export function GmailConnectedPage() {
   const navigate = useNavigate(),
     qc = useQueryClient(),
-    { notify } = useWorkspace();
+    { notify, user } = useWorkspace();
   const [kept] = useState(() => {
       const ret = readSlackReturn(tabStorage(), [
           "gmail_connected",
@@ -85,6 +86,10 @@ export function GmailConnectedPage() {
     void finishGmail(ws, { code: ret.code, state: ret.state }).then(
       (view) => {
         qc.setQueryData(gmailQuery(ws).queryKey, view);
+        // Another Google account's sign-in deleted the chats that read the
+        // one before, and the emails drafted in them.
+        forgetChats(qc, ws);
+        void forgetGoneMail(qc, ws, user.id);
         if (back) {
           const to = new URL(back.path, window.location.origin);
           to.searchParams.set("workspace", ws);
@@ -99,9 +104,6 @@ export function GmailConnectedPage() {
           });
           return;
         }
-        // Another Google account's sign-in deleted the chats that read the
-        // one before.
-        forgetChats(qc, ws);
         notify("Founder can read your Gmail now");
         navigate(`${paths.dataGmail()}?workspace=${encodeURIComponent(ws)}`, {
           replace: true,

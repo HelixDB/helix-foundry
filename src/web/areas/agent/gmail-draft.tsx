@@ -45,6 +45,7 @@ import {
   closeMailDraft,
   mailDraftQuery,
   sendMailDraft,
+  sendingMail,
   useKeptEdit,
   type MailDraftRead,
 } from "./gmail-draft-api";
@@ -53,6 +54,7 @@ import {
   ALLOW_ONCE,
   REFUSAL_TEXT,
   SETTLES_MS,
+  askedOf,
   emailIn,
   fieldsOf,
   firstName,
@@ -109,19 +111,21 @@ export default function GmailDraftCard({
   useEffect(() => {
     if (behind) void read.refetch();
   }, [behind, revision]);
-  // Once Founder is done, it waits to be read again.
-  const [stale, setStale] = useState(busy);
+  // Once Founder is done, it waits to be read again, by any read since.
+  const [stale, setStale] = useState(busy),
+    doneAt = useRef(Infinity);
   if (busy && !stale) setStale(true);
   useEffect(() => {
     if (busy || !stale) return;
-    let current = true;
-    void read.refetch().then((r) => {
-      if (current && !r.isError) setStale(false);
-    });
+    doneAt.current = Date.now();
+    void read.refetch();
     return () => {
-      current = false;
+      doneAt.current = Infinity;
     };
   }, [busy, stale]);
+  useEffect(() => {
+    if (read.dataUpdatedAt >= doneAt.current) setStale(false);
+  }, [read.dataUpdatedAt]);
   const settled =
     d === "gone" || d?.state.kind === "sent" || d?.state.kind === "done";
   useEffect(() => {
@@ -159,15 +163,21 @@ export default function GmailDraftCard({
       key={user.id}
       draft={d}
       working={busy || stale || behind}
-      unread={!busy && stale && read.isError}
-      reread={async () => (await read.refetch()).data}
+      unread={!busy && (stale || behind) && read.isError}
+      reread={async () => {
+        const r = await read.refetch();
+        return r.isError ? undefined : r.data;
+      }}
       onNavigate={onNavigate}
     />
   );
 }
 
-/** What stands in the way of the last press, over the buttons. */
-type Problem = { text: string } | null;
+/**
+ * What stands in the way of the last press, over the buttons; `yields` to why
+ * the draft itself says nothing was sent, once that is read.
+ */
+type Problem = { text: string; yields?: boolean } | null;
 
 function Card({
   draft: d,
@@ -181,6 +191,7 @@ function Card({
   working: boolean;
   // It couldn't be read again since.
   unread: boolean;
+  // Undefined when it couldn't be.
   reread: () => Promise<MailDraftRead | undefined>;
   onNavigate?: () => void;
 }) {
@@ -189,9 +200,8 @@ function Card({
     location = useLocation(),
     preview = usePreview(),
     mayEdit = useAreaAccess("founder") === "edit";
-  const held = heldBy(d, useKeptEdit(user.id, d.id)),
-    { fields } = held,
-    email = emailIn(d, fields);
+  const kept = useKeptEdit(user.id, d.id),
+    held = heldBy(d, kept);
   // Back from Google, which wasn't asked to let Foundry send.
   const back = (location.state as Partial<GmailBackState> | null)?.gmailDraft,
     unticked = back?.id === d.id && !back.sends && d.sending !== "ready";
@@ -217,10 +227,8 @@ function Card({
   }, []);
 
   const { state } = d;
-  const asking =
-    state.kind === "asking" && state.question.id !== editing
-      ? state.question
-      : null;
+  const question = askedOf(d, kept),
+    asking = question?.id === editing ? null : question;
   const open = state.kind === "open" || state.kind === "asking";
   const view = asking
     ? "asking"
@@ -229,6 +237,10 @@ function Card({
       : open
         ? "open"
         : state.kind;
+  // While Google asks, and once it is sent, it is the email that goes,
+  // whatever this tab holds: a yes sends that one.
+  const fields = asking || !open ? fieldsOf(d.email) : held.fields,
+    email = emailIn(d, fields);
   // The button pressed is gone with what it was pressed on: the card keeps
   // the focus, so a keyboard goes on from here.
   useLayoutEffect(() => {
@@ -280,16 +292,17 @@ function Card({
         refused = e instanceof ApiError && e.status < 500;
       // Whatever became of it, what is there now says: a Send that didn't
       // answer may have gone, so it is read until it can be, never sent again.
-      let now = await reread();
-      if (!refused)
-        while (!now) {
-          await new Promise((r) => setTimeout(r, 2_000));
-          now = await reread();
-        }
+      const now = await reread();
+      if (!now && !refused)
+        sendingMail(qc, ws, d, "email" in what ? what.email : d.email);
+      // Its question can't be answered any more: back to the email.
+      if (why === "question_closed" && "answer" in what)
+        setEditing(what.answer.questionId);
       setPending(null);
       if (why === "needs_permission" || why === "needs_sign_in")
         setToGoogle(true);
-      else if (!now || (now !== "gone" && now.state.kind === "open"))
+      // Shown once it can be sent again.
+      else
         setProblem({
           text:
             why === "changed"
@@ -299,6 +312,7 @@ function Card({
                 : why === "off"
                   ? "Foundry doesn’t send email in this workspace now. Nothing was sent."
                   : `${errorText(e)}${refused ? " Nothing was sent." : ""}`,
+          yields: !refused || why === "changed",
         });
     }
   };
@@ -307,9 +321,14 @@ function Card({
     setPending("close");
     setProblem(null);
     try {
-      await closeMailDraft(qc, ws, d);
+      await closeMailDraft(qc, ws, d, email);
     } catch (e) {
-      setProblem({ text: errorText(e) });
+      setProblem({
+        text:
+          sendFailure(e) === "changed"
+            ? "This email changed since you read it. Read it again, then press Done."
+            : errorText(e),
+      });
       void reread();
     } finally {
       setPending(null);
@@ -364,7 +383,7 @@ function Card({
       </Frame>
     );
 
-  const said = mailLines(d, email),
+  const lines = mailLines(d, email),
     locked = working || !mayEdit || view !== "open" || !!pending,
     // An unanswered question of Google's may have been led by the email.
     why = d.why && state.kind !== "asking" ? d.why : "",
@@ -387,7 +406,12 @@ function Card({
       state.kind === "open" && (!held.edited || state.refusal === "cleaned")
         ? state.refusal
         : undefined,
-    trouble = problem?.text ?? (refusal ? REFUSAL_TEXT[refusal] : "");
+    said = refusal ? REFUSAL_TEXT[refusal] : "",
+    trouble = problem?.yields ? said || problem.text : (problem?.text ?? said),
+    // The refusal says itself that it may have been sent.
+    checks = lines.email.filter(
+      (l) => l.about.kind !== "maybe_sent" || trouble !== REFUSAL_TEXT.gone,
+    );
   return (
     <Frame title={title} ref={article} ruled>
       {why && !asking && <p className="ag-mail-why">{why}</p>}
@@ -437,7 +461,7 @@ function Card({
             onChange={(subject) => set({ subject })}
           />
         )}
-        <Lines lines={said.recipients} />
+        <Lines lines={lines.recipients} />
       </div>
       <Body
         value={fields.body}
@@ -458,14 +482,14 @@ function Card({
           <p>{d.below}</p>
         </details>
       )}
-      <Lines lines={said.email} />
+      <Lines lines={checks} />
       {blanks.length > 0 && !locked && (
         <p className="ag-mail-note">
           Fill in {someOf(blanks)} before you send.
         </p>
       )}
       {wrong?.shown && !locked && <p className="ag-mail-wrong">{wrong.why}</p>}
-      {trouble && view === "open" && !toGoogle && (
+      {trouble && (view === "open" || asking) && !toGoogle && (
         <p className="ag-mail-wrong" role="alert">
           {trouble}
         </p>
@@ -481,6 +505,12 @@ function Card({
         ) : (
           <Unsettled draft={d} reread={reread} onNavigate={onNavigate} />
         )
+      ) : toGoogle ? (
+        <ToGoogle
+          draft={d}
+          onNavigate={onNavigate}
+          onCancel={() => setToGoogle(false)}
+        />
       ) : asking ? (
         <Asks
           question={asking}
@@ -494,12 +524,6 @@ function Card({
             pressed.current = true;
             setEditing(asking.id);
           }}
-        />
-      ) : toGoogle ? (
-        <ToGoogle
-          draft={d}
-          onNavigate={onNavigate}
-          onCancel={() => setToGoogle(false)}
         />
       ) : (
         <>

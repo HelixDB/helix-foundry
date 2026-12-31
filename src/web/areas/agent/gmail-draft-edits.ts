@@ -92,6 +92,15 @@ export const keptEdit = (userId: string, id: string): Kept | undefined =>
 export const keptIn = (userId: string, threadId: string): [string, Kept][] =>
   Object.entries(of(userId)).filter(([, e]) => e.threadId === threadId);
 
+/** Each draft of a workspace with an unsent edit, and its chat. */
+export const keptOf = (
+  userId: string,
+  workspaceId: string,
+): { id: string; threadId: string }[] =>
+  Object.entries(of(userId)).flatMap(([id, e]) =>
+    e.workspaceId === workspaceId ? [{ id, threadId: e.threadId }] : [],
+  );
+
 /** Keeps the person's edit of a draft, in place of any before. */
 export function keepEdit(
   userId: string,

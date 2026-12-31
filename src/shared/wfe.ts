@@ -9552,7 +9552,7 @@ export type FoundryGmailDraftRefusal =
  * the thread shares its name with, one that isn't in the thread, one Founder
  * found for a new email, one the person never wrote to in a thread they wrote
  * in, or in one they never did; what else Founder read; a link Founder added;
- * another draft that may have been sent.
+ * an earlier version, of this draft or another of the chat, may have been sent.
  */
 export type FoundryGmailDraftLineKind =
   | "FOUNDRY_GMAIL_DRAFT_LINE_KIND_UNSPECIFIED"
@@ -9616,7 +9616,8 @@ export type FoundryGmailDraft = {
   threadId?: string;
   turnId?: string;
   status?: FoundryGmailDraftStatus;
-  // Up by one at every change of the email.
+  // Up by one at every change of the email, and once a Send found something
+  // to read before another (BELOW, GONE).
   revision?: number;
   // Without a body once sent.
   email?: FoundryGmailEmail;
@@ -9645,6 +9646,7 @@ export type FoundryGmailDraft = {
   draftsUrl?: string;
   sentUrl?: string;
   threadUrl?: string;
+  // Its email's last change; while SENDING, when that Send began.
   updatedAt?: string | null;
 };
 
@@ -9662,6 +9664,16 @@ export type SendFoundryGmailDraftRequest = { revision: number } & (
   | { email: Required<FoundryGmailEmail> }
   | { answer: { questionId: string; value: string } }
 );
+
+/**
+ * FoundryServiceCloseFoundryGmailDraftBody: the revision shown and the email
+ * as the page shows it, which the closed draft keeps.
+ * FOUNDRY_GMAIL_DRAFT_CHANGED on another revision.
+ */
+export type CloseFoundryGmailDraftRequest = {
+  revision: number;
+  email: Required<FoundryGmailEmail>;
+};
 
 /** v1FoundryGmailDraftEdit: an open draft as its person left it, which a message brings. */
 export type FoundryGmailDraftEdit = {

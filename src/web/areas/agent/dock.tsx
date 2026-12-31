@@ -2217,14 +2217,14 @@ function FounderComposer({
       setText("");
     } else setPending(true);
     setError(null);
-    // The emails Founder drafted here, as their cards hold them now. A queued
-    // message brings none: they wait on the page until Founder is done.
-    const brought =
-        threadId && !queued
-          ? mailBrought(qc, ws, threadId, user.id, steered)
-          : [],
-      held = new Map(keptIn(user.id, threadId));
+    let brought: Awaited<ReturnType<typeof mailBrought>> = [];
     try {
+      // The emails Founder drafted here, as their cards hold them now. A
+      // queued message brings none: they wait on the page until Founder is
+      // done.
+      if (threadId && !queued)
+        brought = await mailBrought(qc, ws, threadId, user.id, steered);
+      const held = new Map(keptIn(user.id, threadId));
       const r = await sendAgentMessage(
         ws,
         {

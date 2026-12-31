@@ -159,6 +159,18 @@ describe("Founder drafting", () => {
     expect(googleDrafts()).toEqual([]);
   });
 
+  it("asks for sending again of someone who allowed it, only while it is offered", async () => {
+    await connect();
+    const scope = async () => {
+      const { status, body } = await call("POST", `${G}:start`, {});
+      expect(status).toBe(200);
+      return new URL(body.authorizeUrl).searchParams.get("scope")!.split(" ");
+    };
+    expect(await scope()).toHaveLength(4);
+    knobs.gmailSend = false;
+    expect(await scope()).toHaveLength(3);
+  });
+
   it("drafts only where it is offered", async () => {
     knobs.gmailSend = false;
     expect(reason(await call("POST", `${G}:start`, { send: true }))).toBe(
@@ -264,6 +276,76 @@ describe("Founder drafting", () => {
       ],
     });
     expect(only).toEqual([id]);
+  });
+
+  it("changes one Google asks about, which is open then, and counts it", async () => {
+    await connect();
+    const { threadId, drafts } = await ask(REPLY),
+      id = drafts[0]!;
+    knobs.gmailSendOutcome = "asks";
+    const asking = (await press(await read(id))).body.draft,
+      bring = (email: FoundryGmailEmail) => ({
+        threadId,
+        gmailDrafts: [{ id, revision: asking.revision, email, steer: true }],
+      });
+    // Brought as it is, another draft of the chat leaves its question.
+    const other = await ask("Email dana@newco.example about the kickoff", {
+      threadId,
+      gmailDrafts: [{ id, revision: asking.revision, email: asking.email }],
+    });
+    expect(other.drafts).not.toContain(id);
+    expect((await read(id)).question!.id).toBe(asking.question.id);
+    // With its person's own words, Founder goes on from those.
+    const body = "Hi Maya,\n\nMine.\n\nAda";
+    expect(
+      (await ask("Copy their billing team", bring({ ...asking.email, body })))
+        .drafts,
+    ).toEqual([id]);
+    const now = await read(id);
+    expect(now).toMatchObject({
+      status: "FOUNDRY_GMAIL_DRAFT_STATUS_OPEN",
+      before: { body },
+      email: { cc: ["billing@supplier.example.com"] },
+    });
+    expect(now.question).toBeUndefined();
+    expect(reason(await answer(asking, "ALLOW_ONCE"))).toBe(
+      "FOUNDRY_GMAIL_DRAFT_CHANGED",
+    );
+    // Asking, and being sent, each still takes one of the three places.
+    await press(now);
+    knobs.gmailSendOutcome = "lost";
+    await press(await read(other.drafts[0]!));
+    const email = (who: string) =>
+      ask(`Email ${who}@newco.example about the kickoff`, { threadId });
+    expect((await email("sam")).drafts).toHaveLength(1);
+    expect((await email("kim")).drafts).toEqual([]);
+    expect(sentMail()).toHaveLength(1);
+  });
+
+  it("keeps what it wrote its own, wherever the address or link comes back from", async () => {
+    await connect();
+    const { threadId, drafts } = await ask("Email Dana about the kickoff"),
+      id = drafts[0]!,
+      FOUND = "dana@partner.example.com",
+      first = await read(id),
+      bring = async (to: string[]) => {
+        const d = await read(id);
+        return {
+          threadId,
+          gmailDrafts: [
+            { id, revision: d.revision, email: { ...d.email, to } },
+          ],
+        };
+      };
+    // Their person takes it out, and Founder writes twice since.
+    await ask("shorter", await bring(["sam@newco.example"]));
+    await ask("Put a link in", await bring(["sam@newco.example"]));
+    const back = { ...(await read(id)), email: first.email };
+    knobs.gmailSendOutcome = "blocked";
+    const d = (await press(back)).body.draft as FoundryGmailDraft;
+    expect(d.lines!.map((l) => l.address ?? l.host)).toEqual(
+      expect.arrayContaining([FOUND, "supplier-portal.example.net"]),
+    );
   });
 
   it("takes drafts only with a message to their own free chat", async () => {
@@ -480,6 +562,42 @@ describe("a Send", () => {
     expect(sentMail()).toHaveLength(1);
   });
 
+  it("says a copy that is gone may have been sent, through every change", async () => {
+    await connect();
+    const d = await drafted();
+    knobs.gmailSendOutcome = "gone";
+    const gone = (await press(d)).body.draft as FoundryGmailDraft;
+    expect(gone.refusal).toBe("FOUNDRY_GMAIL_DRAFT_REFUSAL_GONE");
+    const maybe = (x: FoundryGmailDraft) =>
+      x.lines!.some(
+        (l) => l.kind === "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT",
+      );
+    expect(maybe(gone)).toBe(true);
+    // A page that hasn't read that sends nothing.
+    expect(reason(await press(d))).toBe("FOUNDRY_GMAIL_DRAFT_CHANGED");
+    await ask("shorter", { threadId: d.threadId });
+    const shorter = await read(d.id!);
+    expect(shorter.refusal).toBeUndefined();
+    expect(maybe(shorter)).toBe(true);
+    expect(sentMail()).toEqual([]);
+  });
+
+  it("is kept 30 days from its last change, which no message or refusal is", async () => {
+    await connect();
+    const d = await drafted();
+    later(1_000);
+    await ask("What do I have?", {
+      threadId: d.threadId,
+      gmailDrafts: [{ id: d.id, revision: d.revision, email: d.email }],
+    });
+    knobs.gmailSendOutcome = "blocked";
+    const blocked = (await press(d)).body.draft;
+    expect(blocked.updatedAt).toBe(d.updatedAt);
+    expect((await press(d, { body: "Mine" })).body.draft.updatedAt).not.toBe(
+      d.updatedAt,
+    );
+  });
+
   it("shows what Gmail adds below before it sends it", async () => {
     await connect();
     knobs.gmailKeepsQuote = true;
@@ -491,18 +609,27 @@ describe("a Send", () => {
       copies: true,
     });
     expect(sentMail()).toEqual([]);
+    // A page that hasn't shown it sends nothing.
+    expect(reason(await press(d))).toBe("FOUNDRY_GMAIL_DRAFT_CHANGED");
     await press(shown);
     expect(sentMail()).toEqual([
       expect.objectContaining({ below: shown.below }),
     ]);
   });
 
-  it("is finished with, unsent, for good", async () => {
+  it("is finished with, unsent, for good, as its person left it", async () => {
     await connect();
-    const d = await drafted();
-    expect((await call("POST", `${at(d.id!)}:close`)).body.draft.status).toBe(
-      "FOUNDRY_GMAIL_DRAFT_STATUS_DONE",
+    const d = await drafted(),
+      email = { ...d.email, body: "Mine" },
+      close = (revision: number) =>
+        call("POST", `${at(d.id!)}:close`, { revision, email });
+    expect(reason(await close(d.revision! + 1))).toBe(
+      "FOUNDRY_GMAIL_DRAFT_CHANGED",
     );
+    expect((await close(d.revision!)).body.draft).toMatchObject({
+      status: "FOUNDRY_GMAIL_DRAFT_STATUS_DONE",
+      email: { body: "Mine" },
+    });
     expect((await press(d)).body.draft.status).toBe(
       "FOUNDRY_GMAIL_DRAFT_STATUS_DONE",
     );

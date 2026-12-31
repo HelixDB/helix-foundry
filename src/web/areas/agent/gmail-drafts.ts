@@ -61,6 +61,8 @@ export type MailLine = {
   warning: boolean;
   about:
     | { kind: "email" }
+    // An earlier version of it may have been sent.
+    | { kind: "maybe_sent" }
     | { kind: "address"; address: string }
     | { kind: "host"; host: string };
 };
@@ -171,7 +173,9 @@ export function readMailDraft(
                 ? { kind: "address", address: l.address }
                 : l.host
                   ? { kind: "host", host: l.host }
-                  : { kind: "email" },
+                  : l.kind === "FOUNDRY_GMAIL_DRAFT_LINE_KIND_MAYBE_SENT"
+                    ? { kind: "maybe_sent" }
+                    : { kind: "email" },
             },
           ]
         : [],
@@ -352,6 +356,26 @@ export function unsendable(
  */
 export type Kept = { revision: number; fields: Fields; mine?: Fields };
 
+/**
+ * Google's question as the card may ask it: of the email it was sent as,
+ * which is the one a yes sends. While the person's edits since differ from
+ * that, the card holds theirs in its place, to be sent anew.
+ *
+ * @example
+ * // An unsent edit of the revision Google asks about:
+ * askedOf(asking, { revision: asking.revision, fields: edited }); // null
+ */
+export function askedOf(
+  d: MailDraft,
+  kept: Kept | undefined,
+): MailQuestion | null {
+  if (d.state.kind !== "asking") return null;
+  const now = emailIn(d, heldBy(d, kept).fields);
+  return JSON.stringify(now) === JSON.stringify(emailIn(d, fieldsOf(d.email)))
+    ? d.state.question
+    : null;
+}
+
 /** What the card holds: its fields, whether edited, and the person's own version if Founder changed it. */
 export function heldBy(
   d: MailDraft,
@@ -405,6 +429,7 @@ export function mailLines(
     email: d.lines.filter(
       ({ about }) =>
         about.kind === "email" ||
+        about.kind === "maybe_sent" ||
         (about.kind === "host" && holdsHost(e.body, about.host)),
     ),
   };

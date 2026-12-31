@@ -126,7 +126,7 @@ const OWN_PROVIDER =
   "Your workspace uses its own AI provider, which could keep your email. Founder reads Gmail only on Helix’s.";
 
 /** Leaves for Google's page, or says why it can't. */
-function Connect({ label, send }: { label: string; send?: boolean }) {
+function Connect({ label }: { label: string }) {
   const { id } = useWorkspace();
   const [starting, setStarting] = useState(false),
     [error, setError] = useState("");
@@ -139,9 +139,7 @@ function Connect({ label, send }: { label: string; send?: boolean }) {
           setStarting(true);
           setError("");
           try {
-            window.location.assign(
-              await startGmail(id, tabStorage(), { send }),
-            );
+            window.location.assign(await startGmail(id, tabStorage()));
           } catch (e) {
             gmailFailed(gmailFailure(e));
             setError(errorText(e));
@@ -217,8 +215,8 @@ function Kept({ view }: { view: Extract<GmailView, { kind: "kept" }> }) {
             Signing in to another Google account deletes the chats that read
             this one.
           </p>
-          {/* It asks for sending if they had allowed it. */}
-          <Connect label="Sign in again" send={view.sends} />
+          {/* The WFE asks for sending too if they had allowed it. */}
+          <Connect label="Sign in again" />
         </>
       )}
       {confirm && (

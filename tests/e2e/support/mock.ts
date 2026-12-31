@@ -416,6 +416,7 @@ export const mock = {
       | "sent"
       | "lost"
       | "lost_unsent"
+      | "gone"
       | "away"
       | "blocked"
       | "limit"

@@ -426,3 +426,178 @@ test("two replies are two cards, each sent alone, in the dock and on a phone", a
   await shots(page, "phone-sent");
   expect((await mock.gmail()).sent).toHaveLength(2);
 });
+
+const kept = (page: Page) =>
+  page.evaluate(() => sessionStorage.getItem("foundry.gmail.drafts.v1"));
+
+test("a yes to Google is only to the email shown: one edited since goes anew, or to Founder", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY),
+    mine = "Hi Maya,\n\nYes to last year's rate. Send it over.\n\nAda",
+    asks = card.getByRole("button", { name: "Allow once" });
+  await allowSending(page, card);
+  await mock.configure({ gmailSendOutcome: "asks" });
+  await send(card).click();
+  await card.getByRole("button", { name: "Edit again" }).click();
+  await body(card).fill(mine);
+  // Google's question is of the email before the edit, whatever is reloaded.
+  await page.reload();
+  await expect(body(card)).toHaveValue(mine);
+  await expect(send(card)).toBeEnabled();
+  await expect(asks).toHaveCount(0);
+  // Founder goes on from the edit, and the question is closed.
+  await card.getByRole("button", { name: "Steer" }).click();
+  await say(page, "make it shorter");
+  await expect(card).toContainText("Founder changed the text.");
+  await expect(body(card)).toHaveValue(
+    "Hi Maya,\n\nYes to last year's rate.\n\nAda",
+  );
+  await expect(asks).toHaveCount(0);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect(body(card)).toHaveValue(mine);
+  expect((await mock.gmail()).sent).toEqual([]);
+  await send(card).click();
+  await expect(body(card)).toHaveValue(mine);
+  await asks.click();
+  await expect(card).toContainText("Sent to");
+  expect((await mock.gmail()).sent).toMatchObject([{ body: mine }]);
+});
+
+test("an answer to Google that is refused says why, and what to do", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY),
+    yes = card.getByRole("button", { name: "Allow once" });
+  await allowSending(page, card);
+  await mock.configure({ gmailSendOutcome: "asks" });
+  await send(card).click();
+  const refuse = (reason: string) =>
+    page.route("**/gmail-drafts/*:send", (route) =>
+      route.fulfill({
+        status: 400,
+        json: { code: 9, message: "refused", details: [{ reason }] },
+      }),
+    );
+  await refuse("FOUNDRY_GMAIL_NEEDS_SENDING");
+  await yes.click();
+  await expect(card).toContainText("Google needs your OK first");
+  await expect(yes).toHaveCount(0);
+  await card.getByRole("button", { name: "Not now" }).click();
+  await page.unrouteAll();
+
+  await refuse("FOUNDRY_GMAIL_QUESTION_CLOSED");
+  await yes.click();
+  await expect(card.getByRole("alert")).toHaveText(
+    "Google’s question ran out. Press Send again. Nothing was sent.",
+  );
+  await page.unrouteAll();
+  await send(card).click();
+  await expect(yes).toBeEnabled();
+
+  await mock.configure({ gmailSend: false });
+  await yes.click();
+  await expect(card.getByRole("alert")).toHaveText(
+    "Foundry doesn’t send email in this workspace now. Nothing was sent.",
+  );
+  expect((await mock.gmail()).sent).toEqual([]);
+});
+
+test("a card that couldn't be read is read again, and a Send with no answer is never offered twice", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY),
+    reads = /\/gmail-drafts\/[^/:]+$/,
+    sends = /\/gmail-drafts\/[^/:]+:send$/;
+  await allowSending(page, card);
+  await page.route(reads, (route) => route.abort());
+  await say(page, "Hello");
+  await expect(card).toContainText("This email couldn’t be read again.");
+  await expect(send(card)).toBeDisabled();
+  await page.unroute(reads);
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(send(card)).toBeEnabled();
+  await expect(card).not.toContainText("Founder is working on this chat.");
+
+  // It never got there: once it can be read, it is as it was.
+  const mine = "Hi Maya,\n\nGo ahead.\n\nAda";
+  await body(card).fill(mine);
+  await page.route(reads, (route) => route.abort());
+  await page.route(sends, (route) => route.abort());
+  await send(card).click();
+  await expect(card).toContainText("Checking with Google whether");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(body(card)).toHaveValue(mine);
+  await page.unroute(reads);
+  await expect(send(card)).toBeEnabled();
+  await expect(body(card)).toHaveValue(mine);
+  await page.unroute(sends);
+  expect((await mock.gmail()).sent).toEqual([]);
+
+  // It did, and only its answer was lost: it says it was sent.
+  await page.route(reads, (route) => route.abort());
+  await page.route(sends, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await send(card).click();
+  await expect(card).toContainText("Checking with Google whether");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await page.unroute(reads);
+  await expect(card).toContainText("Sent to");
+  expect((await mock.gmail()).sent).toMatchObject([{ body: mine }]);
+});
+
+test("a copy gone from Gmail is said to be maybe sent until it is sent, and Done keeps the words on the card", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await start(page);
+  const card = await drafted(page, REPLY),
+    maybe = "An earlier version may already have been sent.";
+  await allowSending(page, card);
+  await mock.configure({ gmailSendOutcome: "gone" });
+  await send(card).click();
+  await expect(card).toContainText("Check your Sent mail before you press");
+  await expect(card).not.toContainText(maybe);
+  await shots(page, "gone", card);
+  const mine = "Hi Maya,\n\nMy own words.\n\nAda";
+  await body(card).fill(mine);
+  await expect(card).toContainText(maybe);
+  await shots(page, "maybe-sent", card);
+  await page.reload();
+  await expect(card).toContainText(maybe);
+
+  await card.getByRole("button", { name: "Done" }).click();
+  await card.getByRole("button", { name: /^Copy text/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(mine);
+  expect((await mock.gmail()).sent).toEqual([]);
+});
+
+test("signing in again only to read works with sending off, and another account's edits go", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY);
+  await allowSending(page, card);
+  await body(card).fill("Hi Maya,\n\nNot yet.");
+  expect(await kept(page)).toContain("Not yet.");
+  await mock.configure({ gmailSend: false, gmailRevoked: true });
+  await say(page, "Search my email for the renewal");
+  await expect(log(page)).toContainText("Google ended your sign-in");
+  await page.goto("/data/gmail");
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await page.waitForURL(/\/mock\/google\/authorize\?/);
+  await page
+    .getByRole("textbox", { name: "Google account" })
+    .fill("ada.other@example.com");
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page).toHaveURL(/\/data\/gmail$/);
+  await expect.poll(() => kept(page)).toBeNull();
+});

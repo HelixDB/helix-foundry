@@ -1,4 +1,5 @@
 import type {
+  CloseFoundryGmailDraftRequest,
   FoundryGmailDraft,
   FoundryGmailDraftEdit,
   FoundryGmailDraftLine,
@@ -33,13 +34,15 @@ import {
 // "asks_draft", before it is saved, each until they always allow it; "lost" and
 // "lost_unsent", once, a Send whose answer never comes, which left or didn't,
 // and which a read settles after `gmailCheckMs` (2 minutes, which the draft's
-// time says it is whatever the knob). `gmailKeepsQuote: true` has Gmail put the
-// email a reply answers under it, which is shown before anything is sent.
+// time says it is whatever the knob); "gone", once, finds its copy in their
+// Gmail gone. `gmailKeepsQuote: true` has Gmail put the email a reply answers
+// under it, which is shown before anything is sent.
 
 export type MailSendOutcome =
   | "sent"
   | "lost"
   | "lost_unsent"
+  | "gone"
   | "away"
   | "blocked"
   | "limit"
@@ -80,6 +83,10 @@ export type StoredMailDraft = {
   before: Email | null;
   // The addresses its person put on its card.
   typed: string[];
+  // Every address, and every host linked to, Founder ever put in it.
+  wrote: { addresses: string[]; hosts: string[] };
+  // A copy of it left their Gmail drafts, sent or deleted.
+  maybeSent: boolean;
   // Its copy in their Gmail, by id, and that an earlier one may be there.
   google: string;
   copies: boolean;
@@ -138,15 +145,18 @@ const clean = (s: string) =>
 
 // ---------------------------------------------------------------- Founder's
 
-/** The open drafts of a chat, oldest first. */
+/**
+ * The open drafts of a chat, oldest first: one Google asks about is, until
+ * its person answers.
+ */
 export const openDrafts = (threadId: string): readonly StoredMailDraft[] =>
-  state.drafts.filter(
-    (d) => d.threadId === threadId && d.state.kind === "OPEN",
-  );
+  state.drafts.filter((d) => d.threadId === threadId && isOpen(d));
+const isOpen = (d: StoredMailDraft) =>
+  d.state.kind === "OPEN" || d.state.kind === "ASKING";
 
 /**
  * Founder's tool: the open draft `at.id` changed, else a new one of that id;
- * undefined once three are open.
+ * undefined once three aren't sent or closed.
  */
 export function writeDraft(
   at: Pick<
@@ -163,7 +173,18 @@ export function writeDraft(
   email: Email,
 ): { draft_id: string; revision: number } | undefined {
   const now = Date.now(),
-    held = openDrafts(at.threadId).find((x) => x.id === at.id);
+    held = openDrafts(at.threadId).find((x) => x.id === at.id),
+    wrote = {
+      addresses: [
+        ...new Set([
+          ...(held?.wrote.addresses ?? []),
+          ...lower(recipients(email)),
+        ]),
+      ],
+      hosts: [
+        ...new Set([...(held?.wrote.hosts ?? []), ...hostsIn(email.body)]),
+      ],
+    };
   if (held) {
     const d = held;
     // What its person had, until they answer it, however often Founder does.
@@ -174,12 +195,19 @@ export function writeDraft(
       revision: d.revision + 1,
       turnId: at.turnId,
       why: at.why,
+      wrote,
       state: { kind: "OPEN" },
       updatedAt: now,
     } satisfies Partial<StoredMailDraft>);
     return { draft_id: d.id, revision: d.revision };
   }
-  if (openDrafts(at.threadId).length >= MAX_OPEN) return undefined;
+  if (
+    state.drafts.filter(
+      (x) =>
+        x.threadId === at.threadId && (isOpen(x) || x.state.kind === "SENDING"),
+    ).length >= MAX_OPEN
+  )
+    return undefined;
   const d: StoredMailDraft = {
     ...at,
     revision: 1,
@@ -187,6 +215,8 @@ export function writeDraft(
     below: "",
     before: null,
     typed: [],
+    wrote,
+    maybeSent: false,
     google: "",
     copies: false,
     state: { kind: "OPEN" },
@@ -202,12 +232,20 @@ const changed = (d: StoredMailDraft, email: Email) =>
     ? { email }
     : { email, google: "", copies: d.copies || !!d.google };
 
-/** `d` once its person sent `email` with a message or a Send (gmaildraft.Took). */
+/**
+ * `d`, open, once its person sent `email` with a message, a Send or Done
+ * (gmaildraft.Took): what Founder wrote stays Founder's, and another email is
+ * open, with nothing asked or said of it.
+ */
 function took(d: StoredMailDraft, email: Email) {
-  const ours = lower([
-    ...recipients(d.email),
-    ...(d.before ? recipients(d.before) : []),
-  ]);
+  const ours = [
+      ...d.wrote.addresses,
+      ...lower([
+        ...recipients(d.email),
+        ...(d.before ? recipients(d.before) : []),
+      ]),
+    ],
+    another = !same(d.email, email);
   Object.assign(d, {
     typed: [
       ...new Set([
@@ -216,9 +254,12 @@ function took(d: StoredMailDraft, email: Email) {
       ]),
     ],
     before: null,
-    revision: d.revision + (same(d.email, email) ? 0 : 1),
     ...changed(d, email),
-    updatedAt: Date.now(),
+    ...(another && {
+      revision: d.revision + 1,
+      state: { kind: "OPEN" },
+      updatedAt: Date.now(),
+    }),
   } satisfies Partial<StoredMailDraft>);
 }
 
@@ -258,17 +299,17 @@ export function bringDrafts(
         x.threadId === threadId,
     );
     if (!d) return fail("NOT_FOUND", "email draft not found");
-    if (d.state.kind !== "OPEN") continue;
+    if (!isOpen(d)) continue;
     if (d.revision !== e.revision) return stale(workspaceId);
     saves.push([d, emailOf(d, e.email)]);
   }
   return { save: () => saves.forEach(([d, email]) => took(d, email)) };
 }
-const stale = (ws: string) =>
+const stale = (ws: string, then = "press Send") =>
   foundryPrecondition(
     ws,
     "FOUNDRY_GMAIL_DRAFT_CHANGED",
-    "the email changed since you read it: read it again, then press Send",
+    `the email changed since you read it: read it again, then ${then}`,
   );
 
 // ----------------------------------------------------------------- a Send
@@ -316,9 +357,20 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
       };
     },
     wants = (tool: Tool) =>
-      allowed !== tool && !gmailAllowed.has(`${address} ${tool}`);
-  d.updatedAt = Date.now();
+      allowed !== tool && !gmailAllowed.has(`${address} ${tool}`),
+    // Its person is to read this before another Send: another revision.
+    reads = (refusal: "BELOW" | "GONE") => {
+      d.revision++;
+      open(refusal);
+    };
   if (outcome === "away") return open("AWAY");
+  if (outcome === "gone") {
+    delete knobs.gmailSendOutcome;
+    state.google.delete(d.google);
+    d.google = "";
+    d.maybeSent = true;
+    return reads("GONE");
+  }
   if (!d.google) {
     if (outcome === "asks_draft" && wants("create_draft"))
       return asks("create_draft");
@@ -329,7 +381,8 @@ function carryOn(d: StoredMailDraft, address: string, allowed?: Tool) {
     const quote = `On Monday, ${d.answers.people[0]!.name} wrote:\n\n${d.answers.text}\n\nSee https://${d.answers.from.split("@")[1]}/renewals`;
     if (d.below !== quote) {
       d.below = quote;
-      return open("BELOW");
+      d.updatedAt = Date.now();
+      return reads("BELOW");
     }
     state.google.get(d.google)!.below = quote;
   }
@@ -355,6 +408,7 @@ function sent(d: StoredMailDraft, threadUrl: string) {
   Object.assign(d, {
     state: { kind: "SENT", threadUrl },
     google: "",
+    maybeSent: false,
     why: "",
     below: "",
     before: null,
@@ -369,6 +423,8 @@ function linesOf(
   own: string,
   { words, read, workspace }: MailChat,
 ): FoundryGmailDraftLine[] {
+  // One of its addresses or links shows only while the card holds it, so what
+  // Founder once wrote counts too: Undo may bring it back.
   const versions = [d.email, ...(d.before ? [d.before] : [])],
     typed = new Set([...d.typed, ...typedIn(words), own]),
     known = hostsIn(words.join("\n")),
@@ -382,7 +438,11 @@ function linesOf(
       ...(workspace ? ["workspace data"] : []),
     ],
     people = d.answers?.people ?? [],
-    all = [...new Set(versions.flatMap(recipients))];
+    seen = versions.flatMap(recipients),
+    all = [
+      ...new Set(seen),
+      ...d.wrote.addresses.filter((a) => !lower(seen).includes(a)),
+    ];
   const kind = (k: string) =>
     `FOUNDRY_GMAIL_DRAFT_LINE_KIND_${k}` as FoundryGmailDraftLine["kind"];
   return [
@@ -426,7 +486,12 @@ function linesOf(
             },
       ];
     }),
-    ...[...new Set(versions.flatMap((e) => hostsIn(e.body)))]
+    ...[
+      ...new Set([
+        ...versions.flatMap((e) => hostsIn(e.body)),
+        ...d.wrote.hosts,
+      ]),
+    ]
       .filter((h) => !known.includes(h))
       .map((host) => ({
         kind: kind("LINK"),
@@ -444,7 +509,9 @@ function linesOf(
         ]
       : []),
     ...(state.drafts.some(
-      (x) => x !== d && x.threadId === d.threadId && x.state.kind === "SENDING",
+      (x) =>
+        x.threadId === d.threadId &&
+        (x.maybeSent || (x !== d && x.state.kind === "SENDING")),
     )
       ? [
           {
@@ -499,8 +566,9 @@ function toDraft(d: StoredMailDraft, chat: MailChat): FoundryGmailDraft {
     sentUrl: link("sent"),
     ...(at.kind === "SENT" && at.threadUrl && { threadUrl: at.threadUrl }),
     updatedAt: new Date(
-      // Two minutes on the page's clock are `gmailCheckMs` here.
-      d.updatedAt - (at.kind === "SENDING" ? SETTLES_MS - checkMs() : 0),
+      // One being sent says since when: two minutes on the page's clock are
+      // `gmailCheckMs` here.
+      at.kind === "SENDING" ? at.at - (SETTLES_MS - checkMs()) : d.updatedAt,
     ).toISOString(),
   };
 }
@@ -538,11 +606,7 @@ function draftOf(
     return fail("NOT_FOUND", "email draft not found");
   if (d.state.kind === "SENDING" && Date.now() - d.state.at >= checkMs()) {
     if (d.state.left) sent(d, "");
-    else
-      Object.assign(d, {
-        state: { kind: "OPEN", refusal: "AWAY" },
-        updatedAt: Date.now(),
-      } satisfies Partial<StoredMailDraft>);
+    else d.state = { kind: "OPEN", refusal: "AWAY" };
   }
   return { d, chat };
 }
@@ -562,14 +626,21 @@ export const gmailDraftRoutes: MockRoute[] = [
     handle: (req) => {
       const at = draftOf(req);
       if ("status" in at) return at;
-      const { d, chat } = at;
-      if (d.state.kind === "OPEN" || d.state.kind === "ASKING")
+      const { d, chat } = at,
+        { revision, email } = (req.body ||
+          {}) as Partial<CloseFoundryGmailDraftRequest>;
+      if (isOpen(d)) {
+        if (email && revision !== d.revision)
+          return stale(d.workspaceId, "press Done");
+        if (email) took(d, emailOf(d, email));
         Object.assign(d, {
           state: { kind: "DONE" },
+          maybeSent: false,
           copies: d.copies || !!d.google,
           google: "",
           updatedAt: Date.now(),
         } satisfies Partial<StoredMailDraft>);
+      }
       return ok({ draft: toDraft(d, chat) });
     },
   },
@@ -591,7 +662,7 @@ export const gmailDraftRoutes: MockRoute[] = [
       if (!body.email === !body.answer)
         return fail("INVALID_ARGUMENT", "email or answer, one of them");
       // Pressed twice, or finished with: as it stands.
-      if (d.state.kind !== "OPEN" && d.state.kind !== "ASKING") return shown();
+      if (!isOpen(d)) return shown();
       const signIn = gmailSignIn(ws, d.userId)!;
       if (!gmailSendOffered(ws))
         return foundryPrecondition(
@@ -629,7 +700,6 @@ export const gmailDraftRoutes: MockRoute[] = [
           );
         if (value === "DENY_ONCE") {
           d.state = { kind: "OPEN", refusal: "DENIED" };
-          d.updatedAt = Date.now();
           return shown();
         }
         if (value === "ALLOW_TOOL_ALWAYS")
