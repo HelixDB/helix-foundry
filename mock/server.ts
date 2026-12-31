@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { compileTemplate, matchTemplate } from "../src/shared/route-template";
 import { fail, type MockReply, type Principal } from "./http";
 import { handleInvited, invitationLinks } from "./invited";
+import { handlePreparedSetup } from "./prepared-setups";
 import { handleReminders, mockReminders } from "./reminders";
 import { handleSharedDashboard } from "./routes/dashboards";
 import { mockFeedback } from "./routes/feedback";
@@ -406,6 +407,8 @@ const server = createServer(async (req, res) => {
     if (handleReminders(req, res, url, raw)) return;
     // And its dashboards' public snapshots.
     if (handleSharedDashboard(req, res, url)) return;
+    // The setups on Helix's assets CDN.
+    if (handlePreparedSetup(req, res, url)) return;
     const reply = url.pathname.startsWith("/v1/")
       ? await wfe(req, url, raw)
       : fail("NOT_FOUND", "Not Found");

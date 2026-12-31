@@ -1,0 +1,107 @@
+/* A setup prepared for a company (/for/<token>, ./prepared-setup.tsx), in
+   the published dashboards' frame (.db-public, dashboards.css): one reading
+   column, its button the one strong thing on the first screen. */
+.db-public .ps-width {
+  width: min(720px, 100%);
+}
+.ps-hero {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-top: var(--hf-space-2);
+}
+.ps-hero h1 {
+  margin: 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-2xl);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.ps-hero p {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-md);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.ps-hero .ps-for,
+.ps-hero .ps-note {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ps-hero .ps-start {
+  min-height: 44px;
+  margin-top: 8px;
+  padding-inline: 20px;
+  font-size: var(--hf-text-md);
+}
+.ps-section h2 {
+  margin: 0 0 8px;
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+}
+.ps-section ul {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  list-style: none;
+}
+.ps-section li {
+  padding: 12px 16px;
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  line-height: 1.5;
+}
+.ps-section li + li {
+  border-top: 1px solid var(--hf-border);
+}
+.ps-section .ps-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ps-source > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.ps-source strong {
+  font-weight: 600;
+}
+.ps-source small {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ps-documents {
+  width: 28px;
+  height: 28px;
+}
+.ps-assumed {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-md);
+  line-height: 1.5;
+}
+.ps-assumed summary {
+  color: var(--hf-text-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+.ps-assumed p {
+  margin: 12px 0 0;
+}
+.ps-assumed dl {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+}
+.ps-assumed dt {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ps-assumed dd {
+  margin: 2px 0 0;
+}

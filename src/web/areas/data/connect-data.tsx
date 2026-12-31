@@ -34,10 +34,10 @@ import {
   catalogSlug,
   catalogTitle,
   providerEngines,
-  connectorProvider,
   isEventSource,
   isGatewaySource,
   isKnownKind,
+  isOfEntry,
   type Addable,
   type CatalogEntry,
   type DatabaseProvider,
@@ -191,15 +191,7 @@ export function useKindCounts() {
   const { id } = useWorkspace(),
     connectors = useQuery(connectorsQuery(id)).data?.connectors || [];
   return (entry: CatalogEntry) =>
-    connectors.filter((c) =>
-      entry.provider
-        ? connectorProvider(c) === entry.provider
-        : c.kind === entry.kind &&
-          (!entry.teams ||
-            (!!c.config &&
-              "microsoft365" in c.config &&
-              !!c.config.microsoft365.teams)),
-    ).length;
+    connectors.filter((c) => isOfEntry(entry, c)).length;
 }
 
 /**
