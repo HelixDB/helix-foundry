@@ -360,7 +360,15 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     const keys = {
       FOUNDRY_LOAD_MAX_USD: "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
       FOUNDRY_DRAFT_MAX_USD: "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
+      FOUNDRY_DRAFT_MAX_STEPS:
+        "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_STEPS",
+      FOUNDRY_DRAFT_MAX_SECS:
+        "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS",
       FOUNDRY_ASK_MAX_USD: "HELIX_FOUNDRY__ASK__MAX_USD",
+      FOUNDRY_ASSISTANT_MAX_USD: "HELIX_FOUNDRY__AGENT__MAX_USD",
+      FOUNDRY_ASSISTANT_MAX_STEPS: "HELIX_FOUNDRY__AGENT__MAX_STEPS",
+      FOUNDRY_ASSISTANT_MAX_SECS: "HELIX_FOUNDRY__AGENT__MAX_WALL_SECS",
+      FOUNDRY_WORKFLOWS_MAX_USD: "HELIX_FOUNDRY__AUTOMATIONS__MAX_USD",
       FOUNDRY_MONTHLY_USD: "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
       FOUNDRY_ASK_MONTHLY_USD: "HELIX_FOUNDRY__ASK__MONTHLY_USD",
       FOUNDRY_ASSISTANT_MONTHLY_USD: "HELIX_FOUNDRY__AGENT__MONTHLY_USD",
@@ -376,11 +384,18 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
         variable,
       ).toBe("7.5");
     }
-    const env = readFileSync("local/.env.example", "utf8");
-    for (const variable of Object.keys(keys).filter((v) =>
-      v.endsWith("MONTHLY_USD"),
-    )) {
-      expect(env).toMatch(new RegExp(`^# ${variable}=$`, "m"));
+    // Each is in .env.example (a month's empty: Foundry sets none) and in
+    // the README's Limits.
+    const env = readFileSync("local/.env.example", "utf8"),
+      readme = readFileSync("local/README.md", "utf8");
+    for (const variable of Object.keys(keys)) {
+      expect(env).toMatch(
+        new RegExp(
+          `^# ${variable}=${variable.endsWith("MONTHLY_USD") ? "" : "\\d+"}$`,
+          "m",
+        ),
+      );
+      expect(readme).toContain(`\`${variable}\``);
     }
   });
 
@@ -737,6 +752,9 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     ).toEqual([
       "ANTHROPIC_API_KEY",
       "HELIX_DB_DSN",
+      "HELIX_FOUNDRY__AGENT__MAX_STEPS",
+      "HELIX_FOUNDRY__AGENT__MAX_USD",
+      "HELIX_FOUNDRY__AGENT__MAX_WALL_SECS",
       "HELIX_FOUNDRY__AGENT__MONTHLY_USD",
       "HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS",
       "HELIX_FOUNDRY__ASK__LEASE",
@@ -746,6 +764,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__ASK__MONTHLY_USD",
       "HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES",
       "HELIX_FOUNDRY__ASK__READ_WALL_MS",
+      "HELIX_FOUNDRY__AUTOMATIONS__MAX_USD",
       "HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD",
       "HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES",
       "HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES",
@@ -759,7 +778,9 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF",
       "HELIX_FOUNDRY__GRAPH__TIMEOUT",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_STEPS",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES",
       "HELIX_FOUNDRY__SYNC__CONCURRENCY",
       "HELIX_FOUNDRY__SYNC__MAX_ROWS_PER_TABLE",

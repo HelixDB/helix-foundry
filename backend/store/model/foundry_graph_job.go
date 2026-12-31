@@ -309,8 +309,8 @@ const (
 // FoundryGraphBudget is a workspace's monthly cap on graph spend: work is
 // queued, and spends, only while the jobs created since Since spent under
 // its cap (CapFor). Work no person started stops ReserveMicros (one job's
-// cap) short of CapMicros, so a backlog nobody asked for always leaves a
-// person one job's worth of the month.
+// cap, or half a small month) short of CapMicros, so a backlog nobody asked
+// for always leaves a person that much of the month.
 type FoundryGraphBudget struct {
 	Since         time.Time
 	CapMicros     Cap

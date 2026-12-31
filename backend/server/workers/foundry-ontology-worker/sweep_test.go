@@ -345,7 +345,7 @@ WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 
 		team: &team{roles: map[string]ports.Role{ada: ports.RoleAdmin, olga: ports.RoleOwner}}, ai: &switchAI{}}
 	h.gen = &sweepGenerator{db: db, spend: 100_000, calls: map[string]int{}}
 	cfg := config.OntologyConfig{Lease: time.Minute, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3, Concurrency: 1, MaxRunningPerWorkspace: 1,
-		PerHour: 10, MaxTables: 50, Agent: config.AgentConfig{Limits: config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}}}
+		PerHour: 10, MaxTables: 50, MaxDocumentSets: 20, Agent: config.AgentConfig{Limits: config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}}}
 	h.task = h.newTask(cfg)
 	return h
 }
@@ -353,7 +353,7 @@ WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 
 // newTask is a worker over the harness's store, generator and agent.
 func (h *sweepHarness) newTask(cfg config.OntologyConfig) *Task {
 	return &Task{cfg: cfg, lanes: lanes(cfg), graph: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20}, queue: h.db, generator: h.gen,
-		reviser: &reviser{db: h.db, agent: h.reviser}, plans: h.db, planDeps: draftplan.Deps{Store: h.db, AI: h.ai, MaxTables: cfg.MaxTables},
+		reviser: &reviser{db: h.db, agent: h.reviser}, plans: h.db, planDeps: draftplan.Deps{Store: h.db, AI: h.ai, MaxTables: cfg.MaxTables, MaxDocumentSets: cfg.MaxDocumentSets},
 		driver: draftplan.Managers(h.team), workerID: "worker-" + id.New(), now: time.Now, finishPause: time.Millisecond}
 }
 

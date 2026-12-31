@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/mail"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,7 +252,7 @@ func defaults() Config {
 	f.Foundry.Documents.MaxPerWorkspace, f.Foundry.Documents.DeepRead.MonthlyUSD = model.NoCap, noCapUSD
 	f.Foundry.Graph.MonthlyUSD = noCapUSD
 	f.Foundry.Onboarding.Research = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
-	f.Foundry.Ontology.MaxTables, f.Foundry.Ontology.PerHour = model.NoCap, model.NoCap
+	f.Foundry.Ontology.MaxTables, f.Foundry.Ontology.MaxDocumentSets, f.Foundry.Ontology.PerHour = model.NoCap, model.NoCap, model.NoCap
 	f.Foundry.Ontology.PlanAdvice = foundryconfig.CompanyResearchConfig{PerUserPerHour: model.NoCap, MonthlyUSD: noCapUSD}
 	f.Foundry.Reviews.Advise.MonthlyUSD = noCapUSD
 	f.Foundry.Workflows.Assess.MonthlyUSD = noCapUSD
@@ -289,10 +291,11 @@ func (c *Config) foundry() *foundryconfig.Config {
 // variable names a key by its segments joined with "_" (HELIX_DB_DSN is
 // db.dsn) or, for keys with underscores of their own, with "__"
 // (HELIX_LOCAL__SITE_TOKEN is local.site_token); an empty one is unset.
-// A month an owner caps bounds one run too. Secrets it still lacks come from
-// local.secrets_dir. A foundry.ai.default with no provider is one found on
-// this machine as the install starts (package ai/detect), extras and all;
-// "none" is none, and no extras either.
+// What an owner caps in local/.env is read by ownersCaps, and a draft or a
+// turn given longer has what waits for it wait longer too. Secrets it still
+// lacks come from local.secrets_dir. A foundry.ai.default with no provider is
+// one found on this machine as the install starts (package ai/detect), extras
+// and all; "none" is none, and no extras either.
 func load(path string) (*Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(structs.Provider(defaults(), "koanf"), nil); err != nil {
@@ -332,6 +335,9 @@ func load(path string) (*Config, error) {
 	if k.Exists("local.mail.password") {
 		return nil, errors.New("local.mail.password is never read from foundry.yaml or the environment: put the SMTP password in local.secrets_dir's smtp-password (local/.env's FOUNDRY_SMTP_PASSWORD), local.aws_secrets.smtp_password or local.azure_key_vault.smtp_password")
 	}
+	if err := ownersCaps(k); err != nil {
+		return nil, fmt.Errorf("validate config: %w", err)
+	}
 	var cfg Config
 	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		Tag: "koanf",
@@ -347,25 +353,9 @@ func load(path string) (*Config, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
-	// An owner may cap what a month spends on their key. One run then spends
-	// at most a fifth of that month, unless they set the run's cap too: the
-	// file's, sized for no month, could take a small month whole, or pass it,
-	// which is refused.
 	f := &cfg.Foundry
-	for _, spend := range []struct {
-		month float64
-		key   string
-		run   *float64
-	}{
-		{f.Graph.MonthlyUSD, "foundry.graph.max_job_usd", &f.Graph.MaxJobUSD},
-		{f.Ask.MonthlyUSD, "foundry.ask.max_usd", &f.Ask.MaxUSD},
-		{f.Agent.MonthlyUSD, "foundry.agent.max_usd", &f.Agent.MaxUSD},
-		{f.Automations.MonthlyUSD, "foundry.automations.max_usd", &f.Automations.MaxUSD},
-	} {
-		if spend.month > 0 && !owner.Exists(spend.key) {
-			*spend.run = min(*spend.run, spend.month/5)
-		}
-	}
+	f.Ontology.Timeout = max(f.Ontology.Timeout, time.Duration(f.Ontology.Agent.Limits.MaxWallSecs)*time.Second+foundryconfig.AgentAttemptMargin)
+	f.Slack.BusyWait = max(f.Slack.BusyWait, f.Agent.AttemptTimeout())
 	if err := cfg.fillSecrets(); err != nil {
 		return nil, err
 	}
@@ -396,6 +386,50 @@ func load(path string) (*Config, error) {
 		return nil, fmt.Errorf("validate config: %w", err)
 	}
 	return &cfg, nil
+}
+
+// ownersCaps checks what local/.env may cap, naming the variable an owner
+// sets, and holds one run to its month: a month is 0, which spends nothing,
+// or more, or model.NoCap; a run's cap is above 0, and never above the
+// month's, so no two of them stop the install from starting.
+func ownersCaps(k *koanf.Koanf) error {
+	for _, run := range []struct{ key, variable string }{
+		{"foundry.graph.max_job_usd", "FOUNDRY_LOAD_MAX_USD"},
+		{"foundry.ontology.agent.limits.max_usd", "FOUNDRY_DRAFT_MAX_USD"},
+		{"foundry.ontology.agent.limits.max_steps", "FOUNDRY_DRAFT_MAX_STEPS"},
+		{"foundry.ontology.agent.limits.max_wall_secs", "FOUNDRY_DRAFT_MAX_SECS"},
+		{"foundry.ask.max_usd", "FOUNDRY_ASK_MAX_USD"},
+		{"foundry.ask.max_steps", "FOUNDRY_ASK_MAX_STEPS"},
+		{"foundry.ask.max_reads", "FOUNDRY_ASK_MAX_READS"},
+		{"foundry.agent.max_usd", "FOUNDRY_ASSISTANT_MAX_USD"},
+		{"foundry.agent.max_steps", "FOUNDRY_ASSISTANT_MAX_STEPS"},
+		{"foundry.agent.max_wall_secs", "FOUNDRY_ASSISTANT_MAX_SECS"},
+		{"foundry.automations.max_usd", "FOUNDRY_WORKFLOWS_MAX_USD"},
+	} {
+		if v, err := strconv.ParseFloat(k.String(run.key), 64); err != nil || !(v > 0) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s (%s) is %q: it must be a number above 0, or empty for the install's own", run.variable, run.key, k.String(run.key))
+		}
+	}
+	for _, month := range []struct{ key, variable, run string }{
+		{"foundry.graph.monthly_usd", "FOUNDRY_MONTHLY_USD", "foundry.graph.max_job_usd"},
+		{"foundry.ask.monthly_usd", "FOUNDRY_ASK_MONTHLY_USD", "foundry.ask.max_usd"},
+		{"foundry.agent.monthly_usd", "FOUNDRY_ASSISTANT_MONTHLY_USD", "foundry.agent.max_usd"},
+		{"foundry.automations.monthly_usd", "FOUNDRY_WORKFLOWS_MONTHLY_USD", "foundry.automations.max_usd"},
+		// Review advice has no cap of one run.
+		{"foundry.reviews.advise.monthly_usd", "FOUNDRY_REVIEW_ADVICE_MONTHLY_USD", ""},
+	} {
+		v, err := strconv.ParseFloat(k.String(month.key), 64)
+		if err != nil || !(v >= 0) && v != float64(model.NoCap) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s (%s) is %q: it must be US dollars a month, 0 to spend nothing, or empty for no limit", month.variable, month.key, k.String(month.key))
+		}
+		if month.run == "" || v <= 0 || k.Float64(month.run) <= v {
+			continue
+		}
+		if err := k.Set(month.run, v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validate refuses a team configuration the install can't sign anyone in

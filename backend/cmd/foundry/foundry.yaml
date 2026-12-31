@@ -66,9 +66,8 @@ aws:
 # An install has no usage limits: no count and no spend of an hour, a day or a
 # month is capped (defaults() in this package's config.go), as the machine and
 # the model key are the owner's. An owner who wants a month's ceiling on their
-# key sets a monthly_usd (local/.env's five); one run then spends at most a
-# fifth of it, unless its own cap is set too. What is capped below protects one
-# run, or the machine.
+# key sets a monthly_usd (local/.env's five), which one run never passes
+# (ownersCaps, there). What is capped below protects one run, or the machine.
 foundry:
   # Owners choose a model provider of these kinds in Settings > AI models,
   # Ollama first. Until one does, model work runs on the install's default:

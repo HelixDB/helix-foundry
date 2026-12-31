@@ -112,14 +112,15 @@ func Defaults() Config {
 		// max_job_usd 10, so API sources leave the rest to other documents.
 		MaxSystemUSDPerWorkspaceMonth: 20,
 	}, Ontology: OntologyConfig{
-		HTTP:         ServiceHTTPConfig{Listen: ":8098"},
-		PollInterval: 5 * time.Second,
-		Lease:        2 * time.Minute,
-		Timeout:      15 * time.Minute,
-		MaxAttempts:  3,
-		MaxTables:    200,
-		PerHour:      10,
-		AnswerDays:   7,
+		HTTP:            ServiceHTTPConfig{Listen: ":8098"},
+		PollInterval:    5 * time.Second,
+		Lease:           2 * time.Minute,
+		Timeout:         15 * time.Minute,
+		MaxAttempts:     3,
+		MaxTables:       200,
+		MaxDocumentSets: 20,
+		PerHour:         10,
+		AnswerDays:      7,
 		// PlanAdvice is 30 calls a person an hour and $1 a workspace a
 		// month: one cheap call per settled goal and sources.
 		PlanAdvice: CompanyResearchConfig{PerUserPerHour: 30, MonthlyUSD: 1},

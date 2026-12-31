@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/helixdb/helix-foundry/backend/ontology/draftplan"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
@@ -27,11 +26,12 @@ const (
 	maxDocumentSetNameChars        = 120
 	maxDocumentSetDescriptionChars = 1000
 	// maxDocumentSets bounds the live sets a create may bring a hosted
-	// workspace to (config.Host.Hold), so one generation can read them all: a
-	// self-hosted install's may hold more, of which a generation picks up to
-	// draftplan.MaxDocumentSets. A workspace whose ontologies' sets became its
-	// own may hold more too; it can't create another then.
-	maxDocumentSets = draftplan.MaxDocumentSets
+	// workspace to (config.Host.Hold), so one generation can read them all
+	// (foundry.ontology.max_document_sets, the same by default); a
+	// self-hosted install's may hold any number. A workspace whose
+	// ontologies' sets became its own may hold more; it can't create another
+	// then.
+	maxDocumentSets = 20
 )
 
 // CreateFoundryDocumentSet adds a named set to the workspace, a folder of

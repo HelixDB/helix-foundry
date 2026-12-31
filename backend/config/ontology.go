@@ -26,8 +26,12 @@ type OntologyConfig struct {
 	// engine.InternalAttempts.
 	MaxAttempts int `koanf:"max_attempts"`
 	// MaxTables caps the tables, synced and table files, one generation
-	// reads. It and PerHour may be -1, no cap, on a self-hosted install.
+	// reads. It, MaxDocumentSets and PerHour may be -1, no cap, on a
+	// self-hosted install.
 	MaxTables model.Cap `koanf:"max_tables"`
+	// MaxDocumentSets caps the document sets one generation, and so its
+	// version's loads, read.
+	MaxDocumentSets model.Cap `koanf:"max_document_sets"`
 	// PerHour caps the generations a workspace may start in an hour; the
 	// backend checks it when one is requested.
 	PerHour model.Cap `koanf:"per_hour"`

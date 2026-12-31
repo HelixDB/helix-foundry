@@ -704,8 +704,11 @@ export const routesReading = (routes: AgentRoute[], setId: string) =>
 
 // ---------------------------------------------------------------- Document scope
 
-/** The most document sets one generation reads (the WFE refuses more). */
-export const MAX_GENERATION_SETS = 20;
+/**
+ * The most document sets one generation reads (the WFE refuses more). Any
+ * number on a self-hosted install.
+ */
+export const MAX_GENERATION_SETS = SELF_HOSTED ? Infinity : 20;
 
 /**
  * How many of MAX_GENERATION_SETS a generation has left for the sets

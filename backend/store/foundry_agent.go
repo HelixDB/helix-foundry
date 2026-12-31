@@ -114,8 +114,8 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn %s isn't of its new thread", t.ID)
 	case t.LeavesHelper && thread != nil:
 		return fmt.Errorf("foundry agent turn %s: only an existing thread leaves its helper", t.ID)
-	case limits.PerHour == 0 || limits.CapMicros == 0:
-		return fmt.Errorf("foundry agent limits must be positive")
+	case limits.PerHour == 0:
+		return fmt.Errorf("foundry agent turn %s: messages an hour must be set", t.ID)
 	}
 	if _, err := model.ParseFoundryAgentSurface(t.Surface.String()); err != nil {
 		return fmt.Errorf("foundry agent turn %s: %w", t.ID, err)

@@ -3010,7 +3010,7 @@ export type GenerateOntologyRequest = {
   connectorIds?: string[];
   // The document sets the draft reads and may route, which become its
   // version's scope: the agent reads the newest few documents of each.
-  // Empty means none; at most 20 (INVALID_ARGUMENT past that).
+  // Empty means none; hosted, at most 20 (INVALID_ARGUMENT past that).
   documentSetIds?: string[];
   // Draft from the sets alone, even when the workspace has connectors;
   // connectorIds must then be empty (INVALID_ARGUMENT otherwise).
@@ -3019,7 +3019,7 @@ export type GenerateOntologyRequest = {
   // connectorIds names no API source, and its empty default never includes
   // one; noConnectors governs connectorIds only. A structured source counts
   // as one table, once its table has rows (FAILED_PRECONDITION before). An
-  // extraction source reads its own document set, one of the 20 sets, and
+  // extraction source reads its own document set, one of those sets, and
   // needs a textField and a synced piece (FAILED_PRECONDITION without
   // either); documentSetIds never names that set (INVALID_ARGUMENT).
   eventSources?: FoundryEventSourcePick[];
@@ -4993,7 +4993,9 @@ export type RateQuestionRequest = { rating: number; note?: string };
  */
 export type QuestionBudget = {
   unmetered?: boolean;
-  // int64 millionths of a dollar, this calendar month (UTC).
+  // int64 millionths of a dollar, this calendar month (UTC). 0 on a metered
+  // budget: nothing may be spent, or the caller is a grantee with no budget of
+  // its own and the workspace's month binds, which it isn't told.
   monthlyUsdMicros?: string;
   spentUsdMicros?: string;
   reservedUsdMicros?: string;

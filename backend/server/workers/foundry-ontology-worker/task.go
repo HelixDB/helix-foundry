@@ -186,7 +186,7 @@ func New(d Deps) (*Task, error) {
 		Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: engine.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}
 	t.generator, t.planner = generator, generator
-	t.plans, t.planDeps, t.driver = d.DB, draftplan.Deps{Store: d.DB, AI: resolver, MaxTables: cfg.MaxTables}, draftplan.Managers(d.People)
+	t.plans, t.planDeps, t.driver = d.DB, draftplan.Deps{Store: d.DB, AI: resolver, MaxTables: cfg.MaxTables, MaxDocumentSets: cfg.MaxDocumentSets}, draftplan.Managers(d.People)
 	// A revision's evaluation reads the load through the pod's read-only
 	// proxy. One read waits up to the agent's Helix timeout; the margin
 	// covers the gateway's own. A read the gateway turned away is sent

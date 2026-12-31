@@ -51,7 +51,7 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		return fmt.Errorf("foundry question is missing an id")
 	case strings.TrimSpace(q.Question) == "" || q.MaxUSDMicros <= 0:
 		return fmt.Errorf("foundry question %s has no question or cap", q.ID)
-	case limits.PerHour == 0 || limits.CapMicros == 0 || q.Grantee != nil && (limits.GranteePerHour == 0 || limits.GranteeCapMicros == 0):
+	case limits.PerHour == 0 || q.Grantee != nil && (limits.GranteePerHour == 0 || limits.GranteeCapMicros == 0):
 		return fmt.Errorf("foundry question limits must be set")
 	}
 	if _, err := model.ParseFoundryQuestionOrigin(q.Origin.String()); err != nil {
@@ -401,7 +401,7 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 // no question is due, or none of the first few could run.
 func (s *mysqlDB) ClaimFoundryQuestion(ctx context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	l := claim.Limits
-	if workerID == "" || claim.Lease <= 0 || claim.Defer <= 0 || l.CapMicros == 0 || l.Running < 1 {
+	if workerID == "" || claim.Lease <= 0 || claim.Defer <= 0 || l.Running < 1 {
 		return nil, fmt.Errorf("invalid foundry question claim")
 	}
 	for range claimFoundryQuestionTries {

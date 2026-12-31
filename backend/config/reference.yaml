@@ -94,8 +94,12 @@ foundry:
     # engine.InternalAttempts.
     max_attempts: 3
     # MaxTables caps the tables, synced and table files, one generation
-    # reads. It and PerHour may be -1, no cap, on a self-hosted install.
+    # reads. It, MaxDocumentSets and PerHour may be -1, no cap, on a
+    # self-hosted install.
     max_tables: 200
+    # MaxDocumentSets caps the document sets one generation, and so its
+    # version's loads, read.
+    max_document_sets: 20
     # PerHour caps the generations a workspace may start in an hour; the
     # backend checks it when one is requested.
     per_hour: 10
@@ -319,9 +323,8 @@ foundry:
     documents_in_flight: 4
     # MaxJobUSD caps one job's model spend; MonthlyUSD a workspace's per
     # calendar month, across its ontologies, checked before work is queued
-    # and when it runs (MonthBudget). Work no person started stops MaxJobUSD
-    # short of MonthlyUSD, which must be above it, or -1, no cap, on a
-    # self-hosted install.
+    # and when it runs (MonthBudget). MonthlyUSD is at least MaxJobUSD, or 0,
+    # which spends nothing, or -1, no cap, on a self-hosted install.
     max_job_usd: 20
     monthly_usd: 100
     # Apply makes a refresh bring the current load up to date in place,
@@ -419,7 +422,8 @@ foundry:
     # MonthlyUSD is a workspace's monthly budget for questions, separate
     # from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
     # questions at once and asked in an hour. MonthlyUSD, PerHour and the
-    # grantee's two may be -1, no cap, on a self-hosted install.
+    # grantee's two may be -1, no cap, on a self-hosted install; a
+    # MonthlyUSD of 0 spends nothing.
     monthly_usd: 30
     max_running: 4
     per_hour: 200

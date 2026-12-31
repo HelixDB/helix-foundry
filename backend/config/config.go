@@ -343,6 +343,7 @@ func (c *Config) validateCaps() error {
 		{"foundry.graph.monthly_usd", f.Graph.MonthlyUSD},
 		{"foundry.onboarding.research.monthly_usd", f.Onboarding.Research.MonthlyUSD},
 		{"foundry.onboarding.research.per_user_per_hour", float64(f.Onboarding.Research.PerUserPerHour)},
+		{"foundry.ontology.max_document_sets", float64(f.Ontology.MaxDocumentSets)},
 		{"foundry.ontology.max_tables", float64(f.Ontology.MaxTables)},
 		{"foundry.ontology.per_hour", float64(f.Ontology.PerHour)},
 		{"foundry.ontology.plan_advice.monthly_usd", f.Ontology.PlanAdvice.MonthlyUSD},
@@ -550,8 +551,8 @@ func (c *Config) validateRoles(roles Roles) error {
 	if roles.API && f.Ontology.PerHour == 0 {
 		return fmt.Errorf("foundry.ontology.per_hour must be positive")
 	}
-	if (roles.API || roles.OntologyWorker) && f.Ontology.MaxTables == 0 {
-		return fmt.Errorf("foundry.ontology.max_tables must be positive")
+	if (roles.API || roles.OntologyWorker) && (f.Ontology.MaxTables == 0 || f.Ontology.MaxDocumentSets == 0) {
+		return fmt.Errorf("foundry.ontology max_tables and max_document_sets must be positive")
 	}
 	if (roles.API || roles.OntologyWorker || roles.NotifyWorker) && f.Ontology.AnswerDays < 1 {
 		return fmt.Errorf("foundry.ontology.answer_days must be positive")
@@ -687,9 +688,8 @@ func (c *Config) validateGraphWorker() error {
 		// An attempt stops writing a Helix timeout before its lease could lapse (the rest is its time between
 		// renewals), and a retry reads the store once a write that timed out has committed or not.
 		return c.graphFloorError(g)
-	case g.MaxJobUSD <= 0 || g.MonthlyUSD != noCapUSD && g.MonthlyUSD <= g.MaxJobUSD:
-		// Work no person started stops max_job_usd short of the month: at or below it, none would run.
-		return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd above max_job_usd")
+	case g.MaxJobUSD <= 0 || g.MonthlyUSD > 0 && g.MonthlyUSD < g.MaxJobUSD:
+		return fmt.Errorf("foundry.graph max_job_usd must be positive and monthly_usd at least max_job_usd, or 0 to spend nothing")
 	case g.RebuildEvery <= 0:
 		return fmt.Errorf("foundry.graph.rebuild_every must be positive")
 	case g.RetainLoads < 1:

@@ -84,8 +84,8 @@ func (a AutomationsConfig) validate() error {
 	switch {
 	case a.MaxPerWorkspace == 0 || a.RunsPerDay == 0 || a.MaxRunning < 1 || a.PauseAfterFailures < 1:
 		return fmt.Errorf("foundry.automations max_per_workspace, runs_per_day, max_running and pause_after_failures must be positive")
-	case a.MaxUSD <= 0 || a.MonthlyUSD != noCapUSD && a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.automations.max_usd must be positive, and monthly_usd at least it")
+	case a.MaxUSD <= 0 || a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.automations.max_usd must be positive, and monthly_usd at least it, or 0 to spend nothing")
 	}
 	return nil
 }
@@ -148,8 +148,8 @@ func (a AssistantConfig) validate() error {
 	switch {
 	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1:
 		return fmt.Errorf("foundry.agent max_usd, max_steps and max_wall_secs must be positive")
-	case a.MonthlyUSD != noCapUSD && a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.agent.monthly_usd must be at least max_usd")
+	case a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.agent.monthly_usd must be at least max_usd, or 0 to spend nothing")
 	case a.PerHour == 0 || a.MaxRunning < 1 || a.MaxPendingActions < 1:
 		return fmt.Errorf("foundry.agent per_hour, max_running and max_pending_actions must be positive")
 	case a.ContextTokens < 8000:

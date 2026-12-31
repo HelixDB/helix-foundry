@@ -35,11 +35,12 @@ const (
 
 // Deps are what StepInput reads: the store, the workspace's AI setting
 // (ai.Resolver, whose Usable refuses model work as the workers would), and
-// foundry.ontology.max_tables (model.NoCap for none).
+// foundry.ontology.max_tables and max_document_sets (model.NoCap for none).
 type Deps struct {
-	Store     Store
-	AI        AISetting
-	MaxTables model.Cap
+	Store           Store
+	AI              AISetting
+	MaxTables       model.Cap
+	MaxDocumentSets model.Cap
 }
 
 // AISetting refuses a workspace's model work before any is queued, as
@@ -91,7 +92,7 @@ func refused(format string, args ...any) *Refusal {
 //     DraftSet); the sample company's data, unless the head's input
 //     already reads it (it drafts only the sample's own ontology); own
 //     sources with no table, file or text to read; more than
-//     MaxDocumentSets sets or deps.MaxTables tables and files.
+//     deps.MaxDocumentSets sets or deps.MaxTables tables and files.
 //
 // It holds too_large (model.HoldTooLarge) when the head's definition is
 // within 256 KiB of engine.MaxDefinitionBytes, or its base (review
@@ -174,7 +175,7 @@ func StepInput(ctx context.Context, deps Deps, plan *model.OntologyPlan, step En
 	for _, f := range slices.Concat(own.files, iface.files) {
 		wantedSets = append(wantedSets, f.SetID)
 	}
-	readSets, err := ReadSets(b.sets, wantedSets)
+	readSets, err := ReadSets(b.sets, wantedSets, deps.MaxDocumentSets)
 	if err != nil { // ReadSets only refuses
 		return nil, refused("%s", err), nil
 	}

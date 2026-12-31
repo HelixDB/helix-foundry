@@ -61,7 +61,8 @@ type AskConfig struct {
 	// MonthlyUSD is a workspace's monthly budget for questions, separate
 	// from foundry.graph.monthly_usd; MaxRunning and PerHour bound its
 	// questions at once and asked in an hour. MonthlyUSD, PerHour and the
-	// grantee's two may be -1, no cap, on a self-hosted install.
+	// grantee's two may be -1, no cap, on a self-hosted install; a
+	// MonthlyUSD of 0 spends nothing.
 	MonthlyUSD float64   `koanf:"monthly_usd"`
 	MaxRunning int       `koanf:"max_running"`
 	PerHour    model.Cap `koanf:"per_hour"`
@@ -122,8 +123,8 @@ func (a AskConfig) validate() error {
 	case a.ReadWallMS > a.MaxWallSecs*1000:
 		return fmt.Errorf("foundry.ask.read_wall_ms (%d) must be at most max_wall_secs (%ds) in milliseconds: the agent refuses a read that may outlast its question",
 			a.ReadWallMS, a.MaxWallSecs)
-	case a.MonthlyUSD != noCapUSD && a.MonthlyUSD < a.MaxUSD:
-		return fmt.Errorf("foundry.ask.monthly_usd must be at least max_usd")
+	case a.MonthlyUSD > 0 && a.MonthlyUSD < a.MaxUSD:
+		return fmt.Errorf("foundry.ask.monthly_usd must be at least max_usd, or 0 to spend nothing")
 	case a.MaxRunning < 1 || a.PerHour == 0:
 		return fmt.Errorf("foundry.ask max_running and per_hour must be positive")
 	case a.GranteeMonthlyUSD != noCapUSD && a.GranteeMonthlyUSD < a.MaxUSD:

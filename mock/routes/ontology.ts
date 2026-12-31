@@ -126,7 +126,7 @@ import { stepDefinition, wantedOf } from "./plan-steps";
 // the sets its loads read (documentSetIds): a generated version's are its
 // generation's sets, a revised one's its parent version's scope plus the
 // sets its routes name; storing a version keeps the live ones, once each.
-// A generation reads at most 20 sets.
+// A generation reads at most 20 sets, any number on an install.
 // It is queued for `ontologyStepMs`, runs for as long again, then
 // succeeds or fails as `ontologyOutcome` says. "retry" fails the first attempt
 // in a way Helix retries, as the worker does: queued again with the error and
@@ -280,7 +280,7 @@ const STEP_MS = 1500,
   // default rate, so a step spends what its plan's estimate says.
   STEP_UNIT_USD = 0.25,
   MAX_TABLES = hostedLimit(200),
-  MAX_SETS = 20,
+  MAX_SETS = hostedLimit(20),
   MAX_GOAL = 2000,
   ANSWER_DAYS = 7,
   MAX_PARTITION_BYTES = 256 << 10,

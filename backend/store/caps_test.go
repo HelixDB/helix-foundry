@@ -102,16 +102,25 @@ func TestFoundryQuestionsWithNoCap(t *testing.T) {
 		assert.NotEqual(t, claimed[0].ID, claimed[1].ID)
 	})
 
-	t.Run("limits nobody set are an error, not no cap", func(t *testing.T) {
+	t.Run("a count nobody set is an error, not no cap", func(t *testing.T) {
 		f := newQuestionFixture(t, "NC4")
 		unset := f.limits()
 		unset.PerHour = 0
 		require.Error(t, f.tryAsk(1, "", unset))
-		unset = f.limits()
-		unset.CapMicros = 0
-		require.Error(t, f.tryAsk(1, "", unset))
-		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(unset))
-		require.Error(t, err)
+	})
+
+	t.Run("a month of 0 spends nothing", func(t *testing.T) {
+		f := newQuestionFixture(t, "NC5")
+		nothing := f.limits()
+		nothing.CapMicros = 0
+		var refusal model.FoundryQuestionRefusal
+		require.ErrorAs(t, f.tryAsk(1, "", nothing), &refusal)
+		assert.True(t, refusal.Budget)
+		// One asked before the month was set to 0 ends, never runs.
+		require.NoError(t, f.tryAsk(1, "", f.limits()))
+		claimed, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(nothing))
+		require.NoError(t, err)
+		assert.Nil(t, claimed)
 	})
 }
 
@@ -173,6 +182,23 @@ func TestFoundryAgentTurnsWithNoCap(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, claimed, "and lets it go once the first ended, whatever that spent")
 	}
+}
+
+// A month of 0 is a month nothing is spent in: a message is refused, and one
+// sent before ends without running.
+func TestFoundryAgentTurnsInAMonthOfNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "nothing")
+	claim := f.claim()
+	claim.Limits.CapMicros, claim.Automations.CapMicros = 0, 0
+	require.NoError(t, f.send(1, 0))
+	turn, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", claim)
+	require.NoError(t, err)
+	assert.Nil(t, turn)
+	assert.Equal(t, model.FoundryAgentTurnFailed, f.status(t, 1))
+	limits := f.limits()
+	limits.CapMicros = 0
+	assert.Equal(t, model.FoundryAgentBudget, refusal(t, f.sendAs(agentPerson, 2, 0, limits)))
 }
 
 func TestFoundryAutomationsWithNoCap(t *testing.T) {

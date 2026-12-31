@@ -35,7 +35,7 @@ const notContinuable = "only a draft that stopped early can be continued, once, 
 // GenerateOntology queues a draft of a version of the ontology for the
 // foundry-ontology-worker, from the synced tables of the chosen connectors
 // (all of them by default, none with no_connectors) and the chosen document
-// sets of the workspace (none by default), at most draftplan.MaxDocumentSets sets,
+// sets of the workspace (none by default), at most foundry.ontology.max_document_sets of them,
 // which the version it stores reads (its scope). Each set's table files
 // whose read succeeded are tables of their own beside the connectors',
 // recorded on the generation (a file still being read is left out); the
@@ -285,7 +285,7 @@ func (s *Service) draftSources(ctx context.Context, ws string, sel draftSelectio
 			return input, sourceStatus(err)
 		}
 	}
-	if input.DocumentSetIDs, err = draftplan.ReadSets(sets, wanted); err != nil {
+	if input.DocumentSetIDs, err = draftplan.ReadSets(sets, wanted, s.deps.Cfg.Foundry.Ontology.MaxDocumentSets); err != nil {
 		return input, sourceStatus(err)
 	}
 	files, err := s.deps.DB.ListReadFoundryTableDocuments(ctx, ws, input.DocumentSetIDs)

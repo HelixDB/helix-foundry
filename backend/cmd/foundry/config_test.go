@@ -207,6 +207,7 @@ func uncapped(f foundryconfig.Foundry) map[string]float64 {
 		"graph.monthly_usd":                      f.Graph.MonthlyUSD,
 		"onboarding.research.monthly_usd":        f.Onboarding.Research.MonthlyUSD,
 		"onboarding.research.per_user_per_hour":  float64(f.Onboarding.Research.PerUserPerHour),
+		"ontology.max_document_sets":             float64(f.Ontology.MaxDocumentSets),
 		"ontology.max_tables":                    float64(f.Ontology.MaxTables),
 		"ontology.per_hour":                      float64(f.Ontology.PerHour),
 		"ontology.plan_advice.monthly_usd":       f.Ontology.PlanAdvice.MonthlyUSD,
@@ -273,9 +274,9 @@ func TestBakedRunLimits(t *testing.T) {
 	}
 }
 
-// An owner may cap a month on their own key, however small: the install
-// starts, holds it, and one run spends at most a fifth of it, unless its cap
-// is set too. No month caps another's.
+// An owner may cap a month on their own key, however small, and one run,
+// however large: the install starts, holds the month, and one run spends at
+// most the whole of it. A month of 0 spends nothing. No month caps another's.
 func TestAnOwnersMonth(t *testing.T) {
 	type spend struct{ month, run float64 }
 	read := func(t *testing.T) map[string]spend {
@@ -301,16 +302,20 @@ func TestAnOwnersMonth(t *testing.T) {
 	}{
 		"none":                       {nil, nil},
 		"left blank":                 {map[string]string{"GRAPH__MONTHLY_USD": "", "ASK__MONTHLY_USD": "", "AGENT__MONTHLY_USD": "", "AUTOMATIONS__MONTHLY_USD": "", "REVIEWS__ADVISE__MONTHLY_USD": ""}, nil},
-		"loads, as the run's cap":    {map[string]string{"GRAPH__MONTHLY_USD": "100"}, map[string]spend{"GRAPH": {100, 20}}},
-		"loads, under the run's cap": {map[string]string{"GRAPH__MONTHLY_USD": "15"}, map[string]spend{"GRAPH": {15, 3}}},
+		"loads, as the run's cap":    {map[string]string{"GRAPH__MONTHLY_USD": "100"}, map[string]spend{"GRAPH": {100, 100}}},
+		"loads, under the run's cap": {map[string]string{"GRAPH__MONTHLY_USD": "15"}, map[string]spend{"GRAPH": {15, 15}}},
 		"loads, far above it":        {map[string]string{"GRAPH__MONTHLY_USD": "2000"}, map[string]spend{"GRAPH": {2000, 100}}},
 		"loads, and a load":          {map[string]string{"GRAPH__MONTHLY_USD": "50", "GRAPH__MAX_JOB_USD": "40"}, map[string]spend{"GRAPH": {50, 40}}},
-		"loads, a load left blank":   {map[string]string{"GRAPH__MONTHLY_USD": "50", "GRAPH__MAX_JOB_USD": ""}, map[string]spend{"GRAPH": {50, 10}}},
-		"questions":                  {map[string]string{"ASK__MONTHLY_USD": "1"}, map[string]spend{"ASK": {1, 0.2}}},
+		"loads, and a load past it":  {map[string]string{"GRAPH__MONTHLY_USD": "30", "GRAPH__MAX_JOB_USD": "40"}, map[string]spend{"GRAPH": {30, 30}}},
+		"loads, a load left blank":   {map[string]string{"GRAPH__MONTHLY_USD": "50", "GRAPH__MAX_JOB_USD": ""}, map[string]spend{"GRAPH": {50, 50}}},
+		"questions":                  {map[string]string{"ASK__MONTHLY_USD": "1", "ASK__MAX_USD": "2"}, map[string]spend{"ASK": {1, 1}}},
 		"questions, amply":           {map[string]string{"ASK__MONTHLY_USD": "30"}, map[string]spend{"ASK": {30, 2}}},
-		"the Assistant":              {map[string]string{"AGENT__MONTHLY_USD": "5"}, map[string]spend{"AGENT": {5, 1}}},
-		"workflows":                  {map[string]string{"AUTOMATIONS__MONTHLY_USD": "2"}, map[string]spend{"AUTOMATIONS": {2, 0.4}}},
+		"the Assistant":              {map[string]string{"AGENT__MONTHLY_USD": "5", "AGENT__MAX_USD": "7"}, map[string]spend{"AGENT": {5, 5}}},
+		"workflows":                  {map[string]string{"AUTOMATIONS__MONTHLY_USD": "1.5"}, map[string]spend{"AUTOMATIONS": {1.5, 1.5}}},
 		"review advice":              {map[string]string{"REVIEWS__ADVISE__MONTHLY_USD": "2.5"}, map[string]spend{"REVIEWS__ADVISE": {2.5, 0}}},
+		"no limit, said":             {map[string]string{"GRAPH__MONTHLY_USD": "-1"}, nil},
+		"nothing": {map[string]string{"GRAPH__MONTHLY_USD": "0", "ASK__MONTHLY_USD": "0", "AGENT__MONTHLY_USD": "0", "AUTOMATIONS__MONTHLY_USD": "0", "REVIEWS__ADVISE__MONTHLY_USD": "0"},
+			map[string]spend{"GRAPH": {0, 100}, "ASK": {0, 2}, "AGENT": {0, 2}, "AUTOMATIONS": {0, 2}, "REVIEWS__ADVISE": {0, 0}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for key, value := range tc.env {
@@ -323,15 +328,53 @@ func TestAnOwnersMonth(t *testing.T) {
 			}
 		})
 	}
-	// Both set by the owner and at odds is theirs to put right.
-	t.Run("a load past its own month", func(t *testing.T) {
-		secrets(t)
-		t.Setenv("HELIX_FOUNDRY__GRAPH__MONTHLY_USD", "30")
-		t.Setenv("HELIX_FOUNDRY__GRAPH__MAX_JOB_USD", "40")
-		if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_job_usd") {
-			t.Fatalf("load = %v", err)
-		}
-	})
+	// What is no amount is refused, naming the variable the owner set.
+	for variable, set := range map[string][2]string{
+		"FOUNDRY_MONTHLY_USD":               {"GRAPH__MONTHLY_USD", "-5"},
+		"FOUNDRY_ASK_MONTHLY_USD":           {"ASK__MONTHLY_USD", "$20"},
+		"FOUNDRY_ASSISTANT_MONTHLY_USD":     {"AGENT__MONTHLY_USD", "NaN"},
+		"FOUNDRY_WORKFLOWS_MONTHLY_USD":     {"AUTOMATIONS__MONTHLY_USD", "Inf"},
+		"FOUNDRY_REVIEW_ADVICE_MONTHLY_USD": {"REVIEWS__ADVISE__MONTHLY_USD", "none"},
+		"FOUNDRY_LOAD_MAX_USD":              {"GRAPH__MAX_JOB_USD", "0"},
+		"FOUNDRY_DRAFT_MAX_USD":             {"ONTOLOGY__AGENT__LIMITS__MAX_USD", "-1"},
+		"FOUNDRY_DRAFT_MAX_STEPS":           {"ONTOLOGY__AGENT__LIMITS__MAX_STEPS", "0"},
+		"FOUNDRY_DRAFT_MAX_SECS":            {"ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS", "40m"},
+		"FOUNDRY_ASK_MAX_USD":               {"ASK__MAX_USD", "0"},
+		"FOUNDRY_ASK_MAX_STEPS":             {"ASK__MAX_STEPS", "0"},
+		"FOUNDRY_ASK_MAX_READS":             {"ASK__MAX_READS", "0"},
+		"FOUNDRY_ASSISTANT_MAX_USD":         {"AGENT__MAX_USD", "0"},
+		"FOUNDRY_ASSISTANT_MAX_STEPS":       {"AGENT__MAX_STEPS", "0"},
+		"FOUNDRY_ASSISTANT_MAX_SECS":        {"AGENT__MAX_WALL_SECS", "NaN"},
+		"FOUNDRY_WORKFLOWS_MAX_USD":         {"AUTOMATIONS__MAX_USD", "0"},
+	} {
+		t.Run(variable+" as "+set[1], func(t *testing.T) {
+			secrets(t)
+			t.Setenv("HELIX_FOUNDRY__"+set[0], set[1])
+			if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), variable+" (") {
+				t.Fatalf("load = %v", err)
+			}
+		})
+	}
+}
+
+// A draft its owner gives longer gets its attempt longer too; one given less
+// keeps the image's attempt.
+func TestADraftsTime(t *testing.T) {
+	for secs, want := range map[string]time.Duration{
+		"7200": 2*time.Hour + foundryconfig.AgentAttemptMargin, "600": 45 * time.Minute, "": 45 * time.Minute,
+	} {
+		t.Run(secs, func(t *testing.T) {
+			secrets(t)
+			t.Setenv("HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS", secs)
+			cfg, err := load("foundry.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Foundry.Ontology.Timeout; got != want {
+				t.Fatalf("foundry.ontology.timeout = %s, want %s", got, want)
+			}
+		})
+	}
 }
 
 // An install raises or lowers its questions' read caps with HELIX_
@@ -361,6 +404,7 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	secrets(t)
 	for key, value := range map[string]string{
 		"GRAPH__MAX_JOB_USD": "5", "GRAPH__MONTHLY_USD": "50", "ONTOLOGY__AGENT__LIMITS__MAX_USD": "3",
+		"ONTOLOGY__AGENT__LIMITS__MAX_STEPS": "50", "AGENT__MAX_USD": "4", "AGENT__MAX_STEPS": "60", "AGENT__MAX_WALL_SECS": "900", "AUTOMATIONS__MAX_USD": "6",
 		"ASK__MAX_USD": "0.25", "ASK__MONTHLY_USD": "15", "AGENT__MONTHLY_USD": "12", "AUTOMATIONS__MONTHLY_USD": "9",
 		"GRAPH__CONCURRENCY": "2", "GRAPH__MAX_RUNNING_PER_WORKSPACE": "1", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
 		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "GRAPH__AGENT__CACHE_KEEP_BYTES": "536870912",
@@ -378,11 +422,15 @@ func TestLimitsFromEnvironment(t *testing.T) {
 		g.Agent.CacheKeepBytes != 512<<20 {
 		t.Fatalf("foundry.graph = %+v", g)
 	}
-	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.MaxWorkBytes != 2<<30 || o.CacheKeepBytes != 256<<20 {
+	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.Limits.MaxSteps != 50 || o.MaxWorkBytes != 2<<30 || o.CacheKeepBytes != 256<<20 {
 		t.Fatalf("foundry.ontology.agent = %+v", o)
 	}
 	if a := f.Ask; a.MaxUSD != 0.25 || a.MonthlyUSD != 15 || f.Agent.MonthlyUSD != 12 || f.Automations.MonthlyUSD != 9 {
 		t.Fatalf("foundry.ask max_usd %v, monthly_usd %v; agent %v; automations %v", a.MaxUSD, a.MonthlyUSD, f.Agent.MonthlyUSD, f.Automations.MonthlyUSD)
+	}
+	// A turn given longer has a Slack message behind it wait longer too.
+	if a := f.Agent; a.MaxUSD != 4 || a.MaxSteps != 60 || a.MaxWallSecs != 900 || f.Automations.MaxUSD != 6 || f.Slack.BusyWait != 16*time.Minute {
+		t.Fatalf("a turn $%v, %d steps, %d s, and Slack waits %s; an agent's step $%v", a.MaxUSD, a.MaxSteps, a.MaxWallSecs, f.Slack.BusyWait, f.Automations.MaxUSD)
 	}
 	if s := f.Sync; s.Concurrency != 4 || s.MaxRunningPerWorkspace != 2 || s.MaxRowsPerTable != 5_000_000 || s.MaxTableBytes != 1<<30 {
 		t.Fatalf("foundry.sync = %+v", s)
@@ -512,7 +560,7 @@ func TestAskCapsFromEnvironment(t *testing.T) {
 		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
 	}
 	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "0")
-	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_reads must be positive") {
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "FOUNDRY_ASK_MAX_READS (foundry.ask.max_reads)") {
 		t.Fatalf("load = %v", err)
 	}
 }

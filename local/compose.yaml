@@ -195,12 +195,20 @@ services:
       # FOUNDRY_REVIEW_ADVICE_MONTHLY_USD sets one, in US dollars.
       HELIX_FOUNDRY__REVIEWS__ADVISE__ENABLED: ${FOUNDRY_REVIEW_ADVICE:-true}
       HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: ${FOUNDRY_REVIEW_ADVICE_MONTHLY_USD:-}
-      # What one load, one draft and one question may spend on the install's
-      # model key, in US dollars, so that no single run goes on without end
-      # (local/.env, local/README.md, Limits).
+      # What one load, one draft, one question, one of the Assistant's turns
+      # and one Assistant step of a workflow may spend on the install's model
+      # key, in US dollars, and how many steps and seconds a draft and a turn
+      # may take, so that no single run goes on without end (local/.env,
+      # local/README.md, Limits).
       HELIX_FOUNDRY__GRAPH__MAX_JOB_USD: ${FOUNDRY_LOAD_MAX_USD:-}
       HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD: ${FOUNDRY_DRAFT_MAX_USD:-}
+      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_STEPS: ${FOUNDRY_DRAFT_MAX_STEPS:-}
+      HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_WALL_SECS: ${FOUNDRY_DRAFT_MAX_SECS:-}
       HELIX_FOUNDRY__ASK__MAX_USD: ${FOUNDRY_ASK_MAX_USD:-}
+      HELIX_FOUNDRY__AGENT__MAX_USD: ${FOUNDRY_ASSISTANT_MAX_USD:-}
+      HELIX_FOUNDRY__AGENT__MAX_STEPS: ${FOUNDRY_ASSISTANT_MAX_STEPS:-}
+      HELIX_FOUNDRY__AGENT__MAX_WALL_SECS: ${FOUNDRY_ASSISTANT_MAX_SECS:-}
+      HELIX_FOUNDRY__AUTOMATIONS__MAX_USD: ${FOUNDRY_WORKFLOWS_MAX_USD:-}
       # Foundry sets no monthly limit; an owner may set one on their own key:
       # a month of loads (drafts don't count in it), of questions, of the
       # Assistant's turns and of workflows' Assistant steps. Empty is no cap.

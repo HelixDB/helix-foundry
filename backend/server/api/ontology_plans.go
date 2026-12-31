@@ -88,7 +88,7 @@ func (s *Service) planWriterOf(ctx context.Context, workspaceID string, manager 
 func (s *Service) planDeps() draftplan.Deps {
 	return draftplan.Deps{
 		Store: s.deps.DB, AI: &ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans},
-		MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables,
+		MaxTables: s.deps.Cfg.Foundry.Ontology.MaxTables, MaxDocumentSets: s.deps.Cfg.Foundry.Ontology.MaxDocumentSets,
 	}
 }
 

@@ -367,7 +367,12 @@ func ExampleGraphConfig_MonthBudget() {
 	g := GraphConfig{MaxJobUSD: 10, MonthlyUSD: 50}
 	b := g.MonthBudget(time.Date(2026, 10, 23, 1, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60)))
 	fmt.Println(b.Since.Format(time.RFC3339), b.CapFor(new("user-1")), b.CapFor(nil))
-	// Output: 2026-10-01T00:00:00Z 50000000 40000000
+	// A month no larger than one job leaves half of it to refreshes.
+	small := GraphConfig{MaxJobUSD: 10, MonthlyUSD: 10}.MonthBudget(time.Now())
+	fmt.Println(small.CapFor(new("user-1")), small.CapFor(nil))
+	// Output:
+	// 2026-10-01T00:00:00Z 50000000 40000000
+	// 10000000 5000000
 }
 
 // A question runs under $0.50, 20 model calls, 12 reads and 240 s unless a deployment says
@@ -1514,20 +1519,21 @@ func TestCaps(t *testing.T) {
 	}
 	settings := []setting{
 		{key: "foundry.ai.probe.per_hour", set: func(f *Foundry, v float64) { f.AI.Probe.PerHour = model.Cap(v) }},
-		{key: "foundry.agent.monthly_usd", set: func(f *Foundry, v float64) { f.Agent.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.agent.monthly_usd", set: func(f *Foundry, v float64) { f.Agent.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
 		{key: "foundry.agent.per_hour", set: func(f *Foundry, v float64) { f.Agent.PerHour = model.Cap(v) }},
-		{key: "foundry.ask.monthly_usd", set: func(f *Foundry, v float64) { f.Ask.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.ask.monthly_usd", set: func(f *Foundry, v float64) { f.Ask.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
 		{key: "foundry.ask.per_hour", set: func(f *Foundry, v float64) { f.Ask.PerHour = model.Cap(v) }},
 		{key: "foundry.ask.grantee_monthly_usd", set: func(f *Foundry, v float64) { f.Ask.GranteeMonthlyUSD = v }, run: 0.5},
 		{key: "foundry.ask.grantee_per_hour", set: func(f *Foundry, v float64) { f.Ask.GranteePerHour = model.Cap(v) }},
 		{key: "foundry.automations.max_per_workspace", set: func(f *Foundry, v float64) { f.Automations.MaxPerWorkspace = model.Cap(v) }},
-		{key: "foundry.automations.monthly_usd", set: func(f *Foundry, v float64) { f.Automations.MonthlyUSD = v }, run: 0.5},
+		{key: "foundry.automations.monthly_usd", set: func(f *Foundry, v float64) { f.Automations.MonthlyUSD = v }, run: 0.5, spendsNothing: true},
 		{key: "foundry.automations.runs_per_day", set: func(f *Foundry, v float64) { f.Automations.RunsPerDay = model.Cap(v) }},
 		{key: "foundry.documents.deep_read.monthly_usd", set: func(f *Foundry, v float64) { f.Documents.DeepRead.MonthlyUSD = v }, spendsNothing: true},
 		{key: "foundry.documents.max_per_workspace", set: func(f *Foundry, v float64) { f.Documents.MaxPerWorkspace = model.Cap(v) }},
-		{key: "foundry.graph.monthly_usd", set: func(f *Foundry, v float64) { f.Graph.MonthlyUSD = v }, run: 10},
+		{key: "foundry.graph.monthly_usd", set: func(f *Foundry, v float64) { f.Graph.MonthlyUSD = v }, run: 20, spendsNothing: true},
 		{key: "foundry.onboarding.research.monthly_usd", set: func(f *Foundry, v float64) { f.Onboarding.Research.MonthlyUSD = v }},
 		{key: "foundry.onboarding.research.per_user_per_hour", set: func(f *Foundry, v float64) { f.Onboarding.Research.PerUserPerHour = model.Cap(v) }},
+		{key: "foundry.ontology.max_document_sets", set: func(f *Foundry, v float64) { f.Ontology.MaxDocumentSets = model.Cap(v) }},
 		{key: "foundry.ontology.max_tables", set: func(f *Foundry, v float64) { f.Ontology.MaxTables = model.Cap(v) }},
 		{key: "foundry.ontology.per_hour", set: func(f *Foundry, v float64) { f.Ontology.PerHour = model.Cap(v) }},
 		{key: "foundry.ontology.plan_advice.monthly_usd", set: func(f *Foundry, v float64) { f.Ontology.PlanAdvice.MonthlyUSD = v }},
@@ -1572,6 +1578,9 @@ func TestCaps(t *testing.T) {
 				}
 				if s.run > 0 {
 					refused = append(refused, s.run-0.01)
+					if err := with(local, s, s.run); err != nil {
+						t.Errorf("local %v, a month of one run: %v", local, err)
+					}
 				}
 				if !s.spendsNothing {
 					refused = append(refused, 0)

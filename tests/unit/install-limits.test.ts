@@ -117,6 +117,32 @@ describe("an install", () => {
     }
   });
 
+  it("drafts from any number of document sets", async () => {
+    const sets = Array.from({ length: 30 }, (_, i) => ({
+      id: `set_${i}`,
+      name: `Set ${i}`,
+    }));
+    expect(site.setRoom(new Map(), [])).toBe(Infinity);
+    expect(
+      site.startingSets(
+        null,
+        sets.map((s) => s.id),
+        sets,
+      ),
+    ).toHaveLength(30);
+    const ids = [];
+    for (const { name } of sets) {
+      const made = await call("POST", `${WS}/document-sets`, { name });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      ids.push(made.body.set.id);
+    }
+    const drafted = await call("POST", `${O}:generate`, {
+      noConnectors: true,
+      documentSetIds: ids,
+    });
+    expect(JSON.stringify(drafted.body)).not.toContain("document sets; choose");
+  });
+
   it("drafts from any number of tables", () => {
     expect(site.MAX_TABLES).toBe(Infinity);
     expect(
