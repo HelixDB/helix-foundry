@@ -141,7 +141,7 @@ type GmailDraftWrite struct {
 type GmailDraftEdit struct {
 	ID       string
 	Revision int
-	Email    func(held *GmailDraft) (sealed GmailSealed, changed bool, err error)
+	Email    func(held *GmailDraft) (sealed GmailSealed, changed bool, err error) `json:"-"`
 }
 
 // GmailSendEnd is how a Send ends: GmailSendDone, GmailSendAsks or
