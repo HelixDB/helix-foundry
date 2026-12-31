@@ -29,7 +29,6 @@ import (
 	"github.com/helixdb/helix-foundry/backend/automation"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/data/sourceaccess"
-	"github.com/helixdb/helix-foundry/backend/gmail"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/ontology/reviewcards"
@@ -513,6 +512,9 @@ type turnRun struct {
 	// marked is that the thread read its person's Gmail, in this turn or one
 	// before, or is about to: nothing but mailThreadTools runs.
 	marked atomic.Bool
+	// taken is that this attempt took its person's answers to Google, and
+	// ending that it began the write that ends the turn (onceTaken).
+	taken, ending bool
 }
 
 // Run runs an attempt of turn:
@@ -538,7 +540,7 @@ type turnRun struct {
 // attempt left unanswered run again (an ask with the same client token, a
 // prepare that finds its action). One that goes on from its person's answers
 // to Google first makes those reads again (sendAnswered), and an attempt
-// after it can't. Its error is a *Failure, ErrLost, or
+// after it can't, so an error after them is for good (onceTaken). Its error is a *Failure, ErrLost, or
 // another error to retry on.
 func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attempt, error) {
 	out := &Attempt{}
@@ -702,15 +704,15 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	}
 	if len(answered) > 0 && !t.asked && !(opened && t.hasLastWords()) {
 		if err := t.sendAnswered(ctx); err != nil {
-			return out, err
+			return out, t.onceTaken(err)
 		}
 	}
 	if !opened {
 		if err := t.open(ctx); err != nil {
-			return out, err
+			return out, t.onceTaken(err)
 		}
 	}
-	return out, t.loop(ctx)
+	return out, t.onceTaken(t.loop(ctx))
 }
 
 // serve puts the session's tools, and own's, on a server of their own,
@@ -969,6 +971,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 				// Its reasoning followed what a read returned.
 				kept = unreasoned(answer)
 			}
+			t.ending = len(toolUses(answer)) == 0
 			if err := t.commit(ctx, kept, answer); err != nil {
 				return err
 			}
@@ -1200,7 +1203,8 @@ func checkFailure(check ai.AssistantCheck, provider, model string) string {
 // its person's Gmail, and a search or read of it past its limit. A Slack
 // search's result and a Gmail read's are the model's for this attempt alone:
 // the transcript keeps its summary (SlackSearchSummary, MailSearchSummary,
-// MailThreadSummary) in its place. A read Google asks the person about first
+// MailThreadSummary) in its place, or, of a read that had no approval,
+// mailUnapproved. A read Google asks the person about first
 // is answered with mailAsked, once every other call of the reply ran, and the
 // turn then waits on them (waitOnPerson).
 func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
@@ -1280,7 +1284,7 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 			results, kept = append(results, refusal), append(kept, refusal)
 			continue
 		}
-		ran, err := t.run(ctx, use, nil)
+		ran, err := t.run(ctx, use, &mailCall{})
 		if err != nil {
 			return err
 		}
@@ -1290,6 +1294,9 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 		}
 		t.asked = t.asked || use.Name == toolAskPerson && !failed
 		results, kept = append(results, ran.result), append(kept, ran.result)
+		if ran.unapproved {
+			kept[len(kept)-1] = llm.ToolResult{ToolUseID: use.ID, Content: mailUnapproved, IsError: true}
+		}
 		if use.Name == toolSlackSearch && !failed {
 			// Its structured output is its summary, which the event holds too.
 			summary, err := json.Marshal(ran.output)
@@ -1314,23 +1321,23 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 }
 
 // ranCall is what became of a call that ran: its result, as the model reads
-// it, its structured output, and what Google asks the person before it
-// answers it, nil for nothing: its result is then mailAsked.
+// it, its structured output, what Google asks the person before it answers
+// it, nil for nothing: its result is then mailAsked; and whether it is a read
+// that had no approval (mailCall.unread).
 type ranCall struct {
-	result llm.ToolResult
-	output any
-	asks   *MailAsk
+	result     llm.ToolResult
+	output     any
+	asks       *MailAsk
+	unapproved bool
 }
 
-// run runs one of the model's calls, a read of Gmail with answer, the
-// person's to what Google asked of it (nil for none), and shows it and what
-// it returned.
-func (t *turnRun) run(ctx context.Context, use llm.ToolUse, answer *gmail.Answer) (ranCall, error) {
+// run runs one of the model's calls, a read of Gmail as mail, and shows it
+// and what it returned.
+func (t *turnRun) run(ctx context.Context, use llm.ToolUse, mail *mailCall) (ranCall, error) {
 	tool := t.offered[use.Name]
 	if err := t.event(ctx, ToolCalled{ToolUseID: use.ID, Name: use.Name, Title: t.title(use.Name), Input: use.Input}); err != nil {
 		return ranCall{}, err
 	}
-	mail := &mailCall{answer: answer}
 	google, reads := map[string]string{toolMailSearch: mailGoogleSearch, toolMailRead: mailGoogleThread}[use.Name]
 	if reader, ok := t.mail.(*mailReader); ok && reads {
 		reader.call.Store(mail)
@@ -1351,6 +1358,10 @@ func (t *turnRun) run(ctx context.Context, use llm.ToolUse, answer *gmail.Answer
 	if question := mail.asked.Load(); question != nil {
 		return ranCall{result: llm.ToolResult{ToolUseID: use.ID, Content: mailAsked}, asks: &MailAsk{ID: use.ID, Tool: google, Question: *question}},
 			t.event(ctx, ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: true, NotRun: NotRunApproval})
+	}
+	if mail.unapproved.Load() {
+		return ranCall{result: llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: true}, unapproved: true},
+			t.event(ctx, ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: true, NotRun: NotRunUnapproved})
 	}
 	shown := ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: failed}
 	if failed {

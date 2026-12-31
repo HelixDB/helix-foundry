@@ -126,6 +126,11 @@ const (
 	// NotRunApproval is a read of Gmail that Google asks the person about
 	// first, and a question of the turn's own in the reply that made one.
 	NotRunApproval NotRunReason = "approval"
+	// NotRunUnapproved is a read of Gmail that Google wanted the person's
+	// approval for and didn't have: refused, met with another question, or
+	// past what one message may ask. It doesn't say which, since what they
+	// chose is kept nowhere.
+	NotRunUnapproved NotRunReason = "unapproved"
 )
 
 // ActionCard is an action the agent prepared, for its person to run or

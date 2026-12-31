@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/agent/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
@@ -24,6 +25,9 @@ import (
 //   - takes the answers, once, and makes those calls again, each with its own
 //     (sendAnswered). A turn interrupted after that ends: no answer reaches
 //     Google twice, and no refused read is made without its refusal;
+//   - makes again the message's reads that Google gave without asking, whose
+//     mail isn't kept (rereads), so a refusal of one read doesn't lose the
+//     others;
 //   - goes on with the message the turn before was answering, as one with it
 //     (goOnFrom): its other calls, already run, aren't run again, and its
 //     limits count on.
@@ -52,7 +56,11 @@ const (
 	mailRefusedByPerson = "The person didn't allow this read. Don't try it again or look for another way to it. Say so in one sentence and answer with what you have."
 	mailRefusedBefore   = "The person didn't allow a read, so no more mail in this message. Answer with what you have."
 	mailStillAsked      = "Google didn't take the answer and still needs approval for this read. Don't try it again in this message."
+	mailAskedAgain      = "What this read gave isn't kept, and Google now asks the person before it gives it again. Go on from what you wrote."
 	mailAskedEnough     = "Google needs the person's approval for this read, and this message has asked them enough. Don't read more mail; answer with what you have."
+	// mailUnapproved is what the transcript keeps of a read that had no
+	// approval, whichever of the above the model was told.
+	mailUnapproved = "[Google wanted the person's approval for this read and didn't have it, so nothing was read.]"
 	// mailAnswered opens an answers turn to Google's questions. It says
 	// nothing of what they chose.
 	mailAnswered = "[Foundry] The person answered Google's own questions about these reads; each call's result above is what came of it. Go on with their request."
@@ -163,8 +171,9 @@ func (t *turnRun) hasLastWords() bool {
 // sendAnswered makes the calls Google asked about again, each with the
 // person's answer, and puts what came back in place of mailAsked, for this
 // attempt alone. The reads they refused go first, so Google has every refusal
-// before an answer that allows more. What would refuse the reads anyway is
-// checked before the answers are taken, since they are taken once.
+// before an answer that allows more, and the reads it never asked about last
+// (rereads). What would refuse the reads anyway is checked before the answers
+// are taken, since they are taken once.
 func (t *turnRun) sendAnswered(ctx context.Context) error {
 	reader, ok := t.mail.(*mailReader)
 	if !ok {
@@ -179,6 +188,7 @@ func (t *turnRun) sendAnswered(ctx context.Context) error {
 		again := gmail.IsKind(refusal.Cause, gmail.KindUnavailable) || gmail.IsKind(refusal.Cause, gmail.KindRateLimited)
 		return &Failure{Message: refusal.Message, Permanent: !again, Err: refusal.Cause}
 	}
+	unkept := t.rereads()
 	taken, err := t.r.DB.TakeFoundryGmailApproval(ctx, t.turn.ID, t.r.WorkerID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
@@ -188,6 +198,7 @@ func (t *turnRun) sendAnswered(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
+	t.taken = true
 	asks, err := OpenMailAsks(t.r.Keys, taken)
 	if err != nil {
 		return &Failure{Message: mailInterrupted, Permanent: true, Err: err}
@@ -210,23 +221,47 @@ func (t *turnRun) sendAnswered(ctx context.Context) error {
 	}
 	reader.refused.Store(len(refused) > 0)
 	for _, s := range append(refused, allowed...) {
-		if err := t.resend(ctx, s.id, s.answer); err != nil {
+		if err := t.resend(ctx, s.id, &mailCall{answer: &s.answer}); err != nil {
+			return err
+		}
+	}
+	for _, id := range unkept {
+		if t.outOfTime() {
+			break
+		}
+		if err := t.resend(ctx, id, &mailCall{again: true}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// resend makes the call id again with answer, as the turn's own step, and
-// puts its result in place of mailAsked.
-func (t *turnRun) resend(ctx context.Context, id string, answer gmail.Answer) error {
+// rereads are the calls of the message so far whose mail Google gave without
+// asking, oldest first: the transcript holds mailNotKept in its place, the
+// model never read what one in the reply that asked gave, and after a refusal
+// it can't read them again itself.
+func (t *turnRun) rereads() []string {
+	var ids []string
+	for _, e := range t.all {
+		for _, b := range e.msg.Content {
+			if r, ok := b.(llm.ToolResult); ok && e.turnID == t.turn.ID && strings.HasPrefix(r.Content, mailNotKept) {
+				ids = append(ids, r.ToolUseID)
+			}
+		}
+	}
+	return ids
+}
+
+// resend makes the call id again as call, the turn's own step, and puts its
+// result in the place of the one the transcript kept.
+func (t *turnRun) resend(ctx context.Context, id string, call *mailCall) error {
 	for i := len(t.all) - 1; i > 0; i-- {
 		uses := toolUses(t.all[i-1].msg)
 		at := slices.IndexFunc(uses, func(u llm.ToolUse) bool { return u.ID == id })
 		if at < 0 {
 			continue
 		}
-		ran, err := t.run(ctx, uses[at], &answer)
+		ran, err := t.run(ctx, uses[at], call)
 		if err != nil {
 			return err
 		}
@@ -242,6 +277,18 @@ func (t *turnRun) resend(ctx context.Context, id string, answer gmail.Answer) er
 	return &Failure{Message: mailInterrupted, Permanent: true, Err: errors.New("a call Google asked about isn't in the transcript")}
 }
 
+// onceTaken is err as an attempt that took the answers ends with it: for good,
+// since a retry finds none to go on with, and must promise none. An error of
+// the write that ends the turn stays one to retry on: where that write landed
+// after all, the next attempt finishes.
+func (t *turnRun) onceTaken(err error) error {
+	var f *Failure
+	if err == nil || !t.taken || t.ending || t.asked || errors.Is(err, ErrLost) || errors.As(err, &f) && f.Permanent {
+		return err
+	}
+	return &Failure{Message: mailInterrupted, Permanent: true, Err: err}
+}
+
 // waitOnPerson ends the reply whose calls Google asks about, asks: their
 // questions are kept sealed, and results, what the reply's calls returned, as
 // the store keeps them, in one write, so a turn that asked has no call left to
@@ -255,6 +302,7 @@ func (t *turnRun) waitOnPerson(ctx context.Context, asks []MailAsk, results llm.
 	if err != nil {
 		return err
 	}
+	t.ending = true
 	switch err := t.r.DB.AskFoundryGmail(ctx, t.r.WorkerID, approval, rows, keepMessages); {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return ErrLost

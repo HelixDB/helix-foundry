@@ -13003,7 +13003,7 @@
           }
         }
       },
-      "description": "FoundryAgentAnswers are the person's answers to the questions turn_id\nasked: one per question at most, as AgentQuestionAnswer says; a question\nleft out (only one that isn't blocking) is left to the Assistant. Google's\n(FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and\nwhat the person chose is kept nowhere: a turn read back has no answers to\nthem, so a client gives other choices a client token of their own."
+      "description": "FoundryAgentAnswers are the person's answers to the questions turn_id\nasked: one per question at most, as AgentQuestionAnswer says; a question\nleft out (only one that isn't blocking) is left to the Assistant. Google's\n(FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and\nwhat the person chose is kept only until the turn sends it: a turn read back\nhas no answers to them, so a client gives other choices a client token of\ntheir own."
     },
     "v1FoundryAgentAsked": {
       "type": "object",

@@ -185,11 +185,24 @@ type mailReader struct {
 }
 
 // mailCall is one call of a mail tool: the person's answer it carries, nil
-// for none, and what Google asks before it answers. A call that outlived its
-// time writes to its own, never to the next one's.
+// for none; whether it is a read this message made before without being asked,
+// made again since what it gave isn't kept (rereads); what Google asks before
+// it answers; and that nothing was read for want of the person's approval. A
+// call that outlived its time writes to its own, never to the next one's.
 type mailCall struct {
-	answer *gmail.Answer
-	asked  atomic.Pointer[gmail.Question]
+	answer     *gmail.Answer
+	again      bool
+	asked      atomic.Pointer[gmail.Question]
+	unapproved atomic.Bool
+}
+
+// unread is why, which the model reads, of a call Google gave nothing for want
+// of the person's approval. It may say what they chose, so only the attempt
+// running holds it: the transcript keeps mailUnapproved, and the event
+// NotRunUnapproved.
+func (c *mailCall) unread(why string) string {
+	c.unapproved.Store(true)
+	return why
 }
 
 // MailSearchInput is toolMailSearch's input.
@@ -226,7 +239,8 @@ const (
 )
 
 // mailNotKept stands in, in the stored transcript, for what a read returned:
-// a resumed attempt reads again.
+// a resumed attempt reads again, and an answers turn has it read again
+// (rereads).
 const mailNotKept = "[What Gmail returned isn't kept: search or read again if you need it. What it was:]"
 
 // register adds both tools to server.
@@ -296,12 +310,12 @@ func (m *mailReader) register(server *mcp.Server) {
 // read makes one read of Google, google, for the call running (m.call), once
 // the thread is marked. It answers why nothing was read, "" when it was: what
 // Google asks the person first is left for the call's maker (mailCall.asked).
-// After a read they refused, only the reads they already answered reach
-// Google.
+// After a read they refused, only the reads they already answered, and those
+// this message made before, reach Google.
 func (m *mailReader) read(ctx context.Context, tool string, google func(*gmail.Answer) (*gmail.Question, error)) string {
 	call := m.call.Load()
-	if call.answer == nil && m.refused.Load() {
-		return mailRefusedBefore
+	if call.answer == nil && !call.again && m.refused.Load() {
+		return call.unread(mailRefusedBefore)
 	}
 	if why := m.mark(ctx); why != "" {
 		return why
@@ -313,15 +327,17 @@ func (m *mailReader) read(ctx context.Context, tool string, google func(*gmail.A
 			// Google may not have heard: nothing was read all the same.
 			_ = m.why(ctx, tool, err)
 		}
-		return mailRefusedByPerson
+		return call.unread(mailRefusedByPerson)
 	case err != nil:
 		return m.why(ctx, tool, err)
 	case question == nil:
 		return ""
 	case call.answer != nil:
-		return mailStillAsked
+		return call.unread(mailStillAsked)
+	case call.again:
+		return call.unread(mailAskedAgain)
 	case m.rounds >= maxMailRounds:
-		return mailAskedEnough
+		return call.unread(mailAskedEnough)
 	}
 	call.asked.Store(question)
 	return mailAsked

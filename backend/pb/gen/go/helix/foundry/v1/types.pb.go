@@ -28303,8 +28303,9 @@ func (x *FoundryAgentAskedGeneration) GetRound() int32 {
 // asked: one per question at most, as AgentQuestionAnswer says; a question
 // left out (only one that isn't blocking) is left to the Assistant. Google's
 // (FoundryAgentGmailApproval) are all answered, on Foundry's site alone, and
-// what the person chose is kept nowhere: a turn read back has no answers to
-// them, so a client gives other choices a client token of their own.
+// what the person chose is kept only until the turn sends it: a turn read back
+// has no answers to them, so a client gives other choices a client token of
+// their own.
 type FoundryAgentAnswers struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

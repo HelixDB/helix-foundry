@@ -120,7 +120,8 @@ type memStore struct {
 }
 
 // crashAt is where a worker stops around what Google asks: before or after
-// the store wrote it down, or handed the answers over.
+// the store wrote it down, or handed the answers over, or once it kept the
+// turn's last words.
 type crashAt string
 
 const (
@@ -128,6 +129,7 @@ const (
 	afterAsk   crashAt = "after the questions are kept"
 	beforeTake crashAt = "before the answers are taken"
 	afterTake  crashAt = "after the answers are taken"
+	afterWords crashAt = "after the last words are kept"
 )
 
 var errCrashed = errors.New("the worker stopped")
@@ -476,6 +478,9 @@ func (s *memStore) AppendFoundryAgentMessages(_ context.Context, _, _ string, me
 	for _, m := range messages {
 		m.Seq = len(s.messages) + 1
 		s.messages = append(s.messages, m)
+	}
+	if last := messages[len(messages)-1]; last.Role == model.FoundryAgentRole(llm.Assistant) && !strings.Contains(string(last.Content), `"tool_use"`) && s.crashes(afterWords) {
+		return errCrashed
 	}
 	return nil
 }

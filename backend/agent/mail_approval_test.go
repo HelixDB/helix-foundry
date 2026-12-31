@@ -252,7 +252,7 @@ func TestTheRestOfTheReplyRunsOnce(t *testing.T) {
 func TestARefusalStopsTheMessagesReads(t *testing.T) {
 	ctx, lines := logged()
 	h := newHarness(t, calls([3]string{"toolu_1", toolMailRead, readMail}, [3]string{"toolu_2", toolMailRead, otherMail}),
-		call("toolu_3", toolMailRead, otherMail), say("You didn't allow that one."))
+		call("toolu_3", toolMailRead, otherMail), say("It moves to March."))
 	f := withMail(h)
 	f.asks = googleAsks
 	asking := askedByGoogle(t, ctx, h)
@@ -266,6 +266,63 @@ func TestARefusalStopsTheMessagesReads(t *testing.T) {
 	assert.Equal(t, llm.ToolResult{ToolUseID: "toolu_3", Content: mailRefusedBefore, IsError: true}, resultsIn(h, 2)["toolu_3"])
 	assert.NotContains(t, lines.String(), "canary")
 	assert.NotContains(t, lines.String(), "DENY")
+	// What they chose is kept nowhere: neither read says it was refused.
+	assert.Equal(t, []string{"toolu_1:approval", "toolu_2:approval", "toolu_2:unapproved", "toolu_3:unapproved"}, h.db.notRun())
+	rows, err := json.Marshal(h.db.turns)
+	require.NoError(t, err)
+	holdsNone(t, "the store", kept(h)+string(rows), []string{"allow", "ALLOW", "DENY", "refused"})
+	blocks, err := llm.UnmarshalBlocks(h.db.messages[len(h.db.messages)-2].Content)
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Block{llm.ToolResult{ToolUseID: "toolu_3", Content: mailUnapproved, IsError: true}}, blocks)
+}
+
+// A refusal of one read loses none of the message's others: what Google gave
+// without asking is read again for the turn that goes on, whose model never
+// saw what came beside the question, and no more is asked of the person.
+func TestARefusalKeepsWhatWasReadUnasked(t *testing.T) {
+	ctx, lines := logged()
+	h := newHarness(t, call("toolu_1", toolMailSearch, searchMail),
+		calls([3]string{"toolu_2", toolMailRead, readMail}, [3]string{"toolu_3", toolMailRead, otherMail}), say("It moves to March."))
+	f := withMail(h)
+	outside := func(call string, answer *gmail.Answer) *gmail.Question {
+		if call != "18c2f1" {
+			return nil
+		}
+		return googleAsks(call, answer)
+	}
+	f.asks = outside
+	asking := askedByGoogle(t, ctx, h)
+	a, err := h.runner.Run(ctx, answerGoogle(t, h, asking, map[string]string{"toolu_3": gmail.DenyOnce}))
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Equal(t, []string{"search", "18c2f0", "18c2f1", "18c2f1 " + gmail.DenyOnce, "search", "18c2f0"}, f.answers, "the refusal first")
+	results := resultsIn(h, 2)
+	assert.Contains(t, results["toolu_1"].Content, "canary-subject")
+	assert.Contains(t, results["toolu_2"].Content, "canary-body")
+	assert.Equal(t, mailRefusedByPerson, results["toolu_3"].Content)
+	holdsNone(t, "the store", kept(h), questionCanaries)
+	assert.NotContains(t, lines.String(), "canary")
+}
+
+// A read made again that Google now asks about stops there: no second card,
+// and no answer of theirs goes with it.
+func TestAReadMadeAgainAsksNoOne(t *testing.T) {
+	h := newHarness(t, calls([3]string{"toolu_1", toolMailRead, readMail}, [3]string{"toolu_2", toolMailRead, otherMail}), say("It moves to March."))
+	f := withMail(h)
+	f.asks = func(call string, answer *gmail.Answer) *gmail.Question {
+		if call == "18c2f0" {
+			return nil
+		}
+		return googleAsks(call, answer)
+	}
+	asking := askedByGoogle(t, context.Background(), h)
+	f.asks = googleAsks
+	a, err := h.runner.Run(context.Background(), answerGoogle(t, h, asking, map[string]string{"toolu_2": allowOnce}))
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Equal(t, []string{"18c2f0", "18c2f1", "18c2f1 " + allowOnce, "18c2f0"}, f.answers)
+	assert.Equal(t, llm.ToolResult{ToolUseID: "toolu_1", Content: mailAskedAgain, IsError: true}, resultsIn(h, 1)["toolu_1"])
+	assert.Empty(t, h.db.approvals)
 }
 
 // A read whose refusal Google couldn't be told is refused all the same.
@@ -384,7 +441,8 @@ func TestAnInterruptedApproval(t *testing.T) {
 			turn := answerGoogle(t, h, askedByGoogle(t, context.Background(), h), map[string]string{"toolu_1": choice})
 			h.model.err = &llm.Error{Kind: llm.ErrUnavailable}
 			_, err := h.runner.Run(context.Background(), turn)
-			require.Error(t, err)
+			// For good at once: a retry would find no answers to go on with.
+			assertInterrupted(t, err)
 			h.model.err = nil
 			_, err = h.runner.Run(context.Background(), turn)
 			assertInterrupted(t, err)
@@ -401,6 +459,18 @@ func TestAnInterruptedApproval(t *testing.T) {
 		assert.Equal(t, StopAnswered, a.Stop)
 		assert.Len(t, f.answers, 2)
 	})
+	t.Run("as it says its last words, which may have landed", func(t *testing.T) {
+		h, f := setup(t)
+		turn := answerGoogle(t, h, askedByGoogle(t, context.Background(), h), map[string]string{"toolu_1": allowOnce})
+		h.db.crash = afterWords
+		_, err := h.runner.Run(context.Background(), turn)
+		require.ErrorIs(t, err, errCrashed)
+		assert.NotErrorAs(t, err, new(*Failure), "a retry finishes it")
+		a, err := h.runner.Run(context.Background(), turn)
+		require.NoError(t, err)
+		assert.Equal(t, StopAnswered, a.Stop)
+		assert.Len(t, f.answers, 2)
+	})
 	t.Run("once Google asked again", func(t *testing.T) {
 		h := newHarness(t, call("toolu_1", toolMailRead, readMail), call("toolu_2", toolMailRead, otherMail))
 		f := withMail(h)
@@ -409,6 +479,7 @@ func TestAnInterruptedApproval(t *testing.T) {
 		h.db.crash = afterAsk
 		_, err := h.runner.Run(context.Background(), turn)
 		require.ErrorIs(t, err, errCrashed)
+		assert.NotErrorAs(t, err, new(*Failure), "a retry finishes it")
 		a, err := h.runner.Run(context.Background(), turn)
 		require.NoError(t, err)
 		assert.Equal(t, StopAsked, a.Stop)
