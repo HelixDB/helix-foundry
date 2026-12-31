@@ -14,8 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/helixdb/helix-foundry/backend/agent/llm"
-	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch"
+	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch/calls"
 	"github.com/helixdb/helix-foundry/backend/ontology/draftplan"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -939,15 +938,12 @@ func (s *Service) AdviseOntologyPlan(ctx context.Context, req *foundryv1.AdviseO
 	if err != nil {
 		return oneDraft, nil
 	}
-	system, user := companyresearch.AdvicePrompt(goal, inventory)
+	call := calls.Advice(m.binding, goal, inventory)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchPlanAdvice}
-	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.AdviceSchema), companyresearch.AdviceMaxOutput,
-		s.deps.Cfg.Foundry.Ontology.PlanAdvice); err != nil {
+	if err := s.startResearch(ctx, row, call.Worst(), s.deps.Cfg.Foundry.Ontology.PlanAdvice); err != nil {
 		return oneDraft, nil
 	}
-	advice, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.AdviceTool, companyresearch.AdviceToolDescription,
-		companyresearch.AdviceSchema, companyresearch.AdviceMaxOutput), companyresearch.AdviceTool, researchCalls, researchRetryWait,
-		companyresearch.ParseAdvice)
+	advice, cost, failure := call.Run(ctx)
 	_ = s.finishResearch(ctx, row, nil, cost, failure)
 	if failure != "" {
 		logger.Info("plan advice failed", "failure", failure)
