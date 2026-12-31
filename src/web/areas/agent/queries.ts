@@ -38,6 +38,7 @@ import {
   reduceTurnEvents,
   type TurnStream,
 } from "./model";
+import { forgetEdits } from "./gmail-draft-edits";
 import {
   applyThreadChange,
   type ThreadChange,
@@ -248,9 +249,14 @@ export async function removeQueuedMessage(ws: string, turnId: string) {
   return r;
 }
 
-/** Deletes one of the caller's threads; a live turn of it stops. */
-export const deleteAgentThread = (ws: string, id: string) =>
-  api(`${at(ws)}/threads/${enc(id)}`, undefined, "DELETE");
+/**
+ * Deletes one of the caller's threads; a live turn of it stops, and what they
+ * changed on an email it drafted goes with it.
+ */
+export async function deleteAgentThread(ws: string, id: string) {
+  await api(`${at(ws)}/threads/${enc(id)}`, undefined, "DELETE");
+  forgetEdits({ threadId: id });
+}
 
 /** The WFE call that makes a change to how the caller keeps their threads. */
 const threadCall = (ws: string, c: ThreadChange) => {

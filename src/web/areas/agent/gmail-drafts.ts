@@ -417,10 +417,13 @@ export function mailLines(
  *
  * @example
  * holdsHost("Pay at https://Acme-Billing.co/x", "acme-billing.co"); // true
- * holdsHost("Pay at аcme.com", "xn--cme-7cd.com"); // true
+ * holdsHost("Pay at \u0430cme.com", "xn--cme-7cd.com"); // true
  */
 export function holdsHost(body: string, host: string): boolean {
-  const said = body.normalize("NFKC").replace(/。/g, ".").toLowerCase();
+  const said = body
+    .normalize("NFKC")
+    .replace(/\u3002/g, ".")
+    .toLowerCase();
   return (
     said.includes(host.toLowerCase()) ||
     (host.includes("xn--") && /[^\p{ASCII}]/u.test(said))

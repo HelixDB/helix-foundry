@@ -663,7 +663,7 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
   searched:
     "It came after a Slack search, and nothing may keep what Slack returned, so Founder prepares nothing and asks the Analyst nothing in that message.",
   mail_read:
-    "This chat read your mail, so in it Founder only reads your mail and drafts email for you. Start a new chat for anything else.",
+    "This chat read your mail, so in it Founder can only read your mail and draft email. Start a new chat for anything else.",
   mail_calls:
     "One message searches Gmail at most 5 times and reads at most 10 threads, and this was past them.",
   approval:
@@ -1427,18 +1427,29 @@ export function answerBlocks(
 }
 
 /**
- * The email a returned draft step made or changed: its id, checked;
- * undefined for any other step, or one that failed or never ran.
+ * The email a returned draft step made or changed (wfe.ts
+ * AgentMailDraftOutput), read without trust: its id and the revision it left
+ * it at; undefined for any other step, or one that failed or never ran.
  *
  * @example
- * mailDraftOf({ id: "t", name: "helix_foundry_gmail_draft", input: {}, result: { kind: "returned", output: { draft_id: "gmd_1", revision: 2 }, truncated: false } }); // "gmd_1"
+ * mailDraftOf({ id: "t", name: "helix_foundry_gmail_draft", input: {}, result: { kind: "returned", output: { draft_id: "gmd_1", revision: 2 }, truncated: false } }); // { id: "gmd_1", revision: 2 }
  */
-export const mailDraftOf = (step: AgentStep): string | undefined =>
-  step.name === GMAIL_DRAFT &&
-  step.result?.kind === "returned" &&
-  isRecord(step.result.output)
-    ? ids(step.result.output.draft_id)
+export function mailDraftOf(
+  step: AgentStep,
+): { id: string; revision: number } | undefined {
+  if (step.name !== GMAIL_DRAFT || step.result?.kind !== "returned")
+    return undefined;
+  const out = step.result.output,
+    id = isRecord(out) ? ids(out.draft_id) : undefined;
+  return id && isRecord(out)
+    ? {
+        id,
+        revision: Number.isSafeInteger(out.revision)
+          ? (out.revision as number)
+          : 0,
+      }
     : undefined;
+}
 
 /**
  * Where each email's card shows in a turn's blocks: under the last step that
@@ -1446,17 +1457,17 @@ export const mailDraftOf = (step: AgentStep): string | undefined =>
  *
  * @example
  * const draft = { kind: "step" as const, step: { id: "a", name: "helix_foundry_gmail_draft", input: {}, result: { kind: "returned" as const, output: { draft_id: "gmd_1" }, truncated: false } } };
- * mailDraftBlocks([draft, draft]); // Map { 1 => "gmd_1" }
+ * mailDraftBlocks([draft, draft]); // Map { 1 => { id: "gmd_1", revision: 0 } }
  */
 export function mailDraftBlocks(
   blocks: readonly AgentBlock[],
-): ReadonlyMap<number, string> {
-  const last = new Map<string, number>();
+): ReadonlyMap<number, { id: string; revision: number }> {
+  const last = new Map<string, [number, { id: string; revision: number }]>();
   blocks.forEach((b, i) => {
-    const id = b.kind === "step" ? mailDraftOf(b.step) : undefined;
-    if (id) last.set(id, i);
+    const draft = b.kind === "step" ? mailDraftOf(b.step) : undefined;
+    if (draft) last.set(draft.id, [i, draft]);
   });
-  return new Map([...last].map(([id, i]) => [i, id]));
+  return new Map(last.values());
 }
 
 /** A line of a turn's rail: a step, or an Analyst question in its place. */
