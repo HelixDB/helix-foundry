@@ -29,9 +29,6 @@ type amazonCursor struct {
 type amazonTableCursor struct {
 	At   time.Time `json:"at"`
 	Read time.Time `json:"read"`
-	// Unread is the start of the first period of the recent window Amazon
-	// gave no report for: the next recent read starts there again.
-	Unread time.Time `json:"unread,omitzero"`
 }
 
 const (
@@ -88,46 +85,12 @@ func (r *amazonRead) cursor() amazonCursor {
 		HistoryStart: r.settings.HistoryStart, Tables: map[string]amazonTableCursor{}}
 }
 
-func (k *amazonSellerKind) WithoutFullReadCoverage(raw json.RawMessage, tables []string) (json.RawMessage, error) {
-	var cursor amazonCursor
-	if err := json.Unmarshal(raw, &cursor); err != nil {
-		return nil, err
-	}
-	for _, table := range tables {
-		delete(cursor.Tables, table)
-	}
-	return encodeJSON(cursor), nil
-}
-
-func (k *amazonSellerKind) WithPriorBounds(raw, prior json.RawMessage, tables []string) (json.RawMessage, error) {
-	var cursor, was amazonCursor
-	if err := json.Unmarshal(raw, &cursor); err != nil {
-		return nil, err
-	}
-	if json.Unmarshal(prior, &was) != nil || was.V != cursor.V || !was.sameSettings(cursor) {
-		return raw, nil
-	}
-	for _, table := range tables {
-		if at, ok := was.Tables[table]; ok {
-			cursor.Tables[table] = at
-		}
-	}
-	return encodeJSON(cursor), nil
-}
-
-func (c amazonCursor) sameSettings(o amazonCursor) bool {
-	return c.Target == o.Target && slices.Equal(c.Marketplaces, o.Marketplaces) && c.HistoryStart == o.HistoryStart
-}
-
 // Changes reads what Amazon restated since the cursor (see the kind's doc
 // comment) and upserts it; nothing at Amazon reports deletes. A table the
 // cursor doesn't hold is reset and read in full, as is an order table
 // whose cursor is more than a report's 30 days old.
 func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
-	return k.changesAt(ctx, src, tables, cursor, w, time.Now().UTC())
-}
-
-func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter, now time.Time) (json.RawMessage, error) {
+	now := time.Now().UTC()
 	var prev amazonCursor
 	if err := json.Unmarshal(cursor, &prev); err != nil || prev.V != amazonCursorVersion {
 		return nil, fmt.Errorf("decode amazon change cursor: %w", ErrCursorExpired)
@@ -137,14 +100,13 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 		return nil, err
 	}
 	next := r.cursor()
-	if !prev.sameSettings(next) {
+	if prev.Target != next.Target || !slices.Equal(prev.Marketplaces, next.Marketplaces) || prev.HistoryStart != next.HistoryStart {
 		return nil, fmt.Errorf("amazon change cursor of another app, marketplaces or history start: %w", ErrCursorExpired)
 	}
 	next.Settlements = maps.Clone(prev.Settlements)
 	if next.Settlements == nil {
 		next.Settlements = map[string]time.Time{}
 	}
-	floors := FullReadFloors(cursor)
 	for _, table := range tables {
 		t, known := amazonTableOf(table.Name)
 		at, ok := prev.Tables[table.Name]
@@ -152,10 +114,6 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 		switch {
 		case !known || t.follow == amazonFull:
 			w.Reset(table.Name, "Amazon's "+table.Name+" are read in full on every sync")
-			continue
-		case t.span == amazonMonthly && floors[table.Name].IsZero():
-			w.Reset(table.Name, "the table has no full-report coverage floor")
-			next.Tables[table.Name] = fresh
 			continue
 		case !ok:
 			w.Reset(table.Name, "the table has no change cursor yet")
@@ -171,6 +129,11 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			if to.Sub(from) > 30*24*time.Hour {
 				w.Reset(table.Name, "more than 30 days of order changes, more than one report holds")
 				next.Tables[table.Name] = fresh
+				continue
+			}
+			if readsInFull(w, table.Name) {
+				// The full read replaces what this one would give, and may
+				// leave a period unread: the next sync asks for these changes.
 				continue
 			}
 			spec := amazonReportSpec{Type: amazonOrdersByUpdate, Marketplaces: r.ids(), Start: from, End: to}
@@ -190,20 +153,12 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 				}
 				return upsert(row)
 			})
-			missed := false
-			var unread func(amazonReportSpec, string)
-			if gaps, ok := w.(ChangeGapWriter); ok {
-				unread = func(_ amazonReportSpec, reason string) {
-					missed = true
-					gaps.ChangeGap(table.Name, ReadGap{Reason: reason})
-				}
-			}
-			err := r.client.reports(ctx, []amazonReportSpec{spec}, order, unread)
-			if missed {
-				continue // next already holds the prior cursor
-			}
-			if err != nil {
+			r.unread, r.gap = nil, nil
+			if err := r.reports(ctx, []amazonReportSpec{spec}, order); err != nil {
 				return nil, err
+			}
+			if len(r.unread) > 0 {
+				continue // next holds the cursor as it was: the next sync asks for these changes too
 			}
 			coversChanges(w, table.Name, from, to)
 			next.Tables[table.Name] = amazonTableCursor{At: to, Read: at.Read}
@@ -213,13 +168,6 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 			switch {
 			case now.Sub(at.Read) >= t.every:
 				since, read = now.AddDate(0, 0, -t.recentDays), now
-				if !at.Read.IsZero() && (t.source == amazonFromReport || t.source == amazonFromStream) {
-					// Retain the first due report window until its rows publish.
-					since = minTime(since, at.Read.Add(t.every).AddDate(0, 0, -t.recentDays))
-					if !at.Unread.IsZero() {
-						since = minTime(since, at.Unread)
-					}
-				}
 			case t.source == amazonFromTransactions || t.source == amazonFromBreakdowns:
 				since = at.At.Add(-amazonTransactionLag)
 			default:
@@ -241,26 +189,18 @@ func (k *amazonSellerKind) changesAt(ctx context.Context, src Source, tables []T
 					return upsert(row)
 				}
 			}
-			r.gap, r.unread = nil, nil
+			r.unread, r.gap = nil, nil
 			if gaps, ok := w.(ChangeGapWriter); ok {
 				r.gap = func(gap ReadGap) { gaps.ChangeGap(table.Name, gap) }
-				switch t.source {
-				case amazonFromReport:
-					gaps.ChangeRead(table.Name, since)
-				case amazonFromStream:
-					gaps.ChangeRead(table.Name, amazonMonthOf(since)) // streamSpecs reads whole months
-				}
 			}
 			if err := r.recent(ctx, t, since, now, write); err != nil {
 				return nil, err
 			}
-			done := amazonTableCursor{At: timeCursor(now), Read: read}
-			if len(r.unread) > 0 {
-				done.Unread = r.unread[0].Start // the oldest: they are read in order
-			} else if first, last, ok := r.asked(t, since, now); ok {
+			if first, last, ok := r.asked(t, since, now); ok {
+				first, last = r.covered(first, last)
 				coversChanges(w, table.Name, first, last)
 			}
-			next.Tables[table.Name] = done
+			next.Tables[table.Name] = amazonTableCursor{At: timeCursor(now), Read: read}
 		case amazonNewReports:
 			if err := r.settlements(ctx, at.At.Add(-amazonSettlementLag), next.Settlements, upsert); err != nil {
 				return nil, err

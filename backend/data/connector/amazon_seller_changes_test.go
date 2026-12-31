@@ -44,14 +44,6 @@ func (c *amazonChanges) DeleteWhere(table, column string, value any) error {
 
 func (c *amazonChanges) Reset(table, _ string) { c.resets = append(c.resets, table) }
 
-type amazonGapChanges struct {
-	*amazonChanges
-	gaps map[string]string
-}
-
-func (c *amazonGapChanges) ChangeGap(table string, gap ReadGap) { c.gaps[table] = gap.Reason }
-func (c *amazonGapChanges) ChangeRead(string, time.Time)        {}
-
 // amazonTablesNamed are the tables of names, as the syncer hands them.
 func amazonTablesNamed(names ...string) []Table {
 	tables := make([]Table, len(names))
@@ -116,43 +108,6 @@ func TestAmazonSellerChanges(t *testing.T) {
 			t.Fatal("started without a credential")
 		}
 	})
-	t.Run("a full read gap drops only its own coverage", func(t *testing.T) {
-		f := newAmazonFake(t)
-		k := f.kind()
-		src := amazonTestSource(k, t, "")
-		old := amazonTableCursor{At: now, Read: now}
-		cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
-		raw, err := k.WithoutFullReadCoverage(encodeJSON(cursor), []string{"order_items"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var next amazonCursor
-		if err := json.Unmarshal(raw, &next); err != nil || len(next.Tables) != 1 ||
-			!next.Tables["transactions"].At.Equal(now) {
-			t.Fatalf("next = %+v, %v", next, err)
-		}
-	})
-	t.Run("a partly read table keeps its earlier bounds under the same settings", func(t *testing.T) {
-		f := newAmazonFake(t)
-		k := f.kind()
-		src := amazonTestSource(k, t, "")
-		was := now.Add(-time.Hour)
-		at := func(when time.Time) map[string]amazonTableCursor {
-			return map[string]amazonTableCursor{"order_items": {At: when, Read: when}, "transactions": {At: when, Read: when}}
-		}
-		for _, same := range []bool{true, false} {
-			prior, want := amazonCursorOf(t, src, at(was)), was
-			if !same {
-				prior.HistoryStart, want = "2001-01-01", now
-			}
-			raw, err := k.WithPriorBounds(encodeJSON(amazonCursorOf(t, src, at(now))), encodeJSON(prior), []string{"order_items"})
-			var next amazonCursor
-			if err != nil || json.Unmarshal(raw, &next) != nil ||
-				!next.Tables["order_items"].At.Equal(want) || !next.Tables["transactions"].At.Equal(now) {
-				t.Fatalf("same=%t: next = %+v, %v", same, next, err)
-			}
-		}
-	})
 	t.Run("a cursor of other settings, or none at all, has expired", func(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, "")
@@ -178,92 +133,6 @@ func TestAmazonSellerChanges(t *testing.T) {
 		w, next, err := changes(t, f, src, amazonCursorOf(t, src, map[string]amazonTableCursor{}), "marketplaces", "order_items")
 		if err != nil || !slices.Equal(w.resets, []string{"marketplaces", "order_items"}) || len(next.Tables) != 1 || next.Tables["order_items"].Read.IsZero() {
 			t.Fatalf("resets = %v, next = %+v, %v", w.resets, next, err)
-		}
-	})
-	t.Run("an unread order window does not advance its cursor", func(t *testing.T) {
-		for _, fatal := range []bool{false, true} {
-			f := newAmazonFake(t)
-			f.status[amazonOrdersByUpdate] = "CANCELLED"
-			if fatal {
-				f.fatalFirst = amazonOrdersByUpdate
-			}
-			src := amazonTestSource(f.kind(), t, "")
-			was := now.AddDate(0, 0, -2)
-			w, next, err := changes(t, f, src, amazonCursorOf(t, src, map[string]amazonTableCursor{
-				"order_items": {At: was, Read: was},
-			}), "order_items")
-			if err == nil || len(next.Tables) != 0 || len(w.deletes) != 0 || len(w.rows) != 0 {
-				t.Fatalf("fatal=%v: cursor %+v, writes %+v, err %v", fatal, next, w, err)
-			}
-		}
-	})
-	t.Run("a repeated empty order window does not block transactions", func(t *testing.T) {
-		for _, second := range []string{"cancelled", "cancelled after fatal"} {
-			f := newAmazonFake(t)
-			f.status[amazonOrdersByUpdate] = "CANCELLED"
-			if second == "cancelled after fatal" {
-				f.fatalFirst = amazonOrdersByUpdate
-			}
-			src := amazonTestSource(f.kind(), t, "")
-			was := now.Add(-time.Hour)
-			old := amazonTableCursor{At: was, Read: was}
-			cursor := amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": old, "transactions": old})
-			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
-			raw, err := f.kind().Changes(ctx, src, amazonTablesNamed("order_items", "transactions"), encodeJSON(cursor), w)
-			var next amazonCursor
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(w.gaps["order_items"], amazonOrdersByUpdate+" CANCELLED") ||
-				!next.Tables["order_items"].At.Equal(was) || !next.Tables["transactions"].At.After(was) ||
-				len(w.rows["transactions"]) == 0 {
-				t.Fatalf("%s: gaps = %v; cursor = %+v; rows = %v", second, w.gaps, next.Tables, w.rows)
-			}
-		}
-	})
-	t.Run("a rolling report keeps its first due floor through cancelled syncs", func(t *testing.T) {
-		f := newAmazonFake(t)
-		k := f.kind()
-		src := amazonTestSource(k, t, "")
-		table := "merchant_returns"
-		cfg, _ := amazonTableOf(table)
-		was := now.Truncate(time.Second).Add(-cfg.every)
-		old := amazonTableCursor{At: was, Read: was}
-		raw := encodeJSON(amazonCursorOf(t, src, map[string]amazonTableCursor{table: old}))
-		want := now.Truncate(time.Second).AddDate(0, 0, -cfg.recentDays)
-		for day := range 3 {
-			f.status[amazonMerchantReturns] = "CANCELLED"
-			if day == 2 {
-				f.status[amazonMerchantReturns] = "DONE"
-			}
-			f.reports = map[string]*amazonFakeReport{}
-			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
-			at := now.AddDate(0, 0, day)
-			var err error
-			raw, err = k.changesAt(ctx, src, amazonTablesNamed(table), raw, w, at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(f.reports) == 0 {
-				t.Fatal("no report requested")
-			}
-			for _, rep := range f.reports {
-				if !rep.start.Equal(want) {
-					t.Fatalf("day %d start = %v, want %v", day, rep.start, want)
-				}
-			}
-			var next amazonCursor
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
-			// The table's own interval spaces its tries: a period that is
-			// always cancelled isn't asked for at every sync.
-			if !next.Tables[table].Read.Equal(at) || next.Tables[table].Unread.IsZero() != (day == 2) || (w.gaps[table] != "") != (day < 2) {
-				t.Fatalf("day %d cursor = %+v, gaps = %v", day, next.Tables, w.gaps)
-			}
 		}
 	})
 	t.Run("order items: the orders updated since the cursor, bought after the history start", func(t *testing.T) {

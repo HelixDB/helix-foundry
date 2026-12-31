@@ -431,14 +431,26 @@ func TestFoundrySyncWorker(t *testing.T) {
 			t.Fatalf("outcome = %+v", got)
 		}
 	})
-	t.Run("records coverage gaps without failing the sync", func(t *testing.T) {
-		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
-		const gap = "table a: report CANCELLED (unread window)"
-		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
-			return syncer.Result{Rows: 42, Gaps: []string{gap}}, nil
-		}).drainWait(context.Background())
-		if got := q.outcomes["s1"]; got.Status != model.ConnectorSyncSucceeded || got.Error != gap || got.RetryAt != nil {
-			t.Fatalf("outcome = %+v", got)
+	// What a source gave nothing about never fails a sync, and a retry says only why it waits.
+	t.Run("says which periods its source gave nothing about", func(t *testing.T) {
+		gaps := []string{"returns: no report (2026-10-01 to 2026-10-31)", "fees: no report (2026-12-01)"}
+		for _, tc := range []struct {
+			attempts int
+			err      error
+			status   model.ConnectorSyncStatus
+			want     string
+		}{
+			{1, nil, model.ConnectorSyncSucceeded, gaps[0] + "\n" + gaps[1]},
+			{1, &syncer.Failure{Message: "orders is over a limit", TablesFailed: true}, model.ConnectorSyncFailed, "orders is over a limit\n" + gaps[0] + "\n" + gaps[1]},
+			{1, &syncer.Failure{Message: "the source is busy"}, "", "the source is busy"},
+		} {
+			q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: tc.attempts})
+			newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+				return syncer.Result{Rows: 42, Gaps: gaps}, tc.err
+			}).drainWait(context.Background())
+			if got := q.outcomes["s1"]; got.Status != tc.status || got.Error != tc.want || (got.RetryAt != nil) != (tc.status == "") {
+				t.Fatalf("outcome = %+v, want %q", got, tc.want)
+			}
 		}
 	})
 	// A sync is queued as a change read; on Free, or with no cursor yet, it reads in full, and the history must say so.

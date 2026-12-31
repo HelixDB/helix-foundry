@@ -309,7 +309,6 @@ func syncToProto(sync *foundrymodel.ConnectorSync) *foundryv1.ConnectorSync {
 	if sync.LastProgressAt != nil {
 		out.LastProgressAt = timestamppb.New(*sync.LastProgressAt)
 	}
-	// Successful syncs may record unread coverage here without failing other tables.
 	if sync.Error != nil {
 		out.Error = *sync.Error
 	}

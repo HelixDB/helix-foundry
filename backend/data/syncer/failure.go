@@ -113,10 +113,6 @@ func (f *tableFailure) passing() bool {
 // after a failure that may pass.
 const soonAgain = time.Hour
 
-// unpublishedEvery spaces the reads of a table the kind doesn't space, whose
-// first read got no part of it (connector.FullReadGap).
-const unpublishedEvery = 24 * time.Hour
-
 // longAgo is a last full read that every reconcile interval has passed.
 var longAgo = time.Unix(0, 0).UTC()
 
@@ -162,7 +158,7 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 		failure.Permanent = !f.passing()
 		return failure
 	}
-	if f.cause == tableOverInFull && !r.followed[f.table] && r.spaced(f.table) {
+	if f.cause == tableOverInFull && r.spacer != nil && !r.followed[f.table] && r.spacer.FullReadEvery(f.table) > 0 {
 		r.tries[f.table] = connector.FullReadTry{At: r.s.now(), Soon: f.passing() && !r.tried[f.table].Soon}
 	}
 	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,

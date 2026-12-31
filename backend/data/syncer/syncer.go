@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -140,9 +139,11 @@ var sourceSnapshots = promauto.NewCounterVec(prometheus.CounterOpts{
 
 // Result is what a sync did, for the worker to schedule the next one.
 type Result struct {
-	// Gaps are unverified table reads retained on the sync result.
-	Gaps []string
 	Rows int64
+	// Gaps say which periods of its tables the sync asked for and got nothing
+	// about (connector.ReadGap), in words for the owner. The sync succeeded:
+	// the rows stored of them stay.
+	Gaps []string
 	// StoredRows are the rows the connector's tables held as the sync began,
 	// once it read them; 0 when it stopped before. An event source's
 	// spacing grows with them when its sync fails, since a sync that failed
@@ -368,7 +369,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, connector: c, cursor: c.ChangeCursor, generation: *res.AccountGeneration, kind: kind, src: *src, previous: previous,
-		progress: &progress{ctx: ctx, s: s, sync: sync}}
+		gaps: map[string][]connector.ReadGap{}, progress: &progress{ctx: ctx, s: s, sync: sync}}
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
@@ -386,20 +387,13 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	spacer, _ := kind.(connector.FullReadSpacer)
-	r.tried = connector.FullReadTries(c.ChangeCursor)
 	if spacer != nil && plan.Sync.ReconcileEvery > 0 {
-		r.spacer, r.tries = spacer, map[string]connector.FullReadTry{}
+		r.spacer, r.tried, r.tries = spacer, connector.FullReadTries(c.ChangeCursor), map[string]connector.FullReadTry{}
 	}
-	r.floors = connector.FullReadFloors(c.ChangeCursor)
-	r.open = connector.OpenGaps(c.ChangeCursor)
-	r.closeLeftOut(c.ExcludedTables, choice, discovery.LeftOut)
 	waiting := 0
 	for _, u := range discovery.Unavailable {
 		if slices.Contains(c.ExcludedTables, u.Name) {
 			continue
-		}
-		if try, ok := r.tried[u.Name]; ok && r.tries != nil && previous[u.Name] == nil && len(r.open[u.Name]) > 0 {
-			r.tries[u.Name] = try // once it can be read, it is still read alone
 		}
 		passing := slices.Contains(discovery.Passing, u.Name)
 		if passing && r.waits(u.Name) { // it wouldn't be read now either
@@ -476,7 +470,6 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	followed := map[string]bool{}
 	// reconcile are the followed tables a change read reads in full (reconcileDue).
 	reconcile := map[string]bool{}
-	unpublished := map[string]bool{}
 	if follows {
 		for _, t := range tables {
 			capture := reader.Capture(*src, t.Name)
@@ -485,9 +478,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			// A table whose full reads are spaced is followed once one has
 			// stored it, so a first read that can't finish fails alone (failTable).
-			unread := previous[t.Name] == nil && r.spaced(t.Name)
-			follow := keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
-			followed[t.Name], unpublished[t.Name] = follow && !unread, follow && unread
+			unread := previous[t.Name] == nil && spacer != nil && spacer.FullReadEvery(t.Name) > 0
+			followed[t.Name] = keyed && !unread && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
 			reconcile[t.Name] = followed[t.Name] && (s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed) ||
 				// Changes never merge into rows of another scope, unless the
 				// full read that would replace them failed: its next is due as
@@ -495,7 +487,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 				r.otherScope(t.Name) && !overLimit(previous[t.Name]))
 		}
 	}
-	r.followed, r.unpublished = followed, unpublished
+	r.followed = followed
 	cursor := c.ChangeCursor
 	r.prior = c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
@@ -512,6 +504,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		}
 	}
 	if res.Mode == model.ConnectorSyncFull {
+		r.prior = c.ChangeCursor
 		if cursor, err = r.readFull(ctx, reader, tables, followed); err != nil {
 			return r.result(res), r.tablesLeft(err, tables)
 		}
@@ -528,44 +521,16 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 		// before the worker would read them again.
 		untried := func(f *tableFailure) bool { _, ok := r.tries[f.table]; return !ok }
 		if !failure.Permanent && !slices.ContainsFunc(r.failed, untried) {
-			if err := r.storeCursor(ctx, connector.KeepFullReadTries(r.prior, r.tries), "store the change cursor"); err != nil {
+			if err := r.storeCursor(ctx, connector.KeepFullReadTries(c.ChangeCursor, r.tries), "store the change cursor"); err != nil {
 				return r.result(res), err
 			}
 			failure.TablesFailed = true
 		}
 		return r.result(res), failure
 	}
-	for _, f := range r.failed {
-		if !r.floors[f.table].IsZero() && r.followed[f.table] {
-			r.fullGapTables = append(r.fullGapTables, f.table)
-		}
-	}
-	if len(r.fullGapTables) > 0 && cursor != nil {
-		reader, ok := kind.(connector.FullReadGapCursor)
-		if !ok {
-			return r.result(res), retryable(errors.New("connector cannot keep its cursor behind a full read gap"))
-		}
-		cursor, err = reader.WithoutFullReadCoverage(cursor, r.fullGapTables)
-		if err != nil {
-			return r.result(res), retryable(fmt.Errorf("retain unread full-table coverage: %w", err))
-		}
-	}
-	if len(r.partial) > 0 && cursor != nil {
-		reader, ok := kind.(connector.FullReadGapCursor)
-		if !ok {
-			return r.result(res), retryable(errors.New("connector cannot keep its cursor behind a part a full read left unread"))
-		}
-		if cursor, err = reader.WithPriorBounds(cursor, c.ChangeCursor, r.partial); err != nil {
-			return r.result(res), retryable(fmt.Errorf("retain the change bounds of partly read tables: %w", err))
-		}
-	}
-	if r.tries != nil {
+	if r.spacer != nil {
 		cursor = connector.KeepFullReadTries(cursor, r.tries)
 	}
-	if len(r.floors) > 0 {
-		cursor = connector.KeepFullReadFloors(cursor, r.floors)
-	}
-	cursor = connector.KeepOpenGaps(cursor, r.open)
 	if err := r.docs.prune(ctx); err != nil {
 		return r.result(res), err
 	}
@@ -707,19 +672,12 @@ type run struct {
 	failed []*tableFailure
 	// short says of published tables that the source counts more rows than
 	// this sync read (connector.Shortfaller).
-	short               []string
-	gaps, fullGapTables []string
-	// open are the parts of tables no read has got yet, by table: the
-	// connector's cursor keeps them, and every sync reports them. partial are
-	// the followed tables this sync published in full but for such parts,
-	// whose changes read in this sync the full read replaced.
-	open    map[string][]connector.ReadGap
-	partial []string
-	floors  map[string]time.Time
+	short []string
+	// gaps are the periods of each table that its last read of this attempt
+	// got nothing about (Result.Gaps).
+	gaps map[string][]connector.ReadGap
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
-	// unpublished are those it follows once a full read has stored them.
-	unpublished map[string]bool
 	// connector is as the sync loaded it, and cursor its change cursor as
 	// stored now, under generation (storeCursor).
 	connector  *model.Connector
@@ -753,13 +711,7 @@ func (r *run) storeCursor(ctx context.Context, cursor json.RawMessage, what stri
 }
 
 func (r *run) result(res Result) Result {
-	res.Rows, res.Changed = r.rows, slices.Clone(r.changed)
-	res.Gaps = slices.Clone(r.gaps)
-	for _, table := range slices.Sorted(maps.Keys(r.open)) {
-		for _, gap := range r.open[table] {
-			res.Gaps = append(res.Gaps, fmt.Sprintf("table %s: %s", table, gap.Reason))
-		}
-	}
+	res.Rows, res.Changed, res.Gaps = r.rows, slices.Clone(r.changed), gapLines(r.gaps)
 	for _, t := range r.earlier {
 		if !slices.Contains(res.Changed, t) {
 			res.Changed = append(res.Changed, t)

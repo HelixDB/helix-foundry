@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -34,12 +33,12 @@ import (
 // one that succeeds.
 func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
 	outcome := t.syncOutcome(ctx, sync, result, err)
-	if len(result.Gaps) > 0 {
-		parts := slices.Clone(result.Gaps)
+	if outcome.RetryAt == nil && len(result.Gaps) > 0 {
+		// A sync that succeeded says so too: its source gave nothing about them.
 		if outcome.Error != "" {
-			parts = append([]string{outcome.Error}, parts...)
+			outcome.Error += "\n"
 		}
-		outcome.Error = strings.Join(parts, "; ")
+		outcome.Error += strings.Join(result.Gaps, "\n")
 	}
 	// A windowed sync is beside the schedule: it neither moves nor pauses
 	// it. A connector with no schedule of its own gets none.

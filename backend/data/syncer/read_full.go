@@ -56,14 +56,10 @@ func (r *run) readFull(ctx context.Context, reader connector.ChangeReader, table
 	if pass, ok := r.kind.(connector.ResumablePass); ok && pass.ResumesPass(src) {
 		return r.passTablesWithCursor(ctx, pass, src, tables, followed, pass)
 	}
-	bounds, err := r.startUnpublished(ctx, reader, tables)
-	if err != nil {
-		return nil, err
-	}
 	if err := r.readTables(ctx, src, tables, followed); err != nil {
 		return nil, err
 	}
-	return r.followPublished(cursor, bounds)
+	return cursor, nil
 }
 
 // resume takes up an earlier attempt's full read: it marks the followed
@@ -397,60 +393,11 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		pw.partNote, pw.part = p.Note, &storedRows{ctx: ctx, s: s, key: p.Key}
 		defer pw.part.close()
 	}
-	var natural time.Time
-	pw.holdFloor = func(start time.Time) (time.Time, error) {
-		natural = start
-		floors := connector.FullReadFloors(r.prior)
-		if prior := floors[table.Name]; !prior.IsZero() && !start.Before(prior) {
-			return prior, nil
-		}
-		floors[table.Name] = start
-		next := connector.KeepFullReadFloors(r.prior, floors)
-		if err := r.storeCursor(ctx, next, "checkpoint unread report floor"); err != nil {
-			return time.Time{}, err
-		}
-		r.prior = next
-		r.floors[table.Name] = start
-		return start, nil
-	}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
 	} else {
 		written, err = r.kind.Sync(ctx, src, table, pw)
-	}
-	var gap *connector.FullReadGap
-	skipped := errors.As(err, &gap) && r.docs.err == nil
-	nothing := skipped // no part was read, so no open gap closes
-	stored := r.previous[table.Name]
-	if skipped && len(pw.gaps) > 0 && stored != nil {
-		// Every part is unread, so every stored row stays: published as they
-		// are, the table isn't read in full again at every sync.
-		skipped, err = false, nil
-	}
-	had := len(r.open[table.Name]) > 0
-	if len(pw.gaps) > 0 || skipped {
-		if len(pw.gaps) == 0 {
-			pw.gaps = []connector.ReadGap{{Reason: gap.Message}}
-		}
-		// Beside those open before, until what this read got is published.
-		r.addOpen(table.Name, pw.gaps)
-		if err := r.checkpointOpen(ctx); err != nil {
-			return err
-		}
-	}
-	if skipped {
-		if r.followed[table.Name] {
-			r.fullGapTables = append(r.fullGapTables, table.Name)
-		}
-		if stored != nil {
-			r.keep(stored)
-		} else if r.tries != nil {
-			// Its next read waits, and is its own: followed, a table without
-			// a snapshot has every table read in full (readMode).
-			r.tries[table.Name] = connector.FullReadTry{At: r.s.now(), Soon: !r.tried[table.Name].Soon}
-		}
-		return nil
 	}
 	if limit := r.limitFailure(table.Name, err, tableOverInFull); limit != nil && r.docs.err == nil {
 		return r.failTable(ctx, limit)
@@ -459,25 +406,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 		r.keepPart(ctx, table.Name, pw, err)
 		return err
 	}
-	if err := r.publishFull(ctx, table, written, pw); err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == table.Name }) {
-		delete(r.tries, table.Name)
-		if !nothing && (had || len(pw.gaps) > 0) {
-			r.fullGaps(table.Name, pw)
-			if err := r.checkpointOpen(ctx); err != nil {
-				return err
-			}
-		}
-		if len(pw.gaps) > 0 && r.followed[table.Name] {
-			r.partial = append(r.partial, table.Name)
-		}
-		if !natural.IsZero() && len(pw.gaps) == 0 {
-			r.floors[table.Name] = natural
-		}
-	}
-	return nil
+	return r.publishFull(ctx, table, written, pw)
 }
 
 // keepPartTimeout bounds keeping what a failed read wrote. An attempt that

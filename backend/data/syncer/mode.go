@@ -1,7 +1,6 @@
 package syncer
 
 import (
-	"fmt"
 	"hash/fnv"
 	"slices"
 	"time"
@@ -25,7 +24,7 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 	previous map[string]*model.ConnectorTable, followed map[string]bool, takesNew, pushed bool) model.ConnectorSyncMode {
 	// Helix's own fields alone say nothing of where a change read starts.
 	bare := connector.KeepFullReadPart(connector.KeepFullReadTries(connector.KeepFullReadResume(c.ChangeCursor, nil), nil), nil)
-	bare = connector.KeepOpenGaps(connector.KeepFullReadFloors(connector.KeepMissedDocuments(bare, nil), nil), nil)
+	bare = connector.KeepMissedDocuments(bare, nil)
 	if sync.Mode == model.ConnectorSyncFull || bare == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
 		return model.ConnectorSyncFull
 	}
@@ -97,21 +96,12 @@ func reconcileAfter(every time.Duration, connectorID, table string) time.Duratio
 	return every - time.Duration(float64(every/4)*float64(h.Sum64()%steps)/steps)
 }
 
-// spaced reports a table whose full reads are apart: the kind spaces them,
-// or none got any part of it yet.
-func (r *run) spaced(table string) bool {
-	_, tried := r.tried[table]
-	return r.spacer != nil && (r.spacer.FullReadEvery(table) > 0 || tried && r.previous[table] == nil)
-}
-
 // waits reports a table whose next full read, which the kind spaces
 // (connector.FullReadSpacer), isn't due, and leaves it as it is: with its
 // snapshot, or without one if it never synced. A read that failed
 // (failTable) counts as one that worked, except that the first of a run of
 // failures is tried again soonAgain when it may pass. None waits in a sync
-// asked to read in full, as after the connection's settings change. A table
-// with a coverage floor (connector.FullReadFloor) that waits after a failure
-// still misses the periods it was to read, so the sync reports it as a gap.
+// asked to read in full, as after the connection's settings change.
 func (r *run) waits(table string) bool {
 	if r.spacer == nil || r.sync.Mode == model.ConnectorSyncFull || r.owes(table) {
 		return false
@@ -119,9 +109,6 @@ func (r *run) waits(table string) bool {
 	every, p := r.spacer.FullReadEvery(table), r.previous[table]
 	try, tried := r.tried[table]
 	last := try.At
-	if every == 0 && r.spaced(table) {
-		every = unpublishedEvery
-	}
 	switch {
 	case tried && try.Soon:
 		every = min(every, soonAgain)
@@ -135,10 +122,6 @@ func (r *run) waits(table string) bool {
 	}
 	if tried {
 		r.tries[table] = try
-		if !r.floors[table].IsZero() {
-			r.gaps = append(r.gaps, fmt.Sprintf("table %s: its last full read failed; it is read again after %s",
-				table, last.Add(every).UTC().Format(time.RFC3339)))
-		}
 	}
 	if p != nil {
 		r.keep(p)

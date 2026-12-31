@@ -36,7 +36,6 @@ type memoryStore struct {
 	connectors map[string]*model.Connector
 	tables     map[string]*model.ConnectorTable
 	leaseOwner string
-	cursorErr  error
 	// batches are the change batches recorded, by table; replaced the
 	// snapshot keys left for the sweep, in order.
 	batches  map[string][]*model.ConnectorChangeBatch
@@ -307,9 +306,6 @@ func (m *memoryStore) DropExcludedConnectorTables(_ context.Context, _, _ string
 }
 
 func (m *memoryStore) UpdateConnectorCursor(_ context.Context, connectorID string, generation int, cursor json.RawMessage, _, workerID string) error {
-	if m.cursorErr != nil {
-		return m.cursorErr
-	}
 	if workerID != m.leaseOwner {
 		return foundrystore.ErrNotFound
 	}
@@ -1342,45 +1338,6 @@ func TestReconcileAfter(t *testing.T) {
 }
 
 func TestSyncerChanges(t *testing.T) {
-	t.Run("reports an early change gap after a later change error", func(t *testing.T) {
-		ctx := context.Background()
-		kind := twoTablesKind()
-		f := newChangeFixture(t, kind, "pro")
-		if _, err := f.syncer.Run(ctx, f.sync); err != nil {
-			t.Fatal(err)
-		}
-		f.sync.ID += "-next"
-		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
-			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "REPORT CANCELLED"})
-			return errors.New("later changes failed")
-		}}
-		got, err := f.syncer.Run(ctx, f.sync)
-		if err == nil || !slices.Equal(got.Gaps, []string{"table orders: REPORT CANCELLED"}) {
-			t.Fatalf("gaps = %v, err = %v", got.Gaps, err)
-		}
-	})
-
-	t.Run("a change read with an unread part publishes the rest", func(t *testing.T) {
-		kind := twoTablesKind()
-		f := newChangeFixture(t, kind, "pro")
-		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
-			t.Fatal(err)
-		}
-		f.sync.ID += "-next"
-		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
-			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "MAY CANCELLED"})
-			w.(connector.ChangeGapWriter).ChangeGap("orders", connector.ReadGap{Reason: "JUNE CANCELLED"})
-			return w.Upsert("orders", map[string]any{"id": 9})
-		}}
-		got, err := f.syncer.Run(context.Background(), f.sync)
-		if err != nil || !slices.Equal(got.Gaps, []string{"table orders: MAY CANCELLED", "table orders: JUNE CANCELLED"}) {
-			t.Fatalf("gaps = %v, err = %v", got.Gaps, err)
-		}
-		if rows := f.snapshotRows(t, "orders"); !slices.Equal(rows, []string{`{"id":1}`, `{"id":9}`}) {
-			t.Fatalf("rows = %v", rows)
-		}
-	})
-
 	// A full read compares with the previous snapshot; the batch is what an engine applying changes reads.
 	t.Run("records a full read's changes as a batch", func(t *testing.T) {
 		kind := ordersKind(`{"id":1,"n":"a"}`, `{"id":2,"n":"b"}`)

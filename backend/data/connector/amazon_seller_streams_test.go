@@ -3,7 +3,6 @@ package connector
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math/big"
 	"slices"
 	"strings"
@@ -290,92 +289,6 @@ func TestAmazonSellerStreams(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a month without a report stays unread and the others publish", func(t *testing.T) {
-		months := []string{month.AddDate(0, -2, 0).Format(time.DateOnly), month.AddDate(0, -1, 0).Format(time.DateOnly), month.Format(time.DateOnly)}
-		for _, second := range []string{"CANCELLED", "FATAL", "DENIED"} {
-			f.reports, f.lost = map[string]*amazonFakeReport{}, map[string]string{months[1]: second}
-			k := f.kind()
-			src := amazonTestSource(k, t, extra)
-			sink := &unreadSink{rowSink: &rowSink{}}
-			if _, err := k.Sync(context.Background(), src, Table{Name: "storage_fees"}, sink); err != nil {
-				t.Fatalf("%s: %v", second, err)
-			}
-			read := slices.Compact(amazonColumnOf(sink.rows, "month"))
-			if !slices.Equal(read, []string{months[0], months[2]}) || len(sink.gaps) != 1 || !strings.Contains(sink.gaps[0], amazonStorageFees) || !strings.Contains(sink.gaps[0], months[1]) {
-				t.Fatalf("%s: months = %v, gaps = %v", second, read, sink.gaps)
-			}
-			for i, m := range months {
-				if kept := sink.unread(map[string]json.RawMessage{"month": json.RawMessage(`"` + m + `"`)}); kept != (i == 1) {
-					t.Errorf("%s: a stored row of %s kept = %t", second, m, kept)
-				}
-			}
-
-			// A change read publishes the others too, moves on, and asks
-			// for the unread month again.
-			f.reports = map[string]*amazonFakeReport{}
-			was := now.AddDate(0, 0, -2)
-			w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
-			raw, err := k.Changes(context.Background(), src, amazonTablesNamed("storage_fees"), KeepFullReadFloors(encodeJSON(amazonCursorOf(t, src, map[string]amazonTableCursor{
-				"storage_fees": {At: was, Read: was},
-			})), map[string]time.Time{"storage_fees": month.AddDate(0, -2, 0)}), w)
-			var next amazonCursor
-			if err != nil || json.Unmarshal(raw, &next) != nil {
-				t.Fatalf("%s: %v", second, err)
-			}
-			at := next.Tables["storage_fees"]
-			if slices.Contains(amazonColumnOf(w.rows["storage_fees"], "month"), months[1]) || len(w.rows["storage_fees"]) == 0 ||
-				len(w.deletes)+len(w.resets) != 0 || w.gaps["storage_fees"] == "" || !at.Read.After(was) || at.Unread.Format(time.DateOnly) != months[1] {
-				t.Fatalf("%s: changes = %+v, gaps = %v, cursor = %+v", second, w, w.gaps, at)
-			}
-		}
-		f.lost = nil
-	})
-	t.Run("a cancelled month is requested once a read, and the next table is read", func(t *testing.T) {
-		defer delete(f.status, amazonStorageFees)
-		k := f.kind()
-		src := amazonTestSource(k, t, extra)
-		f.reports, f.cancelFirst = map[string]*amazonFakeReport{}, amazonStorageFees // one month; the others are read
-		sink := &unreadSink{rowSink: &rowSink{}}
-		if _, err := k.Sync(context.Background(), src, Table{Name: "storage_fees"}, sink); err != nil || len(sink.gaps) != 1 || len(sink.rows) == 0 {
-			t.Fatalf("gaps = %v, rows = %v, err = %v", sink.gaps, sink.rows, err)
-		}
-		if want := len(amazonMonths(month.AddDate(0, -2, 0), now)); len(f.reports) != want {
-			t.Fatalf("%d reports requested; want one for each of %d months", len(f.reports), want)
-		}
-		// Every month: a change read keeps the gap and goes on to the next table.
-		f.reports, f.status[amazonStorageFees] = map[string]*amazonFakeReport{}, "CANCELLED"
-		was := now.AddDate(0, 0, -2)
-		old := amazonTableCursor{At: was, Read: was}
-		w := &amazonGapChanges{newAmazonChanges(), map[string]string{}}
-		raw, err := k.Changes(context.Background(), src, amazonTablesNamed("storage_fees", "transactions"), KeepFullReadFloors(encodeJSON(amazonCursorOf(t, src,
-			map[string]amazonTableCursor{"storage_fees": old, "transactions": old})), map[string]time.Time{"storage_fees": month}), w)
-		var next amazonCursor
-		if err != nil || json.Unmarshal(raw, &next) != nil {
-			t.Fatal(err)
-		}
-		if w.gaps["storage_fees"] == "" || next.Tables["storage_fees"].Unread.IsZero() || len(w.rows["storage_fees"])+len(w.deletes)+len(w.resets) != 0 ||
-			!next.Tables["transactions"].At.After(was) {
-			t.Fatalf("gaps = %v, changes = %+v, cursor = %+v", w.gaps, w, next.Tables)
-		}
-	})
-	t.Run("a table is unread only without any report, not with empty ones", func(t *testing.T) {
-		held := f.streams[amazonStorageFees]
-		defer func() { f.streams[amazonStorageFees] = held; delete(f.status, amazonStorageFees) }()
-		f.streams[amazonStorageFees] = strings.SplitAfter(held, "\n")[0]
-		for _, status := range []string{"CANCELLED", "DONE"} {
-			f.reports, f.status[amazonStorageFees] = map[string]*amazonFakeReport{}, status
-			k := f.kind()
-			sink := &unreadSink{rowSink: &rowSink{}}
-			_, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: "storage_fees"}, sink)
-			var gap *FullReadGap
-			if errors.As(err, &gap) != (status == "CANCELLED") || gap == nil && err != nil || (len(sink.gaps) > 0) != (gap != nil) || len(sink.rows) != 0 {
-				t.Fatalf("%s: err = %v, gaps = %v, rows = %v", status, err, sink.gaps, sink.rows)
-			}
-			if sink.from.IsZero() || sink.from.Day() != 1 {
-				t.Fatalf("%s: read from %v; want the first month it asks for", status, sink.from)
-			}
-		}
-	})
 	t.Run("a row without its key fails the read", func(t *testing.T) {
 		f.streams[amazonStorageFees] = "asin\tfnsku\tfulfillment_center\nB0001\t\tLEJ1\n"
 		_, err := amazonSync(t, f, extra, "storage_fees")
@@ -430,7 +343,7 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 	c := amazonCursorOf(t, src, map[string]amazonTableCursor{"transaction_breakdowns": read, "reimbursements": read,
 		"stranded_inventory": read})
 	w := newAmazonChanges()
-	if _, err := k.Changes(ctx, src, amazonTablesNamed("transaction_breakdowns", "reimbursements", "stranded_inventory"), KeepFullReadFloors(encodeJSON(c), map[string]time.Time{"reimbursements": amazonMonthOf(now)}), w); err != nil {
+	if _, err := k.Changes(ctx, src, amazonTablesNamed("transaction_breakdowns", "reimbursements", "stranded_inventory"), encodeJSON(c), w); err != nil {
 		t.Fatal(err)
 	}
 	// Breakdowns follow the last 48 hours on every change read, a
@@ -444,7 +357,7 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 	day := amazonTableCursor{At: now.Add(-25 * time.Hour), Read: now.Add(-25 * time.Hour)}
 	c.Tables["reimbursements"], c.Tables["stranded_inventory"] = day, day
 	w = newAmazonChanges()
-	if _, err := k.Changes(ctx, src, amazonTablesNamed("reimbursements", "stranded_inventory"), KeepFullReadFloors(encodeJSON(c), map[string]time.Time{"reimbursements": amazonMonthOf(now)}), w); err != nil {
+	if _, err := k.Changes(ctx, src, amazonTablesNamed("reimbursements", "stranded_inventory"), encodeJSON(c), w); err != nil {
 		t.Fatal(err)
 	}
 	var months []string
@@ -456,22 +369,4 @@ func TestAmazonSellerOptionalChanges(t *testing.T) {
 		len(w.rows["reimbursements"]) != 1 || !slices.Equal(w.resets, []string{"stranded_inventory"}) {
 		t.Fatalf("months %v, rows %v, resets %v", months, w.rows["reimbursements"], w.resets)
 	}
-}
-
-func TestAmazonMonthlyOneMonthReconcileCoversRecent(t *testing.T) {
-	amazonNoPace(t)
-	f := newAmazonFake(t)
-	k := f.kind()
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	src := amazonTestSource(k, t, `,"history_start":"2026-01-01","report_months":1,"extra_tables":["reimbursements"]`)
-	if _, err := k.syncAt(context.Background(), src, Table{Name: "reimbursements"}, &rowSink{}, now); err != nil {
-		t.Fatal(err)
-	}
-	want := amazonMonthOf(now.AddDate(0, 0, -31))
-	for _, rep := range f.reports {
-		if rep.start.Equal(want) {
-			return
-		}
-	}
-	t.Fatalf("one-month full read missed recent coverage at %s", want)
 }

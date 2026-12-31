@@ -489,37 +489,25 @@ type amazonRead struct {
 	client       *amazonClient
 	marketplaces []amazonMarketplace
 	historyStart time.Time
-	// gap, when set, reports a period Amazon gave no report for, which
-	// joins unread; without it such a period fails the read.
-	gap    func(ReadGap)
+	// unread are the periods Amazon gave no report for, and gap, when set,
+	// is told each.
 	unread []amazonReportSpec
-	// given says Amazon gave at least one report, whatever it held.
-	given bool
+	gap    func(ReadGap)
+	// accepted are the ids of the reports a full read asked for, by
+	// amazonReportSpec.key, which part keeps for a retry of the sync.
+	accepted map[string]string
+	part     PartKeeper
 }
 
-// reports are the client's, noting the periods Amazon gave no report for.
-func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
-	if r.gap == nil {
-		return r.client.reports(ctx, specs, each, nil)
-	}
-	before := len(r.unread)
-	err := r.client.reports(ctx, specs, each, func(spec amazonReportSpec, reason string) {
-		r.unread = append(r.unread, spec)
-		r.gap(ReadGap{Reason: reason, Start: spec.Start, End: spec.End})
-	})
-	r.given = r.given || err == nil && len(r.unread)-before < len(specs)
-	return err
-}
-
-// unreadRow says a stored row of t may belong to a period r could not read.
-// A row whose period can't be told may, so it stays.
+// unreadRow says a stored row of t may be of a period Amazon gave no report
+// for. One whose period can't be told may.
 func (r *amazonRead) unreadRow(t amazonTable, row map[string]json.RawMessage) bool {
 	text := func(column string) (s string) {
 		_ = json.Unmarshal(row[column], &s) // no text is no value
 		return s
 	}
 	for _, spec := range r.unread {
-		if spec.Start.IsZero() {
+		if spec.Start.IsZero() || t.span == amazonSnapshot {
 			if m := text("marketplace_id"); m == "" || slices.Contains(spec.Marketplaces, m) {
 				return true
 			}
@@ -538,12 +526,24 @@ func (r *amazonRead) unreadRow(t amazonTable, row map[string]json.RawMessage) bo
 			}
 			continue
 		}
-		day, err := time.Parse(time.DateOnly, at)
-		if err != nil || spec.touches(day) {
+		if day, err := time.Parse(time.DateOnly, at); err != nil || spec.touches(day) {
 			return true
 		}
 	}
 	return false
+}
+
+// covered is the last run of whole days from first to last that Amazon gave
+// reports for: all of them when no period is unread.
+func (r *amazonRead) covered(first, last time.Time) (from, through time.Time) {
+	from, through = first, last
+	for _, spec := range slices.Backward(r.unread) { // the newest first, as read
+		if spec.End.Before(through) {
+			return maxTime(first, spec.End), through
+		}
+		through = spec.Start.UTC().Truncate(24 * time.Hour).Add(-time.Second)
+	}
+	return from, through
 }
 
 // read opens a read: the settings, a client, and the marketplaces it reads,
@@ -594,7 +594,6 @@ func (k *amazonSellerKind) Discover(ctx context.Context, src Source) (Discovery,
 	for _, t := range amazonTables {
 		switch {
 		case !r.settings.offers(t):
-			d.LeftOut = append(d.LeftOut, t.name)
 			continue
 		case t.name == "replacements" && !r.replacementsServed():
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: "Amazon reports replacements only in North America and India"})
@@ -673,10 +672,6 @@ func amazonFirstReadWarning(r *amazonRead, now time.Time, readable map[string]bo
 
 // Sync reads one table in full.
 func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
-	return k.syncAt(ctx, src, table, w, time.Now().UTC())
-}
-
-func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, w RowWriter, now time.Time) (Table, error) {
 	t, ok := amazonTableOf(table.Name)
 	if !ok {
 		return table, invalid("Amazon has no table %q", table.Name)
@@ -688,40 +683,12 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 	if !r.settings.offers(t) {
 		return table, invalid("the Amazon %s table is off: choose it in the connection's settings", table.Name)
 	}
+	now := time.Now().UTC()
 	// A full read replaces the table's rows, so what Amazon no longer serves
 	// is kept as earlier syncs read it: transactions and payouts before
 	// Amazon's two years and sales and traffic days before its first day,
 	// while the history start reaches back further, and every settlement
 	// line, as a settlement's report is written once and listed for 90 days.
-	floor := r.streamFloor(now)
-	if t.span == amazonMonthly {
-		if t.report == amazonLedger {
-			floor = maxTime(floor, r.historyStart)
-		}
-		if t.recentDays > 0 {
-			floor = maxTime(minTime(floor, amazonMonthOf(now.AddDate(0, 0, -t.recentDays))), amazonMonthOf(r.historyStart))
-		}
-		if pending, ok := w.(FullReadFloor); ok {
-			floor, err = pending.HoldFullReadFloor(floor)
-			if err != nil {
-				return table, err
-			}
-		}
-	}
-	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
-		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
-		var from time.Time // a snapshot, or listings by marketplace
-		switch {
-		case t.span == amazonMonthly:
-			from = floor
-		case t.source == amazonFromReport:
-			from = r.historyStart
-		}
-		if err := keeper.KeepUnread(from, func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
-			return table, err
-		}
-		r.gap = keeper.Unread
-	}
 	finance := amazonFinanceFloor(now)
 	kiosk, _, _ := amazonKioskRange(r.historyStart, now)
 	switch {
@@ -729,10 +696,10 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 		err = keepUnwrittenBefore(w, finance, "posted_date")
 	case t.report == amazonLedger:
 		// ledger keeps its own.
-	case t.span == amazonMonthly && floor.After(amazonMonthOf(r.historyStart)):
+	case t.span == amazonMonthly && r.streamFloor(now).After(amazonMonthOf(r.historyStart)):
 		// A dated stream reads its last report_months: the months before
 		// them stay as read, as Amazon writes a closed month once.
-		err = keepUnwrittenBefore(w, floor, "month")
+		err = keepUnwrittenBefore(w, r.streamFloor(now), "month")
 	case t.source == amazonFromEventGroups && r.historyStart.Before(finance):
 		err = keepUnwrittenBefore(w, finance, "group_start")
 	case t.source == amazonFromKiosk && r.historyStart.Before(kiosk):
@@ -743,18 +710,20 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 	if err != nil {
 		return table, err
 	}
+	if keeper, ok := w.(UnreadKeeper); ok && t.name != "settlement_lines" &&
+		(t.source == amazonFromReport || t.source == amazonFromStream || t.source == amazonFromCatalog) {
+		if err := keeper.KeepUnread(func(row map[string]json.RawMessage) bool { return r.unreadRow(t, row) }); err != nil {
+			return table, err
+		}
+		r.gap = keeper.Unread
+	}
+	if part, ok := w.(PartKeeper); ok {
+		r.part, r.accepted = part, map[string]string{}
+		_ = json.Unmarshal(part.Part(), &r.accepted) // none left by an earlier attempt
+	}
 	from := r.historyStart
 	if t.span == amazonMonthly {
 		from = r.streamFloor(now)
-	}
-	if first, last, ok := r.asked(t, from, now); ok {
-		// Rows from before its first day are kept where that is later than
-		// the history start (above, and ledger).
-		kept := first
-		if first.After(r.historyStart) {
-			kept = time.Time{}
-		}
-		coversKeeping(w, first, last, kept)
 	}
 	switch t.source {
 	case amazonFromParticipations:
@@ -771,12 +740,10 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 		err = r.breakdowns(ctx, r.historyStart, now, w.Write)
 	case amazonFromStream:
 		if t.report == amazonLedger {
-			// A later history-start edit cannot erase an already-held range.
-			r.historyStart = minTime(r.historyStart, floor)
-			err = r.ledger(ctx, t, floor, now, w)
-		} else {
-			err = r.stream(ctx, t, floor, now, w.Write)
+			err = r.ledger(ctx, t, now, w)
+			break
 		}
+		err = r.stream(ctx, t, r.streamFloor(now), now, w.Write)
 	case amazonFromEventGroups:
 		err = r.eventGroups(ctx, r.historyStart, now, w.Write)
 	case amazonFromInventory:
@@ -786,10 +753,20 @@ func (k *amazonSellerKind) syncAt(ctx context.Context, src Source, table Table, 
 	case amazonFromKiosk:
 		err = r.kiosk(ctx, t, r.historyStart, now, w.Write)
 	}
-	if err == nil && len(r.unread) > 0 && !r.given {
-		err = &FullReadGap{Message: "Amazon gave no report for any part of the table"}
+	if err != nil {
+		return table, err
 	}
-	return table, err
+	if first, last, ok := r.asked(t, from, now); ok {
+		covered, through := r.covered(first, last)
+		// Rows from before its first day are kept where that is later than
+		// the history start (above, and ledger).
+		kept := covered
+		if covered.Equal(first) && first.After(r.historyStart) {
+			kept = time.Time{}
+		}
+		coversKeeping(w, covered, through, kept)
+	}
+	return table, nil
 }
 
 // asked are the first and last times a read of t from from to now asks

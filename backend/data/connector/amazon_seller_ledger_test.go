@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,35 +112,6 @@ func TestAmazonSellerLedger(t *testing.T) {
 // TestAmazonSellerLedgerDays: days Amazon leaves out at either end, or a
 // report without any, are no failure and drop nothing stored from before;
 // one it skips between two others fails this table alone.
-type ledgerFloorSink struct {
-	*rowSink
-	floor time.Time
-}
-
-func (w ledgerFloorSink) HoldFullReadFloor(time.Time) (time.Time, error) { return w.floor, nil }
-
-func TestAmazonSellerLedgerReplaysOldMonth(t *testing.T) {
-	amazonNoPace(t)
-	f := newAmazonFake(t)
-	k := f.kind()
-	f.status[amazonLedger] = "CANCELLED"
-	now := time.Now().UTC()
-	oldest := amazonMonthOf(now).AddDate(0, -amazonReportMonths, 0)
-	src := amazonTestSource(k, t, `,"history_start":"`+oldest.AddDate(0, -1, 0).Format(time.DateOnly)+`","extra_tables":["fba_inventory_ledger"]`)
-	_, err := k.Sync(context.Background(), src, Table{Name: "fba_inventory_ledger"}, ledgerFloorSink{&rowSink{}, oldest})
-	var gap *FullReadGap
-	if !errors.As(err, &gap) {
-		t.Fatalf("gap = %+v, err = %v; want floor %s", gap, err, oldest)
-	}
-	var replayed bool
-	for _, spec := range f.reports {
-		replayed = replayed || spec.start.Equal(oldest)
-	}
-	if !replayed {
-		t.Fatalf("no report replayed the month %s below the rolling floor", oldest)
-	}
-}
-
 func TestAmazonSellerLedgerDays(t *testing.T) {
 	amazonNoPace(t)
 	const name = "fba_inventory_ledger"
@@ -160,9 +130,9 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 		{name: "every day but the last three", days: []int{-6, -5, -4}, window: "before " + day(-6) + " date"},
 		{name: "stock that started mid-window", days: []int{-3, -2, -1}, window: "before " + day(-3) + " date"},
 		{name: "no rows"},
-		{name: "cancelled", status: "CANCELLED", want: amazonLedger + " CANCELLED"},
+		{name: "cancelled", status: "CANCELLED"},
 		{name: "a skipped day", days: []int{-6, -5, -3, -2}, want: "table fba_inventory_ledger can't be synced: Amazon's inventory ledger skips " + day(-4)},
-		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: " + amazonLedger + " FATAL"},
+		{name: "a report Amazon could not build", status: "FATAL", want: "table fba_inventory_ledger can't be synced: Amazon could not build"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAmazonFake(t)
@@ -172,13 +142,6 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 			}
 			k, sink := f.kind(), &rowSink{}
 			_, err := k.Sync(context.Background(), amazonTestSource(k, t, extra), Table{Name: name}, sink)
-			if tc.status == "CANCELLED" {
-				var gap *FullReadGap
-				if !errors.As(err, &gap) || !strings.HasPrefix(gap.Message, tc.want) {
-					t.Fatalf("err = %v; want gap %q", err, tc.want)
-				}
-				return
-			}
 			if tc.want != "" {
 				var limit *TableLimitError
 				if !errors.As(err, &limit) || !limit.Passing || !strings.HasPrefix(limit.Message, tc.want) {
@@ -190,37 +153,5 @@ func TestAmazonSellerLedgerDays(t *testing.T) {
 				t.Fatalf("%d rows, kept %t %q, %v; want %q", len(sink.rows), sink.unwritten, sink.window, err, tc.window)
 			}
 		})
-	}
-}
-
-// A month without a report excuses its own missing days, not one a read
-// month next to it leaves out.
-func TestAmazonSellerLedgerUnreadMonth(t *testing.T) {
-	amazonNoPace(t)
-	const name = "fba_inventory_ledger"
-	month := amazonMonthOf(time.Now())
-	lost, after := month.AddDate(0, -2, 0), month.AddDate(0, -1, 0)
-	for _, skips := range []bool{false, true} {
-		f := newAmazonFake(t)
-		f.lost = map[string]string{lost.Format(time.DateOnly): "CANCELLED"}
-		days := []time.Time{lost.AddDate(0, 0, -1), after, after.AddDate(0, 0, 1)}
-		if skips {
-			days = slices.Delete(days, 1, 2)
-		}
-		for _, day := range days {
-			f.ledger = append(f.ledger, amazonLedgerRow{day.Format("01/02/2006"), "DE", "SKU-1", 1})
-		}
-		k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
-		src := amazonTestSource(k, t, `,"report_months":4,"extra_tables":["`+name+`"]`)
-		_, err := k.Sync(context.Background(), src, Table{Name: name}, sink)
-		if skips {
-			if err == nil || !strings.Contains(err.Error(), "skips "+after.Format(time.DateOnly)) {
-				t.Fatalf("err = %v", err)
-			}
-			continue
-		}
-		if err != nil || len(sink.gaps) != 1 || len(sink.rows) != len(days) {
-			t.Fatalf("%d rows, gaps = %v, err = %v", len(sink.rows), sink.gaps, err)
-		}
 	}
 }

@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -67,8 +68,7 @@ type amazonFakeReport struct {
 	options      map[string]string
 	marketplaces []string
 	polls        int
-	cancelled    bool
-	fatal        bool
+	lost         string
 }
 
 // amazonFake is a seller's Selling Partner API and Login with Amazon: its
@@ -78,23 +78,19 @@ type amazonFake struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu          sync.Mutex
-	lwaError    string
-	denied      map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
-	limited     map[string]int    // an operation's next answers are 429
-	failing     map[string]int    // an operation's next answers are 503
-	status      map[string]string // a report type's final status (default DONE)
-	fatalFirst  string            // fail the next created report of this type
-	cancelFirst string            // cancel the next created report of this type
-	// lost gives the reports starting on each day it names: CANCELLED, FATAL,
-	// or FATAL with the second request refused (DENIED).
-	lost map[string]string
-	// limitSecond answers 429 to every further request for a report of this
-	// type with the start and marketplaces of one before it.
-	limitSecond  string
-	charset      string // the report documents' charset (default UTF-8)
-	truncate     bool   // gzip report documents cut short
-	expired      string // every SP-API answer is 403 with these details
+	mu       sync.Mutex
+	lwaError string
+	denied   map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
+	limited  map[string]int    // an operation's next answers are 429
+	failing  map[string]int    // an operation's next answers are 503
+	status   map[string]string // a report type's final status (default DONE)
+	charset  string            // the report documents' charset (default UTF-8)
+	truncate bool              // gzip report documents cut short
+	expired  string            // every SP-API answer is 403 with these details
+	// lost are the statuses the next reports of a range starting on each day
+	// end with: the last one stays, but for "DONE".
+	lost         map[string][]string
+	throttled    string // createReport for a range starting on this day answers 429
 	orders       []amazonOrder
 	settled      []amazonFakeSettlement
 	settledSince time.Time
@@ -285,34 +281,18 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	case op == "createReport":
 		start, _ := time.Parse(time.RFC3339, create.Start)
 		end, _ := time.Parse(time.RFC3339, create.End)
-		id := "r" + strconv.Itoa(len(f.reports)+1)
-		second := ""
-		for _, rep := range f.reports {
-			if rep.start.Equal(start) {
-				second = f.lost[start.Format(time.DateOnly)]
-				if rep.typ == create.ReportType && f.limitSecond == rep.typ && slices.Equal(rep.marketplaces, create.MarketplaceIDs) {
-					f.json(w, http.StatusTooManyRequests, amazonFakeError("QuotaExceeded", "You exceeded your quota for the requested resource.", ""))
-					return
-				}
-			}
-		}
-		if second == "DENIED" {
-			f.json(w, http.StatusForbidden, amazonFakeError("Unauthorized", "Access to requested resource is denied.", ""))
+		id, day, lost := "r"+strconv.Itoa(len(f.reports)+1), start.Format(time.DateOnly), ""
+		if day == f.throttled {
+			f.json(w, http.StatusTooManyRequests, amazonFakeError("QuotaExceeded", "You exceeded your quota for the requested resource.", ""))
 			return
 		}
-		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
-		if f.fatalFirst == create.ReportType {
-			f.reports[id].fatal = true
-			f.fatalFirst = ""
+		if next := f.lost[day]; len(next) > 0 {
+			lost = next[0]
+			if len(next) > 1 {
+				f.lost[day] = next[1:]
+			}
 		}
-		if lost := f.lost[start.Format(time.DateOnly)]; lost != "" {
-			f.reports[id].fatal = lost != "CANCELLED"
-			f.reports[id].cancelled = lost == "CANCELLED"
-		}
-		if f.cancelFirst == create.ReportType {
-			f.reports[id].cancelled = true
-			f.cancelFirst = ""
-		}
+		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs, lost: lost}
 		f.json(w, http.StatusAccepted, map[string]any{"reportId": id})
 	case op == "getReport":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/reports/")
@@ -320,20 +300,11 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		rep.polls++
 		status := "IN_PROGRESS"
 		if rep.polls > 1 {
-			status = cmpString(f.status[rep.typ], "DONE")
-			if rep.cancelled {
-				status = "CANCELLED"
-			} else if rep.fatal {
-				status = "FATAL"
-			}
+			status = cmp.Or(rep.lost, f.status[rep.typ], "DONE")
 		}
 		body := map[string]any{"reportId": id, "processingStatus": status}
 		if status == "DONE" || status == "FATAL" {
 			body["reportDocumentId"] = "doc-" + id
-		}
-		if status == "CANCELLED" {
-			body["processingStartTime"] = "2026-01-02T03:04:05Z"
-			body["processingEndTime"] = "2026-01-02T03:04:07Z"
 		}
 		f.json(w, http.StatusOK, body)
 	case op == "getReportDocument":
@@ -452,11 +423,6 @@ func amazonFakeParticipation(id, name, country, currency, domain string, partici
 }
 
 func (f *amazonFake) listReports(w http.ResponseWriter, q url.Values) {
-	if q.Get("reportTypes") == amazonListings && q.Get("marketplaceIds") == amazonUK && f.reports["cached"] != nil {
-		f.json(w, http.StatusOK, map[string]any{"reports": []any{map[string]any{"reportId": "cached", "reportDocumentId": "doc-cached", "processingStatus": "DONE"}}})
-		return
-	}
-
 	if q.Get("nextToken") == "" && q.Get("reportTypes") == amazonSettlements {
 		since, _ := time.Parse(time.RFC3339, q.Get("createdSince"))
 		f.settledSince = since
@@ -580,7 +546,7 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 	rep := f.reports[strings.TrimPrefix(id, "doc-")]
 	var text string
 	switch {
-	case rep != nil && (rep.fatal || f.status[rep.typ] == "FATAL"):
+	case rep != nil && cmp.Or(rep.lost, f.status[rep.typ]) == "FATAL":
 		text = `{"errorDetails":"Report processing failed"}`
 	case rep != nil:
 		text = f.reportText(rep)
@@ -1036,84 +1002,24 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatalf("keys = %v; every line keeps a key of its own", keys)
 		}
 	})
-	t.Run("a cancelled report is a gap and is not requested again in the same read", func(t *testing.T) {
-		f := newAmazonFake(t)
-		f.cancelFirst = amazonOrdersByDate
-		f.orders = []amazonOrder{{"303-1", "SKU-A", "Amazon.de", "Bonn", time.Now().UTC().AddDate(0, 0, -2), time.Time{}}}
-		k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
-		if _, err := k.Sync(context.Background(), amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 1 || len(sink.gaps) != 1 {
-			t.Fatalf("rows = %v, gaps = %v, err = %v", sink.rows, sink.gaps, err)
-		}
-		asked := map[string]int{}
-		for _, r := range f.reports {
-			asked[fmt.Sprint(r.typ, r.start, r.end, r.marketplaces)]++
-		}
-		for window, n := range asked {
-			if n != 1 {
-				t.Fatalf("%s was requested %d times; want 1", window, n)
-			}
-		}
-	})
-	t.Run("a report Amazon cancels does not verify emptiness", func(t *testing.T) {
+	t.Run("a report Amazon cancels is logged; one that failed twice refuses", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
 		var logs bytes.Buffer
 		k, sink := f.kind(), &rowSink{}
 		ctx := log.Into(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
-		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err == nil || !strings.Contains(err.Error(), "CANCELLED") || !strings.Contains(err.Error(), "exclusive") || sink.unwritten || len(sink.rows) != 0 {
+		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
-		for _, want := range []string{"report_type=" + amazonOrdersByDate, "report_id=r", "marketplace_ids=", "start=", "end_exclusive=", "attempt=1", "emptiness not verified", "processing_start_time=2026-01-02T03:04:05Z", "processing_end_time=2026-01-02T03:04:07Z"} {
-			if !strings.Contains(logs.String(), want) {
-				t.Fatalf("missing %q in %s", want, logs.String())
-			}
+		if want := "no report, so its period stays unread\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
+			t.Fatalf("logs = %s", logs.String())
 		}
-
 		f.status[amazonOrdersByDate] = "FATAL"
-		_, err := amazonSync(t, f, "", "order_items")
+		// A recent start asks for no archived orders, which would be read.
+		_, err := amazonSync(t, f, `,"history_start":"`+coveredAgo(40)+`"`, "order_items")
 		var refusal *RefusedError
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "could not build the report "+amazonOrdersByDate+" from") ||
 			!strings.Contains(refusal.Message, "(Report processing failed)") {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("a cancelled retry does not hide a fatal attempt", func(t *testing.T) {
-		f := newAmazonFake(t)
-		f.fatalFirst = amazonOrdersByDate
-		f.status[amazonOrdersByDate] = "CANCELLED"
-		_, err := amazonSync(t, f, "", "order_items")
-		if err == nil || !strings.Contains(err.Error(), amazonOrdersByDate+" CANCELLED") ||
-			!strings.Contains(err.Error(), amazonOrdersByDate+" FATAL") {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("a rate limit on the second request after a failed report is the read's error, not a gap", func(t *testing.T) {
-		for _, table := range []struct{ name, report string }{{"order_items", amazonOrdersByDate}, {"listings", amazonListings}} {
-			f := newAmazonFake(t)
-			f.status[table.report], f.limitSecond = "FATAL", table.report
-			k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
-			// A recent start asks for no archived orders, which would be read.
-			src := amazonTestSource(k, t, `,"history_start":"`+time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)+`"`)
-			_, err := k.Sync(context.Background(), src, Table{Name: table.name}, sink)
-			var gap *FullReadGap
-			var limit *RateLimitError
-			if errors.As(err, &gap) || !errors.As(err, &limit) || len(sink.rows) != 0 ||
-				len(sink.gaps) == 0 || !strings.Contains(sink.gaps[0], table.report+" FATAL") || !strings.Contains(sink.gaps[0], "rate limit for createReport") {
-				t.Fatalf("%s: gaps = %v, err = %v", table.name, sink.gaps, err)
-			}
-			// So it is for a reader that takes no gaps.
-			f.reports = map[string]*amazonFakeReport{}
-			if _, err := k.Sync(context.Background(), src, Table{Name: table.name}, &rowSink{}); err == nil || errors.As(err, &gap) {
-				t.Fatalf("%s without gaps: err = %v", table.name, err)
-			}
-		}
-	})
-	t.Run("a cancelled replacement is not a confirmed empty snapshot", func(t *testing.T) {
-		f := newAmazonFake(t)
-		f.status[amazonListings] = "CANCELLED"
-		_, err := amazonSync(t, f, "", "listings")
-		if err == nil || !strings.Contains(err.Error(), amazonListings+" CANCELLED") ||
-			!strings.Contains(err.Error(), "undated snapshot") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -1562,20 +1468,5 @@ func TestAmazonSellerSlowTokenExchange(t *testing.T) {
 	release <- struct{}{}
 	if a, b := <-tokens, <-tokens; a != "Atza|slow" || b != a || exchanges.Load() != 1 {
 		t.Fatalf("tokens %q, %q from %d exchanges; want one exchange both reads share", a, b, exchanges.Load())
-	}
-}
-
-func TestAmazonCatalogCachedListingsCountsAsRead(t *testing.T) {
-	amazonNoPace(t)
-	f := newAmazonFake(t)
-	f.reports["cached"] = &amazonFakeReport{typ: amazonListings, marketplaces: []string{amazonUK}}
-	f.status[amazonListings] = "CANCELLED"
-	k, sink := f.kind(), &unreadSink{rowSink: &rowSink{}}
-	_, err := k.Sync(t.Context(), amazonTestSource(k, t, ""), Table{Name: "catalog_items"}, sink)
-	if len(sink.rows) != 2 || len(sink.gaps) != 1 || !strings.Contains(sink.gaps[0], amazonDE) || !strings.Contains(sink.gaps[0], "possibly empty, not verified") {
-		t.Fatalf("unexpected fixture result: rows=%d, gaps=%v, err=%v", len(sink.rows), sink.gaps, err)
-	}
-	if err != nil {
-		t.Fatalf("got %T (%v) despite %d catalog rows from %s and one unread market gap: %v", err, err, len(sink.rows), amazonUK, sink.gaps)
 	}
 }

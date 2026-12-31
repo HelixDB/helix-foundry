@@ -19,7 +19,6 @@ import (
 // kind keeps (connector.RowKeeper, connector.UnwrittenKeeper), which
 // publishFull copies in.
 type passWriter struct {
-	holdFloor func(time.Time) (time.Time, error)
 	*snapshot.Writer
 	table string
 	err   error
@@ -48,13 +47,11 @@ type passWriter struct {
 	parent        *passWriter
 	parentColumn  string
 	// keepAll keeps every unwritten row where neither narrows them
-	// (KeepUnwritten); unread keeps those of a part the source refused
-	// (KeepUnread), beside the rest, and gaps are those parts.
+	// (KeepUnwritten); unread keeps those of the periods the source gave
+	// nothing about (KeepUnread), which gaps are, whatever the rest say.
 	keepAll bool
 	unread  func(map[string]json.RawMessage) bool
 	gaps    []connector.ReadGap
-	// unreadFrom is where the periods the read asks for start (KeepUnread).
-	unreadFrom time.Time
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
@@ -152,16 +149,14 @@ func (w *passWriter) KeepUnwritten() error {
 	return w.noteWritten()
 }
 
-// KeepUnread keeps the stored rows the read leaves out that unread says are
-// of a part it could not read.
-func (w *passWriter) KeepUnread(from time.Time, unread func(map[string]json.RawMessage) bool) error {
-	w.unread, w.unreadFrom = unread, from
+func (w *passWriter) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
+	w.unread = unread
 	return w.noteWritten()
 }
 
-// Unread reports a part the read could not get (connector.UnreadKeeper).
 func (w *passWriter) Unread(gap connector.ReadGap) { w.gaps = append(w.gaps, gap) }
 
+// noteWritten notes the key of every row written from now on.
 func (w *passWriter) noteWritten() error {
 	switch {
 	case len(w.key) == 0:
@@ -172,13 +167,6 @@ func (w *passWriter) noteWritten() error {
 		w.written = map[[16]byte]struct{}{}
 	}
 	return nil
-}
-
-func (w *passWriter) HoldFullReadFloor(natural time.Time) (time.Time, error) {
-	if w.holdFloor == nil {
-		return time.Time{}, errors.New("full report floor requires a per-table read")
-	}
-	return w.holdFloor(natural)
 }
 
 // KeepUnwrittenBefore keeps the stored rows the read leaves out whose
@@ -311,8 +299,8 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		}
 	}
 	prev := r.previous[table]
-	keeps := pw.keepAll || len(pw.gaps) > 0 // else KeepUnread alone was asked, and nothing is unread
-	if len(pw.kept) == 0 && !keeps || prev == nil || prev.S3Key == "" ||
+	keeps := len(pw.kept) > 0 || pw.keepAll || len(pw.gaps) > 0
+	if !keeps || prev == nil || prev.S3Key == "" ||
 		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
@@ -358,7 +346,7 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // shows, so it stays: one of its columns holds a time (RFC 3339, or a date
 // as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
 // kept (KeepUnwrittenOf); with neither, every one KeepUnwritten asked for.
-// One of a part the read could not get stays whatever those say (KeepUnread).
+// One of a period the source gave nothing about stays anyway (KeepUnread).
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 	if len(w.gaps) > 0 && w.unread(fields) {
 		return true, nil

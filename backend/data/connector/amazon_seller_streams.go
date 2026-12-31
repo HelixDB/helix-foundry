@@ -3,7 +3,6 @@ package connector
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -139,7 +138,7 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 	first := amazonMonthOf(from)
 	if t.report == amazonLedger {
 		// Whole days only: the history start's to yesterday, UTC.
-		first, now = maxTime(from, r.historyStart), now.UTC().Truncate(24*time.Hour)
+		first, now = maxTime(first, r.historyStart), now.UTC().Truncate(24*time.Hour)
 	}
 	var specs []amazonReportSpec
 	for _, m := range amazonMonths(first, now) {
@@ -194,14 +193,14 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 //     three days: a later read gets it;
 //   - between two of its days, the answer is incomplete. The table fails
 //     alone and keeps what it held, and is read again, unless the day is of
-//     a month Amazon gave no report for: that month keeps its stored days.
-func (r *amazonRead) ledger(ctx context.Context, t amazonTable, floor, now time.Time, w RowWriter) error {
+//     a month Amazon gave no report for, which keeps its stored days.
+func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w RowWriter) error {
 	if err := keepUnwritten(w); err != nil {
 		return err
 	}
 	given := map[string]bool{}
 	var stopped error
-	err := r.stream(ctx, t, floor, now, func(row map[string]any) error {
+	err := r.stream(ctx, t, r.streamFloor(now), now, func(row map[string]any) error {
 		given[amazonString(row["date"])] = true
 		stopped = w.Write(row)
 		return stopped
@@ -209,17 +208,12 @@ func (r *amazonRead) ledger(ctx context.Context, t amazonTable, floor, now time.
 	if stopped != nil {
 		return stopped // the writer's failure, not Amazon's
 	}
-	var gap *FullReadGap
-	if errors.As(err, &gap) {
-		return err
-	}
 	if err != nil || len(given) == 0 {
 		return tableAlone(ctx, t.name, err)
 	}
 	days := slices.Sorted(maps.Keys(given))
 	first, _ := time.Parse(time.DateOnly, days[0]) // written by stream
-	last, _ := time.Parse(time.DateOnly, days[len(days)-1])
-	for day := first; day.Before(last); day = day.AddDate(0, 0, 1) {
+	for day := first; day.Format(time.DateOnly) < days[len(days)-1]; day = day.AddDate(0, 0, 1) {
 		unread := slices.ContainsFunc(r.unread, func(s amazonReportSpec) bool { return s.touches(day) && day.Before(s.End) })
 		if want := day.Format(time.DateOnly); !given[want] && !unread {
 			return tableAlone(ctx, t.name, refused(nil, "Amazon's inventory ledger skips %s, though it gives days before and after; Helix will read it again", want))
