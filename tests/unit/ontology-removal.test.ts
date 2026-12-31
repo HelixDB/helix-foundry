@@ -261,6 +261,79 @@ datalog = "violation(o) :- urgent(o)."`,
         .map((t) => t.itemId),
     ).toEqual(["constraint.watched"]);
   });
+  it("takes a rule only what goes reads, unless it derives a flag or a link", () => {
+    const rules = files(
+      `[types.Order]
+[links.near]
+from = "Order"
+to = "Order"
+[links.beside]
+from = "Order"
+to = "Order"
+[rules.paired]
+datalog = "pair(a, b) :- near(a, b)."
+[rules.paired_twice]
+datalog = "twice(a, b) :- pair(a, c), pair(c, b)."
+[rules.flagged]
+datalog = "flagged(a) :- near(a, b)."
+[rules.reached]
+datalog = """
+reach(a, b) :- near(a, b).
+reach(a, c) :- reach(a, b), near(b, c).
+"""
+[rules.beside]
+datalog = "beside(a, b) :- near(a, b)."
+[constraints.watched]
+datalog = "violation(a) :- twice(a, b), flagged(a), reach(a, b), beside(a, b)."`,
+      "",
+    );
+    // The engine refuses a rule of two things or more that nothing reads.
+    expect(removal.leftBehind(rules, ["constraint.watched"])).toEqual([
+      {
+        itemId: "rule.paired_twice",
+        why: "Nothing left reads twice.",
+        needs: "constraint.watched",
+      },
+      {
+        itemId: "rule.paired",
+        why: "Nothing left reads pair.",
+        needs: "rule.paired_twice",
+      },
+    ]);
+    expect(removal.leftBehind(rules, ["rule.flagged"])).toEqual([
+      {
+        itemId: "constraint.watched",
+        why: "It reads flagged.",
+        needs: "rule.flagged",
+      },
+      {
+        itemId: "rule.paired_twice",
+        why: "Nothing left reads twice.",
+        needs: "constraint.watched",
+      },
+      {
+        itemId: "rule.paired",
+        why: "Nothing left reads pair.",
+        needs: "rule.paired_twice",
+      },
+    ]);
+  });
+  it("takes a rule that derives a link that goes", () => {
+    const rules = files(
+      `[links.near]
+[links.beside]
+[rules.beside]
+datalog = "beside(a, b) :- near(a, b)."`,
+      "",
+    );
+    expect(removal.leftBehind(rules, ["link.beside"])).toEqual([
+      {
+        itemId: "rule.beside",
+        why: "It derives beside.",
+        needs: "link.beside",
+      },
+    ]);
+  });
 });
 
 describe("the files without an item", () => {

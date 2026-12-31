@@ -138,12 +138,13 @@ function writers(files: Files): Map<string, string[]> {
 
 /**
  * What `files` still holds that refers to something `gone`, each once with
- * the first it refers to. `gone` names what went by its id, and what a rule
- * derived as `derived.<name>`, to the item that went. A mapping nested in a
- * gone one or that finds its rows, a link with a gone end, a declaration of a
- * gone link or relation, a route, rule, constraint, People enrichment item or
- * question that names a gone item, and a subgraph that exports a gone type
- * all refer to it.
+ * the first it refers to. `gone` names what went by its id, what a rule
+ * derived as `derived.<name>`, and what nothing reads any more as
+ * `unread.<name>`, to the item that went. A mapping nested in a gone one or
+ * that finds its rows, a link with a gone end, a declaration of a gone link
+ * or relation, a route, rule, constraint, People enrichment item or question
+ * that names a gone item, and a subgraph that exports a gone type all refer
+ * to it.
  *
  * @example
  * const files = { ontology: { links: { of: { from: "Refund", to: "Order" } } }, mappings: {}, questions: new Map() };
@@ -226,11 +227,20 @@ export function referring(
     ["rule", "rules"],
     ["constraint", "constraints"],
   ] as const)
-    for (const [name, r] of tables(files.ontology[table]))
-      for (const read of datalogNames(String(r.datalog ?? "")).reads) {
+    for (const [name, r] of tables(files.ontology[table])) {
+      const { heads, reads } = datalogNames(String(r.datalog ?? ""));
+      for (const read of reads) {
         const id = at(["type", "link", "relation", "derived"], read);
         if (id) add(`${kind}.${name}`, id, `It reads ${read}.`);
       }
+      for (const head of heads) {
+        const derived = at(["link", "relation"], head),
+          reader = at(["unread"], head);
+        if (derived) add(`${kind}.${name}`, derived, `It derives ${head}.`);
+        if (reader)
+          add(`${kind}.${name}`, reader, `Nothing left reads ${head}.`);
+      }
+    }
   for (const [id, path] of files.questions)
     for (const step of path) {
       const name = step.replace(/^<|>$/g, ""),
@@ -246,27 +256,52 @@ export function referring(
 }
 
 /**
- * What went, as `referring` takes it: `ids`, and what their rules derived
- * that no rule `left` does. A rule is read by what it derives, which needn't
- * be its name.
+ * What went, as `referring` takes it: `ids`, what their rules derived that no
+ * rule `left` does, and what a rule `left` derives of two things or more that
+ * only they read, which the engine refuses (a flag, of one, stands alone). A
+ * rule is read by what it derives, which needn't be its name.
  */
 export function went(
   files: Files,
   left: Files,
   ids: readonly string[],
 ): Map<string, string> {
-  const heads = (f: Files) =>
-    tables(f.ontology.rules).flatMap(([name, r]) =>
-      datalogNames(String(r.datalog ?? "")).heads.map(
-        (head) => [head, `rule.${name}`] as const,
-      ),
+  const rules = (f: Files) =>
+    (["rule", "constraint"] as const).flatMap((kind) =>
+      tables(f.ontology[`${kind}s`]).map(([name, r]) => {
+        const datalog = String(r.datalog ?? "");
+        return { id: `${kind}.${name}`, datalog, ...datalogNames(datalog) };
+      }),
     );
-  const still = new Set(heads(left).map(([head]) => head));
+  const before = rules(files),
+    after = rules(left),
+    derives = (head: string) => after.some((r) => r.heads.includes(head)),
+    reads = (name: string) => after.some((r) => r.reads.includes(name)),
+    // The name before a `(` with a comma before its `)`, then `:-`.
+    wide = (datalog: string, head: string) =>
+      new RegExp(`\\b${head}\\s*\\([^()]*,[^()]*\\)\\s*:-`).test(datalog),
+    lost = before.filter((r) => ids.includes(r.id));
   return new Map([
     ...ids.map((id) => [id, id] as const),
-    ...heads(files)
-      .filter(([head, rule]) => ids.includes(rule) && !still.has(head))
-      .map(([head, rule]) => [`derived.${head}`, rule] as const),
+    ...lost.flatMap((r) =>
+      r.heads
+        .filter((head) => !derives(head))
+        .map((head) => [`derived.${head}`, r.id] as const),
+    ),
+    ...lost.flatMap((r) =>
+      r.reads
+        .filter(
+          (name) =>
+            !reads(name) &&
+            after.some((x) => wide(x.datalog, name)) &&
+            !["links", "relations"].some(
+              (t) =>
+                isTable(left.ontology[t]) &&
+                Object.hasOwn(left.ontology[t], name),
+            ),
+        )
+        .map((name) => [`unread.${name}`, r.id] as const),
+    ),
   ]);
 }
 
