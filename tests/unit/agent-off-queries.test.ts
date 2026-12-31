@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/web/api";
 import { agentQueries } from "@/web/areas/agent/queries";
@@ -16,7 +17,8 @@ const refusal = (reason: string) =>
     { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason },
   ]);
 const queries = {
-  threads: () => agentQueries.threads("ws").queryFn(),
+  threads: () =>
+    agentQueries.threads("ws").queryFn({ client: new QueryClient() }),
   runtime: () => agentQueries.runtime("ws").queryFn(),
 };
 

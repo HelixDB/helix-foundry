@@ -163,6 +163,7 @@ import {
   POLL_MS,
   askQuestion,
   cancelQuestion,
+  moreQuestions,
   ontologyQueries,
   questionEvents,
   questionQueries,
@@ -175,7 +176,7 @@ import {
   SourceCards,
   type CitedSource,
 } from "./ask-sources";
-import { AskThreads } from "./ask-threads";
+import { AskThreads, ShowMore } from "./ask-threads";
 import { AskVisual } from "./ask-visual";
 import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
 import { PinVisual } from "../dashboards/pin-visual";
@@ -713,7 +714,8 @@ export function ThreadView({
   const { id: ws } = useWorkspace(),
     { id: o } = useOntology(),
     [params] = useSearchParams();
-  const list = useQuery(questionQueries.list(ws, o, thread));
+  const qc = useQueryClient(),
+    list = useQuery(questionQueries.list(ws, o, thread));
   const questions = threadsOf(list.data?.questions || [])[0]?.questions || [];
   const first = questions[0],
     last = questions[questions.length - 1];
@@ -850,6 +852,17 @@ export function ThreadView({
           }}
         >
           {notice}
+          {list.data?.nextPageToken && (
+            <ShowMore
+              read={() => {
+                // What it adds goes above: the end isn't followed to.
+                stick.current = false;
+                return moreQuestions(qc, ws, o, thread);
+              }}
+            >
+              Show earlier questions
+            </ShowMore>
+          )}
           {questions.map((q) => (
             <QuestionCard
               key={q.id}
