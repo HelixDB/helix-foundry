@@ -35,11 +35,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 65532 foundry \
     && useradd --system --uid 65532 --gid 65532 --create-home --shell /bin/false foundry \
-    && mkdir /work && chown foundry:foundry /work
+    && mkdir /work /etc/foundry && chown foundry:foundry /work
 USER 65532:65532
 WORKDIR /home/foundry
 COPY --from=build /out/foundry /usr/local/bin/foundry
-COPY cmd/foundry/foundry.yaml /etc/foundry/foundry.yaml
+COPY --chmod=0644 cmd/foundry/foundry.yaml /etc/foundry/foundry.yaml
 # The site calls REST on 8081; health and gRPC listen on loopback.
 EXPOSE 8081
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=60 \
