@@ -74,8 +74,8 @@ func actorFromMetadata(ctx context.Context) (ports.Actor, error) {
 // credential beside a user or outside MCP and grantee calls, and a grantee
 // that is not exactly one user or credential of one workspace, without
 // scopes or a send token. A grantee is admitted by Foundry's grants alone,
-// so one that claimed anything more is a front end's mistake. Its via only
-// attributes, but one that can't be true is refused too: on an event
+// so one that claimed anything more is a front end's mistake. Its via gives
+// it nothing, but one that can't be true is refused too: on an event
 // source's sender, an automation run without VIA_AUTOMATION or the reverse,
 // and VIA_MCP, which only a local install's own MCP sets (hosted names MCP
 // callers by SOURCE_MCP).
@@ -134,13 +134,15 @@ var actorViaToProto = map[ports.Via]foundryv1.Via{
 	ports.ViaMCP:         foundryv1.Via_VIA_MCP,
 }
 
-// actorViaFromProto reads a via; one this release doesn't know reads as
-// none, since it only attributes.
+// actorViaFromProto reads a via. One this release doesn't know isn't here,
+// and its call is refused: read as none, it would be the person themselves,
+// who alone may send their email. A new via ships to the API first.
 var actorViaFromProto = map[foundryv1.Via]ports.Via{
-	foundryv1.Via_VIA_FOUNDER:    ports.ViaFounder,
-	foundryv1.Via_VIA_SLACK:      ports.ViaSlack,
-	foundryv1.Via_VIA_AUTOMATION: ports.ViaAutomation,
-	foundryv1.Via_VIA_MCP:        ports.ViaMCP,
+	foundryv1.Via_VIA_UNSPECIFIED: ports.ViaUnspecified,
+	foundryv1.Via_VIA_FOUNDER:     ports.ViaFounder,
+	foundryv1.Via_VIA_SLACK:       ports.ViaSlack,
+	foundryv1.Via_VIA_AUTOMATION:  ports.ViaAutomation,
+	foundryv1.Via_VIA_MCP:         ports.ViaMCP,
 }
 
 func actorToProto(a ports.Actor) *foundryv1.Actor {
@@ -151,16 +153,20 @@ func actorToProto(a ports.Actor) *foundryv1.Actor {
 	}
 }
 
-// actorFromProto reads an Actor; false for one of no known source.
+// actorFromProto reads an Actor; false for one of no known source or via.
 func actorFromProto(pa *foundryv1.Actor) (ports.Actor, bool) {
 	source, ok := actorSourceFromProto[pa.GetSource()]
+	if !ok {
+		return ports.Actor{}, false
+	}
+	via, ok := actorViaFromProto[pa.GetVia()]
 	if !ok {
 		return ports.Actor{}, false
 	}
 	return ports.Actor{
 		Source: source, UserID: pa.GetUserId(), EventSourceTokenID: pa.GetEventSourceTokenId(), WorkspaceID: pa.GetWorkspaceId(),
 		QueryRead: scopeFromProto(pa.GetQueryRead()), QueryWrite: scopeFromProto(pa.GetQueryWrite()), ServiceCredentialID: pa.GetServiceCredentialId(),
-		SendsToSources: pa.GetSendsToSources(), Via: actorViaFromProto[pa.GetVia()], AutomationRunID: pa.GetAutomationRunId(),
+		SendsToSources: pa.GetSendsToSources(), Via: via, AutomationRunID: pa.GetAutomationRunId(),
 	}, true
 }
 

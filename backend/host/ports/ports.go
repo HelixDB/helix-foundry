@@ -75,9 +75,11 @@ type Actor struct {
 	// app's install whose token holds foundry.write. Only a service
 	// credential's grantee carries it.
 	SendsToSources bool
-	// Via is what the call came through on the caller's behalf, for the
-	// workspace's audit log only: it attributes and never grants, and
-	// Foundry never reads it to decide access.
+	// Via is what the call came through on the caller's behalf. The
+	// workspace's audit log shows it, and it never gives a caller anything:
+	// it takes away what is the person's alone, on Foundry's site (their
+	// answers to Google and the emails they send). So a host passes on every
+	// via it is given, Founder's sessions' first.
 	Via Via
 	// AutomationRunID is the automation run the call is a step of; set
 	// exactly when Via is ViaAutomation.
