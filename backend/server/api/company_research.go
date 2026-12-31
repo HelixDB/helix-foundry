@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch"
+	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch/calls"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -33,14 +34,6 @@ const (
 	// researchDeadline bounds a call, the site's read and the model's
 	// calls included: room for a slow or local model.
 	researchDeadline = 55 * time.Second
-	// researchCalls is the most model calls one answer makes: one, and one
-	// more for an answer that doesn't read or a passing refusal.
-	researchCalls = 2
-	// researchRetryWait is the wait before a call after a passing refusal.
-	researchRetryWait = time.Second
-	// researchCharsPerToken estimates a prompt's tokens from its bytes, on
-	// the generous side, for a call's worst case against the budget.
-	researchCharsPerToken = 3
 	// finishResearchTimeout bounds recording a call's spend once it ended,
 	// however its caller's context ended.
 	finishResearchTimeout = 5 * time.Second
@@ -82,16 +75,12 @@ func (s *Service) ResearchFoundryCompany(ctx context.Context, req *foundryv1.Res
 		return nil, err
 	}
 	site := s.deps.Sites.Fetch(ctx, domain)
-	system, user := companyresearch.ResearchPrompt(domain, site)
+	call := calls.Research(m.binding, domain, site)
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchOfSite, Domain: domain}
-	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.ResearchSchema), companyresearch.ResearchMaxOutput, cfg); err != nil {
+	if err := s.startResearch(ctx, row, call.Worst(), cfg); err != nil {
 		return nil, err
 	}
-	research, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.ResearchTool,
-		companyresearch.ResearchToolDescription, companyresearch.ResearchSchema, companyresearch.ResearchMaxOutput), companyresearch.ResearchTool,
-		researchCalls, researchRetryWait, func(raw json.RawMessage) (companyresearch.Research, error) {
-			return companyresearch.ParseResearch(raw, site)
-		})
+	research, cost, failure := call.Run(ctx)
 	var result json.RawMessage
 	if failure == "" {
 		if result, err = json.Marshal(research); err != nil {
@@ -165,17 +154,12 @@ func (s *Service) DraftFoundryGoal(ctx context.Context, req *foundryv1.DraftFoun
 	if err != nil {
 		return nil, err
 	}
-	system, user := companyresearch.GoalPrompt(stored.Domain, research, answers, req.GetData())
+	call := calls.Goal(m.binding, stored.Domain, research, answers, req.GetData())
 	row := &foundrymodel.FoundryCompanyResearch{ID: id.New(), WorkspaceID: ws, UserID: userID, Kind: foundrymodel.FoundryCompanyResearchGoal, Domain: stored.Domain}
-	if err := s.startResearch(ctx, row, m, len(system)+len(user)+len(companyresearch.GoalSchema), companyresearch.GoalMaxOutput,
-		s.deps.Cfg.Foundry.Onboarding.Research); err != nil {
+	if err := s.startResearch(ctx, row, call.Worst(), s.deps.Cfg.Foundry.Onboarding.Research); err != nil {
 		return nil, err
 	}
-	goal, cost, failure := llm.CallTool(ctx, m.binding, m.request(system, user, companyresearch.GoalTool, companyresearch.GoalToolDescription,
-		companyresearch.GoalSchema, companyresearch.GoalMaxOutput), companyresearch.GoalTool, researchCalls, researchRetryWait,
-		func(raw json.RawMessage) (companyresearch.Goal, error) {
-			return companyresearch.ParseGoal(raw, research.SuggestedName)
-		})
+	goal, cost, failure := call.Run(ctx)
 	// A goal's row holds its spend alone: one that couldn't be recorded is
 	// logged, its reservation still charged, and the goal paid for answered.
 	_ = s.finishResearch(ctx, row, nil, cost, failure)
@@ -225,15 +209,12 @@ func (s *Service) researchModelOf(ctx context.Context, workspaceID string) (rese
 	return researchModel{binding: binding, resolved: resolved}, nil
 }
 
-// startResearch records row's call before it is made, reserving its worst
-// case: every call at a prompt of promptBytes, as review advice estimates
-// one, and the room of a maxOutput answer, under cfg, its kind's limits (research and
-// goals foundry.onboarding.research, plan advice
+// startResearch records row's call before it is made, reserving worst, the
+// most it can cost (calls.Call.Worst), under cfg, its kind's limits
+// (research and goals foundry.onboarding.research, plan advice
 // foundry.ontology.plan_advice). It is refused as researchRefusal says.
-func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, m researchModel, promptBytes, maxOutput int,
-	cfg config.CompanyResearchConfig) error {
+func (s *Service) startResearch(ctx context.Context, row *foundrymodel.FoundryCompanyResearch, worst int64, cfg config.CompanyResearchConfig) error {
 	now := time.Now().UTC()
-	worst := researchCalls * m.binding.Pricer.Micros(llm.Usage{In: int64(promptBytes/researchCharsPerToken + 1), Out: int64(m.binding.Room(maxOutput))})
 	return researchRefusal(row.WorkspaceID, cfg, s.deps.DB.StartFoundryCompanyResearch(ctx, row, foundrymodel.FoundryCompanyResearchLimits{
 		PerUserPerHour: cfg.PerUserPerHour, Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
 		WorstUSDMicros: worst, MonthlyMicros: cfg.MonthlyMicros(),
@@ -271,12 +252,6 @@ func (s *Service) finishResearch(ctx context.Context, row *foundrymodel.FoundryC
 		log.From(ctx).Error("record company research failed: the budget keeps its reservation", "err", err, "usd_micros", cost, "kind", row.Kind)
 	}
 	return err
-}
-
-// request asks m for tool's one call, its answer at most maxOutput tokens.
-func (m researchModel) request(system, user, tool, description string, schema json.RawMessage, maxOutput int) llm.Request {
-	return llm.Request{System: system, MaxOutput: m.binding.Room(maxOutput), Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
-		Tools: []llm.Tool{{Name: tool, Description: description, InputSchema: schema}}}
 }
 
 // researchFailed is a model's failure (llm.CallTool's): UNAVAILABLE, reason
