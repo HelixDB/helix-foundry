@@ -344,7 +344,7 @@ WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 
 	h := &sweepHarness{t: t, ctx: ctx, raw: raw, db: db, ws: ws, o: o, reviser: &sweepReviser{},
 		team: &team{roles: map[string]ports.Role{ada: ports.RoleAdmin, olga: ports.RoleOwner}}, ai: &switchAI{}}
 	h.gen = &sweepGenerator{db: db, spend: 100_000, calls: map[string]int{}}
-	cfg := config.OntologyConfig{Lease: time.Minute, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3, Concurrency: 1,
+	cfg := config.OntologyConfig{Lease: time.Minute, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3, Concurrency: 1, MaxRunningPerWorkspace: 1,
 		PerHour: 10, MaxTables: 50, Agent: config.AgentConfig{Limits: config.AgentLimits{MaxUSD: 5, MaxSteps: 200, MaxWallSecs: 1200}}}
 	h.task = h.newTask(cfg)
 	return h
@@ -829,7 +829,7 @@ func TestRunSweep(t *testing.T) {
 		h := newSweepHarness(t)
 		p := h.confirm(h.plan("core", "sales", "billing"), false, 5_000_000, false)
 		// Run step 0 alone, then sweep from several workers at once.
-		claimed, err := h.db.ClaimOntologyGeneration(h.ctx, h.task.workerID, time.Minute, model.OntologyAnyLane)
+		claimed, err := h.db.ClaimOntologyGeneration(h.ctx, h.task.workerID, time.Minute, model.OntologyAnyLane, 100)
 		if err != nil || claimed == nil {
 			t.Fatalf("claim %v", err)
 		}

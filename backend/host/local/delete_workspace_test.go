@@ -245,7 +245,7 @@ func TestDeleteWorkspaceWaitsForItsOntologies(t *testing.T) {
 	// load is delete_failed, and nothing retries it by itself.
 	deleteJob := func() *model.FoundryGraphJob {
 		t.Helper()
-		job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
+		job, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		require.Equal(t, model.FoundryGraphJobDelete, job.Kind)
@@ -255,7 +255,7 @@ func TestDeleteWorkspaceWaitsForItsOntologies(t *testing.T) {
 	next := model.FoundryGraphNext{ExtractID: id.New(), DeleteID: id.New(), ResendID: id.New(), RetainLoads: 5}
 	_, err = f.st.FinishFoundryGraphJob(ctx, deleteJob().ID, "w", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobFailed, Next: next})
 	require.NoError(t, err)
-	none, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute)
+	none, err := f.st.ClaimFoundryGraphJob(ctx, "w", time.Minute, 100)
 	require.NoError(t, err)
 	require.Nil(t, none, "a failed delete is not queued again by itself")
 

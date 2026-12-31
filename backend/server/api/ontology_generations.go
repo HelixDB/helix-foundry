@@ -390,9 +390,9 @@ func (s *Service) GetOntologyGeneration(ctx context.Context, req *foundryv1.GetO
 		return nil, err
 	}
 	out := ontologyGenerationToProto(gen, evidence, s.deps.Cfg.Foundry.Ontology.AnswerWait())
-	// Only this read says where a queued one stands in the worker's queue,
-	// which every workspace shares: a number, of no one's generations by
-	// name. A count that fails leaves it unsaid; the generation is still read.
+	// Only this read says how many of the workspace's own are ahead of a
+	// queued one. A count that fails leaves it unsaid; the generation is
+	// still read.
 	// With foundry.ontology.revision_lane, drafts and revisions are claimed
 	// apart, so only those of its own lane are ahead of it.
 	if gen.Status == foundrymodel.OntologyGenerationQueued {

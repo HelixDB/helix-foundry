@@ -109,13 +109,14 @@ foundry:
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
-    # Two drafts at once, sharing the unpacked tables of the drafts' cache
+    # Two drafts at once, both of them of one workspace if need be, sharing the unpacked tables of the drafts' cache
     # (an attempt's files stay until it ends). Each draft holds one of the
     # agent's turns (--max-concurrent-turns in local/compose.yaml), which
     # must leave one for each load at once (graph.concurrency) and two more,
     # for a revision and an enrichment measure. A revision runs beside the
     # drafts, so an edit never waits behind them.
     concurrency: 2
+    max_running_per_workspace: 2
     revision_lane: true
     agent:
       max_work_bytes: 107374182400
@@ -124,7 +125,8 @@ foundry:
         max_usd: 10
         max_steps: 200
         max_wall_secs: 2400
-  # Three loads at once, each of another ontology, each reading 12 documents
+  # Three loads at once, each of another ontology, all of them of one
+  # workspace if need be, each reading 12 documents
   # at once and unpacking up to 100 GiB of tables into the work volume, in
   # files the loads share. What no load uses stays, for the next, up to
   # 4 GiB: every sync replaces its tables' snapshots, so the old ones go,
@@ -136,6 +138,7 @@ foundry:
     # attempt may run six hours, not the cloud's two, before it is retried.
     timeout: "6h"
     concurrency: 3
+    max_running_per_workspace: 3
     documents_in_flight: 12
     agent:
       max_work_bytes: 107374182400

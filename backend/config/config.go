@@ -559,8 +559,8 @@ func (c *Config) validateRoles(roles Roles) error {
 	if roles.OntologyWorker && f.Ontology.MaxQuestionRounds < 1 {
 		return fmt.Errorf("foundry.ontology.max_question_rounds must be positive")
 	}
-	if roles.OntologyWorker && f.Ontology.Concurrency < 1 {
-		return fmt.Errorf("foundry.ontology.concurrency must be positive")
+	if o := f.Ontology; roles.OntologyWorker && (o.Concurrency < 1 || o.MaxRunningPerWorkspace < 1) {
+		return fmt.Errorf("foundry.ontology concurrency and max_running_per_workspace must be positive")
 	}
 	if roles.EnrichmentWorker {
 		if err := c.validateEnrichmentWorker(); err != nil {
@@ -679,8 +679,8 @@ func (c *Config) validateGraphWorker() error {
 		return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
 	case g.Agent.MaxWorkBytes <= 0 || g.Agent.CacheKeepBytes < 0:
 		return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
-	case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
-		return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
+	case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.MaxRunningPerWorkspace < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
+		return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, max_running_per_workspace, timeout, max_attempts and shutdown_drain must be positive")
 	case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
 		return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
 	case g.Lease < g.GraphRetryFloor() || g.RetryBackoff < g.GraphRetryFloor():

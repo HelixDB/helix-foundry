@@ -2099,9 +2099,10 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
-  // How many other generations and revisions, of any workspace, the worker
+  // How many of the workspace's other generations and revisions the worker
   // takes before this one: those running and those queued to start earlier.
-  // A number only. Set only by GetOntologyGeneration, while status is queued.
+  // Workspaces take turns, so with none ahead it still may wait its turn. Set
+  // only by GetOntologyGeneration, while status is queued.
   optional int32 queue_ahead = 27;
   // What an AI draft's agent has done so far, written every few seconds
   // while it runs and kept once it ends; unset for a sample, a revision,

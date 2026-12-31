@@ -13759,9 +13759,10 @@ type OntologyGeneration struct {
 	// Which round of questions questions are, from 1 (0 without questions):
 	// each answer lets the agent ask again. AnswerOntologyGeneration names it.
 	QuestionRound int32 `protobuf:"varint,26,opt,name=question_round,json=questionRound,proto3" json:"question_round,omitempty"`
-	// How many other generations and revisions, of any workspace, the worker
+	// How many of the workspace's other generations and revisions the worker
 	// takes before this one: those running and those queued to start earlier.
-	// A number only. Set only by GetOntologyGeneration, while status is queued.
+	// Workspaces take turns, so with none ahead it still may wait its turn. Set
+	// only by GetOntologyGeneration, while status is queued.
 	QueueAhead *int32 `protobuf:"varint,27,opt,name=queue_ahead,json=queueAhead,proto3,oneof" json:"queue_ahead,omitempty"`
 	// What an AI draft's agent has done so far, written every few seconds
 	// while it runs and kept once it ends; unset for a sample, a revision,

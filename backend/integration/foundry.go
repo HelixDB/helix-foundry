@@ -268,7 +268,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetGeneration,
 			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs (queued or running), then returns it as it stands. "+
 				"A draft runs for a long time, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
-				"While it is queued, queue_ahead says how many generations Foundry takes before it: one with no started_at has not started yet, and a number above 0 is a queue, not a stuck job. "+
+				"While it is queued, queue_ahead says how many of the workspace's generations Foundry takes before it: one with no started_at has not started yet and is waiting its turn, not a stuck job. "+
 				generationStatesText+" "+
 				"succeeded means a draft was stored, or a preview ended: draft says how a stored draft itself ended and why a load would refuse it, and a draft that ended budget_exhausted can't be loaded. "+
 				"One with proposal drafts nothing: it proposes a plan or a split, which a person reviews at its url. "+

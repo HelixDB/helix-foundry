@@ -85,7 +85,7 @@ type Deps struct {
 }
 
 type generationQueue interface {
-	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error)
+	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane, maxRunning int) (*model.OntologyGeneration, error)
 	RenewOntologyGenerationLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error
 	FinishOntologyGeneration(ctx context.Context, id, workerID string, outcome model.OntologyGenerationOutcome) error
@@ -116,9 +116,10 @@ type lane struct {
 // lanes are the worker's queues: foundry.ontology.concurrency drafts at
 // once and, with revision_lane, a revision (an edit's preview or save)
 // beside them, so an edit never waits behind drafts; without it, one lane
-// of concurrency slots takes whichever generation of either kind has been
-// due longest, so the worker runs no more than concurrency attempts in all
-// and neither kind waits behind the other.
+// of concurrency slots takes generations of either kind as they became due,
+// so the worker runs no more than concurrency attempts in all and neither
+// kind waits behind the other. In each, workspaces take turns, none running
+// more than foundry.ontology.max_running_per_workspace (the claim).
 func lanes(cfg config.OntologyConfig) []lane {
 	slots := make(chan struct{}, max(cfg.Concurrency, 1))
 	if !cfg.RevisionLane {
@@ -262,7 +263,7 @@ func (t *Task) drain(ctx context.Context) bool {
 // claimed any.
 func (t *Task) fill(ctx context.Context, l lane) bool {
 	return kit.Drain(ctx, l.slots, &t.running, "claim ontology generation failed", func(ctx context.Context) (func(context.Context), error) {
-		gen, err := t.queue.ClaimOntologyGeneration(ctx, t.workerID, t.cfg.Lease, l.kind)
+		gen, err := t.queue.ClaimOntologyGeneration(ctx, t.workerID, t.cfg.Lease, l.kind, t.cfg.MaxRunningPerWorkspace)
 		if err != nil || gen == nil {
 			return nil, err
 		}

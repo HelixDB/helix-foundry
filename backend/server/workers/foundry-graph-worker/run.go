@@ -51,7 +51,7 @@ type store interface {
 	DeleteFoundryDocument(ctx context.Context, workspaceID, id string) error
 	SumFoundryGraphJobSpend(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error
-	FoundryGraphJobWaiting(ctx context.Context, waited time.Duration) (bool, error)
+	FoundryGraphJobWaiting(ctx context.Context, waited time.Duration, maxRunning int) (bool, error)
 	SetFoundryGraphJobSources(ctx context.Context, id, workerID string, sources []model.FoundryLoadSource) error
 	ListFoundryLoadSources(ctx context.Context, loadIDs []string) (map[string][]model.FoundryLoadSource, error)
 	ListConnectorChangeBatchesAfter(ctx context.Context, workspaceID, connectorID, table string, afterSeq, toSeq int64) (

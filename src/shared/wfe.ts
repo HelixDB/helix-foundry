@@ -2799,7 +2799,7 @@ export type OntologyGeneration = {
   finishedAt?: string | null;
   // When a queued generation runs next; later than now while a retry waits.
   nextAttemptAt?: string | null;
-  // How many other generations and revisions, of any workspace, the worker
+  // How many of the workspace's other generations and revisions the worker
   // takes before this one: those running and those queued to start earlier.
   // Only the GET of one generation sets it, while it is queued.
   queueAhead?: number;

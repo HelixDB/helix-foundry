@@ -338,6 +338,9 @@ type memStore struct {
 	waiting     bool
 	waitingErr  error
 	waitingAsks int
+	// maxRunning is the workspace's limit the worker last claimed, or asked
+	// whether a job waits, under.
+	maxRunning int
 	// reconciles are the versions a move of the load in place records, which
 	// ReconcileFoundryLoadMarker puts the load at.
 	reconciles map[string]bool
@@ -1041,9 +1044,10 @@ func (s *memStore) ListFoundryDocumentExtractions(_ context.Context, loadID stri
 	return out, nil
 }
 
-func (s *memStore) FoundryGraphJobWaiting(context.Context, time.Duration) (bool, error) {
+func (s *memStore) FoundryGraphJobWaiting(_ context.Context, _ time.Duration, maxRunning int) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.maxRunning = maxRunning
 	s.waitingAsks++
 	return s.waiting, s.waitingErr
 }
@@ -1085,9 +1089,10 @@ func (s *memStore) unclaimed() int {
 	return len(s.claims)
 }
 
-func (s *memStore) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {
+func (s *memStore) ClaimFoundryGraphJob(_ context.Context, _ string, _ time.Duration, maxRunning int) (*model.FoundryGraphJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.maxRunning = maxRunning
 	if len(s.claims) == 0 {
 		return nil, nil
 	}
@@ -3788,11 +3793,12 @@ func TestReclaimedPastAttempts(t *testing.T) {
 // The task claims jobs until none is due, and refuses to start without a database.
 func TestDrain(t *testing.T) {
 	h := newHarness(t)
+	h.task.cfg.MaxRunningPerWorkspace = 7
 	h.store.claims = []*model.FoundryGraphJob{loadJob()}
 	h.task.drain(context.Background())
 	h.task.running.Wait()
-	if len(h.store.finished) != 1 || h.store.finished[0].Status != model.FoundryGraphJobSucceeded {
-		t.Fatalf("finished = %+v", h.store.finished)
+	if len(h.store.finished) != 1 || h.store.finished[0].Status != model.FoundryGraphJobSucceeded || h.store.maxRunning != 7 {
+		t.Fatalf("finished = %+v, claimed with %d a workspace", h.store.finished, h.store.maxRunning)
 	}
 	if _, err := New(Deps{Cfg: &config.Config{}}); err == nil || !strings.Contains(err.Error(), "db") {
 		t.Fatalf("New without a db = %v", err)

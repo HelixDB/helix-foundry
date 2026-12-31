@@ -390,7 +390,7 @@ func TestFoundryRebuildSamples(t *testing.T) {
 		assert.Equal(t, store.FoundryRebuilds{Samples: []string{f.ontology.ID}}, got)
 		assert.Nil(t, f.liveJob(t))
 		assert.Equal(t, current, *f.ontologyNow(t).CurrentLoadID)
-		job, err := db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		job, err := db.ClaimFoundryGraphJob(ctx, "w2", time.Minute, 100)
 		require.NoError(t, err)
 		assert.Nil(t, job, "nothing queued")
 	})
@@ -441,7 +441,7 @@ func TestFoundryRebuildSamples(t *testing.T) {
 				require.Len(t, loads, 1)
 				assert.Equal(t, current, loads[0].ID)
 				assert.Equal(t, current, *f.ontologyNow(t).CurrentLoadID, "the sample's load stays current")
-				claimed, err := db.ClaimFoundryGraphJob(ctx, "w3", time.Minute)
+				claimed, err := db.ClaimFoundryGraphJob(ctx, "w3", time.Minute, 100)
 				require.NoError(t, err)
 				assert.Nil(t, claimed, "nothing left to run")
 
@@ -582,7 +582,7 @@ func TestFoundryRebuildSamples(t *testing.T) {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				job, err := db.ClaimFoundryGraphJob(ctx, "w-"+tag, time.Minute)
+				job, err := db.ClaimFoundryGraphJob(ctx, "w-"+tag, time.Minute, 100)
 				assert.NoError(t, err)
 				claimed = job
 			}()
@@ -635,7 +635,7 @@ func TestFoundryRebuildSamples(t *testing.T) {
 		assert.Empty(t, got.Busy)
 		var claimed []string
 		for i := range 3 {
-			job, err := db.ClaimFoundryGraphJob(ctx, fmt.Sprint("w", i), time.Minute)
+			job, err := db.ClaimFoundryGraphJob(ctx, fmt.Sprint("w", i), time.Minute, 100)
 			require.NoError(t, err)
 			if job == nil {
 				break
@@ -674,7 +674,7 @@ func TestFoundryGraphJobClaimsUnderConcurrency(t *testing.T) {
 			worker := fmt.Sprint("replica-", w)
 			<-start
 			for {
-				job, err := db.ClaimFoundryGraphJob(ctx, worker, time.Minute)
+				job, err := db.ClaimFoundryGraphJob(ctx, worker, time.Minute, 100)
 				if !assert.NoError(t, err) || job == nil {
 					return
 				}

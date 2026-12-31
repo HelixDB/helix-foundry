@@ -20503,7 +20503,7 @@
         "queueAhead": {
           "type": "integer",
           "format": "int32",
-          "description": "How many other generations and revisions, of any workspace, the worker\ntakes before this one: those running and those queued to start earlier.\nA number only. Set only by GetOntologyGeneration, while status is queued."
+          "description": "How many of the workspace's other generations and revisions the worker\ntakes before this one: those running and those queued to start earlier.\nWorkspaces take turns, so with none ahead it still may wait its turn. Set\nonly by GetOntologyGeneration, while status is queued."
         },
         "progress": {
           "$ref": "#/definitions/v1OntologyGenerationProgress",

@@ -97,11 +97,13 @@ func TestBakedConfig(t *testing.T) {
 	}
 	// Two drafts and three loads at once leave the agent two turns more,
 	// for a revision and an enrichment measure: the agent refuses a call
-	// past its turns.
+	// past its turns. The install's one workspace may use every slot.
 	f := cfg.foundry().Foundry
 	if o, g, turns := f.Ontology, f.Graph, agentTurns(t); o.Concurrency != 2 || g.Concurrency != 3 || turns != 8 ||
+		o.MaxRunningPerWorkspace != o.Concurrency || g.MaxRunningPerWorkspace != g.Concurrency ||
 		turns < o.Concurrency+g.Concurrency+2 {
-		t.Fatalf("foundry.ontology.concurrency %d and foundry.graph.concurrency %d with the agent's %d turns", o.Concurrency, g.Concurrency, turns)
+		t.Fatalf("foundry.ontology.concurrency %d (%d a workspace) and foundry.graph.concurrency %d (%d a workspace) with the agent's %d turns",
+			o.Concurrency, o.MaxRunningPerWorkspace, g.Concurrency, g.MaxRunningPerWorkspace, turns)
 	}
 	if s := cfg.foundry().Foundry.Slack; !s.Enabled || s.SiteURL != l.SiteOrigin || s.HTTP.Listen != "127.0.0.1:8104" || s.ReadsHistory() {
 		t.Fatalf("foundry.slack = %+v", s)
@@ -212,7 +214,7 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	for key, value := range map[string]string{
 		"GRAPH__MAX_JOB_USD": "5", "GRAPH__MONTHLY_USD": "50", "ONTOLOGY__AGENT__LIMITS__MAX_USD": "3",
 		"ASK__MAX_USD": "0.25", "ASK__MONTHLY_USD": "15", "AGENT__MONTHLY_USD": "12", "AUTOMATIONS__MONTHLY_USD": "9",
-		"GRAPH__CONCURRENCY": "2", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
+		"GRAPH__CONCURRENCY": "2", "GRAPH__MAX_RUNNING_PER_WORKSPACE": "1", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
 		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "GRAPH__AGENT__CACHE_KEEP_BYTES": "536870912",
 		"ONTOLOGY__AGENT__CACHE_KEEP_BYTES": "268435456", "SYNC__CONCURRENCY": "4", "SYNC__MAX_RUNNING_PER_WORKSPACE": "2",
 		"SYNC__MAX_ROWS_PER_TABLE": "5000000", "SYNC__MAX_TABLE_BYTES": "1073741824",
@@ -224,7 +226,7 @@ func TestLimitsFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := cfg.Foundry
-	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 ||
+	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.MaxRunningPerWorkspace != 1 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 ||
 		g.Agent.CacheKeepBytes != 512<<20 {
 		t.Fatalf("foundry.graph = %+v", g)
 	}

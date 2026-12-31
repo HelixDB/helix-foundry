@@ -26,6 +26,12 @@ type GraphConfig struct {
 	// Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
 	// runs more jobs with more replicas.
 	Concurrency int `koanf:"concurrency"`
+	// MaxRunningPerWorkspace is how many jobs of one workspace run at once
+	// across the workers, deletes aside, so one workspace can't hold every
+	// worker: a deployment of many keeps it below its workers' slots (replicas
+	// times Concurrency), and one that runs a single workspace sets it to
+	// Concurrency.
+	MaxRunningPerWorkspace int `koanf:"max_running_per_workspace"`
 	// Timeout bounds one attempt: downloads, Ingest and Extract.
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the

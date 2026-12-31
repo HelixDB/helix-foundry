@@ -696,7 +696,7 @@ describe("onboardingPrompt's review, load and failures", () => {
     for (const line of [
       "A draft takes 10 to 20 minutes once it is `running`, so don’t wait with it",
       "tell me where it stands from its `status`, `attempts` and `error`",
-      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many) or to carry on after my answers",
+      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many of mine) or to carry on after my answers",
       "Queued or running with an `error`, its last attempt ended that way and Helix is running it again, a queued one at `next_attempt_at`",
       "`running` with `attempts` above 1, it is drafting again.",
       "If it `succeeded` with a `draft.load_refusal`, its draft can’t be loaded: tell me why in its words, offer to generate again with a narrower goal or fewer sources, and don’t make it current.",

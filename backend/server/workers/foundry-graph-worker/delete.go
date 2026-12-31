@@ -149,7 +149,7 @@ func (r *runner) yieldTo(ctx context.Context, job *model.FoundryGraphJob, cancel
 				return
 			case <-wait.C:
 			}
-			waiting, err := r.db.FoundryGraphJobWaiting(ctx, deleteWaited)
+			waiting, err := r.db.FoundryGraphJobWaiting(ctx, deleteWaited, r.cfg.Foundry.Graph.MaxRunningPerWorkspace)
 			switch {
 			case err != nil && ctx.Err() == nil:
 				log.From(ctx).Warn("graph job: could not tell whether a job waits for the delete's slot", "job", job.ID, "err", err)

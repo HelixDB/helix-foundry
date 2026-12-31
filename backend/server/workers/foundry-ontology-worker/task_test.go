@@ -41,6 +41,8 @@ type queue struct {
 	finishErrs []error
 	renewals   int
 	loseLease  bool
+	// maxRunning is the workspace's limit the worker last claimed under.
+	maxRunning int
 	spent      int64
 	spendErr   error
 	// since is the month the last sum began at.
@@ -101,9 +103,10 @@ func (q *queue) SumFoundryGraphJobSpend(ctx context.Context, _ string, since tim
 
 // ClaimOntologyGeneration hands out the lane's first pending generation:
 // revisions in theirs, drafts in the other, either in the one lane.
-func (q *queue) ClaimOntologyGeneration(_ context.Context, _ string, _ time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
+func (q *queue) ClaimOntologyGeneration(_ context.Context, _ string, _ time.Duration, lane model.OntologyGenerationLane, maxRunning int) (*model.OntologyGeneration, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.maxRunning = maxRunning
 	i := slices.IndexFunc(q.pending, func(gen *model.OntologyGeneration) bool {
 		return lane == model.OntologyAnyLane || (gen.Input.Revise != nil) == (lane == model.OntologyRevisionLane)
 	})
@@ -902,7 +905,7 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 				<-release
 				return drafting.Result{Format: model.OntologyFormatFoundryV1, Definition: []byte(`{"entities":[]}`)}, nil
 			})
-			task.cfg.Concurrency, task.cfg.RevisionLane = concurrency, true
+			task.cfg.Concurrency, task.cfg.RevisionLane, task.cfg.MaxRunningPerWorkspace = concurrency, true, 7
 			task.lanes = lanes(task.cfg)
 			// One tick fills every free slot, and the revision's lane with
 			// the drafts' full.
@@ -937,15 +940,15 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 			}
 			close(release)
 			task.settle(context.Background())
-			if len(q.outcomes) != 4 {
-				t.Fatalf("outcomes = %+v", q.outcomes)
+			if len(q.outcomes) != 4 || q.maxRunning != 7 {
+				t.Fatalf("outcomes = %+v, claimed with %d a workspace", q.outcomes, q.maxRunning)
 			}
 		})
 	}
 
 	// A hosted replica, sized for one attempt at a time, runs a revision
 	// only once its draft is done, and a revision due before a draft first:
-	// one lane takes either kind, the one due longest first.
+	// one lane takes either kind as they became due.
 	t.Run("a revision takes a draft's slot without a lane", func(t *testing.T) {
 		q := newQueue(draft("d1"), revision, draft("d2"))
 		release := make(chan struct{})

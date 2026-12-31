@@ -173,11 +173,11 @@ func TestFoundryApply(t *testing.T) {
 		require.NoError(t, err)
 		g := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, id26("FWS-AO2"), "AO2")}
 		userLoad := g.load(t, "U2")
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "w9", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "w9", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job)
 		assert.Equal(t, userLoad, job.ID, "the user's job is claimed first though queued later")
-		apply, err := f.db.ClaimFoundryGraphJob(ctx, "w9", time.Minute)
+		apply, err := f.db.ClaimFoundryGraphJob(ctx, "w9", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, apply)
 		assert.Equal(t, model.FoundryGraphJobApply, apply.Kind)

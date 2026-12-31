@@ -180,7 +180,7 @@ func TestFoundryDeepReads(t *testing.T) {
 		f.loaded(t, "w1")
 		readPDF(t, f, pdf, model.FoundryFileUnreadable{Pages: 1,
 			Error: model.FoundryFileReadError{Code: model.FoundryFileReadUnsupported, Message: model.FoundryScannedPDF}})
-		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute, 100)
 		require.NoError(t, err)
 		require.NotNil(t, job, "the scan's failure is sent to be recorded")
 		require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", &model.FoundryDocumentExtraction{

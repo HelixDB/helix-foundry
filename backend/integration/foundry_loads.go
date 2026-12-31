@@ -63,14 +63,21 @@ func (s *Service) GetFoundryGeneration(
 }
 
 // generationTaskMessage is what a client that took the wait as a task reads while the
-// generation is live: tasks/get answers with it alone, so it says how many are ahead of a
-// queued one, as queue_ahead would.
+// generation is live: tasks/get answers with it alone, so it says how many of the workspace's
+// own are ahead of a queued one, as queue_ahead would.
 func generationTaskMessage(g *foundryv1.OntologyGeneration) string {
 	message := "Generation " + EnumName(g.GetStatus().String(), "ONTOLOGY_GENERATION_STATUS_")
-	if g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED && g.QueueAhead != nil {
-		message += fmt.Sprintf(", %d ahead", g.GetQueueAhead())
+	if g.GetStatus() != foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED || g.QueueAhead == nil {
+		return message
 	}
-	return message
+	switch ahead := g.GetQueueAhead(); ahead {
+	case 0:
+		return message + ", waiting its turn"
+	case 1:
+		return message + ", 1 of your drafts is ahead of it"
+	default:
+		return message + fmt.Sprintf(", %d of your drafts are ahead of it", ahead)
+	}
 }
 
 // generationDraft is what a succeeded generation's result version says of its draft: how the
