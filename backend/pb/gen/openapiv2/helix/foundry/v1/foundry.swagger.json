@@ -12209,7 +12209,7 @@
             "type": "object",
             "$ref": "#/definitions/v1EventSourceField"
           },
-          "description": "Output only: the top-level fields its pieces have carried, by name, each\nwith the JSON type it holds. Ignored on create and update."
+          "description": "The source's top-level fields, by name, each with the JSON type it\nholds: those declared here and those its pieces have carried. On create,\nthey say what its pieces will carry: a piece that holds one as another\ntype is refused, one may leave a field out, and one may add fields. None\nlearns every field from what is sent. On update, they replace the\ndeclared fields of a source nothing was ever sent to (none leaves them\nunchanged); after its first send any but those it has are refused with\nFAILED_PRECONDITION. A type of null is decided by the first value."
         },
         "textField": {
           "type": "string",

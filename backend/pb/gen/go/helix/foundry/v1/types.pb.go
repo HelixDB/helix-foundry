@@ -6743,8 +6743,14 @@ type EventsConnectorConfig struct {
 	// What each piece is, for people and Foundry's agent; at most 1000
 	// characters. Absent on update leaves it unchanged.
 	Description *string `protobuf:"bytes,1,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	// Output only: the top-level fields its pieces have carried, by name, each
-	// with the JSON type it holds. Ignored on create and update.
+	// The source's top-level fields, by name, each with the JSON type it
+	// holds: those declared here and those its pieces have carried. On create,
+	// they say what its pieces will carry: a piece that holds one as another
+	// type is refused, one may leave a field out, and one may add fields. None
+	// learns every field from what is sent. On update, they replace the
+	// declared fields of a source nothing was ever sent to (none leaves them
+	// unchanged); after its first send any but those it has are refused with
+	// FAILED_PRECONDITION. A type of null is decided by the first value.
 	Fields []*EventSourceField `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty"`
 	// The top-level field holding each piece's text: the body of the piece's
 	// document in the source's own set, which entity extraction reads. It

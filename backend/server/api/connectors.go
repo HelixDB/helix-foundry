@@ -192,7 +192,8 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 		return nil, status.Errorf(codes.Internal, "seal connector credential: %v", err)
 	}
 	if foundrymodel.TakesPieces(c.Kind) {
-		err = s.createEventSource(ctx, c)
+		// events-only: a Clay source declares no fields, its rows bring them.
+		err = s.createEventSource(ctx, c, req.GetConfig().GetEvents().GetFields())
 	} else if err = s.deps.DB.CreateConnector(ctx, c); err != nil {
 		err = status.Errorf(codes.Internal, "create connector: %v", err)
 	}

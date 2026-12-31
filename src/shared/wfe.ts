@@ -1929,8 +1929,10 @@ export type EventsConnectorConfig = {
   // What each piece is; at most 1000 characters. Left out of an update, it
   // stays as it is.
   description?: string;
-  // Output only: the fields its pieces have carried, by byte order of name.
-  // Ignored on create and update.
+  // Its fields, by byte order of name: those declared here and those its
+  // pieces have carried. A create may declare them, so a piece that holds one
+  // as another type is refused from the first; an update replaces the
+  // declared ones until something is sent, then is FAILED_PRECONDITION.
   fields?: EventSourceField[];
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set ("Pieces"), which entity extraction

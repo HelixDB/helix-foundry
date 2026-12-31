@@ -31,6 +31,10 @@ import (
 // ErrNotEventSource is a connector of another kind where an event source is needed.
 var ErrNotEventSource = errors.New("store: connector is not an event source")
 
+// ErrEventSourceSent is declared fields other than those a source has, once
+// something was sent to it.
+var ErrEventSourceSent = errors.New("store: something was sent to the event source, whose fields are its sends'")
+
 // EventSourceNameTakenError is a name a live event source of the workspace
 // already has: ConnectorID is that source. It is an ErrConflict.
 type EventSourceNameTakenError struct {
@@ -136,6 +140,10 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 //   - The description, the key column and the text field are set in place
 //     with one JSON_SET, each only when the update carries it, so the schema a
 //     concurrent send learns stays.
+//   - Declared fields replace the schema of a source nothing was ever sent
+//     to, its text field locked in them. Once something was, the schema is
+//     its sends': the fields it already has write nothing, and any others
+//     are ErrEventSourceSent.
 //   - A new text field is locked as a string in the locked schema
 //     (events.Schema.WithText), whose *events.Refusal it returns, and the
 //     schema is written when the lock changed it. It queues a full sync of
@@ -154,7 +162,7 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 // this id in the workspace. A change stages the call's audit event with it
 // (a run again stages it again, under the same id).
 func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorID string, update model.EventSourceUpdate) error {
-	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.Text == nil {
+	if update.Name == nil && update.Description == nil && update.KeyColumn == nil && update.Fields == nil && update.Text == nil {
 		return fmt.Errorf("event source update is empty")
 	}
 	attempt := func(txDB Store) error {
@@ -186,7 +194,7 @@ WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_
 		if update.KeyColumn != nil {
 			paths, values = append(paths, "'$.key_column', ?"), append(values, *update.KeyColumn)
 		}
-		if text := update.Text; text != nil {
+		if update.Fields != nil || update.Text != nil {
 			var stored struct {
 				TextField string        `json:"text_field"`
 				Schema    events.Schema `json:"schema"`
@@ -194,18 +202,29 @@ WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_
 			if err := json.Unmarshal([]byte(config), &stored); err != nil {
 				return fmt.Errorf("read event source %s config: %w", connectorID, err)
 			}
-			if stored.TextField != text.Field {
-				if text.Field != "" {
-					locked, err := stored.Schema.WithText(text.Field, text.MaxFields)
-					if err != nil {
+			schema := stored.Schema
+			if declared := update.Fields; declared != nil {
+				schema = declared.Schema
+				if stored.TextField != "" {
+					if schema, err = schema.WithText(stored.TextField, declared.MaxFields); err != nil {
 						return err
 					}
-					if !slices.Equal(locked.Fields(), stored.Schema.Fields()) {
-						schema, err := json.Marshal(locked)
-						if err != nil {
-							return fmt.Errorf("encode event source schema: %w", err)
-						}
-						paths, values = append(paths, "'$.schema', CAST(? AS JSON)"), append(values, string(schema))
+				}
+				if !slices.Equal(schema.Fields(), stored.Schema.Fields()) {
+					var sent bool
+					if err := tx.db.QueryRowContext(ctx, `SELECT COALESCE(JSON_EXTRACT(c.change_cursor, '$.seq'), 0) > 0
+  OR EXISTS (SELECT 1 FROM foundry_event_batches WHERE connector_id=c.id) FROM connectors c WHERE c.id=?`, connectorID).Scan(&sent); err != nil {
+						return fmt.Errorf("read whether event source %s was sent to: %w", connectorID, err)
+					}
+					if sent {
+						return ErrEventSourceSent
+					}
+				}
+			}
+			if text := update.Text; text != nil && stored.TextField != text.Field {
+				if text.Field != "" {
+					if schema, err = schema.WithText(text.Field, text.MaxFields); err != nil {
+						return err
 					}
 				}
 				paths, values = append(paths, "'$.text_field', ?"), append(values, text.Field)
@@ -215,6 +234,13 @@ WHERE id=? AND workspace_id=? AND kind IN (`+model.PieceKindsSQL+`) AND deleted_
 				}); err != nil {
 					return err
 				}
+			}
+			if !slices.Equal(schema.Fields(), stored.Schema.Fields()) {
+				encoded, err := json.Marshal(schema)
+				if err != nil {
+					return fmt.Errorf("encode event source schema: %w", err)
+				}
+				paths, values = append(paths, "'$.schema', CAST(? AS JSON)"), append(values, string(encoded))
 			}
 		}
 		if len(paths) > 0 {

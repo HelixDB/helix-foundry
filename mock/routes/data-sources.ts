@@ -14038,8 +14038,8 @@ export function prepare(
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
-      // keeps it. An API source's fields are learned from what is sent to
-      // it, never taken from a request; ./data.ts locks the text field.
+      // keeps it. The fields a request declares are its schema's, not its
+      // settings': ./data.ts checks and keeps them, and locks the text field.
       const events: EventsConnectorConfig = {};
       if (raw.description != null) {
         events.description = String(raw.description).trim();
