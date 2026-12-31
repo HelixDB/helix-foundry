@@ -203,7 +203,7 @@ describe("the sources a plan can name", () => {
       ["public.blank", "Shop", null],
       ["charges", "stripe", null],
       ["t", "bare", null],
-      ["App as records", "API sources", "3 pieces"],
+      ["App as records", "API sources", "3 records"],
       ["App as documents", "API sources", "2 documents"],
       ["one.csv", "Files in General", "1 row"],
       ["many.csv", "Files in General", "40 rows"],

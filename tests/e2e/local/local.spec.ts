@@ -573,12 +573,12 @@ test("creates a database in this computer's Helix, without a plan or keys to rev
   await createGlobex(page);
   await page.getByRole("button", { name: "Set up here" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
-  // The sources step offers no API source, and says nothing of agents'
-  // pieces.
+  // The sources step offers no API source, and says nothing of the
+  // records an app sends one.
   await expect(
     page.getByRole("button", { name: "New API source" }),
   ).toHaveCount(0);
-  await expect(page.getByText(/pieces your agents send/)).toHaveCount(0);
+  await expect(page.getByText(/records your own app sends/)).toHaveCount(0);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload documents" }).click();
   await (

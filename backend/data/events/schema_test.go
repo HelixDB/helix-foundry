@@ -312,6 +312,30 @@ func TestWithText(t *testing.T) {
 	})
 }
 
+func TestDeclare(t *testing.T) {
+	got, err := Declare([]Field{{"title", TypeString}, {"n", TypeNumber}, {"later", TypeNull}}, 3)
+	if err != nil || fmt.Sprint(got.Fields()) != "[{later null} {n number} {title string}]" {
+		t.Fatalf("got %v, %v", got.Fields(), err)
+	}
+	if none, err := Declare(nil, 0); err != nil || none.Len() != 0 {
+		t.Fatalf("none = %v, %v", none, err)
+	}
+	for name, tt := range map[string]struct {
+		fields []Field
+		max    int
+		kind   RefusalKind
+	}{
+		"a name no piece may carry": {[]Field{{"id", TypeString}}, 3, Invalid},
+		"a name given twice":        {[]Field{{"a", TypeString}, {"a", TypeString}}, 3, Invalid},
+		"more than it may have":     {[]Field{{"a", TypeString}, {"b", TypeString}}, 1, TooManyFields},
+	} {
+		var r *Refusal
+		if _, err := Declare(tt.fields, tt.max); !errors.As(err, &r) || r.Kind != tt.kind {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestValidFieldName(t *testing.T) {
 	// A text field may name only a field a piece could send: the names a
 	// send's keys may have, no more and no fewer.

@@ -63,7 +63,7 @@ describe("usageView", () => {
         {
           task: "FOUNDRY_USAGE_TASK_API_SOURCES",
           label: "API sources",
-          hint: "Part of Loads: reading API sources’ pieces no one asked for",
+          hint: "Part of Loads: reading API sources’ records no one asked for",
           within: true,
           spent: "$1.20",
           cap: { of: "of $20.00", fill: 0.06, level: "room" },
@@ -659,7 +659,7 @@ describe("limitsView", () => {
         "Synced data",
         [
           ["API sources", "20"],
-          ["Send tokens per API source", "10"],
+          ["API keys per API source", "10"],
           ["Rows in a synced table", "2,000,000"],
           ["A synced table", "2 GB"],
           ["Syncs running at once", "3"],

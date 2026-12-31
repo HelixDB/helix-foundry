@@ -673,8 +673,14 @@ message EventsConnectorConfig {
   // What each piece is, for people and Foundry's agent; at most 1000
   // characters. Absent on update leaves it unchanged.
   optional string description = 1;
-  // Output only: the top-level fields its pieces have carried, by name, each
-  // with the JSON type it holds. Ignored on create and update.
+  // The source's top-level fields, by name, each with the JSON type it
+  // holds: those declared here and those its pieces have carried. On create,
+  // they say what its pieces will carry: a piece that holds one as another
+  // type is refused, one may leave a field out, and one may add fields. None
+  // learns every field from what is sent. On update, they replace the
+  // declared fields of a source nothing was ever sent to (none leaves them
+  // unchanged); after its first send any but those it has are refused with
+  // FAILED_PRECONDITION. A type of null is decided by the first value.
   repeated EventSourceField fields = 2;
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set, which entity extraction reads. It
@@ -684,6 +690,11 @@ message EventsConnectorConfig {
   // source then has no documents and no extraction. Changing it re-renders
   // the newest pieces in one full sync.
   optional string text_field = 3;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes: "id" when they carry it under that name, beside
+  // the data. Foundry reads the id from the piece, never by this name.
+  // Absent on update leaves it unchanged; "" clears it.
+  optional string id_field = 4;
 }
 
 // ClayConnectorConfig is a Clay source: the rows of a Clay table, which an

@@ -3,6 +3,7 @@ import type { FoundryDocumentSet } from "@/shared/wfe";
 import {
   choose,
   createdOntology,
+  csrfToken,
   addData,
   explorer,
   expect,
@@ -16,14 +17,15 @@ import {
 import {
   clayBodyExample,
   eventSourceCurl,
-  eventSourcePiecesExample,
   eventSourceSendUrl,
 } from "../../src/web/areas/data/event-source-prompt";
 
-// API sources (connector kind events): made in the onboarding wizard's
-// sources step and in the Data area, their send tokens (shown once) and the
-// prompt they copy, their pieces arriving without a reload, the MCP's token
-// link, Generate reading one beside a connector, and a member's view. Then
+// API sources (connector kind events): set up on one page (their fields from
+// an example record or a JSON schema, their API key, shown once, the code
+// that sends and the prompts a coding agent takes) and in the onboarding
+// wizard's sources step, their records arriving without a reload and added
+// to an ontology, the MCP's token link, Generate reading one beside a
+// connector, and a member's view. Then
 // entity extraction: a source's text field, chosen on its page or in place
 // in the sources step, makes its newest pieces documents of its own set
 // (Pieces), which a generation reads in mode extraction, its month's spend
@@ -31,16 +33,16 @@ import {
 // site never sends pieces: mock.sendPieces stands in for an agent's send
 // through the Helix MCP, refused with the backend's messages. The mock build
 // is dev's, so it shows how to send over HTTP too (the mock doesn't serve
-// the endpoint): the curl and pieces.json beside each send panel.
+// the endpoint).
 
 const STRUCTURED = "FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED",
   EXTRACTION = "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION";
 const MAPPINGS =
-  "Fields map to types and properties. Every piece is kept, and arrives when the ontology refreshes.";
+  "Fields map to types and properties. Every record is kept, and arrives when the ontology refreshes.";
 const EXTRACTS =
-  "Foundry’s agent reads each piece’s text as it arrives. The graph keeps the newest 500. About 1 cent a piece for each ontology that reads it, up to $5 a month for this source; past that, new pieces wait for next month.";
+  "Foundry’s agent reads each record’s text as it arrives. The graph keeps the newest 500. About 1 cent a record for each ontology that reads it, up to $5 a month for this source; past that, new records wait for next month.";
 const REREAD =
-  "Foundry re-reads this API source’s newest 500 pieces. Extracting them comes out of its $5 for the month.";
+  "Foundry re-reads this API source’s newest 500 records. Extracting them comes out of its $5 for the month.";
 const PIECES = [
   { id: "line-1", data: { sku: "A1", qty: 2, price: 9.5 } },
   { id: "line-2", data: { sku: "B2", qty: 1, price: 20 } },
@@ -207,64 +209,54 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
     page.getByRole("heading", { name: "No API sources yet" }),
   ).toBeVisible();
 
-  // New API source opens the Data area's form over the wizard.
+  // New API source opens its setup over the wizard, without the step that
+  // adds it to an ontology: this wizard is that.
   await page.getByRole("button", { name: "New API source" }).click();
   const form = page.getByRole("dialog", { name: "API source" });
+  await expect(form.getByText("Add to an ontology")).toHaveCount(0);
   await form.getByLabel("Name").fill("Order lines");
   await form
-    .getByLabel("Description (optional)")
+    .getByLabel("What is one record?")
     .fill("One line of a customer’s order.");
+  await form.getByRole("radio", { name: "The first send" }).click();
+  await form.getByLabel("Unique id").fill("line_id");
   const created = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/foundry/connectors"),
   );
-  await form.getByRole("button", { name: "Create API source" }).click();
+  await form.getByRole("button", { name: "Create and get API key" }).click();
   const source: string = (await (await created).json()).connector.id;
-  await expect(form).toContainText("Order lines is ready.");
 
-  // A send token shows once, with what it allows; Done leaves its prefix.
-  await form.getByRole("button", { name: "Create a send token" }).click();
-  const made = form.getByRole("group", { name: "New send token" });
-  // A password field: its value is copied, never shown.
+  // Its first key is made with it, shown once: a password field, copied and
+  // never shown.
+  const made = form.getByRole("group", { name: "New API key" });
   const secret = await made.locator("input").inputValue();
   expect(secret).toMatch(/^hx_ev_[0-9a-f]{64}$/);
   await expect(made).toContainText(
-    "Anyone with this token can add pieces to this source and replace any piece in it by its id.",
+    "Set it as HELIX_EVENT_TOKEN where your code runs, never in a chat or a browser.",
   );
-  await expect(made).toContainText(
-    "Put it in your app’s or agent’s environment as HELIX_EVENT_TOKEN, never in a chat.",
-  );
-  await made.getByRole("button", { name: "Done" }).click();
-  await expect(made).toHaveCount(0);
-  const tokens = form.getByRole("grid", { name: "Send tokens" });
-  await expect(tokens).toContainText(`${secret.slice(0, 12)}…`);
-  await expect(form.locator("input[readonly]")).toHaveCount(0);
+  await expect(form.getByRole("grid", { name: "API keys" })).toHaveCount(0);
 
-  // Its prompt names the source and the token's variable, never a token.
-  await form.getByRole("button", { name: "Copy prompt" }).click();
-  await expect(page.getByText("Copied the prompt")).toBeVisible();
+  // The MCP prompt names the source and the key's variable, never a key.
+  await form.getByRole("radio", { name: "Coding agent" }).click();
+  await form
+    .getByRole("button", { name: "Copy prompt for sending over the MCP" })
+    .click();
   await expect.poll(clipboard).toContain(source);
   const prompt = await clipboard();
   expect(prompt).toContain("helix_foundry_send_pieces");
   expect(prompt).toContain("${HELIX_EVENT_TOKEN}");
   expect(prompt).not.toContain("hx_ev_");
-  // With how to send over HTTP, the panel's own curl.
-  const curl = eventSourceCurl({ eventsUrl: EVENTS_URL, sourceId: source });
-  expect(prompt).toContain(`## Or send over HTTP\n`);
-  expect(prompt).toContain(`\n${curl}\n`);
-  await expect(
-    form
-      .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "Curl command" })
-      .locator("pre"),
-  ).toHaveText(curl);
+  expect(prompt).toContain(
+    `\n${eventSourceCurl({ eventsUrl: EVENTS_URL, sourceId: source })}\n`,
+  );
 
   // Closed without Done, the source is still the step's.
   await form.getByRole("button", { name: "Close" }).click();
   await expect(form).toHaveCount(0);
   const row = sourceRow(page, "Order lines");
-  await expect(row).toContainText("Waiting for its first pieces");
+  await expect(row).toContainText("Waiting for its first records");
   await expect(sourceBox(row)).toBeDisabled();
   await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
 
@@ -279,10 +271,10 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
     ).status,
   ).toBe(200);
   await expect(row).toContainText(
-    "3 pieces received; its first sync is about a minute away",
+    "3 records received; its first sync is about a minute away",
     { timeout: 15_000 },
   );
-  await expect(row).toContainText(/3 pieces, synced/, { timeout: 15_000 });
+  await expect(row).toContainText(/3 records, synced/, { timeout: 15_000 });
   await expect(sourceBox(row)).toBeChecked();
   await expect(row).toContainText(MAPPINGS);
 
@@ -317,13 +309,13 @@ test("opens the MCP's token link on the onboarding wizard's send panel", async (
   await tab.goto(`/data/connections/${source}?token=new&workspace=${ws}`);
   await expect(tab).toHaveURL(/\/ontology\/new$/);
   const dialog = tab.getByRole("dialog", {
-    name: "Send pieces to Order lines",
+    name: "Send records to Order lines",
   });
-  const create = dialog.getByRole("button", { name: "Create a send token" });
+  const create = dialog.getByRole("button", { name: "Create an API key" });
   await expect(create).toBeFocused();
   await create.click();
   await expect(
-    dialog.getByRole("group", { name: "New send token" }).locator("input"),
+    dialog.getByRole("group", { name: "New API key" }).locator("input"),
   ).toHaveValue(/^hx_ev_/);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
@@ -336,78 +328,285 @@ test("opens the MCP's token link on the onboarding wizard's send panel", async (
   // A link to a source that is gone says so.
   await tab.goto(`/data/connections/conn_gone?token=new`);
   await expect(
-    tab.getByRole("dialog", { name: "Send pieces" }).getByRole("alert"),
+    tab.getByRole("dialog", { name: "Send records" }).getByRole("alert"),
   ).toHaveText("This API source is gone.");
 });
 
-test("shows how to send over HTTP: the picker, the palette, and a source's curl and pieces.json", async ({
+const INCIDENT = {
+  incident_id: "inc-1",
+  title: "Checkout latency spike",
+  severity: 2,
+  resolved: false,
+  owner: null,
+};
+/** The setup's code, as shown. */
+const code = (page: Page) =>
+  page.getByRole("figure", { name: "Code" }).locator("pre");
+
+test("sets an API source up on one page, from an example record to an ontology", async ({
   page,
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await mock.configure({ eventSyncMs: 4000 });
   await signIn(page);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-  // The picker and the palette say an app may send as well as an agent.
+  // The picker and the palette say what it takes.
   await page.goto("/data/new");
-  await expect(
-    page
-      .getByRole("region", { name: "From your app or agent" })
-      .getByRole("link", { name: "API source", exact: true }),
-  ).toHaveAccessibleDescription(
-    "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece.",
+  const tile = page
+    .getByRole("region", { name: "From your app or agent" })
+    .getByRole("link", { name: "API source", exact: true });
+  await expect(tile).toHaveAccessibleDescription(
+    "Push JSON from your own app into Foundry, over HTTP.",
   );
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search your workspace" });
   await palette.getByRole("combobox").fill("New API source");
   await expect(
     palette.getByRole("option", { name: /New API source/ }),
-  ).toContainText("Send pieces of data from your app or agent");
+  ).toContainText("Push JSON from your own app");
   await page.keyboard.press("Escape");
+  await tile.click();
+  await expect(page).toHaveURL(/\/data\/new\/events$/);
 
-  // A source's page: the curl names it and reads the token from
-  // HELIX_EVENT_TOKEN, and Copy copies exactly that.
-  const source = await apiSource(page, "ws_acme", "Order lines");
-  await page.goto(`/data/connections/${source}`);
-  const send = page.getByRole("region", { name: "Send pieces" });
-  await expect(send).toContainText(
-    "Apps and agents send pieces over HTTP or the Helix MCP",
+  // First, the prompt that has a coding agent do all of it: no key, and no
+  // source yet.
+  await page.getByRole("button", { name: "Copy prompt" }).click();
+  await expect
+    .poll(clipboard)
+    .toContain("# Send this app’s data to Helix Foundry");
+  const prompt = await clipboard();
+  expect(prompt).toContain("create_event_source");
+  expect(prompt).toContain("generate_ontology");
+  expect(prompt).toContain(`${EVENTS_URL}/v1/sources/<source id>/pieces`);
+  expect(prompt).not.toContain("hx_ev_");
+
+  // An example gives the fields and the unique id, as it is typed.
+  const create = page.getByRole("button", { name: "Create and get API key" });
+  await page.getByLabel("Name").fill("Incidents");
+  await page.getByLabel("What is one record?").fill("One incident");
+  await expect(create).toBeDisabled();
+  const example = page.getByRole("textbox", { name: "Example record" });
+  await example.fill('{"incident_id": ');
+  await expect(page.getByText("That isn’t valid JSON yet.")).toBeVisible();
+  await expect(create).toBeDisabled();
+  await example.fill(JSON.stringify(INCIDENT));
+  const fields = page.getByRole("grid", { name: "Fields" });
+  await expect(fields.getByRole("row", { name: "severity" })).toContainText(
+    "number",
   );
-  const http = send.getByRole("region", { name: "Send over HTTP" });
-  await expect(http).toContainText(
-    "For an app or service without an MCP client. Its token goes in HELIX_EVENT_TOKEN on the server; never call this from a browser.",
+  await expect(fields.getByRole("row", { name: "owner" })).toContainText(
+    "from first send",
   );
-  const curl = eventSourceCurl({ eventsUrl: EVENTS_URL, sourceId: source });
-  expect(curl).toContain(`${EVENTS_URL}/v1/sources/${source}/pieces`);
-  expect(curl).toContain('"$HELIX_EVENT_TOKEN"');
-  await expect(
-    http.getByRole("figure", { name: "Curl command" }).locator("pre"),
-  ).toHaveText(curl);
-  await http.getByRole("button", { name: "Copy curl command" }).click();
-  await expect(
-    http.getByRole("button", { name: "Copy curl command" }),
-  ).toHaveAttribute("data-copied", "");
-  await expect.poll(clipboard).toBe(curl);
-  expect(await clipboard()).not.toContain("hx_ev_");
-  // pieces.json, a file to fill in: data as an object, and a client_token.
-  const file = http.getByRole("figure", { name: "pieces.json" });
-  await expect(file.locator("pre")).toHaveText(eventSourcePiecesExample());
-  await expect(file.getByRole("button")).toHaveCount(0);
-  expect(JSON.parse(await file.locator("pre").innerText())).toMatchObject({
-    client_token: expect.any(String),
-    pieces: [{ data: { "<field>": "<value>" } }],
+  await expect(page.getByRole("combobox", { name: "Unique id" })).toContainText(
+    "incident_id",
+  );
+  // Step 2 previews the code, which nobody can copy yet.
+  await expect(code(page)).toContainText('"title": "Checkout latency spike"');
+  await expect(page.getByRole("button", { name: "Copy code" })).toHaveCount(0);
+
+  // Creating it declares those fields, and sends nothing.
+  const posted = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/foundry/connectors"),
+  );
+  await create.click();
+  expect((await posted).postDataJSON()).toEqual({
+    name: "Incidents",
+    config: {
+      events: {
+        description: "One incident",
+        fields: [
+          { name: "incident_id", type: "string" },
+          { name: "title", type: "string" },
+          { name: "severity", type: "number" },
+          { name: "resolved", type: "boolean" },
+          { name: "owner", type: "null" },
+        ],
+        idField: "incident_id",
+      },
+    },
   });
+  await expect(page).toHaveURL(/\/data\/new\/events\?source=conn_/);
+  const source = new URL(page.url()).searchParams.get("source")!;
+  await expect(page.getByText("Waiting for your first record")).toBeVisible();
+  const secret = await page
+    .getByRole("group", { name: "New API key" })
+    .locator("input")
+    .inputValue();
+  expect(secret).toMatch(/^hx_ev_/);
 
-  // The ?token=new dialog's send panel has it too.
-  await page.goto(`/data/connections/${source}?token=new`);
+  // The code is its own: its URL and unique id, and never the key.
+  for (const [way, says] of [
+    ["cURL", '"id": "inc-1"'],
+    ["Node", "String(data.incident_id)"],
+    ["Python", 'str(r["incident_id"])'],
+  ] as const) {
+    await page.getByRole("radio", { name: way }).click();
+    await expect(code(page)).toContainText(says);
+    await expect(code(page)).toContainText(
+      eventSourceSendUrl({ eventsUrl: EVENTS_URL, sourceId: source }),
+    );
+    await page.getByRole("button", { name: "Copy code" }).click();
+    await expect.poll(clipboard).toBe(await code(page).innerText());
+    expect(await clipboard()).not.toContain("hx_ev_");
+  }
+  // A teammate gets its page, never the key.
+  await page.getByRole("button", { name: "Copy for a teammate" }).click();
+  await expect
+    .poll(clipboard)
+    .toContain(`/data/connections/${source}?workspace=ws_acme&token=new`);
+  expect(await clipboard()).not.toContain("hx_ev_");
+
+  // The first record arrives without a reload; drafting waits for its sync.
+  const { incident_id: id } = INCIDENT;
+  expect(
+    (await mock.sendPieces(source, { pieces: [{ id, data: INCIDENT }] }))
+      .status,
+  ).toBe(200);
+  await expect(page.getByText("1 record received")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("group", { name: "New API key" })).toBeHidden();
+  const draft = page.getByRole("button", { name: "Draft with this data" });
+  await expect(draft).toBeDisabled();
+  await expect(draft).toBeEnabled({ timeout: 15_000 });
+
+  // Adding it opens Generate reading what that ontology reads, and it.
+  await page.getByRole("radio", { name: "Customer contracts" }).check();
+  await draft.click();
+  await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts\/generate\?/);
+  await expect(sourceBox(sourceRow(page, "Incidents"))).toBeChecked();
   await expect(
     page
-      .getByRole("dialog", { name: "Send pieces to Order lines" })
-      .getByRole("region", { name: "Send over HTTP" })
-      .getByRole("figure", { name: "Curl command" })
-      .locator("pre"),
-  ).toHaveText(curl);
+      .getByRole("list", { name: "Connectors" })
+      .getByRole("checkbox", { name: /Stripe/ }),
+  ).toBeChecked();
+
+  // From its page, a new ontology starts with it alone.
+  await page.goto(`/data/connections/${source}`);
+  await page.getByRole("button", { name: "Add to an ontology" }).click();
+  const add = page.getByRole("dialog", {
+    name: "Add Incidents to an ontology",
+  });
+  await add.getByRole("radio", { name: "New ontology" }).check();
+  await add.getByRole("button", { name: "Draft with this data" }).click();
+  await expect(page).toHaveURL(/\/ontology\/new\?step=sources/);
+  await expect(sourceBox(sourceRow(page, "Incidents"))).toBeChecked();
+  await expect(
+    page
+      .getByRole("list", { name: "Connectors" })
+      .getByRole("checkbox", { checked: true }),
+  ).toHaveCount(0);
+});
+
+test("reads an API source's fields from a JSON schema, changes them until something is sent, and goes on after a reload", async ({
+  page,
+}) => {
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/data/new/events");
+  await page.getByLabel("Name").fill("Tickets");
+  await page.getByRole("radio", { name: "A JSON schema" }).click();
+  const schema = page.getByRole("textbox", { name: "JSON schema" });
+  await schema.fill('{"title": "Ticket"}');
+  await expect(page.getByText(/The schema needs “properties”/)).toBeVisible();
+  await schema.fill(
+    JSON.stringify({
+      properties: {
+        ticket_id: { type: "string" },
+        priority: { type: ["integer", "null"] },
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Create and get API key" }).click();
+  await expect(page.getByText("Tickets · 2 fields")).toBeVisible();
+  const source = new URL(page.url()).searchParams.get("source")!;
+
+  // A reload goes on on its own page: the key is gone, and one can be made.
+  await page.reload();
+  await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
+  await expect(page.getByText("Waiting for your first record")).toBeVisible();
+  await expect(page.getByRole("group", { name: "New API key" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Create an API key" }),
+  ).toBeVisible();
+  // It knows its fields and unique id still, so the code is a body to fill in.
+  await expect(code(page)).toContainText('"priority": "<number>"');
+  await page.getByRole("radio", { name: "Node" }).click();
+  await expect(code(page)).toContainText("String(data.ticket_id)");
+  await expect(page.getByRole("combobox", { name: "Unique id" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("radio", { name: "cURL" }).click();
+
+  // Someone else describes it meanwhile: saving the fields leaves that.
+  const path = `/v1/workspaces/ws_acme/foundry/connectors/${source}`;
+  const described = await page.request.patch(`/papi${path}`, {
+    data: { config: { events: { description: "One ticket" } } },
+    headers: {
+      "x-helix-csrf": await csrfToken(page),
+      origin: new URL(page.url()).origin,
+    },
+  });
+  expect(described.status()).toBe(200);
+  await page.getByRole("button", { name: /^Edit/ }).click();
+  await expect(schema).toHaveValue(/"ticket_id"/);
+  await schema.fill(
+    JSON.stringify({
+      properties: { ticket_id: { type: "string" }, open: { type: "boolean" } },
+    }),
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(code(page)).toContainText('"open": "<boolean>"');
+  expect((await get(page, path)).connector.config.events).toMatchObject({
+    description: "One ticket",
+    idField: "ticket_id",
+    fields: [
+      { name: "open", type: "boolean" },
+      { name: "ticket_id", type: "string" },
+    ],
+  });
+
+  // Once a record is in, its fields are its data's: no Edit.
+  expect(
+    (
+      await mock.sendPieces(source, {
+        pieces: [{ id: "t-1", data: { ticket_id: "t-1", open: true } }],
+      })
+    ).status,
+  ).toBe(200);
+  await expect(page.getByText("1 record received")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("button", { name: /^Edit/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Go to the source" }).click();
+  await expect(page.getByRole("grid", { name: "Recent sends" })).toBeVisible();
+});
+
+test("shows a member how to send to an API source nothing was sent to, without a key or an ontology to add it to", async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const source = await apiSource(page, "ws_acme", "Order lines");
+  await context.clearCookies();
+  await signIn(page, "alan@example.com");
+  await page.goto(`/data/connections/${source}`);
+  await expect(page.getByText("Waiting for your first record")).toBeVisible();
+  await expect(code(page)).toContainText(source);
+  await expect(
+    page.getByText("An owner or admin of the workspace makes API keys."),
+  ).toBeVisible();
+  for (const name of [
+    "Create an API key",
+    "Create and get API key",
+    "Draft with this data",
+  ])
+    await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Edit/ })).toHaveCount(0);
 });
 
 test("makes a Clay source from its tile: its steps, a token, its rows and Pieces, and a draft reading it", async ({
@@ -443,7 +642,7 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
   ).toBeVisible();
   const form = addData(page);
   await expect(form).toContainText(
-    "A Clay table sends it each row as a piece of data, through an HTTP API column",
+    "A Clay table sends it each row as a record, through an HTTP API column",
   );
   await form.getByLabel("Name").fill("Clay companies");
   await form.getByLabel("Key column (optional)").fill("Domain");
@@ -487,18 +686,18 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
   await expect.poll(clipboard).toBe(body);
   for (const line of [
     "your Domain column",
-    "Never put the token in the column’s own headers",
+    "Never put the key in the column’s own headers",
     "Turn on the option to leave empty fields out of the request",
     "Keep existing results",
     "A row you delete in Clay stays in Foundry",
-    "Foundry reads each piece’s summary as a document",
+    "Foundry reads each record’s summary as a document",
     "at most 5 requests every 1,000 ms",
   ])
     await expect(clay).toContainText(line);
   // A token made here shows once, and never in Clay's steps.
-  await form.getByRole("button", { name: "Create a send token" }).click();
+  await form.getByRole("button", { name: "Create an API key" }).click();
   const secret = await form
-    .getByRole("group", { name: "New send token" })
+    .getByRole("group", { name: "New API key" })
     .locator("input")
     .inputValue();
   expect(secret).toMatch(/^hx_ev_[0-9a-f]{64}$/);
@@ -515,9 +714,9 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
   await expect(
     page.getByRole("button", { name: "Clay source actions" }),
   ).toBeVisible();
-  const send = page.getByRole("region", { name: "Send pieces" });
+  const send = page.getByRole("region", { name: "Send records" });
   await expect(send).toContainText(
-    "A Clay table’s HTTP API column sends each row as a piece",
+    "A Clay table’s HTTP API column sends each row as a record",
   );
   await expect(
     send.getByRole("region", { name: "Send from Clay" }),
@@ -542,7 +741,7 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
     ).status,
   ).toBe(200);
   await expect(page.locator(".hf-page-header")).toContainText(
-    /3 pieces, synced/,
+    /3 records, synced/,
     { timeout: 15_000 },
   );
   const set = await piecesOf(page, "ws_acme", source, 3);
@@ -558,9 +757,9 @@ test("makes a Clay source from its tile: its steps, a token, its rows and Pieces
   await page.goto("/ontology/ont_acme_contracts/generate");
   await page.getByLabel("Goal").fill("Enriched companies");
   const row = sourceRow(page, "Clay companies");
-  await expect(row).toContainText(/3 pieces, synced/);
+  await expect(row).toContainText(/3 records, synced/);
   await expect(row).toContainText(
-    "Text field summary · 3 of 500 pieces as documents",
+    "Text field summary · 3 of 500 records as documents",
   );
   await row.getByRole("radio", { name: "Entity extraction" }).click();
   await sourceBox(row).check();
@@ -625,7 +824,7 @@ test("opens Clay from the MCP's link and the palette, sets its text field on its
   ).toBe(200);
   await page.goto(`/data/connections/${source}`);
   await expect(page.locator(".hf-page-header")).toContainText(
-    /2 pieces, synced/,
+    /2 records, synced/,
     { timeout: 15_000 },
   );
 
@@ -667,7 +866,7 @@ test("opens Clay from the MCP's link and the palette, sets its text field on its
   await expect(page.getByText("Clay source saved")).toBeVisible();
   await expect(
     page
-      .getByRole("region", { name: "Send pieces" })
+      .getByRole("region", { name: "Send records" })
       .getByRole("region", { name: "Send from Clay" })
       .getByRole("figure", { name: "Body" })
       .locator("pre"),
@@ -688,19 +887,17 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   await expect(page).toHaveURL(/\/data\/new\/events$/);
   const form = addData(page);
   await form.getByLabel("Name").fill("Order lines");
-  const created = page.waitForResponse(
-    (r) =>
-      r.request().method() === "POST" &&
-      new URL(r.url()).pathname.endsWith("/foundry/connectors"),
-  );
-  await form.getByRole("button", { name: "Create API source" }).click();
-  const source: string = (await (await created).json()).connector.id;
-  await form.getByRole("button", { name: "Done" }).click();
-  // Its page takes the form's, and says it's made.
-  await expect(
-    page.locator(".hf-toast").filter({ hasText: "API source created" }),
-  ).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
+  await form.getByRole("radio", { name: "The first send" }).click();
+  await form.getByLabel("Unique id").fill("line_id");
+  await form.getByRole("button", { name: "Create and get API key" }).click();
+  await expect(page).toHaveURL(/\?source=conn_/);
+  const source = new URL(page.url()).searchParams.get("source")!;
+  // Its own page goes on with the setup until something is sent; its details
+  // are a menu away.
+  await page.goto(`/data/connections/${source}`);
+  await expect(page.getByText("Waiting for your first record")).toBeVisible();
+  await page.getByRole("button", { name: "API source actions" }).click();
+  await page.getByRole("menuitem", { name: "Show its details" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Order lines" }),
   ).toBeVisible();
@@ -714,7 +911,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   const header = page.locator(".hf-page-header");
   const fields = page.getByRole("grid", { name: "Fields" });
   const field = (name: string) => fields.getByRole("row", { name });
-  await expect(header).toContainText("Waiting for its first pieces");
+  await expect(header).toContainText("Waiting for its first records");
   await expect(
     page.getByRole("heading", { name: "No fields yet" }),
   ).toBeVisible();
@@ -727,7 +924,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
       })
     ).status,
   ).toBe(200);
-  await expect(header).toContainText(/1 piece, synced/, { timeout: 15_000 });
+  await expect(header).toContainText(/1 record, synced/, { timeout: 15_000 });
   await expect(field("sku")).toContainText("string");
   await expect(field("qty")).toContainText("number");
   await expect(field("price")).toHaveCount(0);
@@ -740,7 +937,7 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   ).toBe(200);
   await page.reload();
   await expect(field("price")).toContainText("number");
-  await expect(header).toContainText(/2 pieces, synced/, { timeout: 15_000 });
+  await expect(header).toContainText(/2 records, synced/, { timeout: 15_000 });
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("link"),
   ).toContainText("2 rows");
@@ -768,16 +965,16 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   );
   // Three sends stored, the replay and the refusals none.
   await page.reload();
-  await expect(header).toContainText(/3 pieces, synced/, { timeout: 15_000 });
+  await expect(header).toContainText(/3 records, synced/, { timeout: 15_000 });
   await expect(
     page.getByRole("grid", { name: "Recent sends" }).getByRole("row"),
   ).toHaveCount(4);
 
   // A token made here, then revoked.
-  const send = page.getByRole("region", { name: "Send pieces" });
-  await send.getByRole("button", { name: "Create a send token" }).click();
+  const send = page.getByRole("region", { name: "Send records" });
+  await send.getByRole("button", { name: "Create an API key" }).click();
   const secret = await send
-    .getByRole("group", { name: "New send token" })
+    .getByRole("group", { name: "New API key" })
     .locator("input")
     .inputValue();
   await send.getByRole("button", { name: "Done" }).click();
@@ -785,14 +982,14 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   await send.getByRole("button", { name: `Revoke ${prefix}` }).click();
   await page
     .getByRole("dialog", { name: `Revoke ${prefix}?` })
-    .getByRole("button", { name: "Revoke token" })
+    .getByRole("button", { name: "Revoke key" })
     .click();
-  await expect(page.getByText("Send token revoked")).toBeVisible();
+  await expect(page.getByText("API key revoked")).toBeVisible();
   // Listed still, without Revoke.
   await expect(
     send.getByRole("button", { name: `Revoke ${prefix}` }),
   ).toHaveCount(0);
-  await expect(send.getByRole("grid", { name: "Send tokens" })).toContainText(
+  await expect(send.getByRole("grid", { name: "API keys" })).toContainText(
     prefix,
   );
 
@@ -823,7 +1020,7 @@ test("generates from an API source beside Stripe, and Try again keeps it", async
   const connectors = page.getByRole("list", { name: "Connectors" });
   await connectors.getByRole("checkbox", { name: /Shop database/ }).uncheck();
   const row = sourceRow(page, "Order lines");
-  await expect(row).toContainText(/3 pieces, synced/);
+  await expect(row).toContainText(/3 records, synced/);
   // Not chosen until checked: the current version reads none.
   await expect(sourceBox(row)).not.toBeChecked();
   await sourceBox(row).check();
@@ -879,18 +1076,18 @@ test("shows a member an API source and its tokens without changes", async ({
     page.getByRole("heading", { level: 1, name: "Order lines" }),
   ).toBeVisible();
   await expect(page.locator(".hf-page-header")).toContainText(
-    /3 pieces, synced/,
+    /3 records, synced/,
   );
-  const send = page.getByRole("region", { name: "Send pieces" });
-  const tokens = send.getByRole("grid", { name: "Send tokens" });
+  const send = page.getByRole("region", { name: "Send records" });
+  const tokens = send.getByRole("grid", { name: "API keys" });
   await expect(
     tokens.getByRole("row", { name: new RegExp(prefix) }),
   ).toContainText("Live");
   await expect(send).toContainText(
-    "An owner or admin of the workspace makes send tokens.",
+    "An owner or admin of the workspace makes API keys.",
   );
   await expect(
-    page.getByRole("button", { name: "Create a send token" }),
+    page.getByRole("button", { name: "Create an API key" }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^Revoke hx_ev_/ }),
@@ -916,7 +1113,7 @@ test("chooses an API source's text field in the onboarding wizard, and drafts fr
   const source = await apiSource(page, ws, "Replies", REPLIES);
   await startFirstOntology(page);
   const row = sourceRow(page, "Replies");
-  await expect(row).toContainText(/3 pieces, synced/);
+  await expect(row).toContainText(/3 records, synced/);
 
   // Without a text field it starts as mappings; extraction can't be chosen.
   const modes = row.getByRole("radiogroup", {
@@ -942,7 +1139,7 @@ test("chooses an API source's text field in the onboarding wizard, and drafts fr
   await confirm.getByRole("button", { name: "Save text field" }).click();
   await expect(page.getByText("Text field saved")).toBeVisible();
   await expect(row).toContainText(
-    "Text field reply · 3 of 500 pieces as documents",
+    "Text field reply · 3 of 500 records as documents",
     { timeout: 15_000 },
   );
   await expect(sourceBox(row)).toBeEnabled();
@@ -1005,7 +1202,7 @@ test("chooses an API source's text field on its page: its Pieces, this month's s
     docs
       .getByRole("list", { name: "Document sets" })
       .getByRole("listitem", { name: "Pieces" }),
-  ).toContainText("3 of 500 pieces", { timeout: 15_000 });
+  ).toContainText("3 of 500 records", { timeout: 15_000 });
   await expect(detail(page, "Extraction")).toContainText(
     "$0.00 of $5.00 this month",
   );
@@ -1071,7 +1268,7 @@ test("generates from a version that read an API source by extraction, keeps it o
   await expect(extraction).toHaveAttribute("aria-checked", "true");
   await expect(row).toContainText(EXTRACTS);
   await expect(row).toContainText(
-    "Text field reply · 3 of 500 pieces as documents",
+    "Text field reply · 3 of 500 records as documents",
   );
   // Its Pieces are the source's, never a set to choose.
   const sets = page.getByRole("list", { name: "Document sets" });
@@ -1130,7 +1327,7 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     "$5.00 of $5.00 this month",
   );
   await expect(detail(page, "Extraction")).toContainText(
-    `Paused until ${until}: its syncs add no new pieces as documents until then, so ontologies keep the pieces they have.`,
+    `Paused until ${until}: its syncs add no new records as documents until then, so ontologies keep the records they have.`,
   );
 
   // A text field's change is the person's sync, which writes even now; the
@@ -1142,7 +1339,7 @@ test("pauses an API source once its allowance is spent: its spend line says so, 
     name: "Use body as the text field?",
   });
   await expect(confirm).toContainText(
-    `Foundry re-reads this API source’s newest 500 pieces. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts. Customer contracts reads them.`,
+    `Foundry re-reads this API source’s newest 500 records. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts. Customer contracts reads them.`,
   );
   await confirm.getByRole("button", { name: "Save text field" }).click();
   await expect(page.getByText("Text field saved")).toBeVisible();
@@ -1188,7 +1385,7 @@ test("shows a member an API source's text field, Pieces and spend without change
     docs
       .getByRole("list", { name: "Document sets" })
       .getByRole("listitem", { name: "Pieces" }),
-  ).toContainText("3 of 500 pieces");
+  ).toContainText("3 of 500 records");
   await expect(docs.getByRole("combobox", { name: "Text field" })).toHaveCount(
     0,
   );
