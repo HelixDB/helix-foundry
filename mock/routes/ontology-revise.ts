@@ -5,6 +5,7 @@ import {
   editBoundaryProblem,
   editItem,
   editTables,
+  leftBehind,
   validateEdit,
   type EditKind,
 } from "../../src/web/areas/ontology/edit-model";
@@ -12,6 +13,7 @@ import {
   readAgentBundle,
   readRuleCounts,
 } from "../../src/web/areas/ontology/model";
+import * as removal from "../../src/web/areas/ontology/removal";
 import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 
 /**
@@ -26,7 +28,31 @@ export type MockLoad = "none" | "comparable" | "over_budget";
  * `subgraph.*` item (contract 2.3).
  */
 const SUBGRAPH_NOT_ALLOWED =
-  "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads; subgraphs change with a partition.";
+  "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads. Remove those, or an existing mapping, type, link or relation; a competency question or a link's or relation's declaration only with what it refers to; subgraphs change with a partition, but for dropping exports of types the batch removes.";
+
+/**
+ * Whether a put of a subgraph's table only drops exports of types the batch
+ * removes, which is all of a subgraph an edit may change.
+ */
+function onlyUnexports(
+  bundle: ReturnType<typeof readAgentBundle>,
+  edit: wfe.OntologyEdit,
+  edits: wfe.OntologyEdit[],
+): boolean {
+  const name = editItem(edit).slice("subgraph.".length),
+    was =
+      bundle.layout.kind === "split" &&
+      bundle.layout.subgraphs.find((s) => s.name === name);
+  if (!was || !edit.put) return false;
+  const kept = was.exports.filter(
+    (t) => !edits.some((e) => !e.put && editItem(e) === `type.${t}`),
+  );
+  return (
+    kept.length < was.exports.length &&
+    edit.put.toml.trim() ===
+      subgraphs.renderSubgraph({ ...was, exports: kept }).trim()
+  );
+}
 
 /** A boundary problem as the engine's finding. */
 const finding = (p: subgraphs.BoundaryProblem): wfe.OntologyReviseFinding => ({
@@ -159,8 +185,14 @@ export function splitDefinition(
  * refused with one `budget` finding and no cards, as the engine refuses it. No
  * counts claim measured data.
  *
+ * A removal takes any item but a subgraph or a gap (contract 4.51.0): what
+ * the batch leaves that refers to one is a Validation finding naming it, and
+ * a question or a declaration that refers to nothing removed is
+ * EditNotAllowed.
+ *
  * Subgraphs change with a partition only: an edit of a `subgraph.*` item is
- * EditNotAllowed. A rule or constraint put carries its `subgraph` on a split
+ * EditNotAllowed, but for dropping its exports of removed types. A rule or
+ * constraint put carries its `subgraph` on a split
  * version, and may change it; one without it, naming an undeclared one, or
  * naming any on a whole version is a Validation finding with its `boundary`
  * (editBoundaryProblem). The files the edits leave are checked as any definition's
@@ -179,8 +211,11 @@ export function reviseDefinition(
   const bundle = readAgentBundle(definition);
   const findings: wfe.OntologyReviseFinding[] = [];
   const cards: wfe.OntologyReviseCard[] = [];
-  const ontology = toml.parse(bundle.ontologyToml) as Record<string, any>;
-  const mappings = toml.parse(bundle.mappingsToml) as Record<string, any>;
+  let ontology = toml.parse(bundle.ontologyToml) as Record<string, any>;
+  let mappings = toml.parse(bundle.mappingsToml) as Record<string, any>;
+  let questions: removal.Files["questions"] = new Map(
+    bundle.competency.map((q) => [q.id, q.path]),
+  );
   const draft = structuredClone(
     (definition as wfe.AgentBundleDefinition).draft || {},
   );
@@ -189,6 +224,16 @@ export function reviseDefinition(
   const items = draft.draft.items;
   for (const edit of edits) {
     const itemId = editItem(edit);
+    if (itemId.startsWith("subgraph.") && onlyUnexports(bundle, edit, edits)) {
+      const put = toml.parse(edit.put!.toml).subgraphs as Record<string, any>;
+      ontology.subgraphs = { ...ontology.subgraphs, ...put };
+      items[itemId] = {
+        ...items[itemId],
+        toml: edit.put!.toml,
+        status: "user_edited",
+      };
+      continue;
+    }
     if (itemId.startsWith("subgraph.")) {
       findings.push({
         code: "EditNotAllowed",
@@ -218,15 +263,41 @@ export function reviseDefinition(
       });
       continue;
     }
-    const [kind, name] = itemId.split(".") as [EditKind, string];
-    const table = editTables[kind],
-      doc =
-        kind === "extraction" || kind === "enrichment" ? mappings : ontology;
     if (!edit.put) {
-      delete doc[table][name];
-      if (!Object.keys(doc[table]).length) delete doc[table];
-      delete items[itemId];
+      // A question or a declaration goes only with what it refers to.
+      if (
+        (itemId.startsWith("cq.") || itemId.split(".").length > 2) &&
+        !leftBehind(
+          bundle,
+          edits.filter((e) => e !== edit),
+        ).some((t) => t.itemId === itemId)
+      ) {
+        findings.push({
+          code: "EditNotAllowed",
+          item_id: itemId,
+          message: `\`${itemId}\` refers to nothing the batch removes, so it stays: a revision removes a competency question, or a declaration of a link or relation, only with what it refers to.`,
+        });
+        continue;
+      }
+      ({ ontology, mappings, questions } = removal.without(
+        { ontology, mappings, questions },
+        itemId,
+      ) as {
+        ontology: Record<string, any>;
+        mappings: Record<string, any>;
+        questions: removal.Files["questions"];
+      });
+      for (const id of Object.keys(items))
+        if (id === itemId || id.startsWith(`${itemId}.`)) delete items[id];
+      for (const doc of [ontology, mappings])
+        for (const [table, value] of Object.entries(doc))
+          if (value && typeof value === "object" && !Object.keys(value).length)
+            delete doc[table];
     } else {
+      const [kind, name] = itemId.split(".") as [EditKind, string];
+      const table = editTables[kind],
+        doc =
+          kind === "extraction" || kind === "enrichment" ? mappings : ontology;
       const value = (toml.parse(edit.put.toml)[table] as Record<string, any>)[
         name
       ];
@@ -251,6 +322,16 @@ export function reviseDefinition(
   ][])
     if (edits.some((x) => editItem(x) === `type.${e.type}`))
       delete items[`enrichment.${name}`]?.clues;
+  // What the batch leaves that refers to an item it takes, each named.
+  if (!findings.length)
+    for (const t of leftBehind(bundle, edits))
+      findings.push({
+        code: "Validation",
+        item_id: t.itemId,
+        message: t.itemId.startsWith("subgraph.")
+          ? `\`${t.itemId}\` exports \`${t.needs.slice("type.".length)}\`, which would no longer be there; put \`${t.itemId}\` without that in the same batch`
+          : `${t.why.replace(/\.$/, "")}, which the batch removes; remove \`${t.itemId}\` in the same batch`,
+      });
   // Revise then validates the whole revised draft: an edit to a type or a
   // route that breaks the People enrichment item is refused against it.
   const left = findings.length

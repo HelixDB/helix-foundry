@@ -61,7 +61,7 @@ import { handleWorkos } from "./workos";
 // enrichmentOutcome, documentsPerStream, eventSyncMs, eventCaps,
 // eventSetAllowanceSpent, aiProbeMs, aiProbeOutcome, aiDefault,
 // aiDefaultKind, aiDefaultNamed, aiDetect, aiDefaultExtra, ollamaBundled,
-// aiKinds, memberQueryRead, invoiceOnlyCustomers, healEnabled, healRun, healDismiss,
+// aiKinds, memberQueryRead, invoiceOnlyCustomers, rowsLeftOut, healEnabled, healRun, healDismiss,
 // healRowsMeasured, freshInstall, signIn, signInsRunOut, accountBroken,
 // rejectStoredKeys,
 // githubInstalled, directoryTeams, directoryEntitled, directoryIssues,

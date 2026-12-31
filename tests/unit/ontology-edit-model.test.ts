@@ -91,16 +91,19 @@ describe("per-item editing", () => {
       "Invalid TOML",
     );
   });
-  it("allows removal only for an existing non-type item", () => {
-    expect(
-      edit.validateEdit(bundle, { remove: { itemId: "extraction.contracts" } }),
-    ).toBeUndefined();
-    expect(
-      edit.validateEdit(bundle, { remove: { itemId: "type.Customer" } }),
-    ).toContain("EditNotAllowed");
-    expect(
-      edit.validateEdit(bundle, { remove: { itemId: "rule.missing" } }),
-    ).toContain("does not exist");
+  it("allows removal of any item the version holds, and only of those", () => {
+    for (const itemId of [
+      "extraction.contracts",
+      "type.Customer",
+      "link.billed_to",
+      "mapping.invoices",
+      "relation.co_signed",
+    ])
+      expect(edit.validateEdit(bundle, { remove: { itemId } })).toBeUndefined();
+    for (const itemId of ["rule.missing", "mapping.missing", "subgraph.core"])
+      expect(edit.validateEdit(bundle, { remove: { itemId } })).toContain(
+        "does not exist",
+      );
   });
   it("changes identifiers without losing fields or depending on TOML order", () => {
     const e = edit.identifierEdit(bundle, "Customer", { email: "exact" });
@@ -878,8 +881,14 @@ describe("refusals as people read them", () => {
     );
     // What validateEdit returns still has its code, for the tests and agent.
     expect(
-      edit.validateEdit(bundle, { remove: { itemId: "link.signed_by" } }),
-    ).toBe("EditNotAllowed: a link can't be removed.");
+      edit.validateEdit(
+        bundle,
+        put(
+          "link.billed_to",
+          '[links.billed_to]\nfrom = "Invoice"\nto = "Contract"',
+        ),
+      ),
+    ).toMatch(/^EditNotAllowed: /);
   });
 
   it("names every finding and verdict in words", () => {
