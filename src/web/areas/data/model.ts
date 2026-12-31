@@ -1926,6 +1926,27 @@ export const catalogSlug = (entry: CatalogEntry) =>
 export const catalogEntry = (slug: string) =>
   CATALOG.find((e) => catalogSlug(e) === slug);
 
+/**
+ * Whether a connection is one its catalog entry adds: a hosted database's by
+ * its host, whichever its engine, and Microsoft Teams a Microsoft 365
+ * connection that reads Teams.
+ *
+ * @example
+ * isOfEntry(catalogEntry("stripe")!, { kind: "stripe" }); // true
+ * isOfEntry(catalogEntry("teams")!, { kind: "microsoft365" }); // false
+ */
+export const isOfEntry = (
+  entry: CatalogEntry,
+  c: Pick<Connector, "kind" | "config">,
+): boolean =>
+  entry.provider
+    ? connectorProvider(c) === entry.provider
+    : c.kind === entry.kind &&
+      (!entry.teams ||
+        (!!c.config &&
+          "microsoft365" in c.config &&
+          !!c.config.microsoft365.teams));
+
 /** The new-connector page's groups, in order, with their headings. */
 export const CATALOG_GROUPS: readonly {
   group: ConnectorGroup;

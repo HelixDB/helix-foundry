@@ -1,10 +1,11 @@
 // Where to land after signing in: a path on this site, never another origin,
 // and never the sign-in machinery itself (that would loop), or a route that
-// takes a form and shows no page (/remind, the sign-in page's reminder form).
+// takes a form or answers data and shows no page (/remind, the sign-in page's
+// reminder form; /setups, a prepared setup).
 
 const ORIGIN = "https://foundry.invalid";
 const MAX_LENGTH = 2048;
-const NEVER = /^\/(?:login|auth|papi|remind)(?:[/?#]|$)/;
+const NEVER = /^\/(?:login|auth|papi|remind|setups)(?:[/?#]|$)/;
 
 /**
  * The normalized return path, or null when `value` is unsafe.
