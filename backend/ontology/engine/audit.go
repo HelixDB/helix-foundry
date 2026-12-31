@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,53 +70,144 @@ type AuditMappingDrift struct {
 	Removed []string `json:"removed"`
 }
 
+// ingestRowErrors are the row errors of an ingest's result: each mapping's, a
+// pass at a time. The ingest report's shape is the ingest crate's
+// (ingest::Report), not the contract's, so it is read leniently.
+type ingestRowErrors struct {
+	Status string `json:"status"`
+	Report struct {
+		Mappings *[]ingestMappingErrors `json:"mappings"`
+	} `json:"report"`
+}
+
+type ingestMappingErrors struct {
+	Mapping string     `json:"mapping"`
+	Create  ingestPass `json:"create"`
+	Resolve ingestPass `json:"resolve"`
+}
+
+type ingestPass struct {
+	RowErrors *countedErrors `json:"row_errors"`
+}
+
+type countedErrors struct {
+	Count    *uint64  `json:"count"`
+	Examples []string `json:"examples"`
+}
+
+// counted reports whether the ingest ended and counted every pass's errors.
+func (r *ingestRowErrors) counted() bool {
+	return r.Status == "done" && r.Report.Mappings != nil && !slices.ContainsFunc(*r.Report.Mappings, func(m ingestMappingErrors) bool {
+		return m.Create.RowErrors == nil || m.Create.RowErrors.Count == nil || m.Resolve.RowErrors == nil || m.Resolve.RowErrors.Count == nil
+	})
+}
+
 // IngestRowErrors are the row errors of a load job's report (each call's
 // result by name, the ingest's under "ingest"), by mapping and pass, as
-// Audit's Rows takes them; nil when the report doesn't say, as for a load
-// whose report was cut to its status or an engine that kept none, so the
-// row kinds go unmeasured. The ingest report's shape is the ingest crate's
-// (ingest::Report), not the contract's, so it is read leniently. Foundry
-// doesn't yet see its sources' fields, so SourceDrift is always empty.
+// Audit's Rows takes them; nil when the report doesn't say, as for an ingest
+// that didn't end or an engine that kept none, so the row kinds go
+// unmeasured. Foundry doesn't yet see its sources' fields, so SourceDrift is
+// always empty.
 func IngestRowErrors(jobReport json.RawMessage) *AuditRows {
-	type counted struct {
-		Count    *uint64  `json:"count"`
-		Examples []string `json:"examples"`
-	}
-	type pass struct {
-		RowErrors *counted `json:"row_errors"`
-	}
 	var r struct {
-		Ingest struct {
-			Status string `json:"status"`
-			Report struct {
-				Mappings *[]struct {
-					Mapping string `json:"mapping"`
-					Create  pass   `json:"create"`
-					Resolve pass   `json:"resolve"`
-				} `json:"mappings"`
-			} `json:"report"`
-		} `json:"ingest"`
+		Ingest ingestRowErrors `json:"ingest"`
 	}
-	if json.Unmarshal(jobReport, &r) != nil || r.Ingest.Status != "done" || r.Ingest.Report.Mappings == nil {
+	if json.Unmarshal(jobReport, &r) != nil || !r.Ingest.counted() {
 		return nil
 	}
 	rows := &AuditRows{RowErrors: []AuditMappingErrors{}, SourceDrift: []AuditMappingDrift{}}
 	for _, m := range *r.Ingest.Report.Mappings {
-		for _, p := range []pass{m.Create, m.Resolve} {
-			if p.RowErrors == nil || p.RowErrors.Count == nil {
-				return nil
-			}
-			if *p.RowErrors.Count == 0 {
+		for _, p := range []ingestPass{m.Create, m.Resolve} {
+			count, examples := *p.RowErrors.Count, p.RowErrors.Examples
+			if count == 0 {
 				continue
 			}
-			examples := p.RowErrors.Examples
-			if uint64(len(examples)) > *p.RowErrors.Count {
-				examples = examples[:*p.RowErrors.Count]
+			if uint64(len(examples)) > count {
+				examples = examples[:count]
 			}
-			rows.RowErrors = append(rows.RowErrors, AuditMappingErrors{Mapping: m.Mapping, Count: *p.RowErrors.Count, Examples: append([]string{}, examples...)})
+			rows.RowErrors = append(rows.RowErrors, AuditMappingErrors{Mapping: m.Mapping, Count: count, Examples: append([]string{}, examples...)})
 		}
 	}
 	return rows
+}
+
+// maxRowErrorText bounds a row error's text where Foundry keeps a few of
+// them, in characters: a row's value can be of any length.
+const maxRowErrorText = 300
+
+func cutRowErrors(examples []string, most int) []string {
+	out := make([]string, 0, min(len(examples), most))
+	for _, e := range examples[:min(len(examples), most)] {
+		if text := []rune(e); len(text) > maxRowErrorText {
+			e = string(text[:maxRowErrorText-1]) + "…"
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// KeptRowErrors is the report of an ingest's result with its row errors
+// alone, which IngestRowErrors reads as it does the whole: the mappings that
+// left rows out, their counts and at most examples of each pass's texts. Nil
+// for a result that counts none, such as another call's.
+func KeptRowErrors(result json.RawMessage, examples int) json.RawMessage {
+	var r ingestRowErrors
+	if json.Unmarshal(result, &r) != nil || !r.counted() {
+		return nil
+	}
+	kept := slices.DeleteFunc(*r.Report.Mappings, func(m ingestMappingErrors) bool {
+		return *m.Create.RowErrors.Count == 0 && *m.Resolve.RowErrors.Count == 0
+	})
+	for _, m := range kept {
+		for _, e := range []*countedErrors{m.Create.RowErrors, m.Resolve.RowErrors} {
+			e.Examples = cutRowErrors(e.Examples, examples)
+		}
+	}
+	r.Report.Mappings = &kept
+	raw, _ := json.Marshal(r.Report)
+	return raw
+}
+
+// RowsLeftOut is what a load left out of its tables' rows.
+type RowsLeftOut struct {
+	// Count is Mappings' in all.
+	Count uint64
+	// Mappings are those that left any out, the most first.
+	Mappings []MappingRowsLeftOut
+}
+
+// MappingRowsLeftOut is the rows, or parts of rows, one mapping left out, with
+// why for a few of them, each naming its row.
+type MappingRowsLeftOut struct {
+	Mapping  string
+	Count    uint64
+	Examples []string
+}
+
+// maxRowsLeftOutExamples is how many reasons a mapping's rows left out carry.
+const maxRowsLeftOutExamples = 3
+
+// LoadRowsLeftOut is what the report of a load's newest load job says of the
+// rows the load left out; nil until its Ingest ended, and when the report
+// doesn't count them.
+func LoadRowsLeftOut(jobReport json.RawMessage) *RowsLeftOut {
+	rows := IngestRowErrors(jobReport)
+	if rows == nil {
+		return nil
+	}
+	out := &RowsLeftOut{}
+	for _, e := range rows.RowErrors {
+		out.Count += e.Count
+		i := slices.IndexFunc(out.Mappings, func(m MappingRowsLeftOut) bool { return m.Mapping == e.Mapping })
+		if i < 0 {
+			i, out.Mappings = len(out.Mappings), append(out.Mappings, MappingRowsLeftOut{Mapping: e.Mapping})
+		}
+		m := &out.Mappings[i]
+		m.Count += e.Count
+		m.Examples = append(m.Examples, cutRowErrors(e.Examples, maxRowsLeftOutExamples-len(m.Examples))...)
+	}
+	slices.SortStableFunc(out.Mappings, func(a, b MappingRowsLeftOut) int { return cmp.Compare(b.Count, a.Count) })
+	return out
 }
 
 // AuditOutcome is how an Audit ended.

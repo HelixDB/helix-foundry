@@ -1531,7 +1531,10 @@ export function ConnectionForm({
               </label>
               {(
                 [
-                  ["orderCosts", "Order discounts, fees and refunds"],
+                  [
+                    "orderCosts",
+                    "Order discounts, fees, refunds and cost of goods",
+                  ],
                   ["adBids", "Ad and ad set bids"],
                   ["reports", "Marketing and sales reports"],
                 ] as const

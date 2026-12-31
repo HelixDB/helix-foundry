@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import { isSlackPermalink } from "@/shared/slack-permalink";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
+import { queueAutomationTurn } from "../../mock/routes/agent";
 import {
   handleSlackPage,
   searchSlackAs,
@@ -338,6 +339,41 @@ describe("a member's Slack sign-in", () => {
 });
 
 describe("the mock's Slack search", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it("is Founder's in a chat, and not in an agent's run's thread, its owner's own message there neither", async () => {
+    vi.useFakeTimers();
+    const later = () => vi.setSystemTime(Date.now() + 60_000);
+    const A = "/v1/workspaces/ws_acme/foundry/agent";
+    const ask = async (threadId?: string) => {
+      const sent = await call("POST", `${A}/turns`, {
+        text: "Search my Slack for the Globex renewal",
+        clientToken: `t-${threadId || "chat"}`,
+        ...(threadId && { threadId }),
+      });
+      expect(sent.status).toBe(200);
+      later();
+      const { events } = (
+        await call("GET", `${A}/turns/${sent.body.turn.id}/events?afterSeq=0`)
+      ).body;
+      return (events as { eventJson: string }[]).some(
+        (e) => JSON.parse(e.eventJson).name === "helix_foundry_slack_search",
+      );
+    };
+    expect(await ask()).toBe(true);
+    const { threadId } = queueAutomationTurn({
+      workspaceId: "ws_acme",
+      userId: "usr_ada",
+      threadId: "",
+      title: "Nightly summary",
+      instruction: "Say how many ontologies there are",
+      allow: [],
+      use: () => undefined,
+    });
+    later();
+    expect(await ask(threadId)).toBe(false);
+  });
+
   beforeEach(async () => {
     knobs.slackUserSearch = true;
     await installAcme();

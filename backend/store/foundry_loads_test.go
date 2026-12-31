@@ -1100,6 +1100,43 @@ func TestFoundryLoadIngestViolations(t *testing.T) {
 	assert.Zero(t, *violations())
 }
 
+// The report an update carries is the job's from then on, for the attempt
+// after a worker killed before it ended: an update or an end without one
+// keeps it, and another worker's writes nothing.
+func TestUpdateFoundryGraphJobReport(t *testing.T) {
+	ctx := context.Background()
+	f := newFoundryFixture(t, "UJR")
+	f.load(t, "UJR")
+	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+	require.NoError(t, err)
+	report := func() string {
+		t.Helper()
+		got, err := f.db.GetFoundryGraphJob(ctx, f.ontology.ID, job.ID)
+		require.NoError(t, err)
+		return string(got.Report)
+	}
+	require.Empty(t, report())
+	update := model.FoundryGraphJobUpdate{Phase: model.FoundryGraphJobDocuments, Report: json.RawMessage(`{"ingest":{"status":"done"}}`)}
+	assert.ErrorIs(t, f.db.UpdateFoundryGraphJob(ctx, job.ID, "w2", update), store.ErrNotFound)
+	require.Empty(t, report(), "another worker's attempt writes nothing")
+	require.Equal(t, model.FoundryGraphJobProvisioning, f.liveJob(t).Phase)
+
+	require.NoError(t, f.db.UpdateFoundryGraphJob(ctx, job.ID, "w1", update))
+	assert.JSONEq(t, `{"ingest":{"status":"done"}}`, report())
+	update.Report = nil
+	update.Progress.DocumentsDone = 1
+	require.NoError(t, f.db.UpdateFoundryGraphJob(ctx, job.ID, "w1", update))
+	assert.JSONEq(t, `{"ingest":{"status":"done"}}`, report())
+
+	// The worker is killed: the next claim hands it on.
+	require.NoError(t, f.db.RenewFoundryGraphJobLease(ctx, job.ID, "w1", -time.Second))
+	again, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, job.ID, again.ID)
+	assert.Equal(t, model.FoundryGraphJobDocuments, again.Phase)
+	assert.JSONEq(t, `{"ingest":{"status":"done"}}`, string(again.Report))
+}
+
 // What a load made of its documents is counted by the set each joined it
 // with: what a model read, what no route of its version reads, what failed,
 // repeats another or still waits, and what the read ones wrote. A caller

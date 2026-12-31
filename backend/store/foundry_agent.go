@@ -659,10 +659,12 @@ func decodeFoundryThreadPage(token string) (foundryThreadPage, error) {
 
 // MarkFoundryAgentThreadSlackSearched records that a turn of the thread
 // searched Slack as its person, for good (model.FoundryAgentThread
-// .SlackSearched); marking it again changes nothing. A thread the workspace
-// hasn't is ErrNotFound.
+// .SlackSearched); marking it again changes nothing. ErrNotFound, and
+// nothing may be searched, for a thread the workspace hasn't or an
+// automation run's.
 func (s *mysqlDB) MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error {
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_agent_threads SET slack_searched=TRUE WHERE id=? AND workspace_id=?`, id, workspaceID)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_agent_threads SET slack_searched=TRUE WHERE id=? AND workspace_id=? AND kind=?`,
+		id, workspaceID, string(model.FoundryAgentThreadChat))
 }
 
 // RecordFoundryAgentThreadGrants records what a turn of the thread runs

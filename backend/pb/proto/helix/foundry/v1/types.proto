@@ -2857,6 +2857,31 @@ message FoundryLoad {
   // are still there, the month's budget, the ontology's live job). False for a
   // grantee.
   bool continuable = 21;
+  // What its tables' rows left out as it was written, however many attempts
+  // that took; an update in place doesn't change it. Unset until its tables
+  // are in, and when their rows weren't counted. Only GetFoundryLoad fills
+  // it, and never for a grantee.
+  FoundryLoadRowsLeftOut rows_left_out = 22;
+}
+
+// FoundryLoadRowsLeftOut is the rows, or parts of rows, a load couldn't
+// write: a key another row has, a value that doesn't fit its property, a
+// lookup that finds nothing.
+message FoundryLoadRowsLeftOut {
+  // All of mappings': 0 when every row was written whole.
+  uint64 count = 1;
+  // Each table mapping that left any out, the most first.
+  repeated FoundryMappingRowsLeftOut mappings = 2;
+}
+
+message FoundryMappingRowsLeftOut {
+  // The mapping, as the version's mappings.toml names it.
+  string mapping = 1;
+  uint64 count = 2;
+  // Why, for at most 3 of them, each naming its row, in the ontology
+  // agent's words. None for People enrichment's profiles, nor for a caller
+  // who can't query the ontology's database.
+  repeated string examples = 3;
 }
 
 // FoundryLoadConnector is how fresh one connector behind a load's tables is:

@@ -399,7 +399,9 @@ type memStore struct {
 	extractions map[string]*model.FoundryDocumentExtraction
 	kept        map[string]bool
 	recordErr   error
-	renewErr    error
+	// reportErrs is how many updates that carry a report fail.
+	reportErrs int
+	renewErr   error
 	// renewHangs makes each renewal wait for its context, as a database that
 	// stopped answering does.
 	renewHangs bool
@@ -1052,6 +1054,10 @@ func (s *memStore) UpdateFoundryGraphJob(_ context.Context, _, _ string, update 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.updates = append(s.updates, update)
+	if update.Report != nil && s.reportErrs > 0 {
+		s.reportErrs--
+		return errors.New("lost connection")
+	}
 	return nil
 }
 
@@ -1523,8 +1529,37 @@ func TestLoad(t *testing.T) {
 				t.Fatalf("update %d at %s records %v violations, want 2 on every update past Ingest and none before", i, u.Phase, u.IngestViolations)
 			}
 		}
+		// The first update past Ingest also records the ingest's result, once:
+		// a worker killed after it leaves the next attempt, which never runs
+		// Ingest again, the rows it left out to report.
+		var reports []model.FoundryGraphJobUpdate
+		for _, u := range h.store.updates {
+			if u.Report != nil {
+				reports = append(reports, u)
+			}
+		}
+		if len(reports) != 1 || reports[0].Phase == model.FoundryGraphJobIngest || gjson(t, string(reports[0].Report), "ingest") == "" {
+			t.Fatalf("updates recorded %d reports: %+v", len(reports), reports)
+		}
 		if _, err := os.Stat(filepath.Join(h.workDir, "jobs", "job-1")); !os.IsNotExist(err) {
 			t.Fatalf("the job's files outlived it: %v", err)
+		}
+	})
+
+	t.Run("records the tables' result with the next update when one fails", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.reportErrs = 1
+		if outcome := h.run(t, loadJob()); outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		var reports int
+		for _, u := range h.store.updates {
+			if u.Report != nil {
+				reports++
+			}
+		}
+		if reports != 2 {
+			t.Fatalf("%d updates carried the report, want the one that failed and the next", reports)
 		}
 	})
 
