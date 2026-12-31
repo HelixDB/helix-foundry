@@ -58,11 +58,12 @@ const (
 	googleTokenMargin = 5 * time.Minute
 	// googleExportTimeout bounds one export, which Drive makes of up to
 	// 10 MB as it is asked, slower than a page of a list, and one download
-	// of a transcript.
+	// of a file.
 	googleExportTimeout = 2 * time.Minute
-	// googleExportFailures is how many Docs, transcripts and PDFs in a row
-	// Drive may fail to export or download, each skipped, before the read
-	// fails: that many is Drive failing, not the files.
+	// googleExportFailures is how many files in a row, but Sheets and
+	// presentations (googleExporter), Drive may fail to export or download,
+	// each skipped, before the read fails: that many is Drive failing, not
+	// the files.
 	googleExportFailures = 3
 	// googleTranscriptType is the type Drive gives a WebVTT file.
 	googleTranscriptType = "text/vtt"
@@ -323,11 +324,11 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 }
 
 // Streams are the Docs, the transcripts, the PDFs, in one set or one per
-// folder (pdfStreams), and the office files, always.
+// folder (pdfStreams), the office files, and the Slides and text files, always.
 func (k *googleKind) Streams(src Source) []Stream {
 	var s GoogleSettings
 	_ = json.Unmarshal(orEmpty(src.Settings), &s) // Prepare stored them
-	return slices.Concat([]Stream{googleDocsStream, googleTranscriptsStream}, s.pdfStreams(), []Stream{googleOfficeStream})
+	return slices.Concat([]Stream{googleDocsStream, googleTranscriptsStream}, s.pdfStreams(), []Stream{googleOfficeStream, googleTextStream})
 }
 
 // Discover exchanges the key for each API's token and lists one item of
@@ -696,12 +697,12 @@ func (c *googleClient) tokenRefusal(api googleAPI, answer *oauth2.RetrieveError)
 // sync retries rather than failing for good; a request Google gave no answer
 // to is refused as errUnreachable.
 func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, target string) (int, []byte, error) {
-	return c.getRetrying(ctx, hc, api, target, maxRetries)
+	return c.getRetrying(ctx, hc, api, target, maxRetries, maxPageBytes)
 }
 
 // getRetrying is get, trying a 5xx or a dropped connection again at most
-// serverRetries times.
-func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int) (int, []byte, error) {
+// serverRetries times and reading at most limit bytes of the answer.
+func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api googleAPI, target string, serverRetries int, limit int64) (int, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
@@ -722,7 +723,7 @@ func (c *googleClient) getRetrying(ctx context.Context, hc *http.Client, api goo
 				return 0, nil, nil, err
 			}
 			defer res.Body.Close()
-			body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+			body, err := io.ReadAll(io.LimitReader(res.Body, limit))
 			return res.StatusCode, res.Header, body, err
 		}()
 		switch {
@@ -969,13 +970,14 @@ func (c *googleClient) users(ctx context.Context, w RowWriter) error {
 
 // googleDoc is a listed file that is a document of stream: a Google Doc
 // (googleDocsStream), a transcript (googleTranscriptsStream) or a PDF
-// (googlePDFsStream, or its folder's: place). It is what the document is made
-// of besides the file's bytes, the time that orders it, and its version. A
-// withheld file is one its owner keeps viewers from downloading, and so
-// exporting, a transcript over googleTranscriptMaxBytes, a PDF listed with no
-// size or over googlePDFMaxBytes, or, in a change read, a file the
-// Transcripts or PDFs stream holds that is no longer of its kind
-// (googleNotOfStream): it can't be a document, and has no time.
+// (googlePDFsStream, or its folder's: place), an office file
+// (googleOfficeStream), or a Slides or text file (googleTextStream). It is
+// what the document is made of besides the file's bytes, the time that orders
+// it, and its version. A withheld file is one its owner keeps viewers from
+// downloading, and so exporting, a transcript over googleTranscriptMaxBytes, a
+// PDF listed with no size or over googlePDFMaxBytes, or, in a change read, a
+// file a stream holds that is no longer of its kind (googleNotOfStream): it
+// can't be a document, and has no time.
 type googleDoc struct {
 	stream                         string
 	id, name, owner, link, version string
@@ -985,10 +987,9 @@ type googleDoc struct {
 	withheld                       bool
 }
 
-// googleNotOfStream is the version a change read gives a file the
-// Transcripts or PDFs stream holds that is no transcript or PDF now,
-// withheld so that it loses its document: no document's version
-// (googleFile's, from 1|).
+// googleNotOfStream is the version a change read gives a file a stream
+// holds that is another's, or no document, now, withheld so that it loses
+// its document: no document's version (googleFile's, from 1|).
 const googleNotOfStream = "0|not-of-stream"
 
 // googleTranscript reports a listed file that is a WebVTT transcript:
@@ -1009,7 +1010,7 @@ func googleOffice(f map[string]any) bool {
 }
 
 // googleFile is a listed file's row, with the folder_path of its folders
-// (googlePaths), and, for a Doc, a transcript or a PDF, its document's
+// (googlePaths), and, for a file of a stream (googleDoc), its document's
 // parts; nil for any other file. One the user may download must be listed
 // with its modifiedTime, which orders its document. md5_checksum is Drive's
 // MD5 of the file's bytes, which Drive keeps for files with content of
@@ -1047,6 +1048,8 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 		doc.stream = googleTranscriptsStream.Name
 	case googleOffice(f):
 		doc.stream = googleOfficeStream.Name
+	case googleTextTypes[fmt.Sprint(f["mimeType"])]:
+		doc.stream = googleTextStream.Name
 	default:
 		return row, nil, nil
 	}
@@ -1083,7 +1086,7 @@ func googleFile(id string, f map[string]any, folderPath any) (map[string]any, *g
 	modified, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
 		what := map[string]string{googleDocsStream.Name: "Doc", googleTranscriptsStream.Name: "transcript", googlePDFsStream.Name: "PDF",
-			googleOfficeStream.Name: "file"}[doc.stream]
+			googleOfficeStream.Name: "file", googleTextStream.Name: "file"}[doc.stream]
 		return row, nil, fmt.Errorf("google /drive/v3/files: %s %s is listed without its modifiedTime", what, id)
 	}
 	doc.modified = modified
@@ -1300,20 +1303,20 @@ func (c *googleClient) drives(ctx context.Context) ([]string, error) {
 	return drives, err
 }
 
-// googleExporter offers a read's Docs, transcripts and PDFs to their
-// documents, exports the Docs they want (export) and downloads the
-// transcripts and PDFs (download): an unchanged one costs nothing. One
+// googleExporter offers a read's files to their documents, exports the
+// Docs they want (export), the Sheets and presentations (exportConverted),
+// and downloads the others (download): an unchanged one costs nothing. One
 // Drive refuses to export or download now is dropped, as is a .vtt file
 // that holds no WebVTT. One Drive fails to give is skipped and counted,
 // keeping what the stream holds of it until a later sync gets it, unless
-// googleExportFailures fail in a row. A Sheet doesn't count toward those:
-// Drive makes an Excel file of it as it is asked, and some Sheets it never
+// googleExportFailures fail in a row. A Sheet or a presentation doesn't
+// count toward those: Drive converts it as it is asked, and some it never
 // manages, which must not fail every sync. stalled bounds what those cost.
 type googleExporter struct {
 	c       *googleClient
 	docs    DocumentWriter
 	failed  int           // in a row
-	stalled time.Duration // spent on Sheets Drive failed to export
+	stalled time.Duration // spent on Sheets and presentations Drive failed to export
 }
 
 // errNotTranscript is a .vtt file whose bytes are no WebVTT.
@@ -1330,19 +1333,22 @@ func (e *googleExporter) offer(ctx context.Context, doc googleDoc) error {
 		read = e.transcriptText
 	case googleOfficeStream.Name:
 		read = e.officeText
+	case googleTextStream.Name:
+		read = e.textText
 	}
 	if doc.mimeType == googlePDFType {
 		// The file as Drive holds it: the syncer drops one over its cap.
 		read = func(ctx context.Context, doc googleDoc) ([]byte, error) { return e.c.download(ctx, doc.id) }
 	}
-	if doc.mimeType == googleSheetType && e.stalled >= googleSheetGivenUp {
+	converted := doc.mimeType == googleSheetType || doc.mimeType == googleSlidesType
+	if converted && e.stalled >= googleSheetGivenUp {
 		googleDocsSkipped.Inc()
 		return e.docs.Missed(doc.stream, doc.id, MissSkipped)
 	}
 	start := time.Now()
 	text, err := read(ctx, doc)
 	if errors.Is(err, errUnreachable) {
-		if doc.mimeType == googleSheetType {
+		if converted {
 			e.stalled += time.Since(start)
 		} else if e.failed++; e.failed == googleExportFailures {
 			return err
@@ -1407,8 +1413,13 @@ func (e *googleExporter) transcriptText(ctx context.Context, doc googleDoc) ([]b
 // listing), and errUnreachable when Drive gave no answer, or a server error
 // after the retries; any other fails the read.
 func (c *googleClient) download(ctx context.Context, id string) ([]byte, error) {
+	return c.downloadUpTo(ctx, id, maxPageBytes)
+}
+
+// downloadUpTo is download, reading at most limit bytes of the file.
+func (c *googleClient) downloadUpTo(ctx context.Context, id string, limit int64) ([]byte, error) {
 	target := "/drive/v3/files/" + url.PathEscape(id) + "?" + url.Values{"alt": {"media"}, "supportsAllDrives": {"true"}}.Encode()
-	status, body, err := c.get(ctx, c.exports, googleDrive, target)
+	status, body, err := c.getRetrying(ctx, c.exports, googleDrive, target, maxRetries, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1418,20 +1429,21 @@ func (c *googleClient) download(ctx context.Context, id string) ([]byte, error) 
 	return body, nil
 }
 
-// errExportTooLarge is a Sheet whose export is over Drive's limit.
+// errExportTooLarge is a Sheet or presentation whose export is over Drive's
+// limit.
 var errExportTooLarge = errors.New("google: the export is over Drive's limit")
 
-// exportSheet is Sheet id as an Excel file, every sheet of it. hurried asks
-// once and briefly.
-func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool) ([]byte, error) {
+// exportConverted is Sheet or presentation id as Drive converts it to
+// mediaType. hurried asks once and briefly.
+func (c *googleClient) exportConverted(ctx context.Context, id, mediaType string, hurried bool) ([]byte, error) {
 	hc, retries := c.exports, googleSheetRetries
 	if hurried {
 		brief := *c.exports
 		brief.Timeout = googleSheetHurriedTimeout
 		hc, retries = &brief, 0
 	}
-	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {googleExcelType}}.Encode()
-	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries)
+	target := "/drive/v3/files/" + url.PathEscape(id) + "/export?" + url.Values{"mimeType": {mediaType}}.Encode()
+	status, body, err := c.getRetrying(ctx, hc, googleDrive, target, retries, maxPageBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -1439,6 +1451,12 @@ func (c *googleClient) exportSheet(ctx context.Context, id string, hurried bool)
 		return nil, errExportTooLarge
 	}
 	return body, c.status(status, body, googleDrive, target)
+}
+
+// googlePlainExport is the text of an export: a plain text one starts with a
+// byte order mark, and ends its lines with CRLF.
+func googlePlainExport(body []byte) string {
+	return strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
 }
 
 // export is Doc id's text as Drive exports it as mediaType, under
@@ -1464,8 +1482,7 @@ func (c *googleClient) export(ctx context.Context, id, mediaType string) (string
 	if err := c.status(status, body, googleDrive, target); err != nil {
 		return "", err
 	}
-	// A plain text export starts with a byte order mark, and ends its lines with CRLF.
-	text := strings.ReplaceAll(strings.TrimPrefix(strings.ToValidUTF8(string(body), "\uFFFD"), "\uFEFF"), "\r\n", "\n")
+	text := googlePlainExport(body)
 	if mediaType != "text/markdown" {
 		return text, nil
 	}

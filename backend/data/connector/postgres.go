@@ -391,7 +391,7 @@ func pgLongReads(ctx context.Context, tx pgx.Tx) error {
 
 // pgRowJSON is how every read encodes a row of the table aliased t, so a row
 // a change read writes has the bytes a full read gives it.
-const pgRowJSON = "row_to_json(t)::text"
+const pgRowJSON = "row_to_json(t.*)::text"
 
 // pgSnapshotRE is the shape of an exported snapshot's name, which SET
 // TRANSACTION SNAPSHOT takes only as a literal.

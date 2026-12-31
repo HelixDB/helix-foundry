@@ -41,7 +41,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
-		columns: map[string][]connector.Column{}, full: reconcile, asked: map[string]*askedDays{}}
+		columns: map[string][]connector.Column{}, full: reconcile, asked: map[string]*askedDays{}, gaps: map[string][]connector.ReadGap{}}
 	defer w.close()
 	next, err := reader.Changes(ctx, r.src, follow, cursor, w)
 	if r.docs.err != nil {
@@ -85,6 +85,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		if err != nil {
 			return nil, err
 		}
+		r.setGaps(table.Name, w.gaps[table.Name]) // a full read below says its own instead
 	}
 	if err := r.readTables(ctx, r.src, full, followed); err != nil {
 		return nil, err
@@ -131,7 +132,7 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 		}
 	}
 	w := &changeSets{DocumentWriter: r.docs, progress: r.progress, dir: r.s.TempDir, sets: map[string]*snapshot.ChangeSet{}, resets: map[string]bool{},
-		columns: map[string][]connector.Column{}, asked: map[string]*askedDays{}}
+		columns: map[string][]connector.Column{}, asked: map[string]*askedDays{}, gaps: map[string][]connector.ReadGap{}}
 	defer w.close()
 	if err := reader.Window(ctx, r.src, read, from, to, w); err != nil {
 		return r.result(res), classify(err)
@@ -163,8 +164,8 @@ func (r *run) readWindow(ctx context.Context, tables []connector.Table, plan *fo
 }
 
 // changeSets is the ChangeWriter one change read fills: a spooled set per
-// table, the columns the read declared for it, the days it asked for, and
-// the attempt's documents.
+// table, the columns the read declared for it, the days it asked for, those
+// it got nothing about, and the attempt's documents.
 // The first spool error stops further writes and fails the read.
 type changeSets struct {
 	connector.DocumentWriter
@@ -175,6 +176,7 @@ type changeSets struct {
 	resets   map[string]bool
 	columns  map[string][]connector.Column
 	asked    map[string]*askedDays
+	gaps     map[string][]connector.ReadGap
 	// full are the tables the sync reads in full after the change read.
 	full map[string]bool
 	err  error
@@ -236,6 +238,10 @@ func (c *changeSets) Columns(table string, columns []connector.Column) {
 
 func (c *changeSets) Covers(table string, from, through time.Time) {
 	c.asked[table] = &askedDays{from: from, through: through}
+}
+
+func (c *changeSets) ChangeGap(table string, gap connector.ReadGap) {
+	c.gaps[table] = append(c.gaps[table], gap)
 }
 
 // coverage is what is known of table's days once the changes are in.

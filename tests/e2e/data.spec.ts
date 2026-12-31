@@ -2991,7 +2991,7 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
   await expect(ledger).not.toBeChecked();
   await ledger.check();
   await form.getByLabel("Months of monthly reports (optional)").fill("2");
-  await refreshToken.fill(token("e2eAmazonToken"));
+  await refreshToken.fill(token("nodataE2eAmazonToken"));
   await test();
   await form.getByRole("button", { name: /^Connect and sync/ }).click();
 
@@ -3005,9 +3005,16 @@ test("connects an Amazon seller with a private app's credentials, keeping the pa
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
+  // Amazon cancelled a report: the sync succeeds and says for which days.
+  await page.getByText("Some periods not read").click();
+  const details = page.getByRole("dialog", { name: "Sync details" });
+  await expect(details).toContainText("Periods not read");
+  await expect(details).toContainText(
+    "fba_returns: Amazon cancelled the report, as it does when it has no data (2026-11-02 to 2026-12-01)",
+  );
   for (const body of bodies) {
     expect(body).not.toContain("e2eAmazonSecret");
-    expect(body).not.toContain("e2eAmazonToken");
+    expect(body).not.toContain("nodataE2eAmazonToken");
   }
 });
 

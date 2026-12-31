@@ -1344,10 +1344,10 @@ export function ConnectionForm({
                   Only these Drive folders
                   <small>
                     Reads the files in the folders you name and every folder
-                    under them, and only their Docs, Sheets, Office files,
-                    transcripts and PDFs. Leave it off to read every file{" "}
-                    {noKey ? "you" : "that user"} can open. Calendar and the
-                    Directory are read either way.
+                    under them, and only their Docs, Sheets, Slides, Office and
+                    text files, transcripts and PDFs. Leave it off to read every
+                    file {noKey ? "you" : "that user"} can open. Calendar and
+                    the Directory are read either way.
                   </small>
                 </span>
               </label>
@@ -1531,8 +1531,9 @@ export function ConnectionForm({
               </label>
               {(
                 [
-                  ["orderCosts", "Order discounts and fees"],
+                  ["orderCosts", "Order discounts, fees and refunds"],
                   ["adBids", "Ad and ad set bids"],
+                  ["reports", "Marketing and sales reports"],
                 ] as const
               ).map(([key, label]) => (
                 <label className="checkbox" key={key}>

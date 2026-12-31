@@ -153,7 +153,7 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 // month, each key once.
 func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.Time, write func(map[string]any) error) error {
 	dedupe, ids, specs := amazonDedupe(t.key, write), r.ids(), r.streamSpecs(t, from, now)
-	return r.client.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
+	return r.reports(ctx, specs, func(spec amazonReportSpec, row map[string]any) error {
 		dated := spec.Start
 		if spec.Type == amazonLedger {
 			day, ok := amazonLedgerDay(amazonString(row["date"]))
@@ -192,7 +192,8 @@ func (r *amazonRead) stream(ctx context.Context, t amazonTable, from, now time.T
 //   - after its last day, Amazon has yet to publish it, often for two or
 //     three days: a later read gets it;
 //   - between two of its days, the answer is incomplete. The table fails
-//     alone and keeps what it held, and is read again.
+//     alone and keeps what it held, and is read again, unless the day is of
+//     a month Amazon gave no report for, which keeps its stored days.
 func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w RowWriter) error {
 	if err := keepUnwritten(w); err != nil {
 		return err
@@ -212,8 +213,9 @@ func (r *amazonRead) ledger(ctx context.Context, t amazonTable, now time.Time, w
 	}
 	days := slices.Sorted(maps.Keys(given))
 	first, _ := time.Parse(time.DateOnly, days[0]) // written by stream
-	for i, day := range days {
-		if want := first.AddDate(0, 0, i).Format(time.DateOnly); day != want {
+	for day := first; day.Format(time.DateOnly) < days[len(days)-1]; day = day.AddDate(0, 0, 1) {
+		unread := slices.ContainsFunc(r.unread, func(s amazonReportSpec) bool { return s.touches(day) && day.Before(s.End) })
+		if want := day.Format(time.DateOnly); !given[want] && !unread {
 			return tableAlone(ctx, t.name, refused(nil, "Amazon's inventory ledger skips %s, though it gives days before and after; Helix will read it again", want))
 		}
 	}
