@@ -145,6 +145,29 @@ func TestHowASendEnds(t *testing.T) {
 	}
 }
 
+// A server that refuses to be told a call is off says nothing of the call: a
+// send given up on may have gone, and a draft may have been made.
+func TestACallGivenUpOnIsNotRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []int{400, 401, 403, 404, 429} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			g, m, d := mailbox(t, gmail.WithTimeout(300*time.Millisecond))
+			g.NotifyStatus = status
+			id, _, err := d.Create(ctx, renewalReply, nil)
+			require.NoError(t, err)
+			m.Fail("send_message", gmailtest.Fault{Lost: gmailtest.Answer{Hang: true}})
+			_, _, err = d.Send(ctx, id, nil)
+			assert.Equal(t, gmail.ErrNotKnown, err)
+
+			g, m, d = mailbox(t, gmail.WithTimeout(300*time.Millisecond))
+			g.NotifyStatus = status
+			m.Fail("create_draft", gmailtest.Fault{Lost: gmailtest.Answer{Hang: true}})
+			_, _, err = d.Create(ctx, renewalReply, nil)
+			assert.Equal(t, gmail.Error{Kind: gmail.KindUnavailable}, err)
+		})
+	}
+}
+
 // What went wrong before anything was sent is an error of its kind, and no
 // call is made again.
 func TestDraftCallsFailOnce(t *testing.T) {

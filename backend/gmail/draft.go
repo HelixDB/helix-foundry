@@ -212,7 +212,7 @@ func (d *Drafts) call(ctx context.Context, tool Tool, args map[string]any, answe
 	switch {
 	case answer != nil && answer.Denies():
 		return nil, ErrDenied
-	case errors.As(err, &refused) && refused.Code == jsonrpc.CodeInvalidParams && d.wire.status.Load() == 0:
+	case errors.As(err, &refused) && refused.Code == jsonrpc.CodeInvalidParams && d.wire.status.Load() == 0 && ctx.Err() == nil:
 		return nil, Error{Kind: KindRejected, Status: http.StatusBadRequest}
 	case err != nil:
 		return nil, d.wire.classify(err)

@@ -430,6 +430,10 @@ func (g *guard) classify(err error) Error {
 	var refused *jsonrpc.Error
 	status := int(g.status.Load())
 	switch {
+	// The SDK then tells the server the call is off, whose answer to that is
+	// the status by now: it says nothing of the call.
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return Error{Kind: KindUnavailable}
 	case g.tooLarge.Load():
 		return Error{Kind: KindTooLarge}
 	case g.unreached.Load():
@@ -440,8 +444,6 @@ func (g *guard) classify(err error) Error {
 		return ofStatus(status)
 	case refused != nil:
 		return Error{Kind: KindRejected}
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return Error{Kind: KindUnavailable}
 	}
 	var own Error
 	if errors.As(err, &own) {

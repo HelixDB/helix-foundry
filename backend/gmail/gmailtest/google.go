@@ -79,6 +79,9 @@ type Google struct {
 	// Protocol, when set, is the only MCP version the server speaks: one
 	// below AskingProtocol has no server/discover, and can't ask.
 	Protocol string
+	// NotifyStatus answers every notification, a call given up on among them,
+	// when set.
+	NotifyStatus int
 	// Tool answers a call of the Gmail MCP server's tool: a tools/call
 	// result, an Answer, or Asks.
 	Tool func(name string, args map[string]any) any
@@ -156,9 +159,11 @@ func Question(message, title, state string, choices ...string) map[string]any {
 }
 
 // Answer is an HTTP answer of the MCP server's own, or, with Code, a
-// JSON-RPC error, or, with Drop, a connection closed without one.
+// JSON-RPC error, or, with Drop, a connection closed without one, or, with
+// Hang, one that begins and never goes on until its client leaves.
 type Answer struct {
 	Drop    bool
+	Hang    bool
 	Status  int
 	Body    string
 	Code    int
@@ -277,7 +282,7 @@ func (g *Google) token(w http.ResponseWriter, r *http.Request) {
 	if r.Form.Get("grant_type") == "refresh_token" {
 		for subject, held := range g.refresh {
 			if held == r.Form.Get("refresh_token") {
-				answer(w, http.StatusOK, map[string]any{"access_token": "access-" + subject, "token_type": "Bearer", "expires_in": 3599})
+				answer(w, http.StatusOK, map[string]any{"access_token": "access-" + subject, "token_type": "Bearer", "expires_in": 3599, "scope": g.scopes[subject]})
 				return
 			}
 		}
@@ -386,7 +391,7 @@ func (g *Google) mcp(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	switch {
 	case len(req.ID) == 0:
-		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(cmp.Or(g.NotifyStatus, http.StatusAccepted))
 	case req.Method == "server/discover" && protocol >= AskingProtocol:
 		reply(map[string]any{"resultType": "complete", "supportedVersions": []string{protocol}, "capabilities": map[string]any{"tools": map[string]any{}},
 			"ttlMs": 0, "cacheScope": "private"})
@@ -411,6 +416,11 @@ func (g *Google) mcp(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case own.Drop:
 			panic(http.ErrAbortHandler)
+		case own.Hang:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
 		case !ok:
 			reply(result)
 		case own.Code != 0:
