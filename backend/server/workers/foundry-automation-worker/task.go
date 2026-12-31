@@ -81,11 +81,11 @@ const (
 	// actionTimeout bounds one action step's call; a run's lease, renewed
 	// before each step, outlasts it (config.MinAutomationLease).
 	actionTimeout = config.AutomationActionTimeout
-	// syncWait and loadWait bound how long an action step waits for the sync
-	// or the load it started to end: a load may take hours, a sync seldom
-	// more than minutes. The run is handed back between reads, so no lease
-	// is held meanwhile; it reads again after a tenth of the time the work has
-	// taken so far, between foundry.automations.step_wait and jobPollMax.
+	// syncWait is the fallback bound on how long a sync_connector step waits
+	// when foundry.sync.timeout is unset; loadWait bounds create_load. The run
+	// is handed back between reads, so no lease is held meanwhile; it reads
+	// again after a tenth of the time the work has taken so far, between
+	// foundry.automations.step_wait and jobPollMax.
 	syncWait   = time.Hour
 	loadWait   = 6 * time.Hour
 	jobPollMax = time.Minute
@@ -156,7 +156,10 @@ type Task struct {
 	email bool
 	// assess is whether a run's end queues its workflow runs' assessments
 	// (foundry.workflows.assess.enabled).
-	assess   bool
+	assess bool
+	// syncWait bounds how long a sync_connector step waits for its sync
+	// (foundry.sync.timeout, falling back to syncWait when unset).
+	syncWait time.Duration
 	workerID string
 	now      func() time.Time
 	worker   kit.Worker
@@ -167,7 +170,7 @@ type Task struct {
 func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Automations
 	t := &Task{deps: d, cfg: cfg, sessions: d.Sessions, assistant: d.Cfg.Foundry.Agent.Enabled, email: d.Cfg.Host.SendsMail(),
-		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, workerID: id.NewWorkerID(), now: time.Now}
+		assess: d.Cfg.Foundry.Workflows.Assess.Enabled, syncWait: d.Cfg.Foundry.Sync.Timeout, workerID: id.NewWorkerID(), now: time.Now}
 	if !cfg.Enabled {
 		return t, nil
 	}
@@ -905,7 +908,8 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		case model.ConnectorSyncCancelled:
 			return 0, t.fail(ctx, st, nodeID, "Its sync was cancelled.")
 		}
-		return pending("sync", sync.CreatedAt, syncWait, "an hour")
+		limit := t.syncWaitLimit()
+		return pending("sync", sync.CreatedAt, limit, formatWait(limit))
 	case automation.CreateLoad:
 		load, err := t.db.GetFoundryLoad(ctx, a.OntologyID, jobID)
 		switch {
@@ -936,6 +940,28 @@ func (t *Task) waitJob(ctx context.Context, st *runState, nodeID, jobID string) 
 		return 0, t.fail(ctx, st, nodeID, "Its load was deleted before the step saw it end.")
 	}
 	return 0, fmt.Errorf("%w: step %s waits for work its action doesn't start", errBroken, nodeID)
+}
+
+func (t *Task) syncWaitLimit() time.Duration {
+	if t.syncWait > 0 {
+		return t.syncWait
+	}
+	return syncWait
+}
+
+func formatWait(d time.Duration) string {
+	switch {
+	case d == time.Hour:
+		return "an hour"
+	case d > time.Hour && d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", d/time.Hour)
+	case d == time.Minute:
+		return "a minute"
+	case d > time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	default:
+		return d.String()
+	}
 }
 
 // reported is a turn's step's output: its newest report, else its last words;

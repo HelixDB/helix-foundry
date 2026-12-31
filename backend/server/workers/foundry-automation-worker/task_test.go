@@ -509,11 +509,12 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	db, acts := newStore(), &actions{}
 	host := &sessions{service: (&integration.Service{Actions: acts, Confirmations: &confirmations{}}).ForAgent()}
-	cfg := config.Defaults().Foundry.Automations
+	defaults := config.Defaults().Foundry
+	cfg := defaults.Automations
 	cfg.Enabled = true
 	now := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
 	db.now = now
-	return fixture{task: &Task{cfg: cfg, db: db, sessions: host, assistant: true, email: true, workerID: "w1", now: func() time.Time { return now }},
+	return fixture{task: &Task{cfg: cfg, syncWait: defaults.Sync.Timeout, db: db, sessions: host, assistant: true, email: true, workerID: "w1", now: func() time.Time { return now }},
 		db: db, actions: acts, host: host}
 }
 
