@@ -714,6 +714,13 @@ function advance(s: StoredSync) {
     ? "CONNECTOR_SYNC_STATUS_FAILED"
     : "CONNECTOR_SYNC_STATUS_SUCCEEDED";
   if (partial) s.error = partial.error;
+  // The periods its source gave nothing about, as the syncer's gapLines say.
+  else if (
+    c.kind === "amazon_seller" &&
+    amazonSecretPair(c.source.secret).refreshToken.includes("nodata")
+  )
+    s.error =
+      "fba_returns: Amazon cancelled the report, as it does when it has no data (2026-11-02 to 2026-12-01)";
   // A sync drops the tables it did not write, but those that failed alone.
   const kept = (partial?.failed ?? []).flatMap((name) => held?.get(name) ?? []),
     fresh = synced.map(

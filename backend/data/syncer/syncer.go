@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -140,6 +141,10 @@ var sourceSnapshots = promauto.NewCounterVec(prometheus.CounterOpts{
 // Result is what a sync did, for the worker to schedule the next one.
 type Result struct {
 	Rows int64
+	// Gaps say which periods of its tables the sync asked for and got nothing
+	// about (connector.ReadGap), in words for the owner. The sync succeeded:
+	// the rows stored of them stay.
+	Gaps []string
 	// StoredRows are the rows the connector's tables held as the sync began,
 	// once it read them; 0 when it stopped before. An event source's
 	// spacing grows with them when its sync fails, since a sync that failed
@@ -365,7 +370,10 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	choice := tableChoice(c.Config)
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, connector: c, cursor: c.ChangeCursor, generation: *res.AccountGeneration, kind: kind, src: *src, previous: previous,
-		progress: &progress{ctx: ctx, s: s, sync: sync}}
+		gaps: map[string][]connector.ReadGap{}, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	if p := connector.FullReadPartOf(c.ChangeCursor); p != nil && p.SyncID == sync.ID {
+		maps.Copy(r.gaps, p.Gaps)
+	}
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
@@ -669,6 +677,10 @@ type run struct {
 	// short says of published tables that the source counts more rows than
 	// this sync read (connector.Shortfaller).
 	short []string
+	// gaps are the periods of each table that its last read of this sync got
+	// nothing about (Result.Gaps), with those an earlier attempt kept
+	// (keepPart); a table read whole has none.
+	gaps map[string][]connector.ReadGap
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool
 	// connector is as the sync loaded it, and cursor its change cursor as
@@ -704,7 +716,7 @@ func (r *run) storeCursor(ctx context.Context, cursor json.RawMessage, what stri
 }
 
 func (r *run) result(res Result) Result {
-	res.Rows, res.Changed = r.rows, slices.Clone(r.changed)
+	res.Rows, res.Changed, res.Gaps = r.rows, slices.Clone(r.changed), gapLines(r.gaps)
 	for _, t := range r.earlier {
 		if !slices.Contains(res.Changed, t) {
 			res.Changed = append(res.Changed, t)

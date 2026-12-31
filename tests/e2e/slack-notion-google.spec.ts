@@ -461,6 +461,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await expect(set(page, "Sheets and Office files")).toContainText(
     "2 documents",
   );
+  await expect(set(page, "Slides and text files")).toContainText("2 documents");
 
   // An edit starts with the key blank and keeps the stored one when it is
   // left blank.

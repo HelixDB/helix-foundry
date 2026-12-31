@@ -3,6 +3,8 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -1073,6 +1075,24 @@ func (r *restRead) settle(state *restBackfillCursor) error {
 
 type restRow map[string]json.RawMessage
 
+// hash identifies the row's columns and their values as the source sent them,
+// so a page can be compared with the one before without keeping its rows.
+func (r restRow) hash() (sum [sha256.Size]byte) {
+	h := sha256.New()
+	var size [8]byte
+	write := func(b []byte) {
+		binary.BigEndian.PutUint64(size[:], uint64(len(b)))
+		h.Write(size[:])
+		h.Write(b)
+	}
+	for _, name := range slices.Sorted(maps.Keys(r)) {
+		write([]byte(name))
+		write(r[name])
+	}
+	h.Sum(sum[:0])
+	return sum
+}
+
 func (row restRow) withParent(keys []string, parent restRow) error {
 	for _, key := range keys {
 		name := "parent_" + key
@@ -1369,17 +1389,15 @@ func (s restStream) ranged() bool {
 
 func (r *restRead) walk(ctx context.Context, stream restStream, path string, emit func(restRow) error) error {
 	var cursor url.Values
-	var previous, last restRow
+	var previous [][sha256.Size]byte // the rows of the last page that had any
 	var totalPages, totalRows int
 	overlap := stream.Pagination != nil && stream.Pagination.AllowBoundaryOverlap
 	cursors, keys := map[string]bool{}, map[[16]byte]bool{}
 	endless := r.settings.Window != nil && r.settings.Window.endless && stream.Name == r.settings.Root.Name
 	times := map[[16]byte]time.Time{} // an endless root's rows'
 	for number := 1; ; number++ {
-		first := true
+		var current, remaining [][sha256.Size]byte
 		page, err := r.page(ctx, stream, path, number, cursor, func(row restRow) error {
-			boundary := first && overlap
-			first = false
 			values := make(map[string]any, len(stream.Key))
 			for _, col := range stream.Key {
 				values[col] = row[col]
@@ -1387,6 +1405,21 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 			key, err := snapshot.KeyHash(stream.Key, values)
 			if err != nil {
 				return invalid("REST response has an invalid key")
+			}
+			var content [sha256.Size]byte
+			if overlap {
+				content = row.hash()
+				if keys[key] && len(current) == 0 {
+					// A leading repeat must start an exact suffix of the previous page.
+					if start := slices.Index(previous, content); start >= 0 {
+						remaining = previous[start:]
+					}
+				}
+				if len(remaining) != 0 && remaining[0] == content {
+					remaining = remaining[1:]
+					current = append(current, content)
+					return nil
+				}
 			}
 			if endless {
 				if err := r.checkDate(row); err != nil {
@@ -1397,15 +1430,12 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 				}
 				times[key] = r.last
 			}
-			if keys[key] {
-				if boundary && maps.EqualFunc(previous, row, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
-					return nil
-				}
+			if keys[key] || len(remaining) != 0 {
 				return restChanged(stream.Name, "it repeats a row key")
 			}
 			keys[key] = true
 			if overlap {
-				last = maps.Clone(row) // A child writer may add parent columns.
+				current = append(current, content)
 			}
 			return emit(row)
 		})
@@ -1420,7 +1450,12 @@ func (r *restRead) walk(ctx context.Context, stream restStream, path string, emi
 		} else if page.totalPages != totalPages {
 			return restChanged(stream.Name, "its total page count changed")
 		}
-		previous = last
+		if len(remaining) != 0 {
+			return restChanged(stream.Name, "it repeats a row key")
+		}
+		if len(current) != 0 { // An empty page leaves the one before as the boundary.
+			previous = current
+		}
 		if totalRows >= 0 && (len(keys) > totalRows || !page.more && len(keys) != totalRows) {
 			return restChanged(stream.Name, "its total row count does not match its rows")
 		}

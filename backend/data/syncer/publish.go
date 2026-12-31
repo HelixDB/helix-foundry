@@ -33,6 +33,7 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		}
 		return err
 	}
+	r.setGaps(table.Name, pw.gaps)
 	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {
@@ -46,6 +47,17 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 	columns := written.Columns
 	if len(columns) == 0 {
 		for _, name := range w.Columns() {
+			columns = append(columns, connector.Column{Name: name})
+		}
+	}
+	prev := r.previous[table.Name]
+	// A table read without a row of its own shows the columns it was last
+	// read with, or its key's.
+	if len(columns) == 0 && prev != nil && (w.Rows() == 0 || pw.keptStored) {
+		_ = json.Unmarshal(prev.Columns, &columns) // written by jsonArray, always an array
+	}
+	if len(columns) == 0 && w.Rows() == 0 {
+		for _, name := range written.PrimaryKey {
 			columns = append(columns, connector.Column{Name: name})
 		}
 	}
@@ -75,7 +87,6 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		r.settle = append(r.settle, table.Name)
 		row.ReconciledAt = nil
 	}
-	prev := r.previous[table.Name]
 	same := prev != nil && bytes.Equal(prev.ContentDigest, digest)
 	row.Coverage = r.fullCoverage(prev, pw, same)
 	if same {

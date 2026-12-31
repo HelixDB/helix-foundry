@@ -624,33 +624,113 @@ func (s amazonReportSpec) String() string {
 	return s.Type + " from " + s.Start.Format(time.DateOnly) + " to " + s.End.Format(time.DateOnly)
 }
 
+// touches says a day of some marketplace's time may lie in the spec's UTC range.
+func (s amazonReportSpec) touches(day time.Time) bool {
+	return !day.Before(s.Start.AddDate(0, 0, -1).Truncate(24*time.Hour)) && !day.After(s.End)
+}
+
+// key names spec among the reports a read asked for.
+func (s amazonReportSpec) key() string { return string(encodeJSON(s)) }
+
+const (
+	amazonCancelled = "Amazon cancelled the report, as it does when it has no data"
+	amazonNoReport  = "Amazon could not make the report"
+)
+
 // reports requests specs and writes each one's rows in order, with Amazon
-// building up to amazonReportsAhead of them at once. A report Amazon
-// cancels had no data in its range.
-func (c *amazonClient) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
+// building up to amazonReportsAhead of them at once. A report an earlier
+// attempt of the sync asked for (accepted) isn't asked for again. One Amazon
+// failed is, once.
+//
+// A spec without a report joins unread and the rest are read on. Amazon
+// cancels a report with nothing to give, but also one stopped before it
+// started, so a cancelled one never says the period is empty. When no spec
+// has a report and one of them failed, the read fails.
+func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each func(amazonReportSpec, map[string]any) error) error {
 	ids, made := make([]string, len(specs)), 0
+	var failure error
+	read := false
 	for i, spec := range specs {
 		for ; made < len(specs) && made <= i+amazonReportsAhead; made++ {
-			id, err := c.createReport(ctx, specs[made])
-			if err != nil {
+			if ids[made] = r.reuse(specs[made]); ids[made] != "" {
+				continue
+			}
+			var err error
+			if ids[made], err = r.request(ctx, specs[made]); err != nil {
 				return err
 			}
-			ids[made] = id
 		}
-		doc, err := c.awaitReport(ctx, spec, ids[i])
-		if err != nil {
+		doc, status, err := r.client.awaitReport(ctx, spec, ids[i])
+		if status == "FATAL" {
+			log.From(ctx).Warn("amazon: a report failed; asking for it once more", "report", spec.String(), "id", ids[i], "err", err)
+			if ids[i], err = r.request(ctx, spec); err != nil {
+				return err
+			}
+			doc, status, err = r.client.awaitReport(ctx, spec, ids[i])
+		}
+		switch {
+		case doc != "":
+			read = true
+			err = r.client.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
+			if err != nil && !errors.Is(err, errAmazonSkip) {
+				r.forget(spec) // a retry asks for another, as this one may be what is wrong
+				return err
+			}
+		case status == "":
 			return err
-		}
-		if doc == "" {
-			log.From(ctx).Warn("amazon: a report was cancelled, so its range reads as no data", "report", spec.String())
-			continue
-		}
-		err = c.reportRows(ctx, spec.Type, doc, func(row map[string]any) error { return each(spec, row) })
-		if err != nil && !errors.Is(err, errAmazonSkip) {
-			return err
+		default:
+			log.From(ctx).Warn("amazon: no report, so its period stays unread", "report", spec.String(), "id", ids[i],
+				"marketplaces", spec.Marketplaces, "status", status, "err", err)
+			gap := ReadGap{Reason: amazonCancelled, Start: spec.Start, End: spec.End}
+			if err != nil {
+				gap.Reason, failure = amazonNoReport, err
+			}
+			r.unread = append(r.unread, spec)
+			if r.gap != nil {
+				r.gap(gap)
+			}
 		}
 	}
+	if !read {
+		return failure
+	}
 	return nil
+}
+
+// amazonAccepted is a report Amazon accepted, and when.
+type amazonAccepted struct {
+	ID string    `json:"id"`
+	At time.Time `json:"at"`
+}
+
+// reuse is the id of the report an earlier attempt asked for, or "". A retry
+// may follow orders from its own start, amazonOrderLag before it at the
+// earliest, so an older report of orders would miss what changed since.
+func (r *amazonRead) reuse(spec amazonReportSpec) string {
+	a := r.accepted[spec.key()]
+	if (spec.Type == amazonOrdersByDate || spec.Type == amazonOrdersArchived) && time.Since(a.At) > amazonOrderLag/2 {
+		return ""
+	}
+	return a.ID
+}
+
+// request asks Amazon for spec's report and notes its id for a retry of the
+// sync (PartKeeper): Amazon takes about one request a minute.
+func (r *amazonRead) request(ctx context.Context, spec amazonReportSpec) (string, error) {
+	at := time.Now().UTC()
+	id, err := r.client.createReport(ctx, spec)
+	if err == nil && r.part != nil {
+		r.accepted[spec.key()] = amazonAccepted{ID: id, At: at}
+		r.part.NotePart(encodeJSON(r.accepted))
+	}
+	return id, err
+}
+
+func (r *amazonRead) forget(spec amazonReportSpec) {
+	if r.part != nil {
+		delete(r.accepted, spec.key())
+		r.part.NotePart(encodeJSON(r.accepted))
+	}
 }
 
 // createReport asks Amazon to build spec's report and returns its id.
@@ -676,10 +756,10 @@ func (c *amazonClient) createReport(ctx context.Context, spec amazonReportSpec) 
 }
 
 // awaitReport polls a report until Amazon has built it and returns its
-// document's id: empty for a report Amazon cancelled (no data in its
-// range). One that failed, or took longer than amazonReportWait, is
-// refused, so the sync tries again.
-func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (string, error) {
+// document's id and how it ended: DONE, CANCELLED without a document, or
+// refused, FATAL when Amazon failed it and TIMEOUT when it took longer than
+// amazonReportWait. Any other error has no status.
+func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, id string) (doc, status string, err error) {
 	deadline := time.Now().Add(amazonReportWait)
 	defer reportWait(ctx)()
 	for {
@@ -688,31 +768,31 @@ func (c *amazonClient) awaitReport(ctx context.Context, spec amazonReportSpec, i
 			ReportDocumentID string `json:"reportDocumentId"`
 		}
 		if err := c.call(ctx, "getReport", http.MethodGet, "/reports/2021-06-30/reports/"+url.PathEscape(id), nil, nil, nil, &r); err != nil {
-			return "", err
+			return "", "", err
 		}
 		switch r.ProcessingStatus {
 		case "DONE":
 			if r.ReportDocumentID == "" {
-				return "", fmt.Errorf("amazon report %s is done without a document", id)
+				return "", "", fmt.Errorf("amazon report %s is done without a document", id)
 			}
-			return r.ReportDocumentID, nil
+			return r.ReportDocumentID, r.ProcessingStatus, nil
 		case "CANCELLED":
-			return "", nil
+			return "", r.ProcessingStatus, nil
 		case "FATAL":
 			why := ""
 			if r.ReportDocumentID != "" {
 				why = c.errorDocument(ctx, "getReportDocument", "/reports/2021-06-30/documents/"+url.PathEscape(r.ReportDocumentID))
 			}
-			return "", refused(nil, "Amazon could not build the report %s%s; Helix will retry", spec, amazonBecause(why))
+			return "", r.ProcessingStatus, refused(nil, "Amazon could not build the report %s%s; Helix will retry", spec, amazonBecause(why))
 		case "IN_QUEUE", "IN_PROGRESS":
 		default:
-			return "", fmt.Errorf("amazon report %s has status %q", id, r.ProcessingStatus)
+			return "", "", fmt.Errorf("amazon report %s has status %q", id, r.ProcessingStatus)
 		}
 		if time.Now().After(deadline) {
-			return "", refused(nil, "Amazon took over %s to build the report %s; Helix will retry", amazonReportWait, spec)
+			return "", "TIMEOUT", refused(nil, "Amazon took over %s to build the report %s; Helix will retry", amazonReportWait, spec)
 		}
 		if err := amazonSleep(ctx, amazonPoll); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 }
@@ -1385,7 +1465,7 @@ func (r *amazonRead) catalog(ctx context.Context, now time.Time, write func(map[
 		if len(reports) > 0 && reports[0].ReportDocumentID != "" {
 			err = r.client.reportRows(ctx, amazonListings, reports[0].ReportDocumentID, func(row map[string]any) error { return collect(amazonReportSpec{}, row) })
 		} else {
-			err = r.client.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, collect)
+			err = r.reports(ctx, []amazonReportSpec{{Type: amazonListings, Marketplaces: []string{m.ID}}}, collect)
 		}
 		if err != nil {
 			return err

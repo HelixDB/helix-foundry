@@ -11648,7 +11648,7 @@
         },
         "error": {
           "type": "string",
-          "description": "Why the last attempt failed, written for the customer: on a queued sync,\nwhy it waits to be tried again. Unset while an attempt claimed from the\nqueue runs."
+          "description": "Why the last attempt failed, written for the customer: on a queued sync,\nwhy it waits to be tried again. Unset while an attempt claimed from the\nqueue runs. On a succeeded sync, the periods its source gave nothing\nabout, a line for each table."
         },
         "rowsSynced": {
           "type": "string",
@@ -22279,6 +22279,10 @@
         "adBids": {
           "type": "boolean",
           "description": "Also read ad and ad set bids by day."
+        },
+        "reports": {
+          "type": "boolean",
+          "description": "Also read ad delivery, creative, keyword, custom spend, summary and product reports."
         }
       },
       "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."

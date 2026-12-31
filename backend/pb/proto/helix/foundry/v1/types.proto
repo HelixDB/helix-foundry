@@ -1064,6 +1064,8 @@ message TripleWhaleConnectorConfig {
   bool order_costs = 7;
   // Also read ad and ad set bids by day.
   bool ad_bids = 8;
+  // Also read ad delivery, creative, keyword, custom spend, summary and product reports.
+  bool reports = 9;
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
@@ -1372,7 +1374,8 @@ message ConnectorSync {
   int32 attempts = 4;
   // Why the last attempt failed, written for the customer: on a queued sync,
   // why it waits to be tried again. Unset while an attempt claimed from the
-  // queue runs.
+  // queue runs. On a succeeded sync, the periods its source gave nothing
+  // about, a line for each table.
   string error = 5;
   int64 rows_synced = 6;
   google.protobuf.Timestamp created_at = 7;
