@@ -8,9 +8,11 @@ import {
   type OpenBillingPortalResponse,
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
-import { ApiError, api } from "../../api";
+import { formatDate } from "../../kit/util";
+import { ApiError, api, refusedFor } from "../../api";
 
-// Foundry Free, Pro and Max.
+// Foundry's plans: a trial of Pro, then Pro or Max, and Free on a stamp that
+// gives no trials.
 // Autumn is the system of record and the WFE reads it live on every call, so
 // the plan is cached for a minute here. Every plan offers the same connector
 // kinds. Max grants everything Pro grants, so every Pro gate passes it.
@@ -53,43 +55,177 @@ export const PLAN_FEATURES: Record<Tier, readonly string[]> = {
   max: ["Everything in Free", "Syncs every 15 minutes"],
 };
 
+/**
+ * How much AI work a paid plan holds beside the other, for someone choosing
+ * between them during a trial or once it ended.
+ */
+export const PLAN_USAGE: Record<PaidTier, string> = {
+  pro: "More usage",
+  max: "Most usage",
+};
+
 const WFE_TIER: Record<PaidTier, FoundryPaidTier> = {
   pro: "FOUNDRY_TIER_PRO",
   max: "FOUNDRY_TIER_MAX",
 };
 
+/** Why a workspace's plan ended, or why it was given no trial. */
+export type EndedWhy =
+  | { kind: "trialOver" }
+  | { kind: "paidOver"; at: Date | null }
+  | { kind: "personHadTrial" }
+  | { kind: "companyHadTrial"; domain: string };
+
 /** What a workspace's plan means for the page, one case per state. */
 export type PlanSummary =
-  | { tier: "free" }
+  | { state: "free" }
+  // Free until a trial of Pro starts.
+  | { state: "scheduled"; startsAt: Date; endsAt: Date }
+  | { state: "trial"; endsAt: Date }
   | {
-      tier: PaidTier;
       // renewing: paid and renews at periodEnd. ending: cancelled, paid until
       // periodEnd. pastDue: an invoice is unpaid.
       state: "renewing" | "ending" | "pastDue";
+      tier: PaidTier;
       periodEnd: Date | null;
-    };
+    }
+  // What it holds stays readable, and nothing new starts until it pays.
+  | { state: "ended"; why: EndedWhy };
+export type PaidSummary = Extract<PlanSummary, { tier: PaidTier }>;
+
+const dateOf = (value?: string) => {
+  const d = value ? new Date(value) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
 
 /**
  * Reads the WFE's plan. Anything but PRO or MAX is Free, as the backend
- * defines it.
+ * defines it. A trial that is running has its plan's tier, and one that is
+ * scheduled the tier held until then, so this browser's clock never decides.
  *
  * @example
  * planSummary({ tier: "FOUNDRY_TIER_MAX", cancelAtPeriodEnd: true });
- * // { tier: "max", state: "ending", periodEnd: null }
+ * // { state: "ending", tier: "max", periodEnd: null }
+ * planSummary({ ended: { why: "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER" } });
+ * // { state: "ended", why: { kind: "trialOver" } }
  */
 export function planSummary(plan: FoundryPlan | undefined): PlanSummary {
-  const tier = PAID_TIERS.find((t) => WFE_TIER[t] === plan?.tier);
-  if (!tier || !plan) return { tier: "free" };
-  const end = plan.currentPeriodEnd ? new Date(plan.currentPeriodEnd) : null;
+  if (plan?.ended) {
+    const { why, at, companyDomain } = plan.ended;
+    switch (why) {
+      case "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER":
+        return { state: "ended", why: { kind: "paidOver", at: dateOf(at) } };
+      case "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL":
+        return { state: "ended", why: { kind: "personHadTrial" } };
+      case "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL":
+        return {
+          state: "ended",
+          why: {
+            kind: "companyHadTrial",
+            domain: companyDomain || "your company",
+          },
+        };
+      default:
+        return { state: "ended", why: { kind: "trialOver" } };
+    }
+  }
+  const tier = PAID_TIERS.find((t) => WFE_TIER[t] === plan?.tier),
+    startsAt = dateOf(plan?.trial?.startsAt),
+    endsAt = dateOf(plan?.trial?.endsAt);
+  if (startsAt && endsAt)
+    return tier
+      ? { state: "trial", endsAt }
+      : { state: "scheduled", startsAt, endsAt };
+  if (!tier || !plan) return { state: "free" };
   return {
-    tier,
     state: plan.pastDue
       ? "pastDue"
       : plan.cancelAtPeriodEnd
         ? "ending"
         : "renewing",
-    periodEnd: end && !Number.isNaN(end.getTime()) ? end : null,
+    tier,
+    periodEnd: dateOf(plan.currentPeriodEnd),
   };
+}
+
+/** A plan's day as the pages write it: "Jan 29". */
+export const planDay = (d: Date | null) =>
+  d ? formatDate(d.toISOString(), false) : "";
+
+/**
+ * The days of a trial left, the one it ends on included; 0 once it is over.
+ *
+ * @example
+ * daysLeft(new Date("2027-01-15T09:00:00Z"), Date.parse("2027-01-04T10:00:00Z")); // 11
+ */
+export const daysLeft = (endsAt: Date, now = Date.now()) =>
+  Math.max(0, Math.ceil((endsAt.getTime() - now) / 86_400_000));
+
+/**
+ * How a trial reads in a line: its days, or for its last three the day it
+ * ends on, when it is worth adding a card.
+ *
+ * @example
+ * trialLeft(endsAt, now); // { text: "11 days of Pro left", soon: false }
+ * trialLeft(endsAt, now); // { text: "Pro ends Thursday", soon: true }
+ */
+export function trialLeft(
+  endsAt: Date,
+  now = Date.now(),
+): { text: string; soon: boolean } {
+  const days = daysLeft(endsAt, now);
+  if (days > 3) return { text: `${days} days of Pro left`, soon: false };
+  const today = new Date(now).toDateString() === endsAt.toDateString();
+  return {
+    text: `Pro ends ${today || !days ? "today" : endsAt.toLocaleDateString("en-US", { weekday: "long" })}`,
+    soon: true,
+  };
+}
+
+/**
+ * What a workspace whose plan has ended says, to `reader`: owners and admins
+ * may add a card, so a button beside it says so; anyone else is told who can.
+ *
+ * @example
+ * endedNotice({ kind: "trialOver" }, { role: "owner", name: "Acme" }).title;
+ * // "Foundry has stopped working on new data"
+ */
+export function endedNotice(
+  why: EndedWhy,
+  { role, name }: { role: "owner" | "admin" | "member"; name: string },
+): { title: string; text: string } {
+  const member = role === "member",
+    ask = `Ask an owner or admin of ${name} to add a card`;
+  switch (why.kind) {
+    case "personHadTrial":
+      return {
+        title:
+          role === "owner"
+            ? "You’ve already had a free trial in another workspace"
+            : "The owner of this workspace has already had a free trial in another one",
+        text: `${member ? ask : "Add a card"} to use Foundry here.`,
+      };
+    case "companyHadTrial":
+      return {
+        title: `Someone at ${why.domain} has already used the free trial`,
+        text: member
+          ? `Ask them to invite you to their workspace, or ask an owner or admin of ${name} to add a card.`
+          : "Ask them to invite you to their workspace, or add a card to use this one.",
+      };
+    default:
+      return {
+        title: "Foundry has stopped working on new data",
+        text: [
+          why.kind === "paidOver" &&
+            why.at &&
+            `Your Foundry plan ended on ${planDay(why.at)}.`,
+          "You can still read everything. We keep your data for at least 60 days.",
+          member && `${ask}.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+  }
 }
 
 export const planKey = (workspaceId: string) => [workspaceId, "foundry-plan"];
@@ -108,17 +244,8 @@ export const planQuery = (workspaceId: string) => ({
  * True when the WFE refused an action because the workspace is on Free
  * (google.rpc.ErrorInfo reason FOUNDRY_PRO_REQUIRED). Show <ProGate/> then.
  */
-export function isProRequired(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.details || []).some(
-      (d) =>
-        !!d &&
-        typeof d === "object" &&
-        (d as { reason?: unknown }).reason === FOUNDRY_PRO_REQUIRED,
-    )
-  );
-}
+export const isProRequired = (error: unknown): boolean =>
+  refusedFor(error, FOUNDRY_PRO_REQUIRED);
 
 /**
  * What a failed checkout means. "refused": the BFF or the WFE said no (a 4xx:

@@ -214,7 +214,7 @@ import {
   draftFailure,
   foundryPrecondition,
 } from "./ai";
-import { isFoundryPro } from "./billing";
+import { isFoundryPro, stopped } from "./billing";
 import {
   currentLoadVersionId,
   liveJob,
@@ -897,6 +897,12 @@ function advance(g: StoredGeneration) {
     if (typeof defaults !== "string") resume(g, defaults);
   }
   if (!plan || !live(g)) return;
+  // Queued in a workspace whose plan has ended, it waits: its clock starts
+  // once it may run.
+  if (!g.attempts && stopped(g.workspaceId!)) {
+    plan.from = Date.now();
+    return;
+  }
   const step = plan.stepMs,
     from = plan.from ?? Date.parse(g.createdAt!),
     elapsed = Date.now() - from,

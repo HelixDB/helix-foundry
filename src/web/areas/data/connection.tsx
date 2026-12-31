@@ -119,6 +119,7 @@ import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { SyncDetailDialog } from "./sync-detail";
 import { useTableMappings } from "./mapped-tables";
 import { useAccessCheck } from "../workspace/access-guard";
+import { usePlanEnded } from "../workspace/plan-ended";
 import {
   AccountNotices,
   SignInAgainButton,
@@ -907,7 +908,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     syncs = useQuery(connectorSyncsQuery(id, connectorId)),
     kinds = useQuery(connectorKindsQuery(id)),
     sets = useQuery(documentSetQueries.list(id)),
-    ontologyName = useOntologyNames();
+    ontologyName = useOntologyNames(),
+    planEnded = usePlanEnded();
   const last = connector.data?.connector.lastSync;
   const polled = useQuery({
     ...connectorSyncQuery(id, last?.id || ""),
@@ -1162,7 +1164,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     }
                     onClick={() => void syncNow()}
                   >
-                    {live ? "Syncing…" : "Sync now"}
+                    {!live
+                      ? "Sync now"
+                      : planEnded &&
+                          current?.status === "CONNECTOR_SYNC_STATUS_QUEUED"
+                        ? "Waiting"
+                        : "Syncing…"}
                   </Button>
                 ))}
               <DropdownMenu

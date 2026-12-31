@@ -588,7 +588,9 @@ export type OpenBillingPortalResponse = { portalUrl?: string };
 /**
  * google.rpc.ErrorInfo in RpcStatus.details. A Pro-only action on a Free
  * workspace is FAILED_PRECONDITION with reason FOUNDRY_PRO_REQUIRED; Max
- * passes every Pro gate.
+ * passes every Pro gate. Work asked for in a workspace whose plan has ended
+ * (contract/plan-work.json) is FAILED_PRECONDITION with reason
+ * FOUNDRY_PLAN_ENDED and a message for whoever reads it.
  */
 export type ErrorInfo = {
   "@type": "type.googleapis.com/google.rpc.ErrorInfo";
@@ -597,6 +599,7 @@ export type ErrorInfo = {
   metadata?: Record<string, string>;
 };
 export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
+export const FOUNDRY_PLAN_ENDED = "FOUNDRY_PLAN_ENDED";
 
 // ---------------------------------------------------------------- Usage
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend

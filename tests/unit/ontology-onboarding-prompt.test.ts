@@ -58,6 +58,12 @@ const steps = (text: string) =>
   [...text.matchAll(/^### \d+\. (.+)$/gm)].map((m) => m[1]);
 
 describe("onboardingPrompt without an ontology", () => {
+  it("has the agent stop, and give the plan page, once the plan has ended", () => {
+    expect(onboardingPrompt(input())).toMatch(
+      /- `foundry_plan_ended`: .*everything stays readable.*give me the plan page it links, and stop\./,
+    );
+  });
+
   const text = onboardingPrompt(input());
 
   it("tells the agent what Foundry is, where, and how to connect", () => {

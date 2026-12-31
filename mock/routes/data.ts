@@ -42,7 +42,7 @@ import {
   onReset,
   type Membership,
 } from "../state";
-import { isFoundryMax, isFoundryPro, proRequired } from "./billing";
+import { isFoundryMax, isFoundryPro, proRequired, stopped } from "./billing";
 import {
   dropConnectorDocuments,
   missedDocuments,
@@ -304,6 +304,9 @@ type StoredSync = {
   // A follow-up's: the live sync it was asked after. It stays queued until
   // that sync ends, however it ends, and its clock starts there.
   follows?: string;
+  // Until when it was held, queued, as its workspace's plan had ended: its
+  // clock starts there.
+  heldUntil?: number;
   // Whether a person started it (Sync now, an API source's text field
   // change), whose documents it writes even into a paused set
   // (./documents.ts writeConnectorDocuments).
@@ -648,8 +651,13 @@ function advance(s: StoredSync) {
   const followed = s.follows && syncs.find((x) => x.id === s.follows);
   if (followed) advance(followed);
   if (followed && live(followed)) return;
-  const from = Date.parse(
-      followed ? followed.finishedAt || s.createdAt : s.createdAt,
+  if (!s.startedAt && stopped(s.workspaceId)) {
+    s.heldUntil = Date.now();
+    return;
+  }
+  const from = Math.max(
+      s.heldUntil ?? 0,
+      Date.parse(followed ? followed.finishedAt || s.createdAt : s.createdAt),
     ),
     age = Date.now() - from,
     queuedMs = s.runMs / 4;

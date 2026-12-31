@@ -10,36 +10,46 @@ import {
   SkeletonText,
   Tag,
   cx,
-  formatDate,
+  plural,
 } from "../../kit";
 import { trackBeforeLeaving } from "../../analytics";
-import { canManage, useWorkspace, LoadFailed } from "../../ui";
+import {
+  LoadFailed,
+  canManage,
+  useWorkspace,
+  type ShellWorkspace,
+} from "../../ui";
 import {
   PAID_TIERS,
   PLAN_FEATURES,
   PLAN_PRICE,
+  PLAN_USAGE,
   TIER_NAME,
   billingPortalUrl,
   cancelPlan,
   checkoutFailure,
+  daysLeft,
+  endedNotice,
   forgetCheckout,
   pendingCheckout,
+  planDay,
   planKey,
   planQuery,
   planSummary,
   rememberCheckout,
   resumePlan,
   startCheckout,
+  type PaidSummary,
   type PaidTier,
   type PlanSummary,
   type Tier,
 } from "./plan";
 import { errorText } from "../../api";
 
-// Settings › Plan: the workspace's Foundry plan (Free, Pro or Max)
-// as Autumn reports it, buying Pro or Max (on Stripe Checkout, or at once with a card on file), switching
-// between them, cancelling and resuming at the period end, and the hosted
-// billing portal. Checkout returns here (the WFE's return URL is
+// Settings › Plan: where the workspace stands with its Foundry plan (a trial
+// of Pro, Pro or Max, ended, or Free), buying Pro or Max (on Stripe Checkout,
+// or at once with a card on file), switching between them, cancelling and
+// resuming at the period end, and the hosted billing portal. Checkout returns here (the WFE's return URL is
 // /settings/billing), and the page keeps reading the plan until the plan it
 // bought shows.
 
@@ -60,8 +70,6 @@ type Outcome = { tier: PaidTier } & (
   | { plan: FoundryPlan }
   | { unsure: string }
 );
-
-const day = (d: Date | null) => (d ? formatDate(d.toISOString(), false) : "");
 
 /**
  * One purchase of `tier`, or a switch to it, with a new client token (callers
@@ -94,41 +102,83 @@ async function purchase(
   }
 }
 
-function planText(s: PlanSummary): string {
-  if (s.tier === "free")
-    return "Connect any source, sync it daily and generate an ontology. Upgrade for faster syncs.";
-  const end = day(s.periodEnd),
-    name = TIER_NAME[s.tier];
+/** The plan's name, how it stands in a word, and in a sentence. */
+function standing(
+  s: PlanSummary,
+  ws: Pick<ShellWorkspace, "role" | "name">,
+): { title: string; tag?: ReactNode; text: string } {
   switch (s.state) {
-    case "renewing":
-      return end ? `Renews on ${end}.` : "Renews every month.";
-    case "ending":
-      return end
-        ? `${name} stays on until ${end}, then this workspace moves to Free.`
-        : `${name} ends at the end of this period, then this workspace moves to Free.`;
-    case "pastDue":
-      return `The last invoice wasn’t paid. Update the payment method to keep ${name}.`;
+    case "free":
+      return {
+        title: "Foundry Free",
+        tag: <Tag>Free</Tag>,
+        text: "Connect any source, sync it daily and generate an ontology. Upgrade for faster syncs.",
+      };
+    case "scheduled":
+      return {
+        title: "Foundry Free",
+        tag: <Tag>Free</Tag>,
+        text: `Your free trial of Pro starts on ${planDay(s.startsAt)} and ends on ${planDay(s.endsAt)}.`,
+      };
+    case "trial":
+      return {
+        title: `Foundry Pro, ${plural(daysLeft(s.endsAt), "day")} left`,
+        tag: <Tag tone="accent">Trial</Tag>,
+        text: `Your trial ends on ${planDay(s.endsAt)}.${canManage(ws.role) ? " Add a card to keep syncing and answering." : ""}`,
+      };
+    case "ended":
+      return endedNotice(s.why, ws);
+    default: {
+      const end = planDay(s.periodEnd),
+        name = TIER_NAME[s.tier];
+      return {
+        title: `Foundry ${name}`,
+        ...(s.state === "renewing"
+          ? {
+              tag: <Tag tone="success">Active</Tag>,
+              text: end ? `Renews on ${end}.` : "Renews every month.",
+            }
+          : s.state === "ending"
+            ? {
+                tag: <Tag tone="warning">Ending</Tag>,
+                text: `${name} stays on until ${end || "the end of this period"}.`,
+              }
+            : {
+                tag: <Tag tone="danger">Payment due</Tag>,
+                text: `The last invoice wasn’t paid. Update the payment method to keep ${name}.`,
+              }),
+      };
+    }
   }
 }
 
-function PlanTag({ s }: { s: PlanSummary }) {
-  if (s.tier === "free") return <Tag>Free</Tag>;
-  return s.state === "renewing" ? (
-    <Tag tone="success">Active</Tag>
-  ) : s.state === "ending" ? (
-    <Tag tone="warning">Ending</Tag>
-  ) : (
-    <Tag tone="danger">Payment due</Tag>
-  );
+/** What a workspace that pays for nothing yet buys a plan from. */
+type Buying = Exclude<PlanSummary, PaidSummary>;
+
+/** `tier` as its card and the checkout list it, beside the plan held. */
+function features(tier: Tier, s: PlanSummary): readonly string[] {
+  if (tier === "free" || s.state === "free" || s.state === "scheduled")
+    return PLAN_FEATURES[tier];
+  // No Free beside it: what every plan has is said outright, but to someone
+  // choosing how much to buy.
+  return [
+    s.state === "trial" || s.state === "ended"
+      ? PLAN_USAGE[tier]
+      : PLAN_FEATURES.free[0]!,
+    ...PLAN_FEATURES[tier].slice(1),
+  ];
 }
 
-// From Free: pick Pro or Max (helix-foundry's ChoiceCard radios), add a
-// promotion code, and pay on Stripe Checkout, or at once with a card on file.
+// Paying for the first time, or again: pick Pro or Max (helix-foundry's
+// ChoiceCard radios), add a promotion code, and pay on Stripe Checkout, or at
+// once with a card on file.
 function UpgradeDialog({
+  from,
   initial,
   onClose,
   onDone,
 }: {
+  from: Buying;
   initial: PaidTier;
   onClose: () => void;
   onDone: (outcome: Outcome) => void;
@@ -141,8 +191,18 @@ function UpgradeDialog({
     [pending, setPending] = useState(false);
   return (
     <Dialog
-      title="Upgrade Foundry"
-      description={`Choose a plan for ${name}. A saved payment method may be charged immediately. Otherwise, you’ll complete payment on Stripe.`}
+      title={
+        from.state === "trial" || from.state === "ended"
+          ? "Add a card"
+          : "Upgrade Foundry"
+      }
+      description={
+        from.state === "trial"
+          ? `Choose a plan for ${name}. You’re charged today, and your trial ends.`
+          : from.state === "ended"
+            ? `Choose a plan for ${name}. You’re charged today, and Foundry starts working again.`
+            : `Choose a plan for ${name}. A saved payment method may be charged immediately. Otherwise, you’ll complete payment on Stripe.`
+      }
       onClose={onClose}
     >
       <form
@@ -152,7 +212,10 @@ function UpgradeDialog({
           setPending(true);
           setError("");
           try {
-            await trackBeforeLeaving("upgrade_clicked", { tier, from: "free" });
+            await trackBeforeLeaving("upgrade_clicked", {
+              tier,
+              from: from.state,
+            });
             const outcome = await purchase(id, tier, promo);
             // Stays pending while the browser leaves for Stripe.
             if (outcome) onDone(outcome);
@@ -197,7 +260,10 @@ function UpgradeDialog({
           </div>
         </fieldset>
         <ul className="wk-plan-features">
-          {PLAN_FEATURES[tier].slice(1).map((f) => (
+          {(from.state === "trial" || from.state === "ended"
+            ? features(tier, from)
+            : PLAN_FEATURES[tier].slice(1)
+          ).map((f) => (
             <li key={f}>
               <Check size={14} aria-hidden />
               {f}
@@ -222,7 +288,10 @@ function UpgradeDialog({
         <div className="hf-form-actions">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" pending={pending}>
-            Upgrade to {TIER_NAME[tier]}
+            {from.state === "trial" || from.state === "ended"
+              ? "Continue with"
+              : "Upgrade to"}{" "}
+            {TIER_NAME[tier]}
           </Button>
         </div>
       </form>
@@ -278,10 +347,12 @@ function SwitchDialog({
 
 function PlanCard({
   tier,
+  features,
   current,
   action,
 }: {
   tier: Tier;
+  features: readonly string[];
   current: boolean;
   action: ReactNode;
 }) {
@@ -299,7 +370,7 @@ function PlanCard({
         <span>per month</span>
       </p>
       <ul className="wk-plan-features">
-        {PLAN_FEATURES[tier].map((f) => (
+        {features.map((f) => (
           <li key={f}>
             <Check size={14} aria-hidden />
             {f}
@@ -313,7 +384,8 @@ function PlanCard({
 }
 
 export function BillingTab() {
-  const { id, name, role, notify } = useWorkspace();
+  const ws = useWorkspace(),
+    { id, name, role, notify } = ws;
   const qc = useQueryClient(),
     manager = canManage(role);
   const [confirm, setConfirm] = useState<Confirm>(() => {
@@ -331,12 +403,15 @@ export function BillingTab() {
   });
   const s = planSummary(plan.data),
     known = !plan.isPending && !plan.error,
-    held = TIER_NAME[s.tier];
+    // The plan it pays for; none while it is tried, ended or Free.
+    paid = "tier" in s ? s : null,
+    held = paid ? TIER_NAME[paid.tier] : "",
+    now = standing(s, ws);
 
   // Runs per state change, not per render, so the timer runs once.
   useEffect(() => {
     if (confirm.step === "idle") return;
-    if (s.tier === confirm.tier) {
+    if (paid?.tier === confirm.tier) {
       forgetCheckout();
       setConfirm({ step: "idle" });
       notify(`${name} is on Foundry ${TIER_NAME[confirm.tier]}`);
@@ -348,7 +423,7 @@ export function BillingTab() {
       setConfirm({ step: "slow", tier: confirm.tier });
     }, CONFIRM_MS);
     return () => clearTimeout(timer);
-  }, [confirm, s.tier]);
+  }, [confirm, paid?.tier]);
 
   // Back from Stripe can restore this page from the back-forward cache, with
   // a checkout dialog still waiting: close it and read the plan.
@@ -400,16 +475,18 @@ export function BillingTab() {
   };
 
   const action =
-    !manager || !known ? null : s.tier === "free" ? (
+    !manager || !known ? null : !paid ? (
       <Button
         variant="primary"
-        icon={Sparkles}
+        icon={
+          s.state === "trial" || s.state === "ended" ? CreditCard : Sparkles
+        }
         disabled={checking}
         onClick={() => setUpgrading("pro")}
       >
-        Upgrade
+        {s.state === "trial" || s.state === "ended" ? "Add a card" : "Upgrade"}
       </Button>
-    ) : s.state === "ending" ? (
+    ) : paid.state === "ending" ? (
       <Button
         variant="primary"
         pending={busy === "resume"}
@@ -419,7 +496,7 @@ export function BillingTab() {
       >
         Resume {held}
       </Button>
-    ) : s.state === "pastDue" ? (
+    ) : paid.state === "pastDue" ? (
       <Button
         variant="primary"
         icon={CreditCard}
@@ -434,22 +511,20 @@ export function BillingTab() {
       </Button>
     );
 
-  // Each paid plan's card offers itself: bought from Free, switched to from
-  // the other paid plan (not while an invoice is unpaid).
+  // Each paid plan's card offers itself: bought while nothing is paid,
+  // switched to from the other paid plan (not while an invoice is unpaid).
   const offer = (tier: Tier) =>
     !manager ||
     !known ||
     tier === "free" ||
-    tier === s.tier ||
-    (s.tier !== "free" && s.state === "pastDue") ? null : (
+    tier === paid?.tier ||
+    paid?.state === "pastDue" ? null : (
       <Button
         size="sm"
         disabled={checking}
-        onClick={() =>
-          s.tier === "free" ? setUpgrading(tier) : setSwitching(tier)
-        }
+        onClick={() => (paid ? setSwitching(tier) : setUpgrading(tier))}
       >
-        {s.tier === "free" ? "Choose" : "Switch to"} {TIER_NAME[tier]}
+        {paid ? "Switch to" : "Choose"} {TIER_NAME[tier]}
       </Button>
     );
 
@@ -485,16 +560,16 @@ export function BillingTab() {
           <div className="wk-plan-current">
             <div>
               <h2 className="wk-plan-name">
-                Foundry {held} <PlanTag s={s} />
+                {now.title} {now.tag}
               </h2>
-              <p>{planText(s)}</p>
+              <p>{now.text}</p>
               {checking && (
                 <p role="status" className="wk-plan-confirming">
                   <LoaderCircle size={14} className="hf-spin" aria-hidden />
                   Checking your payment…
                 </p>
               )}
-              {confirm.step === "slow" && s.tier !== confirm.tier && (
+              {confirm.step === "slow" && paid?.tier !== confirm.tier && (
                 <p role="status" className="wk-plan-confirming">
                   {TIER_NAME[confirm.tier]} hasn’t shown up yet. If you finished
                   paying, it can take a few minutes.
@@ -514,42 +589,50 @@ export function BillingTab() {
           </div>
         )}
       </Panel>
-      <div className="wk-plans">
-        {(["free", ...PAID_TIERS] as const).map((t) => (
-          <PlanCard
-            key={t}
-            tier={t}
-            current={known && s.tier === t}
-            action={offer(t)}
-          />
-        ))}
-      </div>
+      {known && (
+        <div className="wk-plans">
+          {/* Free only beside a workspace that is on it. */}
+          {(s.state === "free" || s.state === "scheduled"
+            ? (["free", ...PAID_TIERS] as const)
+            : PAID_TIERS
+          ).map((t) => (
+            <PlanCard
+              key={t}
+              tier={t}
+              features={features(t, s)}
+              current={
+                paid
+                  ? paid.tier === t
+                  : t === "free" /* shown only while it is held */
+              }
+              action={offer(t)}
+            />
+          ))}
+        </div>
+      )}
       {!manager && (
         <p className="wk-note">Only owners and admins can change the plan.</p>
       )}
-      {upgrading && (
+      {upgrading && !("tier" in s) && (
         <UpgradeDialog
+          from={s}
           initial={upgrading}
           onClose={() => setUpgrading(null)}
           onDone={checkedOut}
         />
       )}
-      {switching && s.tier !== "free" && (
+      {switching && paid && (
         <SwitchDialog
-          from={s.tier}
+          from={paid.tier}
           to={switching}
           onClose={() => setSwitching(null)}
           onDone={checkedOut}
         />
       )}
-      {cancelling && s.tier !== "free" && (
+      {cancelling && paid && (
         <ConfirmDialog
           title={`Cancel Foundry ${held}?`}
-          description={
-            s.periodEnd
-              ? `${held} stays on until ${day(s.periodEnd)}. After that, connectors sync once a day, as on Free.`
-              : `${held} stays on until the end of this period. After that, connectors sync once a day, as on Free.`
-          }
+          description={`${held} stays on until ${planDay(paid.periodEnd) || "the end of this period"}. After that, its faster syncs stop, and everything stays readable.`}
           confirmLabel={`Cancel ${held}`}
           cancelLabel={`Keep ${held}`}
           tone="danger"
@@ -557,8 +640,8 @@ export function BillingTab() {
           onConfirm={() =>
             change("cancel", (next) => {
               const end = planSummary(next);
-              return end.tier !== "free" && end.periodEnd
-                ? `Foundry ${TIER_NAME[end.tier]} ends on ${day(end.periodEnd)}`
+              return "tier" in end && end.periodEnd
+                ? `Foundry ${TIER_NAME[end.tier]} ends on ${planDay(end.periodEnd)}`
                 : `Foundry ${held} will end at the end of this period`;
             })
           }

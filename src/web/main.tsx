@@ -35,9 +35,9 @@ import {
   trackEvent,
   workspaceOpened,
 } from "./analytics";
-import { ApiError, errorText, warmCsrfToken } from "./api";
+import { ApiError, PLAN_NEEDED, errorText, warmCsrfToken } from "./api";
 import { preloadArea, preloadAreasWhenIdle } from "./area-loaders";
-import { Button, SkeletonText, Toaster, useToasts } from "./kit";
+import { Button, QueuedWhy, SkeletonText, Toaster, useToasts } from "./kit";
 import { Shell } from "./shell/Shell";
 import { Opening, ShellSkeleton } from "./shell/shell-skeleton";
 import { entryKey } from "./shell/route-pending";
@@ -57,11 +57,18 @@ import { InvitedPage } from "./invited";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
+import { planQuery, planSummary } from "./areas/workspace/plan";
+import { PlanRefused } from "./areas/workspace/plan-ended";
 import { rolesQuery } from "./areas/workspace/roles-api";
 import { PageScope } from "./areas/workspace/roles-access";
 import { ontologyQueries } from "./areas/ontology/queries";
 import { captureCallback, tabStorage } from "./areas/data/sign-ins";
-import { WorkspaceContext, type ShellUser, type ShellWorkspace } from "./ui";
+import {
+  WorkspaceContext,
+  canManage,
+  type ShellUser,
+  type ShellWorkspace,
+} from "./ui";
 import {
   chooseWorkspace,
   chosenWorkspace,
@@ -161,6 +168,11 @@ function PreloadOtherPages({ after = 0 }: { after?: number }) {
 // a grantee sees only Ask and the ontologies its grants cover, never the
 // onboarding. If it can't be read, the user is taken as no grantee: the WFE
 // still refuses what a grantee can't do.
+//
+// Hosted, the workspace's plan is read too, by everyone but a grantee, who
+// can't: the read is what starts a new workspace's trial. Only the
+// onboarding waits for it, since a workspace given no trial shows why in
+// place of the wizard; if it can't be read, nothing waits.
 type WorkspaceAppProps = {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
@@ -182,10 +194,16 @@ function WorkspaceApp(props: WorkspaceAppProps) {
   const routed = useContext(LocationContext);
   const list = useQuery(ontologyQueries.list(current.id)),
     access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL }),
-    roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL });
+    roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL }),
+    // An owner or admin is never a grantee, so theirs is read at once.
+    planned =
+      !SELF_HOSTED &&
+      (canManage(current.role) || (!access.isPending && !access.data?.grantee)),
+    plan = useQuery({ ...planQuery(current.id), enabled: planned });
   const ready = !(
     list.isPending ||
-    (!LOCAL && (access.isPending || roles.isPending))
+    (!LOCAL && (access.isPending || roles.isPending)) ||
+    (planned && plan.isPending && list.data && !list.data.ontologies?.length)
   );
   const [kept, setKept] = useState<{
     workspace: ShellWorkspace;
@@ -218,6 +236,11 @@ function WorkspaceView({
     // section the role has hidden; if it can't be read, the defaults.
     roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL });
   const grantee = !LOCAL && !!access.data?.grantee,
+    plan = useQuery({
+      ...planQuery(current.id),
+      enabled: !SELF_HOSTED && !grantee,
+    }),
+    ended = planSummary(plan.data).state === "ended",
     // A grantee reads use cases only with its Usage permission.
     workflows = !grantee || !!access.data?.workflows,
     onboarding = !grantee && !!list.data && !list.data.ontologies?.length;
@@ -245,40 +268,44 @@ function WorkspaceView({
         notify,
       }}
     >
-      <Shell
-        workspaces={workspaces}
-        current={current}
-        user={user}
-        onSwitch={onSwitch}
-        switching={switching}
-      >
-        {/* A local or team build signs no connector in through Helix, so
+      {/* Work queued as the plan ended waits for it. */}
+      <QueuedWhy.Provider value={ended ? "starts when a card is added" : ""}>
+        {!SELF_HOSTED && <PlanRefused />}
+        <Shell
+          workspaces={workspaces}
+          current={current}
+          user={user}
+          onSwitch={onSwitch}
+          switching={switching}
+        >
+          {/* A local or team build signs no connector in through Helix, so
             no account can break, and a grantee reads no connectors. */}
-        {!SELF_HOSTED && !grantee && (
-          <ChromeBoundary name="Connector notices" fallback={null}>
-            <Suspense fallback={null}>
-              <AccountBreaks key={current.id} />
+          {!SELF_HOSTED && !grantee && (
+            <ChromeBoundary name="Connector notices" fallback={null}>
+              <Suspense fallback={null}>
+                <AccountBreaks key={current.id} />
+              </Suspense>
+            </ChromeBoundary>
+          )}
+          <PreloadOtherPages after={10_000} />
+          <RouteErrorBoundary resetKey={location.pathname}>
+            <Suspense fallback={<RouteFallback />}>
+              <PreloadOtherPages />
+              {/* Keyed by workspace: switching starts every page afresh. */}
+              <div key={current.id} className="hf-route">
+                {/* What the role has Hidden or at View (Settings › Roles). */}
+                <PageScope>
+                  <WorkspaceRoutes
+                    onboarding={onboarding}
+                    grantee={grantee}
+                    workflows={workflows}
+                  />
+                </PageScope>
+              </div>
             </Suspense>
-          </ChromeBoundary>
-        )}
-        <PreloadOtherPages after={10_000} />
-        <RouteErrorBoundary resetKey={location.pathname}>
-          <Suspense fallback={<RouteFallback />}>
-            <PreloadOtherPages />
-            {/* Keyed by workspace: switching starts every page afresh. */}
-            <div key={current.id} className="hf-route">
-              {/* What the role has Hidden or at View (Settings › Roles). */}
-              <PageScope>
-                <WorkspaceRoutes
-                  onboarding={onboarding}
-                  grantee={grantee}
-                  workflows={workflows}
-                />
-              </PageScope>
-            </div>
-          </Suspense>
-        </RouteErrorBoundary>
-      </Shell>
+          </RouteErrorBoundary>
+        </Shell>
+      </QueuedWhy.Provider>
     </WorkspaceContext.Provider>
   );
 }
@@ -394,9 +421,11 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
         current={selected}
         user={user}
         onSwitch={choose}
-        notify={(text, error = false) =>
-          toasts.notify(text, { tone: error ? "error" : "info" })
-        }
+        notify={(text, error = false) => {
+          // PlanRefused's dialog has said so.
+          if (text !== PLAN_NEEDED)
+            toasts.notify(text, { tone: error ? "error" : "info" });
+        }}
       />
       <StarPrompt />
     </div>

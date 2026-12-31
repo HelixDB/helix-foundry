@@ -54,6 +54,7 @@ import {
   waitingActions,
 } from "./agent";
 import { dashboardRoute, storedDashboard } from "./dashboards";
+import { stopped } from "./billing";
 import { dataRoutes, syncsEnded, storedConnector } from "./data";
 import { documentSets, documentsArrived } from "./documents";
 import { loadsEnded, queueLoad } from "./loads";
@@ -607,6 +608,17 @@ function ended(t: AutomationTrigger) {
 
 /** Fires what came due and walks the workspace's live runs, as the worker's ticks would have by now. */
 function work(ws: string) {
+  // Nothing fires once the workspace's plan has ended, and its runs stop.
+  if (stopped(ws)) {
+    for (const r of state.runs)
+      if (r.workspaceId === ws && live(r))
+        cancelRun(
+          r,
+          "The workspace's Foundry plan ended.",
+          "The workspace's Foundry plan ended before the run finished.",
+        );
+    return;
+  }
   const at = clock();
   for (const a of state.automations) {
     if (a.workspaceId !== ws || a.status !== "active") continue;

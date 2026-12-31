@@ -15,6 +15,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { PanelRight, SquarePen, X } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
+import { PlanLine } from "../areas/workspace/plan-ended";
 import {
   SkeletonText,
   Splitter,
@@ -293,6 +294,7 @@ export function SidebarCards() {
           </Suspense>
         </ChromeBoundary>
       )}
+      <PlanLine />
     </>
   );
 }

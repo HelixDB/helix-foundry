@@ -481,6 +481,10 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--hf-border-strong);
 }
+/* Why it waits: read out, but not drawn, in a table's narrow column. */
+.hf-grid-td .hf-status-why {
+  font-size: 0;
+}
 .hf-status--draft {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--hf-border-strong);

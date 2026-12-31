@@ -101,7 +101,7 @@ import {
 } from "../state";
 import { tracked } from "./workflows";
 import { aiModel } from "./ai";
-import { isFoundryPro } from "./billing";
+import { isFoundryPro, stopped } from "./billing";
 import { connectionName, storedConnector, workspaceConnectors } from "./data";
 import { slackTableRows } from "./data-sources";
 import {
@@ -2431,6 +2431,11 @@ function finish(
 // Moves a job along the clock, a step at a time.
 function advance(j: StoredJob) {
   const step = j.plan.stepMs;
+  // Queued in a workspace whose plan has ended, it waits, but for a delete.
+  if (j.status === "queued" && j.kind !== "delete" && stopped(j.workspaceId)) {
+    j.at = Date.now();
+    return;
+  }
   while (live(j)) {
     // Parked while the enrichment worker looks people up.
     const l = j.kind === "load" ? loadById(j.loadId) : undefined;

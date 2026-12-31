@@ -36,7 +36,7 @@ import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
 import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
-import type { PaidTier, Tier } from "./areas/workspace/plan";
+import type { PaidTier } from "./areas/workspace/plan";
 import type {
   SlackConnectFailure,
   SlackInstallFailure,
@@ -591,7 +591,12 @@ export type AnalyticsEvents = {
 
   // Settings and the account.
   ai_provider_saved: { kind: FoundryAiProviderKind | "default" };
-  upgrade_clicked: { tier: PaidTier; from: Tier };
+  // From where the workspace stands: a paid plan it switches from, or Free,
+  // a trial scheduled or running, or an ended plan.
+  upgrade_clicked: {
+    tier: PaidTier;
+    from: PaidTier | "free" | "scheduled" | "trial" | "ended";
+  };
   plan_cancelled: undefined;
   plan_resumed: undefined;
   billing_portal_opened: undefined;

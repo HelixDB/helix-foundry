@@ -108,6 +108,7 @@ import {
 } from "../../src/web/areas/automations/model";
 import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
+import { PLAN_ENDED, stopped } from "./billing";
 import {
   VISUALS,
   dashboardRoutes,
@@ -661,6 +662,13 @@ const DELTAS = /(?:\s*\S+){1,4}\s*|\s+/g;
 function advance(t: StoredTurn) {
   const at = Date.now();
   if (t.status === "queued" && at >= t.at + t.stepMs) {
+    if (stopped(t.workspaceId)) {
+      t.status = "failed";
+      t.error = PLAN_ENDED;
+      t.finishedAt = now();
+      ended(t);
+      return;
+    }
     t.status = "running";
     t.attempts = 1;
     t.startedAt = iso(t.at + t.stepMs);

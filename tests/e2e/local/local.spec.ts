@@ -5,6 +5,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { e2eLocalPorts } from "../../../mock/env";
+import type { PlanKnob } from "../../../mock/routes/billing";
 import {
   choose,
   createdOntology,
@@ -95,6 +96,8 @@ const configure = (config: {
   // full (splitAndLoad); per subgraph, the tables synced since.
   reloadFixture?: boolean;
   tablesBehind?: Record<string, number>;
+  // A plan that ended: an install holds none, so it changes nothing.
+  foundryPlans?: Record<string, PlanKnob>;
 }) =>
   fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -417,6 +420,22 @@ test("keeps the workspaces and settings in the account menu", async ({
       page.getByRole("heading", { name: "Page not found" }),
     ).toBeVisible();
   }
+});
+
+test("has no plan to try or to end", async ({ page }) => {
+  await configure({ foundryPlans: { ws_acme: { ended: "trial" } } });
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByRole("button", { name: "Syncing…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled({
+    timeout: 15_000,
+  });
+  await expect(page.locator(".wk-plan-line")).toHaveCount(0);
+  await page.goto("/ontology/new");
+  await expect(
+    page.getByRole("heading", { name: "Foundry has stopped" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
 });
 
 test("offers every connector to a new workspace", async ({ page }) => {

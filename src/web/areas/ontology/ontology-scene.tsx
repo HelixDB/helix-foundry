@@ -153,7 +153,7 @@ export function DataFeed({
                         ) : item.status === "loading" ? (
                           <span className="feed-shimmer" />
                         ) : item.status === "pending" ? (
-                          "Queued"
+                          "Waiting"
                         ) : item.status === "unread" ? (
                           "Not read"
                         ) : null}

@@ -5,6 +5,7 @@ import {
   type CsrfTokenResponse,
 } from "../shared/csrf-contract";
 import { LOCAL, SELF_HOSTED } from "../shared/deployment";
+import { FOUNDRY_PLAN_ENDED } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
@@ -27,6 +28,34 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * Whether the WFE refused an action for `reason`, a google.rpc.ErrorInfo's.
+ *
+ * @example
+ * refusedFor(new ApiError("…", 400, 9, [{ reason: "FOUNDRY_PLAN_ENDED" }]), "FOUNDRY_PLAN_ENDED"); // true
+ * refusedFor(new TypeError("Failed to fetch"), "FOUNDRY_PLAN_ENDED"); // false
+ */
+export const refusedFor = (e: unknown, reason: string): boolean =>
+  e instanceof ApiError &&
+  (e.details || []).some(
+    (d) =>
+      !!d &&
+      typeof d === "object" &&
+      (d as { reason?: unknown }).reason === reason,
+  );
+
+// Who hears of an action refused because the workspace's plan has ended: the
+// shell, which says so once, whichever page asked (PlanRefused).
+const planEndedListeners = new Set<(message: string) => void>();
+/**
+ * Calls `heard` with the WFE's words each time it refuses an action because
+ * the workspace's plan has ended, until the function it returns is called.
+ */
+export function onPlanEnded(heard: (message: string) => void) {
+  planEndedListeners.add(heard);
+  return () => void planEndedListeners.delete(heard);
 }
 
 /**
@@ -202,13 +231,17 @@ export async function api<T = any>(
       ? undefined
       : await res.json().catch(() => (res.ok ? undefined : null));
   if (res.status === 401 && signIn) goToSignIn();
-  if (!res.ok)
-    throw new ApiError(
+  if (!res.ok) {
+    const refusal = new ApiError(
       data?.message || data?.error || "Request failed",
       res.status,
       data?.code,
       Array.isArray(data?.details) ? data.details : undefined,
     );
+    if (refusedFor(refusal, FOUNDRY_PLAN_ENDED))
+      for (const heard of planEndedListeners) heard(refusal.message);
+    throw refusal;
+  }
   return data as T;
 }
 
@@ -258,13 +291,18 @@ export const sentence = (message: string) =>
 const UNREACHED =
   /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|fetch failed|Network request failed)$/i;
 
+/** What a page says of a call refused as the workspace's plan has ended. */
+export const PLAN_NEEDED = "This workspace needs a Foundry plan.";
+
 /**
  * A failure as a sentence for the screen, never the code's own words: a
  * request that never reached Foundry says to check the connection; an
  * answer with nothing to say, or an error of the page's own code (a
  * TypeError and the like), says to try again; any other is the message as a
- * sentence (the WFE's and the site's own say what happened). Nothing, as
- * when a query hasn't failed, is "".
+ * sentence (the WFE's and the site's own say what happened). An action
+ * refused because the plan has ended is only named here: the shell says why
+ * and what to do (onPlanEnded). Nothing, as when a query hasn't failed, is
+ * "".
  *
  * @example
  * errorText(new ApiError("permission denied", 403)); // "Permission denied."
@@ -277,6 +315,7 @@ export function errorText(e: unknown): string {
   if (e == null) return "";
   if (e instanceof TypeError && UNREACHED.test(e.message))
     return "Couldn’t reach Helix Foundry. Check your connection and try again.";
+  if (refusedFor(e, FOUNDRY_PLAN_ENDED)) return PLAN_NEEDED;
   const message = e instanceof Error ? e.message.trim() : "";
   return !message ||
     message === "Request failed" ||

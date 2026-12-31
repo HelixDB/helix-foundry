@@ -305,7 +305,7 @@ describe("a lane's line", () => {
           steps: 1,
         }),
       ),
-    ).toBe("Queued");
+    ).toBe("Waiting to start");
     expect(
       laneLine(
         lane({

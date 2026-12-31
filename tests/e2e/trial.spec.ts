@@ -1,0 +1,412 @@
+import type { Browser, Page } from "@playwright/test";
+import {
+  askAnalyst,
+  expect,
+  loadContracts,
+  mock,
+  postToWfe,
+  signIn,
+  signInToNewWorkspace,
+  test,
+  uploadAndLoadContract,
+} from "./support/mock";
+
+// The free trial of Pro and what follows it (mock/routes/billing.ts): a new
+// workspace's first page starts it, its days left show at the sidebar's foot
+// and on Settings › Plan, and once it is over Foundry starts no work until a
+// card is added: everything loaded, asked and made before still reads, what
+// would start work says why it doesn't, and paying carries on what waited.
+// A workspace refused a trial opens on why. None of it shows where trials
+// are off.
+
+const DAY = 86_400_000;
+const WS = "/v1/workspaces/ws_acme/foundry";
+const O = "/ontology/ont_acme_contracts";
+const STOPPED = "Foundry has stopped working on new data";
+const SIDE = ".wk-plan-line";
+const end = (why: "trial" | "paid" | "person" | "company") =>
+  mock.configure({ foundryPlans: { ws_acme: { ended: why } } });
+const composerNote = (page: Page) =>
+  page.getByRole("main").getByRole("note").filter({ hasText: STOPPED });
+
+async function as(browser: Browser, email: string) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  await signIn(page, email);
+  return page;
+}
+
+test("a new workspace's first page starts its trial, and says how long is left", async ({
+  page,
+}) => {
+  await mock.configure({ foundryTrialDays: 14 });
+  await signInToNewWorkspace(page);
+  // While it sets up its first ontology, too.
+  const line = page.locator(SIDE);
+  await expect(line).toHaveText("14 days of Pro left");
+  await line.click();
+  await expect(page).toHaveURL(/\/settings\/billing$/);
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro, 14 days left/ }),
+  ).toContainText("Trial");
+  await expect(page.getByRole("main")).toContainText(
+    "Add a card to keep syncing and answering.",
+  );
+  // Pro and Max alone: Free is not something to go to.
+  await expect(page.getByRole("region", { name: /^Foundry / })).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Foundry Pro" })).toContainText(
+    "More usage",
+  );
+  await expect(page.getByRole("region", { name: "Foundry Max" })).toContainText(
+    "Most usage",
+  );
+  // No amount included is named, in dollars or any other way.
+  await expect(page.getByRole("main")).not.toContainText(/of AI|included/i);
+
+  // Paying ends the trial today, and says so first.
+  await page.getByRole("button", { name: "Add a card" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a card" });
+  await expect(dialog).toContainText(
+    "You’re charged today, and your trial ends.",
+  );
+  await dialog.getByRole("button", { name: "Continue with Pro" }).click();
+  await page.getByRole("button", { name: "Pay and subscribe" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toContainText("Active");
+  await expect(line).toHaveCount(0);
+});
+
+test("asks for a card in the trial's last three days", async ({
+  page,
+  browser,
+}) => {
+  const endsAt = new Date(Date.now() + 2.5 * DAY);
+  await mock.configure({
+    foundryPlans: { ws_acme: { trial: { endsInDays: 2.5 } } },
+  });
+  await signIn(page);
+  const weekday = endsAt.toLocaleDateString("en-US", { weekday: "long" });
+  await expect(page.locator(SIDE)).toHaveText(
+    `Pro ends ${weekday}. Add a card`,
+  );
+  await page.locator(SIDE).click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro, 3 days left/ }),
+  ).toBeVisible();
+
+  // A member is told, and can't change the plan.
+  const alan = await as(browser, "alan@example.com");
+  await expect(alan.locator(SIDE)).toHaveText(`Pro ends ${weekday}`);
+  await expect(alan.locator(`a${SIDE}`)).toHaveCount(0);
+  await alan.goto("/settings/billing");
+  await expect(
+    alan.getByRole("heading", { name: /Foundry Pro, 3 days left/ }),
+  ).toBeVisible();
+  await expect(alan.getByRole("button", { name: /Add a card/ })).toHaveCount(0);
+  await expect(
+    alan.getByText("Only owners and admins can change the plan."),
+  ).toBeVisible();
+  await alan.context().close();
+});
+
+test("says when a trial starts, on the plan page alone", async ({ page }) => {
+  await mock.configure({
+    foundryPlans: { ws_acme: { trial: { startsInDays: 10, endsInDays: 24 } } },
+  });
+  await signIn(page);
+  await page.goto("/settings/billing");
+  await expect(
+    page.getByRole("heading", { name: /Foundry Free/ }),
+  ).toBeVisible();
+  const day = (n: number) =>
+    new Date(Date.now() + n * DAY).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  await expect(page.getByRole("main")).toContainText(
+    `Your free trial of Pro starts on ${day(10)} and ends on ${day(24)}.`,
+  );
+  await expect(page.locator(SIDE)).toHaveCount(0);
+});
+
+test("an ended trial still reads all it held, and starts nothing", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await mock.configure({ loadStepMs: 100, askStepMs: 100 });
+  await signIn(page);
+  await uploadAndLoadContract(page);
+  const loadPath = new URL(page.url()).pathname;
+  const question = "How are the invoices doing?";
+  await expect(
+    (await askAnalyst(page, question)).getByRole("region", { name: "Answer" }),
+  ).toBeVisible({ timeout: 15_000 });
+  const thread = page.url();
+  const { dashboard } = await postToWfe(page, `${WS}/dashboards`, {
+    name: "Invoices",
+    clientToken: "d",
+    specJson: JSON.stringify({
+      v: 1,
+      tiles: [
+        {
+          id: "t",
+          title: "Invoices by status",
+          ontology_id: "ont_acme_contracts",
+          load: { kind: "current" },
+          query: {
+            start: { type: "Invoice" },
+            return: { group_count: { at: 0, prop: "status" } },
+          },
+          visual: { kind: "bar" },
+        },
+      ],
+      layout: { rows: [["t"]] },
+    }),
+  });
+
+  await end("trial");
+  const before = (await mock.stats()).requests.length;
+  await page.goto(`/dashboards/${dashboard.id}`);
+  await expect(
+    page.getByRole("figure", { name: "Invoices by status" }),
+  ).toBeVisible();
+  await expect(page.locator(SIDE)).toHaveText(
+    "Foundry has stopped. Add a card",
+  );
+  await page.goto(thread);
+  await expect(page.getByRole("region", { name: "Answer" })).toBeVisible();
+  await page.goto("/explore/ont_acme_contracts");
+  await expect(
+    page.getByRole("application", { name: /^Graph of contracts: [1-9]/ }),
+  ).toBeVisible({ timeout: 30_000 });
+  await page.goto("/explore/ont_acme_contracts/records?type=Customer");
+  await expect(
+    page.getByRole("grid", { name: "Customer records" }).getByRole("row"),
+  ).not.toHaveCount(0);
+  await page.goto(loadPath);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loaded" }).first(),
+  ).toBeVisible();
+  // Nothing it read was refused.
+  expect(
+    (await mock.stats()).requests
+      .slice(before)
+      .filter((r) => / 4\d\d$/.test(r)),
+  ).toEqual([]);
+
+  // Founder's composer, on its page and beside another, says why instead.
+  await page.goto("/ask/ont_acme_contracts");
+  await expect(composerNote(page)).toContainText(
+    "You can still read everything. We keep your data for at least 60 days.",
+  );
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await page.goto(O);
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
+  await expect(
+    page.getByRole("complementary", { name: "Founder" }).getByRole("note"),
+  ).toContainText(STOPPED);
+  await page.keyboard.press("ControlOrMeta+j");
+
+  // So do the pages that only start work.
+  for (const path of [
+    "/ontology/new",
+    "/ontology/sample",
+    `${O}/generate`,
+    "/data/new",
+    "/data/new/postgres",
+    "/agents/new",
+  ]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: STOPPED }),
+      path,
+    ).toBeVisible();
+  }
+
+  // Anything else that starts work is refused, saying the same.
+  const refused = page.getByRole("dialog", { name: STOPPED });
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(refused).toContainText("You can still read everything.");
+  // Once: no toast repeats it.
+  await expect(
+    page.getByText("This workspace needs a Foundry plan."),
+  ).toHaveCount(0);
+  await refused.getByRole("button", { name: "Not now" }).click();
+  await expect(refused).toBeHidden();
+
+  await page.goto(`${O}/versions/ver_seed_2`);
+  await page.getByRole("button", { name: "Make current" }).click();
+  await page
+    .getByRole("dialog", { name: /^Make version 2 current/ })
+    .getByRole("button", { name: /^Make current/ })
+    .click();
+  // Who stops reading is asked first, as ever.
+  await page.getByRole("button", { name: "Make v2 current" }).click();
+  await expect(refused).toBeVisible();
+  await refused.getByRole("link", { name: "Add a card" }).click();
+  await expect(page).toHaveURL(/\/settings\/billing$/);
+  await expect(refused).toBeHidden();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: STOPPED }),
+  ).toBeVisible();
+});
+
+test("an action refused before the page knew says so, and the app follows", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await expect(page.locator(SIDE)).toHaveCount(0);
+  await end("paid");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByRole("dialog", { name: STOPPED })).toContainText(
+    /Your Foundry plan ended on /,
+  );
+  await expect(page.locator(SIDE)).toContainText("Foundry has stopped");
+});
+
+test("a card carries on what waited", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await end("trial");
+  await page.reload();
+  const waiting = "Waiting: starts when a card is added";
+  await expect(page.getByText(waiting).first()).toBeVisible();
+  await page.locator(SIDE).click();
+  await page.getByRole("button", { name: "Add a card" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a card" });
+  await expect(dialog).toContainText(
+    "You’re charged today, and Foundry starts working again.",
+  );
+  await dialog.getByRole("button", { name: "Continue with Pro" }).click();
+  await page.getByRole("button", { name: "Pay and subscribe" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toContainText("Active");
+  await expect(page.locator(SIDE)).toHaveCount(0);
+  await page.goto("/data/connections/conn_acme_stripe");
+  await expect(page.getByText(waiting)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled({
+    timeout: 15_000,
+  });
+});
+
+test("a workspace refused a trial opens on why, not on the wizard", async ({
+  page,
+}) => {
+  await mock.configure({
+    foundryTrialDays: 14,
+    foundryTrialRefused: "person",
+  });
+  await signIn(page, "grace@example.com");
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  const create = page.getByRole("dialog", { name: "Create a workspace" });
+  await create.getByLabel("Workspace name").fill("Globex");
+  await create.getByRole("button", { name: "Create workspace" }).click();
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("heading", {
+      name: "You’ve already had a free trial in another workspace",
+    }),
+  ).toBeVisible();
+  await expect(main).toContainText("Add a card to use Foundry here.");
+  await expect(page.locator(SIDE)).toHaveText(
+    "No Foundry plan yet. Add a card",
+  );
+  await expect(page.getByRole("heading", { name: "Get started" })).toHaveCount(
+    0,
+  );
+
+  // Someone at the company had it; and paying opens the wizard.
+  await end("company");
+  const ada = page.context().browser()!;
+  const acme = await as(ada, "ada@example.com");
+  await acme.goto("/ontology/new");
+  await expect(acme.getByRole("main")).toContainText(
+    "Someone at example.com has already used the free trial",
+  );
+  await expect(acme.getByRole("main")).toContainText(
+    "Ask them to invite you to their workspace, or add a card to use this one.",
+  );
+  await acme.context().close();
+
+  await main.getByRole("link", { name: "Add a card" }).click();
+  await page.getByRole("button", { name: "Add a card" }).click();
+  await page
+    .getByRole("dialog", { name: "Add a card" })
+    .getByRole("button", { name: "Continue with Pro" })
+    .click();
+  await page.getByRole("button", { name: "Pay and subscribe" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toContainText("Active");
+  await page.goto("/ontology/new");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Get started" }),
+  ).toBeVisible();
+});
+
+test("a member is told who can add a card, a restricted one the refusal's words", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  // Eve, restricted, reads Customer contracts.
+  await page.goto("/settings/access?tab=people");
+  await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
+  const sources = page.getByRole("dialog", { name: "Sources for Eve Adler" });
+  await sources.getByRole("checkbox", { name: /^Stripe/ }).check();
+  await sources.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved what Eve Adler can read.")).toBeVisible();
+
+  const eve = await as(browser, "eve@example.com");
+  await eve.goto("/ask/ont_acme_contracts");
+  const composer = eve
+    .getByRole("main")
+    .getByRole("form", { name: "Message Founder" });
+  await expect(composer).toBeVisible();
+  await end("trial");
+
+  const alan = await as(browser, "alan@example.com");
+  await alan.goto("/ask/ont_acme_contracts");
+  await expect(composerNote(alan)).toContainText(
+    "Ask an owner or admin of Acme to add a card.",
+  );
+  await expect(alan.getByRole("link", { name: "Add a card" })).toHaveCount(0);
+  await expect(alan.locator(SIDE)).toHaveText("Foundry has stopped");
+  await alan.context().close();
+
+  // She can't read the plan, so she learns of it from what is refused.
+  await composer.getByRole("textbox", { name: "Message" }).fill("Who owes us?");
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  const refused = eve.getByRole("dialog", {
+    name: "This workspace needs a Foundry plan",
+  });
+  await expect(refused).toContainText(
+    "An owner or admin can add a card to start it again.",
+  );
+  await expect(refused.getByRole("link")).toHaveCount(0);
+  await refused.getByRole("button", { name: "Close" }).last().click();
+  await expect(eve.locator(SIDE)).toHaveCount(0);
+  await eve.context().close();
+});
+
+test("where trials are off nothing about one shows", async ({ page }) => {
+  await signInToNewWorkspace(page);
+  await expect(page.locator(SIDE)).toHaveCount(0);
+  await page.goto("/settings/billing");
+  await expect(
+    page.getByRole("heading", { name: /Foundry Free/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText(/trial/i);
+});

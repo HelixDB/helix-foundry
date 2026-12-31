@@ -260,7 +260,7 @@ export function laneLine(lane: Lane): string {
         return "Not started yet";
       case "drafting":
         return lane.queued
-          ? "Queued"
+          ? "Waiting to start"
           : (lane.progress?.phase &&
               lane.progress.phase !== "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED" &&
               PHASE_TEXT[lane.progress.phase]) ||

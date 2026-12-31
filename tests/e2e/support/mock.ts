@@ -8,6 +8,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { e2ePorts } from "../../../mock/env";
+import type { PlanKnob } from "../../../mock/routes/billing";
 import type { FoundryLoadSource } from "../../../src/shared/wfe";
 
 // Talks to the mock WFE's test hooks, and signs in through its fake WorkOS
@@ -69,8 +70,15 @@ export const mock = {
     accessTokenTtlSeconds?: number;
     allowedRegions?: string[];
     checkoutCardOnFile?: boolean;
-    // A cancelled Foundry plan has reached its period end: Free from then.
+    // A cancelled Foundry plan has reached its period end: ended from then
+    // where trials are on, else Free.
     foundryPeriodEnded?: boolean;
+    // Trials are on (mock/routes/billing.ts): a Free workspace gets one of
+    // so many days as someone opens it, or none, as its owner or someone at
+    // their company had one; and a workspace put in a state by its id.
+    foundryTrialDays?: number;
+    foundryTrialRefused?: "person" | "company";
+    foundryPlans?: Record<string, PlanKnob>;
     allowedEmails?: string[];
     // A generation's queued and running time, and how it ends ("auth": the
     // provider refused the workspace's key).

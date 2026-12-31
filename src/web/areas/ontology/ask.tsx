@@ -185,6 +185,7 @@ import { useSources } from "./sources";
 import { Ticked } from "./reload";
 import { scopeReloadNotes } from "./reload-model";
 import { recordQuestionAsked } from "../../shell/star-prompt";
+import { PlanEnded, usePlanEnded } from "../workspace/plan-ended";
 import { useAreaAccess, ViewOnly } from "../workspace/roles-access";
 
 // /ask/:ontologyId: questions about a load, answered by the
@@ -442,7 +443,8 @@ export function AskPage() {
   // A choice the load's version can't take (another load was chosen since)
   // is no choice.
   const chosen = offered(picked, scope),
-    preset = useSubgraphPreset(scope);
+    preset = useSubgraphPreset(scope),
+    ended = usePlanEnded();
   const choice = chosen ?? preset ?? AUTO;
   const suggestions = useMemo(
     () => askSuggestions(version, scope.options.length ? choice : undefined),
@@ -562,7 +564,7 @@ export function AskPage() {
               validAt={(!grantee && asOf) || undefined}
             />
           ) : (
-            <h1 className="ak-hello">
+            <h1 className={ended ? "hf-sr-only" : "ak-hello"}>
               What do you want to know about {ontologyName(ontology)}?
             </h1>
           )}
@@ -2271,13 +2273,13 @@ function useAsker(): Asker {
  * too, so its refusal shows here.
  */
 // The composer where the user's role may ask: at View in the Analyst
-// (Settings › Roles) the page reads, and says why it asks nothing.
+// (Settings › Roles) the page reads, and says why it asks nothing. So it
+// does once the workspace's plan has ended.
 function Composer(props: Parameters<typeof AskComposer>[0]) {
-  return useAreaAccess("analyst") === "edit" ? (
-    <AskComposer {...props} />
-  ) : (
-    <ViewOnly area="analyst" />
-  );
+  const access = useAreaAccess("analyst"),
+    ended = usePlanEnded();
+  if (access !== "edit") return <ViewOnly area="analyst" />;
+  return ended ? <PlanEnded why={ended} /> : <AskComposer {...props} />;
 }
 
 function AskComposer({

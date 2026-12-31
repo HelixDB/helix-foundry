@@ -1,14 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import foundrySwagger from "../../contract/foundry.swagger.json";
+import planWork from "../../contract/plan-work.json";
 import type {
   CreateFoundryProCheckoutRequest,
   CreateFoundryProCheckoutResponse,
   FoundryPaidTier,
   FoundryPlan,
   FoundryPlanChangeRequest,
+  FoundryPlanEnded,
   FoundryPlanResponse,
   OpenBillingPortalRequest,
   OpenBillingPortalResponse,
 } from "../../src/shared/wfe";
+import { FOUNDRY_PLAN_ENDED, FOUNDRY_PRO_REQUIRED } from "../../src/shared/wfe";
 import { fail, id, ok, type MockReply, type MockRoute } from "../http";
 import { escape, page, send } from "../pages";
 import {
@@ -29,29 +33,154 @@ import { manages } from "./workspaces";
 // portal is /mock/billing-portal.
 //
 // This is the mock's one plan: every Pro gate reads isFoundryPro, which Max
-// passes. Acme starts on Pro; a new workspace starts on Free. A local API passes every workspace.
-// `foundryPeriodEnded: true` (POST /__mock/config) brings a cancelled plan's
-// period end: the workspace reads Free from then on.
+// passes. Acme starts on Pro; a new workspace starts on Free. A local API
+// passes every workspace.
+//
+// Trials are off, as on a stamp that gives none, until a test turns them on
+// (POST /__mock/config):
+// - `foundryTrialDays: n` gives a workspace on Free a trial of n days, from
+//   its first plan read or first work (the backend's Plans.Begin), and
+//   `foundryTrialRefused: "person" | "company"` none, as its owner, or
+//   someone at their company, had one;
+// - `foundryPlans: {"<workspaceId>": …}` puts a workspace in a state
+//   (PlanKnob), once: paying takes it out of it;
+// - `foundryPeriodEnded: true` brings a cancelled plan's period end: the
+//   workspace has ended where trials are on, and is on Free where they
+//   aren't.
+// A workspace that ended is refused what contract/plan-work.json lists
+// (`planned`, the backend's requirePlan), and its queued work waits
+// (`stopped`).
 
-type Plan = {
+type Paid = {
+  state: "paid";
   tier: FoundryPaidTier;
-  periodEnd?: string;
+  periodEnd: string;
   cancelAtPeriodEnd: boolean;
   pastDue: boolean;
   // What the next read answers instead, as Autumn does for a moment after a
-  // card on file was charged: Free after a purchase, the old plan after a
-  // switch.
+  // card on file was charged: the plan before.
   staleRead?: FoundryPlan;
 };
-const plans = new Map<string, Plan>();
-const knobs = config as typeof config & { foundryPeriodEnded?: boolean };
+// A trial of Pro, scheduled while its start is ahead; times in ms.
+type Trial = { state: "trial"; startsAt: number; endsAt: number };
+// It keeps its last plan, as the backend's Ended does.
+type Ended = {
+  state: "ended";
+  tier: FoundryPaidTier;
+  why: Required<Pick<FoundryPlanEnded, "at" | "why">> &
+    Pick<FoundryPlanEnded, "companyDomain">;
+};
+type Plan = Paid | Trial | Ended;
 
-/** The workspace's plan, unless it was cancelled and its period has ended. */
+/** A state a test puts a workspace in: a trial by its days, or ended, by why. */
+export type PlanKnob =
+  | { trial: { startsInDays?: number; endsInDays: number } }
+  | { ended: "trial" | "paid" | "person" | "company" };
+
+const plans = new Map<string, Plan>();
+const knobs = config as typeof config & {
+  foundryPeriodEnded?: boolean;
+  foundryTrialDays?: number;
+  foundryTrialRefused?: "person" | "company";
+  foundryPlans?: Record<string, PlanKnob>;
+};
+const DAY = 86_400_000;
+
+const endedPlan = (
+  workspaceId: string,
+  why: Extract<PlanKnob, { ended: string }>["ended"],
+  at = Date.now(),
+  tier: FoundryPaidTier = "FOUNDRY_TIER_PRO",
+): Ended => ({
+  state: "ended",
+  tier,
+  why: {
+    at: new Date(at).toISOString(),
+    why: `FOUNDRY_PLAN_ENDED_WHY_${
+      (
+        {
+          trial: "TRIAL_OVER",
+          paid: "PAID_OVER",
+          person: "PERSON_HAD_TRIAL",
+          company: "COMPANY_HAD_TRIAL",
+        } as const
+      )[why]
+    }`,
+    ...(why === "company" && {
+      // The owner's, as the backend names it.
+      companyDomain: db.users
+        .get(
+          db.memberships.find(
+            (m) =>
+              m.workspaceId === workspaceId &&
+              m.role === "WORKSPACE_ROLE_OWNER",
+          )?.userId || "",
+        )
+        ?.email.split("@")[1],
+    }),
+  },
+});
+
+/**
+ * Where the workspace stands now, undefined on Free: a trial past its end,
+ * and a cancelled plan past its period where trials are on, have ended.
+ */
 function held(workspaceId: string): Plan | undefined {
-  if (plans.get(workspaceId)?.cancelAtPeriodEnd && knobs.foundryPeriodEnded)
-    plans.delete(workspaceId);
+  const knob = knobs.foundryPlans?.[workspaceId];
+  if (knob) {
+    delete knobs.foundryPlans![workspaceId];
+    const at = (days = 0) => Date.now() + days * DAY;
+    plans.set(
+      workspaceId,
+      "ended" in knob
+        ? endedPlan(workspaceId, knob.ended)
+        : {
+            state: "trial",
+            startsAt: at(knob.trial.startsInDays),
+            endsAt: at(knob.trial.endsInDays),
+          },
+    );
+  }
+  const p = plans.get(workspaceId);
+  if (p?.state === "trial" && p.endsAt <= Date.now())
+    plans.set(workspaceId, endedPlan(workspaceId, "trial", p.endsAt));
+  if (p?.state === "paid" && p.cancelAtPeriodEnd && knobs.foundryPeriodEnded) {
+    if (knobs.foundryTrialDays === undefined) plans.delete(workspaceId);
+    else
+      plans.set(
+        workspaceId,
+        endedPlan(workspaceId, "paid", Date.now(), p.tier),
+      );
+  }
   return plans.get(workspaceId);
 }
+
+/** `held`, giving a workspace on Free the trial, or the refusal, it starts with. */
+function begin(workspaceId: string): Plan | undefined {
+  const p = held(workspaceId);
+  if (p || LOCAL_TOKEN !== null || knobs.foundryTrialDays === undefined)
+    return p;
+  plans.set(
+    workspaceId,
+    knobs.foundryTrialRefused
+      ? endedPlan(workspaceId, knobs.foundryTrialRefused)
+      : {
+          state: "trial",
+          startsAt: Date.now(),
+          endsAt: Date.now() + knobs.foundryTrialDays * DAY,
+        },
+  );
+  return held(workspaceId);
+}
+
+/** Why a question or a turn that waited as the plan ended never ran. */
+export const PLAN_ENDED = "the workspace's Foundry plan ended before this ran";
+/**
+ * Whether the workspace's plan has ended, so its queued work waits, as the
+ * backend's claims skip it (Workspaces.Stopped).
+ */
+export const stopped = (workspaceId: string) =>
+  LOCAL_TOKEN === null && held(workspaceId)?.state === "ended";
 // Checkout sessions waiting on the mock's checkout page, by session ID.
 const sessions = new Map<
   string,
@@ -68,6 +197,9 @@ const PAID = Object.keys(NAME) as FoundryPaidTier[];
 
 onReset(() => {
   delete knobs.foundryPeriodEnded;
+  delete knobs.foundryTrialDays;
+  delete knobs.foundryTrialRefused;
+  delete knobs.foundryPlans;
   plans.clear();
   sessions.clear();
   tokens.clear();
@@ -76,6 +208,15 @@ onReset(() => {
 
 function view(p: Plan | undefined, read = false): FoundryPlan {
   if (!p) return { tier: "FOUNDRY_TIER_FREE" };
+  if (p.state === "trial")
+    return {
+      tier: p.startsAt > Date.now() ? "FOUNDRY_TIER_FREE" : "FOUNDRY_TIER_PRO",
+      trial: {
+        startsAt: new Date(p.startsAt).toISOString(),
+        endsAt: new Date(p.endsAt).toISOString(),
+      },
+    };
+  if (p.state === "ended") return { tier: p.tier, ended: p.why };
   if (read && p.staleRead) {
     const stale = p.staleRead;
     p.staleRead = undefined;
@@ -90,21 +231,25 @@ function view(p: Plan | undefined, read = false): FoundryPlan {
 }
 
 /**
- * True when the workspace holds Foundry Pro or Max (Max grants what Pro
- * grants), as the WFE's Pro gate reads it.
+ * True when the workspace has what Pro grants, as the WFE's Pro gate reads
+ * it: Pro or Max, paid, tried or ended.
  */
 export const isFoundryPro = (workspaceId: string) =>
-  LOCAL_TOKEN !== null || held(workspaceId) !== undefined;
+  LOCAL_TOKEN !== null || view(held(workspaceId)).tier !== "FOUNDRY_TIER_FREE";
 
 /**
  * True when the workspace holds Foundry Max, the plan with log capture (CDC),
  * as the WFE's requireLogCapture reads the plan. A local install has every capture.
  */
 export const isFoundryMax = (workspaceId: string) =>
-  LOCAL_TOKEN !== null || held(workspaceId)?.tier === "FOUNDRY_TIER_MAX";
+  LOCAL_TOKEN !== null || view(held(workspaceId)).tier === "FOUNDRY_TIER_MAX";
 
 /** FailedPrecondition with the ErrorInfo the WFE's billingPrecondition adds. */
-export function proRequired(workspaceId: string, message: string): MockReply {
+function billingPrecondition(
+  workspaceId: string,
+  reason: string,
+  message: string,
+): MockReply {
   const reply = fail("FAILED_PRECONDITION", message);
   return {
     ...reply,
@@ -113,11 +258,70 @@ export function proRequired(workspaceId: string, message: string): MockReply {
       details: [
         {
           "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-          reason: "FOUNDRY_PRO_REQUIRED",
+          reason,
           domain: "billing.helix-db.com",
           metadata: { workspace_id: workspaceId },
         },
       ],
+    },
+  };
+}
+
+/** The refusal of what a plan leaves out. */
+export const proRequired = (workspaceId: string, message: string) =>
+  billingPrecondition(workspaceId, FOUNDRY_PRO_REQUIRED, message);
+
+// The routes that start work, by "METHOD path", through their operation ids.
+const WORK = new Set(
+  Object.entries(
+    foundrySwagger.paths as Record<
+      string,
+      Record<string, { operationId?: string }>
+    >,
+  ).flatMap(([path, ops]) =>
+    Object.entries(ops)
+      .filter(([, op]) => planWork.includes(op.operationId || ""))
+      .map(([method]) => `${method.toUpperCase()} ${path}`),
+  ),
+);
+
+/**
+ * `route`, refused as the backend's requirePlan refuses it (in its words) to
+ * a member of a workspace whose plan has ended, when it starts work. A
+ * workspace's first work starts its trial. An install refuses nothing.
+ */
+export function planned(route: MockRoute): MockRoute {
+  if (
+    LOCAL_TOKEN !== null ||
+    route.public ||
+    !WORK.has(`${route.method} ${route.path}`)
+  )
+    return route;
+  return {
+    ...route,
+    handle: (req) => {
+      const workspaceId = req.params.workspaceId!,
+        m = membership(workspaceId, req.principal.user.id);
+      const p = isReply(m) ? undefined : begin(workspaceId);
+      if (p?.state !== "ended") return route.handle(req);
+      const day = new Date(p.why.at!).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "long",
+          timeZone: "UTC",
+        }),
+        over =
+          "Foundry has stopped working on new data. You can still read everything, and we keep your data for at least 60 days. An owner or admin can add a card to start it again.";
+      return billingPrecondition(
+        workspaceId,
+        FOUNDRY_PLAN_ENDED,
+        p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
+          ? "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
+          : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
+            ? `Someone at ${p.why.companyDomain} has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one.`
+            : p.why.why === "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
+              ? `Your Foundry plan ended on ${day}. ${over}`
+              : `Your free trial of Foundry ended on ${day}. ${over}`,
+      );
     },
   };
 }
@@ -135,8 +339,9 @@ export function setFoundryPlan(
     return;
   }
   plans.set(workspaceId, {
+    state: "paid",
     tier,
-    periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    periodEnd: new Date(Date.now() + 30 * DAY).toISOString(),
     cancelAtPeriodEnd: false,
     pastDue: false,
   });
@@ -171,7 +376,7 @@ const endsWithPeriod =
     const workspaceId = billingManager(req.workspaceId, user.id);
     if (typeof workspaceId !== "string") return workspaceId;
     const p = held(workspaceId);
-    if (!p)
+    if (p?.state !== "paid")
       return fail(
         "FAILED_PRECONDITION",
         "the workspace is not on Foundry Pro or Max",
@@ -191,7 +396,7 @@ export const billingRoutes: MockRoute[] = [
       const m = membership(workspaceId, user.id);
       if (isReply(m)) return m;
       return ok({
-        plan: view(held(m.workspaceId), true),
+        plan: view(begin(m.workspaceId), true),
       } satisfies FoundryPlanResponse);
     },
   },
@@ -222,7 +427,8 @@ export const billingRoutes: MockRoute[] = [
           `the promotion code is invalid or does not apply to ${NAME[tier]}`,
         );
       const current = held(workspaceId);
-      if (current?.tier === tier) return ok({ plan: view(current) });
+      const paid = current?.state === "paid" && current;
+      if (paid && paid.tier === tier) return ok({ plan: view(paid) });
       const key = `${workspaceId}:${req.clientToken}`;
       if (tokens.has(key))
         return fail(
@@ -230,12 +436,12 @@ export const billingRoutes: MockRoute[] = [
           "we could not confirm whether your payment went through; check the plan before trying again",
         );
       tokens.add(key);
-      if (current || config.checkoutCardOnFile) {
+      if (paid || config.checkoutCardOnFile) {
         // Charged without a page (a switch always has a card on file); the
         // plan reads as it was for a moment.
         const before = view(current);
         setFoundryPlan(workspaceId, tier);
-        plans.get(workspaceId)!.staleRead = before;
+        (plans.get(workspaceId) as Paid).staleRead = before;
         return ok({
           plan: before,
         } satisfies CreateFoundryProCheckoutResponse);
@@ -246,7 +452,7 @@ export const billingRoutes: MockRoute[] = [
       url.searchParams.set("session", session);
       return ok({
         checkoutUrl: url.toString(),
-        plan: { tier: "FOUNDRY_TIER_FREE" },
+        plan: view(current),
       } satisfies CreateFoundryProCheckoutResponse);
     },
   },

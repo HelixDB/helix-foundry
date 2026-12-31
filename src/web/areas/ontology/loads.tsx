@@ -82,6 +82,7 @@ import { startingOf } from "../explore/reads";
 import { DatabasePaused } from "../explore/starting";
 import { useTenantReads } from "../explore/tenant-reads";
 import { SettingsLinked } from "../workspace/ai-gate";
+import { usePlanEnded } from "../workspace/plan-ended";
 import {
   enrichmentLoadText,
   enrichmentQuery,
@@ -719,6 +720,8 @@ export function LoadButton({
 export function LiveLoad() {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
+    // A queued job waits for a card once the workspace's plan has ended.
+    planEnded = usePlanEnded(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
   const running = liveRead(loads.data?.loads),
@@ -902,6 +905,8 @@ export function LiveLoad() {
           ) : (
             "A load is waiting for the database’s indexes"
           )
+        ) : planEnded && job.status === "queued" ? (
+          `${work} is waiting. It starts when a card is added`
         ) : reloadText ? (
           job.status === "queued" ? (
             <Ticked text={`${reloadText}: queued`} />

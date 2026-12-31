@@ -51,6 +51,7 @@ import {
   LOCAL_TOKEN,
   hostedLimit,
 } from "../state";
+import { PLAN_ENDED, stopped } from "./billing";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
 import { ontologyVersion, splitSubgraphsOn } from "./ontology";
@@ -1914,6 +1915,14 @@ function advance(q: StoredQuestion) {
   if (q.status === "queued") {
     const due = Date.parse(q.createdAt) + q.stepMs;
     if (t < due) return;
+    if (stopped(q.workspaceId)) {
+      Object.assign(q, {
+        status: "failed",
+        error: PLAN_ENDED,
+        finishedAt: now(),
+      });
+      return;
+    }
     const { spent, reserved } = spend(q.workspaceId),
       // A model priced free spends nothing, so the month holds none back.
       free = aiAskFree(q.workspaceId);

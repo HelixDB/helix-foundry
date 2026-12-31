@@ -59,6 +59,7 @@ import {
   useLoadSelection,
 } from "./load-selection";
 import { ontologyQueries, questionQueries } from "./queries";
+import { usePlanEnded } from "../workspace/plan-ended";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
 
 // /ask/:ontologyId where the build has Founder: Founder, full page. The
@@ -117,7 +118,8 @@ export function FounderPage() {
     retry: false,
   });
   const where = useThreadRuntime("", undefined),
-    takeFocus = useComposerFocus();
+    takeFocus = useComposerFocus(),
+    ended = usePlanEnded();
   const gone = isGone(thread.error),
     previewed = usePreview();
   // The thread open here is the dock's too, on every other page (not one a
@@ -320,9 +322,12 @@ export function FounderPage() {
         <div className="ak-start fd-start" data-replay-block>
           <div className="fd-hero">
             <LoadNotice selection={selection} />
-            <h1 className="ak-hello">What do you want to know about {name}?</h1>
+            {/* Said to nobody who can't ask: the composer's place says why. */}
+            <h1 className={ended ? "hf-sr-only" : "ak-hello"}>
+              What do you want to know about {name}?
+            </h1>
             <PartNote />
-            {nothing && (
+            {nothing && !ended && (
               <p className="fd-note">
                 {grantee
                   ? "Nothing shared with you is loaded yet."
@@ -347,28 +352,30 @@ export function FounderPage() {
               onSent={sent}
             />
           </div>
-          <div className="fd-tail">
-            {starting && load && (
-              <AskStart
-                load={load}
-                where="founder"
-                asked={asked?.o === o ? asked.id : null}
-                onAsked={(id) => setAsked({ o, id })}
+          {!ended && (
+            <div className="fd-tail">
+              {starting && load && (
+                <AskStart
+                  load={load}
+                  where="founder"
+                  asked={asked?.o === o ? asked.id : null}
+                  onAsked={(id) => setAsked({ o, id })}
+                />
+              )}
+              <FounderSuggestions
+                ontologyId={o}
+                name={name}
+                versioned={!!ontology?.currentVersionId}
+                questions={suggestions}
+                asking={starting}
+                onPreview={setPreview}
+                onPick={(prompt) => {
+                  setPreview("");
+                  setSeed((s) => ({ text: prompt, n: s.n + 1 }));
+                }}
               />
-            )}
-            <FounderSuggestions
-              ontologyId={o}
-              name={name}
-              versioned={!!ontology?.currentVersionId}
-              questions={suggestions}
-              asking={starting}
-              onPreview={setPreview}
-              onPick={(prompt) => {
-                setPreview("");
-                setSeed((s) => ({ text: prompt, n: s.n + 1 }));
-              }}
-            />
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>,
