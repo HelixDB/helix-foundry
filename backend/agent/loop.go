@@ -93,7 +93,8 @@ type Store interface {
 	GetFoundryAgentThread(ctx context.Context, workspaceID, id string) (*model.FoundryAgentThread, error)
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	// MarkFoundryAgentThreadSlackSearched marks a thread whose turn searched
-	// Slack as its person (toolSlackSearch).
+	// Slack as its person (toolSlackSearch), before it does; ErrNotFound
+	// when the thread is gone or no chat.
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	// MarkFoundryAgentThreadMailRead marks a thread as reading its person's
 	// Gmail through their sign-in accountID, before it does; ErrNotFound when

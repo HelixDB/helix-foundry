@@ -1613,7 +1613,7 @@ type Ask = {
   text: string;
   page: AgentPageContext | null;
   // The turn offers helix_foundry_slack_search: search is on, the person
-  // connected their Slack, and it runs on the site.
+  // connected their Slack, and it runs on the site, in a chat.
   searchSlack?: boolean;
   // What the turn may do with the person's mail; none on a continuation.
   mail?: GmailOffer;
@@ -5543,9 +5543,12 @@ export const agentRoutes: MockRoute[] = [
           page: pageContext,
           // Founder's Slack search and mail, on the site only here: the
           // mock tells no Slack turn's direct message from a channel's.
-          // Never mail in an agent's run's thread: its next step goes on
-          // from what was said there.
-          searchSlack: onSite && slackSearchConnected(ws, p.userId),
+          // Never in an agent's run's thread: its next step goes on from
+          // what was said there.
+          searchSlack:
+            onSite &&
+            chat.kind === "chat" &&
+            slackSearchConnected(ws, p.userId),
           mail:
             onSite && chat.kind === "chat"
               ? gmailOffer(ws, p.userId)
