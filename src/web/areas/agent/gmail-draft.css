@@ -67,16 +67,22 @@
 .ag-mail-who {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--hf-space-1);
+  gap: 2px;
 }
+/* Who it goes to reads as a plain line: only the email is in a box. */
 .ag-mail-field {
   display: flex;
   align-items: flex-start;
   gap: var(--hf-space-1);
-  padding: 8px 11px;
-  border: 1px solid var(--hf-border-strong);
+  padding: 4px 12px;
   border-radius: var(--hf-radius);
-  background: var(--hf-field);
+}
+.ag-mail-field:not(.is-off):hover,
+.ag-mail-field:focus-within:not(:has(button:focus)) {
+  background: var(--hf-hover);
+}
+.ag-mail-who > .ag-mail-warn {
+  margin-top: 6px;
 }
 .ag-mail-field label {
   display: flex;
@@ -120,13 +126,11 @@
   border-radius: var(--hf-radius);
   background: var(--hf-field);
 }
-.ag-mail-field:focus-within:not(:has(button:focus)),
 .ag-mail textarea.ag-mail-body:focus {
   outline: 2px solid var(--hf-focus);
   outline-offset: 1px;
 }
 /* Read only: it stays easy to read, on the card's own ground. */
-.ag-mail-field.is-off,
 .ag-mail textarea.ag-mail-body.is-off {
   border-color: var(--hf-border);
   background: transparent;
