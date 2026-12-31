@@ -299,6 +299,10 @@ var amazonTables = []amazonTable{
 		roles: []string{amazonRoleInsights}, report: amazonFeedback, span: amazonMonthly, follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
 	{name: "seller_performance", key: []string{"marketplace_id", "metric", "fulfillment_channel"}, source: amazonFromStream,
 		roles: []string{amazonRoleInsights}, report: amazonSellerPerformance, span: amazonSnapshot, follow: amazonResetEvery, every: 24 * time.Hour, optional: true},
+	{name: "vat_transactions", key: []string{"activity_transaction_id", "transaction_type", "transaction_event_id", "seller_sku"},
+		nullable: []string{"transaction_event_id", "seller_sku"}, source: amazonFromStream, windowed: true,
+		roles: []string{amazonRoleTaxInvoicing}, report: amazonVATTransactions, span: amazonMonthly,
+		follow: amazonRecent, recentDays: 31, every: 24 * time.Hour, optional: true},
 }
 
 // amazonForeignKeys tie the marketplace tables to marketplaces and

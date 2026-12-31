@@ -83,8 +83,9 @@ const (
 // amazonStreamProbes are the report type a probe asks about for each role
 // a stream needs: every stream of a role reads as that one does.
 var amazonStreamProbes = map[string]string{
-	amazonRoleFulfillment: amazonReimbursements,
-	amazonRoleInsights:    amazonSellerPerformance,
+	amazonRoleFulfillment:  amazonReimbursements,
+	amazonRoleInsights:     amazonSellerPerformance,
+	amazonRoleTaxInvoicing: amazonVATTransactions,
 }
 
 // amazonOptional are the names of the tables the owner may add, in display
@@ -136,9 +137,13 @@ func (r *amazonRead) streamSpecs(t amazonTable, from, now time.Time) []amazonRep
 		return []amazonReportSpec{spec}
 	}
 	first := amazonMonthOf(from)
-	if t.report == amazonLedger {
+	switch t.report {
+	case amazonLedger:
 		// Whole days only: the history start's to yesterday, UTC.
 		first, now = maxTime(first, r.historyStart), now.UTC().Truncate(24*time.Hour)
+	case amazonVATTransactions:
+		// Amazon requires dataEndTime to be at least three days in the past.
+		now = now.UTC().Truncate(24 * time.Hour).Add(-amazonVATLag)
 	}
 	var specs []amazonReportSpec
 	for _, m := range amazonMonths(first, now) {

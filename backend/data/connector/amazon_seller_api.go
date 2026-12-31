@@ -616,6 +616,7 @@ var amazonReportRoles = map[string][]string{
 	amazonReplacements:      {amazonRoleFulfillment},
 	amazonFeedback:          {amazonRoleInsights},
 	amazonSellerPerformance: {amazonRoleInsights},
+	amazonVATTransactions:   {amazonRoleTaxInvoicing},
 }
 
 // amazonReportSpec is one report a read requests: its type, marketplaces
@@ -958,14 +959,28 @@ func (c *amazonClient) documentWithToken(ctx context.Context, op, path, token st
 // errAmazonSkip stops reading a document whose rows another one holds.
 var errAmazonSkip = errors.New("amazon: skip the rest of the document")
 
-// reportRows writes every row of a report's tab-separated document.
+// reportRows writes every row of a report's document.
 func (c *amazonClient) reportRows(ctx context.Context, reportType, doc string, each func(map[string]any) error) error {
-	return c.document(ctx, "getReportDocument", "/reports/2021-06-30/documents/"+url.PathEscape(doc), func(r io.Reader) error {
-		if reportType == amazonSellerPerformance {
+	docPath := "/reports/2021-06-30/documents/" + url.PathEscape(doc)
+	parse := func(r io.Reader) error {
+		switch reportType {
+		case amazonSellerPerformance:
 			return amazonPerformanceRows(r, each) // the one JSON report
+		case amazonVATTransactions:
+			return amazonVATRows(r, each)
+		default:
+			return amazonTSV(r, reportType, each)
 		}
-		return amazonTSV(r, reportType, each)
-	})
+	}
+	if reportType == amazonVATTransactions {
+		roles := amazonReportRoles[reportType]
+		rdt, err := c.restrictedDataToken(ctx, docPath, roles)
+		if err != nil {
+			return err
+		}
+		return c.documentWithToken(ctx, "getReportDocument", docPath, rdt, roles, parse)
+	}
+	return c.document(ctx, "getReportDocument", docPath, parse)
 }
 
 // amazonAmount is a settlement report's amount as a number: Amazon writes
