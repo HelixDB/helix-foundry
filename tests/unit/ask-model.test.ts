@@ -2376,6 +2376,8 @@ describe("questions and threads", () => {
     expect(budgetFull(budget(29_000_000, 500_000))).toBe(false);
     expect(budgetFull(budget(29_000_000, 500_001))).toBe(true);
     expect(budgetFull(null)).toBe(false);
+    // A grantee only the workspace's month binds is told none.
+    expect(budgetFull({ ...budget(7), monthlyUsdMicros: "0" })).toBe(false);
     expect(questionView(q({}), budget(29_600_000))).toEqual({
       kind: "waiting",
     });

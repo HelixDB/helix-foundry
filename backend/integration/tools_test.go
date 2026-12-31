@@ -1577,6 +1577,15 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	assert.Equal(t, map[string]any{"unmetered": true, "max_steps": 40.0, "max_wall_secs": 299.0, "concurrent_limit": 4.0},
 		called(t, &Service{Foundry: &questionsBackend{budget: install}}, toolFoundryListQuestions, args)["budget"])
 
+	// A grantee only the workspace's month binds is told its own spend, and no month: 0 would read
+	// as none allowed.
+	granted := limits(false)
+	granted.MonthlyUsdMicros = 0
+	assert.Equal(t, map[string]any{
+		"spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
+		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, called(t, &Service{Foundry: &questionsBackend{budget: granted}}, toolFoundryListQuestions, args)["budget"])
+
 	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
 	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
 	require.NoError(t, err)

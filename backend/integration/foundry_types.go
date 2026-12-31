@@ -728,7 +728,7 @@ type GetFoundryDocumentTextOutput struct {
 // are unmetered, so it isn't read as billing.
 type FoundryQuestionBudgetOutput struct {
 	Unmetered         bool   `json:"unmetered,omitempty" jsonschema:"No monthly budget applies to the workspace's questions (it has none, or its model is counted at no cost), so the money fields are absent. Only the counts and the per-question caps bound them."`
-	MonthlyUSDMicros  *int64 `json:"monthly_usd_micros,omitempty" jsonschema:"The month's question budget, in millionths of a US dollar (UTC calendar month): a question is refused once what the month spent plus question_usd_micros passes it. Absent when unmetered."`
+	MonthlyUSDMicros  *int64 `json:"monthly_usd_micros,omitempty" jsonschema:"The month's question budget, in millionths of a US dollar (UTC calendar month): a question is refused once what the month spent plus question_usd_micros passes it. Absent when unmetered, and when the month that binds isn't the caller's own."`
 	SpentUSDMicros    *int64 `json:"spent_usd_micros,omitempty" jsonschema:"What the month's questions were charged, in millionths of a US dollar. Absent when unmetered."`
 	ReservedUSDMicros *int64 `json:"reserved_usd_micros,omitempty" jsonschema:"What running questions hold back of the month until they settle, in millionths of a US dollar. Absent when unmetered."`
 	QuestionUSDMicros *int64 `json:"question_usd_micros,omitempty" jsonschema:"The most one question may spend, in millionths of a US dollar. Absent when unmetered."`

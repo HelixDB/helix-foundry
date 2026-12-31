@@ -16842,7 +16842,7 @@
         "monthlyUsdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "In millionths of a US dollar."
+          "description": "In millionths of a US dollar. A metered month of 0 is one that may spend\nnothing, or a grantee's with no budget of its own: the workspace's binds\nits questions, and isn't the grantee's to see."
         },
         "spentUsdMicros": {
           "type": "string",

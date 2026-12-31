@@ -231,7 +231,10 @@ func (s *Service) ListFoundryQuestions(
 		}
 		if !budget.GetUnmetered() {
 			monthly, spent, reserved, question := budget.GetMonthlyUsdMicros(), budget.GetSpentUsdMicros(), budget.GetReservedUsdMicros(), budget.GetQuestionUsdMicros()
-			out.Budget.MonthlyUSDMicros, out.Budget.SpentUSDMicros, out.Budget.ReservedUSDMicros, out.Budget.QuestionUSDMicros = &monthly, &spent, &reserved, &question
+			out.Budget.SpentUSDMicros, out.Budget.ReservedUSDMicros, out.Budget.QuestionUSDMicros = &spent, &reserved, &question
+			if monthly > 0 {
+				out.Budget.MonthlyUSDMicros = &monthly
+			}
 		}
 	}
 	return out, len(out.Questions), nil

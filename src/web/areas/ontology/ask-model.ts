@@ -2381,15 +2381,17 @@ const micros = (s?: string) => Number(s || 0) || 0;
 
 /**
  * Whether the month's questions budget can't hold another question's
- * reservation: a queued question then waits. Never on an unmetered budget:
- * no month's budget binds its questions.
+ * reservation: a queued question then waits. Never on an unmetered budget
+ * (no month's budget binds its questions), nor on a month of 0, whose spend
+ * says nothing: a grantee's with no budget of its own, or one that refuses
+ * every question as it is asked.
  *
  * @example
  * budgetFull({ monthlyUsdMicros: "1000000", spentUsdMicros: "900000", questionUsdMicros: "500000" }); // true
  * budgetFull({ unmetered: true, monthlyUsdMicros: "0", questionUsdMicros: "500000" }); // false
  */
 export function budgetFull(b?: QuestionBudget | null): boolean {
-  if (!b || b.unmetered) return false;
+  if (!b || b.unmetered || !micros(b.monthlyUsdMicros)) return false;
   return (
     micros(b.spentUsdMicros) +
       micros(b.reservedUsdMicros) +

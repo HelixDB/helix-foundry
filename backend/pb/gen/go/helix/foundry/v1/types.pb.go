@@ -18459,7 +18459,9 @@ type FoundryQuestionBudget struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// In millionths of a US dollar.
+	// In millionths of a US dollar. A metered month of 0 is one that may spend
+	// nothing, or a grantee's with no budget of its own: the workspace's binds
+	// its questions, and isn't the grantee's to see.
 	MonthlyUsdMicros  int64 `protobuf:"varint,1,opt,name=monthly_usd_micros,json=monthlyUsdMicros,proto3" json:"monthly_usd_micros,omitempty"`
 	SpentUsdMicros    int64 `protobuf:"varint,2,opt,name=spent_usd_micros,json=spentUsdMicros,proto3" json:"spent_usd_micros,omitempty"`
 	ReservedUsdMicros int64 `protobuf:"varint,3,opt,name=reserved_usd_micros,json=reservedUsdMicros,proto3" json:"reserved_usd_micros,omitempty"`

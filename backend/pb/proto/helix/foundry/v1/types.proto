@@ -3230,7 +3230,9 @@ message FoundryQuestionRating {
 // running questions' reservations leave too little. Unmetered, no month's
 // budget binds them, so only the counts do.
 message FoundryQuestionBudget {
-  // In millionths of a US dollar.
+  // In millionths of a US dollar. A metered month of 0 is one that may spend
+  // nothing, or a grantee's with no budget of its own: the workspace's binds
+  // its questions, and isn't the grantee's to see.
   int64 monthly_usd_micros = 1;
   int64 spent_usd_micros = 2;
   int64 reserved_usd_micros = 3;
