@@ -14,9 +14,16 @@ import {
   readMailDraft,
   sendFailure,
   SETTLES_MS,
+  type Kept,
   type MailDraft,
 } from "./gmail-drafts";
-import { keptIn, type Steer } from "./gmail-draft-edits";
+import {
+  keptEdit,
+  keptIn,
+  steeredIn,
+  subscribeEdits,
+  type Steer,
+} from "./gmail-draft-edits";
 
 // An email Founder drafted: its WFE calls and what this page last read of it,
 // in memory only. A Send is never repeated: whatever became of it is read.
@@ -220,3 +227,19 @@ export function mailTaken(
 /** Reads a chat's drafts again. */
 export const rereadMail = (qc: QueryClient, ws: string, threadId: string) =>
   qc.invalidateQueries({ queryKey: under(ws, threadId) });
+
+/** The person's unsent edit of a draft, as it changes. */
+export const useKeptEdit = (userId: string, id: string): Kept | undefined =>
+  useSyncExternalStore(
+    subscribeEdits,
+    () => keptEdit(userId, id),
+    () => undefined,
+  );
+
+/** What the chat's composer is steering, if anything, as it changes. */
+export const useSteer = (threadId: string): Steer | undefined =>
+  useSyncExternalStore(
+    subscribeEdits,
+    () => steeredIn(threadId),
+    () => undefined,
+  );

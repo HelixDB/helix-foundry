@@ -173,8 +173,13 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.ag-mail-note.is-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .ag-mail-note svg {
-  vertical-align: -2px;
+  flex: none;
 }
 .ag-mail-note strong {
   font-weight: 600;
@@ -220,6 +225,8 @@
   font-size: var(--hf-text-sm);
 }
 .ag-mail-below summary {
+  padding: 0;
+  font-size: inherit;
   cursor: pointer;
 }
 .ag-mail-below p {
@@ -241,6 +248,11 @@
 }
 .ag-mail-foot.is-start {
   justify-content: flex-start;
+}
+/* Scrolled to, the card's end shows too. */
+.ag-mail-foot,
+.ag-mail-ask {
+  scroll-margin-block: var(--hf-space-4);
 }
 /* What Google asks, or is about to be asked, in the buttons' place. */
 .ag-mail-ask {
@@ -295,6 +307,9 @@
 @media (max-width: 480px) {
   .ag-mail-foot > * {
     flex: 1 0 auto;
+  }
+  .ag-mail-foot .hf-btn {
+    min-height: 40px;
   }
   .ag-mail-allow > :first-child {
     flex: 1;

@@ -1,0 +1,428 @@
+import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import { expect, mock, signIn, test } from "./support/mock";
+
+// Emails Founder drafts (areas/agent/gmail-draft.tsx) against the mock
+// (mock/routes/gmail-drafts.ts): a reply or a new one shows on a card its
+// person edits, steers, finishes with or sends. Nothing leaves before their
+// own press, a press sends once and exactly what the card holds, and Google
+// is asked to allow sending only at the first one, then comes back to the same
+// chat and words. What Google asks, refuses, loses or adds is said plainly.
+
+const LEGAL = "legal@example.com",
+  SUPPLIER = "accounts@supplier.example.com",
+  REPLY = "Reply to the supplier about the renewal";
+
+/** Signs Ada in, with her Gmail connected for reading, on a new chat with Founder. */
+async function start(
+  page: Page,
+  knobs: Parameters<typeof mock.configure>[0] = {},
+) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mock.configure({
+    gmail: true,
+    gmailSend: true,
+    agentStepMs: 60,
+    agentDeltaMs: 5,
+    ...knobs,
+  });
+  await signIn(page);
+  await page.goto("/data/gmail");
+  await page.getByRole("button", { name: "Connect Gmail" }).click();
+  await page.waitForURL(/\/mock\/google\/authorize\?/);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page).toHaveURL(/\/data\/gmail$/);
+  await page.goto("/ask/ont_acme_contracts?new=1");
+}
+
+const log = (page: Page) => page.getByRole("log", { name: "Conversation" });
+const cards = (page: Page) =>
+  log(page).getByRole("article", { name: /^(Reply|New email)/ });
+async function say(page: Page, text: string) {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
+}
+async function drafted(page: Page, text: string): Promise<Locator> {
+  await say(page, text);
+  const card = cards(page);
+  await expect(card.getByRole("button", { name: "Send" })).toBeEnabled();
+  return card;
+}
+const send = (card: Locator) =>
+  card.getByRole("button", { name: "Send", exact: true });
+const body = (card: Locator) => card.getByRole("textbox", { name: "Email" });
+
+/** Lets Google allow sending from the card's first Send, and comes back to it. */
+async function allowSending(page: Page, card: Locator) {
+  await send(card).click();
+  await card.getByRole("button", { name: "Continue to Google" }).click();
+  await page.waitForURL(/\/mock\/google\/authorize\?/);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await page.waitForURL(/\/ask\/ont_acme_contracts/);
+  await expect(send(card)).toBeEnabled();
+}
+
+/** Saves the card in the light and the dark theme, as test-results/gmail-drafts/<name>.<theme>.png. */
+async function shots(page: Page, name: string, of?: Locator) {
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((t) => {
+      localStorage.setItem("foundry.theme", t);
+      document.documentElement.dataset.theme = t;
+    }, theme);
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => done(null))),
+    );
+    await (of ?? page).screenshot({
+      path: join(
+        test.info().project.outputDir,
+        "gmail-drafts",
+        `${name}.${theme}.png`,
+      ),
+    });
+  }
+}
+
+test("a reply shows on a card, keeps its person's edits, and Founder changes it from them", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY);
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("heading")).toHaveText(
+    "Reply to Maya about “Renewal quote, second draft”",
+  );
+  await expect(card.getByRole("textbox", { name: "To" })).toHaveValue(SUPPLIER);
+  await expect(card.getByRole("textbox", { name: "Subject" })).toHaveCount(0);
+  await expect(body(card)).toHaveValue(/^Hi Maya,\n\n[^]*Thanks,\nAda$/);
+  // It takes no focus, and Foundry draws its own words of it once.
+  await expect(card.locator(":focus")).toHaveCount(0);
+  await shots(page, "reply");
+  await shots(page, "reply-card", card);
+
+  const mine = "Hi Maya,\n\nYes to last year's rate. Send it over.\n\nAda";
+  await body(card).fill(mine);
+  await card.getByRole("textbox", { name: "To" }).fill("maya");
+  await expect(card).toContainText("“maya” isn’t an email address.");
+  await expect(send(card)).toBeDisabled();
+  await card.getByRole("textbox", { name: "To" }).fill(SUPPLIER);
+  await page.reload();
+  await expect(body(card)).toHaveValue(mine);
+  await shots(page, "edited", card);
+
+  // Enter in it, and in its fields, sends nothing.
+  await card.getByRole("textbox", { name: "To" }).press("Enter");
+  await body(card).press("ControlOrMeta+Enter");
+  await card.getByRole("button", { name: "Steer" }).click();
+  const box = page.getByPlaceholder(
+    "What should Founder change in the reply to Maya?",
+  );
+  await expect(box).toBeFocused();
+  await box.fill("make it shorter");
+  await box.press("Enter");
+  await expect(card).toContainText("Founder changed the text.");
+  await expect(card).toHaveCount(1);
+  await expect(body(card)).not.toHaveValue(mine);
+  await shots(page, "changed", card);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect(body(card)).toHaveValue(mine);
+  expect(await mock.gmail()).toEqual({ sent: [], drafts: [] });
+
+  await card.getByRole("button", { name: "Done" }).click();
+  await expect(card).toContainText(
+    "You finished with this draft. Nothing was sent.",
+  );
+  await shots(page, "done", card);
+  expect(await mock.gmail()).toEqual({ sent: [], drafts: [] });
+});
+
+test("the first Send asks Google to allow it, comes back to the same words, and the next sends them once", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY),
+    mine = "Hi Maya,\n\nGo ahead.\n\nAda",
+    chat = page.url();
+  await body(card).fill(mine);
+  await card.getByRole("button", { name: "Add Cc" }).click();
+  await expect(card.getByRole("textbox", { name: "Cc" })).toBeFocused();
+  await page.keyboard.type(LEGAL);
+  await send(card).click();
+  await expect(card).toContainText("Google needs your OK first");
+  await shots(page, "permission", card);
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(send(card)).toBeEnabled();
+
+  // Not ticked: it says so, and still nothing is sent.
+  await send(card).click();
+  await card.getByRole("button", { name: "Continue to Google" }).click();
+  await page
+    .getByRole("checkbox", { name: "Manage drafts and send emails" })
+    .uncheck();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(card).toContainText("so nothing was sent");
+  expect(new URL(page.url()).searchParams.get("chat")).toBe(
+    new URL(chat).searchParams.get("chat"),
+  );
+  await allowSending(page, card);
+  await expect(body(card)).toHaveValue(mine);
+  expect(await mock.gmail()).toEqual({ sent: [], drafts: [] });
+
+  // Slow to answer, it is busy, and pressed once.
+  await page.route("**/gmail-drafts/*:send", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_500));
+    await route.continue();
+  });
+  await send(card).dblclick();
+  await expect(send(card)).toHaveAttribute("aria-busy", "true");
+  await expect(body(card)).toHaveAttribute("readonly", "");
+  await shots(page, "sending", card);
+  await expect(card).toContainText(`Sent to ${SUPPLIER} and ${LEGAL}`);
+  await expect(
+    card.getByRole("link", { name: "Open in Gmail" }),
+  ).toHaveAttribute("href", /^https:\/\/mail\.google\.com\/mail\/\?authuser=/);
+  await shots(page, "sent", card);
+  const { sent, drafts } = await mock.gmail();
+  expect(sent).toEqual([
+    {
+      from: "ada@example.com",
+      to: [SUPPLIER],
+      cc: [LEGAL],
+      subject: "Re: Renewal quote, second draft",
+      body: mine,
+      below: "",
+    },
+  ]);
+  expect(drafts).toEqual([]);
+  // Sent is sent, on a reload too, and its words are gone from the tab.
+  await page.reload();
+  await expect(card).toContainText("Sent to");
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("foundry.gmail.drafts.v1"),
+    ),
+  ).toBeNull();
+});
+
+test("Google's own question is answered on the card, and only a yes sends", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, REPLY);
+  await allowSending(page, card);
+  await mock.configure({ gmailSendOutcome: "asks" });
+  await send(card).click();
+  await expect(card).toContainText("Google asks before this is sent");
+  // Founder's words of it wait: an email may have written them.
+  await expect(card).not.toContainText("Maya is holding");
+  await expect(card).toContainText("Helix Foundry wants to send");
+  await shots(page, "question", card);
+  await card.getByRole("button", { name: "Don't allow" }).click();
+  await expect(card).toContainText(
+    "You told Google not to allow it. Nothing was sent.",
+  );
+  await expect(card).toContainText("A copy may be in your Gmail drafts.");
+  await shots(page, "not-sent", card);
+  expect((await mock.gmail()).sent).toEqual([]);
+
+  await send(card).click();
+  await card.getByRole("button", { name: "Edit again" }).click();
+  await expect(send(card)).toBeEnabled();
+  await send(card).click();
+  await card.getByRole("button", { name: "Always allow" }).click();
+  await expect(page.getByRole("menuitem")).toHaveCount(2);
+  await expect(page.getByRole("menu")).toHaveCSS("opacity", "1");
+  await shots(page, "question-always");
+  await page.keyboard.press("Escape");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card).toContainText(`Sent to ${SUPPLIER}`);
+  expect((await mock.gmail()).sent).toHaveLength(1);
+  expect((await mock.gmail()).drafts).toEqual([]);
+
+  // Asked a step earlier, before a copy is saved, it goes the same way.
+  await mock.configure({ gmailSendOutcome: "asks_draft" });
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  await drafted(page, "Email dana@newco.example about the kickoff");
+  await send(card).click();
+  await expect(card).toContainText("saved in your Gmail drafts, then sent");
+  await card.getByRole("button", { name: "Don't allow" }).click();
+  await expect(card).toContainText("Nothing was sent.");
+  await expect(card).not.toContainText("A copy may be");
+  await send(card).click();
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card).toContainText("Sent to dana@newco.example");
+  expect((await mock.gmail()).sent).toHaveLength(2);
+});
+
+test("a recipient Founder found is warned about, and one its person typed isn't", async ({
+  page,
+}) => {
+  await start(page);
+  const card = await drafted(page, "Email Dana about the kickoff");
+  await expect(card.getByRole("heading")).toHaveText(
+    "New email to dana@partner.example.com",
+  );
+  await expect(card).toContainText(
+    "Founder found dana@partner.example.com; you didn’t write it.",
+  );
+  await expect(card).toContainText("Fill in [date] before you send.");
+  await expect(card.getByRole("textbox", { name: "Subject" })).toHaveValue(
+    "The kickoff",
+  );
+  await shots(page, "found", card);
+
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  await drafted(page, "Email dana@newco.example about the kickoff");
+  await expect(card.getByRole("heading")).toHaveText("New email");
+  await expect(card).not.toContainText("Check it before you send");
+
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  await drafted(page, REPLY);
+  await say(page, "Copy their billing team");
+  await expect(card).toContainText(
+    "Founder added billing@supplier.example.com.",
+  );
+  await expect(card).toContainText(
+    "billing@supplier.example.com isn’t in this email thread, and you didn’t write it.",
+  );
+  await shots(page, "warned", card);
+});
+
+test("a Send Google never answered is settled, never repeated, and what Gmail adds is shown first", async ({
+  page,
+}) => {
+  await start(page, { gmailCheckMs: 6_000 });
+  const card = await drafted(page, REPLY);
+  await allowSending(page, card);
+
+  await mock.configure({ gmailSendOutcome: "lost_unsent" });
+  await send(card).click();
+  await expect(card).toContainText(
+    "Checking with Google whether this was sent",
+  );
+  await expect(card.getByRole("button", { name: "Send" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Done" })).toHaveCount(0);
+  await shots(page, "checking", card);
+  // Past two minutes of not being told, it says so, and offers no Send.
+  const read = /\/gmail-drafts\/[^/:]+$/;
+  await page.route(read, async (route) => {
+    const answer = await route.fetch(),
+      { draft } = await answer.json();
+    await route.fulfill({
+      response: answer,
+      json: {
+        draft: {
+          ...draft,
+          status: "FOUNDRY_GMAIL_DRAFT_STATUS_SENDING",
+          updatedAt: new Date(Date.now() - 150_000).toISOString(),
+        },
+      },
+    });
+  });
+  await expect(card).toContainText("We can’t tell yet whether this was sent.");
+  await expect(card.getByRole("button")).toHaveText([
+    /^Copy text/,
+    "Check again",
+  ]);
+  await shots(page, "cant-tell", card);
+  await page.unroute(read);
+  await expect(async () => {
+    await card.getByRole("button", { name: "Check again" }).click();
+    await expect(send(card)).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+  await expect(card).toContainText("Google couldn’t be reached. Try again.", {
+    timeout: 30_000,
+  });
+  expect((await mock.gmail()).sent).toEqual([]);
+
+  // Gmail's quote of the email it answers is shown whole before it goes, and
+  // someone who isn't in that thread would get it.
+  await mock.configure({ gmailKeepsQuote: true });
+  await card.getByRole("button", { name: "Add Cc" }).click();
+  await page.keyboard.type("sam@newco.example");
+  await send(card).click();
+  await expect(card).toContainText("Gmail adds the text below.");
+  await expect(card).toContainText("Maya Chen wrote:");
+  await expect(card).toContainText(
+    "sam@newco.example would also get the email you answer, shown below.",
+  );
+  await expect(card.getByRole("group").getByRole("link")).toHaveCount(0);
+  await shots(page, "below", card);
+  expect((await mock.gmail()).sent).toEqual([]);
+
+  await mock.configure({ gmailSendOutcome: "lost" });
+  await send(card).click();
+  await expect(card).toContainText("Checking with Google");
+  await expect(card).toContainText("Google’s answer was lost", {
+    timeout: 30_000,
+  });
+  await expect(
+    card.getByRole("link", { name: "Open Sent mail" }),
+  ).toBeVisible();
+  await shots(page, "sent-lost", card);
+  const { sent } = await mock.gmail();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.below).toContain("Maya Chen wrote:");
+});
+
+test("two replies are two cards, each sent alone, in the dock and on a phone", async ({
+  page,
+}) => {
+  await start(page);
+  await say(page, "Reply to both about the renewal");
+  const maya = log(page).getByRole("article", { name: /^Reply to Maya/ }),
+    priya = log(page).getByRole("article", { name: /^Reply to Priya/ });
+  await expect(send(maya)).toBeEnabled();
+  await expect(send(priya)).toBeEnabled();
+  await expect(maya).toContainText("Founder also read 1 other email thread");
+  await shots(page, "two");
+  await send(priya).click();
+  await priya.getByRole("button", { name: "Continue to Google" }).click();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await page.waitForURL(/\/ask\/ont_acme_contracts/);
+  await send(priya).click();
+  await expect(priya).toContainText(`Sent to ${LEGAL}`);
+  await expect(send(maya)).toBeEnabled();
+  expect((await mock.gmail()).sent).toHaveLength(1);
+
+  // The dock goes on with the same chat.
+  await page.goto("/ontology/ont_acme_contracts");
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await expect(send(maya)).toBeEnabled();
+  await maya.scrollIntoViewIfNeeded();
+  await shots(page, "dock");
+  await shots(page, "dock-card", maya);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  const card = cards(page);
+  await drafted(page, REPLY);
+  await send(card).scrollIntoViewIfNeeded();
+  const [wide, button] = await Promise.all([
+    card.boundingBox(),
+    send(card).boundingBox(),
+  ]);
+  expect(wide!.width).toBeLessThanOrEqual(390);
+  expect(button!.height).toBeGreaterThanOrEqual(40);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await shots(page, "phone");
+  await say(page, "Copy their billing team");
+  await expect(card).toContainText("isn’t in this email thread");
+  await shots(page, "phone-warned", card);
+  await mock.configure({ gmailSendOutcome: "asks" });
+  await send(card).click();
+  await expect(card).toContainText("Helix Foundry wants to send");
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeInViewport(
+    { ratio: 1 },
+  );
+  await shots(page, "phone-question");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card).toContainText("Sent to");
+  await shots(page, "phone-sent");
+  expect((await mock.gmail()).sent).toHaveLength(2);
+});

@@ -170,8 +170,9 @@ import {
   mailTaken,
   rereadMail,
   useAskingMailTurns,
+  useSteer,
 } from "./gmail-draft-api";
-import { forgetEdits, keptIn, steer, useSteer } from "./gmail-draft-edits";
+import { forgetEdits, keptIn, steer } from "./gmail-draft-edits";
 import { TurnTraceContext, type TurnTrace } from "./turn-trace";
 import { PromptInput } from "./prompt-input";
 import { MessageQueue } from "./queue";

@@ -45,9 +45,10 @@ import {
   closeMailDraft,
   mailDraftQuery,
   sendMailDraft,
+  useKeptEdit,
   type MailDraftRead,
 } from "./gmail-draft-api";
-import { forgetEdits, keepEdit, steer, useKeptEdit } from "./gmail-draft-edits";
+import { forgetEdits, keepEdit, steer } from "./gmail-draft-edits";
 import {
   ALLOW_ONCE,
   REFUSAL_TEXT,
@@ -319,8 +320,8 @@ function Card({
     name = d.people.get((email.to[0] ?? "").toLowerCase()) ?? "",
     copies = d.copies && (
       <p className="ag-mail-note">
-        A copy may be in your Gmail drafts.{" "}
-        {d.draftsUrl && <Out href={d.draftsUrl}>Open drafts</Out>}
+        {state.kind === "sent" ? "An earlier copy" : "A copy"} may be in your
+        Gmail drafts. {d.draftsUrl && <Out href={d.draftsUrl}>Open drafts</Out>}
       </p>
     );
 
@@ -469,7 +470,7 @@ function Card({
           {trouble}
         </p>
       )}
-      {open && copies}
+      {open && !asking && copies}
       {!mayEdit ? null : view === "sending" ? (
         pending ? (
           <Buttons>
@@ -483,6 +484,7 @@ function Card({
       ) : asking ? (
         <Asks
           question={asking}
+          pressed={pressed.current}
           pending={!!pending}
           onAnswer={(value) => {
             pressed.current = true;
@@ -587,6 +589,10 @@ function Frame({
     </article>
   );
 }
+
+/** Brings what took the buttons' place into view: it is taller than they were. */
+const intoView = (el: Element | null) =>
+  el?.scrollIntoView({ block: "nearest" });
 
 const Buttons = ({ children }: { children: ReactNode }) => (
   <div className="ag-mail-foot">{children}</div>
@@ -776,9 +782,9 @@ function Unsettled({
     ended = late && d.sending === "needs_sign_in";
   if (!late)
     return (
-      <p className="ag-mail-note" role="status">
-        <LoaderCircle size={14} className="hf-spin" aria-hidden /> Checking with
-        Google whether this was sent…
+      <p className="ag-mail-note is-busy" role="status">
+        <LoaderCircle size={14} className="hf-spin" aria-hidden />
+        Checking with Google whether this was sent…
       </p>
     );
   return (
@@ -831,11 +837,14 @@ function Unsettled({
  */
 function Asks({
   question: q,
+  pressed,
   pending,
   onAnswer,
   onEdit,
 }: {
   question: MailQuestion;
+  // It follows a press on the card, here and now.
+  pressed: boolean;
   pending: boolean;
   onAnswer: (value: string) => void;
   onEdit: () => void;
@@ -859,63 +868,67 @@ function Asks({
           ? "Google asks before this is saved in your Gmail drafts, then sent"
           : "Google asks before this is sent"}
       </p>
-      {q.choices.length ? (
-        <Suspense fallback={<SkeletonText lines={2} />}>
+      {/* Nothing is answered before its question can be read. */}
+      <Suspense fallback={<SkeletonText lines={2} />}>
+        {q.choices.length ? (
           <GoogleWords message={q.message} title={q.title} />
-        </Suspense>
-      ) : (
-        <p className="ag-mail-wrong">
-          Google’s question couldn’t be shown. Go back to the email and press
-          Send again.
-        </p>
-      )}
-      <div className="ag-mail-foot is-start">
-        {label(DENY) && (
-          <Button
-            pending={pending && chosen === DENY}
-            disabled={pending && chosen !== DENY}
-            onClick={() => answer(DENY)}
-          >
-            {label(DENY)}
-          </Button>
+        ) : (
+          <p className="ag-mail-wrong">
+            Google’s question couldn’t be shown. Go back to the email and press
+            Send again.
+          </p>
         )}
-        {label(ALLOW_ONCE) && (
-          <span className="ag-mail-allow">
+        <div
+          ref={pressed ? intoView : undefined}
+          className="ag-mail-foot is-start"
+        >
+          {label(DENY) && (
             <Button
-              variant="primary"
-              pending={pending && chosen !== DENY}
-              disabled={pending && chosen === DENY}
-              onClick={() => answer(ALLOW_ONCE)}
+              pending={pending && chosen === DENY}
+              disabled={pending && chosen !== DENY}
+              onClick={() => answer(DENY)}
             >
-              {label(ALLOW_ONCE)}
+              {label(DENY)}
             </Button>
-            {always.length > 0 && !pending && (
-              <DropdownMenu
-                label="Always allow"
-                align="end"
-                side="top"
-                trigger={<ChevronDown size={16} aria-hidden />}
-                triggerClassName="hf-btn hf-btn--secondary hf-btn--md hf-btn--icon"
+          )}
+          {label(ALLOW_ONCE) && (
+            <span className="ag-mail-allow">
+              <Button
+                variant="primary"
+                pending={pending && chosen !== DENY}
+                disabled={pending && chosen === DENY}
+                onClick={() => answer(ALLOW_ONCE)}
               >
-                {always.map((c) => (
-                  <MenuItem key={c.value} onSelect={() => answer(c.value)}>
-                    <span className="ag-mail-always">
-                      <strong>{c.label}</strong>
-                      <span>{c.covers}</span>
-                    </span>
-                  </MenuItem>
-                ))}
-                <p className="ag-mail-always-note">
-                  Foundry sends only the emails you press Send on.
-                </p>
-              </DropdownMenu>
-            )}
-          </span>
-        )}
-        <Button variant="ghost" disabled={pending} onClick={onEdit}>
-          Edit again
-        </Button>
-      </div>
+                {label(ALLOW_ONCE)}
+              </Button>
+              {always.length > 0 && !pending && (
+                <DropdownMenu
+                  label="Always allow"
+                  align="start"
+                  side="top"
+                  trigger={<ChevronDown size={16} aria-hidden />}
+                  triggerClassName="hf-btn hf-btn--secondary hf-btn--md hf-btn--icon"
+                >
+                  {always.map((c) => (
+                    <MenuItem key={c.value} onSelect={() => answer(c.value)}>
+                      <span className="ag-mail-always">
+                        <strong>{c.label}</strong>
+                        <span>{c.covers}</span>
+                      </span>
+                    </MenuItem>
+                  ))}
+                  <p className="ag-mail-always-note">
+                    Foundry sends only the emails you press Send on.
+                  </p>
+                </DropdownMenu>
+              )}
+            </span>
+          )}
+          <Button variant="ghost" disabled={pending} onClick={onEdit}>
+            Edit again
+          </Button>
+        </div>
+      </Suspense>
     </section>
   );
 }
@@ -932,7 +945,7 @@ function ToGoogle({
 }) {
   const ended = draft.sending === "needs_sign_in";
   return (
-    <section className="ag-mail-ask">
+    <section className="ag-mail-ask" ref={intoView}>
       <div role="status">
         <p className="ag-mail-ask-title">
           {ended ? "Google ended your sign-in" : "Google needs your OK first"}

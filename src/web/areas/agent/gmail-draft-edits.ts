@@ -1,13 +1,12 @@
-import { useSyncExternalStore } from "react";
 import type { Fields, Kept } from "./gmail-drafts";
 
 // What a person has changed on the emails Founder drafted and not sent yet:
 // in their tab alone (sessionStorage, so a reload or a trip to Google keeps
 // it), until it goes with a Send or a message, or its chat does. One person's
 // at a time: another never sees them, and their first edit drops them. And
-// which draft Steer is about, for
-// the composer, which no reload keeps. Imports nothing of the app, as signing
-// out (api.ts) clears it.
+// which draft Steer is about, for the composer, which no reload keeps. Its
+// hooks are gmail-draft-api.ts's: signing out (api.ts) clears it, and the
+// server reads api.ts too, so it imports nothing.
 
 const KEY = "foundry.gmail.drafts.v1";
 
@@ -15,7 +14,8 @@ type Entry = Kept & { workspaceId: string; threadId: string };
 type Held = { userId: string; drafts: Readonly<Record<string, Entry>> };
 
 const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => {
+/** Calls `fn` at each change of what is kept or steered, until its answer is called. */
+export const subscribeEdits = (fn: () => void) => {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 };
@@ -84,13 +84,9 @@ function write(next: Held) {
   changed();
 }
 
-/** The person's unsent edit of a draft, as it changes. */
-export const useKeptEdit = (userId: string, id: string): Kept | undefined =>
-  useSyncExternalStore(
-    subscribe,
-    () => of(userId)[id],
-    () => undefined,
-  );
+/** The person's unsent edit of a draft. */
+export const keptEdit = (userId: string, id: string): Kept | undefined =>
+  of(userId)[id];
 
 /** Every unsent edit of a chat's drafts, by the draft's id. */
 export const keptIn = (userId: string, threadId: string): [string, Kept][] =>
@@ -136,9 +132,5 @@ export function steer(at: Steer | undefined) {
 }
 
 /** What the chat's composer is steering, if anything. */
-export const useSteer = (threadId: string): Steer | undefined =>
-  useSyncExternalStore(
-    subscribe,
-    () => (steering?.threadId === threadId ? steering : undefined),
-    () => undefined,
-  );
+export const steeredIn = (threadId: string): Steer | undefined =>
+  steering?.threadId === threadId ? steering : undefined;
