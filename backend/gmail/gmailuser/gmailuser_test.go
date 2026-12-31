@@ -128,7 +128,8 @@ func newFixture(t *testing.T) fixture {
 
 // search is one search as ada through account id.
 func (f fixture) search(id string) (gmail.Found, error) {
-	return f.mail.Search(context.Background(), "ws-1", "user-ada", id, gmail.Query{Query: "q", Limit: 5})
+	found, _, err := f.mail.Search(context.Background(), "ws-1", "user-ada", id, gmail.Query{Query: "q", Limit: 5}, nil)
+	return found, err
 }
 
 // refusal is why a read was refused; the test fails on any other error.
@@ -153,7 +154,7 @@ func TestReadsAsTheirPerson(t *testing.T) {
 	found, err := f.search("gmail-1")
 	require.NoError(t, err)
 	assert.Equal(t, "18a", found.Threads[0].ID)
-	thread, err := f.mail.Thread(context.Background(), "ws-1", "user-ada", "gmail-1", "18a")
+	thread, _, err := f.mail.Thread(context.Background(), "ws-1", "user-ada", "gmail-1", "18a", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "Renewal", thread.Messages[0].Subject)
 	for _, bearer := range f.google.Bearers {
@@ -161,6 +162,45 @@ func TestReadsAsTheirPerson(t *testing.T) {
 	}
 	assert.Empty(t, f.db.ended)
 	assert.Empty(t, f.db.deleted)
+}
+
+// Google's question comes back as it is, its answer reaches Google with a
+// fresh token, and a refusal stays the person's own, never an outage.
+func TestGooglesQuestions(t *testing.T) {
+	f := newFixture(t)
+	f.google.Tool = func(name string, _ map[string]any) any {
+		if name == "get_thread" {
+			return gmailtest.Asks{Then: gmailtest.Structured(map[string]any{"id": "18a", "messages": []any{map[string]any{"subject": "Renewal"}}})}
+		}
+		return gmailtest.Asks{Then: gmailtest.Structured(map[string]any{"threads": []any{map[string]any{"id": "18a"}}})}
+	}
+	ctx, q := context.Background(), gmail.Query{Query: "q", Limit: 5}
+	_, asked, err := f.mail.Search(ctx, "ws-1", "user-ada", "gmail-1", q, nil)
+	require.NoError(t, err)
+	require.NotNil(t, asked)
+	allow := asked.Answer("ALLOW_ONCE")
+	found, asked, err := f.mail.Search(ctx, "ws-1", "user-ada", "gmail-1", q, &allow)
+	require.NoError(t, err)
+	assert.Nil(t, asked)
+	assert.Equal(t, "18a", found.Threads[0].ID)
+
+	_, asked, err = f.mail.Thread(ctx, "ws-1", "user-ada", "gmail-1", "18a", nil)
+	require.NoError(t, err)
+	require.NotNil(t, asked)
+	deny := asked.Answer(gmail.DenyOnce)
+	_, _, err = f.mail.Thread(ctx, "ws-1", "user-ada", "gmail-1", "18a", &deny)
+	assert.Equal(t, gmail.ErrDenied, err)
+}
+
+// Ready asks what a read asks, and calls no tool.
+func TestReady(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.mail.Ready(context.Background(), "ws-1", "user-ada", "gmail-1"))
+	assert.Contains(t, refusal(t, f.mail.Ready(context.Background(), "ws-1", "user-ada", "gmail-2")), "changed")
+	assert.Empty(t, f.google.Bearers)
+	f.google.End("sub-ada")
+	assert.Contains(t, refusal(t, f.mail.Ready(context.Background(), "ws-1", "user-ada", "gmail-1")), "sign in again")
+	assert.Equal(t, []string{"gmail-1"}, f.db.ended)
 }
 
 func TestConnected(t *testing.T) {
@@ -299,14 +339,14 @@ func (g signsInDuring) AccessToken(ctx context.Context, refreshToken string) (st
 // Each of Gmail's refusals is fixed words, that say what the person can do.
 func TestGmailsRefusals(t *testing.T) {
 	for words, answer := range map[string]gmailtest.Answer{
-		"doesn't let this person's account": {Status: 403, Body: "private"}, "asks for approval": {Code: -32021, Message: "private"},
+		"doesn't let this person's account": {Status: 403, Body: "private"}, "needs the person's approval": {Code: -32021, Message: "private"},
 		"limit on reading mail": {Status: 429, Body: "private"}, "no such thread": {Status: 404, Body: "private"},
 		"refused that request": {Status: 400, Body: "private"}, "couldn't be read just now": {Status: 500, Body: "private"},
 	} {
 		t.Run(words, func(t *testing.T) {
 			f := newFixture(t)
 			f.google.Tool = func(string, map[string]any) any { return answer }
-			_, err := f.mail.Thread(context.Background(), "ws-1", "user-ada", "gmail-1", "18a")
+			_, _, err := f.mail.Thread(context.Background(), "ws-1", "user-ada", "gmail-1", "18a", nil)
 			said := refusal(t, err)
 			assert.Contains(t, said, words)
 			assert.NotContains(t, said, "private")

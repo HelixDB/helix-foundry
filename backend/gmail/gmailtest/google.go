@@ -3,6 +3,7 @@
 package gmailtest
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -51,8 +53,10 @@ type Google struct {
 
 	mu sync.Mutex
 	// codes are the approvals not yet exchanged, refresh the live refresh
-	// tokens by the account's subject, and revoked the tokens revoked.
+	// tokens by the account's subject, revoked the tokens revoked, and states
+	// the calls whose questions aren't answered yet, by their state.
 	codes   map[string]approval
+	states  map[string]string
 	refresh map[string]string
 	revoked []string
 
@@ -66,8 +70,11 @@ type Google struct {
 	// runs before each is answered.
 	RevokeStatus int
 	OnRevoke     func()
+	// Protocol, when set, is the only MCP version the server speaks: one
+	// below AskingProtocol has no server/discover, and can't ask.
+	Protocol string
 	// Tool answers a call of the Gmail MCP server's tool: a tools/call
-	// result, or an Answer.
+	// result, an Answer, or Asks.
 	Tool func(name string, args map[string]any) any
 	// Calls are the tools called, in order.
 	Calls []Call
@@ -75,15 +82,71 @@ type Google struct {
 	Bearers []string
 }
 
-// Call is one tool call.
+// AskingProtocol is the MCP version Google asks its person in.
+const AskingProtocol = "2026-07-28"
+
+// Call is one tool call, with what it answered a question with: State, and
+// each response's action and content.
 type Call struct {
-	Name string
-	Args map[string]any
+	Name      string
+	Args      map[string]any
+	State     string
+	Responses map[string]Response
+}
+
+// Response is a person's answer to one of a call's questions.
+type Response struct {
+	Action  string         `json:"action"`
+	Content map[string]any `json:"content"`
+}
+
+// Asks is a call Google asks its person about first, as it does before
+// outside mail is read: Then answers the same call made again with a choice
+// that allows it, and Denied one that refuses, UserDenied unless set. The
+// question's state is bound to the call's exact arguments: any other call
+// that carries it is asked again.
+type Asks struct {
+	Message, Title string
+	// Choices are values and labels, in turn; SearchChoices when empty.
+	Choices []string
+	Then    any
+	Denied  any
+}
+
+// SearchChoices are what Google offers for a search, and ThreadChoices for a
+// thread.
+var (
+	SearchChoices = []string{"ALLOW_ONCE", "Allow once", "ALLOW_TOOL_ALWAYS", "Always allow this tool", gmail.DenyOnce, "Don't allow"}
+	ThreadChoices = []string{"ALLOW_ONCE", "Allow once", "ALLOW_RESOURCE_ALWAYS", "Always allow for this email", "ALLOW_TOOL_ALWAYS", "Always allow this tool",
+		gmail.DenyOnce, "Don't allow"}
+)
+
+// approvalChoice is Google's name of its one request, and of its one field.
+const approvalChoice = "approval_choice"
+
+// UserDenied is a call its person refused.
+func UserDenied() map[string]any {
+	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": "Action canceled."}},
+		"_meta": map[string]any{"google.com/error": map[string]any{"code": 403, "details": []any{map[string]any{"reason": "UserDeniedAction"}}}}}
+}
+
+// Question is a call's result that asks its person: a form of one field,
+// whose choices are values and labels, in turn.
+func Question(message, title, state string, choices ...string) map[string]any {
+	var values, labels []string
+	for i := 0; i+1 < len(choices); i += 2 {
+		values, labels = append(values, choices[i]), append(labels, choices[i+1])
+	}
+	return map[string]any{"resultType": "input_required", "requestState": state, "inputRequests": map[string]any{approvalChoice: map[string]any{
+		"method": "elicitation/create", "params": map[string]any{"mode": "form", "message": message, "requestedSchema": map[string]any{
+			"type": "object", "required": []string{approvalChoice}, "properties": map[string]any{approvalChoice: map[string]any{
+				"type": "string", "title": title, "enum": values, "enumNames": labels}}}}}}}
 }
 
 // Answer is an HTTP answer of the MCP server's own, or, with Code, a
-// JSON-RPC error.
+// JSON-RPC error, or, with Drop, a connection closed without one.
 type Answer struct {
+	Drop    bool
 	Status  int
 	Body    string
 	Code    int
@@ -102,7 +165,7 @@ func New(t testing.TB) *Google {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &Google{t: t, key: key, codes: map[string]approval{}, refresh: map[string]string{}}
+	g := &Google{t: t, key: key, codes: map[string]approval{}, states: map[string]string{}, refresh: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /certs", func(w http.ResponseWriter, _ *http.Request) {
 		if g.CertsStatus != 0 {
@@ -273,9 +336,12 @@ func (g *Google) mcp(w http.ResponseWriter, r *http.Request) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			ProtocolVersion string         `json:"protocolVersion"`
-			Name            string         `json:"name"`
-			Arguments       map[string]any `json:"arguments"`
+			Meta            map[string]json.RawMessage `json:"_meta"`
+			ProtocolVersion string                     `json:"protocolVersion"`
+			Name            string                     `json:"name"`
+			Arguments       map[string]any             `json:"arguments"`
+			RequestState    string                     `json:"requestState"`
+			InputResponses  map[string]Response        `json:"inputResponses"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -290,21 +356,38 @@ func (g *Google) mcp(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	g.Bearers = append(g.Bearers, r.Header.Get("Authorization"))
-	tool := g.Tool
+	tool, protocol := g.Tool, cmp.Or(g.Protocol, AskingProtocol)
 	if req.Method == "tools/call" {
-		g.Calls = append(g.Calls, Call{Name: req.Params.Name, Args: req.Params.Arguments})
+		g.Calls = append(g.Calls, Call{Name: req.Params.Name, Args: req.Params.Arguments, State: req.Params.RequestState, Responses: req.Params.InputResponses})
 	}
 	g.mu.Unlock()
 	switch {
 	case len(req.ID) == 0:
 		w.WriteHeader(http.StatusAccepted)
-	case req.Method == "initialize":
-		reply(map[string]any{"protocolVersion": req.Params.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
+	case req.Method == "server/discover" && protocol >= AskingProtocol:
+		reply(map[string]any{"resultType": "complete", "supportedVersions": []string{protocol}, "capabilities": map[string]any{"tools": map[string]any{}},
+			"ttlMs": 0, "cacheScope": "private"})
+	case req.Method == "initialize" && protocol < AskingProtocol:
+		reply(map[string]any{"protocolVersion": protocol, "capabilities": map[string]any{"tools": map[string]any{}},
 			"serverInfo": map[string]any{"name": "gmail", "version": "1"}})
 	case req.Method == "tools/call" && tool != nil:
 		result := tool(req.Params.Name, req.Params.Arguments)
+		if asks, ok := result.(Asks); ok {
+			var caps struct {
+				Elicitation struct {
+					Form *struct{} `json:"form"`
+				} `json:"elicitation"`
+			}
+			if raw := req.Params.Meta["io.modelcontextprotocol/clientCapabilities"]; json.Unmarshal(raw, &caps) != nil || caps.Elicitation.Form == nil {
+				refuse(-32021, "missing required client capability")
+				return
+			}
+			result = g.asked(asks, req.Params.Name, req.Params.Arguments, req.Params.RequestState, req.Params.InputResponses[approvalChoice])
+		}
 		own, ok := result.(Answer)
 		switch {
+		case own.Drop:
+			panic(http.ErrAbortHandler)
 		case !ok:
 			reply(result)
 		case own.Code != 0:
@@ -317,6 +400,34 @@ func (g *Google) mcp(w http.ResponseWriter, r *http.Request) {
 	default:
 		refuse(-32601, "no such method")
 	}
+}
+
+// asked is what a call Google asks its person about gets: the question,
+// again too for a state of another call's, one already answered, or a choice
+// it didn't offer; else what the answer leads to.
+func (g *Google) asked(a Asks, name string, args map[string]any, state string, given Response) any {
+	if len(a.Choices) == 0 {
+		a.Choices = SearchChoices
+	}
+	raw, _ := json.Marshal(args)
+	call := name + string(raw)
+	choice, _ := given.Content[approvalChoice].(string)
+	at := slices.Index(a.Choices, choice)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if state != "" && g.states[state] == call && given.Action == "accept" && at >= 0 && at%2 == 0 {
+		delete(g.states, state)
+		switch {
+		case choice != gmail.DenyOnce:
+			return a.Then
+		case a.Denied != nil:
+			return a.Denied
+		}
+		return UserDenied()
+	}
+	fresh := "state-" + rand.Text()
+	g.states[fresh] = call
+	return Question(a.Message, a.Title, fresh, a.Choices...)
 }
 
 // Text is a tool's result as one JSON text block.

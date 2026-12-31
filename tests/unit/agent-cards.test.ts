@@ -1896,6 +1896,7 @@ describe("calls a limit kept from running", () => {
   it("words each reason for the person, never as the model was told", () => {
     expect(Object.keys(NOT_RUN_TEXT).sort()).toEqual(
       [
+        "approval",
         "asked",
         "asks",
         "calls",
@@ -1906,6 +1907,7 @@ describe("calls a limit kept from running", () => {
         "searched",
         "searches",
         "time",
+        "unapproved",
       ].sort(),
     );
     for (const text of Object.values(NOT_RUN_TEXT)) {

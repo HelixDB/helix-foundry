@@ -102,10 +102,15 @@ type Mail interface {
 	// Connected is userID's live sign-in in workspaceID, from the store
 	// alone; ErrMailNotConnected without one.
 	Connected(ctx context.Context, workspaceID, userID string) (MailAccount, error)
+	// Ready reports whether userID's sign-in accountID reads mail now: a
+	// MailRefusal says why it doesn't, as a read's would.
+	Ready(ctx context.Context, workspaceID, userID, accountID string) error
 	// Search and Thread read as userID. A MailRefusal says why one didn't,
-	// for the model.
-	Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query) (gmail.Found, error)
-	Thread(ctx context.Context, workspaceID, userID, accountID, threadID string) (gmail.Thread, error)
+	// for the model. Google may ask the person first: then a question comes
+	// back in place of the mail, and the same read made with their answer
+	// goes on. gmail.ErrDenied is a read they refused.
+	Search(ctx context.Context, workspaceID, userID, accountID string, q gmail.Query, answer *gmail.Answer) (gmail.Found, *gmail.Question, error)
+	Thread(ctx context.Context, workspaceID, userID, accountID, threadID string, answer *gmail.Answer) (gmail.Thread, *gmail.Question, error)
 }
 
 // mailOffer is what a turn may do with its person's mail: mailOff,
@@ -171,6 +176,33 @@ type mailReader struct {
 	// marked is the attempt's: that its thread read mail, or may have
 	// (turnRun.marked).
 	marked *atomic.Bool
+	// rounds is how many times the person answered Google in this message
+	// (turnRun.answered), and refused that they refused a read of it.
+	rounds  int
+	refused atomic.Bool
+	// call is the call running, which runTools and resend set before each.
+	call atomic.Pointer[mailCall]
+}
+
+// mailCall is one call of a mail tool: the person's answer it carries, nil
+// for none; whether it is a read this message made before without being asked,
+// made again since what it gave isn't kept (rereads); what Google asks before
+// it answers; and that nothing was read for want of the person's approval. A
+// call that outlived its time writes to its own, never to the next one's.
+type mailCall struct {
+	answer     *gmail.Answer
+	again      bool
+	asked      atomic.Pointer[gmail.Question]
+	unapproved atomic.Bool
+}
+
+// unread is why, which the model reads, of a call Google gave nothing for want
+// of the person's approval. It may say what they chose, so only the attempt
+// running holds it: the transcript keeps mailUnapproved, and the event
+// NotRunUnapproved.
+func (c *mailCall) unread(why string) string {
+	c.unapproved.Store(true)
+	return why
 }
 
 // MailSearchInput is toolMailSearch's input.
@@ -207,7 +239,8 @@ const (
 )
 
 // mailNotKept stands in, in the stored transcript, for what a read returned:
-// a resumed attempt reads again.
+// a resumed attempt reads again, and an answers turn has it read again
+// (rereads).
 const mailNotKept = "[What Gmail returned isn't kept: search or read again if you need it. What it was:]"
 
 // register adds both tools to server.
@@ -223,12 +256,12 @@ func (m *mailReader) register(server *mcp.Server) {
 			}
 			ctx, cancel := mailBounded(ctx)
 			defer cancel()
-			if why := m.mark(ctx); why != "" {
+			var found gmail.Found
+			if why := m.read(ctx, toolMailSearch, func(answer *gmail.Answer) (question *gmail.Question, err error) {
+				found, question, err = m.mail.Search(ctx, m.turn.WorkspaceID, m.userID, m.account.ID, q, answer)
+				return question, err
+			}); why != "" {
 				return mailRefused(why), MailSearchSummary{}, nil
-			}
-			found, err := m.mail.Search(ctx, m.turn.WorkspaceID, m.userID, m.account.ID, q)
-			if err != nil {
-				return mailRefused(m.why(ctx, toolMailSearch, err)), MailSearchSummary{}, nil
 			}
 			text, shown, err := m.foundText(found)
 			if err != nil {
@@ -254,12 +287,12 @@ func (m *mailReader) register(server *mcp.Server) {
 			}
 			ctx, cancel := mailBounded(ctx)
 			defer cancel()
-			if why := m.mark(ctx); why != "" {
+			var thread gmail.Thread
+			if why := m.read(ctx, toolMailRead, func(answer *gmail.Answer) (question *gmail.Question, err error) {
+				thread, question, err = m.mail.Thread(ctx, m.turn.WorkspaceID, m.userID, m.account.ID, in.ThreadID, answer)
+				return question, err
+			}); why != "" {
 				return mailRefused(why), MailThreadSummary{}, nil
-			}
-			thread, err := m.mail.Thread(ctx, m.turn.WorkspaceID, m.userID, m.account.ID, in.ThreadID)
-			if err != nil {
-				return mailRefused(m.why(ctx, toolMailRead, err)), MailThreadSummary{}, nil
 			}
 			link := gmail.ThreadLink(m.account.Address, in.ThreadID)
 			text, shown, err := threadText(thread, link, in.Skip)
@@ -272,6 +305,42 @@ func (m *mailReader) register(server *mcp.Server) {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, summary, nil
 		})
+}
+
+// read makes one read of Google, google, for the call running (m.call), once
+// the thread is marked. It answers why nothing was read, "" when it was: what
+// Google asks the person first is left for the call's maker (mailCall.asked).
+// After a read they refused, only the reads they already answered, and those
+// this message made before, reach Google.
+func (m *mailReader) read(ctx context.Context, tool string, google func(*gmail.Answer) (*gmail.Question, error)) string {
+	call := m.call.Load()
+	if call.answer == nil && !call.again && m.refused.Load() {
+		return call.unread(mailRefusedBefore)
+	}
+	if why := m.mark(ctx); why != "" {
+		return why
+	}
+	question, err := google(call.answer)
+	switch {
+	case call.answer != nil && call.answer.Denies():
+		if !errors.Is(err, gmail.ErrDenied) {
+			// Google may not have heard: nothing was read all the same.
+			_ = m.why(ctx, tool, err)
+		}
+		return call.unread(mailRefusedByPerson)
+	case err != nil:
+		return m.why(ctx, tool, err)
+	case question == nil:
+		return ""
+	case call.answer != nil:
+		return call.unread(mailStillAsked)
+	case call.again:
+		return call.unread(mailAskedAgain)
+	case m.rounds >= maxMailRounds:
+		return call.unread(mailAskedEnough)
+	}
+	call.asked.Store(question)
+	return mailAsked
 }
 
 // mailBounded bounds all a call asks (the mark, a fresh token, Gmail's
