@@ -1318,7 +1318,9 @@ function ServerModel({ kind, title, pick, disabled, onPick }: FieldProps) {
             {
               value: RATES,
               label: "Enter prices",
-              hint: "What the server bills, for Foundry’s cost limits",
+              hint: SELF_HOSTED
+                ? "What the server bills, for the cap on each run"
+                : "What the server bills, for Foundry’s cost limits",
             },
           ]}
         />

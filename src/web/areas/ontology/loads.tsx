@@ -30,6 +30,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
+import { LOCAL } from "../../../shared/deployment";
 import { ApiError, errorText, sentence } from "../../api";
 import {
   Button,
@@ -88,6 +89,7 @@ import {
 import { AskStart } from "./ask-start";
 import { versionFormat } from "./format";
 import {
+  DOCUMENT_BYTES,
   LOAD_LIMITS,
   continueText,
   budgetStopText,
@@ -625,18 +627,35 @@ export function LoadButton({
             <li>
               <strong>Spending</strong>
               <span>
-                Reading documents costs at most ${LOAD_LIMITS.jobUsd} for this
-                load and ${LOAD_LIMITS.monthUsd} a month for the workspace. A
-                load that reaches the cap stops, and the documents it didn’t
+                {LOAD_LIMITS ? (
+                  `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`
+                ) : (
+                  <>
+                    Reading documents runs on your install’s AI model. Foundry
+                    sets no monthly limit; one load stops at the cap in your
+                    install’s settings
+                    {LOCAL && (
+                      <>
+                        {" "}
+                        (<code>FOUNDRY_LOAD_MAX_USD</code>)
+                      </>
+                    )}
+                    .
+                  </>
+                )}{" "}
+                A load that reaches the cap stops, and the documents it didn’t
                 reach wait for the next one.
               </span>
             </li>
             <li>
               <strong>Limits</strong>
               <span>
+                {LOAD_LIMITS
+                  ? `Up to ${formatNumber(LOAD_LIMITS.documents)} uploaded documents`
+                  : "Any number of uploaded documents"}
                 {kept
-                  ? `Up to ${LOAD_LIMITS.documents} uploaded documents and the newest ${formatNumber(kept)} of each connection’s set, of ${formatBytes(LOAD_LIMITS.documentBytes)} each.`
-                  : `Up to ${LOAD_LIMITS.documents} documents of ${formatBytes(LOAD_LIMITS.documentBytes)} each.`}
+                  ? ` and the newest ${formatNumber(kept)} of each connection’s set, of ${formatBytes(DOCUMENT_BYTES)} each.`
+                  : ` of ${formatBytes(DOCUMENT_BYTES)} each.`}
               </span>
             </li>
             {enriches && (

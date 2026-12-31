@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { e2eTeamPorts } from "../../../mock/env";
+import { makeContractsCurrent } from "../support/mock";
 
 // A team build (src/shared/deployment.ts) against its own mock, which plays a
 // team install's API (MOCK_TEAM): people sign in with the company's SSO (the
@@ -341,4 +342,20 @@ test("offers no Clay: no tile, no palette entry, and ?add=clay opens the kinds",
   await expect(
     palette.getByRole("option", { name: /New Clay source/ }),
   ).toHaveCount(0);
+});
+
+test("says a load runs on the install's AI model, with no month's dollars", async ({
+  page,
+}) => {
+  await page.goto("/ontology/ont_acme_contracts/versions/ver_seed_3");
+  await signIn(page, "ada@example.com");
+  await makeContractsCurrent(page);
+  await page.goto("/ontology/ont_acme_contracts?new-load=1");
+  const load = page.getByRole("dialog", { name: /^Load/ });
+  await expect(load).toContainText(
+    "Foundry sets no monthly limit; one load stops at the cap in your install’s settings.",
+  );
+  // The variable is a local install's.
+  await expect(load).not.toContainText("FOUNDRY_LOAD_MAX_USD");
+  await expect(load).not.toContainText("$");
 });

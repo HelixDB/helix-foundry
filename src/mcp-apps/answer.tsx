@@ -251,7 +251,7 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
       const stop = budgetStop(view.result.limit);
       return (
         <Note icon={Gauge} tone="danger" title={stop.headline}>
-          {stop.brief}
+          {stop.text}
         </Note>
       );
     }

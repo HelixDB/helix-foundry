@@ -1327,7 +1327,11 @@ export function deepReadOffer(
         again: quote.existing === "FOUNDRY_FILE_READ_STATE_FAILED",
         text: `${quote.model || "The workspace’s model"} reads ${
           quote.pages ? `its ${plural(quote.pages, "page")}` : "each page"
-        } as pictures. ${deepReadCost(quote.estimateUsdMicros, quote.maxUsdMicros)}; this month has ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI.`,
+        } as pictures. ${deepReadCost(quote.estimateUsdMicros, quote.maxUsdMicros)}${
+          quote.monthLeftUsdMicros === undefined
+            ? ""
+            : `; this month has ${formatUsd(quote.monthLeftUsdMicros)} left for reading PDFs with AI`
+        }.`,
       };
   }
 }

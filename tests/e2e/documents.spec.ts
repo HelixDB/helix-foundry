@@ -235,7 +235,9 @@ test("loads the current draft and reads the contract back from the database", as
   await expect(dialog).toContainText(
     "at most $20 for this load and $100 a month",
   );
-  await expect(dialog).toContainText("Up to 200 documents of 1.0 MiB each.");
+  await expect(dialog).toContainText(
+    "Up to 2,000 uploaded documents of 1.0 MiB each.",
+  );
   const sent = page.waitForRequest(/ont_acme_contracts\/loads$/);
   await dialog.getByRole("button", { name: "Load" }).click();
   expect((await sent).postDataJSON()).toEqual({

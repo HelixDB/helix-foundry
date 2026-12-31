@@ -2602,9 +2602,11 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</Code>
         again whenever its files change.
       </p>
       <p>
-        A connection reads up to 10,000 files, 200 tables and 20 GiB, and a
-        table up to 2 GiB as stored, 2 GiB uncompressed and 2,000,000 rows. A
-        table with a file in Glacier, Deep Archive or an Intelligent-Tiering
+        A connection reads up to 10,000 files, 200 tables and{" "}
+        {SELF_HOSTED
+          ? "100 GiB, and a table up to 4 GiB as stored, 4 GiB uncompressed and 100,000,000 rows, unless your install’s settings say otherwise."
+          : "20 GiB, and a table up to 2 GiB as stored, 2 GiB uncompressed and 2,000,000 rows."}{" "}
+        A table with a file in Glacier, Deep Archive or an Intelligent-Tiering
         archive tier isn’t read until that file is restored or removed.
       </p>
       {!SELF_HOSTED && (

@@ -50,7 +50,14 @@ import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
 import { toldOntology, viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import { decisionsFor, pruneDecisions } from "../review-decisions";
-import { config, db, displayName, onReset } from "../state";
+import {
+  config,
+  db,
+  displayName,
+  onReset,
+  LOCAL_TOKEN,
+  hostedLimit,
+} from "../state";
 import { subgraphDigests } from "../subgraph-digests";
 import { routedSets } from "../graph/scope";
 import { pieceSettings, takesPieces } from "../event-pieces";
@@ -259,11 +266,12 @@ type Knobs = {
   planStepMs?: number;
 };
 const knobs = config as typeof config & Knobs;
-// The local install's caps on one draft (foundry.yaml), and the backend's
-// continues.
+// The caps on one draft (an install's are foundry.yaml's), and the
+// backend's continues.
 const AGENT_CAPS = {
-  maxSteps: 200,
-  maxUsd: 10,
+  ...(LOCAL_TOKEN
+    ? { maxSteps: 400, maxUsd: 30 }
+    : { maxSteps: 200, maxUsd: 10 }),
   maxWallSecs: 2400,
   maxContinues: 2,
 };
@@ -271,7 +279,7 @@ const STEP_MS = 1500,
   // What a plan step spends a unit (one of its own sources): the backend's
   // default rate, so a step spends what its plan's estimate says.
   STEP_UNIT_USD = 0.25,
-  MAX_TABLES = 200,
+  MAX_TABLES = hostedLimit(200),
   MAX_SETS = 20,
   MAX_GOAL = 2000,
   ANSWER_DAYS = 7,

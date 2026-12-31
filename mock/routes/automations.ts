@@ -43,6 +43,7 @@ import {
   onReset,
   sendsMail,
   type Membership,
+  hostedLimit,
 } from "../state";
 import { foundryPrecondition as refused } from "./ai";
 import {
@@ -129,8 +130,8 @@ type Knobs = {
 const knobs = config as typeof config & Knobs;
 
 const STEP_MS = 500,
-  MAX_PER_WORKSPACE = 50,
-  RUNS_PER_DAY = 2000,
+  MAX_PER_WORKSPACE = hostedLimit(50),
+  RUNS_PER_DAY = hostedLimit(2000),
   PAUSE_AFTER = 3,
   FAILURE_BACKOFF_MS = 5 * 60_000,
   DAY_MS = 24 * 3_600_000,

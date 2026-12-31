@@ -4063,10 +4063,10 @@ export type FoundryFileRead = {
   mode?: FoundryFileReadMode;
   // Why it can't be read, exactly when FAILED.
   error?: {
-    // too_large (past a reading limit: a PDF of more than 150 pages, or
-    // whose text is past 1 MiB) or unsupported (not what its type says; a
-    // PDF that is damaged, encrypted, or scanned with no text, whose message
-    // is "Scanned PDF: no text to read").
+    // too_large (past a reading limit: a PDF of more pages than are read
+    // here, 150 hosted, or whose text is past 1 MiB) or unsupported (not
+    // what its type says; a PDF that is damaged, encrypted, or scanned with
+    // no text, whose message is "Scanned PDF: no text to read").
     code?: string;
     // What to fix, for the user.
     message?: string;
@@ -4099,7 +4099,8 @@ export type FoundryDeepReadUnavailable =
 /**
  * v1FoundryDeepReadQuote: whether a PDF can be read with AI, and what it
  * would cost: its pages at the extraction model's prices. An estimate; the
- * worst case is what the month's budget holds back while it runs.
+ * worst case is what a month's budget, where one is set, holds back while it
+ * runs.
  */
 export type FoundryDeepReadQuote = {
   available?: boolean;
@@ -4111,7 +4112,8 @@ export type FoundryDeepReadQuote = {
   // int64, millionths of a US dollar: typical pages, and at most.
   estimateUsdMicros?: string;
   maxUsdMicros?: string;
-  // int64: what the month's budget has left after live deep reads.
+  // int64: what the month's budget has left after live deep reads, "0" once
+  // nothing is; unset where no month's budget binds them.
   monthLeftUsdMicros?: string;
   // The workspace's extraction model, which reads it.
   model?: string;
@@ -4321,8 +4323,9 @@ export type OntologyDocumentStatus =
 // [extractions.*]) name the sets whose documents they read for what they
 // hold; a document in a set of the scope no route names is stored, not read
 // (out_of_scope). Names are unique in the workspace, case and accents aside
-// (ALREADY_EXISTS); a workspace creates up to 20 sets; a set is deleted only
-// when it holds no document (FAILED_PRECONDITION).
+// (ALREADY_EXISTS); a workspace creates up to 20 sets hosted, any number on
+// a self-hosted install; a set is deleted only when it holds no document
+// (FAILED_PRECONDITION).
 // A connector's syncs make a set of their own per stream (`connector`): one
 // per connector and stream for as long as the connector lives, named by the
 // stream ("Notes"). It takes no place among the 20 or their names, and is
@@ -4979,12 +4982,14 @@ export type QuestionRating = {
 export type RateQuestionRequest = { rating: number; note?: string };
 
 /**
- * v1FoundryQuestionBudget: the workspace's own questions budget (separate
- * from loads'), and the caps every question runs under. Ask is refused once
- * what the month spent plus a question's cap passes the budget; a queued
- * question waits while running questions' reservations leave too little.
- * `unmetered`: its questions run on a model priced free, charged nothing, so
- * the money says nothing of what a question costs and the page names none.
+ * v1FoundryQuestionBudget: what bounds the workspace's questions: its month's
+ * budget (separate from loads'), where it has one, and the caps every
+ * question runs under. Ask is refused once what the month spent plus a
+ * question's cap passes the budget; a queued question waits while running
+ * questions' reservations leave too little. `unmetered`: no month's budget
+ * binds its questions (the deployment sets none, as a self-hosted install
+ * doesn't, or they run on a model priced free), so the page names no month's
+ * dollars.
  */
 export type QuestionBudget = {
   unmetered?: boolean;
@@ -4996,7 +5001,7 @@ export type QuestionBudget = {
   questionUsdMicros?: string;
   maxSteps?: number;
   maxWallSecs?: number;
-  // Per workspace.
+  // Per workspace; hourlyLimit is unset where questions an hour aren't limited.
   concurrentLimit?: number;
   hourlyLimit?: number;
 };

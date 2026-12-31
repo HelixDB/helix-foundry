@@ -44,7 +44,13 @@ import {
   type MockSeen,
 } from "../http";
 import { tracked } from "./workflows";
-import { PROD_STAMP, config, onReset } from "../state";
+import {
+  PROD_STAMP,
+  config,
+  onReset,
+  LOCAL_TOKEN,
+  hostedLimit,
+} from "../state";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
 import { ontologyVersion, splitSubgraphsOn } from "./ontology";
@@ -66,13 +72,15 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // run them: a question about one ready or partial
 // load (the current one when unset) is queued, claimed oldest first once
 // its workspace runs fewer than 4 and the month's questions budget can hold
-// its reservation ($0.50 of $30 a month; else it waits, queued), runs as
+// its reservation ($0.50 of $30 a month, none on an install; else it waits,
+// queued), runs as
 // the engine's Ask stream (events the page polls by afterSeq, with the
 // question's status and last seq), and ends with the engine's result, its
-// spend settled. Ask is refused past 200 questions an hour per workspace
-// (RESOURCE_EXHAUSTED), and once what the month spent plus a question's cap
-// passes the budget (FAILED_PRECONDITION), with the WFE's messages. A grantee
-// also has limits of its own (`GRANTEE_LIMITS`, its live questions counting at
+// spend settled. Hosted, Ask is refused past 200 questions an hour per
+// workspace (RESOURCE_EXHAUSTED), and once what the month spent plus a
+// question's cap passes the budget (FAILED_PRECONDITION), with the WFE's
+// messages; an install refuses neither. Hosted, a grantee also has limits of
+// its own (`GRANTEE_LIMITS`, its live questions counting at
 // their caps), which the list's budget gives instead of the workspace's, and
 // its refusals don't tell it what the workspace asked or spent.
 //
@@ -167,17 +175,21 @@ type Knobs = {
 const knobs = config as typeof config & Knobs;
 
 // foundry.ask's grantee_monthly_usd and grantee_per_hour.
-const GRANTEE_LIMITS = { monthlyUsdMicros: 10_000_000, hourly: 10 };
+const GRANTEE_LIMITS = {
+  monthlyUsdMicros: hostedLimit(10_000_000),
+  hourly: hostedLimit(10),
+};
 // foundry.ask: the workspace's month (dev's $30, or prod's $15 with
-// MOCK_STAMP=prod) and a question's caps, the same on both.
+// MOCK_STAMP=prod) and a question's caps, the same on both; an install's
+// caps are foundry.yaml's.
 export const ASK_LIMITS = {
-  monthlyUsdMicros: PROD_STAMP ? 15_000_000 : 30_000_000,
-  questionUsdMicros: 500_000,
-  maxSteps: 20,
-  maxWallSecs: 240,
+  monthlyUsdMicros: hostedLimit(PROD_STAMP ? 15_000_000 : 30_000_000),
+  hourly: hostedLimit(200),
   concurrent: 4,
-  hourly: 200,
-} as const;
+  ...(LOCAL_TOKEN
+    ? { questionUsdMicros: 2_000_000, maxSteps: 40, maxWallSecs: 299 }
+    : { questionUsdMicros: 500_000, maxSteps: 20, maxWallSecs: 240 }),
+};
 const STEP_MS = 700,
   MODEL = "claude-sonnet-5-5",
   PAGE = 50;
@@ -324,21 +336,23 @@ export function spendDays(workspaceId: string) {
   return days;
 }
 
-/** What the list says of the budget: a grantee's own, or the workspace's. */
+/**
+ * What the list says of the budget: a grantee's own, or the workspace's. An
+ * install's is unmetered, its month and hour 0 as the backend sends no cap.
+ */
 function budget(workspaceId: string, grantee?: string): QuestionBudget {
-  const { spent, reserved } = spend(workspaceId, grantee);
+  const { spent, reserved } = spend(workspaceId, grantee),
+    { monthlyUsdMicros, hourly } = grantee ? GRANTEE_LIMITS : ASK_LIMITS;
   return {
-    ...(aiAskFree(workspaceId) && { unmetered: true }),
-    monthlyUsdMicros: String(
-      grantee ? GRANTEE_LIMITS.monthlyUsdMicros : ASK_LIMITS.monthlyUsdMicros,
-    ),
+    ...((LOCAL_TOKEN || aiAskFree(workspaceId)) && { unmetered: true }),
+    monthlyUsdMicros: LOCAL_TOKEN ? "0" : String(monthlyUsdMicros),
     spentUsdMicros: String(spent),
     reservedUsdMicros: String(reserved),
     questionUsdMicros: String(ASK_LIMITS.questionUsdMicros),
     maxSteps: ASK_LIMITS.maxSteps,
     maxWallSecs: ASK_LIMITS.maxWallSecs,
     concurrentLimit: ASK_LIMITS.concurrent,
-    hourlyLimit: grantee ? GRANTEE_LIMITS.hourly : ASK_LIMITS.hourly,
+    hourlyLimit: LOCAL_TOKEN ? 0 : hourly,
   };
 }
 

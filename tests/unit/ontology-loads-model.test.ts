@@ -84,7 +84,9 @@ describe("continuing a load", () => {
     const failed = continueText(load({ status: "failed", origin: "user" }));
     expect(failed).toContain("What it wrote stays, and only the rest");
     expect(failed).toContain("as they were when it started");
-    expect(failed).toContain(`$${LOAD_LIMITS.jobUsd} more`);
+    expect(failed).toContain(
+      "at most $20 more, within the workspace’s $100 a month",
+    );
     expect(failed).toContain("becomes the current load once it’s ready");
     expect(
       continueText(load({ status: "failed", origin: "staged" })),
@@ -286,9 +288,34 @@ describe("loads", () => {
     expect(LOAD_LIMITS).toEqual({
       jobUsd: 20,
       monthUsd: 100,
-      documents: 200,
-      documentBytes: 1_048_576,
+      documents: 2_000,
     });
+  });
+
+  it("names no cap's value on an install, whose settings set it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_FOUNDRY_MODE", "local");
+    vi.resetModules();
+    try {
+      const own = await import("@/web/areas/ontology/model");
+      expect(own.LOAD_LIMITS).toBeNull();
+      expect(
+        own.budgetStopText(
+          job({
+            status: "budget_exhausted",
+            error: "",
+            progress: { documentsDone: 3 },
+          }),
+        ),
+      ).toBe(
+        "It read 3 documents before reaching its spending cap. What it read is in the database; the documents it didn’t reach are read once it is current.",
+      );
+      const again = own.continueText({ status: "failed" });
+      expect(again).toContain("up to a load’s spending cap again");
+      expect(again).not.toContain("$");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("names each table a draft's mappings read once", () => {

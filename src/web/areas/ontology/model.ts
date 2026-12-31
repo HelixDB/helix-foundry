@@ -2036,18 +2036,23 @@ export function versionRows(
 const PROD = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase() === "prod";
 
 /**
- * What one load may spend and hold: the backend's limits (foundry.graph's
- * max_job_usd and monthly_usd, $10 and $50 on prod, $20 and $100 on dev),
- * shown before a load starts.
- * No route serves them.
+ * What one hosted load may spend and hold: the backend's limits
+ * (foundry.graph's max_job_usd and monthly_usd, $10 and $50 on prod, $20 and
+ * $100 on dev; foundry.documents.max_per_workspace), shown before a load
+ * starts. No route serves them. Null in a self-hosted build: an install
+ * holds any number of documents, has no monthly limit unless its owner sets
+ * one, and its settings say where one load stops, which the site can't read.
  */
-export const LOAD_LIMITS = {
-  jobUsd: PROD ? 10 : 20,
-  monthUsd: PROD ? 50 : 100,
-  documents: 200,
-  // Each document's cap (foundry.documents.max_bytes).
-  documentBytes: 1_048_576,
-} as const;
+export const LOAD_LIMITS = SELF_HOSTED
+  ? null
+  : {
+      jobUsd: PROD ? 10 : 20,
+      monthUsd: PROD ? 50 : 100,
+      documents: 2_000,
+    };
+
+/** The most text of one document a load reads (foundry.documents.max_bytes). */
+export const DOCUMENT_BYTES = 1_048_576;
 
 /**
  * What a load that stopped at a spending cap (budget_exhausted) says of it:
@@ -2062,7 +2067,7 @@ export const LOAD_LIMITS = {
  */
 export function budgetStopText(j: GraphJob): string {
   if (j.error) return sentence(j.error);
-  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month). What it read is in the database; the documents it didn’t reach are read once it is current and the month has budget.`;
+  return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching ${LOAD_LIMITS ? `a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month)` : "its spending cap"}. What it read is in the database; the documents it didn’t reach are read once it is current${LOAD_LIMITS ? " and the month has budget" : ""}.`;
 }
 
 /**
@@ -2076,7 +2081,9 @@ export function budgetStopText(j: GraphJob): string {
 export function continueText(
   l: Pick<FoundryLoad, "status" | "origin" | "current">,
 ): string {
-  const cost = `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`;
+  const cost = LOAD_LIMITS
+    ? `at most $${LOAD_LIMITS.jobUsd} more, within the workspace’s $${LOAD_LIMITS.monthUsd} a month`
+    : "up to a load’s spending cap again";
   if (l.status === "partial")
     return `It reads the documents it didn’t reach, for ${cost}. ${l.current ? "This load keeps serving meanwhile." : "The current load keeps serving."}`;
   return `It goes on from where it stopped. What it wrote stays, and only the rest is written, from the tables as they were when it started. Reading documents costs ${cost}. ${l.origin === "staged" ? "The current load keeps serving until you make this one current." : "It becomes the current load once it’s ready."}`;
@@ -3198,9 +3205,10 @@ export type DraftStepId = (typeof DRAFT_STEPS)[number];
 export const MAX_GOAL = 2000;
 /**
  * The most tables one generation drafts from: synced tables, table files
- * and API sources (one table each) together.
+ * and API sources (one table each) together. Any number on a self-hosted
+ * install.
  */
-export const MAX_TABLES = 200;
+export const MAX_TABLES = SELF_HOSTED ? Infinity : 200;
 
 /**
  * The database a new ontology binds to: a live one of the workspace's, or a

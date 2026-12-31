@@ -645,12 +645,13 @@ export function rereadSetIds(
  *
  * @example
  * rereadText(8, ["contracts"], ["General"], 20); // "v8 changes what `contracts` reads, so every document of General is read again (within the $20 cap)."
+ * rereadText(8, ["contracts"], ["General"]); // "… (within a load’s spending cap)." (a self-hosted install, whose settings set it)
  */
 export function rereadText(
   version: number,
   routes: readonly string[],
   sets: readonly string[],
-  capUsd: number,
+  capUsd?: number,
 ): string | null {
   if (!routes.length) return null;
   const one = routes.length === 1;
@@ -659,7 +660,7 @@ export function rereadText(
     : one
       ? "it reads"
       : "they read";
-  return `v${version} changes what ${andList(quoted(routes))} ${one ? "reads" : "read"}, so every document ${of} is read again (within the $${capUsd} cap).`;
+  return `v${version} changes what ${andList(quoted(routes))} ${one ? "reads" : "read"}, so every document ${of} is read again (within ${capUsd ? `the $${capUsd} cap` : "a load’s spending cap"}).`;
 }
 
 /**
@@ -1228,7 +1229,8 @@ export const reloadButtonText = (n: number) =>
  * What a reload of `selected` re-reads and spends, in a line: the tables
  * their mappings read (a table two of them read counts for each), every
  * other subgraph as loaded, and the documents waiting within the load's
- * cap of `capUsd` dollars.
+ * cap of `capUsd` dollars, or without it (a self-hosted install, whose
+ * settings set it) a cap it gives no number.
  *
  * @example
  * reloadCostText(rows, ["billing"], 20); // "Re-reads 3 tables; other subgraphs stay as loaded; documents waiting are read within the $20 cap."
@@ -1236,12 +1238,12 @@ export const reloadButtonText = (n: number) =>
 export function reloadCostText(
   rows: readonly ReloadRow[],
   selected: readonly string[],
-  capUsd: number,
+  capUsd?: number,
 ): string {
   const tables = rows
     .filter((r) => selected.includes(r.name))
     .reduce((n, r) => n + (r.row.tables || 0), 0);
-  return `Re-reads ${plural(tables, "table")}; other subgraphs stay as loaded; documents waiting are read within the $${capUsd} cap.`;
+  return `Re-reads ${plural(tables, "table")}; other subgraphs stay as loaded; documents waiting are read within ${capUsd ? `the $${capUsd} cap` : "a load’s spending cap"}.`;
 }
 
 /**

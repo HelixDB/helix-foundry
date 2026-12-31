@@ -27,6 +27,7 @@ import type {
   FoundryDocumentSet,
   FoundryEventSourceMode,
 } from "../../../shared/wfe";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import {
   Button,
   EmptyState,
@@ -459,7 +460,9 @@ export function ConnectorPicker({
                   tables > MAX_TABLES && "is-over",
                 )}
               >
-                {formatNumber(tables)} of {MAX_TABLES} tables
+                {SELF_HOSTED
+                  ? plural(tables, "table")
+                  : `${formatNumber(tables)} of ${MAX_TABLES} tables`}
               </span>
             </>
           )}
@@ -1196,7 +1199,9 @@ export function SetPicker({
                       <small>
                         {[
                           kind && connectorLabel(kind),
-                          "its syncs write these sets; extraction draws on the month’s budget",
+                          SELF_HOSTED
+                            ? "its syncs write these sets"
+                            : "its syncs write these sets; extraction draws on the month’s budget",
                         ]
                           .filter(Boolean)
                           .join(" · ")}

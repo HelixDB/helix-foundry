@@ -2192,7 +2192,7 @@ const googlePdfStream: MockStream = {
   title: "PDFs",
   description:
     "Each PDF of at most 3 MiB that the connection's user can open and download in Drive, as the file itself: " +
-    "its text is read once, page by page, as an uploaded PDF's is (up to 150 pages). A scan with no text layer, or an " +
+    "its text is read once, page by page, as an uploaded PDF's is. A scan with no text layer, or an " +
     "encrypted or damaged PDF, is kept but has no text to read. A larger PDF gets no document, and its files row " +
     "says too_large in document_exclusion.",
   mediaType: "application/pdf",
@@ -3545,7 +3545,7 @@ const m365Streams: MockStream[] = [
     description:
       "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
       "libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
-      "converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages).",
+      "converts it. Its text is read once, page by page, as an uploaded PDF's is.",
     mediaType: "application/pdf",
   },
   {

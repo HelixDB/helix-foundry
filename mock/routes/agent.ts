@@ -78,6 +78,7 @@ import {
   LOCAL_TOKEN,
   membership,
   onReset,
+  hostedLimit,
 } from "../state";
 import { answerWords, checkAnswers } from "../agent-questions";
 import { takesPieces } from "../event-pieces";
@@ -174,8 +175,8 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   helix_foundry_get_question until it ends, both naming the question for
 //   the dock), then makes a dashboard of its answer's tables and charts at
 //   once, a tile each with the query it recorded; an answer with none makes
-//   nothing. A limit the Analyst keeps (200 questions an hour, the month's
-//   budget) is said to be the Analyst's;
+//   nothing. A limit the Analyst keeps (hosted: 200 questions an hour, the
+//   month's budget) is said to be the Analyst's;
 // - a question of the data about invoices, customers or accounts ("which
 //   customers …", "how many invoices …") goes to the Analyst the same way,
 //   with a sentence around its answer, never the answer again;
@@ -312,7 +313,7 @@ const STEP_MS = 400,
   MAX_TOKEN = 64,
   // A picked model's id at most (the backend's maxAgentModelChars).
   MAX_MODEL = 128,
-  PER_HOUR = 30,
+  PER_HOUR = hostedLimit(30),
   MAX_PENDING = 3,
   PAGE = 50,
   TURNS = 100,
@@ -829,7 +830,7 @@ const toGroup = (g: StoredThreadGroup): FoundryAgentThreadGroup => ({
 });
 /** The longest group name, and how many groups a person keeps per workspace. */
 const GROUP_NAME_MAX = 80,
-  GROUPS_MAX = 50;
+  GROUPS_MAX = hostedLimit(50);
 /**
  * A group's name as the backend takes it: trimmed, 1 to 80 characters,
  * unique among the person's groups whatever its case (`except` is the one
@@ -2923,7 +2924,7 @@ function askRefusal(r: MockReply, o: StoredOntology, who: Who) {
   if (who === "grantee" && (r.status === 429 || /\bmonth\b/.test(message)))
     return `Your question was refused: ${message}. That's the limit on your questions, not on me.`;
   if (r.status === 429)
-    return "This workspace has asked its 200 questions of the data this hour: that limit is on questions, not on me. Ask again later.";
+    return "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.";
   if (/\bmonth\b/.test(message))
     return "This workspace has used the month's budget for questions of the data: that limit is on questions, not on me. It starts again next month.";
   if (/\bno load to ask\b/.test(message))

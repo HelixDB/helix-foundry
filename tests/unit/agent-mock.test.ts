@@ -3395,7 +3395,7 @@ describe("the Analyst", () => {
       ),
     ).toBe(false);
     expect(hour.said).toBe(
-      "This workspace has asked its 200 questions of the data this hour: that limit is on questions, not on me. Ask again later.",
+      "This workspace has asked as many questions of the data as it may this hour: that limit is on questions, not on me. Ask again later.",
     );
     // The month's question budget, a dashboard asked for: nothing is made.
     later(3_600_000);
