@@ -14036,10 +14036,10 @@ export function prepare(
       };
     }
     case "events": {
-      // A description and a text field, each only when sent (null is not
+      // A description, a text field and an id field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
-      // keeps it. An API source's fields are learned from what is sent to
-      // it, never taken from a request; ./data.ts locks the text field.
+      // keeps it. The fields a request declares are its schema's, not its
+      // settings': ./data.ts checks and keeps them, and locks the text field.
       const events: EventsConnectorConfig = {};
       if (raw.description != null) {
         events.description = String(raw.description).trim();
@@ -14053,6 +14053,14 @@ export function prepare(
         events.textField = String(raw.textField);
         // "" clears it.
         const problem = events.textField && textFieldProblem(events.textField);
+        if (problem) return invalid(problem);
+      }
+      if (raw.idField != null) {
+        events.idField = String(raw.idField);
+        // "id" is the one beside the data.
+        const problem =
+          !["", "id"].includes(events.idField) &&
+          textFieldProblem(events.idField);
         if (problem) return invalid(problem);
       }
       return { kind, settings: { events }, secret: "", workspaceId };

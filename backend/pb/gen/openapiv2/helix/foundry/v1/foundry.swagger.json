@@ -12375,11 +12375,15 @@
             "type": "object",
             "$ref": "#/definitions/v1EventSourceField"
           },
-          "description": "Output only: the top-level fields its pieces have carried, by name, each\nwith the JSON type it holds. Ignored on create and update."
+          "description": "The source's top-level fields, by name, each with the JSON type it\nholds: those declared here and those its pieces have carried. On create,\nthey say what its pieces will carry: a piece that holds one as another\ntype is refused, one may leave a field out, and one may add fields. None\nlearns every field from what is sent. On update, they replace the\ndeclared fields of a source nothing was ever sent to (none leaves them\nunchanged); after its first send any but those it has are refused with\nFAILED_PRECONDITION. A type of null is decided by the first value."
         },
         "textField": {
           "type": "string",
           "description": "The top-level field holding each piece's text: the body of the piece's\ndocument in the source's own set, which entity extraction reads. It\nnames a field the pieces have carried as a string (or only as null), or\none they have not carried yet, and locks it as a string: later pieces\nmust comply. Absent on update leaves it unchanged; \"\" clears it, and the\nsource then has no documents and no extraction. Changing it re-renders\nthe newest pieces in one full sync."
+        },
+        "idField": {
+          "type": "string",
+          "description": "The field of its maker's records whose value is each piece's id, for the\ncode its page writes: \"id\" when they carry it under that name, beside\nthe data. Foundry reads the id from the piece, never by this name.\nAbsent on update leaves it unchanged; \"\" clears it."
         }
       },
       "description": "EventsConnectorConfig is an event source: pieces of data, JSON objects\nwith an id, that people and their agents send to Foundry. It has no\ncredential."

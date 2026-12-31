@@ -14,7 +14,6 @@ import type {
   ConnectorSyncResponse,
   ConnectorSyncStatus,
   DatabaseConnectorConfig,
-  ClayConnectorConfig,
   ShopifyConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
@@ -73,11 +72,15 @@ import {
   eventFields,
   forgetEventSource,
   holdsBatches,
-  lockTextField,
   pieceStreams,
+  settleFields,
   syncEventSource,
 } from "./event-sources";
-import { pieceSettings, takesPieces } from "../event-pieces";
+import {
+  pieceSettings,
+  takesPieces,
+  type PieceSettings,
+} from "../event-pieces";
 import { foundryPrecondition } from "./ai";
 import {
   forgetGateway,
@@ -951,6 +954,7 @@ function responseConfig(
         description: settings.events.description || "",
         fields: connectorId ? eventFields(connectorId) : [],
         textField: settings.events.textField || "",
+        idField: settings.events.idField || "",
       },
     };
   if ("clay" in settings)
@@ -1989,10 +1993,16 @@ export const dataRoutes: MockRoute[] = [
         tested.discovery,
       );
       if (!Array.isArray(excluded)) return excluded;
-      // An API source's text field is locked as a string from the start.
+      // An API source's declared fields are its schema, and its text field
+      // is locked as a string in it, from the start.
       const connectorId = id("conn"),
-        textField = pieceSettings(tested.source.settings)?.textField,
-        lock = textField ? lockTextField(connectorId, textField) : undefined;
+        settings = pieceSettings(tested.source.settings),
+        lock =
+          settings &&
+          settleFields(connectorId, {
+            fields: config.events?.fields,
+            textField: settings.textField,
+          });
       if (lock && typeof lock !== "function") return lock;
       const at = now();
       const c: StoredConnector = {
@@ -2093,9 +2103,8 @@ export const dataRoutes: MockRoute[] = [
           // are never written.
           const prepared = prepare(config, c.workspaceId);
           if ("code" in prepared) return sourceFailure(prepared);
-          const held: ClayConnectorConfig =
-              pieceSettings(c.source.settings) || {},
-            asked: ClayConnectorConfig =
+          const held: PieceSettings = pieceSettings(c.source.settings) || {},
+            asked: PieceSettings =
               (prepared.kind === c.kind && pieceSettings(prepared.settings)) ||
               {};
           textChanged =
@@ -2106,15 +2115,19 @@ export const dataRoutes: MockRoute[] = [
               "FAILED_PRECONDITION",
               "a sync of this API source is running; change its text field in a minute",
             );
-          if (textChanged && asked.textField) {
-            const locked = lockTextField(c.id, asked.textField);
-            if (typeof locked !== "function") return locked;
-            lock = locked;
-          }
+          const settled = settleFields(c.id, {
+            fields: config.events?.fields,
+            held: held.textField,
+            textField: textChanged ? asked.textField : undefined,
+          });
+          if (typeof settled !== "function") return settled;
+          lock = settled;
           if (
             asked.description !== undefined ||
             asked.textField !== undefined ||
-            asked.keyColumn !== undefined
+            asked.keyColumn !== undefined ||
+            asked.idField !== undefined ||
+            config.events?.fields?.length
           )
             source = {
               ...c.source,
@@ -2374,7 +2387,7 @@ export const dataRoutes: MockRoute[] = [
           c.kind === "clay"
             ? "set a name, description, text field or key column to update"
             : takesPieces(c.kind)
-              ? "set a name, description or text field to update"
+              ? "set a name, description, text field, id field or fields to update"
               : "set a name or config to update",
         );
       const refused =

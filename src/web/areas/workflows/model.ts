@@ -204,7 +204,7 @@ export function accessTitle(v: AccessView): string {
     case "question":
       return "Asked a question";
     case "send":
-      return `Sent ${plural(v.pieceIds.length, "piece")}`;
+      return `Sent ${plural(v.pieceIds.length, "record")}`;
     case "upload":
       return "Uploaded a document";
   }
@@ -237,7 +237,7 @@ export function countsText(c: FoundryWorkflowRunCounts | undefined): string {
     c?.reads && plural(c.reads, "read"),
     c?.questions && plural(c.questions, "question"),
     c?.sends &&
-      `${plural(c.sends, "send")} (${plural(c.pieces || 0, "piece")})`,
+      `${plural(c.sends, "send")} (${plural(c.pieces || 0, "record")})`,
     c?.uploads && plural(c.uploads, "upload"),
   ].filter((p): p is string => !!p);
   return parts.length ? parts.join(" · ") : "Nothing recorded";

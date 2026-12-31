@@ -279,7 +279,7 @@ describe("kinds and roles", () => {
     expect(settings).toEqual({
       config:
         '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
-      secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+      secrets: "SP_MCP_FOUNDRY_TOKEN=<API key>",
       host: "ingest.helix-db.com",
     });
     // The host (and port) the gateway's network must reach, without the
@@ -668,14 +668,14 @@ describe("API sources", () => {
 
   it("says its state in a line", () => {
     const cases: [Parameters<typeof eventSourceLine>[0], string][] = [
-      [{ type: "empty" }, "Waiting for its first pieces"],
+      [{ type: "empty" }, "Waiting for its first records"],
       [
         { type: "received", pieces: 1 },
-        "1 piece received; its first sync is about a minute away",
+        "1 record received; its first sync is about a minute away",
       ],
       [
         { type: "received", pieces: 12000 },
-        "12,000 pieces received; its first sync is about a minute away",
+        "12,000 records received; its first sync is about a minute away",
       ],
       [
         {
@@ -684,7 +684,7 @@ describe("API sources", () => {
           syncedAt: "2026-10-23T10:04:40Z",
           arriving: 0,
         },
-        "1 piece, synced just now",
+        "1 record, synced just now",
       ],
       [
         {
@@ -693,11 +693,11 @@ describe("API sources", () => {
           syncedAt: "2026-10-23T10:00:00Z",
           arriving: 5,
         },
-        "1,200 pieces, synced 5m ago, 5 more arriving",
+        "1,200 records, synced 5m ago, 5 more arriving",
       ],
       [
         { type: "synced", rows: 3, arriving: 1500 },
-        "3 pieces, 1,500 more arriving",
+        "3 records, 1,500 more arriving",
       ],
     ];
     for (const [state, line] of cases)
@@ -764,7 +764,7 @@ describe("API sources", () => {
     ).toEqual({
       percent: 12,
       warn: false,
-      text: "12% full: 240,000 of 2,000,000 pieces, 0.3 of 2 GiB",
+      text: "12% full: 240,000 of 2,000,000 records, 0.3 of 2 GiB",
     });
     const cases: [string, ReturnType<typeof cap>, number, boolean, string][] = [
       [
@@ -772,7 +772,7 @@ describe("API sources", () => {
         cap(0, 0),
         0,
         false,
-        "0% full: 0 of 2,000,000 pieces, 0 of 2 GiB",
+        "0% full: 0 of 2,000,000 records, 0 of 2 GiB",
       ],
       // Rounded down, as the WFE's warning counts it.
       [
@@ -780,28 +780,28 @@ describe("API sources", () => {
         cap(1_599_999, 0),
         79,
         false,
-        "79% full: 1,599,999 of 2,000,000 pieces, 0 of 2 GiB",
+        "79% full: 1,599,999 of 2,000,000 records, 0 of 2 GiB",
       ],
       [
         "at 80% of its rows",
         cap(1_600_000, 0),
         80,
         true,
-        "80% full: 1,600,000 of 2,000,000 pieces, 0 of 2 GiB",
+        "80% full: 1,600,000 of 2,000,000 records, 0 of 2 GiB",
       ],
       [
         "at 85% of its bytes",
         cap(10, 1_825_361_101),
         85,
         true,
-        "85% full: 10 of 2,000,000 pieces, 1.7 of 2 GiB",
+        "85% full: 10 of 2,000,000 records, 1.7 of 2 GiB",
       ],
       [
         "full",
         cap(2_000_000, GiB),
         100,
         true,
-        "100% full: 2,000,000 of 2,000,000 pieces, 1 of 2 GiB",
+        "100% full: 2,000,000 of 2,000,000 records, 1 of 2 GiB",
       ],
       // Its bytes in the unit of their cap.
       [
@@ -809,21 +809,21 @@ describe("API sources", () => {
         cap(2, 5000, 10, 100_000),
         20,
         false,
-        "20% full: 2 of 10 pieces, 4.9 of 97.7 KiB",
+        "20% full: 2 of 10 records, 4.9 of 97.7 KiB",
       ],
       [
         "a cap in bytes",
         cap(1, 500, 10, 1000),
         50,
         false,
-        "50% full: 1 of 10 pieces, 500 of 1000 bytes",
+        "50% full: 1 of 10 records, 500 of 1000 bytes",
       ],
       [
         "a cap of 1 KiB",
         cap(0, 512, 10, 1024),
         50,
         false,
-        "50% full: 0 of 10 pieces, 0.5 of 1 KiB",
+        "50% full: 0 of 10 records, 0.5 of 1 KiB",
       ],
     ];
     for (const [what, c, percent, warn, text] of cases)
@@ -887,7 +887,7 @@ describe("API sources' documents", () => {
 
   it("checks a typed name as the WFE checks it", () => {
     const columnOf = (name: string) =>
-      `${name} is a column of every piece, not a field of its data.`;
+      `${name} is a column of every record, not a field of its data.`;
     const holds = (name: string, held: string) =>
       `A text field holds strings; this API source holds ${name} as ${held}.`;
     const cases: [string, string, string | undefined][] = [
@@ -1208,13 +1208,13 @@ describe("API sources' documents", () => {
     });
     const oct = Date.parse("2026-10-24T12:00:00Z");
     const reread = (n: string, usd: string) =>
-      `Foundry re-reads this API source’s newest ${n} pieces. Extracting them comes out of its ${usd} for the month.`;
+      `Foundry re-reads this API source’s newest ${n} records. Extracting them comes out of its ${usd} for the month.`;
     // A person's sync writes while the set is paused; extracting what it
     // wrote waits for the month, or a person's load.
     const later = (n: string, until: string) =>
-      `Foundry re-reads this API source’s newest ${n} pieces. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts.`;
+      `Foundry re-reads this API source’s newest ${n} records. Its extraction is paused until ${until}, so ontologies read the new text from then, or from a load a person starts.`;
     const removed =
-      "Foundry removes this API source’s pieces as documents at its next sync.";
+      "Foundry removes this API source’s records as documents at its next sync.";
     const save = (name: string) => ({
       title: `Use ${name} as the text field?`,
       action: "Save text field",

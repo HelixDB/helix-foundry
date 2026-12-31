@@ -10,40 +10,33 @@ import { EventSourceSend } from "./event-source-send";
 import { eventsConfig } from "./model";
 import { errorText } from "../../api";
 
-// A new event source, in the connection form's style (connection-form.tsx):
-// an API source's name and what each piece is, a Clay source's also with
-// its key column and text field, then, once made, its send panel in place of
-// the form, so a token and the prompt (or Clay's steps) are a click away;
-// Done hands the source on. `onCreated` hears of it as soon as it is made,
-// since the form may be closed without Done. Editing (`connector` set)
-// changes the name, description and a Clay source's key column only: its
-// fields are learned from the pieces sent, never written here, and its text
-// field is chosen on its page.
+// A new Clay source, in the connection form's style (connection-form.tsx):
+// its name, what each row is, its key column and text field, then, once
+// made, its send panel in place of the form, so a key and Clay's steps are a
+// click away; Done hands the source on. `onCreated` hears of it as soon as
+// it is made, since the form may be closed without Done. An API source is
+// made by its setup (event-source-setup.tsx). Editing either (`connector`
+// set) changes the name, description and a Clay source's key column only:
+// its fields are its records', and its text field is chosen on its page.
 
 /** The longest description the WFE stores, in characters. */
 const MAX_DESCRIPTION = 1000;
 /** The longest key column the WFE stores, in characters. */
 const MAX_KEY_COLUMN = 100;
-// Set per stamp in next.config.ts: empty where API sources take pieces only
-// over the Helix MCP (prod, local mode).
-const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 
 export function EventSourceForm({
   connector,
   onCreated,
   onDone,
-  clay: clayKind = false,
 }: {
-  // Editing this source rather than making one.
+  // Editing this source rather than making a Clay source.
   connector?: Connector;
-  // A new Clay source (kind clay) rather than an API source.
-  clay?: boolean;
   onCreated?: (connector: Connector) => void;
   onDone: (connector: Connector, message: string) => void | Promise<void>;
 }) {
   const { id } = useWorkspace(),
     qc = useQueryClient(),
-    clay = connector ? connector.kind === "clay" : clayKind,
+    clay = !connector || connector.kind === "clay",
     noun = clay ? "Clay source" : "API source",
     stored = connector ? eventsConfig(connector) : {};
   const [name, setName] = useState(connector?.name || ""),
@@ -77,17 +70,17 @@ export function EventSourceForm({
         await onDone(saved.connector, `${noun} saved`);
         return;
       }
-      const config = clay
-        ? {
-            clay: {
-              description: description.trim(),
-              ...(keyColumn.trim() ? { keyColumn: keyColumn.trim() } : {}),
-              ...(textField.trim() ? { textField: textField.trim() } : {}),
-            },
-          }
-        : { events: { description: description.trim() } };
-      const created = await createConnector(id, { name: name.trim(), config });
-      trackEvent("connector_created", { kind: clay ? "clay" : "events" });
+      const created = await createConnector(id, {
+        name: name.trim(),
+        config: {
+          clay: {
+            description: description.trim(),
+            ...(keyColumn.trim() ? { keyColumn: keyColumn.trim() } : {}),
+            ...(textField.trim() ? { textField: textField.trim() } : {}),
+          },
+        },
+      });
+      trackEvent("connector_created", { kind: "clay" });
       onCreated?.(created.connector);
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
       setMade(created.connector);
@@ -101,18 +94,8 @@ export function EventSourceForm({
     return (
       <div className="connect-data dc-event-made">
         <p role="status">
-          {clay ? (
-            <>
-              <strong>{made.name}</strong> is ready. Make a send token, then add
-              an HTTP API column to your Clay table as below.
-            </>
-          ) : (
-            <>
-              <strong>{made.name}</strong> is ready. Make a send token for an
-              app or agent that sends on its own, or copy the prompt for the
-              agent you work with. Pieces sync about a minute after they arrive.
-            </>
-          )}
+          <strong>{made.name}</strong> is ready. Make an API key, then add an
+          HTTP API column to your Clay table as below.
         </p>
         <EventSourceSend source={made} />
         <button
@@ -134,11 +117,10 @@ export function EventSourceForm({
       >
         {!connector && (
           <p className="span2">
-            {clay
-              ? "A Clay table sends it each row as a piece of data, through an HTTP API column: a JSON object keyed by a column such as the domain. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
-              : OVER_HTTP
-                ? "Your apps and agents send it pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."
-                : "Your agents send it pieces of data over the Helix MCP: JSON objects, each with an id. Foundry keeps every piece, merges them by id into one table, and learns its fields from what arrives."}
+            A Clay table sends it each row as a record, through an HTTP API
+            column: a JSON object keyed by a column such as the domain. Foundry
+            keeps every record, merges them by id into one table, and learns its
+            fields from what arrives.
           </p>
         )}
         <label className="span2">
@@ -164,7 +146,7 @@ export function EventSourceForm({
             onChange={(e) => setDescription(e.target.value)}
           />
           <small className="muted">
-            What each piece is: Foundry’s agent reads this.
+            What each record is: Foundry’s agent reads this.
           </small>
         </label>
         {clay && (

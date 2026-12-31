@@ -260,6 +260,33 @@ func (s Schema) WithText(name string, maxFields int) (Schema, error) {
 	return newSchema(types), nil
 }
 
+// Declare is the schema of a source whose maker says what its pieces will
+// carry before any arrives: each field with the JSON type it must hold, or
+// null for one whose first value decides. A declared field is as one a send
+// carried: a piece of another type is refused, a piece may leave it out, and
+// a piece may add others. It refuses a name ValidFieldName refuses and a name
+// given twice, as a *Refusal of kind Invalid, and more than maxFields, as one
+// of kind TooManyFields. No fields is the zero Schema.
+func Declare(fields []Field, maxFields int) (Schema, error) {
+	if len(fields) == 0 {
+		return Schema{}, nil
+	}
+	if len(fields) > maxFields {
+		return Schema{}, refuse(TooManyFields, "a source may have %d fields; this one declares %d", maxFields, len(fields))
+	}
+	types := make(map[string]Type, len(fields))
+	for _, f := range fields {
+		if err := ValidFieldName(f.Name); err != nil {
+			return Schema{}, err
+		}
+		if _, twice := types[f.Name]; twice {
+			return Schema{}, refuse(Invalid, "%q is declared twice", f.Name)
+		}
+		types[f.Name] = f.Type
+	}
+	return newSchema(types), nil
+}
+
 // jsonString encodes s as snapshot rows do: encoding/json without HTML
 // escaping.
 func jsonString(s string) []byte {

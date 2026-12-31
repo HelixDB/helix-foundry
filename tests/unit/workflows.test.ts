@@ -195,7 +195,7 @@ describe("a recorded call", () => {
       sendSeq: "4",
       pieceIds: ["a", "b"],
     });
-    expect(accessTitle(s)).toBe("Sent 2 pieces");
+    expect(accessTitle(s)).toBe("Sent 2 records");
     const u = accessView({ seq: 4, upload: { documentId: "d", setId: "s" } })!;
     expect(accessTitle(u)).toBe("Uploaded a document");
     expect(accessView({ seq: 5 } as FoundryWorkflowAccess)).toBeUndefined();
@@ -227,8 +227,8 @@ describe("a run in words", () => {
     expect(countsText({ accesses: 0 })).toBe("Nothing recorded");
     expect(
       countsText({ reads: 2, questions: 1, sends: 1, pieces: 3, uploads: 1 }),
-    ).toBe("2 reads · 1 question · 1 send (3 pieces) · 1 upload");
-    expect(countsText({ sends: 2 })).toBe("2 sends (0 pieces)");
+    ).toBe("2 reads · 1 question · 1 send (3 records) · 1 upload");
+    expect(countsText({ sends: 2 })).toBe("2 sends (0 records)");
   });
   it("previews a request on one line", () => {
     expect(preview("  Which\n customers   renew? ")).toBe(

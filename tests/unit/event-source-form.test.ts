@@ -5,8 +5,8 @@ import { EventSourceForm } from "@/web/areas/data/event-source-form";
 // The API source form's payloads, from the form itself: an edit sends the
 // name and the description, each only when it changed, and never a text
 // field, which the WFE leaves as it is when an update leaves it out (one
-// that sent it would change it and queue a full sync). A create sends none
-// either. The text field is the source page's to set (EventSourceTextField,
+// that sent it would change it and queue a full sync). Making one is its
+// setup's (event-source-setup.tsx); a new Clay source is this form's. The text field is the source page's to set (EventSourceTextField,
 // setEventTextField).
 //
 // The form is called as a function under a stand-in for React's state:
@@ -103,12 +103,11 @@ async function submit(
     keyColumn?: string;
     textField?: string;
   },
-  clay = false,
 ) {
   hooks.slots = [];
   const render = () => {
     hooks.at = 0;
-    return EventSourceForm({ connector, onDone: () => {}, clay });
+    return EventSourceForm({ connector, onDone: () => {} });
   };
   if (edit.name !== undefined)
     find(render(), "input")!.props.onChange({ target: { value: edit.name } });
@@ -188,23 +187,8 @@ describe("the API source form", () => {
     expect(sent.updates).toEqual([]);
   });
 
-  it("makes a source with its name and description, and no text field", async () => {
-    await submit(undefined, { name: " Order lines ", description: "One line" });
-    expect(sent.creates).toEqual([
-      [
-        "ws_1",
-        {
-          name: "Order lines",
-          config: { events: { description: "One line" } },
-        },
-      ],
-    ]);
-    expect(JSON.stringify(sent.creates)).not.toContain("textField");
-    expect(sent.updates).toEqual([]);
-  });
-
   it("asks an API source for no key column or text field", async () => {
-    const form = await submit(undefined, {});
+    const form = await submit(source, {});
     expect(inputWith(form, "e.g. Domain")).toBeUndefined();
     expect(inputWith(form, "e.g. summary")).toBeUndefined();
   });
@@ -219,15 +203,11 @@ describe("the Clay source form", () => {
   };
 
   it("makes a Clay source with its key column and text field, and shows Clay's send step", async () => {
-    const made = await submit(
-      undefined,
-      {
-        name: "Clay companies",
-        keyColumn: " Domain ",
-        textField: "summary",
-      },
-      true,
-    );
+    const made = await submit(undefined, {
+      name: "Clay companies",
+      keyColumn: " Domain ",
+      textField: "summary",
+    });
     expect(sent.creates).toEqual([
       [
         "ws_1",
@@ -248,7 +228,7 @@ describe("the Clay source form", () => {
   });
 
   it("leaves out a key column and text field left blank", async () => {
-    await submit(undefined, { name: "Clay companies" }, true);
+    await submit(undefined, { name: "Clay companies" });
     expect(sent.creates).toEqual([
       [
         "ws_1",

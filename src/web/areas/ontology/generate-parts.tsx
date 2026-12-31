@@ -126,9 +126,6 @@ import { errorText } from "../../api";
 // workspace's first upload), and a set uploaded into is chosen while there
 // is room.
 
-// Set per stamp in next.config.ts: empty where API sources take pieces only
-// over the Helix MCP (prod, local mode).
-const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 const synced = (c: Connector) => (c.tables || []).length > 0;
 // An API source's pieces in its table: it can be chosen once it has some.
 const pieces = (c: Connector) => Number(eventsTable(c)?.rowCount || 0);
@@ -763,7 +760,7 @@ export function EventSourcePicker({
     <Panel
       className="on-wrap-head"
       title="API sources"
-      subtitle="Choose sources your agents send pieces of data to, and how each is read: its fields through mappings, or its text by entity extraction."
+      subtitle="Data your own app pushes to Foundry as JSON, if you have your own connectors or pipeline."
       padded={false}
       actions={list.length > 0 && create("secondary")}
     >
@@ -780,11 +777,7 @@ export function EventSourcePicker({
           size="sm"
           icon={Braces}
           title="No API sources yet"
-          text={
-            OVER_HTTP
-              ? "Your apps and agents send an API source pieces of data over HTTP or the Helix MCP: JSON objects, each with an id. It can be chosen here once its first pieces have synced."
-              : "Your agents send an API source pieces of data over the Helix MCP: JSON objects, each with an id. It can be chosen here once its first pieces have synced."
-          }
+          text="Already have your own connectors? Push records from your code, and choose them here once the first ones arrive."
           action={create("primary")}
         />
       ) : (
@@ -889,10 +882,10 @@ function EventSourceRow({
           variant="ghost"
           icon={Send}
           aria-expanded={open}
-          aria-label={`Send pieces to ${name}`}
+          aria-label={`Send records to ${name}`}
           onClick={() => setOpen(!open)}
         >
-          Send pieces
+          Send records
         </Button>
       </div>
       <div className="on-event-more">
@@ -909,14 +902,14 @@ function EventSourceRow({
         </div>
         <p className="on-muted">
           {mode === STRUCTURED
-            ? "Fields map to types and properties. Every piece is kept, and arrives when the ontology refreshes."
-            : `Foundry’s agent reads each piece’s text as it arrives. The graph keeps the newest ${formatNumber(kept)}. About 1 cent a piece for each ontology that reads it, up to ${Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`} a month for this source; past that, new pieces wait for next month.`}
+            ? "Fields map to types and properties. Every record is kept, and arrives when the ontology refreshes."
+            : `Foundry’s agent reads each record’s text as it arrives. The graph keeps the newest ${formatNumber(kept)}. About 1 cent a record for each ontology that reads it, up to ${Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`} a month for this source; past that, new records wait for next month.`}
         </p>
         {mode === EXTRACTION &&
           (readiness === "text-field" ? (
             canManage(role) ? (
               <p className="on-muted">
-                It has no text field yet: the field that holds each piece’s
+                It has no text field yet: the field that holds each record’s
                 text.{" "}
                 <Button
                   size="sm"
@@ -930,7 +923,7 @@ function EventSourceRow({
             ) : (
               <p className="on-muted">
                 It has no text field yet. An owner or admin of the workspace
-                chooses the field that holds each piece’s text.
+                chooses the field that holds each record’s text.
               </p>
             )
           ) : (
@@ -938,11 +931,11 @@ function EventSourceRow({
               Text field <span className="hf-mono">{textField}</span> ·{" "}
               {[
                 own?.documents
-                  ? `${setHolding(own)} pieces as documents`
+                  ? `${setHolding(own)} records as documents`
                   : spend?.level !== "paused" &&
-                    "its pieces become documents at its next sync",
+                    "its records become documents at its next sync",
                 spend?.level === "paused"
-                  ? `${spend.text}: new pieces wait until ${spend.until}`
+                  ? `${spend.text}: new records wait until ${spend.until}`
                   : spend?.level === "warn" && spend.text,
               ]
                 .filter(Boolean)
