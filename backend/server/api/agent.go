@@ -140,6 +140,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 		// A Slack turn in a thread that read someone's own Gmail.
 		foundrymodel.FoundryAgentMailRead: "FOUNDRY_AGENT_THREAD_MAIL_READ",
+		// A message brings an older version of an email Founder drafted.
+		foundrymodel.FoundryAgentDraftChanged: "FOUNDRY_GMAIL_DRAFT_CHANGED",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true

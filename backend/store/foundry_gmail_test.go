@@ -104,7 +104,8 @@ func TestFoundryGmailStates(t *testing.T) {
 }
 
 // Signing in again with the same Google account keeps the row and its
-// threads; another account replaces it and hides the old one's threads.
+// threads; another account is refused while it is live, and once Google ended
+// it replaces it and hides the old one's threads.
 func TestFoundryGmailAccounts(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "gmaccounts")
@@ -143,8 +144,22 @@ func TestFoundryGmailAccounts(t *testing.T) {
 	assert.IsType(t, model.GmailLive{}, back.Status)
 
 	other, replaced, err := f.db.ConnectFoundryGmail(ctx, f.connection(4, "ada-home"), sealGmail("four"))
+	assert.ErrorIs(t, err, store.ErrGmailOtherAccount)
+	assert.Nil(t, other)
+	assert.Nil(t, replaced)
+	kept, err := f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
 	require.NoError(t, err)
-	assert.Equal(t, back, replaced, "the caller revokes the old one")
+	assert.Equal(t, back, kept, "nothing changed")
+	_, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, thread)
+	require.NoError(t, err, "nor its threads")
+
+	require.NoError(t, f.db.EndFoundryGmailAccount(ctx, back))
+	sending := f.connection(4, "ada-home")
+	sending.Sends = true
+	other, replaced, err = f.db.ConnectFoundryGmail(ctx, sending, sealGmail("four"))
+	require.NoError(t, err)
+	assert.Equal(t, back.ID, replaced.ID)
+	assert.True(t, other.Sends)
 	assert.Equal(t, f.gmailID(4), other.ID, "a new row: the old threads aren't its")
 	_, err = f.db.GetFoundryAgentThread(ctx, f.workspaceID, thread)
 	assert.ErrorIs(t, err, store.ErrNotFound, "hidden at once")
@@ -154,15 +169,19 @@ func TestFoundryGmailAccounts(t *testing.T) {
 	assert.True(t, purged(t, thread), "then erased")
 
 	// A seal that fails keeps what was there.
-	_, _, err = f.db.ConnectFoundryGmail(ctx, f.connection(5, "ada-third"), func(string) (model.GmailLive, error) { return model.GmailLive{}, errors.New("no key") })
+	_, _, err = f.db.ConnectFoundryGmail(ctx, f.connection(5, "ada-home"), func(string) (model.GmailLive, error) { return model.GmailLive{}, errors.New("no key") })
 	assert.ErrorContains(t, err, "no key")
-	_, _, err = f.db.ConnectFoundryGmail(ctx, f.connection(5, "ada-third"), func(string) (model.GmailLive, error) { return model.GmailLive{KeyID: "k1"}, nil })
+	_, _, err = f.db.ConnectFoundryGmail(ctx, f.connection(5, "ada-home"), func(string) (model.GmailLive, error) { return model.GmailLive{KeyID: "k1"}, nil })
 	assert.Error(t, err, "nothing sealed")
-	kept, err := f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
+	kept, err = f.db.GetFoundryGmailAccount(ctx, f.workspaceID, agentUser)
 	require.NoError(t, err)
 	assert.Equal(t, other, kept)
 	_, _, err = f.db.ConnectFoundryGmail(ctx, model.GmailConnection{}, sealGmail("x"))
 	assert.Error(t, err)
+
+	reads, _, err := f.db.ConnectFoundryGmail(ctx, f.connection(5, "ada-home"), sealGmail("five"))
+	require.NoError(t, err)
+	assert.False(t, reads.Sends, "as Google's last answer said")
 
 	// A row neither live nor ended is read as nothing.
 	dbExec(t, `UPDATE foundry_gmail_accounts SET ended_at=NOW(6) WHERE id=?`, other.ID)

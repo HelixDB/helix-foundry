@@ -302,7 +302,12 @@ type FoundryAgentTurn struct {
 	// queues the answers turn, in the same transaction, and nowhere on the
 	// turn. A request too: a turn read back has none.
 	GmailChoices []GmailChoice
-	Kind         FoundryAgentTurnKind
+	// GmailDrafts are what the person's message brings of the emails Founder
+	// drafted in its thread, as they stand on their page: the store keeps them
+	// with the drafts as it queues the turn, in the same transaction. A
+	// request too: a turn read back has none.
+	GmailDrafts []GmailDraftEdit
+	Kind        FoundryAgentTurnKind
 	// Surface is where its person reads it. A continuation (an action's
 	// result) takes its action's turn's, whatever its caller says.
 	Surface FoundryAgentSurface
@@ -626,6 +631,9 @@ const (
 	// FoundryAgentMailRead: a Slack turn, whose answer would be kept in
 	// Slack, in a thread a turn of which read someone's own Gmail.
 	FoundryAgentMailRead FoundryAgentRefusalReason = "mail_read"
+	// FoundryAgentDraftChanged: the message brings a version of an email that
+	// Founder, or another page of the person's, changed since.
+	FoundryAgentDraftChanged FoundryAgentRefusalReason = "draft_changed"
 )
 
 // FoundryAgentRefusal is a write the Assistant's rules refuse now.
