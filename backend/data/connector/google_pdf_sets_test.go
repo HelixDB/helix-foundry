@@ -88,7 +88,7 @@ func TestGooglePDFSets(t *testing.T) {
 				t.Errorf("stream %+v: %s", s, s.Problem())
 			}
 		}
-		if len(names) != 5 || names[0] != "docs" || names[1] != "transcripts" || names[4] != "office" || slices.Contains(names, "pdfs") || names[2] == names[3] {
+		if len(names) != 6 || names[0] != "docs" || names[1] != "transcripts" || names[4] != "office" || names[5] != "text" || slices.Contains(names, "pdfs") || names[2] == names[3] {
 			t.Fatalf("streams = %v", names)
 		}
 		// A folder keeps its stream, and so its set, whatever others are named.
@@ -367,7 +367,7 @@ func TestGooglePDFSetsChanges(t *testing.T) {
 	ctx := context.Background()
 	folders := []string{"top", "deep", "other"}
 	src := googlePerFolder(folders...)
-	const head = `{"version":1,"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top","deep","other"],"pdf_set_per_folder":true},`
+	const head = `{"version":2,"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["top","deep","other"],"pdf_set_per_folder":true},`
 	const kept = `"kept":["deep","other","sub","top"]},"events":null}`
 	cursor := json.RawMessage(head + `"files":{"user":"100","drives":{},` + kept)
 	stream := map[string]string{}
