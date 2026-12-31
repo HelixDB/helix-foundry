@@ -3,6 +3,7 @@ package integration
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
 )
@@ -448,7 +450,9 @@ type toolRequestKey struct{}
 
 // callFoundryTool runs one call of a Foundry tool under runTool, as tools/call does and as a
 // task's tasks/get does again (tasks.go). The handler's ctx carries the call's request
-// (toolRequestKey), whose progress token a wait reports to.
+// (toolRequestKey), whose progress token a wait reports to. A refusal because
+// the Workspace's plan ended (foundry_plan_ended) ends with its plan page's
+// link.
 func callFoundryTool[In, Out any](
 	ctx context.Context, s *Service, identity *Identity, name string, req *mcp.CallToolRequest, input In,
 	handle func(context.Context, *Identity, *Call, In) (Out, int, error),
@@ -460,7 +464,15 @@ func callFoundryTool[In, Out any](
 				return nil, 0, errWorkspaceRequired
 			}
 		}
-		return handle(ctx, identity, call, input)
+		out, count, err := handle(ctx, identity, call, input)
+		var refused detailedToolError
+		if errors.As(FoundryError(err), &refused) && refused.code == errCodeFoundryPlanEnded {
+			if link := s.FoundryLink(refused.planOf, "settings", "billing"); link != "" {
+				refused.message += " " + link
+			}
+			err = refused
+		}
+		return out, count, err
 	})
 	var out Out
 	if value != nil {
@@ -506,9 +518,16 @@ func (s *Service) AuthorizeFoundry(ctx context.Context, identity *Identity, req 
 // every other error is left to its stable code alone.
 func FoundryError(err error) error {
 	switch code := stableErrorCode(err); code {
-	case errCodeInvalidArguments, errCodeFailedPrecondition, errCodeFoundryProRequired, errCodeAccountNeedsSignIn, errCodeResourceExhausted, errCodeAlreadyExists:
+	case errCodeInvalidArguments, errCodeFailedPrecondition, errCodeFoundryProRequired, errCodeFoundryPlanEnded, errCodeAccountNeedsSignIn,
+		errCodeResourceExhausted, errCodeAlreadyExists:
 		if st, ok := status.FromError(err); ok {
-			return detailedToolError{code: code, message: st.Message()}
+			detailed := detailedToolError{code: code, message: st.Message()}
+			for _, detail := range st.Details() {
+				if info, ok := detail.(*errdetails.ErrorInfo); ok && code == errCodeFoundryPlanEnded {
+					detailed.planOf = info.GetMetadata()["workspace_id"]
+				}
+			}
+			return detailed
 		}
 	}
 	return err

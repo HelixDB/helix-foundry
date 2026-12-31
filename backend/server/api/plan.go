@@ -16,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/workspace/access"
 )
 
 // GetFoundryPlan is where the workspace stands with its plan. It is read as
@@ -138,6 +139,43 @@ func (s *Service) workspacePlan(ctx context.Context, workspaceID string) (*found
 		return nil, status.Errorf(codes.Unavailable, "read foundry plan: %v", err)
 	}
 	return current.Plan, nil
+}
+
+// requirePlan refuses a call that starts work (access.NeedsPlan) in a
+// workspace whose plan has ended: FAILED_PRECONDITION with reason
+// FOUNDRY_PLAN_ENDED, saying why and what starts it again to whoever reads it,
+// an owner or not. A workspace's first work starts the trial its host gives it
+// (ports.Plans.Begin). A plan that can't be read is UNAVAILABLE.
+func (s *Service) requirePlan(ctx context.Context, method string, req any) error {
+	if s.deps.Plans == nil || !access.NeedsPlan(method) {
+		return nil
+	}
+	workspaceID := req.(interface{ GetWorkspaceId() string }).GetWorkspaceId()
+	if workspaceID == "" {
+		return status.Error(codes.InvalidArgument, "workspace_id is required")
+	}
+	current, err := s.deps.Plans.Begin(ctx, workspaceID)
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "read foundry plan: %v", err)
+	}
+	ended, ok := current.State.(foundryplan.Ended)
+	if !ok {
+		return nil
+	}
+	const stopped = "Foundry has stopped working on new data. You can still read everything, and we keep your data for at least 60 days. " +
+		"An owner or admin can add a card to start it again."
+	var why string
+	switch cause := ended.Why.(type) {
+	case foundryplan.TrialOver:
+		why = "Your free trial of Foundry ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
+	case foundryplan.PaidOver:
+		why = "Your Foundry plan ended on " + ended.End.UTC().Format("2 January") + ". " + stopped
+	case foundryplan.PersonHadTrial:
+		why = "The owner of this workspace has already had a free trial in another one. An owner or admin can add a card to use Foundry here."
+	case foundryplan.CompanyHadTrial:
+		why = "Someone at " + cause.Domain + " has already used the free trial. Ask them to invite you to their workspace, or add a card to use this one."
+	}
+	return billingPrecondition(workspaceID, "FOUNDRY_PLAN_ENDED", why)
 }
 
 // requireLogCapture refuses database settings that read the log (CDC) on a
