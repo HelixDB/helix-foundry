@@ -287,8 +287,9 @@ func keepUnwritten(w RowWriter) error {
 // owner. It runs from Start to before End; both are zero for a table asked for as
 // it stands.
 type ReadGap struct {
-	Reason     string
-	Start, End time.Time
+	Reason string    `json:"reason"`
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
 }
 
 // UnreadKeeper is the RowWriter of a keyed table read in full in parts, any

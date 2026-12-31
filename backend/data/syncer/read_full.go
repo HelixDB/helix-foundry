@@ -432,7 +432,7 @@ func (r *run) keepPart(ctx context.Context, table string, pw *passWriter, why er
 	key := snapshot.Key(r.sync.WorkspaceID, r.sync.ConnectorID, table, id.New())
 	err := pw.Upload(ctx, r.s.Snapshots, key)
 	if err == nil {
-		cursor := connector.KeepFullReadPart(r.cursor, &connector.FullReadPart{SyncID: r.sync.ID, Table: table, Key: key, Note: pw.note})
+		cursor := connector.KeepFullReadPart(r.cursor, &connector.FullReadPart{SyncID: r.sync.ID, Table: table, Key: key, Note: pw.note, Gaps: r.gaps})
 		cursor = connector.KeepMissedDocuments(cursor, r.docs.missed)
 		if err = r.s.DB.KeepConnectorReadPart(ctx, r.sync.WorkspaceID, r.sync.ConnectorID, r.generation, cursor, key, r.sync.ID, leaseOwner(r.sync)); err != nil {
 			_ = r.s.Snapshots.Delete(ctx, key) // best-effort: nothing points at it

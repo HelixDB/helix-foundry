@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -370,6 +371,9 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	tables := slices.DeleteFunc(slices.Clone(selected(discovery, choice)), func(t connector.Table) bool { return slices.Contains(c.ExcludedTables, t.Name) })
 	r := &run{s: s, sync: sync, connector: c, cursor: c.ChangeCursor, generation: *res.AccountGeneration, kind: kind, src: *src, previous: previous,
 		gaps: map[string][]connector.ReadGap{}, progress: &progress{ctx: ctx, s: s, sync: sync}}
+	if p := connector.FullReadPartOf(c.ChangeCursor); p != nil && p.SyncID == sync.ID {
+		maps.Copy(r.gaps, p.Gaps)
+	}
 	ctx = connector.WithReportWait(ctx, func(waiting bool) {
 		r.progress.update(func(st *model.ConnectorSyncState) { st.WaitingOnReport = waiting })
 	})
@@ -673,8 +677,9 @@ type run struct {
 	// short says of published tables that the source counts more rows than
 	// this sync read (connector.Shortfaller).
 	short []string
-	// gaps are the periods of each table that its last read of this attempt
-	// got nothing about (Result.Gaps).
+	// gaps are the periods of each table that its last read of this sync got
+	// nothing about (Result.Gaps), with those an earlier attempt kept
+	// (keepPart); a table read whole has none.
 	gaps map[string][]connector.ReadGap
 	// followed are the tables a change read follows; nil before they are known.
 	followed map[string]bool

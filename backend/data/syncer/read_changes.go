@@ -85,7 +85,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		if err != nil {
 			return nil, err
 		}
-		r.gaps[table.Name] = w.gaps[table.Name] // a full read below says its own instead
+		r.setGaps(table.Name, w.gaps[table.Name]) // a full read below says its own instead
 	}
 	if err := r.readTables(ctx, r.src, full, followed); err != nil {
 		return nil, err

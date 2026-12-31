@@ -393,12 +393,15 @@ func KeepFullReadResume(cursor json.RawMessage, resume *FullReadResume) json.Raw
 
 // FullReadPart is what an attempt read of a table before it failed
 // (PartKeeper): the sync, the table, the object that holds the rows and the
-// kind's note of them. The sweep deletes the object after a while.
+// kind's note of them. The sweep deletes the object after a while. Gaps are
+// those of the tables the sync has read (ReadGap), as a retry reads none of
+// those it published again.
 type FullReadPart struct {
-	SyncID string          `json:"sync_id"`
-	Table  string          `json:"table"`
-	Key    string          `json:"key"`
-	Note   json.RawMessage `json:"note"`
+	SyncID string               `json:"sync_id"`
+	Table  string               `json:"table"`
+	Key    string               `json:"key"`
+	Note   json.RawMessage      `json:"note"`
+	Gaps   map[string][]ReadGap `json:"gaps,omitempty"`
 }
 
 // fullReadPart is the field of a change cursor that holds it. A kind's own

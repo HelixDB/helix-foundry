@@ -652,7 +652,7 @@ func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each
 	read := false
 	for i, spec := range specs {
 		for ; made < len(specs) && made <= i+amazonReportsAhead; made++ {
-			if ids[made] = r.accepted[specs[made].key()]; ids[made] != "" {
+			if ids[made] = r.reuse(specs[made]); ids[made] != "" {
 				continue
 			}
 			var err error
@@ -697,12 +697,30 @@ func (r *amazonRead) reports(ctx context.Context, specs []amazonReportSpec, each
 	return nil
 }
 
+// amazonAccepted is a report Amazon accepted, and when.
+type amazonAccepted struct {
+	ID string    `json:"id"`
+	At time.Time `json:"at"`
+}
+
+// reuse is the id of the report an earlier attempt asked for, or "". A retry
+// may follow orders from its own start, amazonOrderLag before it at the
+// earliest, so an older report of orders would miss what changed since.
+func (r *amazonRead) reuse(spec amazonReportSpec) string {
+	a := r.accepted[spec.key()]
+	if (spec.Type == amazonOrdersByDate || spec.Type == amazonOrdersArchived) && time.Since(a.At) > amazonOrderLag/2 {
+		return ""
+	}
+	return a.ID
+}
+
 // request asks Amazon for spec's report and notes its id for a retry of the
 // sync (PartKeeper): Amazon takes about one request a minute.
 func (r *amazonRead) request(ctx context.Context, spec amazonReportSpec) (string, error) {
+	at := time.Now().UTC()
 	id, err := r.client.createReport(ctx, spec)
 	if err == nil && r.part != nil {
-		r.accepted[spec.key()] = id
+		r.accepted[spec.key()] = amazonAccepted{ID: id, At: at}
 		r.part.NotePart(encodeJSON(r.accepted))
 	}
 	return id, err

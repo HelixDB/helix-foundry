@@ -13,6 +13,13 @@ import (
 // gapPeriods is how many of a table's unread periods a sync names.
 const gapPeriods = 5
 
+// setGaps notes what the last read of table got nothing about; none clears it.
+func (r *run) setGaps(table string, gaps []connector.ReadGap) {
+	if delete(r.gaps, table); len(gaps) > 0 {
+		r.gaps[table] = gaps
+	}
+}
+
 // gapLines say in words for the owner which periods of each table its source
 // gave nothing about: a line for each table and reason, with periods that
 // meet as one.

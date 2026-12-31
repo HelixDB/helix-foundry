@@ -54,7 +54,8 @@ import (
 // Amazon cancels a report it has no data for, and some fail: such a period
 // is unread (amazonRead.reports), never read as empty. Its stored rows stay,
 // the table's covered days leave it out and the sync names it. A retry of a
-// full read reads the reports its last attempt had accepted.
+// full read keeps the tables an earlier attempt read (KeepsFullRead) and
+// reads the reports it had accepted for the one it failed on.
 //
 // Limits this kind can't lift without changes the owner hasn't approved:
 //   - Every full read, the daily reconcile included, reads the whole history
@@ -63,17 +64,18 @@ import (
 //     their last report_months, keeping closed months): about one
 //     report a minute after a burst of 15 (getReportDocument's 0.0167 rps),
 //     so two years cost about 1.5 hours of the app's report quota a day.
-//   - A full read longer than one sync attempt (foundry.sync.timeout, 2
-//     hours) starts its followed tables again on the next attempt, so a
-//     history start too far back never finishes: a test warns of it
+//   - A full read goes on over the sync's attempts, each at most
+//     foundry.sync.timeout (2 hours), then starts again at the next sync, so
+//     a history start too far back may never finish: a test warns of it
 //     (amazonFirstReadWarning), and a local install can raise the timeout.
 //   - The secret holds the client secret and the refresh token together: an
 //     edit that changes either enters both. Amazon makes the client secret
 //     rotate every 180 days.
 
 var (
-	_ FullReadSpacer = (*amazonSellerKind)(nil)
-	_ Targeted       = (*amazonSellerKind)(nil)
+	_ FullReadSpacer  = (*amazonSellerKind)(nil)
+	_ FullReadResumer = (*amazonSellerKind)(nil)
+	_ Targeted        = (*amazonSellerKind)(nil)
 )
 
 // amazonRegion is a Selling Partner API region: the host it reads and the
@@ -498,9 +500,9 @@ type amazonRead struct {
 	// is told each.
 	unread []amazonReportSpec
 	gap    func(ReadGap)
-	// accepted are the ids of the reports a full read asked for, by
+	// accepted are the reports a full read asked for, by
 	// amazonReportSpec.key, which part keeps for a retry of the sync.
-	accepted map[string]string
+	accepted map[string]amazonAccepted
 	part     PartKeeper
 }
 
@@ -723,8 +725,9 @@ func (k *amazonSellerKind) Sync(ctx context.Context, src Source, table Table, w 
 		r.gap = keeper.Unread
 	}
 	if part, ok := w.(PartKeeper); ok {
-		r.part, r.accepted = part, map[string]string{}
+		r.part, r.accepted = part, map[string]amazonAccepted{}
 		_ = json.Unmarshal(part.Part(), &r.accepted) // none left by an earlier attempt
+		part.NotePart(encodeJSON(r.accepted))        // so a read that fails before it asks for one keeps the sync's gaps too
 	}
 	from := r.historyStart
 	if t.span == amazonMonthly {
@@ -824,18 +827,18 @@ func (r *amazonRead) fullReport(ctx context.Context, t amazonTable, now time.Tim
 
 // amazonOrderSpecs are the order reports from start to now, 30 days each:
 // the archived-orders report for the part older than amazonArchiveAge, the
-// order-date report for the rest.
+// order-date report for the rest. All but the one that part ends in and the
+// newest stay the same as now moves on, so a retry finds their reports.
 func amazonOrderSpecs(marketplaces []string, start, now time.Time) []amazonReportSpec {
 	var specs []amazonReportSpec
 	boundary := now.Add(-amazonArchiveAge).Truncate(time.Second)
-	if start.Before(boundary) {
-		for _, w := range amazonWindows(start, boundary, 30) {
-			specs = append(specs, amazonReportSpec{Type: amazonOrdersArchived, Marketplaces: marketplaces, Start: w[0], End: w[1]})
-		}
-		start = boundary
-	}
 	for _, w := range amazonWindows(start, now, 30) {
-		specs = append(specs, amazonReportSpec{Type: amazonOrdersByDate, Marketplaces: marketplaces, Start: w[0], End: w[1]})
+		if w[0].Before(boundary) {
+			specs = append(specs, amazonReportSpec{Type: amazonOrdersArchived, Marketplaces: marketplaces, Start: w[0], End: minTime(w[1], boundary)})
+		}
+		if w[1].After(boundary) {
+			specs = append(specs, amazonReportSpec{Type: amazonOrdersByDate, Marketplaces: marketplaces, Start: maxTime(w[0], boundary), End: w[1]})
+		}
 	}
 	return specs
 }

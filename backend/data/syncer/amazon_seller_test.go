@@ -45,6 +45,8 @@ type amazonSeller struct {
 	// ledger is the inventory ledger: its days' stock, whatever range a
 	// report asks for.
 	ledger map[string]int
+	// cancelled is a report type Amazon cancels, refused one it won't take.
+	cancelled, refused string
 }
 
 func (s *amazonSeller) serve(t *testing.T) string {
@@ -85,10 +87,18 @@ func (s *amazonSeller) serve(t *testing.T) string {
 				End        string `json:"dataEndTime"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.ReportType == s.refused {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			s.reports = append(s.reports, body.ReportType+"|"+body.Start+"|"+body.End)
 			w.WriteHeader(http.StatusAccepted)
 			answer(w, map[string]any{"reportId": strconv.Itoa(len(s.reports))})
 		case strings.HasPrefix(p, "/reports/2021-06-30/reports/"):
+			if n, _ := strconv.Atoi(strings.TrimPrefix(p, "/reports/2021-06-30/reports/")); s.cancelled != "" && strings.HasPrefix(s.reports[n-1], s.cancelled+"|") {
+				answer(w, map[string]any{"processingStatus": "CANCELLED"})
+				return
+			}
 			answer(w, map[string]any{"processingStatus": "DONE", "reportDocumentId": strings.TrimPrefix(p, "/reports/2021-06-30/reports/")})
 		case strings.HasPrefix(p, "/reports/2021-06-30/documents/"):
 			answer(w, map[string]any{"url": server.URL + "/files/" + strings.TrimPrefix(p, "/reports/2021-06-30/documents/")})
@@ -252,6 +262,39 @@ func TestAmazonSellerSyncs(t *testing.T) {
 		}
 		if !slices.Contains(res.Changed, "order_items") {
 			t.Fatalf("changed = %v", res.Changed)
+		}
+	})
+
+	// A first read that fails goes on where it stopped: the tables it read
+	// are kept, followed from when it started, and the sync still says what
+	// Amazon gave no report for.
+	t.Run("pro goes on with a full read that failed", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)},
+			cancelled: "GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA", refused: "GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE"}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		if _, err := f.syncer.Run(t.Context(), newSync("sync-1")); err == nil {
+			t.Fatal("the read did not fail")
+		}
+		if got := seller.took(); !slices.Contains(got, "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL") || !slices.Contains(got, seller.cancelled) {
+			t.Fatalf("reports = %v", got)
+		}
+		resume := connector.FullReadResumeOf(f.store.connectors["conn-1"].ChangeCursor)
+		if resume == nil {
+			t.Fatal("no full read to go on with")
+		}
+		seller.mu.Lock()
+		seller.refused = ""
+		seller.mu.Unlock()
+		res := f.run(t, "sync-1")
+		if got := seller.took(); !slices.Equal(got, []string{"GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE"}) {
+			t.Fatalf("the retry's reports = %v", got)
+		}
+		if len(res.Gaps) != 1 || !strings.HasPrefix(res.Gaps[0], "fba_returns: Amazon cancelled the report") || len(f.store.tables) != len(amazonSellerTables) {
+			t.Fatalf("gaps = %v, tables = %v", res.Gaps, slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		if got := f.store.connectors["conn-1"].ChangeCursor; !bytes.Equal(got, resume.Cursor) {
+			t.Fatalf("cursor = %s, want the first attempt's %s", got, resume.Cursor)
 		}
 	})
 

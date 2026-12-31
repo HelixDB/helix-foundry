@@ -311,7 +311,7 @@ func TestAmazonRetryReusesReports(t *testing.T) {
 		t.Fatalf("%d rows, %d and %d reports, %v", len(again.rows), asked(f, first), asked(f, blocked), err)
 	}
 	// Its note holds every report, for the attempt after it.
-	var ids map[string]string
+	var ids map[string]amazonAccepted
 	if json.Unmarshal(again.note, &ids) != nil || len(ids) != 3 {
 		t.Fatalf("note %s", again.note)
 	}
@@ -326,5 +326,93 @@ func TestAmazonRetryReusesReports(t *testing.T) {
 	}
 	if ids = nil; json.Unmarshal(bad.note, &ids) != nil || len(ids) != 2 || strings.Contains(fmt.Sprint(ids), first.Format(time.DateOnly)+"T") {
 		t.Fatalf("note %s", bad.note)
+	}
+}
+
+// The cursor of a retry's full read may start at the retry, so an older
+// report of orders isn't read: what changed since would be missed.
+func TestAmazonRetryReusesNewOrderReports(t *testing.T) {
+	amazonNoPace(t)
+	start := time.Now().UTC().AddDate(0, 0, -75).Truncate(24 * time.Hour)
+	for name, tc := range map[string]struct {
+		age   time.Duration
+		asked int // both attempts' reports, of three windows whose last ends now
+	}{"just now": {0, 2 + 1}, "an hour ago": {time.Hour, 2 + 3}} {
+		f := newAmazonFake(t)
+		f.throttled = start.AddDate(0, 0, 60).Format(time.DateOnly)
+		k, sink := f.kind(), newUnreadSink()
+		src := amazonTestSource(k, t, `,"history_start":"`+start.Format(time.DateOnly)+`"`)
+		if _, err := k.Sync(t.Context(), src, Table{Name: "order_items"}, sink); err == nil || len(f.reports) != 2 {
+			t.Fatalf("%s: %d reports, %v", name, len(f.reports), err)
+		}
+		var accepted map[string]amazonAccepted
+		if err := json.Unmarshal(sink.note, &accepted); err != nil {
+			t.Fatal(err)
+		}
+		for key, a := range accepted {
+			a.At = a.At.Add(-tc.age)
+			accepted[key] = a
+		}
+		f.throttled = ""
+		again := newUnreadSink()
+		again.left = encodeJSON(accepted)
+		if _, err := k.Sync(t.Context(), src, Table{Name: "order_items"}, again); err != nil || len(f.reports) != tc.asked {
+			t.Fatalf("%s: %d reports, want %d, %v", name, len(f.reports), tc.asked, err)
+		}
+	}
+}
+
+// A retry minutes later asks for the same order reports but the two at the
+// age Amazon archives orders and the newest, and leaves out no time.
+func TestAmazonOrderSpecsStay(t *testing.T) {
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	start := time.Date(2024, 10, 1, 0, 0, 0, 0, time.UTC)
+	first, later := amazonOrderSpecs([]string{amazonDE}, start, now), amazonOrderSpecs([]string{amazonDE}, start, now.Add(10*time.Minute))
+	moved := slices.DeleteFunc(slices.Clone(later), func(s amazonReportSpec) bool {
+		return slices.ContainsFunc(first, func(o amazonReportSpec) bool { return o.key() == s.key() })
+	})
+	if len(first) < 28 || len(later) != len(first) || len(moved) != 3 {
+		t.Fatalf("%d specs, then %d, %d of them new", len(first), len(later), len(moved))
+	}
+	at, archive := start, now.Add(-amazonArchiveAge)
+	for _, s := range first {
+		if !s.Start.Equal(at) || !s.End.After(s.Start) || s.End.Sub(s.Start) > 30*24*time.Hour || (s.Type == amazonOrdersArchived) != s.Start.Before(archive) || s.Start.Before(archive) && s.End.After(archive) {
+			t.Fatalf("%s starts at %s, want %s", s, s.Start, at)
+		}
+		at = s.End
+	}
+	if !at.Equal(now) {
+		t.Fatalf("the reports end at %s", at)
+	}
+}
+
+// A retry keeps a table an earlier attempt read only where that attempt's
+// cursor follows it and the same rows.
+func TestAmazonKeepsFullRead(t *testing.T) {
+	k := newAmazonSellerKind("http://unused", "http://unused", nil)
+	cursor := func(change func(*amazonCursor)) json.RawMessage {
+		c := amazonCursor{V: amazonCursorVersion, Target: "eu|app", Marketplaces: []string{amazonDE}, HistoryStart: "2026-01-01",
+			Tables: map[string]amazonTableCursor{"order_items": {}, "listings": {}}}
+		change(&c)
+		return encodeJSON(c)
+	}
+	same := func(*amazonCursor) {}
+	for name, tc := range map[string]struct {
+		fresh json.RawMessage
+		table string
+		want  bool
+	}{
+		"the same":           {cursor(same), "order_items", true},
+		"a table fewer":      {cursor(func(c *amazonCursor) { delete(c.Tables, "listings") }), "order_items", true},
+		"a table more":       {cursor(func(c *amazonCursor) { c.Tables["fba_returns"] = amazonTableCursor{} }), "order_items", false},
+		"one not followed":   {cursor(same), "marketplaces", false},
+		"another app":        {cursor(func(c *amazonCursor) { c.Target = "eu|other" }), "order_items", false},
+		"other marketplaces": {cursor(func(c *amazonCursor) { c.Marketplaces = []string{amazonUK} }), "order_items", false},
+		"another start":      {cursor(func(c *amazonCursor) { c.HistoryStart = "2025-01-01" }), "order_items", false},
+		"no cursor":          {nil, "order_items", false},
+	} {
+		if got := k.KeepsFullRead(cursor(same), tc.fresh, tc.table); got != tc.want {
+			t.Errorf("%s: %t", name, got)
+		}
 	}
 }

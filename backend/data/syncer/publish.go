@@ -33,7 +33,7 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 		}
 		return err
 	}
-	r.gaps[table.Name] = pw.gaps
+	r.setGaps(table.Name, pw.gaps)
 	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {

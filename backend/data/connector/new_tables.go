@@ -5,8 +5,9 @@ package connector
 // left out, such as one whose cursor holds state a table's first read must
 // fill (Atlassian's trash, Slack's digests, Google's Drive tokens), reads
 // every table in full when a table is added, as every kind once did. So does
-// a FullReadResumer (Meta Ads): only that read keeps, on a retry, the tables
-// an earlier attempt read, and its new tables may take several attempts.
+// a FullReadResumer (Amazon Seller, Meta Ads): only that read keeps, on a
+// retry, the tables an earlier attempt read, and its new tables may take
+// several attempts.
 
 // These hold a place for each table. Changes Resets a table it finds none
 // for, and returns a cursor that holds one, taken before the call read

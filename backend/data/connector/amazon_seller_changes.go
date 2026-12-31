@@ -79,6 +79,28 @@ func (k *amazonSellerKind) Start(ctx context.Context, src Source, tables []Table
 	return Start{Cursor: encodeJSON(c)}, nil
 }
 
+// KeepsFullRead keeps a followed table read for the same app, marketplaces
+// and history start: saved follows it from before that read, and every other
+// table fresh does.
+func (k *amazonSellerKind) KeepsFullRead(saved, fresh json.RawMessage, table string) bool {
+	var a, b amazonCursor
+	if json.Unmarshal(saved, &a) != nil || json.Unmarshal(fresh, &b) != nil {
+		return false
+	}
+	for t := range b.Tables {
+		if _, ok := a.Tables[t]; !ok {
+			return false
+		}
+	}
+	_, follows := a.Tables[table]
+	return follows && a.sameRead(b)
+}
+
+// sameRead says both cursors follow the same rows.
+func (c amazonCursor) sameRead(o amazonCursor) bool {
+	return c.V == o.V && c.Target == o.Target && slices.Equal(c.Marketplaces, o.Marketplaces) && c.HistoryStart == o.HistoryStart
+}
+
 // cursor is an empty cursor of the read's settings.
 func (r *amazonRead) cursor() amazonCursor {
 	return amazonCursor{V: amazonCursorVersion, Target: r.settings.Region + "|" + r.settings.ClientID, Marketplaces: r.ids(),
@@ -100,7 +122,7 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 		return nil, err
 	}
 	next := r.cursor()
-	if prev.Target != next.Target || !slices.Equal(prev.Marketplaces, next.Marketplaces) || prev.HistoryStart != next.HistoryStart {
+	if !prev.sameRead(next) {
 		return nil, fmt.Errorf("amazon change cursor of another app, marketplaces or history start: %w", ErrCursorExpired)
 	}
 	next.Settlements = maps.Clone(prev.Settlements)
