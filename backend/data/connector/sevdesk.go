@@ -518,6 +518,10 @@ type sevdeskClient struct {
 // stopped.
 var errSevdeskLimited = errors.New("sevdesk limits the token's requests")
 
+// errSevdeskSilent marks a request sevdesk gave no answer to: no connection,
+// a broken one or an HTTP 5xx.
+var errSevdeskSilent = errors.New("sevdesk did not answer")
+
 // get sends one paced GET. A rejected token is an AuthError; a rate limit
 // is waited out (all of its Retry-After, else retryBackoff's doubling) up to
 // maxRetries times unless longWait says it asks too long, and then refused
@@ -551,7 +555,7 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 			if errors.As(err, &ue) {
 				err = ue.Err
 			}
-			return 0, nil, refused(err, "could not reach sevdesk; try again")
+			return 0, nil, refused(errors.Join(errSevdeskSilent, err), "could not reach sevdesk; try again")
 		}
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
 		res.Body.Close()
@@ -561,7 +565,7 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 					continue
 				}
 			}
-			return 0, nil, refused(err, "could not read sevdesk's answer; try again")
+			return 0, nil, refused(errors.Join(errSevdeskSilent, err), "could not read sevdesk's answer; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
 		switch {
@@ -573,7 +577,7 @@ func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) 
 			}
 		case status >= 500:
 			if c.once || attempt >= c.serverRetries {
-				return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk failed to answer; Helix will retry")
+				return 0, nil, refused(errors.Join(errSevdeskSilent, fmt.Errorf("HTTP %d for %s", status, path)), "sevdesk failed to answer; Helix will retry")
 			}
 			retryAfter = ""
 		default:

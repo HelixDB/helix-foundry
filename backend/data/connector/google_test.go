@@ -1498,6 +1498,9 @@ func TestGoogleDocuments(t *testing.T) {
 		if skipped := testutil.ToFloat64(googleDocsSkipped) - before; skipped != 2 {
 			t.Fatalf("counted %v skipped", skipped)
 		}
+		if want := map[string]MissReason{"doc2": MissUnanswered, "doc3": MissUnanswered}; !maps.Equal(docs.missed, want) {
+			t.Fatalf("missed %v, want %v", docs.missed, want)
+		}
 		if exports := len(w.requested("/drive/v3/files/doc2/export")); exports != 1+maxRetries {
 			t.Fatalf("exported doc2 %d times, want it retried", exports)
 		}

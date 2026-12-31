@@ -8,6 +8,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { e2ePorts } from "../../../mock/env";
+import type { FoundryLoadSource } from "../../../src/shared/wfe";
 
 // Talks to the mock WFE's test hooks, and signs in through its fake WorkOS
 // page. Every test starts from a freshly seeded mock.
@@ -90,7 +91,17 @@ export const mock = {
       | "bound"
       | "collides"
       | "not_asked";
-    loadOutcome?: "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+    loadOutcome?:
+      | "succeed"
+      | "fail"
+      | "sources_changed"
+      | "timeout"
+      | "budget_exhausted";
+    // By table, the days loads cover of it and where it is short of rows.
+    loadCoverage?: Record<
+      string,
+      Pick<FoundryLoadSource, "coveredFrom" | "coveredThrough" | "short">
+    >;
     documentOutcome?: "succeed" | "fail" | "store_fail";
     // Seeds a variant of a customer's name linked to that customer this way,
     // with the link's review (off by default).

@@ -37,7 +37,12 @@ import { useDocumentNames } from "../documents/documents-api";
 import { evidenceShapeText, spanAnchor } from "../documents/model";
 import { reviewQueries } from "../reviews/api";
 import { ReviewGroups } from "../reviews/groups";
-import { isUndoableLink, markDiffering, unrejected } from "../reviews/model";
+import {
+  isUndoableLink,
+  markDiffering,
+  toSettle,
+  unrejected,
+} from "../reviews/model";
 import { SavedDecisions, SettleReview } from "../reviews/settle";
 import { AskDrawer } from "../ontology/ask";
 import { ENRICHMENT_SOURCE } from "../ontology/enrichment-fields";
@@ -684,7 +689,9 @@ function Entity({
                 id: "reviews",
                 label: "Needs review",
                 count:
-                  reviews.length + page.violations.length + unrecorded.length,
+                  toSettle(reviews, decisions.data ?? []) +
+                  page.violations.length +
+                  unrecorded.length,
               },
             ]}
           />

@@ -992,6 +992,13 @@ func TestBigQueryChanges(t *testing.T) {
 			p.QueryParameters[0].ParameterType["type"] != "STRING" || p.ParameterMode != "NAMED" {
 			t.Fatalf("change query = %+v", p)
 		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		asked := len(f.requests)
+		if got := nextReadInFull(t, r, src, tables, start.Cursor); got != string(next) ||
+			slices.ContainsFunc(f.requests[asked:], func(q bqRequest) bool { return strings.Contains(q.Query, "@after") }) {
+			t.Fatalf("read in full: next = %s, asked %+v", got, f.requests[asked:])
+		}
 		again := &mysqlChangeLog{}
 		if _, err := r.Changes(ctx, src, tables, next, again); err != nil || len(again.changes) != 0 {
 			t.Fatalf("a second read = (%d changes, %v)", len(again.changes), err)

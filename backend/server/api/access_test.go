@@ -58,9 +58,12 @@ type accessStore struct {
 	restricted map[string][]string
 	teams      []foundrymodel.FoundryTeam
 	// workflowsOff are the principals whose Workflows permission is off,
-	// syncsOn those whose Syncs permission is on.
-	workflowsOff []access.Principal
-	syncsOn      []access.Principal
+	// syncsOn those whose Syncs permission is on, syncStatusOn those whose
+	// Sync status permission is on, and ontologyLimits the ontology limits.
+	workflowsOff   []access.Principal
+	syncsOn        []access.Principal
+	syncStatusOn   []access.Principal
+	ontologyLimits []foundrymodel.FoundryAccessOntologyLimit
 	// sharing is what sources share with each reader, by email ("agent" for
 	// no one), audiences the sources' permissions as owners see them, and
 	// sourcePeople the sources' accounts, by email.
@@ -175,6 +178,55 @@ func (s *accessStore) SetFoundryAccessSyncs(_ context.Context, _ string, p acces
 	if on {
 		s.syncsOn = append(s.syncsOn, p)
 	}
+	return nil
+}
+
+func (s *accessStore) ListFoundryAccessSyncStatusOn(_ context.Context, _ string, principals []access.Principal) ([]access.Principal, error) {
+	return slices.DeleteFunc(slices.Clone(s.syncStatusOn), func(p access.Principal) bool {
+		return len(principals) > 0 && !slices.Contains(principals, p)
+	}), nil
+}
+
+func (s *accessStore) SetFoundryAccessSyncStatus(_ context.Context, _ string, p access.Principal, on bool, _ *string) error {
+	s.syncStatusOn = slices.DeleteFunc(s.syncStatusOn, func(x access.Principal) bool { return x == p })
+	if on {
+		s.syncStatusOn = append(s.syncStatusOn, p)
+	}
+	return nil
+}
+
+func (s *accessStore) ListFoundryAccessOntologyLimits(_ context.Context, workspaceID string) ([]foundrymodel.FoundryAccessOntologyLimit, error) {
+	if workspaceID != "ws-1" {
+		return nil, nil
+	}
+	return s.ontologyLimits, nil
+}
+
+// LimitFoundryAccessOntologies refuses adding an ontology that isn't a live
+// one of the workspace, and moves NarrowedAt when it takes one away, as the
+// store does.
+func (s *accessStore) LimitFoundryAccessOntologies(_ context.Context, workspaceID string, p access.Principal, ids []string, _ *string) error {
+	limit := foundrymodel.FoundryAccessOntologyLimit{Principal: p, OntologyIDs: ids, NarrowedAt: time.Now()}
+	held := slices.IndexFunc(s.ontologyLimits, func(l foundrymodel.FoundryAccessOntologyLimit) bool { return l.Principal == p })
+	for _, id := range ids {
+		if o, ok := s.ontologies[id]; (!ok || o.WorkspaceID != workspaceID || o.DeletedAt != nil) &&
+			(held < 0 || !slices.Contains(s.ontologyLimits[held].OntologyIDs, id)) {
+			return foundrystore.ErrOntologyNotFound
+		}
+	}
+	if held < 0 {
+		s.ontologyLimits = append(s.ontologyLimits, limit)
+		return nil
+	}
+	if !slices.ContainsFunc(s.ontologyLimits[held].OntologyIDs, func(id string) bool { return !slices.Contains(ids, id) }) {
+		limit.NarrowedAt = s.ontologyLimits[held].NarrowedAt
+	}
+	s.ontologyLimits[held] = limit
+	return nil
+}
+
+func (s *accessStore) UnlimitFoundryAccessOntologies(_ context.Context, _ string, p access.Principal) error {
+	s.ontologyLimits = slices.DeleteFunc(s.ontologyLimits, func(l foundrymodel.FoundryAccessOntologyLimit) bool { return l.Principal == p })
 	return nil
 }
 

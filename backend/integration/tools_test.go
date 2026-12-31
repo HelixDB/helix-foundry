@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/helixdb/helix-foundry/backend/ontology/engine"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
@@ -287,6 +288,17 @@ func TestListConnectorsReadsBatchesOnlyOnAHostWithAPISources(t *testing.T) {
 		assert.Zero(t, b.batches)
 		assert.Nil(t, out.Connectors[1].EventSource)
 	}
+}
+
+// A connector says how many documents its syncs could not read and why, and
+// nothing when they read them all.
+func TestConnectorSaysItsMissedDocuments(t *testing.T) {
+	s := &Service{}
+	assert.Nil(t, s.FoundryConnector("workspace-1", &foundryv1.Connector{Id: "sevdesk-1"}).MissedDocuments)
+	out := s.FoundryConnector("workspace-1", &foundryv1.Connector{Id: "sevdesk-1", MissedDocuments: []*foundryv1.ConnectorMissedDocuments{
+		{Stream: "voucher_files", Count: 3, Reason: "sevdesk didn't answer"},
+	}})
+	assert.Equal(t, []FoundryMissedDocumentsOutput{{Stream: "voucher_files", Count: 3, Reason: "sevdesk didn't answer"}}, out.MissedDocuments)
 }
 
 // piecesBackend answers a list of an API source's pieces, keeping the request.
@@ -1798,6 +1810,65 @@ func TestTheReadGuideSaysEveryBucketAndTheTimeZone(t *testing.T) {
 	}
 }
 
+// An answer's citation of a table row names the row and the step that showed it, neither its
+// values nor a query of the answer's: get_question and HTTP Ask's contract say in the same words
+// how to read them, the guide's notes say it where the reads are described, and
+// local/README.md's example of it is reads the engine's schema takes.
+func TestACitedRowSaysHowToReadItsValues(t *testing.T) {
+	for _, said := range []string{
+		"queries lists only typed queries", "on the question's load_id", "the answer's entity citations usually name it",
+		`{"evidence": {"entity": {"type", "id"}, "prop"}}`, "source, mapping and row_key",
+		"as it is now", "on source grants", "of the current load",
+	} {
+		assert.Contains(t, citedRowText, said)
+	}
+
+	listed, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryGetQuestion })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Contains(t, listed.Tools[i].Description, "For a cited row's values, call "+toolFoundryReadGraph+". "+citedRowText)
+
+	var contract struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct{ Description string } `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	assert.Contains(t, contract.Components.Schemas["Question"].Properties["result"].Description,
+		"For a cited row's values, POST to reads. "+citedRowText)
+
+	assert.Contains(t, readGuideNotes, "A row an answer cites")
+	assert.Contains(t, readGuideNotes, "an evidence read of its entity with prop")
+
+	readme, err := os.ReadFile("../../local/README.md")
+	require.NoError(t, err)
+	_, passage, found := strings.Cut(string(readme), "A citation of a table row")
+	require.True(t, found, "local/README.md says how to read a cited row")
+	_, example, found := strings.Cut(passage, "```json\n")
+	require.True(t, found)
+	example, _, _ = strings.Cut(example, "```")
+	var body ReadFoundryGraphInput
+	require.NoError(t, json.Unmarshal([]byte(example), &body))
+	assert.NotEmpty(t, body.LoadID, "the question's load, not the current one")
+	kinds := []string{}
+	for _, read := range body.Reads {
+		for kind := range read {
+			kinds = append(kinds, kind)
+			var section jsonschema.Schema
+			require.NoError(t, json.Unmarshal([]byte(mustJSON(t, readGuide.sections[kind])), &section))
+			schema, err := section.Resolve(nil)
+			require.NoError(t, err)
+			assert.NoError(t, schema.Validate(read), kind)
+		}
+	}
+	assert.Equal(t, []string{"evidence", "query"}, kinds)
+}
+
 // A load says how fresh each connector behind its tables is: when the snapshots it holds and
 // the connector's newest were synced, its newest sync and what keeps it from syncing, so an
 // agent can say how current a figure is. A load of documents alone names none.
@@ -1805,8 +1876,10 @@ func TestGetLoadSaysHowFreshItsSourcesAre(t *testing.T) {
 	held := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	load := &foundryv1.FoundryLoad{Id: "load-1", Status: "ready", Current: true,
 		Sources: []*foundryv1.FoundryLoadSource{
-			{ConnectorId: "conn-1", Table: "customers", SyncedAt: timestamppb.New(held.Add(time.Hour))},
-			{ConnectorId: "conn-1", Table: "charges", SyncedAt: timestamppb.New(held)},
+			{ConnectorId: "conn-1", Table: "customers", SyncedAt: timestamppb.New(held.Add(time.Hour)),
+				CoveredFrom: "2026-07-01", CoveredThrough: "2026-12-01"},
+			{ConnectorId: "conn-1", Table: "charges", SyncedAt: timestamppb.New(held), Short: []*foundryv1.FoundryLoadShortfall{
+				{Period: "2026-08", CountedTable: "charges", SourceCount: proto.Int64(1204), ReadCount: proto.Int64(0)}, {Period: "2026-09"}}},
 			{ConnectorId: "conn-2", Table: "events"},
 		},
 		Connectors: []*foundryv1.FoundryLoadConnector{
@@ -1822,15 +1895,18 @@ func TestGetLoadSaysHowFreshItsSourcesAre(t *testing.T) {
 		map[string]any{
 			"connector_id": "conn-1", "name": "Stripe", "kind": "stripe",
 			"tables": []any{
-				map[string]any{"table": "customers", "synced_at": "2026-12-01T10:00:00Z"},
-				map[string]any{"table": "charges", "synced_at": "2026-12-01T09:00:00Z"},
+				map[string]any{"table": "customers", "synced_at": "2026-12-01T10:00:00Z", "coverage": "known",
+					"covered_from": "2026-07-01", "covered_through": "2026-12-01"},
+				map[string]any{"table": "charges", "synced_at": "2026-12-01T09:00:00Z", "coverage": "unknown", "short": []any{
+					map[string]any{"period": "2026-08", "counted_table": "charges", "source_count": 1204.0, "read_count": 0.0},
+					map[string]any{"period": "2026-09"}}},
 			},
 			"tables_held_from": "2026-12-01T09:00:00Z", "synced_at": "2026-12-01T14:00:00Z",
 			"last_sync": map[string]any{"id": "sync-9", "status": "failed", "finished_at": "2026-12-01T15:00:00Z"},
 			"problem":   "failed", "next_sync_at": "2026-12-01T16:00:00Z", "sync_every_seconds": 3600.0,
 		},
 		map[string]any{
-			"connector_id": "conn-2", "name": "Orders", "kind": "events", "tables": []any{map[string]any{"table": "events"}},
+			"connector_id": "conn-2", "name": "Orders", "kind": "events", "tables": []any{map[string]any{"table": "events", "coverage": "unknown"}},
 			"sync_every_seconds": 0.0, "pushed": true,
 		},
 	}, out["sources"])
@@ -1843,7 +1919,9 @@ func TestGetLoadSaysHowFreshItsSourcesAre(t *testing.T) {
 	for _, tool := range tools.Tools {
 		if tool.Name == toolFoundryGetLoad {
 			assert.Contains(t, tool.Description, "how current the data is")
-			assert.Contains(t, mustJSON(t, tool.OutputSchema), "needs_sign_in")
+			schema := mustJSON(t, tool.OutputSchema)
+			assert.Contains(t, schema, "needs_sign_in")
+			assert.Contains(t, schema, "it does not promise that the source had delivered everything by then")
 		}
 	}
 }

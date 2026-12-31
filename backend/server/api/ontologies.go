@@ -386,7 +386,9 @@ func (s *Service) foundryOntologiesToProto(ctx context.Context, workspaceID stri
 			}
 		}
 		if job := latest[o.ID]; job != nil {
-			p.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: job.ID, Status: string(job.Status)}
+			// The load's id, which a job that continues it doesn't have: the
+			// site and agents open the load by it.
+			p.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: job.LoadID, Status: string(job.Status)}
 			if job.FinishedAt != nil {
 				p.LastLoad.FinishedAt = timestamppb.New(*job.FinishedAt)
 			}

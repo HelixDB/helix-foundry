@@ -217,22 +217,32 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
 	}
-	// A grantee (a partner app's install, access.Sources) lists only the API sources it may send to.
+	resp := &foundryv1.ListConnectorsResponse{}
+	// A grantee (access.Connectors) lists only the API sources it may send to and, with Sync status,
+	// how the connectors it holds in full last synced; never which need signing in again.
 	if g, ok := access.GranteeFrom(ctx); ok {
-		sources, err := s.sendableSources(ctx, g)
+		sources, held, err := s.granteeConnectors(ctx, g, list)
 		if err != nil {
 			return nil, err
 		}
-		list = slices.DeleteFunc(list, func(c *foundrymodel.Connector) bool { return !sources[c.ID] })
+		if list = sources; !req.GetNeedsSignIn() {
+			for _, c := range held {
+				pc, err := s.connectorStatus(ctx, c)
+				if err != nil {
+					return nil, err
+				}
+				resp.Connectors = append(resp.Connectors, pc)
+			}
+		}
 	}
 	if !req.GetNeedsSignIn() {
 		connectors, err := s.connectorsToProto(ctx, req.GetWorkspaceId(), list, true)
 		if err != nil {
 			return nil, err
 		}
-		return &foundryv1.ListConnectorsResponse{Connectors: connectors}, nil
+		resp.Connectors = append(resp.Connectors, connectors...)
+		return resp, nil
 	}
-	resp := &foundryv1.ListConnectorsResponse{}
 	for _, c := range list {
 		if c.Account == nil || c.Account.Broken == nil {
 			continue
@@ -244,6 +254,23 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 		resp.Connectors = append(resp.Connectors, pc)
 	}
 	return resp, nil
+}
+
+// connectorStatus is c as a key with the Sync status permission lists it: which it is and its newest
+// sync, never its settings, credential, account or tables.
+func (s *Service) connectorStatus(ctx context.Context, c *foundrymodel.Connector) (*foundryv1.Connector, error) {
+	out := &foundryv1.Connector{Id: c.ID, WorkspaceId: c.WorkspaceID, Kind: c.Kind, Name: c.Name,
+		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt)}
+	syncs, err := s.deps.DB.ListConnectorSyncs(ctx, c.WorkspaceID, c.ID, 1)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list connector %s syncs: %v", c.ID, err)
+	}
+	if len(syncs) > 0 {
+		if out.LastSync, err = s.syncWithChanges(context.WithValue(ctx, unattributedKey{}, true), syncs[0]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorRequest) (*foundryv1.ConnectorResponse, error) {
@@ -258,7 +285,9 @@ func (s *Service) GetConnector(ctx context.Context, req *foundryv1.GetConnectorR
 // are tested before saving; a blank credential keeps the stored one. Settings
 // that point elsewhere queue a sync, which replaces the old source's tables,
 // and so do tables left out or synced again (excludedTables): the sync drops
-// a left-out table's rows first.
+// a left-out table's rows first. That sync reads every table in full, unless
+// the save only added tables (onlyAddsTables) to a kind that takes them
+// into its cursor (connector.NewTableFollower).
 // An event source takes a path of its own (updateEventSource).
 //
 // A signed-in connector takes no credential: it is signed in again instead.
@@ -309,9 +338,9 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		update.Name = &name
 	}
 	var discovery *connector.Discovery
-	settingsChanged := false
+	settingsChanged, mode := false, foundrymodel.ConnectorSyncFull
 	if req.GetConfig() != nil {
-		config, err := keepNotionPages(current, req.GetConfig())
+		config, err := keepUnset(current, req.GetConfig())
 		if err != nil {
 			return nil, err
 		}
@@ -392,7 +421,16 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 			} else if !errors.Is(err, foundrystore.ErrNotFound) {
 				return nil, status.Errorf(codes.Internal, "read active sync: %v", err)
 			}
-			if err := s.releaseOld(ctx, kind, keyring, current, src.Secret, moved); err != nil {
+			// Added tables alone keep where the change reads start, for a kind
+			// whose sync then reads those tables in full and the others'
+			// changes. A new credential may read another account, so it must
+			// be the stored one.
+			_, takesNew := kind.(connector.NewTableFollower)
+			if takesNew && (kept || secretless || current.Account != nil) &&
+				onlyAddsTables(current.Config, settings, current.ExcludedTables, excluded) {
+				mode = foundrymodel.ConnectorSyncChanges
+				update.AddsTablesTo = &foundrymodel.ConnectorSelection{Config: current.Config, ExcludedTables: current.ExcludedTables}
+			} else if err := s.releaseOld(ctx, kind, keyring, current, src.Secret, moved); err != nil {
 				return nil, err
 			}
 		}
@@ -442,15 +480,15 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 		return nil, err
 	}
 	// AlreadyExists is a sync queued since the check above. It may read only a
-	// window, so the full read is asked for as a follow-up, which that sync or
+	// window, so the read is asked for as a follow-up, which that sync or
 	// one behind it answers. A source that takes pieces has no windowed syncs.
 	if settingsChanged {
-		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, foundrymodel.ConnectorSyncFull)
+		_, err := s.queueConnectorSync(ctx, stored, foundrymodel.ConnectorSyncSettings, mode)
 		if status.Code(err) == codes.AlreadyExists {
 			err = nil
 			if !foundrymodel.TakesPieces(stored.Kind) {
 				sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: stored.ID, WorkspaceID: stored.WorkspaceID,
-					Origin: foundrymodel.ConnectorSyncSettings, Mode: foundrymodel.ConnectorSyncFull}
+					Origin: foundrymodel.ConnectorSyncSettings, Mode: mode}
 				if userID := actor(ctx).UserID; userID != "" {
 					sync.RequestedByUserID = &userID
 				}
@@ -466,14 +504,17 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	return s.connectorResponse(ctx, stored, discovery)
 }
 
-// keepNotionPages is config with a Notion connection's stored pages choice
-// in it when config leaves it unset, so an update from a client that
-// doesn't know the choice never widens a connection to every shared page.
-// Its tables are config's own, as every kind's are: an update sends the
-// whole choice.
-func keepNotionPages(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
-	notion := config.GetNotion()
-	if notion == nil || notion.Pages != nil || current.Kind != "notion" {
+// keepUnset is config with the connection's stored choice in it where config
+// leaves it unset, so an update from a client that doesn't know the choice
+// never changes it: a Notion connection's pages, which would widen it to
+// every shared page, and a Google Workspace connection's PDF set per folder,
+// which would take its PDFs out of the sets its ontologies read. The rest is
+// config's own, as every kind's is: an update sends the whole choice.
+func keepUnset(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
+	notion, folders := config.GetNotion(), config.GetGoogle().GetDriveFolders()
+	unsetPages := current.Kind == "notion" && notion != nil && notion.Pages == nil
+	unsetPDFSets := current.Kind == "google" && folders != nil && folders.PdfSetPerFolder == nil
+	if !unsetPages && !unsetPDFSets {
 		return config, nil
 	}
 	stored, err := configToProto(current.Kind, current.Config)
@@ -481,7 +522,11 @@ func keepNotionPages(current *foundrymodel.Connector, config *foundryv1.Connecto
 		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", current.ID, err)
 	}
 	config = proto.Clone(config).(*foundryv1.ConnectorConfig)
-	config.GetNotion().Pages = stored.GetNotion().Pages
+	if unsetPages {
+		config.GetNotion().Pages = stored.GetNotion().Pages
+	} else {
+		config.GetGoogle().GetDriveFolders().PdfSetPerFolder = stored.GetGoogle().GetDriveFolders().PdfSetPerFolder
+	}
 	return config, nil
 }
 
@@ -595,6 +640,42 @@ func sameJSON(a, b json.RawMessage) bool {
 		return false
 	}
 	return reflect.DeepEqual(av, bv)
+}
+
+// onlyAddsTables reports new settings and left-out tables under which a
+// connector syncs every table it did, as it did, and more: its own list
+// (none is every table) grew, or fewer are left out, and nothing else
+// changed but the cursor columns of tables that list didn't hold. Settings
+// it can't compare so are another change.
+func onlyAddsTables(was, now json.RawMessage, wasExcluded, nowExcluded []string) bool {
+	type choice struct {
+		Tables        []string          `json:"tables"`
+		CursorColumns map[string]string `json:"cursor_columns"`
+		CursorFields  map[string]string `json:"cursor_fields"`
+	}
+	var old, next choice
+	var oldRest, nextRest map[string]any
+	if json.Unmarshal(was, &old) != nil || json.Unmarshal(now, &next) != nil ||
+		json.Unmarshal(was, &oldRest) != nil || json.Unmarshal(now, &nextRest) != nil {
+		return false
+	}
+	for _, field := range []string{"tables", "cursor_columns", "cursor_fields"} {
+		delete(oldRest, field)
+		delete(nextRest, field)
+	}
+	every := len(old.Tables) == 0
+	for _, columns := range []map[string]string{old.CursorColumns, next.CursorColumns, old.CursorFields, next.CursorFields} {
+		maps.DeleteFunc(columns, func(table, _ string) bool { return !every && !slices.Contains(old.Tables, table) })
+	}
+	if !maps.Equal(old.CursorColumns, next.CursorColumns) || !maps.Equal(old.CursorFields, next.CursorFields) || !reflect.DeepEqual(oldRest, nextRest) {
+		return false
+	}
+	lacks := func(tables, of []string) bool {
+		return slices.ContainsFunc(of, func(t string) bool { return !slices.Contains(tables, t) })
+	}
+	fewer := len(next.Tables) > 0 && (every || lacks(next.Tables, old.Tables)) || lacks(wasExcluded, nowExcluded)
+	more := !every && (len(next.Tables) == 0 || lacks(old.Tables, next.Tables)) || lacks(nowExcluded, wasExcluded)
+	return more && !fewer
 }
 
 func (s *Service) DeleteConnector(ctx context.Context, req *foundryv1.DeleteConnectorRequest) (*emptypb.Empty, error) {
@@ -823,14 +904,17 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 	}
 	src := connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID}
 	var reader connector.ChangeReader
+	source := c.Kind
 	if catalog := s.deps.ConnectorCatalog; catalog != nil {
 		if kind, err := catalog.KindFor(c.Kind, c.Config); err == nil {
 			reader, _ = kind.(connector.ChangeReader)
+			source = kind.DisplayName()
 		}
 	}
 	var pushed bool
 	out.Schedule, pushed = s.connectorSchedule(c, plan)
 	out.CdcStatus = cdcStatusToProto(c.ChangeCursor)
+	out.MissedDocuments = missedDocumentsToProto(c.ChangeCursor, source)
 	if c.Kind == foundrymodel.ConnectorKindSlack {
 		settings, err := slackSettingsOf(c.Config)
 		if err != nil {
@@ -960,6 +1044,24 @@ func cdcStatusToProto(cursor json.RawMessage) *foundryv1.ConnectorCDCStatus {
 	out := &foundryv1.ConnectorCDCStatus{Position: c.CDC.Position, RetainedBytes: c.CDC.RetainedBytes, LastReset: c.CDC.LastReset}
 	if c.CDC.LastResetAt != nil {
 		out.LastResetAt = timestamppb.New(*c.CDC.LastResetAt)
+	}
+	return out
+}
+
+// missedDocumentsToProto counts, by stream and reason, the documents the
+// syncer keeps in a cursor as missed, without their ids. source is the
+// kind's name for people.
+func missedDocumentsToProto(cursor json.RawMessage, source string) []*foundryv1.ConnectorMissedDocuments {
+	missed := connector.MissedDocumentsOf(cursor)
+	var out []*foundryv1.ConnectorMissedDocuments
+	for _, stream := range slices.Sorted(maps.Keys(missed)) {
+		counts := map[string]int32{}
+		for _, why := range missed[stream] {
+			counts[why.Text(source)]++
+		}
+		for _, reason := range slices.Sorted(maps.Keys(counts)) {
+			out = append(out, &foundryv1.ConnectorMissedDocuments{Stream: stream, Count: counts[reason], Reason: reason})
+		}
 	}
 	return out
 }

@@ -702,14 +702,15 @@ WHERE connector_id=? AND table_name=?`, t.ConnectorID, t.TableName).Scan(&seq); 
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO connector_tables
   (id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-   content_digest, change_seq, reconciled_at, source_scope)
-VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?)
+   content_digest, change_seq, reconciled_at, source_scope, coverage)
+VALUES (?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))
 ON DUPLICATE KEY UPDATE columns=VALUES(columns), primary_key=VALUES(primary_key), foreign_keys=VALUES(foreign_keys),
   s3_key=VALUES(s3_key), row_count=VALUES(row_count), sync_id=VALUES(sync_id), synced_at=VALUES(synced_at),
   content_digest=VALUES(content_digest), change_seq=VALUES(change_seq),
-  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope)`,
+  reconciled_at=VALUES(reconciled_at), source_scope=VALUES(source_scope), coverage=VALUES(coverage)`,
 			t.ID, t.ConnectorID, t.WorkspaceID, t.TableName, string(t.Columns), string(t.PrimaryKey), string(t.ForeignKeys),
-			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope)
+			t.S3Key, t.RowCount, t.SyncID, t.SyncedAt.UTC(), t.ContentDigest, t.ChangeSeq, utcPtr(t.ReconciledAt), t.SourceScope,
+			coverageJSON(t.S3Key, t.Coverage))
 		if err != nil {
 			return fmt.Errorf("upsert connector table %s: %w", t.TableName, err)
 		}
@@ -751,6 +752,51 @@ WHERE connector_id=? AND table_name=?`, utcPtr(at), connectorID, table); err != 
 		}
 		return nil
 	})
+}
+
+// SetConnectorTableCoverage records what is known of the days t's snapshot
+// covers (t.Coverage) without writing the snapshot, only while workerID still
+// holds syncID's lease (ErrNotFound otherwise). A table whose snapshot is no
+// longer t's stays as it is.
+func (s *mysqlDB) SetConnectorTableCoverage(ctx context.Context, t *model.ConnectorTable, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET coverage=CAST(? AS JSON)
+WHERE connector_id=? AND table_name=? AND s3_key=?`, coverageJSON(t.S3Key, t.Coverage), t.ConnectorID, t.TableName, t.S3Key); err != nil {
+			return fmt.Errorf("set connector table %s coverage: %w", t.TableName, err)
+		}
+		return nil
+	})
+}
+
+// storedCoverage is a snapshot's coverage as a coverage column holds it. It
+// names the snapshot, since a binary from before the column replaces the row's
+// snapshot and leaves the coverage behind.
+type storedCoverage struct {
+	S3Key string `json:"s3_key"`
+	model.TableCoverage
+}
+
+// coverageJSON is the coverage column of the snapshot at key; NULL when
+// nothing is known of it.
+func coverageJSON(key string, c model.TableCoverage) any {
+	if c.Days == nil && len(c.Short) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(storedCoverage{key, c})
+	if err != nil {
+		panic(err) // strings and numbers always encode
+	}
+	return string(raw)
+}
+
+// coverageOf reads a coverage column for the snapshot at key: unknown when it
+// is another snapshot's, or can't be read.
+func coverageOf(raw sql.NullString, key string) model.TableCoverage {
+	var c storedCoverage
+	if json.Unmarshal([]byte(raw.String), &c) != nil || c.S3Key != key {
+		return model.TableCoverage{}
+	}
+	return c.TableCoverage
 }
 
 func insertChangeBatch(ctx context.Context, tx *sql.Tx, b *model.ConnectorChangeBatch) error {
@@ -874,7 +920,7 @@ WHERE connector_id=? AND workspace_id=? FOR UPDATE`, connectorID, workspaceID)
 
 // ListReplacedSnapshots looks at the next limit replaced snapshots recorded
 // before before, oldest first, from just after after, and returns those the
-// sweep may delete: all but those a subgraph reload still reads
+// sweep may delete: all but those a reload or a continued load still reads
 // (loadPinnedSnapshots). next is where the pass stands, for the next call's
 // after, and the zero cursor once it reached the end, so the next pass starts
 // over. The cursor passes over a kept snapshot as over any other, so however
@@ -922,13 +968,19 @@ FROM connector_replaced_snapshots FORCE INDEX (connector_replaced_snapshots_age_
 // snapshotPin is a snapshot as a load records it (foundry_load_sources).
 type snapshotPin struct{ connectorID, s3Key string }
 
-// loadPinnedSnapshots says which of page the current load of a live ontology
-// holds, where that load's version declares subgraphs and the snapshot's
-// connector is live: a subgraph reload reads the tables outside its selection
-// at the snapshots the load holds, so the sweep keeps them.
+// loadPinnedSnapshots says which of page a load of a live ontology may still
+// read, where the snapshot's connector is live:
+//   - its current load holds it, and that load's version declares subgraphs: a
+//     subgraph reload reads the tables outside its selection at the snapshots
+//     the load holds;
+//   - a load created since the current one pinned it, and failed for a
+//     reason that may pass: it can be continued (RetryFoundryLoad), or is
+//     being. Its pins are kept, even once a later job of it fails for good,
+//     until it ends ready or partial, a newer load is current or it is
+//     deleted. Retention keeps such loads few (retainFoundryLoads).
 //
-// It reads each ontology of the page's workspaces once, whatever the page
-// holds, then its load, version, sources and connectors by primary key, and
+// For each it reads each ontology of the page's workspaces once, whatever the
+// page holds, then its load, version, sources and connectors by primary key, and
 // an unsplit ontology's sources not at all. No index leads from a snapshot to
 // the ontology whose current load holds it, so asking snapshot by snapshot
 // scans every ontology for each. STRAIGHT_JOIN keeps MySQL to this order
@@ -960,7 +1012,75 @@ WHERE o.workspace_id IN (`+idPlaceholders(len(workspaces))+`) AND o.deleted_at I
 		}
 		pinned[p] = true
 	}
-	return pinned, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list snapshots current loads hold: %w", err)
+	}
+	// The loads created since the current one by foundry_loads_list_idx, each
+	// one's jobs by foundry_load_jobs_load_kind_idx, their pins read here.
+	continued, err := s.db.QueryContext(ctx, `SELECT STRAIGHT_JOIN j.sources
+FROM foundry_ontologies o
+LEFT JOIN foundry_loads c ON c.id = o.current_load_id
+JOIN foundry_loads l ON l.ontology_id = o.id AND l.created_at >= COALESCE(c.created_at, '1970-01-01') AND l.status IN ('failed', 'writing')
+JOIN foundry_load_jobs j ON j.load_id = l.id AND j.kind = 'load' AND j.sources IS NOT NULL
+  AND JSON_EXTRACT(j.report, '$.continuable') = CAST('true' AS JSON)
+WHERE o.workspace_id IN (`+idPlaceholders(len(workspaces))+`) AND o.deleted_at IS NULL`, toAnySlice(workspaces)...)
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots continued loads read: %w", err)
+	}
+	held, err := scanAll(continued, func(row rowScanner) (pins []model.FoundryLoadSource, err error) {
+		var raw []byte
+		if err := row.Scan(&raw); err != nil {
+			return nil, err
+		}
+		return pins, json.Unmarshal(raw, &pins)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read snapshots continued loads read: %w", err)
+	}
+	var connectors []string
+	read := map[snapshotPin]bool{}
+	for _, pin := range slices.Concat(held...) {
+		if slices.Contains(keys, pin.S3Key) {
+			read[snapshotPin{pin.ConnectorID, pin.S3Key}] = true
+			connectors = append(connectors, pin.ConnectorID)
+		}
+	}
+	if len(read) == 0 {
+		return pinned, nil
+	}
+	live, err := s.liveConnectors(ctx, connectors)
+	if err != nil {
+		return nil, err
+	}
+	for pin := range read {
+		if live[pin.connectorID] {
+			pinned[pin] = true
+		}
+	}
+	return pinned, nil
+}
+
+// liveConnectors says which of the connectors ids are not deleted.
+func (s *mysqlDB) liveConnectors(ctx context.Context, ids []string) (map[string]bool, error) {
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM connectors WHERE id IN (`+idPlaceholders(len(ids))+`) AND deleted_at IS NULL`,
+		toAnySlice(ids)...)
+	if err != nil {
+		return nil, fmt.Errorf("list live connectors: %w", err)
+	}
+	found, err := scanStrings(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list live connectors: %w", err)
+	}
+	live := make(map[string]bool, len(found))
+	for _, id := range found {
+		live[id] = true
+	}
+	return live, nil
 }
 
 func (s *mysqlDB) DeleteReplacedSnapshot(ctx context.Context, id string) error {
@@ -1121,7 +1241,7 @@ func (s *mysqlDB) ListTablesOfConnectors(ctx context.Context, workspaceID string
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, connector_id, workspace_id, table_name, columns, primary_key, foreign_keys, s3_key, row_count, sync_id, synced_at,
-  content_digest, change_seq, reconciled_at, source_scope
+  content_digest, change_seq, reconciled_at, source_scope, coverage
 FROM connector_tables WHERE connector_id IN (`+idPlaceholders(len(connectorIDs))+`) AND workspace_id=? ORDER BY table_name`,
 		append(toAnySlice(connectorIDs), workspaceID)...)
 	if err != nil {
@@ -1132,14 +1252,16 @@ FROM connector_tables WHERE connector_id IN (`+idPlaceholders(len(connectorIDs))
 		var t model.ConnectorTable
 		var columns, primaryKey, foreignKeys string
 		var reconciled sql.NullTime
+		var coverage sql.NullString
 		if err := rows.Scan(&t.ID, &t.ConnectorID, &t.WorkspaceID, &t.TableName, &columns, &primaryKey, &foreignKeys,
-			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope); err != nil {
+			&t.S3Key, &t.RowCount, &t.SyncID, &t.SyncedAt, &t.ContentDigest, &t.ChangeSeq, &reconciled, &t.SourceScope, &coverage); err != nil {
 			return nil, err
 		}
 		t.Columns, t.PrimaryKey, t.ForeignKeys = []byte(columns), []byte(primaryKey), []byte(foreignKeys)
 		if reconciled.Valid {
 			t.ReconciledAt = &reconciled.Time
 		}
+		t.Coverage = coverageOf(coverage, t.S3Key)
 		out[t.ConnectorID] = append(out[t.ConnectorID], &t)
 	}
 	return out, rows.Err()

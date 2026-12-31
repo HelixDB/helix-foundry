@@ -44,6 +44,17 @@ type SubgraphRef struct {
 	Subgraph   string
 }
 
+// FoundryAccessOntologyLimit limits a user or a service credential to some of
+// the ontologies its grants give: those of OntologyIDs alone, and none when it
+// names none. Those deleted since stay named.
+type FoundryAccessOntologyLimit struct {
+	Principal   access.Principal
+	OntologyIDs []string
+	// NarrowedAt is when the limit last took an ontology away, its first
+	// setting included.
+	NarrowedAt time.Time
+}
+
 // FoundryAccessSubgraphGrant is one subgraph an owner or admin granted a
 // principal. It is never stored as source grants: read time expands it into
 // the targets the subgraph's writers read in the version of its ontology's

@@ -252,7 +252,8 @@ func (s *Service) ListConnectorSyncs(ctx context.Context, req *foundryv1.ListCon
 	return &foundryv1.ListConnectorSyncsResponse{Syncs: out}, nil
 }
 
-// syncWithChanges is the sync with what it changed in each table.
+// syncWithChanges is the sync with what it changed in each table, as ctx's
+// caller reads it (unattributed).
 func (s *Service) syncWithChanges(ctx context.Context, sync *foundrymodel.ConnectorSync) (*foundryv1.ConnectorSync, error) {
 	out, err := s.syncsWithChanges(ctx, sync.WorkspaceID, []*foundrymodel.ConnectorSync{sync})
 	if err != nil {
@@ -262,7 +263,8 @@ func (s *Service) syncWithChanges(ctx context.Context, sync *foundrymodel.Connec
 }
 
 // syncsWithChanges is the workspace's syncs, in order, each with what it
-// changed in each table, read once for them all.
+// changed in each table, read once for them all, as ctx's caller reads them
+// (unattributed).
 func (s *Service) syncsWithChanges(ctx context.Context, workspaceID string, syncs []*foundrymodel.ConnectorSync) ([]*foundryv1.ConnectorSync, error) {
 	ids := make([]string, len(syncs))
 	for i, sync := range syncs {
@@ -275,6 +277,9 @@ func (s *Service) syncsWithChanges(ctx context.Context, workspaceID string, sync
 	out := make([]*foundryv1.ConnectorSync, len(syncs))
 	for i, sync := range syncs {
 		out[i] = syncToProto(sync)
+		if unattributed(ctx) {
+			out[i].Origin = ""
+		}
 		// A retried sync can record several batches for a table; they add up to one change.
 		byTable := map[string]*foundryv1.ConnectorTableChange{}
 		for _, b := range batches[sync.ID] {

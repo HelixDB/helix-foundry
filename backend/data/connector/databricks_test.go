@@ -37,6 +37,8 @@ type dbxTable struct {
 	// cursor reads a row's cursor value for a change read's WHERE: an
 	// integer, or microseconds since the epoch.
 	cursor func(row []*string) int64
+	// described is a metric view's DESCRIBE … AS JSON.
+	described string
 }
 
 type dbxColumn struct{ name, typ string }
@@ -62,6 +64,9 @@ type dbxFake struct {
 	truncated, shortCount bool
 	// fail fails statements that contain its key with its message.
 	fail map[string]string
+	// refuse answers the request of a statement that contains its key with
+	// its status and body.
+	refuse map[string]dbxRefusal
 	// status, with body, answers every statements request.
 	status int
 	body   string
@@ -84,6 +89,11 @@ type dbxFake struct {
 	tokens     int
 	downloads  int
 	cancelled  []string
+}
+
+type dbxRefusal struct {
+	status int
+	body   string
 }
 
 type dbxResult struct {
@@ -191,6 +201,13 @@ func (f *dbxFake) handle(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(statement, key) {
 				f.reply(w, http.StatusOK, map[string]any{"statement_id": id, "status": map[string]any{"state": "FAILED",
 					"error": map[string]string{"error_code": "BAD_REQUEST", "message": message}}})
+				return
+			}
+		}
+		for key, refusal := range f.refuse {
+			if strings.Contains(statement, key) {
+				w.WriteHeader(refusal.status)
+				_, _ = w.Write([]byte(refusal.body))
 				return
 			}
 		}
@@ -350,6 +367,19 @@ func (f *dbxFake) run(statement string, params map[string]string) ([]map[string]
 			}
 		}
 		return text("table_schema", "table_name", "column_name", "full_data_type", "is_nullable"), rows
+	case strings.Contains(statement, ".information_schema.tables"):
+		catalog := dbxInfoCatalog.FindStringSubmatch(statement)[1]
+		var rows [][]*string
+		for _, name := range tables {
+			parts := strings.Split(name, ".")
+			if parts[0] == catalog && (len(schemas) == 0 || slices.Contains(schemas, parts[1])) && strings.Contains(statement, "'"+f.tables[name].tableType+"'") {
+				rows = append(rows, []*string{sv(parts[1]), sv(parts[2]), sv("finance"), nil, sv("1796378400000000"), sv("ada@example.com")})
+			}
+		}
+		return text("table_schema", "table_name", "table_owner", "comment", "last_altered", "last_altered_by"), rows
+	case strings.HasPrefix(statement, "DESCRIBE TABLE EXTENDED "):
+		name := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(statement, "DESCRIBE TABLE EXTENDED "), " AS JSON"), "`", "")
+		return text("json_metadata"), [][]*string{{sv(f.tables[name].described)}}
 	case strings.Contains(statement, ".information_schema.table_constraints"):
 		catalog := dbxInfoCatalog.FindStringSubmatch(statement)[1]
 		var rows [][]*string
@@ -457,7 +487,7 @@ func dbxShop(f *dbxFake) {
 		columns:   []dbxColumn{{"day", "date"}, {"total", "decimal(38,2)"}},
 		rows:      [][]*string{{sv("2026-12-01"), sv("22.09")}},
 	}
-	f.tables["main.reports.kpis"] = &dbxTable{tableType: "METRIC_VIEW", columns: []dbxColumn{{"m", "double"}}}
+	f.tables["main.reports.kpis"] = &dbxTable{tableType: "METRIC_VIEW", columns: []dbxColumn{{"m", "double"}}, described: dbxKPIs}
 	f.fks = [][]string{{"main.sales.orders", "customer_id", "main.sales.customers", "id"}}
 }
 
@@ -618,7 +648,12 @@ func TestDatabricksIntervalFloor(t *testing.T) {
 		`{"cursor_columns":{"c.s.a":"at"}}`: databricksMinInterval,
 		`{"tables":["c.s.a","c.s.b"],"cursor_columns":{"c.s.a":"at"}}`:               databricksMinInterval,
 		`{"tables":["c.s.a","c.s.b"],"cursor_columns":{"c.s.a":"at","c.s.b":"seq"}}`: 0,
-		`[]`: databricksMinInterval,
+		// The metric views' tables scan nothing: they don't hold followed
+		// tables back, and alone they sync no more often.
+		`{"tables":["c.s.a","metric_views"],"cursor_columns":{"c.s.a":"at"}}`:         0,
+		`{"tables":["c.s.a","c.s.b","metric_views"],"cursor_columns":{"c.s.a":"at"}}`: databricksMinInterval,
+		`{"tables":["metric_views"]}`: databricksMinInterval,
+		`[]`:                          databricksMinInterval,
 	} {
 		if got := floor.MinInterval(Source{Settings: json.RawMessage(settings)}); got != want {
 			t.Errorf("MinInterval(%s) = %s, want %s", settings, got, want)
@@ -638,7 +673,8 @@ func TestDatabricksDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if names := tableNames(d); !slices.Equal(names, []string{"main.reports.revenue", "main.sales.audit", "main.sales.customers", "main.sales.orders"}) {
+		if names := tableNames(d); !slices.Equal(names, []string{"main.reports.revenue", "main.sales.audit", "main.sales.customers", "main.sales.orders",
+			"metric_views", "metric_view_measures", "metric_view_dimensions"}) {
 			t.Fatalf("tables = %v", names)
 		}
 		orders := findTable(t, d, "main.sales.orders")
@@ -650,13 +686,14 @@ func TestDatabricksDiscover(t *testing.T) {
 		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column") {
 			t.Fatalf("warnings = %v", d.Warnings)
 		}
-		// Discovery's reads come inline, bound, and two per catalog.
+		// Discovery's reads come inline, bound: three per catalog, and
+		// one metric view's definition to try.
 		for _, body := range f.bodies {
 			if body["disposition"] != "INLINE" {
 				t.Fatalf("discovery asked for %v", body["disposition"])
 			}
 		}
-		if len(f.statements) != 2 {
+		if len(f.statements) != 4 {
 			t.Fatalf("statements = %d", len(f.statements))
 		}
 		synced, err := kind.Discover(ctx, Source{Settings: dbxSource(t, kind, dbxSettings+`}`, dbxToken).Settings, Secret: dbxToken, ForSync: true})
@@ -675,7 +712,7 @@ func TestDatabricksDiscover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if names := tableNames(d); !slices.Equal(names, []string{"main.reports.revenue", "other.x.y"}) {
+		if names := tableNames(d); !slices.Equal(names, []string{"main.reports.revenue", "other.x.y", "metric_views", "metric_view_measures", "metric_view_dimensions"}) {
 			t.Fatalf("tables = %v", names)
 		}
 		if len(d.Unavailable) != 2 || d.Unavailable[0].Name != "main.hr" || d.Unavailable[1].Name != "empty" {
@@ -757,6 +794,9 @@ func TestDatabricksDiscover(t *testing.T) {
 		}},
 		"a token refused twice": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: dbxSecret,
 			says: "service principal's token", rejected: true, prepare: func(f *dbxFake) { f.expireTokens = 2 }},
+		"a warehouse not found, unnamed": {settings: dbxSettings + `}`, secret: dbxToken, says: "check the warehouse ID", prepare: func(f *dbxFake) {
+			f.status, f.body = http.StatusNotFound, `{"error_code":"NOT_FOUND","message":"The resource you are trying to access was not found."}`
+		}},
 		"a warehouse that doesn't exist": {settings: `{"host":"dbc-1.cloud.databricks.com","warehouse_id":"fedcba9876543210","catalogs":["main"]}`,
 			secret: dbxToken, says: "check the warehouse ID"},
 		"a warehouse the principal can't use": {settings: dbxSettings + `}`, secret: dbxToken, says: "Can use on it", prepare: func(f *dbxFake) {
@@ -920,8 +960,8 @@ func TestDatabricksSync(t *testing.T) {
 		if got := dbxRows(rows); !slices.Equal(got, orders) {
 			t.Fatalf("rows = %v", got)
 		}
-		want := []string{"POST /api/2.0/sql/statements", "GET /api/2.0/sql/statements/01ef-3", "GET /api/2.0/sql/statements/01ef-3",
-			"GET /api/2.0/sql/statements/01ef-3", "GET /api/2.0/sql/statements/01ef-3/result/chunks/1"}
+		want := []string{"POST /api/2.0/sql/statements", "GET /api/2.0/sql/statements/01ef-5", "GET /api/2.0/sql/statements/01ef-5",
+			"GET /api/2.0/sql/statements/01ef-5", "GET /api/2.0/sql/statements/01ef-5/result/chunks/1"}
 		if !slices.Equal(f.requests, want) || f.downloads != 2 {
 			t.Fatalf("requests = %v, downloads = %d", f.requests, f.downloads)
 		}
@@ -939,7 +979,7 @@ func TestDatabricksSync(t *testing.T) {
 			if _, err := kind.Sync(ctx, src, tables["main.sales.orders"], rows); err != nil || !slices.Equal(dbxRows(rows), orders) {
 				t.Fatalf("Sync = (%v, %v)", dbxRows(rows), err)
 			}
-			if !slices.Contains(f.requests, "GET /api/2.0/sql/statements/01ef-3/result/chunks/0") {
+			if !slices.Contains(f.requests, "GET /api/2.0/sql/statements/01ef-5/result/chunks/0") {
 				t.Fatalf("requests = %v", f.requests)
 			}
 		}
@@ -963,7 +1003,7 @@ func TestDatabricksSync(t *testing.T) {
 		databricksPoll = func(int) time.Duration { return 0 }
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if !slices.Equal(f.cancelled, []string{"01ef-3"}) {
+		if !slices.Equal(f.cancelled, []string{"01ef-5"}) {
 			t.Fatalf("cancelled = %v", f.cancelled)
 		}
 	})
@@ -1153,6 +1193,13 @@ func TestDatabricksChanges(t *testing.T) {
 		}
 		if read := f.statements[len(f.statements)-1]; !strings.Contains(read, "WHERE `id` > CAST(:after AS DECIMAL(38,0))") {
 			t.Fatalf("change read = %s", read)
+		}
+		// A table the sync then reads in full is asked nothing, and its next read
+		// starts where this one's does.
+		asked := len(f.statements)
+		if got := nextReadInFull(t, r, src, tables, start.Cursor); got != string(next) ||
+			slices.ContainsFunc(f.statements[asked:], func(q string) bool { return strings.Contains(q, ":after") }) {
+			t.Fatalf("read in full: next = %s, asked %v", got, f.statements[asked:])
 		}
 		again := &mysqlChangeLog{}
 		if _, err := r.Changes(ctx, src, tables, next, again); err != nil || len(again.changes) != 0 {

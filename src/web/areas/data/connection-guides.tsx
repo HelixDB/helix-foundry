@@ -756,12 +756,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         Foundry only reads: orders with their lines, shipping lines,
         transactions, refunds, returns, fulfillments and their lines, and visit
         attribution (and, with <strong>Sales</strong> ticked below, every sale
-        by the day it happened); customers; products, variants and inventory;
-        purchase orders; inventory transfers with their lines and their
-        shipments’ lines; abandoned checkouts; discounts; gift cards with their
-        transactions; locations; and Shopify Payments payouts, balance
-        transactions and disputes. The payments_balances table shows the current
-        balance per currency; each sync replaces it. The ShopifyQL{" "}
+        by the day it happened); customers; products, variants, the components
+        of bundles, and inventory; purchase orders; inventory transfers with
+        their lines and their shipments’ lines; abandoned checkouts; discounts;
+        gift cards with their transactions; locations; and Shopify Payments
+        payouts, balance transactions and disputes. The payments_balances table
+        shows the current balance per currency; each sync replaces it.
+        payments_balance_history keeps each UTC day’s last read balance per
+        currency from the first sync on: a day without a sync has no row, nor
+        has a currency Shopify left out. The ShopifyQL{" "}
         <code>daily_sessions</code> table reads complete days in the store’s
         time zone, starting at Reports history start (two years back if blank),
         and counts human sessions with browser activity (Shopify tells bots
@@ -2332,6 +2335,17 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           <code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>, on NOT
           NULL columns), and rows deleted since are found when Helix next reads
           the table in full, a day or more after it last did.
+        </p>
+        <p>
+          Metric views come as their definitions, in the tables{" "}
+          <code>metric_views</code>, <code>metric_view_measures</code> and{" "}
+          <code>metric_view_dimensions</code>: how each measure is computed, not
+          its values. To read values too, make a view of the metric view at the
+          grain you report on (
+          <code>
+            SELECT day, MEASURE(revenue) AS revenue FROM … GROUP BY day
+          </code>
+          ), and don’t add one grain’s values up into another’s.
         </p>
         {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
           <p>

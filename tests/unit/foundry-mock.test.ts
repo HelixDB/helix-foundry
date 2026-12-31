@@ -18,6 +18,7 @@ import {
 import { routes } from "../../mock/routes";
 import { tenantGraph } from "../../mock/routes/databases";
 import { decideValue } from "../../mock/graph/extract";
+import { statementHash } from "../../mock/review-cards";
 import { HelixDateTime, MockGraph } from "../../mock/graph/store";
 import stripeRows from "../../mock/fixtures/stripe-rows.json";
 import { owePendingValue } from "../../mock/routes/loads";
@@ -2899,7 +2900,7 @@ describe("mock documents and loads", () => {
     expect(unread.jobs[0]).toMatchObject({
       status: "failed",
       error:
-        "none of the load's documents could be read (1 document): the model provider's quota or credit ran out; start a new load to read them",
+        "none of the load's documents could be read (1 document): the model provider's quota or credit ran out; continue this load to read them",
     });
     // A failed load is no one's current load, so the ontology's documents
     // say nothing of it; its unread above carries the class each row keeps.
@@ -2914,6 +2915,156 @@ describe("mock documents and loads", () => {
     const partial = await load("c");
     // Partial, and not current while a ready load is.
     expect(partial).toMatchObject({ status: "partial", current: false });
+  });
+
+  it("continues a failed or partial load in place, as the WFE does", async () => {
+    Object.assign(config, { loadStepMs: 100 });
+    await uploaded("contract.md", CONTRACT);
+    const load = async (token: string) => {
+      const id = (
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_3",
+          clientToken: token,
+        })
+      ).body.load.id;
+      vi.setSystemTime(Date.now() + 10_000);
+      return (await call("GET", `${O}/loads/${id}`)).body.load;
+    };
+    const retry = (id: string, clientToken: string) =>
+      call("POST", `${O}/loads/${id}:retry`, { clientToken });
+    // An uninterrupted load, for what a continued one should end with.
+    const whole = await load("whole");
+    const counts = (id: string) => {
+      const n: Record<string, number> = {};
+      for (const { label } of tenantGraph("ten_acme_contracts")
+        .view(id)
+        .nodes())
+        n[label] = (n[label] || 0) + 1;
+      return n;
+    };
+
+    // Its attempts ran out once its tables were in: what it wrote stays.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const stopped = await load("stopped");
+    expect(stopped).toMatchObject({
+      status: "failed",
+      current: false,
+      continuable: true,
+      jobs: [{ error: expect.stringMatching(/gave up after 5 attempts/) }],
+    });
+    const written = counts(stopped.id);
+    expect(written.Customer).toBeGreaterThan(0);
+
+    Object.assign(config, { loadOutcome: "succeed" });
+    expect(
+      (
+        await call(
+          "POST",
+          `${O}/loads/${stopped.id}:retry`,
+          { clientToken: "go" },
+          "usr_alan",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await retry(stopped.id, "")).status).toBe(400);
+    const again = (await retry(stopped.id, "go")).body.load;
+    expect(again).toMatchObject({ id: stopped.id, status: "writing" });
+    expect(again.continuable).toBeFalsy();
+    expect(again.jobs).toHaveLength(2);
+    expect(again.jobs[0]).toMatchObject({ kind: "load", phase: "documents" });
+    expect(again.jobs[0].id).not.toBe(stopped.id);
+    // The site opens the ontology's last load by this id.
+    expect((await call("GET", O)).body.ontology.lastLoad).toMatchObject({
+      jobId: stopped.id,
+      status: "queued",
+    });
+    // The same click returns it; another, or its token for something else,
+    // starts nothing.
+    expect((await retry(stopped.id, "go")).body.load.jobs).toHaveLength(2);
+    expect(refusal(await retry(stopped.id, "twice"))).toEqual([
+      400,
+      "only a failed or partial load can be continued",
+    ]);
+    for (const reused of [
+      await retry(whole.id, "go"),
+      await retry(stopped.id, "whole"),
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: "go",
+      }),
+    ])
+      expect(refusal(reused)).toEqual([
+        400,
+        "client_token was already used for another request",
+      ]);
+    expect(counts(stopped.id)).toEqual(written);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("GET", `${O}/loads/${stopped.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: true, jobCount: 2 });
+    expect(counts(stopped.id)).toEqual(counts(whole.id));
+
+    // Ready, or failed for good: nothing to continue.
+    expect(refusal(await retry(stopped.id, "ready"))).toEqual([
+      400,
+      "only a failed or partial load can be continued",
+    ]);
+    Object.assign(config, { loadOutcome: "fail" });
+    const refused = await load("refused");
+    expect(refused.continuable).toBeFalsy();
+    expect(refusal(await retry(refused.id, "refused-2"))).toEqual([
+      400,
+      `this load can't be continued; start a new load. It failed with: ${refused.jobs[0].error}`,
+    ]);
+
+    // A failed load another took the place of.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const old = await load("old");
+    Object.assign(config, { loadOutcome: "succeed" });
+    await load("newer");
+    expect(
+      (await call("GET", `${O}/loads/${old.id}`)).body.load.continuable,
+    ).toBeFalsy();
+    expect(refusal(await retry(old.id, "old-2"))).toEqual([
+      400,
+      "a newer load is current, so this one can't be continued; start a new load",
+    ]);
+
+    // A partial one reads the documents its budget left, beside the current
+    // load, whose place it doesn't take.
+    await uploaded("a.txt", Buffer.from("Hooli Inc"));
+    vi.setSystemTime(Date.now() + 10_000);
+    Object.assign(config, { loadOutcome: "budget_exhausted" });
+    const partial = await load("partial");
+    expect(partial).toMatchObject({ status: "partial", continuable: true });
+    Object.assign(config, { loadOutcome: "succeed" });
+    expect((await retry(partial.id, "rest")).body.load).toMatchObject({
+      status: "partial",
+      jobs: [{ kind: "extract", status: "queued" }, { kind: "load" }],
+    });
+    expect(refusal(await retry(partial.id, "rest-2"))).toEqual([
+      400,
+      "a load or extract of this ontology is already queued or running",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("GET", `${O}/loads/${partial.id}`)).body.load,
+    ).toMatchObject({ status: "ready", current: false });
+
+    // Cancelling a continued load deletes it, as any load being written.
+    Object.assign(config, { loadOutcome: "timeout" });
+    const last = await load("last");
+    await retry(last.id, "last-2");
+    for (let i = 0; i < 2; i++)
+      expect(
+        (await call("POST", `${O}/loads/${last.id}:cancel`, {})).body.load
+          .status,
+      ).toBe("deleting");
+    expect(refusal(await retry(last.id, "last-3"))).toEqual([
+      400,
+      "this load is being deleted already",
+    ]);
+    expect((await retry("nope", "nope")).status).toBe(404);
   });
 
   it("reads a PDF's text as plain text, records one with no text for good, at no cost, and loads no table file as a document", async () => {
@@ -5270,6 +5421,238 @@ describe("review decisions", () => {
     const [sent] = (await call("GET", `${O}/review-decisions`)).body.decisions;
     expect(sent.applied).toMatchObject({ status: "applied" });
     expect(contract.props.term_months).toBe(36);
+  });
+
+  it("settles held values together: applied at once, kept by a new load, taken back when removed", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months. Globex Corporation is probably billed in GBP.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const held = (prop: string, of = g) =>
+      reviews(of).find(
+        (n) =>
+          n.props.reason === "attribute_low_confidence" &&
+          n.props.prop === prop,
+      )!;
+    const contract = (of = g) =>
+      of.find("Contract", "norm_name", "unsure deal")!;
+    expect(held("term_months").props).toMatchObject({
+      type: "Contract",
+      entity_key: "unsure deal",
+      value: 36,
+    });
+    expect(contract().props.term_months).toBeUndefined();
+    const cards = async () =>
+      (
+        await call("GET", `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_DECIDE`)
+      ).body.cards.map(
+        (c: { value?: { reviewKey: string } }) => c.value?.reviewKey,
+      );
+    const fyi = async () =>
+      (
+        await call("GET", `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_FYI`)
+      ).body.cards.map(
+        (c: { value?: { reviewKey: string } }) => c.value?.reviewKey,
+      );
+    expect(await cards()).toContain(held("term_months").props.review_key);
+    // The table gives the customer a currency already.
+    expect(await fyi()).toContain(held("currency").props.review_key);
+    const loadId = (await call("GET", O)).body.ontology.currentLoad.id;
+    const batch = await call("POST", `${O}/reviews:batchSettle`, {
+      loadId,
+      expectOpen: true,
+      items: [
+        {
+          reviewId: held("term_months").props.review_key,
+          decision: { prop: { integer: "36" } },
+        },
+        {
+          reviewId: held("currency").props.review_key,
+          decision: { prop: { text: "EUR" } },
+        },
+      ],
+    });
+    expect(batch.status).toBe(200);
+    const [term, currency] = batch.body.results.map(
+      (r: { decision: unknown }) => r.decision,
+    );
+    expect(term).toMatchObject({
+      kind: "prop",
+      type: "Contract",
+      entityKey: "unsure deal",
+      prop: "term_months",
+      value: { integer: "36" },
+    });
+    expect(currency).toMatchObject({ kind: "prop", value: { text: "EUR" } });
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/review-decisions`);
+    expect(contract().props.term_months).toBe(36);
+    // The load keeps the review; its card is settled.
+    expect(held("term_months")).toBeDefined();
+    expect(await cards()).not.toContain(held("term_months").props.review_key);
+    expect(await fyi()).not.toContain(held("currency").props.review_key);
+    // A new load keeps the value, and asks no one again.
+    const second = await loaded("second");
+    expect(contract(second).props.term_months).toBe(36);
+    expect(await cards()).not.toContain(
+      held("term_months", second).props.review_key,
+    );
+    // Taken back: the value goes, and the card is open again.
+    await call("DELETE", `${O}/review-decisions/${term.id}`);
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/review-decisions`);
+    expect(contract(second).props.term_months).toBeUndefined();
+    expect(await cards()).toContain(
+      held("term_months", second).props.review_key,
+    );
+  });
+
+  it("rejects a held value: nothing is written, and its card is closed in this load and later ones", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months. Globex Corporation is probably billed in GBP.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const held = (prop: string, of = g) =>
+      reviews(of).find(
+        (n) =>
+          n.props.reason === "attribute_low_confidence" &&
+          n.props.prop === prop,
+      )!.props;
+    const hash = (of = g) =>
+      statementHash(
+        "Contract\u001funsure deal\u001fterm_months",
+        String(held("term_months", of).claim_key),
+      );
+    const open = async (lane = "DECIDE") =>
+      (
+        await call("GET", `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_${lane}`)
+      ).body.cards.map(
+        (c: { value?: { reviewKey: string } }) => c.value?.reviewKey,
+      );
+    const key = held("term_months").review_key;
+    const settle = (decision: unknown, review = key) =>
+      call("POST", `${O}/reviews/${review}:settle`, { decision });
+    expect(
+      refusal(await settle({ reject: { statementHash: "0".repeat(64) } })),
+    ).toEqual([
+      400,
+      "this value reads differently now; reload the review and decide on what it says",
+    ]);
+    const loadId = (await call("GET", O)).body.ontology.currentLoad.id;
+    const items = [
+      { reviewId: key, decision: { reject: { statementHash: hash() } } },
+      {
+        reviewId: held("currency").review_key,
+        decision: { prop: { text: "GBP" } },
+      },
+    ];
+    const batch = (items: unknown[]) =>
+      call("POST", `${O}/reviews:batchSettle`, {
+        loadId,
+        expectOpen: true,
+        items,
+      });
+    expect(
+      refusal(
+        await batch([
+          ...items,
+          { reviewId: key, decision: { prop: { integer: "36" } } },
+        ]),
+      ),
+    ).toEqual([400, "two items decide the same review; send one"]);
+    const {
+      results: [{ decision: rejected }],
+    } = (await batch(items)).body;
+    expect(rejected).toMatchObject({
+      kind: "reject",
+      type: "",
+      claimKey: held("term_months").claim_key,
+      statementHash: hash(),
+    });
+    // No claim of the walk's to check again, so it keeps no drawn.
+    expect(rejected.drawn).toBeUndefined();
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/review-decisions`);
+    const contract = (of = g) =>
+      of.find("Contract", "norm_name", "unsure deal")!;
+    expect(contract().props.term_months).toBeUndefined();
+    expect(await open()).not.toContain(key);
+    const second = await loaded("second");
+    expect(contract(second).props.term_months).toBeUndefined();
+    const again = held("term_months", second).review_key;
+    expect(await open()).not.toContain(again);
+    // Removed, it is open again.
+    await call("DELETE", `${O}/review-decisions/${rejected.id}`);
+    expect(await open()).toContain(again);
+  });
+
+  it("holds a held value approved or rejected, never both, and rejects none a decision sets", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const rv = reviews(g).find(
+      (n) => n.props.reason === "attribute_low_confidence",
+    )!.props;
+    const reject = {
+      reject: {
+        statementHash: statementHash(
+          "Contract\u001funsure deal\u001fterm_months",
+          String(rv.claim_key),
+        ),
+      },
+    };
+    const settle = (decision: unknown) =>
+      call("POST", `${O}/reviews/${rv.review_key}:settle`, { decision });
+    const kinds = async () =>
+      (await call("GET", `${O}/review-decisions`)).body.decisions.map(
+        (d: { kind: string }) => d.kind,
+      );
+    expect((await settle(reject)).status).toBe(200);
+    expect((await settle({ prop: { integer: "36" } })).status).toBe(200);
+    expect(await kinds()).toEqual(["prop"]);
+    expect(refusal(await settle(reject))).toEqual([
+      400,
+      "a saved decision sets this property's value; remove that decision before rejecting this one",
+    ]);
+    expect(await kinds()).toEqual(["prop"]);
+  });
+
+  it("refuses a held value's settle that isn't a value of its property, or whose review doesn't name it", async () => {
+    await uploaded(
+      "unsure.md",
+      Buffer.from(
+        "# Unsure deal\n\nGlobex Corporation signed. The Agreement runs for about 36 months.\n",
+      ),
+    );
+    const g = await loaded("first");
+    const rv = reviews(g).find(
+      (n) => n.props.reason === "attribute_low_confidence",
+    )!;
+    const settle = (decision: unknown) =>
+      call("POST", `${O}/reviews/${rv.props.review_key}:settle`, { decision });
+    expect(refusal(await settle({ prop: { text: "three years" } }))).toEqual([
+      400,
+      "the chosen value does not match the property's type",
+    ]);
+    expect(refusal(await settle({ resolve: { notInData: true } }))).toEqual([
+      400,
+      "this review requires a prop or a reject decision",
+    ]);
+    delete rv.props.claim_key;
+    expect((await settle({ prop: { integer: "36" } })).status).toBe(400);
+    expect((await call("GET", `${O}/review-decisions`)).body.decisions).toEqual(
+      [],
+    );
   });
 
   it("carries a value chosen while a load is written to that load", async () => {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -272,6 +273,9 @@ func TestQueueFoundryReloadPins(t *testing.T) {
 	f.synced(t, f.stripe, "customers", "PIN-cus2")
 	f.synced(t, f.stripe, "refunds", "PIN-ref2")
 	f.synced(t, f.segment, "events", "PIN-eve2")
+	_, err := testDB.Exec(`UPDATE connector_tables SET coverage=JSON_OBJECT('s3_key', s3_key, 'days', JSON_OBJECT('from', '2026-07-01', 'through', '2026-11-30'))
+WHERE workspace_id=?`, f.ontology.WorkspaceID)
+	require.NoError(t, err)
 	connectorTable(t, f.ontology.WorkspaceID, f.stripe, "disputes", "PIN-dis1")
 	plan := f.plan(t, "billing")
 	plan.Tables = append(plan.Tables,
@@ -294,6 +298,12 @@ func TestQueueFoundryReloadPins(t *testing.T) {
 		"customers": "PIN-cus2", "invoices": "PIN-inv2", // the selection's, customers shared with core
 		"refunds": before["refunds"], "events": before["events"], // no mapping's, and usage's
 	}, sourceKeys(job.Sources))
+	covered := map[string]bool{}
+	for _, src := range job.Sources {
+		covered[src.Table] = reflect.DeepEqual(src.Coverage.Days, &model.CoveredDays{From: "2026-07-01", Through: "2026-11-30"})
+	}
+	assert.Equal(t, map[string]bool{"customers": true, "invoices": true, "refunds": false, "events": false}, covered,
+		"a snapshot is pinned with its own coverage: the newest's where it is read, the load's where that is kept")
 	assert.Len(t, job.Sources, 4, "disputes and payouts, which the load never read, are left out")
 	live := f.liveJob(t)
 	require.NotNil(t, live)
@@ -912,14 +922,15 @@ func TestListReplacedSnapshotsGoesByKey(t *testing.T) {
 		most, sweepable int
 	}{
 		// The page and an entry past it, then an ontology, its load and its
-		// version each: no source.
-		"no ontology is split": {snapshotFleet{workspaces: 20, ontologies: 40, tables: 5, replaced: 400}, 4_000, page},
+		// version each: no source. Then an ontology, its current load and the
+		// loads since it, for those that failed.
+		"no ontology is split": {snapshotFleet{workspaces: 20, ontologies: 40, tables: 5, replaced: 400}, 6_000, page},
 		// Beside those, five sources of each of the 200 split ontologies.
 		"a page of kept snapshots": {snapshotFleet{workspaces: 20, ontologies: 40, split: 4, tables: 5, replaced: 400, pinned: 300}, 6_000, 0},
 		// However many wait behind the page, it reads none of them.
 		"a long list": {snapshotFleet{workspaces: 1, ontologies: 1, tables: 5, replaced: 5_000}, 1_000, page},
 		// Only the page's workspaces' ontologies are read.
-		"ontologies of other workspaces": {snapshotFleet{workspaces: 800, ontologies: 1, split: 4, tables: 5, replaced: 200}, 2_500, page},
+		"ontologies of other workspaces": {snapshotFleet{workspaces: 800, ontologies: 1, split: 4, tables: 5, replaced: 200}, 3_500, page},
 	} {
 		t.Run(name, func(t *testing.T) {
 			test.fleet.seed(t)
