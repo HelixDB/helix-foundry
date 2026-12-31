@@ -16951,7 +16951,7 @@
         "currentPeriodEnd": {
           "type": "string",
           "format": "date-time",
-          "description": "End of the paid period; unset on Free."
+          "description": "End of the paid period; unset while nothing is paid."
         },
         "cancelAtPeriodEnd": {
           "type": "boolean",
@@ -16966,9 +16966,44 @@
         },
         "sync": {
           "$ref": "#/definitions/v1FoundrySyncRules"
+        },
+        "trial": {
+          "$ref": "#/definitions/v1FoundryTrial"
+        },
+        "ended": {
+          "$ref": "#/definitions/v1FoundryPlanEnded"
         }
       },
-      "description": "FoundryPlan is a workspace's Foundry plan as the billing system reports it now."
+      "description": "FoundryPlan is where a workspace stands with its Foundry plan now."
+    },
+    "v1FoundryPlanEnded": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "why": {
+          "$ref": "#/definitions/v1FoundryPlanEndedWhy"
+        },
+        "companyDomain": {
+          "type": "string",
+          "description": "The email domain of the company that had its trial, with\nFOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL."
+        }
+      },
+      "description": "FoundryPlanEnded is a workspace that may start no new work: what it holds\nstays readable, and buying a plan starts it again. The plan above is the\nlast one it was on."
+    },
+    "v1FoundryPlanEndedWhy": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
+        "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER",
+        "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER",
+        "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL",
+        "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL"
+      ],
+      "default": "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED",
+      "description": " - FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL: No trial was given: the workspace's owner had one in another workspace.\n - FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL: No trial was given: someone else at the owner's company had one."
     },
     "v1FoundryPlanResponse": {
       "type": "object",
@@ -18816,6 +18851,20 @@
       ],
       "default": "FOUNDRY_TIER_UNSPECIFIED",
       "description": "FoundryTier is a workspace's Helix Foundry plan. Free is the absence of a\npaid tier. Max grants everything Pro does."
+    },
+    "v1FoundryTrial": {
+      "type": "object",
+      "properties": {
+        "startsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endsAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryTrial is a trial of a sold plan. The plan above is the one being\ntried, or, while starts_at is ahead, still the one the workspace has."
     },
     "v1FoundryUsage": {
       "type": "object",

@@ -194,10 +194,34 @@ var foundryTiers = map[string]foundryv1.FoundryTier{
 func foundryPlanToProto(s foundryplan.Status) *foundryv1.FoundryPlan {
 	out := &foundryv1.FoundryPlan{Tier: foundryTiers[s.Plan.Code], Code: s.Plan.Code, DisplayName: s.Plan.DisplayName,
 		Sync: syncRulesToProto(s.Plan.Sync)}
-	if paid, ok := s.State.(foundryplan.Paid); ok {
-		out.PastDue, out.CancelAtPeriodEnd, out.CurrentPeriodEnd = paid.PastDue, paid.Cancelling, timestamppb.New(paid.End)
+	switch state := s.State.(type) {
+	case foundryplan.Included:
+		if state.Trial != nil {
+			out.State = foundryTrialToProto(*state.Trial)
+		}
+	case foundryplan.Trialing:
+		out.State = foundryTrialToProto(state)
+	case foundryplan.Paid:
+		out.PastDue, out.CancelAtPeriodEnd, out.CurrentPeriodEnd = state.PastDue, state.Cancelling, timestamppb.New(state.End)
+	case foundryplan.Ended:
+		ended := &foundryv1.FoundryPlanEnded{At: timestamppb.New(state.End)}
+		switch why := state.Why.(type) {
+		case foundryplan.TrialOver:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER
+		case foundryplan.PaidOver:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER
+		case foundryplan.PersonHadTrial:
+			ended.Why = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL
+		case foundryplan.CompanyHadTrial:
+			ended.Why, ended.CompanyDomain = foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL, why.Domain
+		}
+		out.State = &foundryv1.FoundryPlan_Ended{Ended: ended}
 	}
 	return out
+}
+
+func foundryTrialToProto(t foundryplan.Trialing) *foundryv1.FoundryPlan_Trial {
+	return &foundryv1.FoundryPlan_Trial{Trial: &foundryv1.FoundryTrial{StartsAt: timestamppb.New(t.Start), EndsAt: timestamppb.New(t.End)}}
 }
 
 func syncRulesToProto(r foundryplan.SyncRules) *foundryv1.FoundrySyncRules {

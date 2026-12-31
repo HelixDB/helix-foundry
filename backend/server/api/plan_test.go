@@ -9,6 +9,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
@@ -122,6 +124,43 @@ func TestFoundryPlanRPCs(t *testing.T) {
 			}
 			if plan.GetSync().GetEverySeconds() != int64(status.Plan.Sync.Every/time.Second) || !slices.Contains(plan.GetSync().GetCapture(), "cursor") {
 				t.Fatalf("sync = %+v", plan.GetSync())
+			}
+		})
+	}
+	// A workspace that isn't paying says where it stands, on the plan whose
+	// rules apply; none of the paid fields is set, which a site from before
+	// trials reads.
+	start := time.Date(2027, time.January, 15, 9, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 14)
+	trial := &foundryv1.FoundryPlan{State: &foundryv1.FoundryPlan_Trial{Trial: &foundryv1.FoundryTrial{
+		StartsAt: timestamppb.New(start), EndsAt: timestamppb.New(end)}}}
+	ended := func(at time.Time, why foundryv1.FoundryPlanEndedWhy, domain string) *foundryv1.FoundryPlan {
+		return &foundryv1.FoundryPlan{State: &foundryv1.FoundryPlan_Ended{Ended: &foundryv1.FoundryPlanEnded{
+			At: timestamppb.New(at), Why: why, CompanyDomain: domain}}}
+	}
+	for name, tc := range map[string]struct {
+		code  string
+		state foundryplan.State
+		want  *foundryv1.FoundryPlan
+	}{
+		"included":           {"free", foundryplan.Included{}, &foundryv1.FoundryPlan{}},
+		"a trial scheduled":  {"free", foundryplan.Included{Trial: &foundryplan.Trialing{Start: start, End: end}}, trial},
+		"trialing":           {"pro", foundryplan.Trialing{Start: start, End: end}, trial},
+		"a trial over":       {"pro", foundryplan.Ended{Start: start, End: end, Why: foundryplan.TrialOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER, "")},
+		"a paid plan over":   {"max", foundryplan.Ended{Start: start, End: end, Why: foundryplan.PaidOver{}}, ended(end, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PAID_OVER, "")},
+		"a person's second":  {"pro", foundryplan.Ended{Start: start, End: start, Why: foundryplan.PersonHadTrial{}}, ended(start, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL, "")},
+		"a company's second": {"pro", foundryplan.Ended{Start: start, End: start, Why: foundryplan.CompanyHadTrial{Domain: "acme.example"}}, ended(start, foundryv1.FoundryPlanEndedWhy_FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL, "acme.example")},
+	} {
+		t.Run("says where a workspace stands: "+name, func(t *testing.T) {
+			held := testCatalog().Get(tc.code)
+			resp, err := foundryPlanService(&stubFoundryPlans{status: foundryplan.Status{Plan: held, State: tc.state}}).GetFoundryPlan(context.Background(),
+				&foundryv1.GetFoundryPlanRequest{WorkspaceId: "ws-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.want.Tier, tc.want.Code, tc.want.DisplayName, tc.want.Sync = foundryTiers[tc.code], tc.code, held.DisplayName, syncRulesToProto(held.Sync)
+			if !proto.Equal(resp.GetPlan(), tc.want) {
+				t.Fatalf("plan = %v, want %v", resp.GetPlan(), tc.want)
 			}
 		})
 	}

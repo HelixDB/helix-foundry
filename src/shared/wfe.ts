@@ -503,15 +503,44 @@ export type FoundryPaidTier = Extract<
   "FOUNDRY_TIER_PRO" | "FOUNDRY_TIER_MAX"
 >;
 
-/** v1FoundryPlan: a workspace's Foundry plan as Autumn reports it now. */
+/**
+ * v1FoundryTrial: a trial of a paid plan. While `startsAt` is ahead it is
+ * scheduled, and the plan beside it is still the one the workspace has.
+ */
+export type FoundryTrial = { startsAt?: string; endsAt?: string };
+
+/** v1FoundryPlanEndedWhy */
+export type FoundryPlanEndedWhy =
+  | "FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED"
+  | "FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER"
+  | "FOUNDRY_PLAN_ENDED_WHY_PAID_OVER"
+  // No trial was given: the workspace's owner had one in another workspace.
+  | "FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL"
+  // No trial was given: someone else at `companyDomain` had one.
+  | "FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL";
+/**
+ * v1FoundryPlanEnded: a workspace that may start no new work. What it holds
+ * stays readable; buying a plan starts it again.
+ */
+export type FoundryPlanEnded = {
+  at?: string;
+  why?: FoundryPlanEndedWhy;
+  companyDomain?: string;
+};
+
+/** v1FoundryPlan: where a workspace stands with its Foundry plan now. */
 export type FoundryPlan = {
   tier?: FoundryTier;
   // A paid plan with an unpaid invoice.
   pastDue?: boolean;
-  // End of the paid period; unset on Free.
+  // End of the paid period; unset while nothing is paid.
   currentPeriodEnd?: string;
   // The paid plan ends at currentPeriodEnd unless resumed.
   cancelAtPeriodEnd?: boolean;
+  // At most one (proto oneof state): neither while the workspace pays, or is
+  // on the plan nobody buys.
+  trial?: FoundryTrial | null;
+  ended?: FoundryPlanEnded | null;
 };
 
 /**

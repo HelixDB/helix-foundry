@@ -17,12 +17,12 @@ enum FoundryTier {
   FOUNDRY_TIER_MAX = 3;
 }
 
-// FoundryPlan is a workspace's Foundry plan as the billing system reports it now.
+// FoundryPlan is where a workspace stands with its Foundry plan now.
 message FoundryPlan {
   FoundryTier tier = 1;
   // A paid tier with an unpaid invoice.
   bool past_due = 2;
-  // End of the paid period; unset on Free.
+  // End of the paid period; unset while nothing is paid.
   google.protobuf.Timestamp current_period_end = 3;
   // The paid tier ends at current_period_end unless resumed.
   bool cancel_at_period_end = 4;
@@ -30,6 +30,39 @@ message FoundryPlan {
   string code = 5;
   string display_name = 6;
   FoundrySyncRules sync = 7;
+  // Unset while the workspace pays, or is on the plan nobody buys.
+  oneof state {
+    FoundryTrial trial = 8;
+    FoundryPlanEnded ended = 9;
+  }
+}
+
+// FoundryTrial is a trial of a sold plan. The plan above is the one being
+// tried, or, while starts_at is ahead, still the one the workspace has.
+message FoundryTrial {
+  google.protobuf.Timestamp starts_at = 1;
+  google.protobuf.Timestamp ends_at = 2;
+}
+
+// FoundryPlanEnded is a workspace that may start no new work: what it holds
+// stays readable, and buying a plan starts it again. The plan above is the
+// last one it was on.
+message FoundryPlanEnded {
+  google.protobuf.Timestamp at = 1;
+  FoundryPlanEndedWhy why = 2;
+  // The email domain of the company that had its trial, with
+  // FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL.
+  string company_domain = 3;
+}
+
+enum FoundryPlanEndedWhy {
+  FOUNDRY_PLAN_ENDED_WHY_UNSPECIFIED = 0;
+  FOUNDRY_PLAN_ENDED_WHY_TRIAL_OVER = 1;
+  FOUNDRY_PLAN_ENDED_WHY_PAID_OVER = 2;
+  // No trial was given: the workspace's owner had one in another workspace.
+  FOUNDRY_PLAN_ENDED_WHY_PERSON_HAD_TRIAL = 3;
+  // No trial was given: someone else at the owner's company had one.
+  FOUNDRY_PLAN_ENDED_WHY_COMPANY_HAD_TRIAL = 4;
 }
 
 // FoundrySyncRules is how often a plan syncs connectors and refreshes graphs.

@@ -23,7 +23,7 @@ A request goes proto → `server/api` → `store`; anything slow is a job row a 
 | Folder | Role |
 | --- | --- |
 | `host/ports/` | The interfaces a host fills in: databases, people, plans, mail, provider accounts. |
-| `host/ports/plan/` | The plan catalog: the plans a deployment offers and what each allows, in the types a host reports a workspace's plan in. |
+| `host/ports/plan/` | The plan catalog: the plans a deployment offers and how often each syncs, and the states a host says a workspace is in with its plan (`Included`, `Trialing`, `Paid`, `Ended`). |
 | `host/local/` | The host of a local or team install: its `directory` (workspaces, members, projects, databases), `signin`, `mail`, `relay` and cloud secrets. Hosted Helix has its own, outside this module. |
 
 **Product areas**
