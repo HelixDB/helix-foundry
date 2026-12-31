@@ -108,7 +108,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if deep != nil {
 		usage.Tasks = append(usage.Tasks, deep)
 	}
-	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil
+	return &foundryv1.FoundryUsageResponse{Usage: usage, Limits: foundryLimits(s.deps.Cfg)}, nil
 }
 
 // usageDayTasks are the tasks whose spend splits by day.
@@ -117,9 +117,10 @@ var usageDayTasks = map[foundrymodel.FoundryUsageDayTask]foundryv1.FoundryUsageT
 	foundrymodel.FoundryUsageDayQuestions: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS,
 }
 
-// foundryLimits are the fixed limits cfg holds every workspace to, each
-// read where the check that enforces it reads it; 0 is no limit.
-func foundryLimits(cfg *config.Foundry) *foundryv1.FoundryLimits {
+// foundryLimits are the fixed limits c holds every workspace to, each read
+// where the check that enforces it reads it; 0 is no limit.
+func foundryLimits(c *config.Config) *foundryv1.FoundryLimits {
+	cfg := &c.Foundry
 	return &foundryv1.FoundryLimits{
 		LoadMaxUsdMicros:                 int64(math.Round(cfg.Graph.MaxJobUSD * 1e6)),
 		QuestionMaxUsdMicros:             cfg.Ask.MaxMicros(),
@@ -129,7 +130,7 @@ func foundryLimits(cfg *config.Foundry) *foundryv1.FoundryLimits {
 		PdfDocumentMaxBytes:              cfg.Documents.MaxPDFBytes,
 		PdfMaxPages:                      int32(cfg.Documents.Worker.MaxPages),
 		UploadedDocuments:                int32(max(cfg.Documents.MaxPerWorkspace, 0)),
-		DocumentSets:                     maxDocumentSets,
+		DocumentSets:                     int32(max(c.Host.Hold(maxDocumentSets), 0)),
 		ConnectorSetDocuments:            int32(cfg.Documents.MaxPerStream),
 		SyncedTableMaxRows:               cfg.Sync.MaxRowsPerTable,
 		SyncedTableMaxBytes:              cfg.Sync.MaxTableBytes,

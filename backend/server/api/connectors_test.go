@@ -31,6 +31,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/data/connector"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryplan "github.com/helixdb/helix-foundry/backend/host/ports/plan"
+	"github.com/helixdb/helix-foundry/backend/ontology/draftplan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 )
@@ -2111,8 +2112,8 @@ func TestGooglePDFSetPerFolder(t *testing.T) {
 	}
 	// One version can read every set of a connection that names the most.
 	settings := `{"drive_folders":{"folder_ids":["` + strings.Join(many[:16], `","`) + `"],"pdf_set_per_folder":true}}`
-	if sets := len(k.(connector.DocumentKind).Streams(connector.Source{Settings: json.RawMessage(settings)})); sets < 16 || sets > maxDocumentSets {
-		t.Fatalf("a connection of 16 folders has %d sets; a version reads at most %d", sets, maxDocumentSets)
+	if sets := len(k.(connector.DocumentKind).Streams(connector.Source{Settings: json.RawMessage(settings)})); sets < 16 || sets > draftplan.MaxDocumentSets {
+		t.Fatalf("a connection of 16 folders has %d sets; a version reads at most %d", sets, draftplan.MaxDocumentSets)
 	}
 	// Reading every file again drops the choice with the folders.
 	all := config("", nil)

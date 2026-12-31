@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// maxFoundryTeams bounds a workspace's teams, and maxFoundryTeamMembers
-	// a team's members.
+	// maxFoundryTeams bounds a hosted workspace's teams (config.Host.Hold),
+	// and maxFoundryTeamMembers a team's members.
 	maxFoundryTeams       = 100
 	maxFoundryTeamMembers = 1000
 	maxFoundryTeamName    = 120
@@ -101,7 +101,8 @@ func (s *Service) CreateFoundryTeam(ctx context.Context, req *foundryv1.CreateFo
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read teams: %v", err)
 	}
-	if manual := slices.DeleteFunc(teams, func(t foundrymodel.FoundryTeam) bool { return t.Directory != nil }); len(manual) >= maxFoundryTeams {
+	manual := slices.DeleteFunc(teams, func(t foundrymodel.FoundryTeam) bool { return t.Directory != nil })
+	if !s.deps.Cfg.Host.Hold(maxFoundryTeams).Allows(int64(len(manual)) + 1) {
 		return nil, status.Errorf(codes.FailedPrecondition, "a workspace has at most %d teams", maxFoundryTeams)
 	}
 	team := &foundrymodel.FoundryTeam{ID: id.New(), WorkspaceID: req.GetWorkspaceId(), Name: name, MemberUserIDs: members, CreatedByUserID: byUser(ctx)}

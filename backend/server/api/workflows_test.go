@@ -44,7 +44,7 @@ func newWorkflowStore(inner foundrystore.Store) *workflowStore {
 		assessments: map[string]*foundrymodel.FoundryWorkflowAssessment{}}
 }
 
-func (s *workflowStore) CreateFoundryWorkflow(_ context.Context, w *foundrymodel.FoundryWorkflow) error {
+func (s *workflowStore) CreateFoundryWorkflow(_ context.Context, w *foundrymodel.FoundryWorkflow, max foundrymodel.Cap) error {
 	if err := s.createErr; err != nil {
 		s.createErr = nil
 		return err
@@ -53,6 +53,9 @@ func (s *workflowStore) CreateFoundryWorkflow(_ context.Context, w *foundrymodel
 		if x.OntologyID == w.OntologyID && x.ClientToken == w.ClientToken {
 			return foundrystore.ErrConflict
 		}
+	}
+	if !max.Allows(int64(len(s.workflows)) + 1) {
+		return foundrystore.ErrLimitExceeded
 	}
 	stored := *w
 	stored.CreatedAt = time.Now()
@@ -403,6 +406,22 @@ func TestCreateFoundryWorkflow(t *testing.T) {
 				_, err := create(s, tc.ctx, tc.mutate)
 				wantCode(t, err, tc.want)
 			})
+		}
+	})
+	t.Run("an ontology holds 100 hosted, and any number on an install", func(t *testing.T) {
+		for _, local := range []bool{false, true} {
+			s, _ := workflowService(t)
+			s.deps.Cfg.Host.Local = local
+			for n := range foundrymodel.FoundryWorkflowsMax + 1 {
+				_, err := create(s, asPerson(), func(r *foundryv1.CreateFoundryWorkflowRequest) { r.ClientToken = "" })
+				want := codes.OK
+				if n == foundrymodel.FoundryWorkflowsMax && !local {
+					want = codes.FailedPrecondition
+				}
+				if status.Code(err) != want {
+					t.Fatalf("local %t, use case %d: %v", local, n+1, err)
+				}
+			}
 		}
 	})
 	t.Run("says why the store refused it", func(t *testing.T) {

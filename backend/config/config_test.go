@@ -1630,3 +1630,8 @@ func TestSetAllowances(t *testing.T) {
 		t.Fatalf("SetAllowances = %+v", got)
 	}
 }
+
+func ExampleHost_Hold() {
+	fmt.Println(Host{}.Hold(20) == 20, Host{Local: true}.Hold(20) == model.NoCap)
+	// Output: true true
+}

@@ -155,7 +155,7 @@ func (s *Service) automationSuggestionSetup(ctx context.Context, ws, ontologyID,
 // with its questions, where one can run, and returns its row; nil, with no
 // error, where none can: Founder is off, the workspace's AI setting
 // can't be used (no provider, its own provider off Pro, or unreadable), or
-// it queued suggest.PerHour this hour.
+// it queued suggest.PerHour this hour (hosted: config.Host.Hold).
 func (s *Service) queueAutomationSuggestions(ctx context.Context, ws, ontologyID, versionID string, questions []string) (
 	*foundrymodel.FoundryAutomationSuggestions, error) {
 	if !s.deps.Cfg.Foundry.Agent.Enabled {
@@ -165,7 +165,8 @@ func (s *Service) queueAutomationSuggestions(ctx context.Context, ws, ontologyID
 		log.From(ctx).Debug("automation suggestions: no model to write them", "workspace", ws, "err", err)
 		return nil, nil
 	}
-	row, err := s.deps.DB.QueueFoundryAutomationSuggestions(ctx, ws, ontologyID, versionID, questions, suggest.PerHour, suggest.RetryAfter)
+	row, err := s.deps.DB.QueueFoundryAutomationSuggestions(ctx, ws, ontologyID, versionID, questions,
+		s.deps.Cfg.Host.Hold(suggest.PerHour), suggest.RetryAfter)
 	switch {
 	case errors.Is(err, foundrystore.ErrLimitExceeded):
 		return nil, nil

@@ -58,11 +58,11 @@ FROM foundry_automation_suggestions WHERE ontology_id=? AND version_id=?`, ontol
 //   - else the row is made, or the failed one reset, queued with no
 //     attempts, and the queue is entered in the ledger.
 func (s *mysqlDB) QueueFoundryAutomationSuggestions(ctx context.Context, workspaceID, ontologyID, versionID string, questions []string,
-	perHour int, retryAfter time.Duration) (*model.FoundryAutomationSuggestions, error) {
+	perHour model.Cap, retryAfter time.Duration) (*model.FoundryAutomationSuggestions, error) {
 	switch {
 	case workspaceID == "" || ontologyID == "" || versionID == "":
 		return nil, fmt.Errorf("automation suggestions are queued for a workspace's ontology version")
-	case perHour < 1 || retryAfter <= 0:
+	case !perHour.Allows(1) || retryAfter <= 0:
 		return nil, fmt.Errorf("automation suggestions' limits must be positive")
 	}
 	if questions == nil {
@@ -89,12 +89,12 @@ FROM foundry_automation_suggestions WHERE ontology_id=? AND version_id=? FOR UPD
 			out, err = tx.GetFoundryAutomationSuggestions(ctx, ontologyID, versionID)
 			return err
 		}
-		var lastHour int
+		var lastHour int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_automation_suggestion_ledger
 WHERE workspace_id=? AND kind='queued' AND at >= NOW(6) - INTERVAL 1 HOUR`, workspaceID).Scan(&lastHour); err != nil {
 			return err
 		}
-		if lastHour >= perHour {
+		if !perHour.Allows(lastHour + 1) {
 			return ErrLimitExceeded
 		}
 		if exists {

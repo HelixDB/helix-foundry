@@ -26,6 +26,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/onboarding/sample"
 	"github.com/helixdb/helix-foundry/backend/ontology/drafting"
+	"github.com/helixdb/helix-foundry/backend/ontology/draftplan"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -364,21 +365,24 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 	})
 	// A workspace may hold more sets than one draft reads, from its
 	// ontologies' sets before release 1; a generation picks at most 20.
-	t.Run("reads at most maxDocumentSets sets", func(t *testing.T) {
+	t.Run("reads at most 20 sets, on an install too", func(t *testing.T) {
 		s, store := generationService(t, 50)
 		var all []string
-		for i := range maxDocumentSets + 1 {
+		for i := range draftplan.MaxDocumentSets + 1 {
 			id := fmt.Sprintf("set-%02d", i)
 			store.sets = append(store.sets, &foundrymodel.FoundryDocumentSet{ID: id, WorkspaceID: "ws-1", Name: id})
 			all = append(all, id)
 		}
-		_, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", DocumentSetIds: all})
-		if status.Code(err) != codes.InvalidArgument || len(store.generations) != 0 {
-			t.Fatalf("%d sets: %v", len(all), err)
+		for _, local := range []bool{true, false} {
+			s.deps.Cfg.Host.Local = local
+			_, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", DocumentSetIds: all})
+			if status.Code(err) != codes.InvalidArgument || len(store.generations) != 0 {
+				t.Fatalf("%d sets, local %t: %v", len(all), local, err)
+			}
 		}
 		if _, err := generate(s, &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1",
-			DocumentSetIds: append(all[:maxDocumentSets:maxDocumentSets], all[0])}); err != nil {
-			t.Fatalf("%d sets, one twice: %v", maxDocumentSets, err)
+			DocumentSetIds: append(all[:draftplan.MaxDocumentSets:draftplan.MaxDocumentSets], all[0])}); err != nil {
+			t.Fatalf("%d sets, one twice: %v", draftplan.MaxDocumentSets, err)
 		}
 	})
 	t.Run("fails when the sets can't be read", func(t *testing.T) {
@@ -1104,10 +1108,10 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 		}
 	})
 	// A source's set is one of the sets a generation reads.
-	t.Run("counts an extracted source's set toward maxDocumentSets", func(t *testing.T) {
+	t.Run("counts an extracted source's set toward the 20", func(t *testing.T) {
 		s, store := sourced(t, 50)
 		var chosen []string
-		for i := range maxDocumentSets - 1 {
+		for i := range draftplan.MaxDocumentSets - 1 {
 			id := fmt.Sprintf("set-%02d", i)
 			store.sets = append(store.sets, &foundrymodel.FoundryDocumentSet{ID: id, WorkspaceID: "ws-1", Name: id})
 			chosen = append(chosen, id)
@@ -1122,7 +1126,7 @@ func TestGenerateOntologyEventSources(t *testing.T) {
 			EventSources: picks[:1]}); err != nil {
 			t.Fatalf("%d sets and one source: %v", len(chosen), err)
 		}
-		if got := store.generations[0].Input.DocumentSetIDs; len(got) != maxDocumentSets || !slices.Contains(got, "set-ev-1") {
+		if got := store.generations[0].Input.DocumentSetIDs; len(got) != draftplan.MaxDocumentSets || !slices.Contains(got, "set-ev-1") {
 			t.Fatalf("sets = %v", got)
 		}
 	})

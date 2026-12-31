@@ -26,18 +26,20 @@ import (
 const (
 	maxDocumentSetNameChars        = 120
 	maxDocumentSetDescriptionChars = 1000
-	// maxDocumentSets bounds the live sets a create may bring a workspace to:
-	// a generation gives the agent each set it picks as a source with up to
-	// engine.MaxSetDocuments documents. A workspace whose ontologies'
-	// sets became its own may hold more; it can't create another then.
+	// maxDocumentSets bounds the live sets a create may bring a hosted
+	// workspace to (config.Host.Hold), so one generation can read them all: a
+	// self-hosted install's may hold more, of which a generation picks up to
+	// draftplan.MaxDocumentSets. A workspace whose ontologies' sets became its
+	// own may hold more too; it can't create another then.
 	maxDocumentSets = draftplan.MaxDocumentSets
 )
 
 // CreateFoundryDocumentSet adds a named set to the workspace, a folder of
 // the Data tree for documents read together (contracts, say, apart from
 // everything else). Names are unique among the workspace's live sets, case
-// and accents aside: AlreadyExists otherwise. A workspace creates up to
-// maxDocumentSets. The ontology-scoped alias makes the same workspace set.
+// and accents aside: AlreadyExists otherwise. A hosted workspace
+// creates up to maxDocumentSets. The ontology-scoped alias makes the same
+// workspace set.
 func (s *Service) CreateFoundryDocumentSet(ctx context.Context, req *foundryv1.CreateFoundryDocumentSetRequest) (*foundryv1.FoundryDocumentSetResponse, error) {
 	return s.createFoundryDocumentSet(ctx, "", req)
 }
@@ -59,7 +61,7 @@ func (s *Service) createFoundryDocumentSet(ctx context.Context, ontologyID strin
 	if userID := actor(ctx).UserID; userID != "" {
 		set.CreatedByUserID = &userID
 	}
-	switch err := s.deps.DB.CreateFoundryDocumentSet(ctx, set, maxDocumentSets); {
+	switch err := s.deps.DB.CreateFoundryDocumentSet(ctx, set, s.deps.Cfg.Host.Hold(maxDocumentSets)); {
 	case errors.Is(err, foundrystore.ErrConflict):
 		return nil, status.Errorf(codes.AlreadyExists, "the workspace already has a document set named %q", name)
 	case errors.Is(err, foundrystore.ErrLimitExceeded):

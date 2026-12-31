@@ -245,6 +245,7 @@ func TestGetFoundryUsage(t *testing.T) {
 	// reads 0: never the -1 the configuration writes.
 	t.Run("leaves out the caps an install doesn't have", func(t *testing.T) {
 		svc := usageService(&usageStore{loads: 5_000_000})
+		svc.deps.Cfg.Host.Local = true
 		cfg := &svc.deps.Cfg.Foundry
 		cfg.Graph.MonthlyUSD, cfg.Ask.MonthlyUSD, cfg.Workflows.Assess.MonthlyUSD, cfg.Reviews.Advise.MonthlyUSD = -1, -1, -1, -1
 		cfg.Documents.DeepRead.Enabled, cfg.Documents.DeepRead.MonthlyUSD = true, -1
@@ -264,7 +265,7 @@ func TestGetFoundryUsage(t *testing.T) {
 			}
 		}
 		if l := out.GetLimits(); l.GetGranteeQuestionsMonthlyUsdMicros() != 0 || l.GetQuestionsPerHour() != 0 || l.GetGranteeQuestionsPerHour() != 0 ||
-			l.GetUploadedDocuments() != 0 || l.GetGenerationsPerHour() != 0 || l.GetGenerationTables() != 0 {
+			l.GetUploadedDocuments() != 0 || l.GetDocumentSets() != 0 || l.GetGenerationsPerHour() != 0 || l.GetGenerationTables() != 0 {
 			t.Fatalf("limits = %v", l)
 		}
 	})

@@ -65,9 +65,9 @@ func workflowAutomation(automationID sql.NullString, name string, live bool) *mo
 
 // CreateFoundryWorkflow stores w under its ontology's lock, so a deletion of
 // the ontology can't leave it behind: ErrNotFound when the ontology is
-// deleted or absent, ErrLimitExceeded at model.FoundryWorkflowsMax, and
-// ErrConflict when the ontology has a workflow with w's client token.
-func (s *mysqlDB) CreateFoundryWorkflow(ctx context.Context, w *model.FoundryWorkflow) error {
+// deleted or absent, ErrLimitExceeded when it has max workflows, and
+// ErrConflict when it has a workflow with w's client token.
+func (s *mysqlDB) CreateFoundryWorkflow(ctx context.Context, w *model.FoundryWorkflow, max model.Cap) error {
 	switch {
 	case w.ID == "" || w.WorkspaceID == "" || w.OntologyID == "" || w.ClientToken == "" || w.CreatedByUserID == "":
 		return fmt.Errorf("foundry workflow is missing an id")
@@ -78,11 +78,11 @@ func (s *mysqlDB) CreateFoundryWorkflow(ctx context.Context, w *model.FoundryWor
 		if _, err := tx.lockLiveFoundryOntology(ctx, w.WorkspaceID, w.OntologyID); err != nil {
 			return err
 		}
-		var n int
+		var n int64
 		if err := tx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_workflows WHERE ontology_id=?`, w.OntologyID).Scan(&n); err != nil {
 			return err
 		}
-		if n >= model.FoundryWorkflowsMax {
+		if !max.Allows(n + 1) {
 			return ErrLimitExceeded
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_workflows

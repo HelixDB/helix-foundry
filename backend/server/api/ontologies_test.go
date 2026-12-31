@@ -141,14 +141,14 @@ func (s *foundryStore) named(workspaceID, name, except string) bool {
 	return false
 }
 
-func (s *foundryStore) CreateFoundryDocumentSet(ctx context.Context, set *foundrymodel.FoundryDocumentSet, max int) error {
+func (s *foundryStore) CreateFoundryDocumentSet(ctx context.Context, set *foundrymodel.FoundryDocumentSet, max foundrymodel.Cap) error {
 	if set.WorkspaceID != "ws-1" && set.WorkspaceID != "ws-2" {
 		return foundrystore.ErrNotFound
 	}
 	sets, _ := s.ListFoundryDocumentSets(ctx, set.WorkspaceID)
 	sets = slices.DeleteFunc(sets, func(set *foundrymodel.FoundryDocumentSet) bool { return set.Owner != nil })
 	switch {
-	case len(sets) >= max:
+	case !max.Allows(int64(len(sets)) + 1):
 		return foundrystore.ErrLimitExceeded
 	case s.named(set.WorkspaceID, set.Name, ""):
 		return foundrystore.ErrConflict

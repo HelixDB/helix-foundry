@@ -259,6 +259,40 @@ func TestFoundryDocumentsWithNoCap(t *testing.T) {
 	assert.EqualValues(t, 1_000_000_000_000, spent.SpentMicros)
 }
 
+// What hosted holds to a constant (config.Host.Hold) an install doesn't:
+// each past its hosted number.
+func TestFoundryConstantsWithNoCap(t *testing.T) {
+	ctx := context.Background()
+	f := newFoundryFixture(t, "NCK")
+	ws := f.ontology.WorkspaceID
+	for n := range 25 {
+		require.NoError(t, f.db.CreateFoundryDocumentSet(ctx, f.documentSet(fmt.Sprintf("NCK%02dx", n)), model.NoCap), "set %d", n)
+	}
+	require.ErrorIs(t, f.db.CreateFoundryDocumentSet(ctx, f.documentSet("NCK-over"), 25), store.ErrLimitExceeded)
+
+	for n := range 25 {
+		d := newDashboard(ws, 1000+n, dashAda)
+		require.NoError(t, f.db.CreateFoundryDashboard(ctx, d, model.NoCap), "dashboard %d", n)
+		require.NoError(t, f.db.SetFoundryDashboardPinned(ctx, ws, d.ID, dashAda, 1, true, model.NoCap), "pin %d", n)
+	}
+	assert.Equal(t, model.FoundryDashboardLimit, dashboardRefusal(t, f.db.CreateFoundryDashboard(ctx, newDashboard(ws, 1025, dashAda), 25)))
+
+	for n := range 55 {
+		_, err := f.db.CreateFoundryAgentThreadGroup(ctx, &model.FoundryAgentThreadGroup{ID: id26(fmt.Sprintf("NCKG-%02dx", n)), WorkspaceID: ws,
+			UserID: dashAda, Name: fmt.Sprintf("Group %d", n)}, model.NoCap)
+		require.NoError(t, err, "group %d", n)
+	}
+	_, err := f.db.CreateFoundryAgentThreadGroup(ctx, &model.FoundryAgentThreadGroup{ID: id26("NCKG-over"), WorkspaceID: ws, UserID: dashAda, Name: "Over"}, 55)
+	require.ErrorIs(t, err, store.ErrLimitExceeded)
+
+	for n := range 25 {
+		_, err := f.db.QueueFoundryAutomationSuggestions(ctx, ws, f.ontology.ID, id26(fmt.Sprintf("NCKV-%02dx", n)), nil, model.NoCap, time.Hour)
+		require.NoError(t, err, "suggestions %d", n)
+	}
+	_, err = f.db.QueueFoundryAutomationSuggestions(ctx, ws, f.ontology.ID, id26("NCKV-over"), nil, 25, time.Hour)
+	require.ErrorIs(t, err, store.ErrLimitExceeded)
+}
+
 func TestFoundryGenerationsAndAISavesWithNoCap(t *testing.T) {
 	ctx := context.Background()
 	db := newTestStore(t)

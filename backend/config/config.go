@@ -67,6 +67,16 @@ type Host struct {
 // one value, so they never disagree.
 func (h Host) SendsMail() bool { return !h.Local || h.LocalMail }
 
+// Hold is a cap Foundry holds as a constant, of n (a workspace's document
+// sets, say): n hosted, and none on a standalone install, whose owner
+// answers for it.
+func (h Host) Hold(n int64) model.Cap {
+	if h.Local {
+		return model.NoCap
+	}
+	return model.Cap(n)
+}
+
 // LiveAIReport is what testing a default model provider found, as the ai
 // package's ProbeReport writes it in JSON: empty until a test ends, then
 // replaced by Store, and every reader sees the new one.

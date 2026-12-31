@@ -594,7 +594,7 @@ type Store interface {
 	ChargeFoundryReviewAdvice(ctx context.Context, workspaceID string, usdMicros int64) error
 	DrawFoundryHeldClaim(ctx context.Context, loadID string, seq, band int) (bool, error)
 	InsertFoundryReviewQuoteDraw(ctx context.Context, d model.FoundryReviewDraw) error
-	CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max int) error
+	CreateFoundryDocumentSet(ctx context.Context, set *model.FoundryDocumentSet, max model.Cap) error
 	UpdateFoundryDocumentSet(ctx context.Context, workspaceID, id string, update model.FoundryDocumentSetUpdate) error
 	DeleteFoundryDocumentSet(ctx context.Context, workspaceID, id string) error
 	CreateFoundryDocument(ctx context.Context, d *model.FoundryDocument, limit model.FoundryDocumentCap) (*model.FoundryDocument, bool, error)
@@ -720,7 +720,7 @@ type Store interface {
 	PublishFoundryHealRun(ctx context.Context, p model.FoundryHealPublish) error
 
 	// Foundry workflows (foundry_workflows.go)
-	CreateFoundryWorkflow(ctx context.Context, w *model.FoundryWorkflow) error
+	CreateFoundryWorkflow(ctx context.Context, w *model.FoundryWorkflow, max model.Cap) error
 	DeleteFoundryWorkflow(ctx context.Context, ontologyID, id string) error
 	StartFoundryWorkflowRun(ctx context.Context, r *model.FoundryWorkflowRun) error
 	FinishFoundryWorkflowRun(ctx context.Context, id string, input *string, output string, assess bool) error
@@ -731,7 +731,7 @@ type Store interface {
 	FinishFoundryWorkflowRunAssessment(ctx context.Context, runID, owner string, o model.FoundryWorkflowAssessmentOutcome) error
 	// Automations' workflows: Foundry's own, made and run as automations use
 	// ontologies (foundry_automation_workflows.go)
-	EnsureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, ontologyID string) (*model.FoundryWorkflow, error)
+	EnsureFoundryAutomationWorkflow(ctx context.Context, workspaceID, automationID, ontologyID string, max model.Cap) (*model.FoundryWorkflow, error)
 	StartFoundryAutomationWorkflowRun(ctx context.Context, start model.FoundryAutomationWorkflowStart) (*model.FoundryWorkflowRun, error)
 
 	// The Assistant: a person's sends and clicks, and the
@@ -744,7 +744,7 @@ type Store interface {
 	// How a person keeps their threads: pins, groups, settle marks and
 	// auto-settle (foundry_agent_organize.go)
 	UpdateFoundryAgentThread(ctx context.Context, workspaceID, userID, id string, change model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error)
-	CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit int) (*model.FoundryAgentThreadGroup, error)
+	CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit model.Cap) (*model.FoundryAgentThreadGroup, error)
 	RenameFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id, name string) (*model.FoundryAgentThreadGroup, error)
 	DeleteFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id string) error
 	SetFoundryAgentThreadAutoSettle(ctx context.Context, workspaceID, userID string, setting model.FoundryThreadAutoSettle) error
@@ -876,10 +876,10 @@ type Store interface {
 	FlipSlackAppConnector(ctx context.Context, workspaceID, connectorID string, staged, flipped json.RawMessage, sealed []byte, keyID string) error
 
 	// Dashboards and their public snapshots (foundry_dashboards.go)
-	CreateFoundryDashboard(ctx context.Context, d *model.FoundryDashboard, max int) error
+	CreateFoundryDashboard(ctx context.Context, d *model.FoundryDashboard, max model.Cap) error
 	UpdateFoundryDashboard(ctx context.Context, workspaceID, id string, editor model.FoundryDashboardEditor, expected int64,
 		u model.FoundryDashboardUpdate) error
-	SetFoundryDashboardPinned(ctx context.Context, workspaceID, id, userID string, expected int64, pinned bool, maxPinned int) error
+	SetFoundryDashboardPinned(ctx context.Context, workspaceID, id, userID string, expected int64, pinned bool, maxPinned model.Cap) error
 	DeleteFoundryDashboard(ctx context.Context, workspaceID, id string, editor model.FoundryDashboardEditor) error
 	PublishFoundryDashboard(ctx context.Context, share *model.FoundryDashboardShare, expiry model.FoundryDashboardLinkExpiry) (
 		*model.FoundryDashboardShare, error)
@@ -925,7 +925,7 @@ type Store interface {
 
 	// Suggestions for a new automation: queued by reads, written by the
 	// Assistant's worker under a lease.
-	QueueFoundryAutomationSuggestions(ctx context.Context, workspaceID, ontologyID, versionID string, questions []string, perHour int,
+	QueueFoundryAutomationSuggestions(ctx context.Context, workspaceID, ontologyID, versionID string, questions []string, perHour model.Cap,
 		retryAfter time.Duration) (*model.FoundryAutomationSuggestions, error)
 	ClaimFoundryAutomationSuggestions(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryAutomationSuggestions, error)
 	RenewFoundryAutomationSuggestionsLease(ctx context.Context, ontologyID, versionID, workerID string, lease time.Duration) error

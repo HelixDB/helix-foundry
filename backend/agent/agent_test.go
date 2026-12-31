@@ -1031,6 +1031,7 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Agent
 	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
+		MaxWorkflows: model.FoundryWorkflowsMax,
 		Models: func(r ai.Resolved, c *ai.Catalog, pick llm.Pick) (llm.Binding, error) {
 			h.picks = append(h.picks, pick)
 			if _, err := llm.Offered(r, c, pick); err != nil {

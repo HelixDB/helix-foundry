@@ -143,9 +143,12 @@ type Runner struct {
 	// SlackSearch searches Slack as a person who connected their Slack
 	// account (toolSlackSearch); nil while foundry.slack.user_search is off.
 	SlackSearch SlackSearch
-	Cfg         config.AssistantConfig
-	WorkerID    string
-	Now         func() time.Time
+	// MaxWorkflows is how many use cases an ontology holds, those of the
+	// automations whose steps this runs among them.
+	MaxWorkflows model.Cap
+	Cfg          config.AssistantConfig
+	WorkerID     string
+	Now          func() time.Time
 }
 
 // Failure is why an attempt didn't end its turn, worded for the person:
@@ -570,7 +573,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, maxOutput: bound.MaxOutput,
 		started: r.Now(), out: out, asked: turn.Asked != nil, slackSearch: offeredSlackSearch(ctx, r.SlackSearch, r.DB, turn)}
 	if step != nil {
-		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec)
+		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec, r.MaxWorkflows)
 	}
 	client, offered, err := serve(session, reach.tools(), func(server *mcp.Server) {
 		t.reportTool(server)

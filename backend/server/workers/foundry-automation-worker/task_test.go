@@ -984,6 +984,7 @@ func TestNewNeedsItsPartsWhileOn(t *testing.T) {
 	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
 	require.NoError(t, err)
 	assert.False(t, task.email, "an install sends no email")
+	assert.Equal(t, model.NoCap, task.maxWorkflows, "and holds any number of use cases")
 	cfg.Host.LocalMail = true
 	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
 	require.NoError(t, err)
@@ -992,6 +993,7 @@ func TestNewNeedsItsPartsWhileOn(t *testing.T) {
 	task, err = New(Deps{Cfg: &cfg, DB: struct{ foundrystore.Unimplemented }{}, Sessions: &sessions{}})
 	require.NoError(t, err)
 	assert.True(t, task.email, "hosted, the host sends mail")
+	assert.EqualValues(t, model.FoundryWorkflowsMax, task.maxWorkflows)
 }
 
 func TestSentence(t *testing.T) {

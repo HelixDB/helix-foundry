@@ -1985,6 +1985,10 @@ func TestFoundryTeams(t *testing.T) {
 	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "One more"}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("past the cap: %v", err)
 	}
+	s.deps.Cfg.Host.Local = true
+	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "One more"}); err != nil {
+		t.Fatalf("a self-hosted install has no such limit: %v", err)
+	}
 	s.deps.People = nil
 	if _, err := s.CreateFoundryTeam(ctx, &foundryv1.CreateFoundryTeamRequest{WorkspaceId: "ws-1", Name: "Y", MemberUserIds: []string{"ada"}}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("an install has no members: %v", err)

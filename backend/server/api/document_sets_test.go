@@ -206,6 +206,10 @@ func TestFoundryDocumentSetRPCs(t *testing.T) {
 		if _, err := createSet(s, "One more", ""); status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("past the cap: %v", err)
 		}
+		s.deps.Cfg.Host.Local = true
+		if _, err := createSet(s, "One more", ""); err != nil {
+			t.Fatalf("a self-hosted install has no such limit: %v", err)
+		}
 	})
 
 	// A set holding a document stays; once empty it goes, and its name is free.
