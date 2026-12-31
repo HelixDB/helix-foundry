@@ -275,6 +275,22 @@ func TestRevisionScope(t *testing.T) {
 	}
 }
 
+// A removal of a mapping and what goes with it reaches the agent as it was
+// asked, with no table's columns, which only a mapping put needs.
+func TestReviseSendsRemovalsAsTheyCame(t *testing.T) {
+	f, task, q := newRevisionFixture(t)
+	change := model.OntologyEdits{model.OntologyRemove{ItemID: "mapping.invoices"}, model.OntologyRemove{ItemID: "type.Invoice"},
+		model.OntologyRemove{ItemID: "link.billed_to"}, model.OntologyRemove{ItemID: "cq.CQ2"}}
+	q.pending[0].Input.Revise.Change = change
+	task.process(context.Background(), q.pending[0])
+	if v := q.outcomes["revise"].Result; v == nil {
+		t.Fatalf("outcome = %+v", q.outcomes["revise"])
+	}
+	if !reflectEqual(f.request.Change, change) || f.request.Columns != nil {
+		t.Fatalf("request = %+v", f.request)
+	}
+}
+
 func TestReviseWorker(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -40,8 +40,8 @@ import * as splitModel from "@/web/areas/ontology/split-model";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.50.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs, routes a question through them, drafts and plans them one at a time and moves a load to a version in place", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.50.0 sha256:8713bf988ad569aa");
+  it("is 4.51.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone, declares subgraphs, routes a question through them, drafts and plans them one at a time, moves a load to a version in place and takes mappings, types and links out", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.51.0 sha256:6a7444641bd065e4");
   });
 
   it("takes a question's scope as route, only or all, and refuses any other", () => {
@@ -364,7 +364,12 @@ describe("the mock's Revise results", () => {
           reviseDefinition(
             definition,
             [
-              { remove: { itemId: "link.billed_to" } },
+              {
+                put: {
+                  itemId: "link.billed_to",
+                  toml: '[links.billed_to]\nfrom = "Invoice"\nto = "Contract"',
+                },
+              },
               { remove: { itemId: "subgraph.core" } },
             ],
             "none",

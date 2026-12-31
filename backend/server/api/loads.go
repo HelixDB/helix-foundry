@@ -251,7 +251,32 @@ func (s *Service) GetFoundryLoad(ctx context.Context, req *foundryv1.GetFoundryL
 	if resp.Load.Connectors, err = s.foundryLoadConnectors(ctx, o.WorkspaceID, resp.Load.GetSources()); err != nil {
 		return nil, err
 	}
+	// A load's ingest report is its newest load job's: one that continues the
+	// load carries on the report of the job it goes on from. Its reasons quote
+	// rows, which only a caller who may query the load reads.
+	switch job, err := s.deps.DB.GetFoundryLoadJob(ctx, o.ID, resp.Load.GetId()); {
+	case errors.Is(err, foundrystore.ErrNotFound):
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "get load job: %v", err)
+	default:
+		resp.Load.RowsLeftOut = foundryRowsLeftOutToProto(engine.LoadRowsLeftOut(job.Report), loadEvidence(ctx, o))
+	}
 	return resp, nil
+}
+
+func foundryRowsLeftOutToProto(left *engine.RowsLeftOut, reasons bool) *foundryv1.FoundryLoadRowsLeftOut {
+	if left == nil {
+		return nil
+	}
+	out := &foundryv1.FoundryLoadRowsLeftOut{Count: left.Count}
+	for _, m := range left.Mappings {
+		pm := &foundryv1.FoundryMappingRowsLeftOut{Mapping: m.Mapping, Count: m.Count}
+		if reasons {
+			pm.Examples = m.Examples
+		}
+		out.Mappings = append(out.Mappings, pm)
+	}
+	return out
 }
 
 // granteeFoundryLoad is the load a grantee reads, as it may see it: which
