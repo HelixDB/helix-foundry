@@ -1014,6 +1014,10 @@ foundry:
     # SiteURL is the Foundry site's origin, whose /gmail/connected Google
     # returns a sign-in to.
     site_url: ""
+    # Send lets Founder draft emails for those people, and each of them send
+    # one from its card: Google asks them for permission to send (the scope
+    # gmail.compose, which the OAuth client must list) at their first.
+    send: false
 
   onboarding:
     research:

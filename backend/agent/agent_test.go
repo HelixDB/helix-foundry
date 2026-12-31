@@ -117,11 +117,17 @@ type memStore struct {
 	// crash stops a worker at one of crashes, once.
 	approvals map[string]*model.GmailApproval
 	crash     crashAt
+	// drafts are the emails drafted in the threads, and draftErr fails every
+	// write of one.
+	drafts   []*model.GmailDraft
+	draftErr error
+	// dying is a worker that stops before it keeps what its tools returned.
+	dying bool
 }
 
 // crashAt is where a worker stops around what Google asks: before or after
 // the store wrote it down, or handed the answers over, or once it kept the
-// turn's last words.
+// turn's last words; or around a draft's row.
 type crashAt string
 
 const (
@@ -130,6 +136,9 @@ const (
 	beforeTake crashAt = "before the answers are taken"
 	afterTake  crashAt = "after the answers are taken"
 	afterWords crashAt = "after the last words are kept"
+
+	beforeDraft crashAt = "before the draft is written"
+	afterDraft  crashAt = "after the draft is written"
 )
 
 var errCrashed = errors.New("the worker stopped")
@@ -199,6 +208,84 @@ func (s *memStore) TakeFoundryGmailApproval(ctx context.Context, turnID, _ strin
 		return nil, errCrashed
 	}
 	return taken, nil
+}
+
+func (s *memStore) CreateFoundryGmailDraft(_ context.Context, _ string, w model.GmailDraftWrite) (*model.GmailDraft, error) {
+	return s.writeDraft(w, func(turn *model.FoundryAgentTurn) (*model.GmailDraft, error) {
+		open := 0
+		for _, d := range s.drafts {
+			switch {
+			case d.ID == w.ID:
+				return nil, foundrystore.ErrGmailDraftWritten
+			case d.ThreadID == turn.ThreadID && d.Status != model.GmailDraftSent && d.Status != model.GmailDraftDone:
+				open++
+			}
+		}
+		if open >= model.GmailDraftsOpen {
+			return nil, foundrystore.ErrGmailDraftsOpen
+		}
+		email, err := w.Email(nil)
+		if err != nil {
+			return nil, err
+		}
+		d := &model.GmailDraft{ID: w.ID, WorkspaceID: turn.WorkspaceID, ThreadID: turn.ThreadID, TurnID: turn.ID, UserID: turn.Principal.Access().ID,
+			AccountID: w.AccountID, Status: model.GmailDraftOpen, Revision: 1, Email: email}
+		s.drafts = append(s.drafts, d)
+		return d, nil
+	})
+}
+
+func (s *memStore) RedraftFoundryGmailDraft(_ context.Context, _ string, w model.GmailDraftWrite) (*model.GmailDraft, error) {
+	return s.writeDraft(w, func(turn *model.FoundryAgentTurn) (*model.GmailDraft, error) {
+		at := slices.IndexFunc(s.drafts, func(d *model.GmailDraft) bool { return d.ID == w.ID && d.ThreadID == turn.ThreadID })
+		if at < 0 || s.drafts[at].Status != model.GmailDraftOpen && s.drafts[at].Status != model.GmailDraftAsking {
+			return nil, foundrystore.ErrGmailDraftClosed
+		}
+		d := s.drafts[at]
+		if d.TurnID == turn.ID {
+			return nil, foundrystore.ErrGmailDraftWritten
+		}
+		email, err := w.Email(d)
+		if err != nil {
+			return nil, err
+		}
+		d.Email, d.TurnID, d.Status, d.GoogleID, d.Question, d.Refusal = email, turn.ID, model.GmailDraftOpen, "", nil, ""
+		d.Revision++
+		return d, nil
+	})
+}
+
+// writeDraft runs write as the store does, for a turn the test runs.
+func (s *memStore) writeDraft(w model.GmailDraftWrite, write func(*model.FoundryAgentTurn) (*model.GmailDraft, error)) (*model.GmailDraft, error) {
+	if s.crashes(beforeDraft) {
+		s.dying = true
+		return nil, errCrashed
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := slices.IndexFunc(s.turns, func(t *model.FoundryAgentTurn) bool { return t.ID == w.TurnID })
+	if s.lost || at < 0 {
+		return nil, foundrystore.ErrNotFound
+	}
+	if s.draftErr != nil {
+		return nil, s.draftErr
+	}
+	d, err := write(s.turns[at])
+	s.dying = err == nil && s.crashes(afterDraft)
+	return d, err
+}
+
+func (s *memStore) ListFoundryGmailDrafts(_ context.Context, threadID string) ([]*model.GmailDraft, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*model.GmailDraft
+	for _, d := range s.drafts {
+		if d.ThreadID == threadID {
+			held := *d
+			out = append(out, &held)
+		}
+	}
+	return out, nil
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -474,6 +561,10 @@ func (s *memStore) AppendFoundryAgentMessages(_ context.Context, _, _ string, me
 	defer s.mu.Unlock()
 	if s.lost {
 		return foundrystore.ErrNotFound
+	}
+	if s.dying {
+		s.dying = false
+		return errCrashed
 	}
 	for _, m := range messages {
 		m.Seq = len(s.messages) + 1
@@ -1587,7 +1678,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-29", PromptVersion)
+	assert.Equal(t, "assistant-30", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {

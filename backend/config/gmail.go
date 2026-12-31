@@ -19,6 +19,10 @@ type GmailConfig struct {
 	// SiteURL is the Foundry site's origin, whose /gmail/connected Google
 	// returns a sign-in to.
 	SiteURL string `koanf:"site_url"`
+	// Send lets Founder draft emails for those people, and each of them send
+	// one from its card: Google asks them for permission to send (the scope
+	// gmail.compose, which the OAuth client must list) at their first.
+	Send bool `koanf:"send"`
 }
 
 // Offered reports whether workspaceID's people may connect their Gmail and
@@ -27,6 +31,9 @@ type GmailConfig struct {
 func (g GmailConfig) Offered(workspaceID string) bool {
 	return slices.Contains(g.Workspaces, workspaceID)
 }
+
+// Sends reports whether workspaceID's people may send what Founder drafts.
+func (g GmailConfig) Sends(workspaceID string) bool { return g.Send && g.Offered(workspaceID) }
 
 // On reports whether any workspace is offered Gmail, so the API and the
 // agent worker need what reading it takes.

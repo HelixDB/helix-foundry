@@ -1529,6 +1529,13 @@ func TestGmail(t *testing.T) {
 		t.Fatalf("Gmail is offered by default: %+v", g)
 	}
 	on := gmailOn()
+	if g := on.Foundry.Gmail; g.Sends("ws1") {
+		t.Fatalf("sending is on by default: %+v", g)
+	}
+	sends := on.Foundry.Gmail
+	if sends.Send = true; !sends.Sends("ws1") || sends.Sends("ws2") {
+		t.Fatalf("sending is offered beyond the list, or not at all: %+v", sends)
+	}
 	if g := on.Foundry.Gmail; !g.On() || !g.Offered("ws1") || g.Offered("ws2") || g.Offered("*") {
 		t.Fatalf("offered beyond the list: %+v", g)
 	}
