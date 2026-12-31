@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { APP_ORIGIN, expect, mock, signIn, test } from "./support/mock";
 
 // A person's own Gmail for Founder (Connectors › Gmail, /gmail/connected)
@@ -10,7 +10,9 @@ import { APP_ORIGIN, expect, mock, signIn, test } from "./support/mock";
 // not ticked and an admin's block are said in fixed words. A restricted
 // member connects theirs. The page isn't there while Gmail is off, and says
 // why on the workspace's own AI provider. Their address is only ever shown
-// to them: no request the app makes carries it.
+// to them: no request the app makes carries it. Where Google asks before a
+// read, its question is a card they answer there: nothing is chosen for them,
+// Founder's own words wait meanwhile, and only the thread's read holds it.
 
 const panelOf = (page: Page, title: string) =>
   page
@@ -379,4 +381,252 @@ test("isn't there while off, and says why on the workspace's own AI provider", a
     0,
   );
   await shots(page, "own-provider", info.project.outputDir);
+});
+
+/** Connects Ada's Gmail with Google asking before each outside read, and opens Founder's page. */
+async function askingFirst(
+  page: Page,
+  knobs: Parameters<typeof mock.configure>[0] = {},
+) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mock.configure({
+    gmail: true,
+    gmailNeedsApproval: true,
+    agentStepMs: 50,
+    agentDeltaMs: 5,
+    ...knobs,
+  });
+  await signIn(page);
+  await toGoogle(page);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(panelOf(page, "Connected")).toBeVisible();
+  await page.goto("/ask/ont_acme_contracts");
+}
+const cardOf = (page: Page) =>
+  page.getByRole("region", { name: "Google’s question" });
+const sendOf = (page: Page) =>
+  cardOf(page).getByRole("button", { name: "Send to Google" });
+async function say(page: Page, text: string) {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+}
+/** Chooses `label` for the `i`th question. */
+const choose = (page: Page, label: string, i = 0) =>
+  cardOf(page)
+    .getByRole("radiogroup")
+    .nth(i)
+    .getByRole("radio", { name: label })
+    .click();
+const RENEWAL = "Search my email for the renewal",
+  REPLY = /the supplier keeps last year’s price on the renewal/;
+
+test("Google asks before Founder reads outside mail, and the person answers it there", async ({
+  page,
+}, info) => {
+  const dir = info.project.outputDir;
+  await askingFirst(page, { gmailUrges: true });
+  // What each answer of the app's own holds, and what it sends.
+  const held: string[] = [],
+    sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes("/agent/turns"))
+      sent.push(r.postData() ?? "");
+  });
+  page.on("response", async (r) => {
+    if (!r.url().includes("/papi/")) return;
+    const body = await r.text().catch(() => "");
+    if (body.includes("Renewal quote")) held.push(new URL(r.url()).pathname);
+  });
+  await say(page, RENEWAL);
+
+  const card = cardOf(page),
+    search = card.getByRole("radiogroup", { name: "Search your email" });
+  await expect(search).toHaveAccessibleDescription(
+    /From Google\. It may include words from the email\..*Renewal quote, second draft.*Allow Helix Foundry to use search_threads\?/s,
+  );
+  await expect(search.getByRole("radio")).toHaveCount(3);
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(card.locator(":focus")).toHaveCount(0);
+  await expect(sendOf(page)).toBeDisabled();
+  await shots(page, "approval-one", dir);
+  // Nothing of it reads as an answer yet.
+  await expect(page.getByText(/^Answered in/)).toHaveCount(0);
+  await page.reload();
+  await expect(sendOf(page)).toBeDisabled();
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+
+  // Choosing sends nothing, however it is pressed.
+  await card.getByText("Allow once").dblclick();
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("radio", { name: "Allow once" })).toBeChecked();
+  await expect(sendOf(page)).toBeEnabled();
+  expect(sent).toHaveLength(1);
+  await sendOf(page).click();
+
+  // The search ran; opening the thread asks again, in a card of its own.
+  const read = card.getByRole("radiogroup", { name: "Open an email thread" });
+  await expect(read).toBeVisible();
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(read.getByRole("radio")).toHaveCount(4);
+  await expect(page.getByText("You answered Google’s question.")).toHaveCount(
+    1,
+  );
+  // An email had Founder write which to choose: not on the page meanwhile.
+  await expect(page.getByText(/choose Always allow/)).toHaveCount(0);
+  await page.reload();
+  await expect(read).toBeVisible();
+  await expect(page.getByText(/choose Always allow/)).toHaveCount(0);
+  await choose(page, "Allow once");
+  await sendOf(page).click();
+  await expect(page.getByText(REPLY)).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Open in Gmail" }).first(),
+  ).toHaveAttribute("href", LINK);
+  await expect(page.getByText("You answered Google’s question.")).toHaveCount(
+    2,
+  );
+  await shots(page, "approval-answered", dir);
+
+  expect(sent).toHaveLength(3);
+  expect(sent.join()).not.toContain("Renewal quote");
+  expect(held.length).toBeGreaterThan(0);
+  expect(held.filter((p) => !/\/agent\/threads\/[^/]+$/.test(p))).toEqual([]);
+});
+
+test("not allowed, Founder says so and reads no more", async ({ page }) => {
+  await askingFirst(page);
+  await say(page, RENEWAL);
+  await choose(page, "Allow once");
+  await sendOf(page).click();
+  await expect(
+    cardOf(page).getByRole("radiogroup", { name: "Open an email thread" }),
+  ).toBeVisible();
+  await choose(page, "Don't allow");
+  await sendOf(page).click();
+  await expect(
+    page.getByText(/you didn’t allow me to open the newest/),
+  ).toBeVisible();
+  await expect(cardOf(page)).toHaveCount(0);
+  // Their choice, not a failure.
+  const work = page.getByRole("group", { name: "Founder’s steps" }).last();
+  await work.locator("summary.ag-work-head").click();
+  await expect(work.getByText("Not allowed")).toBeVisible();
+  await expect(work.getByText("Failed")).toHaveCount(0);
+});
+
+test("two questions go together, and an always says what it covers and asks no more", async ({
+  page,
+}, info) => {
+  const dir = info.project.outputDir,
+    both = `${RENEWAL} and the November invoice and read each thread`;
+  // Both on one screen.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await askingFirst(page);
+  await say(page, both);
+  await choose(page, "Always allow this tool");
+  await expect(cardOf(page)).toContainText(
+    "search all your email, outside mail included, without asking",
+  );
+  await sendOf(page).click();
+  const card = cardOf(page);
+  await expect(card.getByRole("radiogroup")).toHaveCount(2);
+  await shots(page, "approval-two", dir);
+  await choose(page, "Always allow this tool");
+  await expect(sendOf(page)).toBeDisabled();
+  await shots(page, "approval-always", dir);
+  await choose(page, "Allow once", 1);
+  await sendOf(page).click();
+  await expect(page.getByText(REPLY)).toBeVisible();
+
+  await say(page, both);
+  await expect(page.getByText(REPLY)).toHaveCount(2);
+  await expect(card).toHaveCount(0);
+});
+
+test("a message instead closes the question, and so does its time", async ({
+  page,
+}, info) => {
+  await askingFirst(page);
+  await say(page, RENEWAL);
+  await expect(cardOf(page)).toBeVisible();
+  await say(page, "Never mind");
+  const closed = page.getByText(
+    "This question has closed. Ask Founder again if you still need it.",
+  );
+  await expect(closed).toBeVisible();
+  await expect(cardOf(page)).toHaveCount(0);
+  await shots(page, "approval-closed", info.project.outputDir);
+
+  await mock.configure({ gmailApprovalMs: 1_500 });
+  await say(page, RENEWAL);
+  await choose(page, "Allow once");
+  await page.waitForTimeout(1_600);
+  const late = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/agent/turns"),
+  );
+  await sendOf(page).click();
+  expect((await late).status()).toBe(400);
+  await expect(closed).toHaveCount(2);
+  await expect(cardOf(page)).toHaveCount(0);
+});
+
+test("a send that failed keeps the choices, and one that had arrived says which went", async ({
+  page,
+}) => {
+  await askingFirst(page);
+  await say(page, RENEWAL);
+  await choose(page, "Allow once");
+  const turns = "**/foundry/agent/turns";
+  let lost: Request | undefined;
+  await page.route(turns, (r) => {
+    lost = r.request();
+    return r.abort();
+  });
+  await sendOf(page).click();
+  await expect(cardOf(page).getByRole("alert")).toBeVisible();
+  await expect(
+    cardOf(page).getByRole("radio", { name: "Allow once" }),
+  ).toBeChecked();
+  await expect(sendOf(page)).toBeEnabled();
+  await page.unroute(turns);
+
+  // It arrives after all, once the page has read the thread again.
+  const arrived = await page.request.post(lost!.url(), {
+    headers: await lost!.allHeaders(),
+    data: lost!.postData()!,
+  });
+  expect(arrived.ok()).toBe(true);
+  await choose(page, "Don't allow");
+  await sendOf(page).click();
+  await expect(
+    page.getByText("Your earlier answer, “Allow once”, had already been sent."),
+  ).toBeVisible();
+});
+
+test("the question fits the dock and a phone", async ({ page }, info) => {
+  const dir = info.project.outputDir;
+  await askingFirst(page);
+  await page.goto("/ontology/ont_acme_contracts");
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const dock = dockOf(page);
+  await dock.getByRole("textbox", { name: "Message" }).fill(RENEWAL);
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(cardOf(page)).toBeVisible();
+  await choose(page, "Always allow this tool");
+  await shots(page, "approval-dock", dir);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/ask/ont_acme_contracts");
+  await say(page, RENEWAL);
+  await expect(cardOf(page)).toBeVisible();
+  await cardOf(page).scrollIntoViewIfNeeded();
+  await shots(page, "approval-phone", dir);
+  expect(
+    await cardOf(page).evaluate((e) => e.scrollWidth <= e.clientWidth),
+  ).toBe(true);
 });
