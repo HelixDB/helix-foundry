@@ -2004,6 +2004,21 @@ const googleOfficeFiles = [
   driveVersion: String(2 + i),
 }));
 
+// The Slides and text files in Drive, as google.go writes their text.
+const googleTextFiles = [
+  { name: "Kickoff deck", content: "Globex kickoff\nStart in January." },
+  { name: "Price list.csv", content: "product,price\nStarter,49" },
+].map((f, i) => ({
+  ...f,
+  id: `1mockText${String(i + 1).padStart(4, "0")}aBcDeFgHiJkLmNoPq`,
+  folder: GOOGLE_LEGAL,
+  owner: "ada@example.com",
+  modifiedAt: new Date(
+    Date.parse("2026-11-03T09:00:00.000Z") - i * 37 * 3_600_000,
+  ).toISOString(),
+  driveVersion: String(2 + i),
+}));
+
 // ---------------------------------------------------------------- Documents
 
 /**
@@ -2217,6 +2232,16 @@ const googleOfficeStream: MockStream = {
     "footnotes or images. A file over 10 MiB, a .xls or .doc file, or a damaged or protected one says that its " +
     "content was not read.",
   mediaType: "text/markdown",
+};
+const googleTextStream: MockStream = {
+  name: "text",
+  table: "files",
+  title: "Slides and text files",
+  description:
+    "Each Google Slides presentation and plain text, CSV or XML file that the connection's user can open and " +
+    "download in Drive, as plain text: its name, owner, last modified time and file id, then its text. A CSV or XML " +
+    "file is its text as written, not typed rows. A file over 10 MiB or not in UTF-8 says that its content was not read.",
+  mediaType: "text/plain",
 };
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -3996,32 +4021,33 @@ function googleFileStreams(
 ) {
   const keeps = googleKeeps(s),
     named = new Set(s.driveFolders?.folderIds || []);
+  // Office files are Markdown, under a heading, and Slides and text files plain text.
+  const asText = (files: typeof googleOfficeFiles, heading: string) =>
+    files
+      .filter((f) => keeps(f.folder))
+      .map((f) => {
+        const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
+        return {
+          externalId: f.id,
+          version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
+          at: f.modifiedAt,
+          title: f.name,
+          url,
+          text: [
+            `${heading}${f.name}`,
+            "",
+            `Owner: ${f.owner}`,
+            `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+            `File id: ${f.id}`,
+            "",
+            f.content,
+            "",
+          ].join("\n"),
+        };
+      });
   return [
-    {
-      stream: googleOfficeStream,
-      documents: googleOfficeFiles
-        .filter((f) => keeps(f.folder))
-        .map((f) => {
-          const url = `https://drive.google.com/file/d/${f.id}/view?usp=drivesdk`;
-          return {
-            externalId: f.id,
-            version: `1|${f.modifiedAt}|${f.driveVersion}|${sha(`${f.name}\0${f.owner}\0${url}`, 16)}`,
-            at: f.modifiedAt,
-            title: f.name,
-            url,
-            text: [
-              `# ${f.name}`,
-              "",
-              `Owner: ${f.owner}`,
-              `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-              `File id: ${f.id}`,
-              "",
-              f.content,
-              "",
-            ].join("\n"),
-          };
-        }),
-    },
+    { stream: googleOfficeStream, documents: asText(googleOfficeFiles, "# ") },
+    { stream: googleTextStream, documents: asText(googleTextFiles, "") },
     ...googlePdfStreams(s.driveFolders).map(({ stream, folder }) => ({
       stream,
       documents: googlePdfs
@@ -14848,12 +14874,14 @@ export function syncTables(
             ? convexChangePage
             : "google" in s && s.google.driveFolders
               ? {
-                  // The kept folders and the Docs, transcripts and PDFs in them.
+                  // The kept folders and the files in them.
                   files: [
                     ...Object.keys(googleFolders),
                     ...googleDocs.map((d) => d.folder),
                     ...googleTranscripts.map((t) => t.folder),
                     ...googlePdfs.map((p) => p.folder),
+                    ...googleOfficeFiles.map((f) => f.folder),
+                    ...googleTextFiles.map((f) => f.folder),
                   ].filter(googleKeeps(s.google)).length,
                 }
               : {};

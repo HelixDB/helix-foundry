@@ -22,7 +22,7 @@ var _ ChangeReader = (*googleKind)(nil)
 // drive's own change is of.
 const googleChangeFields = "nextPageToken,newStartPageToken,changes(changeType,removed,fileId,driveId,file(" + googleFileFieldList + ",trashed))"
 
-const googleCursorVersion = 1
+const googleCursorVersion = 2
 
 // googleCursor is where each followed API's next change read begins, and
 // the settings it was taken under: another user's feeds, another window of
@@ -212,8 +212,8 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // the user download, a transcript grown past googleTranscriptMaxBytes, or a
 // PDF grown past googlePDFMaxBytes, loses the document its stream holds, if
 // Drive's version of it changed; a full read leaves it out. So does a file
-// the Transcripts or PDFs stream holds that is no transcript or PDF now
-// (one named .vtt renamed, or either given another type), and, when each
+// a stream holds that is not of its kind now (one named .vtt renamed, or one
+// given another type), and, when each
 // folder has a PDF set of its own, a PDF moved to another folder's: it
 // leaves the one set and is downloaded into the other.
 //
@@ -288,7 +288,7 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	}
 	// others are the streams that may hold a document of a file that is of
 	// another stream now, or have missed it.
-	others := []string{googleTranscriptsStream.Name, googleOfficeStream.Name}
+	others := []string{googleTranscriptsStream.Name, googleOfficeStream.Name, googleTextStream.Name}
 	for _, stream := range c.settings.pdfStreams() {
 		others = append(others, stream.Name)
 	}
