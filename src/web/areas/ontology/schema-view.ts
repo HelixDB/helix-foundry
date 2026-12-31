@@ -17,6 +17,34 @@ export const PAD = 24;
  */
 export const TOOLBAR = 44;
 
+/** How long each part of the schema takes to appear, in ms. */
+export const ENTRANCE = {
+  card: 500,
+  line: 450,
+  arrow: 250,
+  pill: 300,
+} as const;
+
+/**
+ * When the `k`th of `n` cards (from the hub outward) appears, and the links
+ * that wait for it, in ms after the schema mounts: its lines are drawn as it
+ * settles, their arrowheads as they arrive, their names meanwhile. The cards
+ * follow one another by 70 ms, or by less so that the last starts at 320 ms:
+ * a schema of any size is whole within a second (each part's `ENTRANCE`
+ * included).
+ *
+ * @example
+ * entrance(2, 5) // { card: 140, line: 260, arrow: 530, pill: 440 }
+ * entrance(79, 80) // { card: 320, line: 440, arrow: 710, pill: 620 }
+ */
+export function entrance(
+  k: number,
+  n: number,
+): Record<keyof typeof ENTRANCE, number> {
+  const card = Math.round(k * Math.min(70, 320 / Math.max(1, n - 1)));
+  return { card, line: card + 120, arrow: card + 390, pill: card + 300 };
+}
+
 const clampK = (k: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, k));
 
 /**

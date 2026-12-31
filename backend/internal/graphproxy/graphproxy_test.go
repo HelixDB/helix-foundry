@@ -674,6 +674,11 @@ func (d databases) Get(_ context.Context, tenantID string) (ports.Database, erro
 	return ports.Database{}, foundrystore.ErrNotFound
 }
 
+// List is the API's alone: nothing here lists databases.
+func (databases) List(context.Context, []string) (map[string]ports.Database, error) {
+	return nil, errors.New("unexpected list of databases")
+}
+
 func (d databases) Live(ctx context.Context, tenantID string) (ports.Database, error) {
 	return d.Get(ctx, tenantID)
 }

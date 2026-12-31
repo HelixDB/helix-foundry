@@ -963,6 +963,15 @@ test("runs AI on Ollama with no key, once a test on a window and model it can ru
   await expect(setting).toContainText("Sent to the Ollama server at gpu.lan.", {
     timeout: 10_000,
   });
+  // In force once its test passes, for the reload to read.
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(
+        "/papi/v1/workspaces/ws_acme/foundry/ai",
+      );
+      return JSON.stringify((await res.json()).ai.active);
+    })
+    .toContain("gpu.lan");
   await page.reload();
   await expect(page.getByLabel("Server address")).toHaveValue(
     "http://gpu.lan:11434",

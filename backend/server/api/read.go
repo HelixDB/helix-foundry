@@ -91,31 +91,63 @@ func (s *Service) readLoad(ctx context.Context, o *foundrymodel.FoundryOntology,
 	case load.Status == foundrymodel.FoundryLoadDeleting || load.Status == foundrymodel.FoundryLoadDeleteFailed:
 		return nil, nil, status.Error(codes.FailedPrecondition, "the load is being deleted")
 	}
-	v, err := s.loadOntologyVersion(ctx, o.ID, load.VersionID)
+	def, err := s.readDefinitionOf(ctx, o.ID, load.VersionID)
 	if err != nil {
 		return nil, nil, err
 	}
-	var def engine.Definition
-	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
-		return nil, nil, status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
-	}
 	read := &foundryreadv1.ReadRequest{
 		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: load.ID, OntologyVersion: string(load.OntologyVersion()),
-		OntologyToml: def.OntologyTOML, ReadsJson: req.GetReadsJson(), ValidAt: req.GetValidAt(),
+		OntologyToml: def.ontologyTOML, ReadsJson: req.GetReadsJson(), ValidAt: req.GetValidAt(),
 	}
 	if granted, ok := granteeLoad(ctx); ok && granted.Partial {
 		g, _ := access.GranteeFrom(ctx)
 		var told []foundrymodel.OntologyVersionSubgraph
-		if read.OntologyToml, told, err = s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML); err != nil {
+		if read.OntologyToml, told, err = s.granteeOntologyTOML(ctx, o.ID, load.VersionID, def.subgraphs, def.ontologyTOML); err != nil {
 			return nil, nil, err
 		}
 		if read.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID, told); err != nil {
 			return nil, nil, err
 		}
-		read.MappingsToml = def.MappingsTOML
+		read.MappingsToml = def.mappingsTOML
 	}
 	out, err := s.deps.FoundryRead.Read(ctx, read)
 	return load, out, err
+}
+
+// readDefinition is what a read needs of the version it reads a load at.
+type readDefinition struct {
+	ontologyTOML string
+	mappingsTOML string
+	subgraphs    []foundrymodel.OntologyVersionSubgraph
+}
+
+// size is about how many bytes d holds.
+func (d readDefinition) size() int { return len(d.ontologyTOML) + len(d.mappingsTOML) }
+
+// keptDefinitionBytes is how much of versions' files is kept
+// (Service.definitions): a few hundred versions', at some 100 KiB each.
+const keptDefinitionBytes = 32 << 20
+
+// readDefinitionOf is what reads need of a version of the ontology. It is
+// read once a process while kept, since nothing of a version changes once
+// it is stored and its whole definition, up to megabytes, is read for it.
+// Whose version it is, the load's row says at every read.
+func (s *Service) readDefinitionOf(ctx context.Context, ontologyID, versionID string) (readDefinition, error) {
+	key := ontologyID + "/" + versionID
+	if kept, ok := s.definitions.Get(key); ok {
+		return kept, nil
+	}
+	v, err := s.loadOntologyVersion(ctx, ontologyID, versionID)
+	if err != nil {
+		return readDefinition{}, err
+	}
+	var def engine.Definition
+	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
+		return readDefinition{}, status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
+	}
+	out := readDefinition{ontologyTOML: def.OntologyTOML, mappingsTOML: def.MappingsTOML, subgraphs: v.Subgraphs}
+	s.definitions.Put(key, out)
+	return out, nil
 }
 
 // loadMismatchPrefix starts the message of a read the engine refused for a

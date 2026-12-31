@@ -35,7 +35,7 @@ func (r *reader) Title(ctx context.Context, req *foundryreadv1.TitleRequest) (*f
 	if req.GetWorkspaceId() == "" || req.GetGenerationId() == "" || req.GetGoal() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id, generation_id and goal are required")
 	}
-	release, ok := r.titles.acquire(req.GetWorkspaceId())
+	release, ok := r.titles.acquire(ctx, req.GetWorkspaceId(), 0)
 	if !ok {
 		return nil, status.Errorf(codes.ResourceExhausted, "the workspace already writes %d titles; try again when one ends", r.titles.max)
 	}

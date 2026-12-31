@@ -319,13 +319,25 @@ func (s *foundryStore) ResumeFoundryOntologyDrain(ctx context.Context, workspace
 	return nil
 }
 
-func (s *foundryStore) GetLatestFoundryGraphJob(_ context.Context, ontologyID string, kind foundrymodel.FoundryGraphJobKind) (*foundrymodel.FoundryGraphJob, error) {
-	for i := len(s.jobs) - 1; i >= 0; i-- {
-		if s.jobs[i].OntologyID == ontologyID && s.jobs[i].Kind == kind {
-			return s.jobs[i], nil
+func (s *foundryStore) ListLatestFoundryGraphJobs(_ context.Context, ontologyIDs []string, kind foundrymodel.FoundryGraphJobKind) (
+	map[string]*foundrymodel.FoundryGraphJob, error) {
+	out := map[string]*foundrymodel.FoundryGraphJob{}
+	for _, j := range s.jobs { // oldest first
+		if slices.Contains(ontologyIDs, j.OntologyID) && j.Kind == kind {
+			out[j.OntologyID] = j
 		}
 	}
-	return nil, foundrystore.ErrNotFound
+	return out, nil
+}
+
+func (s *foundryStore) ListActiveFoundryGraphJobs(ctx context.Context, ontologyIDs []string) (map[string]*foundrymodel.FoundryGraphJob, error) {
+	out := map[string]*foundrymodel.FoundryGraphJob{}
+	for _, id := range ontologyIDs {
+		if j, err := s.GetActiveFoundryGraphJob(ctx, id); err == nil {
+			out[id] = j
+		}
+	}
+	return out, nil
 }
 
 func (s *foundryStore) GetActiveFoundryGraphJob(_ context.Context, ontologyID string) (*foundrymodel.FoundryGraphJob, error) {
@@ -348,14 +360,14 @@ func (s *foundryStore) CountFoundryDocuments(_ context.Context, workspaceID stri
 	return n, nil
 }
 
-func (s *foundryStore) CountFoundryDocumentsInSets(_ context.Context, workspaceID string, setIDs []string) (int, error) {
-	n := 0
+func (s *foundryStore) CountFoundryDocumentsBySet(_ context.Context, workspaceID string, setIDs []string) (map[string]int, error) {
+	out := map[string]int{}
 	for _, d := range s.documents {
 		if d.WorkspaceID == workspaceID && d.Status == foundrymodel.FoundryDocumentUploaded && slices.Contains(setIDs, d.SetID) {
-			n++
+			out[d.SetID]++
 		}
 	}
-	return n, nil
+	return out, nil
 }
 
 // CreateFoundryDocument keeps the provider's rules, its lock aside: the
@@ -549,6 +561,17 @@ func (s *foundryStore) GetFoundryLoad(_ context.Context, ontologyID, id string) 
 		}
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+func (s *foundryStore) ListFoundryLoadsByID(_ context.Context, ids []string) (map[string]*foundrymodel.FoundryLoad, error) {
+	out := map[string]*foundrymodel.FoundryLoad{}
+	for _, l := range s.loads {
+		if slices.Contains(ids, l.ID) {
+			copied := *l
+			out[l.ID] = &copied
+		}
+	}
+	return out, nil
 }
 
 func (s *foundryStore) ListFoundryLoads(_ context.Context, ontologyID string) ([]*foundrymodel.FoundryLoad, error) {
@@ -927,6 +950,16 @@ func (d foundryDatabases) Get(_ context.Context, tenantID string) (ports.Databas
 		return ports.Database{}, foundrystore.ErrNotFound
 	}
 	return database, nil
+}
+
+func (d foundryDatabases) List(_ context.Context, tenantIDs []string) (map[string]ports.Database, error) {
+	out := map[string]ports.Database{}
+	for _, id := range tenantIDs {
+		if database, ok := d.store.databases[id]; ok {
+			out[id] = database
+		}
+	}
+	return out, nil
 }
 
 // Live refuses a database that is gone, deleted, or of a deleted project.

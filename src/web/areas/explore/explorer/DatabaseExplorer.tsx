@@ -31,6 +31,7 @@ import { singleKeysOn } from "../../../shell/single-keys";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
 import { excludes } from "./lib/exclusion";
+import type { KeptGraphs } from "./lib/kept-graphs";
 import type { RequestLimiter } from "./lib/request-limiter";
 import type { VersionLayout } from "./lib/seeding";
 import type { IndexCatalogEntry, LabelExclusion } from "./lib/types";
@@ -167,6 +168,22 @@ export interface DatabaseExplorerProps {
   internalLabels?: LabelExclusion;
   /** Override the query transport (tests). Defaults to the WFE broker for `target`. */
   execute?: QueryExecutor;
+  /**
+   * Where the graph is kept when the reader leaves it, and found when they
+   * come back (./lib/kept-graphs.ts): `key` names what it shows, `revision`
+   * the load's ended jobs (null while they aren't known) as read at
+   * `listedAt`. A graph comes back by the jobs as last read, so it has them
+   * read again (`relist`), and `onStale` says one had ended meanwhile, for
+   * the page to start this explorer afresh.
+   */
+  keep?: {
+    graphs: KeptGraphs;
+    key: string;
+    revision: string | null;
+    listedAt: number;
+    relist: () => void;
+    onStale: () => void;
+  };
 }
 
 // The canvas only redraws for its own props; parent renders (search, inspector) shouldn't reach it.
@@ -183,6 +200,12 @@ type PendingCamera =
   | { kind: "node"; id: string }
   | { kind: "fit"; ids: string[] }
   | null;
+
+/** The node the page's URL names (`?node=<database id>`). */
+const linkedNode = () =>
+  parseIdCandidate(
+    new URLSearchParams(window.location.search).get("node") ?? "",
+  );
 
 function sameSelection(a: Selection | null, b: Selection | null): boolean {
   return (
@@ -294,6 +317,7 @@ export function DatabaseExplorer({
   internalProperty,
   internalLabels,
   execute: injectedExecute,
+  keep,
 }: DatabaseExplorerProps) {
   const execute = useMemo<QueryExecutor>(
     () => injectedExecute ?? createQueryExecutor(target),
@@ -379,6 +403,22 @@ export function DatabaseExplorer({
     [internalLabels],
   );
 
+  // What Foundry's internals hide is part of what a graph shows.
+  const keepKey = keep && `${keep.key}|${internalsHidden}`;
+  const [kept] = useState(
+    () => (keep && keepKey && keep.graphs.find(keepKey, keep.revision)) || null,
+  );
+  const foundAt = useRef(kept ? keep?.listedAt : undefined);
+  useEffect(() => {
+    if (kept) keep?.relist();
+  }, []);
+  useEffect(() => {
+    if (!keep || !kept || foundAt.current === undefined) return;
+    if (keep.listedAt === foundAt.current) return;
+    foundAt.current = undefined;
+    if (keep.revision !== kept.graph.revision) keep.onStale();
+  }, [keep?.listedAt]);
+
   const explorer = useExplorerGraph({
     execute,
     scope,
@@ -393,6 +433,9 @@ export function DatabaseExplorer({
     // The gateway's rate limit applies to the WFE broker; an injected transport (tests, a local
     // harness) has none to stay under.
     pacing: injectedExecute ? false : undefined,
+    inUse: (id) => selectedRef.current?.id === id,
+    kept: kept?.graph,
+    revision: keep?.revision,
   });
   const { state, visible, labels } = explorer;
   // The operations are stable callbacks; depending on them (not on `explorer`, which changes with every
@@ -406,7 +449,7 @@ export function DatabaseExplorer({
     hideNodes,
     dismissNotice: dismissExplorerNotice,
   } = explorer;
-  const { store } = state;
+  const { store, firstView } = state;
   const storeRef = useRef(store);
   const pinnedRef = useRef(state.pinned);
   useLayoutEffect(() => {
@@ -470,9 +513,16 @@ export function DatabaseExplorer({
 
   // ============ Selection ============
 
-  const [selected, setSelected] = useState<Selection | null>(null);
-  const selectedRef = useRef<Selection | null>(null);
-  const [history, setHistory] = useState<Selection[]>([]);
+  // A kept graph comes back with what was selected, unless the link names
+  // another node.
+  const [selected, setSelected] = useState<Selection | null>(() => {
+    const linked = syncUrl ? linkedNode() : null;
+    return kept && (linked === null || kept.selected?.id === nodeKey(linked))
+      ? kept.selected
+      : null;
+  });
+  const selectedRef = useRef<Selection | null>(selected);
+  const [history, setHistory] = useState<Selection[]>(kept?.history ?? []);
   const historyRef = useRef<Selection[]>([]);
   useLayoutEffect(() => {
     historyRef.current = history;
@@ -554,9 +604,7 @@ export function DatabaseExplorer({
         deepLink.current = "done";
       return;
     }
-    const dbId = parseIdCandidate(
-      new URLSearchParams(window.location.search).get("node") ?? "",
-    );
+    const dbId = linkedNode();
     // Something picked meanwhile wins over the link.
     if (dbId === null || selectedRef.current) {
       deepLink.current = "done";
@@ -575,6 +623,8 @@ export function DatabaseExplorer({
       }, DEEP_LINK_SETTLE_MS);
       return;
     }
+    // The first links come first: this read would take one of their turns.
+    if (firstView === "drawing") return;
     deepLink.current = "loading";
     deepLinkTarget.current = id;
     void loadNodeById(dbId).then((loaded) => {
@@ -584,7 +634,7 @@ export function DatabaseExplorer({
       select({ kind: "node", id: loaded });
       focusSoon(loaded);
     });
-  }, [state.phase, loadNodeById, revealNode, select, focusSoon]);
+  }, [state.phase, firstView, loadNodeById, revealNode, select, focusSoon]);
 
   // A loaded deep link is selected when the node lands, not after its neighbors have loaded too.
   useEffect(() => {
@@ -629,8 +679,9 @@ export function DatabaseExplorer({
     onSelectNodeRef.current?.(selectedNode ?? null);
   }, [selectedNode?.id]);
   const { revealIdentity } = explorer;
+  const followable = state.phase === "ready" && firstView !== "drawing";
   useEffect(() => {
-    if (!focus || state.phase !== "ready") return;
+    if (!focus || !followable) return;
     let live = true;
     void revealIdentity(focus.label, focus.property, focus.value).then((id) => {
       if (!live || !id) return;
@@ -640,7 +691,7 @@ export function DatabaseExplorer({
     return () => {
       live = false;
     };
-  }, [focus?.seq, state.phase === "ready"]);
+  }, [focus?.seq, followable]);
 
   // How the drawn graph hangs together: its connected groups and the nodes
   // with no edge drawn (on the canvas element, for tests and support, as is
@@ -673,7 +724,32 @@ export function DatabaseExplorer({
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
-  const [sampleNoticeDismissed, setSampleNoticeDismissed] = useState(false);
+  const [sampleNoticeDismissed, setSampleNoticeDismissed] = useState(
+    kept?.sampleNoticeDismissed ?? false,
+  );
+
+  // Left, the graph is kept as it is. A layout effect: its cleanup still has
+  // the canvas, and runs before the requests in flight are cancelled.
+  const leaveRef = useRef(() => {});
+  useLayoutEffect(() => {
+    leaveRef.current = () => {
+      const graph = explorer.snapshot(),
+        canvas = canvasRef.current?.snapshot();
+      if (!keep || !keepKey || !graph || !canvas) return;
+      keep.graphs.keep(keepKey, {
+        graph,
+        canvas,
+        selected: selectedRef.current,
+        history: historyRef.current,
+        sampleNoticeDismissed,
+      });
+    };
+  });
+  useLayoutEffect(() => () => leaveRef.current(), []);
+  // On the canvas it is this explorer's: nothing older comes back.
+  useEffect(() => {
+    if (keep && keepKey) keep.graphs.drop(keepKey);
+  }, [keepKey]);
 
   const mobile = viewport === "mobile";
   // The labels are the section panel's, unless the explorer is a compare's
@@ -1165,6 +1241,11 @@ export function DatabaseExplorer({
   const stats = state.overview.stats;
   const phase = state.phase;
   const booting = phase === "idle" || phase === "loading";
+  // The boot's counts are still out: its first dots may show before them.
+  const counting =
+    !stats &&
+    (booting ||
+      (state.overview.status === "loading" && !state.pending.has("overview")));
   const activity = pendingLabel(state.pending);
   /** No access or billing paused: nothing here can be queried. */
   const blocked =
@@ -1229,6 +1310,7 @@ export function DatabaseExplorer({
     });
     if (
       phase === "ready" &&
+      !counting &&
       state.sample.truncated &&
       !sampleNoticeDismissed &&
       store.nodes.size > 0
@@ -1249,6 +1331,7 @@ export function DatabaseExplorer({
     state.notices,
     state.sample.truncated,
     phase,
+    counting,
     sampleNoticeDismissed,
     store.nodes.size,
     stats,
@@ -1276,9 +1359,7 @@ export function DatabaseExplorer({
     <LabelRail
       nodeLabels={labels.nodes}
       edgeLabels={labels.edges}
-      loading={
-        booting && labels.nodes.length === 0 && labels.edges.length === 0
-      }
+      loading={counting}
       countsFailed={state.overview.status === "error"}
       countsRetrying={state.pending.has("overview")}
       onRetryCounts={explorer.retryOverview}
@@ -1348,7 +1429,7 @@ export function DatabaseExplorer({
         }))
       }
       touch={coarse || viewport === "mobile"}
-      booting={booting}
+      counting={counting}
       onCollapse={onClose}
       collapseIcon={closeIcon}
     />
@@ -1415,6 +1496,7 @@ export function DatabaseExplorer({
         onContextMenu={openMenu}
         onPinnedChange={setPinned}
         ariaLabel={`Graph of ${databaseName}: ${visible.nodes.length} nodes, ${visible.edges.length} edges`}
+        start={kept?.canvas}
         handleRef={canvasRef}
       />
 

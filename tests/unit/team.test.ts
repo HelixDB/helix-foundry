@@ -479,6 +479,25 @@ describe("/papi in a team build", () => {
     expect(upstream.mock.calls[0]![1]!.method).toBe("DELETE");
   });
 
+  it("ends a graph read at the API once its browser has gone", async () => {
+    const csrf = createCsrfToken(config.secret, teamSessionId(TOKEN));
+    const gone = new AbortController();
+    const { upstream } = await call(
+      "/v1/workspaces/ws_1/foundry/ontologies/ont_1/loads/load_1:read",
+      {
+        method: "POST",
+        body: "{}",
+        signal: gone.signal,
+        cookie: `${session}; __Host-foundry-csrf=${csrf}`,
+        headers: { "x-helix-csrf": csrf },
+      },
+    );
+    const { signal } = upstream.mock.calls[0]![1]!;
+    expect(signal!.aborted).toBe(false);
+    gone.abort();
+    expect(signal!.aborted).toBe(true);
+  });
+
   it("refuses a removal without a CSRF token", async () => {
     const { res, upstream } = await call("/v1/workspaces/ws_1/members/usr_2", {
       method: "DELETE",

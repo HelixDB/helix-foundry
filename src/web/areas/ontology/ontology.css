@@ -1801,12 +1801,57 @@ button.on-stepper-button:hover {
    through in the danger tone. The same list in Make current's
    confirmation scrolls inside the dialog. */
 .on-changes {
+  container-type: inline-size;
   margin-bottom: var(--hf-space-3);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+}
+/* One height whatever it says, from the page's first paint: the graph under
+   it never moves. A line, or two where the page is narrow. */
+.on-changes-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hf-space-1) var(--hf-space-15);
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 0 var(--hf-space-2);
+  font-size: var(--hf-text-sm);
+}
+.on-changes-row h3,
+.on-changes-row p {
+  margin: 0;
+}
+.on-changes-row h3 {
+  flex: none;
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+}
+.on-changes-row .hf-btn {
+  margin-left: auto;
 }
 .on-changes-counts {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--hf-space-1);
+  gap: 6px;
+}
+@container (max-width: 599px) {
+  .on-changes-row {
+    flex-wrap: wrap;
+    align-content: center;
+    min-height: 88px;
+  }
+  .on-changes-counts {
+    order: 1;
+    width: 100%;
+  }
+}
+.on-changes-body {
+  padding: var(--hf-space-15) var(--hf-space-2) var(--hf-space-2);
+  border-top: 1px solid var(--hf-border);
+}
+.on-changes-body > p {
+  margin: 0;
 }
 .on-changes-list > summary {
   margin-top: var(--hf-space-15);
@@ -1839,9 +1884,6 @@ button.on-stepper-button:hover {
 .on-changes-groups.is-removed .on-changes-name {
   color: var(--hf-danger-text);
   text-decoration: line-through;
-}
-.on-changes-failed {
-  margin-bottom: var(--hf-space-3);
 }
 .on-changes-removed {
   max-height: min(320px, 45dvh);

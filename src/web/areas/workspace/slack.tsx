@@ -331,6 +331,8 @@ function Installed({
     try {
       qc.setQueryData(slackKey(id), await disconnectSlack(id));
       void qc.invalidateQueries({ queryKey: slackKey(id) });
+      // The connection it fed, and the connector kinds' Slack setup.
+      void qc.invalidateQueries({ queryKey: [id, "connectors"] });
       setConfirm(false);
       notify(`Helix Foundry is disconnected from ${team}`);
     } catch (e) {
