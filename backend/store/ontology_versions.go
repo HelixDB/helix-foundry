@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -196,41 +197,76 @@ func (s *mysqlDB) GetOntologyVersionScope(ctx context.Context, ontologyID, versi
 // GetOntologyVersionScope), never reading its definition. ErrNotFound
 // means the ontology has no such version.
 func (s *mysqlDB) GetOntologyVersionSources(ctx context.Context, ontologyID, versionID string) (*model.OntologyVersionSources, error) {
-	var generation, raw sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT generation_id, document_set_ids FROM foundry_ontology_versions WHERE id=? AND ontology_id=?`,
-		versionID, ontologyID).Scan(&generation, &raw); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, ErrNotFound
+	versions, err := s.ListOntologyVersionSources(ctx, []string{versionID})
+	if err != nil {
+		return nil, err
+	}
+	v, ok := versions[versionID]
+	if !ok || v.OntologyID != ontologyID {
+		return nil, ErrNotFound
+	}
+	return v, nil
+}
+
+// ListOntologyVersionSources returns, by id, the sources of those of the
+// versions that exist, never reading their definitions; naming none reads
+// nothing. It is one read, and one more of the live sets of the ontologies
+// of legacy versions (GetOntologyVersionScope) when any is one.
+func (s *mysqlDB) ListOntologyVersionSources(ctx context.Context, versionIDs []string) (map[string]*model.OntologyVersionSources, error) {
+	if len(versionIDs) == 0 {
+		return map[string]*model.OntologyVersionSources{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, ontology_id, generation_id, document_set_ids, subgraphs FROM foundry_ontology_versions
+WHERE id IN (`+idPlaceholders(len(versionIDs))+`)`, toAnySlice(versionIDs)...)
+	if err != nil {
+		return nil, err
+	}
+	legacy := map[string][]*model.OntologyVersionSources{}
+	out, err := mapRows(rows, func(row rowScanner) (string, *model.OntologyVersionSources, error) {
+		var versionID string
+		var generation, scope, subgraphs sql.NullString
+		v := &model.OntologyVersionSources{}
+		if err := row.Scan(&versionID, &v.OntologyID, &generation, &scope, &subgraphs); err != nil {
+			return "", nil, err
 		}
-		return nil, err
+		if generation.Valid {
+			v.GenerationID = &generation.String
+		}
+		stored, err := decodeDocumentSetIDs(scope)
+		if err != nil {
+			return "", nil, fmt.Errorf("ontology version %s: %w", versionID, err)
+		}
+		if stored != nil {
+			v.DocumentSetIDs = *stored
+		} else {
+			v.DocumentSetIDs = []string{}
+			legacy[v.OntologyID] = append(legacy[v.OntologyID], v)
+		}
+		if v.Subgraphs, err = decodeOntologySubgraphs(subgraphs); err != nil {
+			return "", nil, fmt.Errorf("ontology version %s: %w", versionID, err)
+		}
+		return versionID, v, nil
+	})
+	if err != nil || len(legacy) == 0 {
+		return out, err
 	}
-	out := &model.OntologyVersionSources{}
-	if generation.Valid {
-		out.GenerationID = &generation.String
-	}
-	stored, err := decodeDocumentSetIDs(raw)
+	sets, err := s.db.QueryContext(ctx, `SELECT ontology_id, id FROM foundry_document_sets
+WHERE ontology_id IN (`+idPlaceholders(len(legacy))+`) AND live_key=1 ORDER BY created_at, id`,
+		toAnySlice(slices.Collect(maps.Keys(legacy)))...)
 	if err != nil {
 		return nil, err
 	}
-	if stored != nil {
-		out.DocumentSetIDs = *stored
-		return out, nil
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_document_sets WHERE ontology_id=? AND live_key=1 ORDER BY created_at, id`,
-		ontologyID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out.DocumentSetIDs = []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	defer sets.Close()
+	for sets.Next() {
+		var ontologyID, setID string
+		if err := sets.Scan(&ontologyID, &setID); err != nil {
 			return nil, err
 		}
-		out.DocumentSetIDs = append(out.DocumentSetIDs, id)
+		for _, v := range legacy[ontologyID] {
+			v.DocumentSetIDs = append(v.DocumentSetIDs, setID)
+		}
 	}
-	return out, rows.Err()
+	return out, sets.Err()
 }
 
 // GetOntologyVersionMappings returns an agent draft's mappings.toml without

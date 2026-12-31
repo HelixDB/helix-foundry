@@ -1,4 +1,5 @@
 import "../explore/explore.css";
+import "../documents/documents.css";
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -540,9 +541,13 @@ export function SettleReview({
                   )
                 : ((editable &&
                     resolvedText(saved.applied, ontology.activeJob?.kind)) ??
-                  (loadRead(saved, load?.createdAt)
-                    ? "This load read the saved decision, and the review is still open: what it chose isn’t in this load. Choose again or remove the decision."
-                    : "Decision saved. The next load applies it."))}
+                  // An entity's page has the load before the loads list, so
+                  // without its date: no telling then whether it read this.
+                  (!load?.createdAt
+                    ? "A decision is saved for this review."
+                    : loadRead(saved, load.createdAt)
+                      ? "This load read the saved decision, and the review is still open: what it chose isn’t in this load. Choose again or remove the decision."
+                      : "Decision saved. The next load applies it."))}
           {held && heldBy.length > 0 && (
             <NameReviews ends={heldBy} docId={held.docId} link={link} />
           )}

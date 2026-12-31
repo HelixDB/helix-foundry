@@ -26,7 +26,8 @@ import {
 import { resultLink } from "../agent/model";
 import { agentQueries } from "../agent/queries";
 import { ontologyQueries } from "../ontology/queries";
-import { lastOntology, ontologyName } from "../ontology/scope";
+import { lastOntology } from "../ontology/last-ontology";
+import { ontologyName } from "../ontology/scope";
 import { readAccess } from "../workspace/access-model";
 import { Crumbs, DraftPage, Frame } from "./editor";
 import {

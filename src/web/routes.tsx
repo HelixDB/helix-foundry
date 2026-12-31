@@ -1,4 +1,4 @@
-import { lazy, type ComponentType, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   Navigate,
   Route,
@@ -18,6 +18,7 @@ import {
   automations,
   dashboards,
   data,
+  lazyFrom,
   ontology,
   workspace,
 } from "./area-loaders";
@@ -27,35 +28,30 @@ import {
 // Each area's index.tsx exports its route components; this file owns the
 // table, which main.tsx renders as the page and the sidebar's page previews
 // (shell/page-preview.tsx) render in miniature.
-function area<M>(load: () => Promise<M>, name: keyof M) {
-  return lazy(() =>
-    load().then((m) => ({ default: m[name] as ComponentType<any> })),
-  );
-}
-const SettingsRoutes = area(workspace, "SettingsRoutes"),
+const SettingsRoutes = lazyFrom(workspace, "SettingsRoutes"),
   // Slack's return from adding Helix Foundry, and its link to a person.
-  SlackRoutes = area(workspace, "SlackRoutes"),
+  SlackRoutes = lazyFrom(workspace, "SlackRoutes"),
   // Helix's page that links a local install to a workspace (hosted).
-  RelayRoutes = area(workspace, "RelayRoutes"),
+  RelayRoutes = lazyFrom(workspace, "RelayRoutes"),
   // A partner app's request to read a workspace (hosted, where offered).
-  OAuthRoutes = area(workspace, "OAuthRoutes");
+  OAuthRoutes = lazyFrom(workspace, "OAuthRoutes");
 // Data, Ontology, Dashboards and Automations (Agents, at /agents) own
 // their whole URL prefix, and the
 // Ontology area also the Explorer's and Ask's: each *Routes component holds
 // its nested route table.
-const DataRoutes = area(data, "DataRoutes"),
-  OntologyRoutes = area(ontology, "OntologyRoutes"),
-  ExploreRoutes = area(ontology, "ExploreRoutes"),
-  AskRoutes = area(ontology, "AskRoutes"),
-  DashboardsRoutes = area(dashboards, "DashboardsRoutes"),
-  AutomationsRoutes = area(automations, "AutomationsRoutes");
+const DataRoutes = lazyFrom(data, "DataRoutes"),
+  OntologyRoutes = lazyFrom(ontology, "OntologyRoutes"),
+  ExploreRoutes = lazyFrom(ontology, "ExploreRoutes"),
+  AskRoutes = lazyFrom(ontology, "AskRoutes"),
+  DashboardsRoutes = lazyFrom(dashboards, "DashboardsRoutes"),
+  AutomationsRoutes = lazyFrom(automations, "AutomationsRoutes");
 // Where a provider returns from connecting a source by signing in, and where
 // GitHub returns once Helix Foundry's GitHub App is installed: the Data
 // area's.
-const ConnectCallback = area(data, "ConnectCallback"),
-  ConnectGitHub = area(data, "ConnectGitHub"),
+const ConnectCallback = lazyFrom(data, "ConnectCallback"),
+  ConnectGitHub = lazyFrom(data, "ConnectGitHub"),
   // Google's return from the caller's own Gmail sign-in (hosted).
-  GmailConnected = area(data, "GmailConnected");
+  GmailConnected = lazyFrom(data, "GmailConnected");
 
 // The onboarding's wizard, in place of a page it doesn't offer. The Helix
 // MCP's connector links (/data?add=<kind>, with the sign-in an agent

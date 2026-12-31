@@ -16650,6 +16650,10 @@
         "livePlan": {
           "$ref": "#/definitions/v1FoundryOntologyLivePlan",
           "description": "Its live subgraph plan; unset with none, and for a grantee."
+        },
+        "queryLimit": {
+          "$ref": "#/definitions/v1FoundryOntologyQueryLimit",
+          "description": "How often its database may be read; unset when unknown, when the\ndatabase is deleted, and for a grantee or any other caller project_id\nis empty for."
         }
       },
       "description": "FoundryOntology is a workspace's ontology, bound to one Helix database: a\ntenant of one of the workspace's projects. Statuses are the lowercase names\nthe Foundry contract fixes."
@@ -16802,6 +16806,22 @@
         }
       },
       "description": "FoundryOntologyLivePlan is an ontology's live subgraph plan."
+    },
+    "v1FoundryOntologyQueryLimit": {
+      "type": "object",
+      "properties": {
+        "requestsPerSecond": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Tokens given back a second."
+        },
+        "burst": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The most tokens held: requests that may be sent at once."
+        }
+      },
+      "description": "FoundryOntologyQueryLimit is the rate the gateway allows a database, for\nits workspace's plan: a token bucket every reader of the database shares.\nThe website paces its own reads by it."
     },
     "v1FoundryOntologyResponse": {
       "type": "object",

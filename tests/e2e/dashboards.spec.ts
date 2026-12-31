@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 import {
   APP_ORIGIN,
   askAnalyst,
@@ -54,6 +54,7 @@ async function makeDashboard(
     tile("t1", "Invoices by status", BY_STATUS, "bar"),
     tile("t2", "Customers", CUSTOMERS, "table"),
   ],
+  rows = [tiles.map((t) => t.id)],
 ): Promise<string> {
   return (
     await postToWfe(page, D, {
@@ -61,7 +62,7 @@ async function makeDashboard(
       specJson: JSON.stringify({
         v: 1,
         tiles,
-        layout: { rows: [tiles.map((t) => t.id)] },
+        layout: { rows },
       }),
       clientToken: `c-${name}`,
     })
@@ -771,7 +772,45 @@ test("says why a tile shows nothing: no load, a failed read, a deleted ontology"
   await expect(main.getByRole("figure")).toHaveCount(2);
 });
 
-test("a tile keeps its drawing while its read changes, never a skeleton", async ({
+const COUNT = { start: { type: "Invoice" }, return: { count: {} } };
+type ReadBody = { results: { ok?: unknown; error?: unknown }[] };
+/** The type each tile a :read asked for starts from. */
+const asked = (request: Request): string[] =>
+  (
+    JSON.parse(request.postDataJSON().readsJson) as {
+      query: { start: { type: string } };
+    }[]
+  ).map((r) => r.query.start.type);
+/** The page's :read requests from now on, each as `asked` says. */
+function readsOf(page: Page) {
+  const sent: string[][] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(":read")) sent.push(asked(r));
+  });
+  return sent;
+}
+/** The page comes back into view, as its tab is opened again. */
+const comeBack = (page: Page) =>
+  page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+  );
+const OUT_OF_TIME = {
+  error: {
+    code: "budget",
+    message: "the evaluation ran past its deadline",
+    limit: 5000,
+  },
+};
+/** Sends a :read on, its answer changed by `change`. */
+async function answered(route: Route, change: (body: ReadBody) => void) {
+  const response = await route.fetch(),
+    { resultJson } = await response.json(),
+    body = JSON.parse(resultJson) as ReadBody;
+  change(body);
+  await route.fulfill({ response, json: { resultJson: JSON.stringify(body) } });
+}
+
+test("an edit reads only what it changed, and a tile keeps its drawing while a new load is read", async ({
   page,
 }) => {
   await signIn(page);
@@ -782,9 +821,8 @@ test("a tile keeps its drawing while its read changes, never a skeleton", async 
   const figure = main.getByRole("figure", { name: "Invoices by status" });
   await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
 
-  // Removing a tile is a new read of the rest; held back by busy slots
-  // (graph-read retries a 429 after 0.5, 1 and 2 s), the tile stays drawn.
-  await mock.configure({ readsBusy: 3 });
+  // Removing a tile reads nothing: the rest have their answers.
+  const reads = readsOf(page);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page
     .getByRole("region", { name: "Tile: Customers" })
@@ -793,15 +831,321 @@ test("a tile keeps its drawing while its read changes, never a skeleton", async 
   await page.getByRole("menuitem", { name: "Remove tile" }).click();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Dashboard saved.")).toBeVisible();
-  await expect(figure).toHaveAttribute("aria-busy", "true");
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+  expect(reads).toEqual([]);
+
+  // Adding one reads that one.
+  await changeOnWfe(page, "PATCH", `${D}/${id}`, {
+    expectedRevision: "2",
+    specJson: JSON.stringify({
+      v: 1,
+      tiles: [
+        tile("t1", "Invoices by status", BY_STATUS, "bar"),
+        tile("t3", "Customers again", CUSTOMERS, "table"),
+      ],
+      layout: { rows: [["t1", "t3"]] },
+    }),
+  });
+  await page.waitForTimeout(5_500);
+  await comeBack(page);
+  await expect(
+    main.getByRole("figure", { name: "Customers again" }).getByRole("grid"),
+  ).toBeVisible();
+  // (Twice when the edit above took a new CSRF token: refused, then sent again.)
+  expect([...new Set(reads.map(String))]).toEqual(["Customer"]);
+
+  // A new load is current: its read held back, the tile stays drawn, dimmed.
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  await page.route("**/*:read", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const L = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts";
+  const { ontology } = await (await page.request.get(`/papi${L}`)).json();
+  await postToWfe(page, `${L}/loads`, {
+    versionId: ontology.currentVersionId,
+    clientToken: "again",
+  });
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/papi${L}`)).json()).ontology
+          .currentLoad.id,
+      { timeout: 20_000 },
+    )
+    .not.toBe(ontology.currentLoad.id);
+  await expect(async () => {
+    await comeBack(page);
+    await expect(figure).toHaveAttribute("aria-busy", "true", { timeout: 1 });
+  }).toPass({ timeout: 15_000 });
   await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
   await expect(
     main.getByRole("status", { name: "Reading Invoices by status" }),
   ).toHaveCount(0);
-  await expect(figure).not.toHaveAttribute("aria-busy", "true", {
-    timeout: 10_000,
-  });
+  go();
+  await expect(figure).not.toHaveAttribute("aria-busy", "true");
   await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+});
+
+test("tiles draw a few at a time, the first rows first, their frames and titles there from the start", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(
+    page,
+    "Everything",
+    [
+      tile("n", "Invoices", COUNT),
+      tile("s", "By status", BY_STATUS, "bar"),
+      tile("c", "Customers", CUSTOMERS, "table"),
+      tile("n2", "Invoices again", COUNT),
+      tile("s2", "Status table", BY_STATUS, "table"),
+      tile("n3", "Last count", COUNT),
+    ],
+    [["n"], ["s"], ["c"], ["n2"], ["s2"], ["n3"]],
+  );
+  const reads = readsOf(page),
+    lists: string[] = [];
+  page.on("request", (r) => {
+    if (/\/ont_acme_contracts\/loads$/.test(new URL(r.url()).pathname))
+      lists.push(r.url());
+  });
+  const go: (() => void)[] = [];
+  await page.route("**/*:read", async (route) => {
+    await new Promise<void>((resolve) => go.push(resolve));
+    await route.continue();
+  });
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main"),
+    figure = (name: string) => main.getByRole("figure", { name, exact: true }),
+    reading = main.getByRole("status", { name: /^Reading / });
+  // Every tile is named before anything is read, and says it is reading.
+  await expect(reading).toHaveCount(6);
+  await expect(main.locator(".ak-visual-title")).toHaveText([
+    "Invoices",
+    "By status",
+    "Customers",
+    "Invoices again",
+    "Status table",
+    "Last count",
+  ]);
+  await expect.poll(() => go.length).toBe(2);
+  expect(reads).toEqual([
+    ["Invoice", "Invoice", "Customer", "Invoice"],
+    ["Invoice", "Invoice"],
+  ]);
+  const heights = () =>
+    main
+      .locator(".db-tile")
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  const before = await heights();
+
+  // The first request lands: its tiles draw, the rest still reading.
+  go[0]!();
+  await expect(
+    figure("By status").locator(".recharts-bar-rectangle"),
+  ).toHaveCount(5);
+  await expect(figure("Customers").getByRole("grid")).toBeVisible();
+  await expect(reading).toHaveCount(2);
+  go[1]!();
+  await expect(reading).toHaveCount(0);
+  await expect(figure("Status table").getByRole("grid")).toBeVisible();
+  // The figures and the table took the room they had, and the chart its frame but for its
+  // bars, which run sideways as their labels ask: 30px each, not 220px.
+  const after = await heights();
+  for (const i of [0, 2, 3, 5])
+    expect(Math.abs(after[i]! - before[i]!), `tile ${i}`).toBeLessThan(2);
+  expect(Math.abs(before[1]! - after[1]! - 70), "tile 1").toBeLessThan(2);
+  // Its columns are named by the current load's version, without the loads.
+  await expect(figure("Customers").getByRole("link").first()).toHaveAttribute(
+    "href",
+    /\/explore\/ont_acme_contracts\/entities\//,
+  );
+  expect(lists).toEqual([]);
+
+  // Left and opened again, it draws at once, with nothing read.
+  await page
+    .getByRole("link", { name: "Dashboards", exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Everything" })
+    .click();
+  await expect(
+    figure("By status").locator(".recharts-bar-rectangle"),
+  ).toHaveCount(5);
+  expect(reads).toHaveLength(2);
+});
+
+test("a tile its request ran out of time for is asked for once more by itself, then offers Retry", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Slow", [
+    tile("t1", "Invoices by status", BY_STATUS, "bar"),
+    tile("t2", "Customers", CUSTOMERS, "table"),
+    tile("t3", "Nothing", {
+      start: { type: "Nothing" },
+      return: { count: {} },
+    }),
+  ]);
+  // Customers run out of time while they share a request, and later always.
+  let always = false;
+  await page.route("**/*:read", (route) => {
+    const types = asked(route.request());
+    return answered(route, (body) => {
+      if (types.length > 1 || always)
+        types.forEach((t, i) => {
+          if (t === "Customer") body.results[i] = OUT_OF_TIME;
+        });
+    });
+  });
+  const reads = readsOf(page);
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main"),
+    customers = main.getByRole("figure", { name: "Customers" });
+  await expect(customers.getByRole("grid")).toBeVisible();
+  expect(reads).toEqual([["Invoice", "Customer", "Nothing"], ["Customer"]]);
+  // A query the engine refuses fails the same way each time: no Retry.
+  const nothing = main.getByRole("figure", { name: "Nothing" });
+  await expect(nothing).toContainText("Couldn’t read it:");
+  await expect(nothing.getByRole("button", { name: "Retry" })).toHaveCount(0);
+
+  always = true;
+  reads.length = 0;
+  await page.reload();
+  await expect(customers.getByRole("alert")).toHaveText(
+    "Couldn’t read it: it ran out of time.",
+  );
+  expect(reads).toEqual([["Invoice", "Customer", "Nothing"], ["Customer"]]);
+  // Retry reads that tile alone.
+  always = false;
+  reads.length = 0;
+  await customers.getByRole("button", { name: "Retry" }).click();
+  await expect(customers.getByRole("grid")).toBeVisible();
+  expect(reads).toEqual([["Customer"]]);
+});
+
+test("a refresh that fails keeps the drawings and says so; one that is refused takes them away", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Steady");
+  await page.clock.install();
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main"),
+    figure = main.getByRole("figure", { name: "Invoices by status" }),
+    bars = figure.locator(".recharts-bar-rectangle"),
+    note = main.getByText("Couldn’t refresh.");
+  await expect(bars).toHaveCount(5);
+  let answer: { status: number; message: string } | null = {
+    status: 503,
+    message: "the graph reader failed; try again",
+  };
+  await page.route("**/*:read", (route) =>
+    answer
+      ? route.fulfill({
+          status: answer.status,
+          json: { code: 0, message: answer.message },
+        })
+      : route.continue(),
+  );
+  await page.clock.fastForward(31_000);
+  await comeBack(page);
+  await expect(note).toBeVisible();
+  await expect(bars).toHaveCount(5);
+  await expect(
+    main.getByRole("figure", { name: "Customers" }).getByRole("grid"),
+  ).toBeVisible();
+  // Its Retry reads them again.
+  answer = null;
+  await main.getByRole("button", { name: "Retry" }).click();
+  await expect(note).toHaveCount(0);
+  await expect(bars).toHaveCount(5);
+
+  // The viewer may no longer read the load: nothing it read stays.
+  answer = { status: 403, message: "permission denied" };
+  await page.clock.fastForward(31_000);
+  await comeBack(page);
+  await expect(figure).toContainText("Couldn’t read it: Permission denied.");
+  await expect(bars).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+
+  // Nor does a later read that fails for a while bring it back.
+  answer = { status: 503, message: "the graph reader failed; try again" };
+  await page.clock.fastForward(31_000);
+  await comeBack(page);
+  await expect(note).toBeVisible();
+  await expect(figure).toContainText("Couldn’t read it: Permission denied.");
+  await expect(bars).toHaveCount(0);
+});
+
+test("nothing read before the viewer's access narrowed shows after it", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Steady");
+  await postToWfe(page, `${D}/${id}:pin`, {
+    pinned: true,
+    expectedRevision: "1",
+  });
+  await page.clock.install();
+  await page.goto(`/dashboards/${id}`);
+  const main = page.getByRole("main"),
+    figure = main.getByRole("figure", { name: "Invoices by status" });
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(5);
+  // Restricted to part of the ontology meanwhile, the next read still out.
+  await page.route("**/foundry/access/me", (route) =>
+    route.fulfill({
+      json: {
+        grantee: true,
+        hasGrants: true,
+        ontologyIds: ["ont_acme_contracts"],
+        partialOntologyIds: ["ont_acme_contracts"],
+      },
+    }),
+  );
+  await page.route("**/*:read", () => new Promise(() => {}));
+  await comeBack(page);
+  await expect(
+    main.getByRole("status", { name: "Reading Invoices by status" }),
+  ).toBeVisible();
+  await expect(figure.locator(".recharts-bar-rectangle")).toHaveCount(0);
+});
+
+test("pointing at a card starts what its dashboard needs, but none of its tiles' reads", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  const id = await makeDashboard(page, "Revenue");
+  await page.goto("/dashboards");
+  const card = page.getByRole("main").getByRole("link", { name: "Revenue" });
+  await expect(page.locator(".db-mini-chart rect")).toHaveCount(6);
+  const sent: string[] = [];
+  page.on("request", (r) => sent.push(new URL(r.url()).pathname));
+  await card.hover();
+  await expect
+    .poll(() => sent.some((p) => /\/versions\/[^/]+$/.test(p)))
+    .toBe(true);
+  // The charts' code comes with it.
+  await expect.poll(() => sent.some((p) => p.endsWith(".js"))).toBe(true);
+  expect(sent.filter((p) => p.endsWith(":read"))).toEqual([]);
+  await card.click();
+  await expect(page).toHaveURL(new RegExp(`/dashboards/${id}$`));
+  await expect(
+    page
+      .getByRole("main")
+      .getByRole("figure", { name: "Invoices by status" })
+      .locator(".recharts-bar-rectangle"),
+  ).toHaveCount(5);
 });
 
 test("the share page says when its link is busy or failed", async ({

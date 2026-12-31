@@ -1,6 +1,7 @@
 import {
   CSRF_HEADER_NAME,
   CSRF_REJECTED_CODE,
+  CSRF_RENEWAL_WINDOW_SECONDS,
   CSRF_TOKEN_TTL_SECONDS,
   type CsrfTokenResponse,
 } from "@/shared/csrf-contract";
@@ -9,7 +10,9 @@ import { allowedMethods, findPapiRoute } from "./papi-allowlist";
 import {
   createCsrfToken,
   csrfAccepted,
+  csrfSecondsLeft,
   isUnsafeMethod,
+  readCookie,
   sameOrigin,
 } from "./csrf";
 
@@ -128,6 +131,12 @@ function pick(headers: Headers, allowed: Set<string>) {
 // that and still frees the function when the WFE hangs.
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
+// The POSTs that only read a load's graph, each holding one of the few reads
+// its workspace runs at once: one whose browser has gone is ended at the WFE
+// too, so it doesn't keep the next page's waiting. Everything else runs on,
+// since a write may be half done.
+const GRAPH_READ = /:(?:query-)?read$/;
+
 function relay(upstream: Response) {
   const headers = pick(upstream.headers, RESPONSE_HEADERS);
   headers.set("Cache-Control", "no-store");
@@ -154,6 +163,7 @@ async function forward(
   target.search = new URL(request.url).search;
   const headers = pick(request.headers, REQUEST_HEADERS);
   headers.set("Authorization", `Bearer ${accessToken}`);
+  const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
   try {
     return relay(
       await deps.fetch(target, {
@@ -162,7 +172,9 @@ async function forward(
         body,
         redirect: "manual",
         cache: "no-store",
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: GRAPH_READ.test(path)
+          ? AbortSignal.any([request.signal, timeout])
+          : timeout,
       }),
     );
   } catch (error) {
@@ -210,6 +222,21 @@ export async function handlePapiRequest(
     return errorResponse(401, "UNAUTHENTICATED", "Authentication required.");
 
   if (csrfRoute) {
+    // The browser's tabs share one cookie, so a token made for one tab ends
+    // the others': the cookie's own is given again, with the time it has
+    // left, until the tabs renew it.
+    const held = readCookie(request, deps.csrfCookie),
+      left = held
+        ? csrfSecondsLeft(held, deps.csrfSecret, session.sessionId)
+        : 0;
+    if (held && left > CSRF_RENEWAL_WINDOW_SECONDS)
+      return withExpiry(
+        Response.json(
+          { token: held, expiresInSeconds: left } satisfies CsrfTokenResponse,
+          { headers: NO_STORE },
+        ),
+        session,
+      );
     const token = createCsrfToken(deps.csrfSecret, session.sessionId);
     const body: CsrfTokenResponse = {
       token,

@@ -5,6 +5,7 @@ import {
   test as base,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
 import { e2ePorts } from "../../../mock/env";
 import type { FoundryLoadSource } from "../../../src/shared/wfe";
@@ -1040,4 +1041,10 @@ export async function uploadNaming(page: Page, name: string, n: number) {
       ),
     ),
   );
+}
+
+/** A database read's `query_name` (POST /v1/databases:query-read, whose query is base64). */
+export function readName(request: Request): string {
+  const { queryJson } = request.postDataJSON() as { queryJson: string };
+  return JSON.parse(Buffer.from(queryJson, "base64").toString()).query_name;
 }

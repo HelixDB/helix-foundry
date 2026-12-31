@@ -78,10 +78,11 @@ test("says a new database is starting, and shows what it holds once it answers",
   await mock.configure({ ontologyStepMs: 300, loadStepMs: 100 });
   const overview = await newBillingOntology(page);
   await loadVersion1(page, overview);
-  // The database refuses its next two reads, from a page that reads none of
-  // its own first.
+  // The database refuses its next two boots' reads (each sends the labels'
+  // counts and the first dots together), from a page that reads none of its
+  // own first.
   await page.goto("/settings");
-  await mock.configure({ startingQueries: { sandbox: 2 } });
+  await mock.configure({ startingQueries: { sandbox: 4 } });
   await page.goto(overview.replace("/ontology/", "/explore/"));
 
   const starting = page

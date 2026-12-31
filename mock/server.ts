@@ -56,7 +56,7 @@ import { handleWorkos } from "./workos";
 // allowedEmails, ontologyStepMs, ontologyOutcome, ontologyStopsEarly, agentStepMs, agentOutcome,
 // agentActionTtlMs, agentHosts, agentModelsRefused, documentUploadFailures,
 // loadStepMs, loadOutcome, loadCoverage, documentOutcome, helixGate,
-// ontologyDatabaseHidden, startingQueries, indexesPending, readErrors,
+// ontologyDatabaseHidden, queryLimit, startingQueries, indexesPending, readErrors,
 // s3RoleAccess, legacyDocumentSets, enrichmentStepMs,
 // enrichmentOutcome, documentsPerStream, eventSyncMs, eventCaps,
 // eventSetAllowanceSpent, aiProbeMs, aiProbeOutcome, aiDefault,

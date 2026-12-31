@@ -246,12 +246,15 @@ func (s *Service) foundryLoadSubgraphs(ctx context.Context, o *foundrymodel.Foun
 	if !s.deps.Cfg.Foundry.Ontology.SplitSubgraphs || !out.GetCurrent() {
 		return nil
 	}
+	// Most versions declare none: their definitions, of up to megabytes, are
+	// never read here.
+	declared, err := s.versionSubgraphs(ctx, o.ID, l.VersionID)
+	if err != nil || len(declared) == 0 {
+		return err
+	}
 	version, err := s.loadOntologyVersion(ctx, o.ID, l.VersionID)
 	if err != nil {
 		return err
-	}
-	if len(version.Subgraphs) == 0 {
-		return nil
 	}
 	gen, gone, err := s.reloadSources(ctx, version)
 	if err != nil {
@@ -271,14 +274,26 @@ func (s *Service) foundryLoadSubgraphs(ctx context.Context, o *foundrymodel.Foun
 	if !s.deps.Cfg.Foundry.Graph.RemapInPlace || o.CurrentVersionID == nil || *o.CurrentVersionID == l.VersionID {
 		return nil
 	}
-	current, err := s.loadOntologyVersion(ctx, o.ID, *o.CurrentVersionID)
-	if err != nil {
+	if declared, err = s.versionSubgraphs(ctx, o.ID, *o.CurrentVersionID); err != nil {
 		return err
 	}
-	if len(current.Subgraphs) > 0 {
-		out.RemapVersionId = &current.ID
+	if len(declared) > 0 {
+		out.RemapVersionId = o.CurrentVersionID
 	}
 	return nil
+}
+
+// versionSubgraphs are the subgraphs a version of the ontology declares,
+// read without its definition.
+func (s *Service) versionSubgraphs(ctx context.Context, ontologyID, versionID string) ([]foundrymodel.OntologyVersionSubgraph, error) {
+	declared, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, ontologyID, versionID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "ontology version not found")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "get the version's subgraphs: %v", err)
+	}
+	return declared, nil
 }
 
 // foundryLoadSubgraphToProto is one subgraph's row, its status the proto's

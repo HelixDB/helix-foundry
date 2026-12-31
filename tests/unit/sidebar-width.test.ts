@@ -5,7 +5,9 @@ import {
   DOCK_WIDTH_MIN,
   PAGE_MIN_WIDTH,
   RAIL_WIDTH,
+  SIDEBAR_WIDTH_BOOT,
   SIDEBAR_WIDTH_DEFAULT,
+  SIDEBAR_WIDTH_KEY,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
   clampSidebarWidth,
@@ -53,6 +55,38 @@ describe("storedSidebarWidth", () => {
   it("reads anything else as the default", () => {
     for (const bad of [" ", "wide", "300px", "NaN", "Infinity", "{}"])
       expect(storedSidebarWidth(bad)).toBe(SIDEBAR_WIDTH_DEFAULT);
+  });
+});
+
+describe("SIDEBAR_WIDTH_BOOT", () => {
+  // What the script sets on <html> for what is stored.
+  const boot = (getItem: (key: string) => string | null) => {
+    let width = "";
+    const root = {
+      style: { setProperty: (_: string, v: string) => (width = v) },
+    };
+    new Function("localStorage", "document", SIDEBAR_WIDTH_BOOT)(
+      { getItem },
+      { documentElement: root },
+    );
+    return width;
+  };
+
+  it("sets the width the sidebar then reads", () => {
+    for (const stored of ["320", "100", "1e9", "300.6"])
+      expect(boot((k) => (k === SIDEBAR_WIDTH_KEY ? stored : null))).toBe(
+        `${storedSidebarWidth(stored)}px`,
+      );
+  });
+
+  it("leaves the default for anything else, and where storage throws", () => {
+    for (const bad of [null, "", " ", "wide", "NaN", "Infinity"])
+      expect(boot(() => bad)).toBe("");
+    expect(
+      boot(() => {
+        throw new Error("blocked");
+      }),
+    ).toBe("");
   });
 });
 

@@ -66,11 +66,11 @@ func (s *slackStore) CreateConnector(ctx context.Context, c *model.Connector) er
 func (s *slackStore) UpdateConnector(ctx context.Context, ws, id string, u model.ConnectorUpdate) error {
 	return s.conns.UpdateConnector(ctx, ws, id, u)
 }
-func (s *slackStore) ListConnectorTables(ctx context.Context, ws, id string) ([]*model.ConnectorTable, error) {
-	return s.conns.ListConnectorTables(ctx, ws, id)
+func (s *slackStore) ListTablesOfConnectors(ctx context.Context, ws string, ids []string) (map[string][]*model.ConnectorTable, error) {
+	return s.conns.ListTablesOfConnectors(ctx, ws, ids)
 }
-func (s *slackStore) ListConnectorSyncs(ctx context.Context, ws, id string, limit int) ([]*model.ConnectorSync, error) {
-	return s.conns.ListConnectorSyncs(ctx, ws, id, limit)
+func (s *slackStore) ListLatestConnectorSyncs(ctx context.Context, ws string, ids []string) (map[string]*model.ConnectorSync, error) {
+	return s.conns.ListLatestConnectorSyncs(ctx, ws, ids)
 }
 func (s *slackStore) GetActiveConnectorSync(ctx context.Context, ws, id string) (*model.ConnectorSync, error) {
 	return s.conns.GetActiveConnectorSync(ctx, ws, id)
@@ -81,8 +81,8 @@ func (s *slackStore) EnqueueConnectorSync(ctx context.Context, sync *model.Conne
 func (s *slackStore) GetConnectorSync(ctx context.Context, ws, id string) (*model.ConnectorSync, error) {
 	return s.conns.GetConnectorSync(ctx, ws, id)
 }
-func (s *slackStore) ListConnectorChangeBatches(ctx context.Context, ws, id string) ([]*model.ConnectorChangeBatch, error) {
-	return s.conns.ListConnectorChangeBatches(ctx, ws, id)
+func (s *slackStore) ListChangeBatchesOfSyncs(ctx context.Context, ws string, ids []string) (map[string][]*model.ConnectorChangeBatch, error) {
+	return s.conns.ListChangeBatchesOfSyncs(ctx, ws, ids)
 }
 
 func (s *slackStore) ListConnectors(_ context.Context, ws string) ([]*model.Connector, error) {

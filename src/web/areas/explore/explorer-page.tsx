@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Database } from "lucide-react";
@@ -20,7 +27,7 @@ import {
   useLoadSelection,
 } from "../ontology/load-selection";
 import { loadVersion, shortDate, versionLayout } from "../ontology/model";
-import { ontologyQueries } from "../ontology/queries";
+import { jobsSeen, ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { DiffPanel } from "./compare-panel";
 import { useReadAccess } from "./graph-reader";
@@ -32,7 +39,7 @@ import {
 } from "./explorer/DatabaseExplorer";
 import type { GraphNode, LabelExclusion } from "./explorer/lib/types";
 import { entityRow } from "./model";
-import { groupsOf, isInternal, readable } from "./naming";
+import { groupsOf, isInternal, readable, typeNamingKeys } from "./naming";
 import { useTenantReads } from "./tenant-reads";
 import { ExplorerTop } from "./top-bar";
 import { useNaming } from "./use-naming";
@@ -86,6 +93,8 @@ function LoadExplorer({
   onSelectNode,
   syncUrl,
   loads,
+  listedAt,
+  relist,
 }: {
   frame: DatabaseExplorerProps["frame"];
   load: FoundryLoad;
@@ -93,11 +102,14 @@ function LoadExplorer({
   onSelectNode?: (node: GraphNode | null) => void;
   syncUrl: boolean;
   loads: readonly FoundryLoad[];
+  /** When `loads` was read, and reads it again. */
+  listedAt: number;
+  relist: () => void;
 }) {
   const { id: ws, slug, notify } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate(),
-    { limiter } = useTenantReads();
+    { limiter, graphs } = useTenantReads();
   const tenantId = ontology.tenantId || "",
     createdAt = ontology.createdAt;
   const target = useMemo<DatabaseQueryTarget>(
@@ -111,6 +123,9 @@ function LoadExplorer({
     loads.find((l) => l.current)?.versionId ||
     ontology.currentVersionId ||
     "";
+  const listed = loads.find((l) => l.id === load.id);
+  // Bumped when the graph that came back turned out older than the load.
+  const [round, again] = useReducer((n: number) => n + 1, 0);
   const { naming } = useNaming(versionId);
   // A version split into subgraphs lists its labels by subgraph.
   const labelGroups = useMemo(() => groupsOf(naming) ?? undefined, [naming]);
@@ -119,8 +134,16 @@ function LoadExplorer({
     enabled: !!versionId,
   });
   const layout = useMemo(
-    () => versionLayout(version.data?.version),
-    [version.data],
+    () => ({
+      ...versionLayout(version.data?.version),
+      nameKeys: Object.fromEntries(
+        [...naming.types.values()].map((t) => [
+          t.name,
+          typeNamingKeys(naming, t),
+        ]),
+      ),
+    }),
+    [version.data, naming],
   );
   // A local build has no members or billing to send anyone to.
   const links = useMemo(
@@ -172,12 +195,12 @@ function LoadExplorer({
     (node: GraphNode) => {
       const id = node.properties[FOUNDRY_LOAD];
       if (typeof id !== "string") return "Not from a load";
-      const l = loads.find((x) => x.id === id);
-      if (!l) return "A deleted load";
+      const l = [...loads, load].find((x) => x.id === id);
+      if (!l) return loads.length ? "A deleted load" : "Another load";
       const day = shortDate(l.createdAt);
       return `Load ${loadVersion(l)}${day ? ` · ${day}` : ""}`;
     },
-    [loads],
+    [loads, load],
   );
   // A load's explorer waits for its version: the labels and the first view
   // come from it.
@@ -194,14 +217,15 @@ function LoadExplorer({
     );
   return (
     <DatabaseExplorer
-      key={`${tenantId}|${load.id}`}
+      key={`${tenantId}|${load.id}|${round}`}
       frame={frame}
       target={target}
       scope={scope}
       layout={layout}
       labelGroups={labelGroups}
       limiter={limiter}
-      textOverFetch={loads.length + 1}
+      // Until the loads are listed, as many as an ontology keeps.
+      textOverFetch={(loads.length || 5) + 1}
       provenance={provenance}
       onSelectNode={onSelectNode}
       focus={focus}
@@ -214,6 +238,19 @@ function LoadExplorer({
       caption={caption}
       internalProperty={internalProperty}
       internalLabels={FOUNDRY_INTERNALS}
+      // A compare's sides aren't kept: the page is the diff.
+      keep={
+        frame.kind === "page"
+          ? {
+              graphs,
+              key: `${tenantId}|${load.id}|${versionId}`,
+              revision: listed ? jobsSeen([listed]).done.join() : null,
+              listedAt,
+              relist,
+              onStale: again,
+            }
+          : undefined
+      }
     />
   );
 }
@@ -242,7 +279,7 @@ export function ExplorerPage() {
 function GraphPage() {
   const { id: ws } = useWorkspace(),
     { id: o, ontology } = useOntology();
-  const selection = useLoadSelection();
+  const selection = useLoadSelection({ ahead: true });
   const { choice, compare, loads } = selection;
   const tenantId = ontology.tenantId || "";
   // Compare: selecting an entity on one side focuses it on the other.
@@ -347,6 +384,8 @@ function GraphPage() {
                 frame={{ kind: "side" }}
                 load={choice.load}
                 loads={loads}
+                listedAt={selection.listedAt}
+                relist={selection.retry}
                 focus={focus.a}
                 onSelectNode={follow("a")}
                 syncUrl
@@ -364,6 +403,8 @@ function GraphPage() {
                 frame={{ kind: "side" }}
                 load={compare}
                 loads={loads}
+                listedAt={selection.listedAt}
+                relist={selection.retry}
                 focus={focus.b}
                 onSelectNode={follow("b")}
                 syncUrl={false}
@@ -385,6 +426,8 @@ function GraphPage() {
         frame={{ kind: "page", header: top }}
         load={choice.load}
         loads={loads}
+        listedAt={selection.listedAt}
+        relist={selection.retry}
         syncUrl
       />
     </div>

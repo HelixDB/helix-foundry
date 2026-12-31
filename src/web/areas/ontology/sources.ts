@@ -48,7 +48,15 @@ export type SourceInfo = {
 
 const none: Connector[] = [];
 
-export function useSources(drafted: OntologyGenerationTable[] = []) {
+/**
+ * `drafted` is the tables of the version's generation; `drafting`, that they
+ * are still being read: a source the connectors don't name is pending until
+ * they are.
+ */
+export function useSources(
+  drafted: OntologyGenerationTable[] = [],
+  drafting = false,
+) {
   // A grantee reads no connector, document list or set: its sources go
   // unnamed.
   const { id, grantee } = useWorkspace();
@@ -130,7 +138,8 @@ export function useSources(drafted: OntologyGenerationTable[] = []) {
     // The names are still loading.
     pending:
       !grantee &&
-      (connectors.isPending ||
+      (drafting ||
+        connectors.isPending ||
         documents.isPending ||
         (connectors.isSuccess && agentIds.isPending)),
     // The connectors couldn't be read: nothing is named.

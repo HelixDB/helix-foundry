@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createCsrfToken,
   csrfAccepted,
+  csrfSecondsLeft,
   isUnsafeMethod,
   readCookie,
   sameOrigin,
@@ -21,6 +22,17 @@ describe("CSRF tokens", () => {
     expect(verifyCsrfToken(token, secret, "session_a", 1000 + 3600)).toBe(
       false,
     );
+  });
+
+  it("say how long they have left for their session", () => {
+    const token = createCsrfToken(secret, "session_a", 1000);
+    const left = (session: string, now: number) =>
+      csrfSecondsLeft(token, secret, session, now);
+    expect(left("session_a", 1000)).toBe(3600);
+    expect(left("session_a", 4599)).toBe(1);
+    expect(left("session_a", 4600)).toBe(0);
+    expect(left("session_a", 9000)).toBe(0);
+    expect(left("session_b", 1000)).toBe(0);
   });
 
   it("refuse tampered or malformed tokens", () => {

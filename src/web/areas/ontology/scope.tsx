@@ -26,13 +26,13 @@ import {
   cx,
   usePreview,
 } from "../../kit";
-import { readStorage, writeStorage } from "../../kit/util";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { ontologyDatabase } from "../explore/reads";
 import { myAccessQuery } from "../workspace/access-api";
 import { readAccess } from "../workspace/access-model";
 import { TenantReadsProvider } from "../explore/tenant-reads";
+import { rememberOntology } from "./last-ontology";
 import { ontologySetup, type OntologySetup } from "./model";
 import {
   POLL_MS,
@@ -79,6 +79,7 @@ export function InOntology({
       <TenantReadsProvider
         key={ontology.id}
         database={ontologyDatabase(ontology)}
+        queryLimit={ontology.queryLimit}
       >
         {children}
       </TenantReadsProvider>
@@ -96,10 +97,6 @@ export function useOntology(): OntologyScopeValue {
 /** The ontology's display name, or its id while it has none. */
 export const ontologyName = (o: FoundryOntology) => o.name || o.id;
 
-// Per workspace: ontology ids are the workspace's own.
-const lastKey = (ws: string) => "foundry.ontology.last.v1:" + ws;
-/** The id of the ontology last opened in this browser, or "". */
-export const lastOntology = (ws: string) => readStorage(lastKey(ws));
 /**
  * Where `o`'s setup is (ontologySetup), for its overview: its versions and
  * generations only while no version is current, and its questions once it
@@ -206,7 +203,7 @@ export function OntologyScope() {
   const found = !!query.data,
     preview = usePreview();
   useEffect(() => {
-    if (found && !preview) writeStorage(lastKey(ws), ontologyId);
+    if (found && !preview) rememberOntology(ws, ontologyId);
   }, [found, ws, ontologyId, preview]);
   if (query.isPending) {
     // Only an ontology the list doesn't hold yet (one just created) waits

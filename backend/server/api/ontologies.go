@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/helixdb/helix-foundry/backend/host/ports"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -140,15 +143,13 @@ func (s *Service) ListFoundryOntologies(ctx context.Context, req *foundryv1.List
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "list ontologies: %v", err)
 	}
-	resp := &foundryv1.ListFoundryOntologiesResponse{NextPageToken: next, SubgraphPlans: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs}
-	for _, o := range ontologies {
-		out, err := s.foundryOntologyToProto(ctx, o)
-		if err != nil {
-			return nil, err
-		}
-		resp.Ontologies = append(resp.Ontologies, out)
+	out, err := s.foundryOntologiesToProto(ctx, req.GetWorkspaceId(), ontologies)
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return &foundryv1.ListFoundryOntologiesResponse{
+		Ontologies: out, NextPageToken: next, SubgraphPlans: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
+	}, nil
 }
 
 func (s *Service) GetFoundryOntology(ctx context.Context, req *foundryv1.GetFoundryOntologyRequest) (*foundryv1.FoundryOntologyResponse, error) {
@@ -157,11 +158,11 @@ func (s *Service) GetFoundryOntology(ctx context.Context, req *foundryv1.GetFoun
 		return nil, err
 	}
 	if granted, ok := granteeLoad(ctx); ok {
-		out, err := s.granteeFoundryOntology(ctx, o, granted)
+		out, err := s.granteeOntologiesToProto(ctx, []*foundrymodel.FoundryOntology{o}, map[string]foundrymodel.FoundryLoadInputs{o.ID: granted})
 		if err != nil {
 			return nil, err
 		}
-		return &foundryv1.FoundryOntologyResponse{Ontology: out}, nil
+		return &foundryv1.FoundryOntologyResponse{Ontology: out[0]}, nil
 	}
 	return s.foundryOntologyResponse(ctx, o)
 }
@@ -179,17 +180,14 @@ func (s *Service) granteeFoundryOntologies(ctx context.Context, g access.Grantee
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "list ontologies: %v", err)
 		}
-		for _, o := range ontologies {
-			load, ok := loads[o.ID]
-			if !ok {
-				continue
-			}
-			out, err := s.granteeFoundryOntology(ctx, o, load)
-			if err != nil {
-				return nil, err
-			}
-			resp.Ontologies = append(resp.Ontologies, out)
+		out, err := s.granteeOntologiesToProto(ctx, slices.DeleteFunc(ontologies, func(o *foundrymodel.FoundryOntology) bool {
+			_, ok := loads[o.ID]
+			return !ok
+		}), loads)
+		if err != nil {
+			return nil, err
 		}
+		resp.Ontologies = append(resp.Ontologies, out...)
 		if next == "" {
 			break
 		}
@@ -198,39 +196,53 @@ func (s *Service) granteeFoundryOntologies(ctx context.Context, g access.Grantee
 	return resp, nil
 }
 
-// granteeFoundryOntology is an ontology as a grantee sees it: its name and
-// the load its grants cover, without its database, versions, jobs or
-// counts. One who holds the whole load also gets the subgraphs of the
-// version it is read at; one who holds part of it gets only those its
-// subgraph grants give anything of (granteeVersionSubgraphs), since a subgraph's
-// name and description may be of what is withheld: none with source grants
-// alone.
-func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.FoundryOntology,
-	granted foundrymodel.FoundryLoadInputs) (*foundryv1.FoundryOntology, error) {
-	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, granted.LoadID)
+// granteeOntologiesToProto is the ontologies, in order, as a grantee sees
+// them: each its name and the load its grants cover (granted, by ontology),
+// without its database, versions, jobs or counts. One who holds the whole
+// load also gets the subgraphs of the version it is read at; one who holds
+// part of it gets only those its subgraph grants give anything of
+// (granteeVersionSubgraphs), since a subgraph's name and description may be
+// of what is withheld: none with source grants alone. Its database's query
+// limit is left out with the database: a grantee's reads never go to the
+// gateway but through foundry-read, and the rate says what plan is paid for.
+func (s *Service) granteeOntologiesToProto(ctx context.Context, ontologies []*foundrymodel.FoundryOntology,
+	granted map[string]foundrymodel.FoundryLoadInputs) ([]*foundryv1.FoundryOntology, error) {
+	loadIDs := make([]string, len(ontologies))
+	for i, o := range ontologies {
+		loadIDs[i] = granted[o.ID].LoadID
+	}
+	loads, err := s.deps.DB.ListFoundryLoadsByID(ctx, loadIDs)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get current load: %v", err)
+		return nil, status.Errorf(codes.Internal, "get current loads: %v", err)
 	}
-	out := &foundryv1.FoundryOntology{
-		Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted.Partial,
-		SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
-		CurrentLoad:    &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
+	versionIDs := make([]string, 0, len(loads))
+	for _, load := range loads {
+		versionIDs = append(versionIDs, load.VersionID)
 	}
-	if load.FinishedAt != nil {
-		out.CurrentLoad.FinishedAt = timestamppb.New(*load.FinishedAt)
-	}
-	subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, load.VersionID)
+	versions, err := s.deps.DB.ListOntologyVersionSources(ctx, versionIDs)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get the load's version's subgraphs: %v", err)
+		return nil, status.Errorf(codes.Internal, "list ontology versions: %v", err)
 	}
-	if granted.Partial {
-		if subgraphs, err = s.granteeVersionSubgraphs(ctx, o.ID, subgraphs); err != nil {
-			return nil, err
+	out := make([]*foundryv1.FoundryOntology, len(ontologies))
+	for i, o := range ontologies {
+		load := loads[loadIDs[i]]
+		if load == nil || load.OntologyID != o.ID || versions[load.VersionID] == nil {
+			return nil, status.Errorf(codes.Internal, "get current load of ontology %s: %v", o.ID, foundrystore.ErrNotFound)
+		}
+		subgraphs := versions[load.VersionID].Subgraphs
+		if granted[o.ID].Partial {
+			if subgraphs, err = s.granteeVersionSubgraphs(ctx, o.ID, subgraphs); err != nil {
+				return nil, err
+			}
+		}
+		// No live plan: every plan route refuses a grantee, and its entry's
+		// name may be of what is withheld.
+		out[i] = &foundryv1.FoundryOntology{
+			Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted[o.ID].Partial,
+			SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs, CurrentLoad: currentLoadToProto(load),
+			Subgraphs: ontologySubgraphsToProto(subgraphs),
 		}
 	}
-	out.Subgraphs = ontologySubgraphsToProto(subgraphs)
-	// No live plan: every plan route refuses a grantee, and its entry's
-	// name may be of what is withheld.
 	return out, nil
 }
 
@@ -297,86 +309,172 @@ func (s *Service) liveFoundryOntology(ctx context.Context, workspaceID, ontology
 }
 
 func (s *Service) foundryOntologyResponse(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundryv1.FoundryOntologyResponse, error) {
-	out, err := s.foundryOntologyToProto(ctx, o)
+	out, err := s.foundryOntologiesToProto(ctx, o.WorkspaceID, []*foundrymodel.FoundryOntology{o})
 	if err != nil {
 		return nil, err
 	}
-	return &foundryv1.FoundryOntologyResponse{Ontology: out}, nil
+	return &foundryv1.FoundryOntologyResponse{Ontology: out[0]}, nil
 }
 
-// foundryOntologyToProto adds the database's name, the newest load job, the
+// foundryOntologiesToProto is the workspace's ontologies given, in order,
+// each with its database's name and query limit, the newest load job, the
 // current load, the live job, the document count: the uploaded documents
-// its reading version (foundryReader) has in scope, its current version's
-// subgraphs, and its live subgraph plan (livePlanOf). A database deleted since has no name.
-func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundryv1.FoundryOntology, error) {
-	out := &foundryv1.FoundryOntology{
-		Id: o.ID, Name: o.Name, ProjectId: o.ProjectID, TenantId: o.TenantID, CurrentVersionId: o.CurrentVersionID,
-		CreatedAt: timestamppb.New(o.CreatedAt), AutoRefresh: o.AutoRefresh, SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
+// its reading version (readingVersion) has in scope, its current version's
+// subgraphs, and its live subgraph plan (livePlans). A database deleted
+// since has no name and no limit. Each of these is read once for all the
+// ontologies, so a page costs the same few reads as one ontology.
+func (s *Service) foundryOntologiesToProto(ctx context.Context, workspaceID string, ontologies []*foundrymodel.FoundryOntology) (
+	[]*foundryv1.FoundryOntology, error) {
+	if len(ontologies) == 0 {
+		return nil, nil
 	}
-	if o.RefreshDueAt != nil {
-		out.RefreshDueAt = timestamppb.New(*o.RefreshDueAt)
+	ids, tenantIDs := make([]string, len(ontologies)), make([]string, len(ontologies))
+	for i, o := range ontologies {
+		ids[i], tenantIDs[i] = o.ID, o.TenantID
 	}
+	var databases map[string]ports.Database
+	var err error
 	if s.deps.Databases != nil {
-		switch database, err := s.deps.Databases.Get(ctx, o.TenantID); {
-		case err == nil && !database.Deleted:
-			out.DatabaseName = database.Name
-		case err != nil && !errors.Is(err, foundrystore.ErrNotFound):
-			return nil, status.Errorf(codes.Internal, "get tenant: %v", err)
+		if databases, err = s.deps.Databases.List(ctx, tenantIDs); err != nil {
+			return nil, status.Errorf(codes.Internal, "list tenants: %v", err)
 		}
 	}
-	latest, err := s.deps.DB.GetLatestFoundryGraphJob(ctx, o.ID, foundrymodel.FoundryGraphJobLoad)
-	switch {
-	case err == nil:
-		// The load's id, which a job that continues it doesn't have: the site
-		// and agents open the load by it.
-		out.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: latest.LoadID, Status: string(latest.Status)}
-		if latest.FinishedAt != nil {
-			out.LastLoad.FinishedAt = timestamppb.New(*latest.FinishedAt)
-		}
-	case !errors.Is(err, foundrystore.ErrNotFound):
-		return nil, status.Errorf(codes.Internal, "get latest load: %v", err)
+	latest, err := s.deps.DB.ListLatestFoundryGraphJobs(ctx, ids, foundrymodel.FoundryGraphJobLoad)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list latest loads: %v", err)
 	}
-	if o.CurrentLoadID != nil {
-		current, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "get current load: %v", err)
-		}
-		out.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: current.ID, Version: current.VersionLabel(), VersionId: current.VersionID}
-		if current.FinishedAt != nil {
-			out.CurrentLoad.FinishedAt = timestamppb.New(*current.FinishedAt)
-		}
+	active, err := s.deps.DB.ListActiveFoundryGraphJobs(ctx, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list active jobs: %v", err)
 	}
-	active, err := s.deps.DB.GetActiveFoundryGraphJob(ctx, o.ID)
-	switch {
-	case err == nil:
-		out.ActiveJob = &foundryv1.FoundryOntologyActiveJob{
-			Kind: string(active.Kind), LoadId: active.LoadID, Phase: string(active.Phase), Progress: foundryProgressToProto(active.Progress),
-		}
-	case !errors.Is(err, foundrystore.ErrNotFound):
-		return nil, status.Errorf(codes.Internal, "get active job: %v", err)
-	}
-	// A due refresh waits only for the live job: a spent month holds none back.
-	if active != nil && o.RefreshDueAt != nil && !o.RefreshDueAt.After(time.Now()) {
-		out.RefreshWaiting = "busy"
-	}
-	reader, err := s.foundryReaderOf(ctx, o)
+	loads, err := s.currentLoads(ctx, ontologies)
 	if err != nil {
 		return nil, err
 	}
-	documents, err := s.deps.DB.CountFoundryDocumentsInSets(ctx, o.WorkspaceID, reader.scope)
+	versions, err := s.ontologyVersions(ctx, ontologies, loads)
+	if err != nil {
+		return nil, err
+	}
+	var scoped []string
+	for _, o := range ontologies {
+		if v := versions[readingVersion(o, loads[o.ID])]; v != nil {
+			scoped = append(scoped, v.DocumentSetIDs...)
+		}
+	}
+	documents, err := s.deps.DB.CountFoundryDocumentsBySet(ctx, workspaceID, slices.Compact(slices.Sorted(slices.Values(scoped))))
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "count documents: %v", err)
 	}
-	out.Counts = &foundryv1.FoundryOntologyCounts{Documents: int32(documents)}
-	if o.CurrentVersionID != nil {
-		subgraphs, err := s.deps.DB.GetOntologyVersionSubgraphs(ctx, o.ID, *o.CurrentVersionID)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "get the current version's subgraphs: %v", err)
-		}
-		out.Subgraphs = ontologySubgraphsToProto(subgraphs)
-	}
-	if out.LivePlan, err = s.livePlanOf(ctx, o.ID); err != nil {
+	plans, err := s.livePlans(ctx, ids)
+	if err != nil {
 		return nil, err
 	}
+	out := make([]*foundryv1.FoundryOntology, len(ontologies))
+	for i, o := range ontologies {
+		p := &foundryv1.FoundryOntology{
+			Id: o.ID, Name: o.Name, ProjectId: o.ProjectID, TenantId: o.TenantID, CurrentVersionId: o.CurrentVersionID,
+			CreatedAt: timestamppb.New(o.CreatedAt), AutoRefresh: o.AutoRefresh, SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
+			CurrentLoad: currentLoadToProto(loads[o.ID]), LivePlan: plans[o.ID], Counts: &foundryv1.FoundryOntologyCounts{},
+		}
+		if o.RefreshDueAt != nil {
+			p.RefreshDueAt = timestamppb.New(*o.RefreshDueAt)
+		}
+		if database, ok := databases[o.TenantID]; ok && !database.Deleted {
+			p.DatabaseName = database.Name
+			if limit := database.QueryLimit; limit != nil {
+				p.QueryLimit = &foundryv1.FoundryOntologyQueryLimit{RequestsPerSecond: int32(limit.RequestsPerSecond), Burst: int32(limit.Burst)}
+			}
+		}
+		if job := latest[o.ID]; job != nil {
+			// The load's id, which a job that continues it doesn't have: the
+			// site and agents open the load by it.
+			p.LastLoad = &foundryv1.FoundryOntologyLastLoad{JobId: job.LoadID, Status: string(job.Status)}
+			if job.FinishedAt != nil {
+				p.LastLoad.FinishedAt = timestamppb.New(*job.FinishedAt)
+			}
+		}
+		if job := active[o.ID]; job != nil {
+			p.ActiveJob = &foundryv1.FoundryOntologyActiveJob{
+				Kind: string(job.Kind), LoadId: job.LoadID, Phase: string(job.Phase), Progress: foundryProgressToProto(job.Progress),
+			}
+			// A due refresh waits only for the live job: a spent month holds none back.
+			if o.RefreshDueAt != nil && !o.RefreshDueAt.After(time.Now()) {
+				p.RefreshWaiting = "busy"
+			}
+		}
+		if v := versions[readingVersion(o, loads[o.ID])]; v != nil {
+			for _, setID := range slices.Compact(slices.Sorted(slices.Values(v.DocumentSetIDs))) {
+				p.Counts.Documents += int32(documents[setID])
+			}
+		}
+		if o.CurrentVersionID != nil {
+			p.Subgraphs = ontologySubgraphsToProto(versions[*o.CurrentVersionID].Subgraphs)
+		}
+		out[i] = p
+	}
 	return out, nil
+}
+
+// currentLoads returns, by ontology, the current load of each of the
+// ontologies that has one, in one read.
+func (s *Service) currentLoads(ctx context.Context, ontologies []*foundrymodel.FoundryOntology) (map[string]*foundrymodel.FoundryLoad, error) {
+	var ids []string
+	for _, o := range ontologies {
+		if o.CurrentLoadID != nil {
+			ids = append(ids, *o.CurrentLoadID)
+		}
+	}
+	loads, err := s.deps.DB.ListFoundryLoadsByID(ctx, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get current loads: %v", err)
+	}
+	out := make(map[string]*foundrymodel.FoundryLoad, len(loads))
+	for _, o := range ontologies {
+		if o.CurrentLoadID == nil {
+			continue
+		}
+		load := loads[*o.CurrentLoadID]
+		if load == nil || load.OntologyID != o.ID {
+			return nil, status.Errorf(codes.Internal, "get current load of ontology %s: %v", o.ID, foundrystore.ErrNotFound)
+		}
+		out[o.ID] = load
+	}
+	return out, nil
+}
+
+// ontologyVersions returns, by id, the reading version (readingVersion) and
+// the current version of each of the ontologies, whose current loads are
+// loads, without their definitions.
+func (s *Service) ontologyVersions(ctx context.Context, ontologies []*foundrymodel.FoundryOntology, loads map[string]*foundrymodel.FoundryLoad) (
+	map[string]*foundrymodel.OntologyVersionSources, error) {
+	owners := map[string]string{}
+	for _, o := range ontologies {
+		if versionID := readingVersion(o, loads[o.ID]); versionID != "" {
+			owners[versionID] = o.ID
+		}
+		if o.CurrentVersionID != nil {
+			owners[*o.CurrentVersionID] = o.ID
+		}
+	}
+	versions, err := s.deps.DB.ListOntologyVersionSources(ctx, slices.Collect(maps.Keys(owners)))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list ontology versions: %v", err)
+	}
+	for versionID, ontologyID := range owners {
+		if v := versions[versionID]; v == nil || v.OntologyID != ontologyID {
+			return nil, status.Errorf(codes.Internal, "get version %s of ontology %s: %v", versionID, ontologyID, foundrystore.ErrNotFound)
+		}
+	}
+	return versions, nil
+}
+
+func currentLoadToProto(load *foundrymodel.FoundryLoad) *foundryv1.FoundryOntologyCurrentLoad {
+	if load == nil {
+		return nil
+	}
+	out := &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID}
+	if load.FinishedAt != nil {
+		out.FinishedAt = timestamppb.New(*load.FinishedAt)
+	}
+	return out
 }

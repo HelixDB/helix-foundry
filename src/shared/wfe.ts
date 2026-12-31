@@ -3352,6 +3352,9 @@ export type FoundryOntology = {
   tenantId?: string;
   // The database's name, as the tenant names it.
   databaseName?: string;
+  // How often the database may be read, by the workspace's Helix plan,
+  // whoever reads it. Absent when unknown.
+  queryLimit?: { requestsPerSecond: number; burst: number };
   // Unset (or "") while no version is current.
   currentVersionId?: string;
   createdAt?: string | null;

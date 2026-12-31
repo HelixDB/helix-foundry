@@ -109,7 +109,13 @@ export function GraphView({
             sum + (s.kind === "table" ? sources.resolve(s)?.rows || 0 : 0),
           0,
         ),
-        members: n.sources.map(sources.member),
+        // What is still being read has its place kept, never a raw id.
+        members: n.sources.map((ref) => {
+          const m = sources.member(ref);
+          return sources.pending && !sources.resolve(ref)
+            ? { id: m.id, tableId: m.tableId, pending: true as const }
+            : m;
+        }),
         properties: n.props.map((p) => p.name),
       });
       return drawn.nodes.map((n): SchemaEntity => {
@@ -127,7 +133,7 @@ export function GraphView({
       });
     },
     // sources.member changes identity each render; sources.key tracks its data.
-    [drawn, sources.key],
+    [drawn, sources.key, sources.pending],
   );
   const links: SchemaLink[] = useMemo(
     () =>

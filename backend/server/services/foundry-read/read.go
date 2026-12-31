@@ -22,8 +22,13 @@ import (
 
 const (
 	// MaxReadsPerWorkspace is how many reads one workspace runs at once on a
-	// replica; past it a read is RESOURCE_EXHAUSTED, not queued.
+	// replica; past it a read waits up to readSlotWait for one to end, then is
+	// RESOURCE_EXHAUSTED.
 	MaxReadsPerWorkspace = 4
+	// readSlotWait is how long a read waits for one of its workspace's slots.
+	// Most reads end well within it, so a page that asks for a few more than
+	// the slots at once is answered rather than told to ask again.
+	readSlotWait = 2 * time.Second
 	// MaxTitlesPerWorkspace is how many titles one workspace writes at once on
 	// a replica, apart from its reads: each spends its AI setting's key. Past
 	// it a title is RESOURCE_EXHAUSTED, and the backend titles with the goal.
@@ -64,6 +69,8 @@ type reader struct {
 	ai    resolver
 	proxy *graphproxy.ReadProxy
 	limit *workspaceLimit
+	// slotWait is readSlotWait.
+	slotWait time.Duration
 	// titles holds each workspace's titles in flight, apart from its reads.
 	titles *workspaceLimit
 	now    func() time.Time
@@ -71,7 +78,8 @@ type reader struct {
 
 // Read reads one load.
 //  1. Check the request and parse its reads.
-//  2. Take one of the workspace's MaxReadsPerWorkspace slots, or refuse.
+//  2. Take one of the workspace's MaxReadsPerWorkspace slots, waiting up to
+//     readSlotWait for one, or refuse.
 //  3. Check the sidecar speaks the vendored contract.
 //  4. Bind the ontology's live database and register the binding on the
 //     read-only proxy for the call's life: the budget's wall time plus
@@ -95,7 +103,7 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
-	release, ok := r.limit.acquire(req.GetWorkspaceId())
+	release, ok := r.limit.acquire(ctx, req.GetWorkspaceId(), r.slotWait)
 	if !ok {
 		return nil, status.Errorf(codes.ResourceExhausted, "the workspace already runs %d graph reads; try again when one ends", r.limit.max)
 	}
@@ -202,37 +210,62 @@ func agentError(ctx context.Context, err error) error {
 	}
 }
 
-// workspaceLimit admits at most max reads at once per workspace.
+// workspaceLimit admits at most max calls at once per workspace.
 type workspaceLimit struct {
-	max     int
-	mu      sync.Mutex
-	running map[string]int
+	max int
+	mu  sync.Mutex
+	// slots are those of the workspaces with a call admitted or waiting.
+	slots map[string]*workspaceSlots
+}
+
+type workspaceSlots struct {
+	// taken holds a token per admitted call; its senders wait their turn in
+	// the order they came.
+	taken chan struct{}
+	// calls are those admitted or waiting: the last to leave drops the slots.
+	calls int
 }
 
 func newWorkspaceLimit(max int) *workspaceLimit {
 	if max < 1 {
 		panic(fmt.Sprintf("foundry-read: a workspace limit of %d admits nothing", max))
 	}
-	return &workspaceLimit{max: max, running: map[string]int{}}
+	return &workspaceLimit{max: max, slots: map[string]*workspaceSlots{}}
 }
 
-// acquire takes one of workspaceID's slots and returns its release; ok is
-// false, and nothing taken, while all of them are.
-func (l *workspaceLimit) acquire(workspaceID string) (release func(), ok bool) {
+// acquire takes one of workspaceID's slots, waiting up to wait for one while
+// all are taken and ctx lasts, and returns its release. ok is false, and
+// nothing taken, when none came free.
+func (l *workspaceLimit) acquire(ctx context.Context, workspaceID string, wait time.Duration) (release func(), ok bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.running[workspaceID] >= l.max {
-		return nil, false
+	slots := l.slots[workspaceID]
+	if slots == nil {
+		slots = &workspaceSlots{taken: make(chan struct{}, l.max)}
+		l.slots[workspaceID] = slots
 	}
-	l.running[workspaceID]++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			if l.running[workspaceID]--; l.running[workspaceID] == 0 {
-				delete(l.running, workspaceID)
-			}
-		})
-	}, true
+	slots.calls++
+	l.mu.Unlock()
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if slots.calls--; slots.calls == 0 {
+			delete(l.slots, workspaceID)
+		}
+	}
+	select {
+	case slots.taken <- struct{}{}:
+	default:
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		select {
+		case slots.taken <- struct{}{}:
+		case <-ctx.Done():
+			leave()
+			return nil, false
+		}
+	}
+	return sync.OnceFunc(func() {
+		<-slots.taken
+		leave()
+	}), true
 }

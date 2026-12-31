@@ -58,6 +58,16 @@ func (f *fakeDirectory) Tenant(_ context.Context, id string) (directory.Tenant, 
 	return get(f.tenants, id, f.err)
 }
 
+func (f *fakeDirectory) TenantsByID(_ context.Context, ids []string) ([]directory.Tenant, error) {
+	var out []directory.Tenant
+	for _, id := range ids {
+		if t, ok := f.tenants[id]; ok {
+			out = append(out, t)
+		}
+	}
+	return out, f.err
+}
+
 // fakeOntologies are ontologies by workspace and id.
 type fakeOntologies map[[2]string]*model.FoundryOntology
 
