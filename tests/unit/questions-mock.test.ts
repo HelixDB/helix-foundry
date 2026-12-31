@@ -684,7 +684,7 @@ describe("mock questions", () => {
     expect((await call("GET", Q)).status).toBe(403);
   });
 
-  it("runs 2 at a time, oldest first, and cancels what is queued or running", async () => {
+  it("runs 4 at a time, oldest first, and cancels what is queued or running", async () => {
     const { load } = await loaded();
     Object.assign(config, { askStepMs: 60_000 });
     const asked: any[] = [];
