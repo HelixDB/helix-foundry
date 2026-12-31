@@ -92,7 +92,8 @@ type Store interface {
 	GetFoundryAgentThread(ctx context.Context, workspaceID, id string) (*model.FoundryAgentThread, error)
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	// MarkFoundryAgentThreadSlackSearched marks a thread whose turn searched
-	// Slack as its person (toolSlackSearch).
+	// Slack as its person (toolSlackSearch), before it does; ErrNotFound
+	// when the thread is gone or no chat.
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
 	// sourceaccess.TargetStore reads a restricted member's effective
