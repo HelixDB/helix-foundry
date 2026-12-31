@@ -910,22 +910,26 @@ export const cancelledNote = (
 /**
  * A sync's Recent syncs details: a cancelled one says what it kept (an
  * earlier attempt's error is in its details; one that never ran only
- * that), any other why its last attempt failed, else how long it took and
- * its attempts; "—" for none.
+ * that), a failed or waiting one why its last attempt failed, any other
+ * how long it took, its attempts and whether its source left periods unread
+ * (its details list them); "—" for none.
  *
  * @example
  * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_CANCELLED", startedAt: "2026-12-01T10:00:00Z" }); // "Tables it finished keep their new data"
  * syncSummary({ id: "s", error: "bad key" }); // "bad key"
+ * syncSummary({ id: "s", status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", error: "orders: …" }); // "Some periods not read"
  */
 export function syncSummary(s: ConnectorSync) {
-  const cancelled = cancelledNote(s);
-  if (s.error && !cancelled) return s.error;
+  const cancelled = cancelledNote(s),
+    succeeded = s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED";
+  if (s.error && !cancelled && !succeeded) return s.error;
   if (cancelled === CANCELLED_UNRUN_NOTE) return cancelled;
   return (
     [
       cancelled,
       s.finishedAt && `Took ${syncDuration(s)}`,
       (s.attempts || 0) > 1 && `${s.attempts} attempts`,
+      succeeded && s.error && "Some periods not read",
     ]
       .filter(Boolean)
       .join(" · ") || "—"

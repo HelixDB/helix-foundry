@@ -119,11 +119,12 @@ import { layout, type Listed } from "./data-files";
 //   financial_event_groups and settlement_lines can't be read), one
 //   containing "nobrand" the Brand Analytics role (sales_traffic_daily and
 //   sales_traffic_asin_daily), one containing "noinsights" the Selling
-//   Partner Insights role (seller_feedback and seller_performance). The
-//   optional tables (extraTables) are listed only once chosen, and
-//   replacements is unavailable outside North America and India. A
-//   history start over two years back, or a first read longer than a sync
-//   attempt, is warned of as the backend warns.
+//   Partner Insights role (seller_feedback and seller_performance), and
+//   with one containing "nodata" Amazon cancels a returns report (a sync
+//   succeeds and names its period). The optional tables (extraTables) are
+//   listed only once chosen, and replacements is unavailable outside North
+//   America and India. A history start over two years back, or a first read
+//   longer than a sync attempt, is warned of as the backend warns.
 //   A Triple Whale shop (triple_whale.go) is any shop ID; one containing
 //   "missing" is a store the key's account hasn't connected (HTTP 500) and
 //   "refused" one Triple Whale won't take (403), and a key containing

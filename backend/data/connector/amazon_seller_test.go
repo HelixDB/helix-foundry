@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -67,6 +68,7 @@ type amazonFakeReport struct {
 	options      map[string]string
 	marketplaces []string
 	polls        int
+	lost         string
 }
 
 // amazonFake is a seller's Selling Partner API and Login with Amazon: its
@@ -76,15 +78,19 @@ type amazonFake struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu           sync.Mutex
-	lwaError     string
-	denied       map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
-	limited      map[string]int    // an operation's next answers are 429
-	failing      map[string]int    // an operation's next answers are 503
-	status       map[string]string // a report type's final status (default DONE)
-	charset      string            // the report documents' charset (default UTF-8)
-	truncate     bool              // gzip report documents cut short
-	expired      string            // every SP-API answer is 403 with these details
+	mu       sync.Mutex
+	lwaError string
+	denied   map[string]bool   // an operation, or getReports/createReport:<type>, answers 403
+	limited  map[string]int    // an operation's next answers are 429
+	failing  map[string]int    // an operation's next answers are 503
+	status   map[string]string // a report type's final status (default DONE)
+	charset  string            // the report documents' charset (default UTF-8)
+	truncate bool              // gzip report documents cut short
+	expired  string            // every SP-API answer is 403 with these details
+	// lost are the statuses the next reports of a range starting on each day
+	// end with: the last one stays, but for "DONE".
+	lost         map[string][]string
+	throttled    string // createReport for a range starting on this day answers 429
 	orders       []amazonOrder
 	settled      []amazonFakeSettlement
 	settledSince time.Time
@@ -275,8 +281,18 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 	case op == "createReport":
 		start, _ := time.Parse(time.RFC3339, create.Start)
 		end, _ := time.Parse(time.RFC3339, create.End)
-		id := "r" + strconv.Itoa(len(f.reports)+1)
-		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs}
+		id, day, lost := "r"+strconv.Itoa(len(f.reports)+1), start.Format(time.DateOnly), ""
+		if day == f.throttled {
+			f.json(w, http.StatusTooManyRequests, amazonFakeError("QuotaExceeded", "You exceeded your quota for the requested resource.", ""))
+			return
+		}
+		if next := f.lost[day]; len(next) > 0 {
+			lost = next[0]
+			if len(next) > 1 {
+				f.lost[day] = next[1:]
+			}
+		}
+		f.reports[id] = &amazonFakeReport{typ: create.ReportType, options: create.Options, start: start, end: end, marketplaces: create.MarketplaceIDs, lost: lost}
 		f.json(w, http.StatusAccepted, map[string]any{"reportId": id})
 	case op == "getReport":
 		id := strings.TrimPrefix(path, "/reports/2021-06-30/reports/")
@@ -284,7 +300,7 @@ func (f *amazonFake) serve(w http.ResponseWriter, r *http.Request) {
 		rep.polls++
 		status := "IN_PROGRESS"
 		if rep.polls > 1 {
-			status = cmpString(f.status[rep.typ], "DONE")
+			status = cmp.Or(rep.lost, f.status[rep.typ], "DONE")
 		}
 		body := map[string]any{"reportId": id, "processingStatus": status}
 		if status == "DONE" || status == "FATAL" {
@@ -530,7 +546,7 @@ func (f *amazonFake) file(w http.ResponseWriter, id string) {
 	rep := f.reports[strings.TrimPrefix(id, "doc-")]
 	var text string
 	switch {
-	case rep != nil && f.status[rep.typ] == "FATAL":
+	case rep != nil && cmp.Or(rep.lost, f.status[rep.typ]) == "FATAL":
 		text = `{"errorDetails":"Report processing failed"}`
 	case rep != nil:
 		text = f.reportText(rep)
@@ -986,7 +1002,7 @@ func TestAmazonSellerSync(t *testing.T) {
 			t.Fatalf("keys = %v; every line keeps a key of its own", keys)
 		}
 	})
-	t.Run("a report Amazon cancels had no data; one that failed refuses", func(t *testing.T) {
+	t.Run("a report Amazon cancels is logged; one that failed twice refuses", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.status[amazonOrdersByDate] = "CANCELLED"
 		var logs bytes.Buffer
@@ -995,11 +1011,12 @@ func TestAmazonSellerSync(t *testing.T) {
 		if _, err := k.Sync(ctx, amazonTestSource(k, t, ""), Table{Name: "order_items"}, sink); err != nil || len(sink.rows) != 0 {
 			t.Fatalf("rows = %v, %v", sink.rows, err)
 		}
-		if want := "report was cancelled, so its range reads as no data\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
+		if want := "no report, so its period stays unread\" report=\"" + amazonOrdersByDate + " from "; !strings.Contains(logs.String(), want) {
 			t.Fatalf("logs = %s", logs.String())
 		}
 		f.status[amazonOrdersByDate] = "FATAL"
-		_, err := amazonSync(t, f, "", "order_items")
+		// A recent start asks for no archived orders, which would be read.
+		_, err := amazonSync(t, f, `,"history_start":"`+coveredAgo(40)+`"`, "order_items")
 		var refusal *RefusedError
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "could not build the report "+amazonOrdersByDate+" from") ||
 			!strings.Contains(refusal.Message, "(Report processing failed)") {

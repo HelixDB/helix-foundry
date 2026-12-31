@@ -410,6 +410,16 @@ describe("syncs", () => {
         sync({ status: "CONNECTOR_SYNC_STATUS_SUCCEEDED", attempts: 1, ...at }),
       ),
     ).toBe("Took 4s");
+    // Its error is no failure: it lists what its source gave nothing about.
+    expect(
+      syncSummary(
+        sync({
+          status: "CONNECTOR_SYNC_STATUS_SUCCEEDED",
+          error: "storage_fees: Amazon cancelled the report (2026-12-01)",
+          ...at,
+        }),
+      ),
+    ).toBe("Took 4s · Some periods not read");
     expect(syncSummary(sync({ status: "CONNECTOR_SYNC_STATUS_QUEUED" }))).toBe(
       "—",
     );

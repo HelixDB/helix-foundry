@@ -46,6 +46,12 @@ type passWriter struct {
 	beforeValues  map[string]time.Time
 	parent        *passWriter
 	parentColumn  string
+	// keepAll keeps every unwritten row where neither narrows them
+	// (KeepUnwritten); unread keeps those of the periods the source gave
+	// nothing about (KeepUnread), which gaps are, whatever the rest say.
+	keepAll bool
+	unread  func(map[string]json.RawMessage) bool
+	gaps    []connector.ReadGap
 	// keptKeys are the keys of the stored rows keepRows kept, once it ran
 	// (keptDone, with its error keptErr): the rows a child table keeps by.
 	keptKeys map[[16]byte]struct{}
@@ -139,6 +145,19 @@ func (w *passWriter) KeepWhere(column string, value any) error {
 // KeepUnwritten is asked for before the read writes a row of a keyed
 // table: the keys of every row it writes are noted from then on.
 func (w *passWriter) KeepUnwritten() error {
+	w.keepAll = true
+	return w.noteWritten()
+}
+
+func (w *passWriter) KeepUnread(unread func(map[string]json.RawMessage) bool) error {
+	w.unread = unread
+	return w.noteWritten()
+}
+
+func (w *passWriter) Unread(gap connector.ReadGap) { w.gaps = append(w.gaps, gap) }
+
+// noteWritten notes the key of every row written from now on.
+func (w *passWriter) noteWritten() error {
 	switch {
 	case len(w.key) == 0:
 		return errors.New("syncer: only a keyed table keeps the stored rows its read leaves out")
@@ -280,7 +299,8 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 		}
 	}
 	prev := r.previous[table]
-	if len(pw.kept) == 0 && pw.written == nil || prev == nil || prev.S3Key == "" ||
+	keeps := len(pw.kept) > 0 || pw.keepAll || len(pw.gaps) > 0
+	if !keeps || prev == nil || prev.S3Key == "" ||
 		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
@@ -325,8 +345,12 @@ func (r *run) keepStored(ctx context.Context, table string, pw *passWriter) erro
 // unseen says a stored row the read left out is one its source no longer
 // shows, so it stays: one of its columns holds a time (RFC 3339, or a date
 // as its midnight UTC) before the window's (KeepUnwrittenBefore), or its column holds the key of a row its parent
-// kept (KeepUnwrittenOf); with neither, every one.
+// kept (KeepUnwrittenOf); with neither, every one KeepUnwritten asked for.
+// One of a period the source gave nothing about stays anyway (KeepUnread).
 func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
+	if len(w.gaps) > 0 && w.unread(fields) {
+		return true, nil
+	}
 	switch {
 	case !w.before.IsZero() || w.beforeValues != nil:
 		before := w.before
@@ -363,5 +387,5 @@ func (w *passWriter) unseen(fields map[string]json.RawMessage) (bool, error) {
 		_, ok := w.parent.keptKeys[k]
 		return ok, nil
 	}
-	return true, nil
+	return w.keepAll, nil
 }

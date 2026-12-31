@@ -282,6 +282,29 @@ func keepUnwritten(w RowWriter) error {
 	return nil
 }
 
+// ReadGap is a period of a table a read asked its source for and got nothing
+// about, neither rows nor that there are none, and why, in words for the
+// owner. It runs from Start to before End; both are zero for a table asked for as
+// it stands.
+type ReadGap struct {
+	Reason string    `json:"reason"`
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+}
+
+// UnreadKeeper is the RowWriter of a keyed table read in full in parts, any
+// of which its source may give nothing about: the others are published, and
+// the sync says which periods stay unread.
+type UnreadKeeper interface {
+	// KeepUnread, called before the read writes a row, keeps each row of the
+	// table's last snapshot that the read leaves out and unread says may be
+	// of such a part, beside those an UnwrittenKeeper keeps. unread is called
+	// once the read is over, and only if it told of one.
+	KeepUnread(unread func(row map[string]json.RawMessage) bool) error
+	// Unread tells of one.
+	Unread(gap ReadGap)
+}
+
 // WindowKeeper is an UnwrittenKeeper that keeps only the stored rows the
 // source no longer shows: those of a window it showed before (a Shopify
 // app without read_all_orders sees orders of the last 60 days). A row the

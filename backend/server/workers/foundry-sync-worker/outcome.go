@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/data/connector"
@@ -32,6 +33,13 @@ import (
 // one that succeeds.
 func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result syncer.Result, err error) model.ConnectorSyncOutcome {
 	outcome := t.syncOutcome(ctx, sync, result, err)
+	if outcome.RetryAt == nil && len(result.Gaps) > 0 {
+		// A sync that succeeded says so too: its source gave nothing about them.
+		if outcome.Error != "" {
+			outcome.Error += "\n"
+		}
+		outcome.Error += strings.Join(result.Gaps, "\n")
+	}
 	// A windowed sync is beside the schedule: it neither moves nor pauses
 	// it. A connector with no schedule of its own gets none.
 	if sync.WindowStart != "" && outcome.RetryAt == nil {
