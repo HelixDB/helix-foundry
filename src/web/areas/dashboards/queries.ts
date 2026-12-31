@@ -4,6 +4,7 @@ import type {
   DashboardLinkExpiry,
   DashboardResponse,
   DashboardSpec,
+  DashboardTile,
   FoundryDashboard,
   FoundryDashboardSettings,
   FoundryDashboardSettingsResponse,
@@ -16,14 +17,16 @@ import type {
 import type { QueryClient } from "@tanstack/react-query";
 import { api, refusalOf } from "../../api";
 import { trackEvent, type DashboardAction } from "../../analytics";
-import { readGraph } from "../explore/graph-read";
-import { tileDraw, type LoadRead, type TileDraw } from "./model";
+import { readTile } from "./tile-reads";
 
 // The dashboards' WFE calls (src/shared/wfe.ts "Dashboards"), and the
 // analytics each reports once the WFE accepts it, or why it refused: never
 // a name, a title or a query. A tile is read as the viewer through its
-// load's :read (explore/graph-read.ts readGraph), the tiles of one load in
-// one call, cached under the ontology's reads so a job's end refreshes them.
+// load's :read (tile-reads.ts), each tile's answer cached on its own under
+// the ontology's reads, so a job's end refreshes them.
+
+// How long a tile's answer, or its failure, stands before it is read again.
+const FRESH_MS = 30_000;
 
 const enc = encodeURIComponent;
 const at = (ws: string) => `/v1/workspaces/${enc(ws)}/foundry/dashboards`;
@@ -48,35 +51,39 @@ export const dashboardQueries = {
     queryKey: [ws, "dashboards", id],
     queryFn: () => api<DashboardResponse>(`${at(ws)}/${enc(id)}`),
   }),
-  // The tiles of one load, read once: each tile's drawing, by id.
-  read: (ws: string, read: LoadRead) => ({
+  // One tile's drawing from the load it reads, whatever its title or how it
+  // shows. `held` is what the viewer's grants hold ("" for one who reads
+  // without them): once that changes, nothing read before it is shown again.
+  // A failure that may pass is the query's error, the last answer kept as its
+  // data; a refusal is its data. Kept an hour, so coming back draws at once
+  // and reads again behind it; but through grants, which may narrow in ways
+  // `held` doesn't tell (one connector of several), only while it is fresh. A
+  // read that just failed isn't sent again by a mere glance at another tab.
+  tile: (ws: string, t: DashboardTile, loadId: string, held: string) => ({
     queryKey: [
       ws,
       "ontology",
-      read.ontologyId,
+      t.ontology_id,
       "read",
-      read.loadId,
+      loadId,
       "dashboard",
-      read.tiles.map((t) => [t.id, t.query]),
+      t.id,
+      t.query,
+      held,
     ],
-    queryFn: async ({
-      signal,
-    }: {
-      signal?: AbortSignal;
-    }): Promise<Map<string, TileDraw>> => {
-      const outcomes = await readGraph(
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      readTile({
         ws,
-        read.ontologyId,
-        read.loadId,
-        read.tiles.map((t) => ({ query: t.query })),
-        { signal },
-      );
-      return new Map(
-        read.tiles.map((t, i) => [t.id, tileDraw(outcomes[i], t.query)]),
-      );
-    },
+        ontologyId: t.ontology_id,
+        loadId,
+        query: t.query,
+        signal,
+      }),
     retry: false,
-    staleTime: 30_000,
+    staleTime: FRESH_MS,
+    gcTime: held ? FRESH_MS : 60 * 60_000,
+    refetchOnWindowFocus: (q: { state: { errorUpdatedAt: number } }) =>
+      Date.now() - q.state.errorUpdatedAt >= FRESH_MS,
   }),
 };
 

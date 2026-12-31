@@ -14,7 +14,6 @@ import {
   Page,
   PageHeader,
   RelativeTime,
-  SkeletonText,
   StatusBadge,
   TabPanel,
   Tabs,
@@ -51,6 +50,7 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { isLive, ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
+import { SchemaSkeleton } from "./suggested-ontology";
 import {
   canStage,
   draftStorageKey,
@@ -62,7 +62,7 @@ import {
 } from "./split-model";
 import * as subgraphs from "./subgraphs";
 import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
-import { VersionChanges } from "./version-changes";
+import { VersionChanges, type Origin } from "./version-changes";
 import { comparedWith, type ComparedWith } from "./version-changes-model";
 import {
   AgentLinks,
@@ -176,7 +176,10 @@ export function VersionPage({ versionId }: { versionId: string }) {
     ...ontologyQueries.generation(id, o, generationId),
     enabled: !!generationId,
   });
-  const sources = useSources(generation.data?.generation?.tables);
+  const sources = useSources(
+    generation.data?.generation?.tables,
+    generation.isLoading,
+  );
   const sets = useQuery(documentSetQueries.list(id));
   // Make current and load (the Edit tab's Save as version) lands here with
   // the load dialog open; the history entry forgets it once read.
@@ -231,7 +234,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
           eyebrow="Ontology version"
           loading={{ meta: true, actions: true }}
         />
-        <SkeletonText lines={6} />
+        <SchemaSkeleton />
       </Page>
     );
   if (!v || !r)
@@ -358,6 +361,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         setSubgraph={setSubgraph}
         against={against}
         generation={generation.data?.generation}
+        origin={generation}
       />
     </Page>
   );
@@ -372,11 +376,13 @@ function VersionTabs({
   subgraph,
   setSubgraph,
   generation,
+  origin,
 }: {
   r: Read;
   v: OntologyVersion;
   // The generation that made the version, once read.
   generation?: OntologyGeneration | null;
+  origin: Origin;
   sources: Sources;
   against?: ComparedWith;
   // An agent draft as the chosen subgraph shows it; the draft itself for all.
@@ -476,7 +482,7 @@ function VersionTabs({
     return (
       <>
         <TabPanel id="graph" value={tab}>
-          <VersionChanges version={v} against={against} />
+          <VersionChanges version={v} against={against} origin={origin} />
           <GraphView
             graph={r.graph}
             sources={sources}
@@ -516,7 +522,7 @@ function VersionTabs({
       )}
       <TabPanel id="graph" value={tab}>
         <AgentSummary bundle={bundle} onQuestions={() => setTab("questions")} />
-        <VersionChanges version={v} against={against} />
+        <VersionChanges version={v} against={against} origin={origin} />
         {bundle.ontology.ok ? (
           <GraphView
             graph={whole}

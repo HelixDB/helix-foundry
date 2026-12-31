@@ -121,17 +121,22 @@ WHERE d.workspace_id=? AND (d.status='uploaded' OR d.status='pending_upload' AND
 	return n, err
 }
 
-// CountFoundryDocumentsInSets counts the workspace's uploaded documents in
-// the given sets: what a version whose scope they are reads.
-func (s *mysqlDB) CountFoundryDocumentsInSets(ctx context.Context, workspaceID string, setIDs []string) (int, error) {
+// CountFoundryDocumentsBySet counts the workspace's uploaded documents in
+// each of the given sets: a version reads those of the sets in its scope. A
+// set that holds none is left out, and naming none reads nothing.
+func (s *mysqlDB) CountFoundryDocumentsBySet(ctx context.Context, workspaceID string, setIDs []string) (map[string]int, error) {
 	if len(setIDs) == 0 {
-		return 0, nil
+		return map[string]int{}, nil
 	}
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_documents d
-WHERE d.workspace_id=? AND d.status='uploaded' AND d.set_id IN (`+idPlaceholders(len(setIDs))+`) AND`+foundryDocumentOwnerLive,
-		append([]any{workspaceID}, toAnySlice(setIDs)...)...).Scan(&n)
-	return n, err
+	rows, err := s.db.QueryContext(ctx, `SELECT d.set_id, COUNT(*) FROM foundry_documents d
+WHERE d.workspace_id=? AND d.status='uploaded' AND d.set_id IN (`+idPlaceholders(len(setIDs))+`) AND`+foundryDocumentOwnerLive+`
+GROUP BY d.set_id`, append([]any{workspaceID}, toAnySlice(setIDs)...)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, func(row rowScanner) (setID string, n int, err error) {
+		return setID, n, row.Scan(&setID, &n)
+	})
 }
 
 // ListFoundryDocuments returns the documents that are not deleted of one

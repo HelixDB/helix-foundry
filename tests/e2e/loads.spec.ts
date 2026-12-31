@@ -239,7 +239,7 @@ test("says when the loads can't be read, and retries", async ({ page }) => {
   await mock.configure({ loadStepMs: 100 });
   await signIn(page);
   await makeContractsCurrent(page);
-  await loadVersion3(page);
+  const load = await loadVersion3(page);
   const down = (route: { fulfill: (r: object) => Promise<void> }) =>
     route.fulfill({
       status: 503,
@@ -247,16 +247,33 @@ test("says when the loads can't be read, and retries", async ({ page }) => {
       body: JSON.stringify({ code: 14, message: "upstream connect error" }),
     });
 
-  // Without the loads list nothing is read, and the page says so.
+  // The ontology names the current load, which is read without the list: the
+  // page says only that the other loads can't be picked.
   const loadsRoute = "**/foundry/ontologies/ont_acme_contracts/loads";
   await page.route(loadsRoute, down);
   await page.goto(`${X}/records`);
-  await expect(page.getByText("Couldn’t load the loads")).toBeVisible({
-    timeout: 10_000,
-  });
+  const types = page.getByRole("list", { name: "Types" }),
+    others = page.getByText("Couldn’t load the other loads");
+  await expect(types).toContainText("Customer64");
+  await expect(others).toBeVisible({ timeout: 10_000 });
   await page.unroute(loadsRoute);
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("list", { name: "Types" })).toBeVisible();
+  await expect(others).toHaveCount(0);
+  await expect(types).toContainText("Customer64");
+  await expect(
+    page.getByRole("combobox", { name: "Load", exact: true }),
+  ).toBeVisible();
+
+  // A load the URL names is the list's to say: nothing is read without it.
+  await page.route(loadsRoute, down);
+  await page.goto(`${X}/records?load=${load}`);
+  await expect(
+    page.getByText("Couldn’t load the loads", { exact: true }),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(types).toHaveCount(0);
+  await page.unroute(loadsRoute);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(types).toBeVisible();
 });
 
 test("compares two loads side by side over their diff", async ({ page }) => {

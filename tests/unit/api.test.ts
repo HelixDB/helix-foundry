@@ -80,6 +80,38 @@ describe("api()", () => {
     expect(calls[1]!.init.body).toBe(JSON.stringify({ slug: "a" }));
   });
 
+  it("warms the CSRF token ahead of the first unsafe request", async () => {
+    const { api, warmCsrfToken } = await load();
+    replies.push(
+      json(200, { token: "t1", expiresInSeconds: 3600 }),
+      json(200, { id: "ws_1" }),
+    );
+    warmCsrfToken();
+    // A call made while it is on its way waits for it, and asks for none.
+    await api("/v1/workspaces", { slug: "a" });
+    expect(calls.map((c) => c.url)).toEqual([
+      "/papi/csrf",
+      "/papi/v1/workspaces",
+    ]);
+    expect(header(calls[1]!, "x-helix-csrf")).toBe("t1");
+  });
+
+  it("leaves a failed warm-up to the request that needs the token", async () => {
+    const { api, warmCsrfToken } = await load();
+    replies.push(json(401, { message: "Sign in." }));
+    warmCsrfToken();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    // It sends no one to sign-in.
+    expect(assigned).toEqual([]);
+    replies.push(
+      json(200, { token: "t2", expiresInSeconds: 3600 }),
+      json(200, { id: "ws_1" }),
+    );
+    await api("/v1/workspaces", { slug: "a" });
+    expect(header(calls[2]!, "x-helix-csrf")).toBe("t2");
+  });
+
   it("renews a refused CSRF token once", async () => {
     const { api } = await load();
     replies.push(

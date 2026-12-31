@@ -518,6 +518,7 @@ export async function handleTeamPapiRequest(
     headers: request.headers,
     body: request.body,
     duplex: "half",
+    signal: request.signal,
   } as RequestInit);
   const session = readTeamSession(
     cookieValue(request, teamSessionCookie(config)),

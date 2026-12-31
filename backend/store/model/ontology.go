@@ -190,12 +190,15 @@ func OntologySubgraphs(ontologyTOML string) ([]OntologyVersionSubgraph, error) {
 }
 
 // OntologyVersionSources is what a version was drafted from and reads,
-// without its definition, which may be large: the generation that drafted
-// it, nil for one a person wrote, and its scope, a legacy version's
-// resolved as GetOntologyVersionScope resolves it.
+// without its definition, which may be large: its ontology, the generation
+// that drafted it, nil for one a person wrote, its scope, a legacy
+// version's resolved as GetOntologyVersionScope resolves it, and the
+// subgraphs it declares, in name order.
 type OntologyVersionSources struct {
+	OntologyID     string
 	GenerationID   *string
 	DocumentSetIDs []string
+	Subgraphs      []OntologyVersionSubgraph
 }
 
 // MappedSources returns the ids of the sources a mappings.toml's

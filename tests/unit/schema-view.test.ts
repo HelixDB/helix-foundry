@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  ENTRANCE,
   PAD,
   TOOLBAR,
   ZOOM,
   clamp,
+  entrance,
   fit,
   limits,
   pans,
@@ -142,5 +144,43 @@ describe("reveal", () => {
     expect(reveal(v, { x: 300, y: 0, w: 2000, h: 100 }, frame).x).toBe(
       PAD - 300,
     );
+  });
+});
+
+describe("entrance", () => {
+  it("gives its documented examples", () => {
+    expect(entrance(2, 5)).toEqual({
+      card: 140,
+      line: 260,
+      arrow: 530,
+      pill: 440,
+    });
+    expect(entrance(79, 80)).toEqual({
+      card: 320,
+      line: 440,
+      arrow: 710,
+      pill: 620,
+    });
+  });
+  it("has a schema of any size whole within a second", () => {
+    for (const n of [1, 2, 5, 6, 20, 80, 500]) {
+      const last = entrance(n - 1, n);
+      for (const part of ["card", "line", "arrow", "pill"] as const)
+        expect(last[part] + ENTRANCE[part]).toBeLessThanOrEqual(1000);
+    }
+  });
+  it("goes outward from the hub, a card never before one nearer", () => {
+    for (const n of [1, 3, 12, 80]) {
+      const starts = Array.from({ length: n }, (_, k) => entrance(k, n).card);
+      expect(starts[0]).toBe(0);
+      expect(starts).toEqual([...starts].sort((a, b) => a - b));
+    }
+  });
+  it("draws a link's arrowhead as its line arrives, and never before its card", () => {
+    const { card, line, arrow, pill } = entrance(3, 10);
+    expect(line).toBeGreaterThan(card);
+    expect(pill).toBeGreaterThan(card);
+    expect(arrow).toBeGreaterThan(line);
+    expect(arrow).toBeLessThan(line + ENTRANCE.line);
   });
 });

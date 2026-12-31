@@ -18,7 +18,8 @@ import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
 import { deleteOntology, ontologyQueries } from "./queries";
-import { lastOntology, ontologyName, useOntology } from "./scope";
+import { lastOntology } from "./last-ontology";
+import { ontologyName, useOntology } from "./scope";
 
 // /ontology opens an ontology (OpenOntology), as /explore and /ask do: the
 // workspace's ontologies are the section's panel (./ontologies-panel.tsx),

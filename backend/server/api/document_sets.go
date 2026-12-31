@@ -252,38 +252,60 @@ type foundryReader struct {
 	routes   engine.DocumentRoutes
 }
 
+// readingVersion is the id of the version that reads o's new uploads
+// (foundryReader), given o's current load (nil with none); "" for none.
+func readingVersion(o *foundrymodel.FoundryOntology, current *foundrymodel.FoundryLoad) string {
+	switch {
+	case current != nil:
+		return current.VersionID
+	case o.CurrentVersionID != nil:
+		return *o.CurrentVersionID
+	}
+	return ""
+}
+
 // foundryReaderOf finds o's reading version and reads its scope and routes.
 func (s *Service) foundryReaderOf(ctx context.Context, o *foundrymodel.FoundryOntology) (foundryReader, error) {
-	reader := foundryReader{ontology: o}
-	versionID := o.CurrentVersionID
-	if o.CurrentLoadID != nil {
-		load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
-		if err != nil {
-			return reader, status.Errorf(codes.Internal, "get current load: %v", err)
+	readers, err := s.foundryReadersOf(ctx, []*foundrymodel.FoundryOntology{o})
+	if err != nil {
+		return foundryReader{}, err
+	}
+	return readers[0], nil
+}
+
+// foundryReadersOf finds each ontology's reading version, in order, with its
+// scope and routes: two reads for them all, and one more for the routes of
+// each version not read before (documentRoutes).
+func (s *Service) foundryReadersOf(ctx context.Context, ontologies []*foundrymodel.FoundryOntology) ([]foundryReader, error) {
+	loads, err := s.currentLoads(ctx, ontologies)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.ontologyVersions(ctx, ontologies, loads)
+	if err != nil {
+		return nil, err
+	}
+	readers := make([]foundryReader, len(ontologies))
+	for i, o := range ontologies {
+		readers[i].ontology = o
+		versionID := readingVersion(o, loads[o.ID])
+		if versionID == "" {
+			continue
 		}
-		versionID = &load.VersionID
+		routes, err := s.documentRoutes(ctx, o.ID, versionID)
+		switch {
+		case errors.Is(err, errRoutesUnreadable):
+			log.From(ctx).Warn("read document routes failed", "ontology", o.ID, "version", versionID, "err", err)
+		case err != nil:
+			return nil, status.Errorf(codes.Internal, "get ontology version mappings: %v", err)
+		}
+		readers[i].scope, readers[i].routes = versions[versionID].DocumentSetIDs, routes
 	}
-	if versionID == nil {
-		return reader, nil
-	}
-	scope, err := s.deps.DB.GetOntologyVersionScope(ctx, o.ID, *versionID)
-	if err != nil {
-		return reader, status.Errorf(codes.Internal, "get ontology version scope: %v", err)
-	}
-	mappings, err := s.deps.DB.GetOntologyVersionMappings(ctx, o.ID, *versionID)
-	if err != nil {
-		return reader, status.Errorf(codes.Internal, "get ontology version mappings: %v", err)
-	}
-	reader.scope = scope
-	if reader.routes, err = engine.ParseDocumentRoutes(mappings); err != nil {
-		log.From(ctx).Warn("read document routes failed", "ontology", o.ID, "version", *versionID, "err", err)
-	}
-	return reader, nil
+	return readers, nil
 }
 
 // foundryReaders are the reading versions of the workspace's live
-// ontologies, newest ontology first. Each costs a few reads; a workspace has
-// few ontologies (every one holds a database).
+// ontologies, newest ontology first.
 func (s *Service) foundryReaders(ctx context.Context, workspaceID string) ([]foundryReader, error) {
 	var readers []foundryReader
 	for page := ""; ; {
@@ -291,18 +313,52 @@ func (s *Service) foundryReaders(ctx context.Context, workspaceID string) ([]fou
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "list ontologies: %v", err)
 		}
-		for _, o := range ontologies {
-			reader, err := s.foundryReaderOf(ctx, o)
-			if err != nil {
-				return nil, err
-			}
-			readers = append(readers, reader)
+		of, err := s.foundryReadersOf(ctx, ontologies)
+		if err != nil {
+			return nil, err
 		}
+		readers = append(readers, of...)
 		if next == "" {
 			return readers, nil
 		}
 		page = next
 	}
+}
+
+// errRoutesUnreadable is a version whose mappings can't be read for routes.
+var errRoutesUnreadable = errors.New("the version's routes can't be read")
+
+// keptRoutes is what a version's mappings route, or why they can't be read
+// (errRoutesUnreadable).
+type keptRoutes struct {
+	routes engine.DocumentRoutes
+	err    error
+}
+
+// keptVersionRoutes is how many versions' routes are kept (Service.routes):
+// the set ids a version's routes name, a few hundred bytes each.
+const keptVersionRoutes = 1024
+
+// documentRoutes are the document sets the routes of a version of the
+// ontology name. They are read once a process while kept: a version's
+// mappings never change once stored, and are cut from a definition of up to
+// megabytes. Its scope is never kept, since a legacy version's is its
+// ontology's live sets.
+func (s *Service) documentRoutes(ctx context.Context, ontologyID, versionID string) (engine.DocumentRoutes, error) {
+	key := ontologyID + "/" + versionID
+	if kept, ok := s.routes.Get(key); ok {
+		return kept.routes, kept.err
+	}
+	mappings, err := s.deps.DB.GetOntologyVersionMappings(ctx, ontologyID, versionID)
+	if err != nil {
+		return engine.DocumentRoutes{}, err
+	}
+	var kept keptRoutes
+	if kept.routes, err = engine.ParseDocumentRoutes(mappings); err != nil {
+		kept.err = fmt.Errorf("%w: %w", errRoutesUnreadable, err)
+	}
+	s.routes.Put(key, kept)
+	return kept.routes, kept.err
 }
 
 // foundryDocumentSetProtos maps sets, in order. A connector's set says

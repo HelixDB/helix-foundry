@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   createRequestLimiter,
+  DEFAULT_PACING,
   delay,
+  pacingFor,
+  SLOW_MS,
   unlimited,
 } from "@/web/areas/explore/explorer/lib/request-limiter";
 
@@ -113,6 +116,114 @@ describe("createRequestLimiter", () => {
     await expect(
       limiter.acquire({ automatic: false, signal: controller.signal }),
     ).resolves.toBeNull();
+  });
+});
+
+describe("pacingFor", () => {
+  it("takes four fifths of the plan's limit, at least the smallest plan's and never more than the limit", () => {
+    const limit = (requestsPerSecond: number, burst: number) =>
+      pacingFor({ requestsPerSecond, burst });
+    expect(limit(5, 10)).toEqual({ maxInFlight: 2, perSecond: 4, burst: 8 });
+    expect(limit(1, 2)).toEqual(DEFAULT_PACING);
+    expect(limit(1.1, 2)).toEqual(DEFAULT_PACING);
+    expect(limit(50, 100)).toEqual({
+      maxInFlight: 2,
+      perSecond: 40,
+      burst: 80,
+    });
+    // Under the smallest plan's, the limit itself.
+    expect(limit(0.5, 1)).toEqual({ maxInFlight: 2, perSecond: 0.5, burst: 1 });
+    for (const [rate, burst] of [
+      [0.5, 1],
+      [1, 2],
+      [2, 3],
+      [5, 10],
+      [7, 9],
+    ] as const) {
+      expect(limit(rate, burst).perSecond).toBeLessThanOrEqual(rate);
+      expect(limit(rate, burst).burst).toBeLessThanOrEqual(burst);
+    }
+  });
+
+  it("paces as the smallest plan while the limit is unknown, or isn't one", () => {
+    expect(pacingFor(undefined)).toEqual(DEFAULT_PACING);
+    expect(pacingFor({ requestsPerSecond: 0, burst: 0 })).toEqual(
+      DEFAULT_PACING,
+    );
+    expect(pacingFor({ requestsPerSecond: NaN, burst: 5 })).toEqual(
+      DEFAULT_PACING,
+    );
+    // JSON leaves a zero out.
+    expect(
+      pacingFor({ requestsPerSecond: 5 } as {
+        requestsPerSecond: number;
+        burst: number;
+      }),
+    ).toEqual(DEFAULT_PACING);
+  });
+});
+
+describe("a limiter whose pace changes", () => {
+  /** Queues `count` automatic requests that settle at once; how many have gone. */
+  const send = (
+    limiter: ReturnType<typeof createRequestLimiter>,
+    count: number,
+  ) => {
+    const sent = { count: 0 };
+    for (let i = 0; i < count; i += 1)
+      void limiter.acquire({ automatic: true }).then((release) => {
+        sent.count += 1;
+        release?.();
+      });
+    return sent;
+  };
+
+  it("sends what already waits at the new pace", async () => {
+    const clock = fakeClock();
+    const limiter = createRequestLimiter(pacingFor(undefined), clock);
+    const sent = send(limiter, 12);
+    await flush();
+    expect(sent.count).toBe(2);
+    limiter.pace(pacingFor({ requestsPerSecond: 5, burst: 10 }));
+    // 4 a second: one each 250 ms, not the second the first timer was set for.
+    await clock.advance(250);
+    await flush();
+    expect(sent.count).toBe(3);
+    await clock.advance(250);
+    await flush();
+    expect(sent.count).toBe(4);
+    limiter.pace(pacingFor({ requestsPerSecond: 1, burst: 2 }));
+    await clock.advance(250);
+    await flush();
+    expect(sent.count).toBe(4);
+    await clock.advance(750);
+    await flush();
+    expect(sent.count).toBe(5);
+  });
+
+  it("falls back to the smallest plan's pace for a minute after a refusal", async () => {
+    const clock = fakeClock();
+    const limiter = createRequestLimiter(
+      pacingFor({ requestsPerSecond: 5, burst: 10 }),
+      clock,
+    );
+    limiter.refused();
+    const sent = send(limiter, 200);
+    await flush();
+    expect(sent.count).toBe(0);
+    for (let s = 1; s <= 5; s += 1) {
+      await clock.advance(1000);
+      await flush();
+      expect(sent.count).toBe(s);
+    }
+    await clock.advance(SLOW_MS - 5000);
+    await flush();
+    const before = sent.count;
+    for (let i = 0; i < 4; i += 1) {
+      await clock.advance(250);
+      await flush();
+    }
+    expect(sent.count - before).toBe(4);
   });
 });
 

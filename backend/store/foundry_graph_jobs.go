@@ -125,10 +125,45 @@ func (s *mysqlDB) GetActiveFoundryGraphJob(ctx context.Context, ontologyID strin
 FROM foundry_load_jobs WHERE ontology_id=? AND active_key=1`, ontologyID))
 }
 
-// GetLatestFoundryGraphJob returns the ontology's newest job of a kind.
-func (s *mysqlDB) GetLatestFoundryGraphJob(ctx context.Context, ontologyID string, kind model.FoundryGraphJobKind) (*model.FoundryGraphJob, error) {
-	return scanFoundryGraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
-FROM foundry_load_jobs WHERE ontology_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`, ontologyID, string(kind)))
+// ListActiveFoundryGraphJobs returns, by ontology, the live job of each of
+// ontologyIDs that has one; naming none reads nothing.
+func (s *mysqlDB) ListActiveFoundryGraphJobs(ctx context.Context, ontologyIDs []string) (map[string]*model.FoundryGraphJob, error) {
+	if len(ontologyIDs) == 0 {
+		return map[string]*model.FoundryGraphJob{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryGraphJobColumns+`
+FROM foundry_load_jobs WHERE ontology_id IN (`+idPlaceholders(len(ontologyIDs))+`) AND active_key=1`, toAnySlice(ontologyIDs)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, graphJobByOntology)
+}
+
+// ListLatestFoundryGraphJobs returns, by ontology, the newest job of a kind
+// of each of ontologyIDs that has one; naming none reads nothing. Each
+// newest is one entry of foundry_load_jobs_history_idx, however many jobs
+// the ontology has had.
+func (s *mysqlDB) ListLatestFoundryGraphJobs(ctx context.Context, ontologyIDs []string, kind model.FoundryGraphJobKind) (
+	map[string]*model.FoundryGraphJob, error) {
+	if len(ontologyIDs) == 0 {
+		return map[string]*model.FoundryGraphJob{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryGraphJobColumns+`
+FROM (SELECT (SELECT n.id FROM foundry_load_jobs n WHERE n.ontology_id = o.id AND n.kind=? ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS latest_id
+      FROM foundry_ontologies o WHERE o.id IN (`+idPlaceholders(len(ontologyIDs))+`)) latest
+JOIN foundry_load_jobs ON foundry_load_jobs.id = latest.latest_id`, append([]any{string(kind)}, toAnySlice(ontologyIDs)...)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, graphJobByOntology)
+}
+
+func graphJobByOntology(row rowScanner) (string, *model.FoundryGraphJob, error) {
+	job, err := scanFoundryGraphJob(row)
+	if err != nil {
+		return "", nil, err
+	}
+	return job.OntologyID, job, nil
 }
 
 func (s *mysqlDB) GetFoundryGraphJob(ctx context.Context, ontologyID, id string) (*model.FoundryGraphJob, error) {

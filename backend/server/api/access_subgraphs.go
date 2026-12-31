@@ -204,10 +204,10 @@ func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string
 	return slices.DeleteFunc(slices.Clone(subgraphs), func(sg foundrymodel.OntologyVersionSubgraph) bool { return !held.Has(sg.Name) }), nil
 }
 
-// granteeOntologyTOML is ontologyTOML, of v, the version of the current load
-// the call's grantee holds part of, as the agent is given it for that
-// grantee, and the subgraphs of v the grantee is told of
-// (granteeVersionSubgraphs). Told of none, it is v whole, its subgraphs
+// granteeOntologyTOML is ontologyTOML, of the version of the current load the
+// call's grantee holds part of, whose subgraphs are given, as the agent is
+// given it for that grantee, and the subgraphs the grantee is told of
+// (granteeVersionSubgraphs). Told of none, it is the version whole, its subgraphs
 // taken out (engine.WithoutSubgraphs), as the ask worker asks it: no
 // read, view or answer of the agent then names one, the projected
 // ontology.toml included, since a subgraph's name and description may be of
@@ -215,15 +215,15 @@ func (s *Service) granteeVersionSubgraphs(ctx context.Context, ontologyID string
 // (granteeVisibility), and the agent names no other: holding what shows
 // another (core's tables, through grants of their sources), it reads the
 // version whole for that grantee.
-func (s *Service) granteeOntologyTOML(ctx context.Context, ontologyID string, v *foundrymodel.OntologyVersion,
+func (s *Service) granteeOntologyTOML(ctx context.Context, ontologyID, versionID string, subgraphs []foundrymodel.OntologyVersionSubgraph,
 	ontologyTOML string) (string, []foundrymodel.OntologyVersionSubgraph, error) {
-	told, err := s.granteeVersionSubgraphs(ctx, ontologyID, v.Subgraphs)
-	if err != nil || len(told) > 0 || len(v.Subgraphs) == 0 {
+	told, err := s.granteeVersionSubgraphs(ctx, ontologyID, subgraphs)
+	if err != nil || len(told) > 0 || len(subgraphs) == 0 {
 		return ontologyTOML, told, err
 	}
 	whole, err := engine.WithoutSubgraphs(ontologyTOML)
 	if err != nil {
-		return "", nil, status.Errorf(codes.Internal, "the load's version %s doesn't read: %v", v.ID, err)
+		return "", nil, status.Errorf(codes.Internal, "the load's version %s doesn't read: %v", versionID, err)
 	}
 	return whole, nil, nil
 }
