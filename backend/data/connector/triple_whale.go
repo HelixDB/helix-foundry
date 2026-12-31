@@ -428,7 +428,8 @@ func (k *tripleWhaleKind) read(ctx context.Context, src Source, now time.Time, d
 		}
 		over := staged[table].over()
 		delete(staged, table)
-		if err := failer.FailTable(&TableLimitError{Message: failure.Error(), Err: failure, Passing: !over}); err != nil {
+		why, _ := oneTables(ctx, failure)
+		if err := failer.FailTable(&TableLimitError{Message: fmt.Sprintf("table %s can't be synced: %s", table, why), Err: failure, Passing: !over}); err != nil {
 			return err
 		}
 	}

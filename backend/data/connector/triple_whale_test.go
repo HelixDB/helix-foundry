@@ -947,6 +947,48 @@ func TestTripleWhaleSlowReportsLeaveTime(t *testing.T) {
 	}
 }
 
+// A report that fails alone says which table and why, in words that hold
+// nothing of the error under them, and what to do where trying again won't help.
+func TestTripleWhaleReportFailureWords(t *testing.T) {
+	const smaller = "; start the connection's history later, or leave the table out in its settings if you don't need it"
+	for _, tc := range []struct {
+		name, want string
+		passing    bool
+	}{
+		{"over", "table keywords can't be synced: it holds more rows or bytes than one table may" + smaller, false},
+		{"slow", "table keywords can't be synced: it took longer to read than a sync may spend on it" + smaller, true},
+		{"refused", "table keywords can't be synced: Triple Whale refused Helix's query for its keywords report for 2026-01-31 (HTTP 400)", true},
+	} {
+		f := &fakeWhale{rows: map[string][]string{"keywords": {
+			whaleExtraRow(t, "keywords", `{"key_keyword_id":"a"}`), whaleExtraRow(t, "keywords", `{"key_keyword_id":"b"}`)}}}
+		f.before = func(w http.ResponseWriter, _ whaleRequest) bool {
+			if tc.name == "refused" {
+				w.WriteHeader(http.StatusBadRequest)
+			}
+			return tc.name == "refused"
+		}
+		k, src := f.kind(t), whaleSource("2026-01-31")
+		src.Settings = append(src.Settings[:len(src.Settings)-1], `,"reports":true}`...)
+		ctx := t.Context()
+		switch tc.name {
+		case "over":
+			src.Limits.MaxRows = 1
+		case "slow":
+			k.http = &http.Client{Transport: whaleWait{}}
+			short, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			ctx = short
+		}
+		var keywords failedWhaleRows
+		if err := k.read(ctx, src, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), 0, map[string]RowWriter{"keywords": &keywords}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if keywords.why == nil || keywords.why.Message != tc.want || keywords.why.Passing != tc.passing {
+			t.Errorf("%s: %+v, want %q", tc.name, keywords.why, tc.want)
+		}
+	}
+}
+
 // whaleWait answers no request before its context ends.
 type whaleWait struct{}
 

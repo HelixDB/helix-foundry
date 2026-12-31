@@ -18,6 +18,9 @@ var (
 // Triple Whale doesn't answer it for keeps the others.
 const tripleWhaleRefund = "refund_money"
 
+// tripleWhaleSmaller ends why an optional table is too much for a sync.
+const tripleWhaleSmaller = "; start the connection's history later, or leave the table out in its settings if you don't need it"
+
 // tripleWhaleColumnsError is a refusal the columns asked for can cause.
 type tripleWhaleColumnsError struct{ error }
 
@@ -153,7 +156,7 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 				return writeErr
 			}
 			if err == nil && !wanted(r.table) {
-				err = refused(nil, "it holds more rows or bytes than one table may")
+				err = refused(nil, "it holds more rows or bytes than one table may"+tripleWhaleSmaller)
 			}
 			if err != nil {
 				if ctx.Err() != nil {
@@ -164,6 +167,9 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 				if !alone && !errors.Is(err, errOutOfTime) {
 					cancel()
 					return err
+				}
+				if !alone || reading.Err() != nil {
+					err = refused(err, "it took longer to read than a sync may spend on it"+tripleWhaleSmaller)
 				}
 				if c.financeErrors == nil {
 					c.financeErrors = make(map[string]error)

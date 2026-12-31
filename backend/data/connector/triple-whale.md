@@ -17,8 +17,8 @@ Independent options, off by default, add full-history reports after the base rep
 With `reports` set, these tables are read too, one row per shop, day and:
 
 - `ad_delivery`: channel, account_id, campaign_id, adset_id, ad_id; their names, impressions and clicks. First Click with the one-day window. Rows without an ad ID aren't kept, so totals can be below Triple Whale's.
-- `creatives`: asset_type, channel, ad_id, asset_id; ad title, spend and attributed orders. Triple Attribution with the lifetime window, so an order counts for every ad it touched. An ad with several assets has a row for each: never add spend or orders up over asset types.
-- `keywords`: channel, account_id, adset_id, keyword_id; the keyword, spend, conversions and their value.
+- `creatives`: asset_type, channel, ad_id, asset_id; ad title, spend and attributed orders. Triple Attribution with the lifetime window, so an order counts for every ad it touched. An ad with several assets has a row for each: never add spend or orders up over an ad's assets or over asset types.
+- `keywords`: channel, account_id, adset_id, keyword_id; the keyword, spend, conversions of every type (`all_conversions`, sign-ups and carts among them) and the revenue of purchases alone (`conversion_value`).
 - `custom_spend`: channel, category, title, is_ad_spend; amount.
 - `summary_metrics`: platform; spend, gross product sales, product discounts and refunded sales. Triple Whale's net sales are `gross_product_sales` less `discount_amount_for_product` less `total_refunded_price`. Its `net_revenue` is another figure and isn't read.
 - `product_analytics`: entity, id; name and revenue. Filter to one `entity`: a sale of a variant is also its product's.
