@@ -9867,7 +9867,8 @@ type ConnectorSync struct {
 	Attempts    int32               `protobuf:"varint,4,opt,name=attempts,proto3" json:"attempts,omitempty"`
 	// Why the last attempt failed, written for the customer: on a queued sync,
 	// why it waits to be tried again. Unset while an attempt claimed from the
-	// queue runs.
+	// queue runs. On a succeeded sync, the periods its source gave nothing
+	// about, a line for each table.
 	Error      string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	RowsSynced int64                  `protobuf:"varint,6,opt,name=rows_synced,json=rowsSynced,proto3" json:"rows_synced,omitempty"`
 	CreatedAt  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`

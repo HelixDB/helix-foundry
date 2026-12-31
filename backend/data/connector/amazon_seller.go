@@ -51,6 +51,11 @@ import (
 // 24. Nothing at Amazon reports deletes, and the windowed tables never treat
 // a row that left the window as one.
 //
+// Amazon cancels a report it has no data for, and some fail: such a period
+// is unread (amazonRead.reports), never read as empty. Its stored rows stay,
+// the table's covered days leave it out and the sync names it. A retry of a
+// full read reads the reports its last attempt had accepted.
+//
 // Limits this kind can't lift without changes the owner hasn't approved:
 //   - Every full read, the daily reconcile included, reads the whole history
 //     of the tables every connector reads again, closed settlement months

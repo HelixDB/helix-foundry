@@ -11648,7 +11648,7 @@
         },
         "error": {
           "type": "string",
-          "description": "Why the last attempt failed, written for the customer: on a queued sync,\nwhy it waits to be tried again. Unset while an attempt claimed from the\nqueue runs."
+          "description": "Why the last attempt failed, written for the customer: on a queued sync,\nwhy it waits to be tried again. Unset while an attempt claimed from the\nqueue runs. On a succeeded sync, the periods its source gave nothing\nabout, a line for each table."
         },
         "rowsSynced": {
           "type": "string",

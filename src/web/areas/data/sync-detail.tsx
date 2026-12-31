@@ -18,7 +18,8 @@ import { cancelledNote, syncBadge, syncDuration } from "./model";
 // when it was queued, started and finished, how long it ran, its attempts,
 // when a running one last read rows, when a queued one runs next, the rows
 // its tables held after it and, for one that failed, why, in full, to
-// select or copy. A cancelled one says what it kept: nothing is rolled
+// select or copy (for one that succeeded, the periods its source gave
+// nothing about). A cancelled one says what it kept: nothing is rolled
 // back, as after a failure, and one that never ran changed nothing.
 
 export function SyncDetailDialog({
@@ -96,14 +97,18 @@ export function SyncDetailDialog({
               {s.status === "CONNECTOR_SYNC_STATUS_FAILED"
                 ? "Why it failed"
                 : s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                  ? "Coverage gaps"
+                  ? "Periods not read"
                   : "Last attempt’s error"}
             </strong>
             <CopyButton
               size="sm"
               variant="ghost"
               text={s.error}
-              what="the error"
+              what={
+                s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
+                  ? "the periods not read"
+                  : "the error"
+              }
             >
               Copy
             </CopyButton>

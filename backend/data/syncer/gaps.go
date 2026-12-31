@@ -23,7 +23,9 @@ func gapLines(gaps map[string][]connector.ReadGap) []string {
 		for _, gap := range slices.SortedFunc(slices.Values(gaps[table]), func(a, b connector.ReadGap) int { return a.Start.Compare(b.Start) }) {
 			of := periods[gap.Reason]
 			if n := len(of); n > 0 && !gap.Start.After(of[n-1].End) {
-				of[n-1].End = gap.End
+				if gap.End.After(of[n-1].End) {
+					of[n-1].End = gap.End
+				}
 				continue
 			}
 			periods[gap.Reason] = append(of, gap)
@@ -43,7 +45,7 @@ func gapLines(gaps map[string][]connector.ReadGap) []string {
 			line := table + ": " + reason
 			if more := len(days) - gapPeriods; more > 0 {
 				// The newest, as those matter most.
-				days = append([]string{fmt.Sprintf("%d earlier periods", more)}, days[more:]...)
+				days = append([]string{fmt.Sprintf("%d earlier", more)}, days[more:]...)
 			}
 			if len(days) > 0 {
 				line += " (" + strings.Join(days, ", ") + ")"

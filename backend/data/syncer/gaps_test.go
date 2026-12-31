@@ -29,7 +29,7 @@ func TestGapLines(t *testing.T) {
 		"a line for each reason": {map[string][]connector.ReadGap{"b": {gap("failed", "2026-11-01", "2026-12-01"), gap("cancelled", "2026-10-01", "2026-11-01")}, "a": {gap("failed", "2026-10-01", "2026-11-01")}},
 			[]string{"a: failed (2026-10-01 to 2026-10-31)", "b: cancelled (2026-10-01 to 2026-10-31)", "b: failed (2026-11-01 to 2026-11-30)"}},
 		"more than it names": {map[string][]connector.ReadGap{"a": many},
-			[]string{"a: no report (152 earlier periods, 2025-10-29 to 2025-11-04, 2025-11-12 to 2025-11-18, 2025-11-26 to 2025-12-02, 2025-12-10 to 2025-12-16, 2025-12-24 to 2025-12-30)"}},
+			[]string{"a: no report (152 earlier, 2025-10-29 to 2025-11-04, 2025-11-12 to 2025-11-18, 2025-11-26 to 2025-12-02, 2025-12-10 to 2025-12-16, 2025-12-24 to 2025-12-30)"}},
 	} {
 		if got := gapLines(tc.gaps); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(tc.want, "\n"))

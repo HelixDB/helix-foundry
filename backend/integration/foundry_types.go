@@ -912,7 +912,7 @@ type FoundrySyncOutput struct {
 	Status string `json:"status" jsonschema:"queued, running, succeeded, failed or cancelled: someone stopped it before it ended. Like a failed sync, a cancelled one is not rolled back: the tables it finished keep the new data it read, and a change cursor it stored before the cancel stays."`
 	// Error is why its last attempt failed; the claim that takes a sync from
 	// the queue clears it (claimLease).
-	Error         string `json:"error,omitempty" jsonschema:"Why the sync's last attempt failed, in words for the user. On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs. On a failed sync it is why it ended."`
+	Error         string `json:"error,omitempty" jsonschema:"Why the sync's last attempt failed, in words for the user. On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs. On a failed sync it is why it ended. On a succeeded sync, the periods its source gave nothing about, a line for each table."`
 	RowsSynced    int64  `json:"rows_synced"`
 	Attempts      int32  `json:"attempts"`
 	CreatedAt     string `json:"created_at"`

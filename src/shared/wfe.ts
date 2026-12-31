@@ -2136,7 +2136,8 @@ export type ConnectorSync = {
   attempts?: number;
   // Why the last attempt failed, written for the customer: on a queued sync,
   // why it waits to be tried again. Unset while an attempt claimed from the
-  // queue runs.
+  // queue runs. On a succeeded sync, the periods its source gave nothing
+  // about, a line for each table.
   error?: string;
   // The rows the connector's tables held once the sync ended (the sum of
   // their snapshots), not the rows it changed.
