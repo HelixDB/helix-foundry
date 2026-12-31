@@ -158,7 +158,10 @@ test.describe("on a phone", () => {
 
   test("stays over a failed sign-in's reason", async ({ page }) => {
     await page.goto("/login?error=missing_flow_cookie");
-    await expect(page.getByRole("alert")).toBeVisible();
+    // Next's route announcer is an alert too.
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Sign-in didn’t finish" }),
+    ).toBeVisible();
     await expect(remind(page)).toBeVisible();
   });
 

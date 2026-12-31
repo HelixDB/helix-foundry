@@ -125,10 +125,45 @@ func (s *mysqlDB) GetActiveFoundryGraphJob(ctx context.Context, ontologyID strin
 FROM foundry_load_jobs WHERE ontology_id=? AND active_key=1`, ontologyID))
 }
 
-// GetLatestFoundryGraphJob returns the ontology's newest job of a kind.
-func (s *mysqlDB) GetLatestFoundryGraphJob(ctx context.Context, ontologyID string, kind model.FoundryGraphJobKind) (*model.FoundryGraphJob, error) {
-	return scanFoundryGraphJob(s.db.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
-FROM foundry_load_jobs WHERE ontology_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`, ontologyID, string(kind)))
+// ListActiveFoundryGraphJobs returns, by ontology, the live job of each of
+// ontologyIDs that has one; naming none reads nothing.
+func (s *mysqlDB) ListActiveFoundryGraphJobs(ctx context.Context, ontologyIDs []string) (map[string]*model.FoundryGraphJob, error) {
+	if len(ontologyIDs) == 0 {
+		return map[string]*model.FoundryGraphJob{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryGraphJobColumns+`
+FROM foundry_load_jobs WHERE ontology_id IN (`+idPlaceholders(len(ontologyIDs))+`) AND active_key=1`, toAnySlice(ontologyIDs)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, graphJobByOntology)
+}
+
+// ListLatestFoundryGraphJobs returns, by ontology, the newest job of a kind
+// of each of ontologyIDs that has one; naming none reads nothing. Each
+// newest is one entry of foundry_load_jobs_history_idx, however many jobs
+// the ontology has had.
+func (s *mysqlDB) ListLatestFoundryGraphJobs(ctx context.Context, ontologyIDs []string, kind model.FoundryGraphJobKind) (
+	map[string]*model.FoundryGraphJob, error) {
+	if len(ontologyIDs) == 0 {
+		return map[string]*model.FoundryGraphJob{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryGraphJobColumns+`
+FROM (SELECT (SELECT n.id FROM foundry_load_jobs n WHERE n.ontology_id = o.id AND n.kind=? ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS latest_id
+      FROM foundry_ontologies o WHERE o.id IN (`+idPlaceholders(len(ontologyIDs))+`)) latest
+JOIN foundry_load_jobs ON foundry_load_jobs.id = latest.latest_id`, append([]any{string(kind)}, toAnySlice(ontologyIDs)...)...)
+	if err != nil {
+		return nil, err
+	}
+	return mapRows(rows, graphJobByOntology)
+}
+
+func graphJobByOntology(row rowScanner) (string, *model.FoundryGraphJob, error) {
+	job, err := scanFoundryGraphJob(row)
+	if err != nil {
+		return "", nil, err
+	}
+	return job.OntologyID, job, nil
 }
 
 func (s *mysqlDB) GetFoundryGraphJob(ctx context.Context, ontologyID, id string) (*model.FoundryGraphJob, error) {
@@ -262,7 +297,8 @@ func (s *mysqlDB) RenewFoundryGraphJobLease(ctx context.Context, id, workerID st
 }
 
 // UpdateFoundryGraphJob records a running attempt's phase and progress and,
-// with IngestViolations, its load's ingest count in the same statement;
+// with IngestViolations, its load's ingest count in the same statement; a
+// Report goes first, so that no job is past Ingest without its result;
 // ErrNotFound means workerID lost the lease, and nothing was written.
 func (s *mysqlDB) UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error {
 	p := update.Progress
@@ -271,6 +307,12 @@ func (s *mysqlDB) UpdateFoundryGraphJob(ctx context.Context, id, workerID string
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET last_progress_at=?`+ownedFoundryGraphJob+
 		` AND (chunks_done<>? OR documents_done<>?)`, time.Now().UTC(), id, workerID, p.ChunksDone, p.DocumentsDone); err != nil {
 		return fmt.Errorf("record graph job progress time: %w", err)
+	}
+	if update.Report != nil {
+		if err := execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs SET report=CAST(? AS JSON)`+ownedFoundryGraphJob,
+			string(update.Report), id, workerID); err != nil {
+			return fmt.Errorf("record graph job report: %w", err)
+		}
 	}
 	if update.IngestViolations == nil {
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_load_jobs

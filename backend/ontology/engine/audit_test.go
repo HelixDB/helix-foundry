@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -429,6 +430,90 @@ func TestIngestRowErrors(t *testing.T) {
 	} {
 		if rows := IngestRowErrors(json.RawMessage(raw)); rows != nil {
 			t.Fatalf("%s: rows %+v, want unmeasured", name, rows)
+		}
+	}
+}
+
+// What a report cut to its status keeps of an ingest's row errors is read as
+// the whole report's: every mapping's count in each pass that left rows out,
+// with fewer and shorter texts.
+func TestKeptRowErrors(t *testing.T) {
+	long := strings.Repeat("é", 400)
+	pass := func(count int, examples ...string) string {
+		encoded, _ := json.Marshal(examples)
+		return fmt.Sprintf(`{"loaded":1,"row_errors":{"count":%d,"examples":%s},"reviews":{"unresolved":{"count":4,"examples":["x"]}}}`, count, encoded)
+	}
+	result := json.RawMessage(`{"status":"done","report":{"mappings":[` +
+		`{"mapping":"people","source":"src_1","create":` + pass(9, long, "b", "c", "d") + `,"resolve":` + pass(1, "e") + `},` +
+		`{"mapping":"offices","source":"src_2","create":` + pass(0) + `,"resolve":` + pass(0) + `},` +
+		`{"mapping":"visits","source":"src_3","create":` + pass(0) + `,"resolve":` + pass(2, "f") + `}]}}`)
+	read := func(kept json.RawMessage) *AuditRows {
+		t.Helper()
+		return IngestRowErrors(json.RawMessage(`{"ingest":{"status":"done","report":` + string(kept) + `}}`))
+	}
+	kept := KeptRowErrors(result, 3)
+	if strings.Contains(string(kept), "offices") {
+		t.Fatalf("kept a mapping that left nothing out: %s", kept)
+	}
+	rows := read(kept)
+	if rows == nil || len(rows.RowErrors) != 3 || rows.RowErrors[2].Mapping != "visits" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if e := rows.RowErrors[0]; e.Mapping != "people" || e.Count != 9 || len(e.Examples) != 3 ||
+		e.Examples[0] != strings.Repeat("é", 299)+"…" || e.Examples[1] != "b" {
+		t.Fatalf("create = %+v", e)
+	}
+	if e := rows.RowErrors[1]; e.Count != 1 || e.Examples[0] != "e" {
+		t.Fatalf("resolve = %+v", e)
+	}
+	if rows = read(KeptRowErrors(result, 0)); rows == nil || rows.RowErrors[0].Count != 9 || len(rows.RowErrors[0].Examples) != 0 {
+		t.Fatalf("counts alone = %+v", rows)
+	}
+	clean := json.RawMessage(`{"status":"done","report":{"mappings":[{"mapping":"people","create":` + pass(0) + `,"resolve":` + pass(0) + `}]}}`)
+	if rows = read(KeptRowErrors(clean, 3)); rows == nil || len(rows.RowErrors) != 0 {
+		t.Fatalf("a clean report = %+v, want measured and empty", rows)
+	}
+	for name, raw := range map[string]string{
+		"an extract":          `{"status":"done","documents":3}`,
+		"a stopped ingest":    `{"status":"cancelled","report":{"mappings":[]}}`,
+		"a pass with no rows": `{"status":"done","report":{"mappings":[{"mapping":"people","create":{"loaded":1},"resolve":{}}]}}`,
+		"not json":            `{`,
+	} {
+		if kept := KeptRowErrors(json.RawMessage(raw), 3); kept != nil {
+			t.Fatalf("%s: kept %s", name, kept)
+		}
+	}
+}
+
+// What a load says of the rows it left out: both passes of a mapping as one,
+// the mapping that left out most first, and no more than a few reasons each.
+func TestLoadRowsLeftOut(t *testing.T) {
+	report := func(mappings string) json.RawMessage {
+		return json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[` + mappings + `]}}}`)
+	}
+	pass := func(count int, examples ...string) string {
+		encoded, _ := json.Marshal(append([]string{}, examples...))
+		return fmt.Sprintf(`{"row_errors":{"count":%d,"examples":%s}}`, count, encoded)
+	}
+	left := LoadRowsLeftOut(report(`{"mapping":"offices","create":` + pass(2, "a", "a") + `,"resolve":` + pass(0) + `},` +
+		`{"mapping":"rooms","create":` + pass(0) + `,"resolve":` + pass(0) + `},` +
+		`{"mapping":"people","create":` + pass(4, "b", "c") + `,"resolve":` + pass(3, "d", "e", strings.Repeat("x", 1000)) + `}`))
+	want := &RowsLeftOut{Count: 9, Mappings: []MappingRowsLeftOut{
+		{Mapping: "people", Count: 7, Examples: []string{"b", "c", "d"}},
+		{Mapping: "offices", Count: 2, Examples: []string{"a", "a"}},
+	}}
+	if !reflect.DeepEqual(left, want) {
+		t.Fatalf("left out = %+v, want %+v", left, want)
+	}
+	if long := LoadRowsLeftOut(report(`{"mapping":"people","create":` + pass(1, strings.Repeat("x", 1000)) + `,"resolve":` + pass(0) + `}`)); long.Mappings[0].Examples[0] != strings.Repeat("x", 299)+"…" {
+		t.Fatalf("example = %q", long.Mappings[0].Examples[0])
+	}
+	if clean := LoadRowsLeftOut(report(`{"mapping":"people","create":` + pass(0) + `,"resolve":` + pass(0) + `}`)); clean == nil || clean.Count != 0 || len(clean.Mappings) != 0 {
+		t.Fatalf("a clean load = %+v, want counted and none", clean)
+	}
+	for _, raw := range []string{``, `{`, `{"ingest":{"status":"done"}}`, `{"ingest":{"status":"cancelled","report":{"mappings":[]}}}`} {
+		if left := LoadRowsLeftOut(json.RawMessage(raw)); left != nil {
+			t.Fatalf("%q: %+v, want uncounted", raw, left)
 		}
 	}
 }

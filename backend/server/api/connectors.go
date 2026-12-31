@@ -235,18 +235,19 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 			}
 		}
 	}
+	if !req.GetNeedsSignIn() {
+		connectors, err := s.connectorsToProto(ctx, req.GetWorkspaceId(), list, true)
+		if err != nil {
+			return nil, err
+		}
+		resp.Connectors = append(resp.Connectors, connectors...)
+		return resp, nil
+	}
 	for _, c := range list {
-		if req.GetNeedsSignIn() {
-			if c.Account != nil && c.Account.Broken != nil {
-				pc, err := s.connectorBase(ctx, c, true)
-				if err != nil {
-					return nil, err
-				}
-				resp.Connectors = append(resp.Connectors, pc)
-			}
+		if c.Account == nil || c.Account.Broken == nil {
 			continue
 		}
-		pc, err := s.connectorToProto(ctx, c, true)
+		pc, err := s.connectorBase(ctx, c, true)
 		if err != nil {
 			return nil, err
 		}
@@ -853,15 +854,54 @@ func (s *Service) connectorBase(ctx context.Context, c *foundrymodel.Connector, 
 	}, nil
 }
 
-// connectorToProto adds the connector's schedule, synced tables and newest
-// sync. A pushed kind's table (an event source's) is followed on every plan,
-// and it syncs when rows arrive rather than on an interval.
-func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connector, allowUnknownKind bool) (*foundryv1.Connector, error) {
+// connectorsToProto is the workspace's connectors given, in order, each with
+// its schedule, synced tables and newest sync. The plan, the tables, the
+// syncs and what they changed are each read once, however many they are.
+func (s *Service) connectorsToProto(ctx context.Context, workspaceID string, list []*foundrymodel.Connector, allowUnknownKind bool) (
+	[]*foundryv1.Connector, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(list))
+	for i, c := range list {
+		ids[i] = c.ID
+	}
+	plan := s.planOrFree(ctx, workspaceID)
+	tables, err := s.deps.DB.ListTablesOfConnectors(ctx, workspaceID, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the connectors' tables: %v", err)
+	}
+	latest, err := s.deps.DB.ListLatestConnectorSyncs(ctx, workspaceID, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the connectors' newest syncs: %v", err)
+	}
+	syncs, err := s.syncsWithChanges(ctx, workspaceID, slices.Collect(maps.Values(latest)))
+	if err != nil {
+		return nil, err
+	}
+	lastSync := make(map[string]*foundryv1.ConnectorSync, len(syncs))
+	for _, sync := range syncs {
+		lastSync[sync.GetConnectorId()] = sync
+	}
+	out := make([]*foundryv1.Connector, len(list))
+	for i, c := range list {
+		if out[i], err = s.connectorToProto(ctx, c, allowUnknownKind, plan, tables[c.ID]); err != nil {
+			return nil, err
+		}
+		out[i].LastSync = lastSync[c.ID]
+	}
+	return out, nil
+}
+
+// connectorToProto adds the connector's schedule on the workspace's plan and
+// its synced tables. A pushed kind's table (an event source's) is followed on
+// every plan, and it syncs when rows arrive rather than on an interval.
+func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connector, allowUnknownKind bool, plan *foundryplan.Plan,
+	tables []*foundrymodel.ConnectorTable) (*foundryv1.Connector, error) {
 	out, err := s.connectorBase(ctx, c, allowUnknownKind)
 	if err != nil {
 		return nil, err
 	}
-	plan := s.planOrFree(ctx, c.WorkspaceID)
 	src := connector.Source{Settings: c.Config, WorkspaceID: c.WorkspaceID, ConnectorID: c.ID}
 	var reader connector.ChangeReader
 	source := c.Kind
@@ -886,10 +926,6 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 			}
 		}
 	}
-	tables, err := s.deps.DB.ListConnectorTables(ctx, c.WorkspaceID, c.ID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list connector %s tables: %v", c.ID, err)
-	}
 	for _, capture := range plan.Sync.Capture {
 		src.Captures = append(src.Captures, connector.Capture(capture))
 	}
@@ -906,15 +942,6 @@ func (s *Service) connectorToProto(ctx context.Context, c *foundrymodel.Connecto
 			}
 		}
 		out.Tables = append(out.Tables, pt)
-	}
-	syncs, err := s.deps.DB.ListConnectorSyncs(ctx, c.WorkspaceID, c.ID, 1)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list connector %s syncs: %v", c.ID, err)
-	}
-	if len(syncs) > 0 {
-		if out.LastSync, err = s.syncWithChanges(ctx, syncs[0]); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
@@ -1040,11 +1067,11 @@ func missedDocumentsToProto(cursor json.RawMessage, source string) []*foundryv1.
 }
 
 func (s *Service) connectorResponse(ctx context.Context, c *foundrymodel.Connector, d *connector.Discovery) (*foundryv1.ConnectorResponse, error) {
-	pc, err := s.connectorToProto(ctx, c, false)
+	connectors, err := s.connectorsToProto(ctx, c.WorkspaceID, []*foundrymodel.Connector{c}, false)
 	if err != nil {
 		return nil, err
 	}
-	resp := &foundryv1.ConnectorResponse{Connector: pc}
+	resp := &foundryv1.ConnectorResponse{Connector: connectors[0]}
 	if d != nil {
 		resp.Discovery = discoveryToProto(*d, s.maxRowsPerTable())
 		markExcluded(resp.Discovery, c.ExcludedTables)

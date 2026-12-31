@@ -17,6 +17,7 @@ import { cycleOf } from "../../../shared/query-buckets";
 import {
   parseUnfilled,
   type Outcome,
+  type ReadErrorCode,
   type Unfilled,
 } from "../../../shared/foundry-read";
 import { isRecord } from "../../../shared/json";
@@ -24,7 +25,7 @@ import { parseOutput, parseQuery } from "../ontology/ask-model";
 
 // Dashboards as pure functions: a spec read without trust, the edits the
 // page offers on it (each one a closed case, each keeping the spec's
-// rules), which loads its tiles read, what a tile's read gives to draw, why
+// rules), which requests read its tiles, what a tile's read gives to draw, why
 // the WFE refused a change, how it is shared (its in-app link, and its
 // public link's state), and a public snapshot read without trust. The
 // spec is the backend's (backend/dashboard, src/shared/wfe.ts
@@ -307,76 +308,105 @@ export function movesOf(
 
 // ---------------------------------------------------------------- reads
 
-/** The tiles that read one load of one ontology: one :read of their queries. */
-export type LoadRead = {
-  ontologyId: string;
-  loadId: string;
-  tiles: DashboardTile[];
+/**
+ * How many tiles one :read asks for. The engine answers a request's reads one
+ * after another within one 5 s budget, and a request's tiles draw together
+ * once the last is answered, so fewer is sooner and leaves each more time.
+ * Every request also spends two reads of the load's marker at the database's
+ * rate and one of the workspace's four read slots, so not one each. With four,
+ * the two requests a tab sends at once per ontology (graph-read.ts) hold the
+ * eight tiles a screen shows, and a full dashboard of 20 is five requests.
+ */
+export const TILES_A_READ = 4;
+
+/**
+ * Tiles asked for together, as the requests that read them: a request's are
+ * of one load, in the order asked, TILES_A_READ at most. Every load's first
+ * request goes before any's second, so a dashboard of several ontologies
+ * starts with the first tiles of each.
+ *
+ * @example
+ * const t = (n: number, loadId = "load_1") => ({ ws: "ws", ontologyId: "ont", loadId, n });
+ * tileBatches([t(1), t(2), t(3), t(4), t(5), t(6, "load_2")]).map((b) => b.map((x) => x.n)); // [[1, 2, 3, 4], [6], [5]]
+ */
+export function tileBatches<
+  T extends { ws: string; ontologyId: string; loadId: string },
+>(tiles: readonly T[]): T[][] {
+  const loads = new Map<string, T[]>();
+  for (const t of tiles) {
+    const load = JSON.stringify([t.ws, t.ontologyId, t.loadId]);
+    loads.set(load, [...(loads.get(load) ?? []), t]);
+  }
+  const batches = [...loads.values()].flatMap((of) =>
+    Array.from({ length: Math.ceil(of.length / TILES_A_READ) }, (_, turn) => ({
+      turn,
+      tiles: of.slice(turn * TILES_A_READ, (turn + 1) * TILES_A_READ),
+    })),
+  );
+  return batches.sort((a, b) => a.turn - b.turn).map((b) => b.tiles);
+}
+
+/** A tile's answer: its query's output, drawn by the query as the engine read it. */
+export type TileDrawing = {
+  kind: "drawn";
+  output: QueryOutput;
+  query: OntologyQuery;
+  // Rules it rests on that checked an empty field (contract 4.29.0).
+  unfilled: Unfilled[];
 };
 
 /**
- * Which load each tile reads, grouped into one read a load: its pinned
- * load, or its ontology's current one (`current`: undefined while it isn't
- * known yet, null for an ontology with none). Tiles whose ontology has no
- * current load are `unloaded`; those whose current load isn't known yet,
- * `waiting`.
- *
- * @example
- * loadReads([tile("t1", "ont_1"), tile("t2", "ont_1")], () => "load_1").reads;
- * // [{ ontologyId: "ont_1", loadId: "load_1", tiles: [t1, t2] }]
+ * Why a tile's read has no answer: the engine's code, or which allowance its
+ * request spent, on this tile or on those before it: its `time`, or the
+ * `work` its rules may do.
  */
-export function loadReads(
-  tiles: readonly DashboardTile[],
-  current: (ontologyId: string) => string | null | undefined,
-): { reads: LoadRead[]; unloaded: string[]; waiting: string[] } {
-  const reads = new Map<string, LoadRead>(),
-    unloaded: string[] = [],
-    waiting: string[] = [];
-  for (const t of tiles) {
-    const loadId =
-      t.load.kind === "pinned" ? t.load.load_id : current(t.ontology_id);
-    if (loadId === undefined) waiting.push(t.id);
-    else if (loadId === null) unloaded.push(t.id);
-    else {
-      const key = `${t.ontology_id}\u0000${loadId}`;
-      const read = reads.get(key) ?? {
-        ontologyId: t.ontology_id,
-        loadId,
-        tiles: [],
-      };
-      read.tiles.push(t);
-      reads.set(key, read);
-    }
-  }
-  return { reads: [...reads.values()], unloaded, waiting };
-}
+export type TileFailure = {
+  kind: "failed";
+  code: ReadErrorCode | "time" | "work";
+  message: string;
+};
 
-/** What a tile shows: its query's output, drawn by the query as the engine read it, or why there is none. */
-export type TileDraw =
-  | {
-      kind: "drawn";
-      output: QueryOutput;
-      query: OntologyQuery;
-      // Rules it rests on that checked an empty field (contract 4.29.0).
-      unfilled: Unfilled[];
-    }
-  | { kind: "failed"; message: string };
+/** A tile's read that ran out of time, in words that don't blame its query. */
+export const OUT_OF_TIME: TileFailure = {
+  kind: "failed",
+  code: "time",
+  message: "it ran out of time.",
+};
 
 /**
  * A tile's read outcome, without trust: its result drawn with the query as
- * the engine echoed it (else the tile's own), or the read's failure.
+ * the engine echoed it (else the tile's own), or the read's failure. The
+ * engine gives `budget` for every limit it stops at; only its words tell the
+ * two a request's reads share (its deadline, its rule instances) from those
+ * each read has to itself (too deep, too many facts).
  *
  * @example
  * tileDraw({ ok: true, value: { kind: "query", query_echo: q, result: { kind: "count", count: 3 } } }, q).kind; // "drawn"
  * tileDraw({ ok: false, error: { code: "invalid", message: "`x` is no property" } }, q);
- * // { kind: "failed", message: "`x` is no property" }
+ * // { kind: "failed", code: "invalid", message: "`x` is no property" }
+ * tileDraw({ ok: false, error: { code: "budget", message: "the evaluation ran past its deadline", limit: 5000 } }, q);
+ * // { kind: "failed", code: "time", message: "it ran out of time." }
  */
 export function tileDraw(
   outcome: Outcome<unknown> | undefined,
   query: OntologyQuery,
-): TileDraw {
-  if (!outcome) return { kind: "failed", message: "The read had no result." };
-  if (!outcome.ok) return { kind: "failed", message: outcome.error.message };
+): TileDrawing | TileFailure {
+  const malformed = (message: string): TileFailure => ({
+    kind: "failed",
+    code: "invalid",
+    message,
+  });
+  if (!outcome) return malformed("The read had no result.");
+  if (!outcome.ok) {
+    const { code, message } = outcome.error;
+    if (code === "budget" && /\bdeadline\b/.test(message)) return OUT_OF_TIME;
+    return {
+      kind: "failed",
+      code:
+        code === "budget" && /\brule instances\b/.test(message) ? "work" : code,
+      message,
+    };
+  }
   const v = outcome.value;
   const output = isRecord(v) ? parseOutput(v.result) : undefined,
     echoed = isRecord(v) ? parseQuery(v.query_echo) : undefined,
@@ -388,7 +418,27 @@ export function tileDraw(
         query: (echoed || own)!,
         unfilled: parseUnfilled(v),
       }
-    : { kind: "failed", message: "The read’s answer is malformed." };
+    : malformed("The read’s answer is malformed.");
+}
+
+/**
+ * Whether a tile's query returns columns of entities or their props (rows, or
+ * groups), as its spec says before any read: only then is its load's version
+ * read, to link its entities and head its columns.
+ *
+ * @example
+ * returnsColumns({ start: { type: "Invoice" }, return: { count: {} } }); // false
+ * returnsColumns({ start: { type: "Invoice" }, return: { group_count: { at: 0, prop: "status" } } }); // true
+ */
+export function returnsColumns(query: OntologyQuery): boolean {
+  // Read without trust: a spec's query is kept as the spec holds it.
+  const r: unknown = isRecord(query) ? query.return : undefined;
+  return (
+    isRecord(r) &&
+    ("rows" in r ||
+      "group_count" in r ||
+      (isRecord(r.aggregate) && !!r.aggregate.group_by))
+  );
 }
 
 /**
@@ -679,4 +729,27 @@ export function previewRows(spec: DashboardSpec, rows = 3): PreviewTile[][] {
     .map((row) =>
       row.map((t) => ({ id: t.id, title: t.title, glyph: tileGlyph(t) })),
     );
+}
+
+/**
+ * Whether a tile of the dashboard may draw as a chart, whose code is then
+ * worth loading before its answer lands.
+ *
+ * @example
+ * mayDrawCharts({ v: 1, tiles: [count], layout: { rows: [["count"]] } }); // false
+ */
+export const mayDrawCharts = (spec: DashboardSpec): boolean =>
+  spec.tiles.some((t) => ["bar", "line"].includes(tileGlyph(t)));
+
+/**
+ * The most rows a tile's table can have, as its query's own limit says;
+ * undefined when it sets none.
+ *
+ * @example
+ * tileLimit({ start: { type: "Invoice" }, return: { rows: { columns: [{ at: 0 }], limit: 5 } } }); // 5
+ */
+export function tileLimit(query: OntologyQuery): number | undefined {
+  const r: unknown = isRecord(query) ? query.return : undefined,
+    of = isRecord(r) ? (r.rows ?? r.group_count ?? r.aggregate) : undefined;
+  return isRecord(of) && typeof of.limit === "number" ? of.limit : undefined;
 }

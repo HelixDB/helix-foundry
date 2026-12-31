@@ -240,6 +240,35 @@ describe("ForceLayout.sync", () => {
     expect({ x: back.x, y: back.y }).toEqual(spot);
   });
 
+  it("starts from a layout left earlier, as warm as it was", () => {
+    const left = new ForceLayout(seeded());
+    const graph = ring(9);
+    left.sync(graph, { center });
+    left.warmUp(1000, 5000);
+    expect(left.isActive()).toBe(false);
+    // One that left the canvas has its place too, for when it shows again.
+    left.sync(
+      { nodes: graph.nodes.slice(1), edges: graph.edges.slice(1, 8) },
+      { center },
+    );
+    left.warmUp(1000, 5000);
+    const positions = left.positions();
+    expect([...positions.keys()].sort()).toEqual(
+      graph.nodes.map((n) => n.id).sort(),
+    );
+
+    const back = new ForceLayout(seeded(3));
+    back.restore(positions, left.alpha());
+    back.sync(graph, { center });
+    expect(back.isActive()).toBe(false);
+    for (const n of back.nodes)
+      expect({ x: n.x, y: n.y }).toEqual(positions.get(n.id));
+    // Only its first graph starts so: emptied, the next warms as any.
+    back.sync({ nodes: [], edges: [] }, { center });
+    back.sync(ring(4), { center });
+    expect(back.alpha()).toBe(1);
+  });
+
   it("survives a node changing label under the same id", () => {
     const layout = new ForceLayout(seeded());
     const graph = ring(12, ["A", "B"]);

@@ -29,6 +29,7 @@ export async function handleLocalPapiRequest(
     headers: request.headers,
     body: request.body,
     duplex: "half",
+    signal: request.signal,
   } as RequestInit);
   return handlePapiRequest(canonical, segments, {
     authenticate: async () => ({

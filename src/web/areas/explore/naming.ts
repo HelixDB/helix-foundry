@@ -485,6 +485,27 @@ export function isInternal(
     : naming.links.has(label) && FACT_INTERNAL.has(key);
 }
 
+/**
+ * What a node of type `t` may be named by: its `names`, its key props, then
+ * its declared string props readable() reads.
+ *
+ * @example
+ * typeNamingKeys(NO_NAMING, { name: "Customer", props: [{ name: "customer_name", type: "string" }, { name: "notes", type: "string" }], key: ["customer_id"], names: [] }); // ["customer_id", "customer_name"]
+ */
+export function typeNamingKeys(naming: Naming, t: TypeNaming): string[] {
+  const { own, first, last, contact, other } = declaredOf(naming, t);
+  return [
+    ...new Set([
+      ...t.names,
+      ...t.key,
+      ...own,
+      ...[first, last].filter((k) => k !== undefined),
+      ...contact,
+      ...other,
+    ]),
+  ];
+}
+
 /** The most properties a read projects for names: it stays one bounded row per node. */
 export const MAX_NAMING_KEYS = 100;
 

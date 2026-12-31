@@ -144,6 +144,11 @@
 .so-frame.is-pan-x.is-pan-y {
   touch-action: none;
 }
+/* While the schema is read: as tall as the frame may grow (frameMax). */
+.so-frame.is-loading {
+  height: clamp(320px, var(--hf-viewport-height) - 200px, 900px);
+  cursor: default;
+}
 .so-frame:focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 2px;
@@ -221,23 +226,23 @@
 .so-edge.is-activity .so-line {
   stroke-dasharray: 4 4;
 }
-.so-edges.has-hot .so-edge .so-line {
+.so-edges[data-lit] .so-edge .so-line {
   stroke-opacity: 0.25;
 }
-.so-edges.has-hot .so-edge .so-arrow {
+.so-edges[data-lit] .so-edge .so-arrow {
   fill-opacity: 0.25;
 }
-.so-edges .so-edge.is-hot .so-line {
+.so-edges .so-edge[data-hot] .so-line {
   stroke-opacity: 1;
 }
-.so-edges .so-edge.is-hot .so-arrow {
+.so-edges .so-edge[data-hot] .so-arrow {
   fill-opacity: 1;
 }
-.so-edge.is-hot .so-line {
+.so-edge[data-hot] .so-line {
   stroke: var(--so-hot);
   stroke-width: 2;
 }
-.so-edge.is-hot .so-arrow {
+.so-edge[data-hot] .so-arrow {
   fill: var(--so-hot);
 }
 .so-edges .so-edge.is-hidden .so-line {
@@ -271,8 +276,9 @@
     border-color 0.15s,
     box-shadow 0.15s,
     background-color 0.2s;
-  animation: so-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  animation-delay: calc(var(--i, 0) * 70ms);
+  /* The entrance's times are schema-view.ts's (ENTRANCE, entrance()). */
+  animation: so-rise var(--so-card) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: var(--at);
 }
 .so-node > * {
   flex: none;
@@ -300,7 +306,7 @@
 .so-node:focus-within {
   z-index: 3;
 }
-.so-node.is-hot,
+.so-node[data-hot],
 .so-node:focus-within {
   border-color: var(--hf-faint);
 }
@@ -746,15 +752,15 @@
     background-color 0.2s,
     box-shadow 0.2s,
     visibility 0.2s;
-  animation: so-pill-in 0.35s ease backwards;
-  animation-delay: var(--d, 0ms);
+  animation: so-pill-in var(--so-pill) ease backwards;
+  animation-delay: var(--at);
 }
-.so-pills.has-hot .so-pill {
+.so-pills[data-lit] .so-pill {
   border-color: var(--hf-border);
   color: var(--hf-faint);
 }
 .so-pill:hover,
-.so-pills .so-pill.is-hot {
+.so-pills .so-pill[data-hot] {
   z-index: 4;
   border-color: var(--hf-faint);
   color: var(--hf-text);
@@ -961,13 +967,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .so-edge:not(.is-activity) .so-line {
     stroke-dasharray: var(--len);
-    animation: so-draw 0.7s cubic-bezier(0.4, 0, 0.2, 1) backwards;
-    animation-delay: var(--d);
+    animation: so-draw var(--so-line-in) cubic-bezier(0.4, 0, 0.2, 1) backwards;
+    animation-delay: var(--at-line);
   }
   .so-edge.is-activity .so-line,
   .so-arrow {
-    animation: so-fade 0.35s ease backwards;
-    animation-delay: calc(var(--d) + 420ms);
+    animation: so-fade var(--so-arrow) ease backwards;
+    animation-delay: var(--at-arrow);
   }
 }
 @media (prefers-reduced-motion: reduce) {

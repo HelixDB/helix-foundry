@@ -113,7 +113,7 @@
               "type": "object",
               "properties": {
                 "item_id": {
-                  "description": "An extraction route, rule, constraint or the People enrichment item; an existing\ntype, with new identifiers, or new props that the enrichment item, a route or a\nmapping of the revision fills; an existing mapping, with new props bound from its\ntable's columns and nothing else changed; or a new link: the one the enrichment\nitem's work history states, or one a route of the batch reads, its definition alone\n(`from`, `to`, `description`, `props`), as a self-healing finding's \"Add this link\"\nadds it.",
+                  "description": "An extraction route, rule, constraint or the People enrichment item; an existing\ntype, with new identifiers, or new props that the enrichment item, a route or a\nmapping of the revision fills; an existing mapping, with new props bound from its\ntable's columns and nothing else changed; or a new link: the one the enrichment\nitem's work history states, or one a route of the batch reads, its definition alone\n(`from`, `to`, `description`, `props`), as a self-healing finding's \"Add this link\"\nadds it. A subgraph only without the exports of types the batch removes.",
                   "type": "string"
                 },
                 "toml": {
@@ -134,14 +134,14 @@
           ]
         },
         {
-          "description": "Remove an existing extraction route, rule, constraint or People enrichment item.",
+          "description": "Remove an existing mapping, extraction route, type, link, relation, rule, constraint or\nPeople enrichment item, so a version keeps fewer tables. A link or relation goes whole,\nwith its cardinality, whether it is required and what it declares. Whatever is left\nthat refers to a removed item is removed in the same batch, or the batch is refused\nwith a finding naming each.",
           "type": "object",
           "properties": {
             "remove": {
               "type": "object",
               "properties": {
                 "item_id": {
-                  "description": "The extraction route, rule, constraint or People enrichment item to remove.",
+                  "description": "The item to remove. A competency question, or one declaration of a link or\nrelation that stays, is removed only when it refers to something the batch removes.",
                   "type": "string"
                 }
               },

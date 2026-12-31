@@ -1235,35 +1235,37 @@ func (s *Service) withSubgraphReviews(ctx context.Context, ontologyID string, ve
 	return nil
 }
 
-// livePlanOf is the ontology's live plan as its answer shows it: its
-// state, its hold's reason and the entry it is about (a running plan's,
-// its newest step's); nil without one. It shows whatever
+// livePlans returns, by ontology, the live plan of each of the ontologies
+// that has one, as its answer shows it: its state, its hold's reason and the
+// entry it is about (a running plan's, its newest step's). It shows whatever
 // foundry.ontology.split_subgraphs says, since a live plan keeps other
 // writers out until someone ends it.
-func (s *Service) livePlanOf(ctx context.Context, ontologyID string) (*foundryv1.FoundryOntologyLivePlan, error) {
-	p, err := s.deps.DB.LiveOntologyPlan(ctx, ontologyID)
-	switch {
-	case errors.Is(err, foundrystore.ErrNotFound):
-		return nil, nil
-	case err != nil:
-		return nil, status.Errorf(codes.Internal, "get the ontology's plan: %v", err)
+func (s *Service) livePlans(ctx context.Context, ontologyIDs []string) (map[string]*foundryv1.FoundryOntologyLivePlan, error) {
+	plans, err := s.deps.DB.ListLiveOntologyPlans(ctx, ontologyIDs)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the ontologies' plans: %v", err)
 	}
-	out := &foundryv1.FoundryOntologyLivePlan{Id: p.ID, State: string(p.State)}
-	entry := -1
-	switch {
-	case p.Hold != nil:
-		out.HoldReason, entry = string(p.Hold.Reason), p.Hold.Entry
-	case p.State == foundrymodel.PlanRunning:
-		steps, err := s.deps.DB.ListPlanSteps(ctx, p.ID)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "list plan steps: %v", err)
-		}
-		if len(steps) > 0 {
-			entry = steps[len(steps)-1].Input.Plan.Entry
+	var running []string
+	for _, p := range plans {
+		if p.Hold == nil && p.State == foundrymodel.PlanRunning {
+			running = append(running, p.ID)
 		}
 	}
-	if entry >= 0 && entry < len(p.Plan.Entries) {
-		out.EntryName = p.Plan.Entries[entry].Name
+	drafting, err := s.deps.DB.ListPlanStepEntries(ctx, running)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the plans' newest steps: %v", err)
+	}
+	out := make(map[string]*foundryv1.FoundryOntologyLivePlan, len(plans))
+	for ontologyID, p := range plans {
+		live := &foundryv1.FoundryOntologyLivePlan{Id: p.ID, State: string(p.State)}
+		entry, ok := drafting[p.ID]
+		if p.Hold != nil {
+			live.HoldReason, entry, ok = string(p.Hold.Reason), p.Hold.Entry, true
+		}
+		if ok && entry >= 0 && entry < len(p.Plan.Entries) {
+			live.EntryName = p.Plan.Entries[entry].Name
+		}
+		out[ontologyID] = live
 	}
 	return out, nil
 }

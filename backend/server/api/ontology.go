@@ -165,7 +165,7 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
 		return status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
-	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v, def.OntologyTOML)
+	ontologyTOML, told, err := s.granteeOntologyTOML(ctx, o.ID, v.ID, v.Subgraphs, def.OntologyTOML)
 	if err != nil {
 		return err
 	}

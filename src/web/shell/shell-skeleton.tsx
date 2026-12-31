@@ -1,18 +1,49 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Skeleton, SkeletonText, readStorage } from "../kit";
 import { SIDEBAR_WIDTH_KEY, storedSidebarWidth } from "./sidebar-width";
 
-// The shell's shape while the session, the workspaces and the workspace
-// open are read: the sidebar at this browser's width beside a page's
-// skeleton, so the app opens on one frame that fills in, never three
-// spinners in a row. Its bones fade in only after 300ms (kit.css), so a
-// quick start shows the empty frame alone.
-export function ShellSkeleton() {
-  const width = storedSidebarWidth(readStorage(SIDEBAR_WIDTH_KEY, ""));
+// The shell's shape while the app's code, the session, the workspaces and
+// the workspace open are read: the sidebar at this browser's width
+// (SIDEBAR_WIDTH_BOOT) beside a page's skeleton, so the app opens on one
+// frame that fills in, never three spinners in a row. The first is in the
+// page's HTML, before any script. Its bones fade in only after 300ms
+// (kit.css), so a quick start shows the empty frame alone; each skeleton
+// after the first carries on from the one it replaces, as far into the fade.
+
+/** Whether the page at `path` opens on the shell: all but the gate pages. */
+export const opensShell = (path: string) =>
+  !/^\/(login|workspaces)(\/|$)/.test(path);
+
+// How long the bones on screen have shown, in milliseconds: their skeleton's
+// age as it took over, and its own animation's time since. The main column's:
+// a phone hides the sidebar's, which then animate nothing.
+function shownFor() {
+  const frame = document.querySelector<HTMLElement>(".hf-shell-skeleton"),
+    own = frame
+      ?.querySelector(".hf-main .hf-skeleton")
+      ?.getAnimations?.()[0]?.currentTime;
+  return own === undefined || own === null
+    ? 0
+    : parseFloat(frame!.style.getPropertyValue(AGE)) + Number(own);
+}
+const AGE = "--hf-skeleton-age";
+
+/** `first` is the one in the page's HTML, which React then hydrates as is. */
+export function ShellSkeleton({ first = false }: { first?: boolean }) {
+  // The app's own reads the width kept now, which the reader may have changed
+  // since the page's boot script set it.
+  const [style] = useState(() =>
+    first
+      ? { [AGE]: "0ms" }
+      : {
+          [AGE]: `${shownFor()}ms`,
+          "--hf-sidebar-width": `${storedSidebarWidth(readStorage(SIDEBAR_WIDTH_KEY, ""))}px`,
+        },
+  );
   return (
     <div
       className="hf-shell hf-shell-skeleton"
-      style={{ "--hf-sidebar-width": `${width}px` } as CSSProperties}
+      style={style as CSSProperties}
       role="status"
       aria-label="Loading Helix Foundry"
     >
@@ -39,6 +70,15 @@ export function ShellSkeleton() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What the page at `path` shows until it is known who is signed in. */
+export function Opening({ path, first }: { path: string; first?: boolean }) {
+  return (
+    <div className="hf-app">
+      {opensShell(path) && <ShellSkeleton first={first} />}
     </div>
   );
 }

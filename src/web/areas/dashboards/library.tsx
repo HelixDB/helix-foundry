@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Ellipsis, ExternalLink, Link2 } from "lucide-react";
-import type { FoundryDashboard } from "../../../shared/wfe";
+import type {
+  FoundryDashboard,
+  ListOntologiesResponse,
+} from "../../../shared/wfe";
 import {
   DropdownMenu,
   MenuItem,
@@ -10,14 +13,19 @@ import {
   Tag,
   cx,
   formatDate,
+  useIntentPrefetch,
 } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { loadAskChart } from "../ontology/ask-visual";
+import { ontologyQueries } from "../ontology/queries";
 import { useCopyLink } from "./publish";
 import {
   linkState,
   linkText,
+  mayDrawCharts,
   parseSpec,
   previewRows,
+  returnsColumns,
   type PreviewTile,
   type TileGlyph,
 } from "./model";
@@ -30,7 +38,7 @@ import { dashboardQueries } from "./queries";
 // workspace or open it. The list leaves specs out, so a card
 // reads its dashboard (GET, no tile read) once it is near the view; the
 // miniature is drawn from the spec alone, never from a tile's data, since
-// tile reads share each ontology's limiter of one read a second. The name's
+// tile reads share the workspace's few read slots. The name's
 // link covers the card, so its title holds the description and edit date.
 
 /** Whether `ref` has come near the view (once true, it stays). */
@@ -159,12 +167,40 @@ export function DashboardCard({
     // The miniature changes only with the spec; the page reads it afresh.
     staleTime: 5 * 60_000,
   });
-  const spec = read.data?.dashboard.specJson;
+  const specJson = read.data?.dashboard.specJson,
+    spec = useMemo(
+      () => (specJson === undefined ? undefined : parseSpec(specJson)),
+      [specJson],
+    );
   const rows = useMemo(() => {
-    if (spec === undefined) return read.isError ? null : undefined;
-    const parsed = parseSpec(spec);
-    return parsed ? previewRows(parsed) : [];
-  }, [spec, read.isError]);
+    if (specJson === undefined) return read.isError ? null : undefined;
+    return spec ? previewRows(spec) : [];
+  }, [specJson, spec, read.isError]);
+  // What opening it needs, started as the pointer or the focus rests on it:
+  // the dashboard as it is now, its charts' code and the versions its columns
+  // are named by. Never a tile's read: those take the workspace's read slots,
+  // and a card passed over would hold up the one opened.
+  const qc = useQueryClient(),
+    intent = useIntentPrefetch();
+  const warm = () => {
+    void qc.prefetchQuery(dashboardQueries.dashboard(ws, d.id));
+    if (!spec) return;
+    if (mayDrawCharts(spec)) loadAskChart().catch(() => {});
+    const ontologies = qc.getQueryData<ListOntologiesResponse>(
+      ontologyQueries.list(ws).queryKey,
+    )?.ontologies;
+    for (const t of spec.tiles) {
+      const load = ontologies?.find((o) => o.id === t.ontology_id)?.currentLoad;
+      if (
+        t.load.kind === "current" &&
+        load?.versionId &&
+        returnsColumns(t.query)
+      )
+        void qc.prefetchQuery(
+          ontologyQueries.version(ws, t.ontology_id, load.versionId),
+        );
+    }
+  };
   const name = d.name || "Untitled",
     link = linkState(d.share, (iso) => formatDate(iso, false));
   return (
@@ -175,6 +211,7 @@ export function DashboardCard({
           <Link
             to={paths.dashboard(d.id)}
             className="db-card-link"
+            {...intent(warm)}
             title={[
               name,
               d.description,

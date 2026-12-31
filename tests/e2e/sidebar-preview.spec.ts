@@ -27,6 +27,9 @@ async function traces(page: Page) {
   }));
 }
 
+/** Once what the sidebar loads after the page is in, and keeps its state. */
+const settled = (page: Page) => page.waitForLoadState("networkidle");
+
 /** Every request from now on that changes something, or reaches Databuddy. */
 function sends(page: Page) {
   const sent: string[] = [];
@@ -67,6 +70,7 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   // A sidebar link clicked keeps the focus, as Chrome leaves it.
   await link(sidebar(page), "Dashboards").click();
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
+  await settled(page);
   const before = await traces(page),
     sent = sends(page);
   await link(sidebar(page), "Agents").hover();
@@ -129,6 +133,7 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   page,
 }) => {
   await openDashboards(page);
+  await settled(page);
   const before = await traces(page),
     sent = sends(page);
   // A pointer passing over opens nothing.
@@ -171,6 +176,7 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await expect(
     page.getByRole("heading", { level: 1, name: "New agent" }),
   ).toBeVisible();
+  await settled(page);
   const atAgents = await traces(page),
     sentAtAgents = sends(page);
   await page.getByRole("link", { name: "New chat" }).focus();
@@ -218,6 +224,7 @@ test("the rail previews its sections, in place of their tooltips", async ({
   await expect(page).toHaveTitle(/^Databases/);
   const connectors = link(rail, "Connectors");
   await expect(connectors).not.toHaveAttribute("title", /./);
+  await settled(page);
   const before = await traces(page),
     sent = sends(page);
   await connectors.hover();

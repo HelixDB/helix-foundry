@@ -57,12 +57,20 @@ export type StoredOntology = {
 const state = { ontologies: [] as StoredOntology[] };
 // `{"ontologyDatabaseHidden": true}` answers as the WFE does a member who
 // can't read the database's project: no project, tenant or database name.
-const knobs = config as typeof config & { ontologyDatabaseHidden?: boolean };
+// `{"queryLimit": {requestsPerSecond, burst}}` is every database's read limit
+// (QUERY_LIMIT until set), and null leaves it out, as the WFE does one it
+// doesn't know.
+const knobs = config as typeof config & {
+  ontologyDatabaseHidden?: boolean;
+  queryLimit?: FoundryOntology["queryLimit"] | null;
+};
+const QUERY_LIMIT = { requestsPerSecond: 5, burst: 10 };
 export const SEED_ONTOLOGY = "ont_acme_contracts",
   SALES_ONTOLOGY = "ont_acme_sales",
   RENEWALS = "ont_acme_renewals";
 onReset(() => {
   delete knobs.ontologyDatabaseHidden;
+  delete knobs.queryLimit;
   state.ontologies = [
     {
       id: SEED_ONTOLOGY,
@@ -151,6 +159,9 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
         projectId: o.projectId,
         tenantId: o.tenantId,
         databaseName: o.databaseName,
+        ...(knobs.queryLimit === null
+          ? {}
+          : { queryLimit: knobs.queryLimit ?? QUERY_LIMIT }),
       }),
   currentVersionId: currentVersionOf(o.id) || "",
   // Its current version's subgraphs: none for one that declares none.

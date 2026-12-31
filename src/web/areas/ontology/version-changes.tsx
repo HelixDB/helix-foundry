@@ -1,9 +1,16 @@
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Minus, PenLine, Plus } from "lucide-react";
 import type { DefinitionItem, OntologyVersion } from "../../../shared/wfe";
-import { Button, Dialog, Panel, Tag, formatNumber, type Tone } from "../../kit";
+import {
+  Button,
+  Dialog,
+  Skeleton,
+  Tag,
+  formatNumber,
+  type Tone,
+} from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { versionFormat } from "./format";
@@ -124,76 +131,124 @@ const HOW: Record<ComparedWith["how"], (v: string) => string> = {
   edited: (v) => `This version edits ${v}.`,
 };
 
+/** The read of the generation that made a version, off when none did. */
+export type Origin = {
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+};
+
 /**
- * A version page's "Changes from vN": counts first, then each list on
- * request, what it removed open while short. Nothing while there is
- * nothing to compare with, or it is read.
+ * A version page's "Changes from vN", above its graph: one row of a height
+ * of its own from the page's first paint, whatever is still being read or
+ * comes of it, so nothing under it moves. It says how many items the version
+ * removes, adds and changes, or that the two can't be compared or read; what
+ * each is opens under it on request, removed ones first and open while few.
+ * `against` is undefined until `origin` (the version's generation, which
+ * names what it was drafted from) is read, or when there is none.
  */
 export function VersionChanges({
   version,
   against,
+  origin,
 }: {
   version: OntologyVersion;
   against?: ComparedWith;
+  origin: Origin;
 }) {
-  const { id: o } = useOntology();
+  const { id: o } = useOntology(),
+    body = useId(),
+    [open, setOpen] = useState(false);
   const comparison = useComparison(version, against?.id || "", !!against);
-  if (!against || comparison.state === "none" || comparison.state === "loading")
-    return null;
-  if (comparison.state === "failed")
-    return (
-      <p className="on-muted on-changes-failed" role="status">
-        Couldn’t read the version to compare with to show what changed.{" "}
-        <button type="button" className="on-link" onClick={comparison.retry}>
-          Retry
-        </button>
-      </p>
-    );
-  const { changes, against: other } = comparison,
-    name = `v${other.version ?? "?"}`;
-  const lists = LISTS.filter((l) => changes[l.key].length);
+  const retry = !against
+    ? origin.isError && origin.refetch
+    : comparison.state === "failed" && comparison.retry;
+  const ready = against && comparison.state === "ready" ? comparison : null,
+    name = `v${ready?.against.version ?? "?"}`,
+    lists = ready ? LISTS.filter((l) => ready.changes[l.key].length) : [];
+  // An ontology's first version came from none before it.
+  if (!against && (version.version === 1 || !version.generationId)) return null;
   return (
-    <Panel
-      className="on-changes"
-      title={`Changes from ${name}`}
-      subtitle={HOW[against.how](name)}
-      actions={
-        <Link className="on-link" to={paths.version(o, other.id)}>
-          Open {name}
-        </Link>
-      }
-    >
-      {unchanged(changes) ? (
-        <p className="on-muted">
-          It defines the same items as {name}, descriptions aside.
-        </p>
-      ) : (
-        <>
-          <div className="on-changes-counts">
-            {lists.map((l) => (
-              <Tag key={l.key} tone={l.tone} icon={l.icon}>
-                {formatNumber(changes[l.key].length)} {l.label.toLowerCase()}
-              </Tag>
-            ))}
-          </div>
+    <section className="on-changes" aria-label="Changes">
+      <div className="on-changes-row">
+        {ready ? (
+          <>
+            <h3>Changes from {name}</h3>
+            {unchanged(ready.changes) ? (
+              <span className="on-muted">
+                None: it defines the same items, descriptions aside.
+              </span>
+            ) : (
+              <>
+                <span className="on-changes-counts">
+                  {lists.map((l) => (
+                    <Tag key={l.key} tone={l.tone} icon={l.icon}>
+                      {formatNumber(ready.changes[l.key].length)}{" "}
+                      {l.label.toLowerCase()}
+                    </Tag>
+                  ))}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={open}
+                  aria-controls={body}
+                  onClick={() => setOpen(!open)}
+                >
+                  {open ? "Hide changes" : "Show changes"}
+                </Button>
+              </>
+            )}
+          </>
+        ) : (!against && origin.isLoading) || comparison.state === "loading" ? (
+          <span role="status" aria-label="Loading what changed">
+            <Skeleton width={220} />
+          </span>
+        ) : retry ? (
+          <p className="on-muted" role="status">
+            Couldn’t read the version to compare with to show what changed.{" "}
+            <button
+              type="button"
+              className="on-link"
+              onClick={() => void retry()}
+            >
+              Retry
+            </button>
+          </p>
+        ) : (
+          <p className="on-muted">
+            {against
+              ? `What changed can’t be listed: it can’t be compared with ${against.how === "current" ? "the current version" : "the version it came from"}.`
+              : "It was drafted afresh, from no version before it."}
+          </p>
+        )}
+      </div>
+      {ready && open && (
+        <div id={body} className="on-changes-body">
+          <p className="on-muted">
+            {HOW[against!.how](name)}{" "}
+            <Link className="on-link" to={paths.version(o, ready.against.id)}>
+              Open {name}
+            </Link>
+          </p>
           {lists.map((l) => (
             <details
               key={l.key}
               className="on-advanced on-changes-list"
-              open={l.key === "removed" && changes.removed.length <= 12}
+              open={l.key === "removed" && ready.changes.removed.length <= 12}
             >
               <summary>
-                {l.label} ({formatNumber(changes[l.key].length)})
+                {l.label} ({formatNumber(ready.changes[l.key].length)})
               </summary>
               <ChangeList
-                items={changes[l.key]}
+                items={ready.changes[l.key]}
                 removed={l.key === "removed"}
               />
             </details>
           ))}
-        </>
+        </div>
       )}
-    </Panel>
+    </section>
   );
 }
 

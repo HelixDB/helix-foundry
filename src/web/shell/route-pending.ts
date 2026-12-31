@@ -34,7 +34,8 @@ function subscribe(changed: () => void) {
   };
 }
 
-const entryKey = (): string | undefined =>
+/** The history entry's key: the address's, ahead of what is rendered. */
+export const entryKey = (): string | undefined =>
   (window.history.state as { key?: string } | null)?.key;
 
 /** Whether the address moved to a page that hasn't rendered yet. */

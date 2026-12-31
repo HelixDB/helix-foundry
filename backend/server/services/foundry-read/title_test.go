@@ -157,7 +157,7 @@ func TestTitle(t *testing.T) {
 	t.Run("caps a workspace's titles at once", func(t *testing.T) {
 		h := newHarness(t)
 		for range MaxTitlesPerWorkspace {
-			if _, ok := h.reader.titles.acquire("ws-1"); !ok {
+			if _, ok := h.reader.titles.acquire(ctx, "ws-1", 0); !ok {
 				t.Fatal("no slot")
 			}
 		}
@@ -175,7 +175,7 @@ func TestTitle(t *testing.T) {
 	t.Run("titles while the workspace's reads are full", func(t *testing.T) {
 		h := newHarness(t)
 		for range MaxReadsPerWorkspace {
-			if _, ok := h.reader.limit.acquire("ws-1"); !ok {
+			if _, ok := h.reader.limit.acquire(ctx, "ws-1", 0); !ok {
 				t.Fatal("no slot")
 			}
 		}
