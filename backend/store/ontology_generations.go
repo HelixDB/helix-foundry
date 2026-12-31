@@ -277,8 +277,9 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 
 // ontologyGenerationTurns claims lane's generations: the workspace running
 // fewest of the lane goes first, then the one whose generation has been due
-// longest.
-func ontologyGenerationTurns(lane model.OntologyGenerationLane) claimTurns[model.OntologyGeneration] {
+// longest. None of a workspace that may start no work (Workspaces.Stopped) is
+// due.
+func ontologyGenerationTurns(workspaces Workspaces, lane model.OntologyGenerationLane) claimTurns[model.OntologyGeneration] {
 	running := `(SELECT COUNT(*) FROM foundry_ontology_generations r
     WHERE r.workspace_id=foundry_ontology_generations.workspace_id AND r.status='running' AND r.lease_until >= NOW(6)
       AND ` + ontologyGenerationInLane("r", lane) + `)`
@@ -286,7 +287,8 @@ func ontologyGenerationTurns(lane model.OntologyGenerationLane) claimTurns[model
 		what: "ontology generation", table: "foundry_ontology_generations", scan: scanOntologyGeneration,
 		columns: strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn,
 		due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
-  AND ` + ontologyGenerationInLane("foundry_ontology_generations", lane) + ` AND ` + running + ` < ?`,
+  AND ` + ontologyGenerationInLane("foundry_ontology_generations", lane) + ` AND ` + running + ` < ?
+  AND NOT ` + workspaces.Stopped("foundry_ontology_generations.workspace_id"),
 		first: running + `, next_attempt_at, id`, order: `next_attempt_at, id`,
 	}
 }
@@ -305,7 +307,7 @@ func ontologyGenerationTurns(lane model.OntologyGenerationLane) claimTurns[model
 // (claimLease).
 func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane, maxRunning int) (
 	*model.OntologyGeneration, error) {
-	return ontologyGenerationTurns(lane).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
+	return ontologyGenerationTurns(s.workspaces, lane).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
 		gen.Error = retryErrorCleared(gen.Status == model.OntologyGenerationQueued, gen.Error)
 		if gen.Status == model.OntologyGenerationRunning {
 			if _, err := tx.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error=? WHERE id=?`,

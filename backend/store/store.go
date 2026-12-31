@@ -991,6 +991,17 @@ func InTx(tx Executor, workspaces Workspaces) Store {
 
 var _ Store = (*mysqlDB)(nil)
 
+// planEnded is why a question or a turn that waited ended without running:
+// its workspace may start no work (Workspaces.Stopped).
+const planEnded = "the workspace's Foundry plan ended before this ran"
+
+// workStopped reports whether workspaceID may start no work
+// (Workspaces.Stopped).
+func (s *mysqlDB) workStopped(ctx context.Context, workspaceID string) (stopped bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT `+s.workspaces.Stopped("w.id")+` FROM `+s.workspaces.Table()+` w WHERE w.id=?`, workspaceID).Scan(&stopped)
+	return stopped, err
+}
+
 // withTx is WithTx for the store's own methods: fn gets the transaction's
 // *mysqlDB, so it reaches the unexported helpers. Like WithTx, it is refused
 // inside a host's transaction; inTx joins one.

@@ -125,7 +125,8 @@ FROM foundry_agent_turns WHERE id=? FOR UPDATE`, id))
 // under its workspace's lock as ClaimFoundryQuestion decides a question: a
 // month that can't fit it fails it; a workspace running claim.Limits.Running
 // turns, or whose reservations leave too little, defers it; otherwise it
-// runs, reserving its cap. A turn of a deleted thread is cancelled. Nil means
+// runs, reserving its cap. A turn of a deleted thread is cancelled, and one of
+// a workspace that may start no work (Workspaces.Stopped) fails. Nil means
 // none is due, or none of the first few could run. A reservation an attempt
 // left unsettled (its lease ran out) is charged, and counted lost.
 func (s *mysqlDB) ClaimFoundryAgentTurn(ctx context.Context, workerID string, claim model.FoundryAgentClaim) (*model.FoundryAgentTurn, error) {
@@ -172,6 +173,11 @@ FROM foundry_agent_turns WHERE id=? AND `+dueFoundryAgentTurn+` FOR UPDATE`, can
 			}
 			if deleted {
 				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnCancelled, "the thread was deleted")
+			}
+			if stopped, err := tx.workStopped(ctx, t.WorkspaceID); err != nil {
+				return err
+			} else if stopped {
+				return tx.endFoundryAgentTurn(ctx, t, model.FoundryAgentTurnFailed, planEnded)
 			}
 			// A turn is reserved against its own pool: people's or automations'.
 			l, pool := claim.Limits, "Founder"

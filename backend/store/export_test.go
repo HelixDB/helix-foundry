@@ -33,7 +33,10 @@ const FoundryRefreshOverdue = foundryRefreshOverdue
 
 // FoundryGraphJobTurn and OntologyGenerationTurn are the claims' reads of
 // whose turn it is, for the tests that explain their plans.
-var (
-	FoundryGraphJobTurn    = foundryGraphJobTurns.workspace(0)
-	OntologyGenerationTurn = ontologyGenerationTurns(model.OntologyDraftLane).workspace(0)
-)
+func FoundryGraphJobTurn(workspaces Workspaces) string {
+	return foundryGraphJobTurns(workspaces).workspace(0)
+}
+
+func OntologyGenerationTurn(workspaces Workspaces) string {
+	return ontologyGenerationTurns(workspaces, model.OntologyDraftLane).workspace(0)
+}

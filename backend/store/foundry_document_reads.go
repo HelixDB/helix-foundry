@@ -110,8 +110,12 @@ ON DUPLICATE KEY UPDATE document_id=foundry_document_reads.document_id`, append(
 // foundryFileReadDue is a read r a worker may claim: a queued one whose time
 // has come, or a running one whose claim lapsed. A running read keeps the
 // next_attempt_at it was due at, so both kinds fall in the range of
-// foundry_document_reads_due_idx.
-const foundryFileReadDue = `r.status IN ('queued', 'running') AND r.next_attempt_at <= NOW(6) AND (r.status='queued' OR r.claimed_until < NOW(6))`
+// foundry_document_reads_due_idx. One of a workspace that may start no work
+// (Workspaces.Stopped) waits until it may.
+func foundryFileReadDue(workspaces Workspaces) string {
+	return `r.status IN ('queued', 'running') AND r.next_attempt_at <= NOW(6) AND (r.status='queued' OR r.claimed_until < NOW(6))
+  AND NOT ` + workspaces.Stopped("r.workspace_id")
+}
 
 // ClaimFoundryFileRead claims a due read of an uploaded document of one of
 // mediaTypes, for lease: a queued read whose time has come, or a running one
@@ -142,7 +146,7 @@ func (s *mysqlDB) ClaimFoundryFileRead(ctx context.Context, mediaTypes []model.F
 	for {
 		pick := `
 SELECT r.document_id, r.mode FROM foundry_document_reads r
-WHERE ` + foundryFileReadDue + `
+WHERE ` + foundryFileReadDue(s.workspaces) + `
   AND EXISTS (SELECT 1 FROM foundry_documents d WHERE d.id=r.document_id AND d.status='uploaded'
               AND d.media_type IN (` + idPlaceholders(len(mediaTypes)) + `))`
 		if len(tried) > 0 {
@@ -199,7 +203,7 @@ func (s *mysqlDB) claimFoundryFileRead(ctx context.Context, documentID, mode, to
 	var attempts int
 	err = tx.QueryRowContext(ctx, `
 SELECT r.status, r.attempts FROM foundry_document_reads r
-WHERE r.document_id=? AND r.mode=? AND `+foundryFileReadDue+` FOR UPDATE SKIP LOCKED`, documentID, mode).Scan(&status, &attempts)
+WHERE r.document_id=? AND r.mode=? AND `+foundryFileReadDue(s.workspaces)+` FOR UPDATE SKIP LOCKED`, documentID, mode).Scan(&status, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = tx.Rollback()
 		return nil, nil, nil

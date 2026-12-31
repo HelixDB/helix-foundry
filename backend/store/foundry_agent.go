@@ -521,12 +521,14 @@ FROM foundry_agent_threads WHERE id=? AND workspace_id=? AND deleted_at IS NULL`
 
 // FoundryAgentThreadToTitle returns the workspace's live chat whose first
 // turn is turnID, for its title (TitleFoundryAgentThread); ErrNotFound for a
-// turn that isn't one's first.
+// turn that isn't one's first, and in a workspace that may start no work
+// (Workspaces.Stopped), whose chats keep the title they have.
 func (s *mysqlDB) FoundryAgentThreadToTitle(ctx context.Context, workspaceID, turnID string) (*model.FoundryAgentThread, error) {
 	return scanFoundryAgentThread(s.db.QueryRowContext(ctx, "SELECT "+foundryAgentThreadColumns+`
 FROM foundry_agent_threads
 WHERE id=(SELECT t.thread_id FROM foundry_agent_turns t WHERE t.id=?) AND workspace_id=? AND kind='chat' AND deleted_at IS NULL
-  AND ?=(SELECT u.id FROM foundry_agent_turns u WHERE u.thread_id=foundry_agent_threads.id ORDER BY u.created_at, u.id LIMIT 1)`,
+  AND ?=(SELECT u.id FROM foundry_agent_turns u WHERE u.thread_id=foundry_agent_threads.id ORDER BY u.created_at, u.id LIMIT 1)
+  AND NOT `+s.workspaces.Stopped("foundry_agent_threads.workspace_id"),
 		turnID, workspaceID, turnID))
 }
 

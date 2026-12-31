@@ -357,6 +357,19 @@ func TestAutomationSuggestionsWrittenMeanwhile(t *testing.T) {
 	assert.False(t, out.GetGenerating())
 }
 
+// A write held because the workspace's plan ended isn't on its way, so a page
+// shows the fallbacks rather than wait for it.
+func TestAutomationSuggestionsHeld(t *testing.T) {
+	s, store := suggestionService(t)
+	store.row = &foundrymodel.FoundryAutomationSuggestions{OntologyID: "ont-1", VersionID: "ver-1", Status: foundrymodel.FoundryAutomationSuggestionsQueued,
+		RequestedAt: time.Now(), UpdatedAt: time.Now()}
+	assert.True(t, listSuggestions(t, s).GetGenerating())
+	store.row.Held = true
+	out := listSuggestions(t, s)
+	assert.False(t, out.GetGenerating())
+	assert.NotEmpty(t, out.GetSuggestions())
+}
+
 // queueReturns answers a queue with row.
 type queueReturns struct {
 	*suggestionStore

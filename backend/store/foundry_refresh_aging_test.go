@@ -247,7 +247,7 @@ func TestFoundryRefreshAging(t *testing.T) {
 		require.NoError(t, err)
 		_, err = testDB.Exec(`ANALYZE TABLE foundry_load_jobs`)
 		require.NoError(t, err)
-		assert.Equal(t, "foundry_load_jobs_claim_idx", explainedKey(t, store.FoundryGraphJobTurn, 3))
+		assert.Equal(t, "foundry_load_jobs_claim_idx", explainedKey(t, store.FoundryGraphJobTurn(hostWorkspaces{}), 3))
 	})
 }
 

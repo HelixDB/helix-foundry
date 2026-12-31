@@ -233,7 +233,9 @@ ORDER BY l.created_at, l.id FOR UPDATE`, o.ID, current, writing, setID, expired[
 		if err != nil {
 			return err
 		}
-		if live != nil {
+		if first, err := s.queueFoundryDeleteFirst(ctx, o, live, id.New()); err != nil {
+			return err
+		} else if first || live != nil {
 			continue
 		}
 		if err := s.queueNextFoundryDelete(ctx, o, id.New()); err != nil {

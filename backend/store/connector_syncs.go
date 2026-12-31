@@ -223,15 +223,19 @@ FROM connector_syncs WHERE connector_id=? AND workspace_id=? ORDER BY created_at
 // fewer than the limit. The classes are event sources' syncs (origin events)
 // and the rest: an event source's sync takes seconds, and must not wait hours
 // behind a database's, nor hold one back. A follow-up (active_key 2) is never
-// due.
-var connectorSyncTurns = claimTurns[model.ConnectorSync]{
-	what: "connector sync", table: "connector_syncs", columns: connectorSyncColumns, scan: scanConnectorSync,
-	due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
+// due, nor is a sync of a workspace that may start no work
+// (Workspaces.Stopped): it waits until the workspace may again.
+func connectorSyncTurns(workspaces Workspaces) claimTurns[model.ConnectorSync] {
+	return claimTurns[model.ConnectorSync]{
+		what: "connector sync", table: "connector_syncs", columns: connectorSyncColumns, scan: scanConnectorSync,
+		due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
   AND active_key = 1
   AND (SELECT COUNT(*) FROM connector_syncs r
     WHERE r.workspace_id=connector_syncs.workspace_id AND r.status='running' AND r.lease_until >= NOW(6)
-      AND (r.origin='events') = (connector_syncs.origin='events')) < ?`,
-	first: `next_attempt_at, id`, order: `next_attempt_at, id`,
+      AND (r.origin='events') = (connector_syncs.origin='events')) < ?
+  AND NOT ` + workspaces.Stopped("connector_syncs.workspace_id"),
+		first: `next_attempt_at, id`, order: `next_attempt_at, id`,
+	}
 }
 
 // ClaimConnectorSync leases a due sync to workerID, workspaces taking turns
@@ -242,7 +246,7 @@ var connectorSyncTurns = claimTurns[model.ConnectorSync]{
 // A follow-up (active_key 2, EnqueueConnectorFollowUp) is never due: it waits
 // for the live sync to end.
 func (s *mysqlDB) ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error) {
-	return connectorSyncTurns.claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+	return connectorSyncTurns(s.workspaces).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
 		// A new attempt has read nothing yet, whatever the one before it did.
 		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET last_progress_at=NULL, running_state=NULL WHERE id=?`, sync.ID); err != nil {
 			return fmt.Errorf("claim connector sync %s: %w", sync.ID, err)

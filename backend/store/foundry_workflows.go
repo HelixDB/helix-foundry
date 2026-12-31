@@ -608,7 +608,8 @@ ON DUPLICATE KEY UPDATE status='queued', attempts=0, lease_owner=NULL, lease_unt
 
 // ClaimFoundryWorkflowRunAssessment leases the next due assessment to owner
 // for lease: a queued one whose time has come, or a running one whose lease
-// lapsed, each attempt counted. ErrNotFound when none is due.
+// lapsed, each attempt counted. One of a workspace that may start no work
+// (Workspaces.Stopped) waits until it may. ErrNotFound when none is due.
 func (s *mysqlDB) ClaimFoundryWorkflowRunAssessment(ctx context.Context, owner string, lease time.Duration) (*model.FoundryWorkflowAssessment, error) {
 	if owner == "" || lease <= 0 {
 		return nil, fmt.Errorf("a claim needs an owner and a lease")
@@ -617,7 +618,8 @@ func (s *mysqlDB) ClaimFoundryWorkflowRunAssessment(ctx context.Context, owner s
 	err := s.inTx(ctx, func(tx *mysqlDB) error {
 		var runID string
 		err := tx.db.QueryRowContext(ctx, `SELECT run_id FROM foundry_workflow_run_assessments
-WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
+WHERE ((status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6)))
+  AND NOT `+tx.workspaces.Stopped("foundry_workflow_run_assessments.workspace_id")+`
 ORDER BY next_attempt_at, run_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&runID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound

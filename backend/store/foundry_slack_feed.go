@@ -1112,7 +1112,9 @@ WHERE install_id=? AND method=?`, after.Microseconds(), installID, method)
 // DueFoundrySlackBackfill returns up to limit live feeds' next backfill
 // work for method, of live installs whose slot for it is due, the
 // longest-due first. No lock is taken: ReserveFoundrySlackSlot decides who
-// calls, and AdvanceFoundrySlackBackfill's compare-and-set who writes.
+// calls, and AdvanceFoundrySlackBackfill's compare-and-set who writes. A
+// feed of a workspace that may start no work (Workspaces.Stopped) waits
+// until it may.
 //   - history: a window, gaps first, then joined ones newest first, then
 //     bound ones in the bind's order;
 //   - replies: a queued thread, the newest day first.
@@ -1125,7 +1127,7 @@ func (s *mysqlDB) DueFoundrySlackBackfill(ctx context.Context, method model.Slac
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT "+prefixColumns("f.", foundrySlackFeedColumns)+`
 FROM foundry_slack_feeds f JOIN foundry_slack_slots sl ON sl.install_id=f.install_id AND sl.method=? AND sl.next_at <= NOW(6)
-WHERE f.deleting_at IS NULL
+WHERE f.deleting_at IS NULL AND NOT `+s.workspaces.Stopped("f.workspace_id")+`
   AND EXISTS (SELECT 1 FROM foundry_slack_installs i WHERE i.id=f.install_id AND i.revoked_at IS NULL)
   AND `+work+`
 ORDER BY sl.next_at, f.id LIMIT ?`, method, limit)

@@ -374,8 +374,8 @@ func TestFoundryGraphJobTurns(t *testing.T) {
 func TestClaimTurnsReadByTheClaimIndex(t *testing.T) {
 	newTestStore(t)
 	for table, pick := range map[string]string{
-		"foundry_load_jobs":            store.FoundryGraphJobTurn,
-		"foundry_ontology_generations": store.OntologyGenerationTurn,
+		"foundry_load_jobs":            store.FoundryGraphJobTurn(hostWorkspaces{}),
+		"foundry_ontology_generations": store.OntologyGenerationTurn(hostWorkspaces{}),
 	} {
 		t.Run(table, func(t *testing.T) {
 			insert := `INSERT INTO foundry_load_jobs (id, workspace_id, ontology_id, version_id, load_id, kind, status, phase, active_key, finished_at)

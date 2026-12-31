@@ -10,7 +10,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// release drops what deleted and paused connectors still hold on their
+// release drops what deleted and paused connectors, and those of workspaces
+// that may start no work, still hold on their
 // sources, and what first reads cancelled in the last cancelledReleaseWindow
 // took (ListCancelledFirstReads): a PostgreSQL replication slot no sync reads
 // keeps WAL until the customer's disk fills. One whose source refuses is

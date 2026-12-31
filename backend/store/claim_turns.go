@@ -16,7 +16,8 @@ type claimTurns[T any] struct {
 	what, table, columns string
 	scan                 func(rowScanner) (*T, error)
 	// due is whether a row may be claimed now: its time has come or its
-	// lease ran out, and its workspace has room for it. Its one argument is
+	// lease ran out, and its workspace has room for it and may start work
+	// (Workspaces.Stopped). Its one argument is
 	// how many of a workspace's rows may run at once. Every read of a claim
 	// uses it, so whatever stops a row or a workspace belongs in it alone.
 	due string

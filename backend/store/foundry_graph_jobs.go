@@ -233,34 +233,50 @@ const foundryGraphJobsRunning = `(SELECT COUNT(*) FROM foundry_load_jobs r
 // many it may run at once: a delete always does.
 const foundryGraphJobRoom = `(foundry_load_jobs.kind = 'delete' OR ` + foundryGraphJobsRunning + ` < ?)`
 
+// foundryGraphJobMayStart is whether a job's workspace may start it: any job
+// while the workspace may start work (Workspaces.Stopped), and after that a
+// delete, or whatever takes the profiles of a withdrawn consent out of the
+// graph (foundry_enrichment_purges), since what someone removes goes whatever
+// the plan. Any other job waits until the workspace may start work again.
+func foundryGraphJobMayStart(workspaces Workspaces) string {
+	return `(foundry_load_jobs.kind = 'delete'
+    OR EXISTS (SELECT 1 FROM foundry_enrichment_purges u WHERE u.ontology_id = foundry_load_jobs.ontology_id AND u.done_at IS NULL)
+    OR NOT ` + workspaces.Stopped("foundry_load_jobs.workspace_id") + `)`
+}
+
 // foundryGraphJobTurns claims graph jobs: a refresh or a delete that still
 // gives way (foundryGraphJobRank) goes after every other job, whatever its
 // workspace runs. One an hour overdue (foundryRefreshOverdue) goes first, by
 // age: else a workspace always running a load could have its deletes and
 // refreshes held back for good by others' jobs, each of a workspace running
 // fewer. Then the workspace running fewest goes first, then the job due
-// longest.
-var foundryGraphJobTurns = claimTurns[model.FoundryGraphJob]{
-	what: "foundry graph job", table: "foundry_load_jobs", columns: foundryGraphJobColumns, scan: scanFoundryGraphJob,
-	due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
-  AND ` + foundryGraphJobRoom,
-	first: `(` + foundryGraphJobRank + `) > NOW(6),
+// longest. One its workspace may not start (foundryGraphJobMayStart) is never
+// due.
+func foundryGraphJobTurns(workspaces Workspaces) claimTurns[model.FoundryGraphJob] {
+	return claimTurns[model.FoundryGraphJob]{
+		what: "foundry graph job", table: "foundry_load_jobs", columns: foundryGraphJobColumns, scan: scanFoundryGraphJob,
+		due: `(status='queued' AND next_attempt_at <= NOW(6) OR status='running' AND lease_until < NOW(6))
+  AND ` + foundryGraphJobRoom + ` AND ` + foundryGraphJobMayStart(workspaces),
+		first: `(` + foundryGraphJobRank + `) > NOW(6),
   (foundry_load_jobs.kind IN ('delete', 'apply') OR ` + foundryRefreshLoad + `) AND (` + foundryGraphJobRank + fmt.Sprintf(`) <= NOW(6) - INTERVAL %d MICROSECOND DESC, `, foundryRefreshOverdue.Microseconds()) +
-		foundryGraphJobsRunning + `, ` + foundryGraphJobRank + `, id`,
-	order: foundryGraphJobRank + `, id`,
+			foundryGraphJobsRunning + `, ` + foundryGraphJobRank + `, id`,
+		order: foundryGraphJobRank + `, id`,
+	}
 }
 
 // FoundryGraphJobWaiting reports whether a queued job other than a delete has
 // been due, in the claim's order (foundryGraphJobRank), for at least waited
 // and is still unclaimed though its workspace runs fewer than maxRunning:
 // every worker's slots were taken meanwhile, so a running delete gives its
-// slot to it. One its workspace's limit holds back waits for no slot. The
+// slot to it. One its workspace's limit holds back, or that its workspace may
+// not start (foundryGraphJobMayStart), waits for no slot. The
 // claim's index reads only the queued jobs already due.
 func (s *mysqlDB) FoundryGraphJobWaiting(ctx context.Context, waited time.Duration, maxRunning int) (bool, error) {
 	var waiting bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_load_jobs
 WHERE status='queued' AND next_attempt_at <= NOW(6) - INTERVAL ? MICROSECOND AND kind <> 'delete'
-  AND (`+foundryGraphJobRank+`) <= NOW(6) - INTERVAL ? MICROSECOND AND `+foundryGraphJobRoom+`)`,
+  AND (`+foundryGraphJobRank+`) <= NOW(6) - INTERVAL ? MICROSECOND AND `+foundryGraphJobRoom+`
+  AND `+foundryGraphJobMayStart(s.workspaces)+`)`,
 		waited.Microseconds(), waited.Microseconds(), maxRunning).Scan(&waiting)
 	return waiting, err
 }
@@ -274,7 +290,7 @@ WHERE status='queued' AND next_attempt_at <= NOW(6) - INTERVAL ? MICROSECOND AND
 // may still write its load until that lease ends (foundryInFlight), beside
 // the job that preempted it, as across replicas.
 func (s *mysqlDB) ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.FoundryGraphJob, error) {
-	return foundryGraphJobTurns.claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, job *model.FoundryGraphJob, now, leaseUntil time.Time) error {
+	return foundryGraphJobTurns(s.workspaces).claim(ctx, s, workerID, lease, maxRunning, func(tx *sql.Tx, job *model.FoundryGraphJob, now, leaseUntil time.Time) error {
 		var origin, refreshes sql.NullString
 		if err := tx.QueryRowContext(ctx, `SELECT origin, refreshes_load_id FROM foundry_loads WHERE id=?`, job.LoadID).
 			Scan(&origin, &refreshes); err != nil && err != sql.ErrNoRows {
@@ -1016,6 +1032,9 @@ func (s *mysqlDB) queueAfterFoundryGraphJob(ctx context.Context, o *model.Foundr
 		return s.queueNextFoundryDelete(ctx, o, next.DeleteID)
 	}
 	if err := s.retainFoundryLoads(ctx, o, next.RetainLoads, replacedID); err != nil {
+		return err
+	}
+	if first, err := s.queueFoundryDeleteFirst(ctx, o, nil, next.DeleteID); err != nil || first {
 		return err
 	}
 	if o.ExtractOwed {

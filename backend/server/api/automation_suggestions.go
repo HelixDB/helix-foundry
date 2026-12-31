@@ -106,7 +106,7 @@ func (s *Service) ListFoundryAutomationSuggestions(ctx context.Context, req *fou
 			return nil, err
 		}
 	}
-	generating := row != nil && (row.Status == foundrymodel.FoundryAutomationSuggestionsQueued || row.Status == foundrymodel.FoundryAutomationSuggestionsRunning) &&
+	generating := row != nil && !row.Held && (row.Status == foundrymodel.FoundryAutomationSuggestionsQueued || row.Status == foundrymodel.FoundryAutomationSuggestionsRunning) &&
 		time.Since(row.RequestedAt) <= suggest.StaleAfter
 	return suggestionsResponse(versionID, suggest.Fill(o.Name, questions, writtenSuggestions(ctx, row), setup, workflows), generating), nil
 }

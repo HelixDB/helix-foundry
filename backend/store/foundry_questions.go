@@ -394,6 +394,10 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     a deferral left (why the attempt before failed, or that it waited), as
 //     claimLease's rows do.
 //
+// A question of a workspace that may start no work (Workspaces.Stopped) fails
+// for good, charged nothing but what an attempt before spent: an answer
+// weeks later serves no one.
+//
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
 //
@@ -430,6 +434,11 @@ FROM foundry_questions WHERE id=? AND `+dueFoundryQuestion+` FOR UPDATE`, candid
 				return err
 			case gone != nil:
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed, "the workspace was deleted")
+			}
+			if stopped, err := tx.workStopped(ctx, q.WorkspaceID); err != nil {
+				return err
+			} else if stopped {
+				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed, planEnded)
 			}
 			var running int
 			var settled, reserved int64
