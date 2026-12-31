@@ -163,14 +163,6 @@ func (f draftsFixture) later(draftID string) {
 	require.NoError(f.t, err)
 }
 
-func (f draftsFixture) calls() []string {
-	var out []string
-	for _, c := range f.google.Calls {
-		out = append(out, c.Name)
-	}
-	return out
-}
-
 func refusalOf(d *foundryv1.FoundryGmailDraft) string {
 	return strings.TrimPrefix(d.GetRefusal().String(), "FOUNDRY_GMAIL_DRAFT_REFUSAL_")
 }
@@ -194,7 +186,7 @@ func TestSendFoundryGmailDraft(t *testing.T) {
 	got, err := f.press(sendAs(shown, edited))
 	require.NoError(t, err)
 	assert.Equal(t, draftSent, got.GetStatus())
-	assert.Equal(t, []string{"create_draft", "update_draft", "get_draft", "send_message"}, f.calls())
+	assert.Equal(t, []string{"create_draft", "update_draft", "get_draft", "send_message"}, f.google.Called())
 	require.Len(t, f.box.Sent(), 1)
 	went := f.box.Sent()[0]
 	assert.Equal(t, []any{edited.GetTo(), edited.GetCc(), "Re: Renewal", "Yes.\n\nAda", "", "18f3"}, []any{went.To, went.CC, went.Subject, went.Plain, went.HTML, went.ReplyTo})
@@ -218,7 +210,7 @@ func TestSendFoundryGmailDraft(t *testing.T) {
 	f.google.Calls = nil
 	fresh, _ := f.drafted(theEmail(), gmailDraftSeed{})
 	assert.Equal(t, draftSent, f.send(fresh).GetStatus())
-	assert.Equal(t, []string{"create_draft", "get_draft", "send_message"}, f.calls())
+	assert.Equal(t, []string{"create_draft", "get_draft", "send_message"}, f.google.Called())
 	assert.Equal(t, "canary-body: hello.", f.box.Sent()[1].Plain)
 }
 
@@ -522,7 +514,7 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		draftID, _ := f.drafted(theReply(), gmailDraftSeed{})
 		f.db.keepDraftErr, f.db.endErr = down, down
 		assert.Equal(t, draftSending, f.send(draftID).GetStatus())
-		assert.NotContains(t, f.calls(), "send_message")
+		assert.NotContains(t, f.google.Called(), "send_message")
 		f.db.keepDraftErr, f.db.endErr = nil, nil
 		assert.Equal(t, draftSending, f.read(draftID).GetStatus(), "within 2 minutes")
 		f.later(draftID)
@@ -539,7 +531,7 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 		f.db.keepDraftErr = down
 		got := f.send(draftID)
 		assert.Equal(t, []any{draftOpen, "AWAY", true}, []any{got.GetStatus(), refusalOf(got), got.GetCopies()})
-		assert.Equal(t, []string{"create_draft"}, f.calls())
+		assert.Equal(t, []string{"create_draft"}, f.google.Called())
 	})
 	for name, tc := range map[string]struct {
 		fault map[string]gmailtest.Fault
@@ -567,7 +559,7 @@ func TestALostSendIsSettledByItsDraft(t *testing.T) {
 			assert.Len(t, f.google.Calls, from, "Google isn't asked within 2 minutes")
 			f.later(draftID)
 			assert.Equal(t, tc.want, f.read(draftID).GetStatus())
-			assert.Equal(t, []string{"get_draft"}, f.calls()[from:])
+			assert.Equal(t, []string{"get_draft"}, f.google.Called()[from:])
 			assert.Equal(t, tc.want, f.read(draftID).GetStatus())
 			assert.Len(t, f.google.Calls, from+1, "settled once")
 			if tc.want == draftOpen {

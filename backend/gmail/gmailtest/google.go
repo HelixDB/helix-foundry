@@ -479,3 +479,15 @@ func answer(w http.ResponseWriter, status int, body any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 }
+
+// Called are the names of the tools called so far, in order, also while a
+// call its client gave up on is still being answered.
+func (g *Google) Called() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := []string{}
+	for _, c := range g.Calls {
+		out = append(out, c.Name)
+	}
+	return out
+}

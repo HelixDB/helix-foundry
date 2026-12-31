@@ -31,14 +31,6 @@ func mailbox(t *testing.T, opts ...gmail.Option) (*gmailtest.Google, *gmailtest.
 	return g, m, d
 }
 
-func names(calls []gmailtest.Call) []string {
-	out := []string{}
-	for _, c := range calls {
-		out = append(out, c.Name)
-	}
-	return out
-}
-
 func TestASendsCalls(t *testing.T) {
 	ctx := context.Background()
 	g, m, d := mailbox(t)
@@ -72,7 +64,7 @@ func TestASendsCalls(t *testing.T) {
 	assert.Empty(t, m.Drafts())
 	require.ErrorIs(t, d.Exists(ctx, id), gmail.ErrNoDraft)
 
-	assert.Equal(t, []string{"create_draft", "get_draft", "update_draft", "get_draft", "get_draft", "send_message", "get_draft"}, names(g.Calls))
+	assert.Equal(t, []string{"create_draft", "get_draft", "update_draft", "get_draft", "get_draft", "send_message", "get_draft"}, g.Called())
 	assert.Equal(t, map[string]any{"to": []any{"grace@example.com"}, "cc": []any{"bob@example.com"}, "subject": "Re: Renewal", "body": renewalReply.Body,
 		"replyToMessageId": "18f0", "includeSignature": false}, g.Calls[0].Args)
 	assert.Equal(t, map[string]any{"draftId": "r-1", "messageFormat": "RAW"}, g.Calls[1].Args)
@@ -148,7 +140,7 @@ func TestHowASendEnds(t *testing.T) {
 			assert.Nil(t, asked)
 			assert.Zero(t, sent)
 			assert.NotContains(t, fmt.Sprint(err), secretText)
-			assert.Equal(t, []string{"create_draft", "send_message"}, names(g.Calls), "never sent twice")
+			assert.Equal(t, []string{"create_draft", "send_message"}, g.Called(), "never sent twice")
 		})
 	}
 }
@@ -171,7 +163,7 @@ func TestDraftCallsFailOnce(t *testing.T) {
 			require.ErrorAs(t, err, &e, tool)
 			assert.Contains(t, []gmail.Kind{gmail.KindUnavailable, gmail.KindMalformed}, e.Kind)
 			assert.NotContains(t, err.Error(), secretText)
-			assert.Equal(t, []string{tool}, names(g.Calls))
+			assert.Equal(t, []string{tool}, g.Called())
 		}
 	}
 	t.Run("only the tool saying so is a draft that is gone", func(t *testing.T) {
