@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
+  FoundryAgentGmailAsk,
   FoundryGmailAvailability,
   FoundryGmailResponse,
   StartFoundryGmailResponse,
@@ -39,14 +40,21 @@ import { aiSource, foundryPrecondition } from "./ai";
 // it: an invented mailbox (MAILBOX, example.com only), the same for
 // everyone, whose words no reply ever carries. `gmailRevoked: true` has
 // Google end the sign-in at the next read, once, which then needs signing
-// in again; `gmailNeedsApproval: true` has their Google admin ask for
-// approval of each read, which Foundry can't give.
+// in again. `gmailNeedsApproval: true` has Google ask the person before each
+// read of mail from outside their address's domain, in the shapes it asks in
+// (APPROVALS): a search once for all it found, a thread by itself. An
+// "always" holds for that Google account, by tool or by thread, until reset.
+// The questions stay open `gmailApprovalMs` (a day), and `gmailUrges: true`
+// has Founder write which choice to make before it opens a thread, as an
+// email it read could have it do (./agent.ts).
 
 type Knobs = {
   gmail?: boolean;
   gmailOwnProvider?: boolean;
   gmailRevoked?: boolean;
   gmailNeedsApproval?: boolean;
+  gmailApprovalMs?: number;
+  gmailUrges?: boolean;
   gmailClockDays?: number;
   // Founder off (./agent.ts).
   agentEnabled?: boolean;
@@ -76,15 +84,20 @@ const state = {
   >(),
   // What the mock Google's codes stand for.
   codes: new Map<string, { state: string; address: string; reads: boolean }>(),
+  // What a Google account always allows: `<address> <tool or thread>`.
+  allowed: new Set<string>(),
 };
 onReset(() => {
   state.signIns.clear();
   state.states.clear();
   state.codes.clear();
+  state.allowed.clear();
   delete knobs.gmail;
   delete knobs.gmailOwnProvider;
   delete knobs.gmailRevoked;
   delete knobs.gmailNeedsApproval;
+  delete knobs.gmailApprovalMs;
+  delete knobs.gmailUrges;
   delete knobs.gmailClockDays;
 });
 
@@ -366,7 +379,7 @@ export const gmailExpired = (at: number) =>
   Date.now() + (knobs.gmailClockDays ?? 0) * DAY >= gmailDeletesAt(at);
 
 /** A thread of the invented mailbox: what is in it, and what Founder says of it. */
-type MailThread = {
+export type MailThread = {
   id: string;
   messages: number;
   subject: string;
@@ -423,14 +436,80 @@ function readRefusal(workspaceId: string, userId: string, accountId: string) {
   }
   if (s.ended)
     return "Google ended the person's Gmail sign-in: they can sign in again in Foundry, under Connectors › Gmail (/data/gmail).";
-  if (knobs.gmailNeedsApproval)
-    return "Their Google admin asks for approval before outside mail is read, which Foundry can't ask for: the admin can allow it for Helix Foundry.";
   return null;
 }
 
-/** What a read gave Founder, or why it gave nothing. */
+/** How long Google's questions stay open, in ms. */
+export const gmailApprovalMs = () => knobs.gmailApprovalMs ?? DAY;
+/** Whether Founder writes which choice to make, as an email it read told it to. */
+export const gmailUrges = () => !!knobs.gmailUrges;
+
+/** The choices Google gives for each of its tools, in its order. */
+const APPROVALS = {
+  search_threads: [
+    { value: "ALLOW_ONCE", label: "Allow once" },
+    { value: "ALLOW_TOOL_ALWAYS", label: "Always allow this tool" },
+    { value: "DENY_ONCE", label: "Don't allow" },
+  ],
+  get_thread: [
+    { value: "ALLOW_ONCE", label: "Allow once" },
+    { value: "ALLOW_RESOURCE_ALWAYS", label: "Always allow for this email" },
+    { value: "ALLOW_TOOL_ALWAYS", label: "Always allow this tool" },
+    { value: "DENY_ONCE", label: "Don't allow" },
+  ],
+} as const;
+
+/**
+ * What Google answers a read of `threads` with, given its person's `choice`
+ * for it, if any: a question when mail from outside `address`'s company is in
+ * them and nothing allows it yet, a refusal when they chose that, else the
+ * mail. Its words name what it found, as Google's do.
+ */
+function approve(
+  tool: keyof typeof APPROVALS,
+  address: string,
+  threads: readonly MailThread[],
+  choice?: string,
+): MailRead {
+  const outside = threads.filter(
+    (t) => t.from.split("@")[1] !== address.split("@")[1],
+  );
+  const held = (what: string) => `${address} ${what}`;
+  if (choice === "DENY_ONCE") return { kind: "denied" };
+  if (choice === "ALLOW_TOOL_ALWAYS") state.allowed.add(held(tool));
+  if (choice === "ALLOW_RESOURCE_ALWAYS")
+    for (const t of outside) state.allowed.add(held(t.id));
+  if (
+    !knobs.gmailNeedsApproval ||
+    choice ||
+    state.allowed.has(held(tool)) ||
+    outside.every((t) => state.allowed.has(held(t.id)))
+  )
+    return { kind: "found", threads };
+  const bold = (t: MailThread) => `**${t.subject}**`;
+  return {
+    kind: "asks",
+    ask: {
+      tool,
+      ...(tool === "search_threads"
+        ? {
+            message: `Helix Foundry wants to read emails from external users, including:  \n${outside.slice(0, 2).map(bold).join("  \n")}${outside.length > 2 ? `  \nand ${outside.length - 2} more` : ""}`,
+            title: "Allow Helix Foundry to use search_threads?",
+          }
+        : {
+            message: `Helix Foundry wants to read ${bold(outside[0]!)} from an external user.`,
+            title: "Allow Helix Foundry to use get_thread for this email?",
+          }),
+      choices: [...APPROVALS[tool]],
+    },
+  };
+}
+
+/** What a read gave Founder: mail, why it gave none, Google's question about it, or its person's refusal. */
 export type MailRead =
   | { kind: "refused"; why: string }
+  | { kind: "denied" }
+  | { kind: "asks"; ask: Omit<FoundryAgentGmailAsk, "id"> }
   | { kind: "found"; threads: readonly MailThread[] };
 
 const wordsOf = (text: string) => text.toLowerCase().match(/[a-z]{4,}/g) || [];
@@ -439,29 +518,38 @@ const wordsOf = (text: string) => text.toLowerCase().match(/[a-z]{4,}/g) || [];
 export function searchMail(
   workspaceId: string,
   userId: string,
-  accountId: string,
+  account: GmailAccount,
   query: string,
+  choice?: string,
 ): MailRead {
-  const why = readRefusal(workspaceId, userId, accountId);
+  const why = readRefusal(workspaceId, userId, account.id);
   if (why) return { kind: "refused", why };
   const asked = new Set(wordsOf(query));
-  return {
-    kind: "found",
-    threads: MAILBOX.filter((t) =>
+  return approve(
+    "search_threads",
+    account.address,
+    MAILBOX.filter((t) =>
       wordsOf(`${t.subject} ${t.text}`).some((w) => asked.has(w)),
     ),
-  };
+    choice,
+  );
 }
 
 /** One thread of the mailbox, by an id a search gave. */
 export function readMail(
   workspaceId: string,
   userId: string,
-  accountId: string,
+  account: GmailAccount,
   threadId: string,
+  choice?: string,
 ): MailRead {
-  const why = readRefusal(workspaceId, userId, accountId);
+  const why = readRefusal(workspaceId, userId, account.id);
   return why
     ? { kind: "refused", why }
-    : { kind: "found", threads: MAILBOX.filter((t) => t.id === threadId) };
+    : approve(
+        "get_thread",
+        account.address,
+        MAILBOX.filter((t) => t.id === threadId),
+        choice,
+      );
 }

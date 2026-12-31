@@ -9,6 +9,7 @@ import {
   parseAgentEvent,
   reduceTurnEvents,
 } from "@/web/areas/agent/model";
+import { readGmailAsks } from "@/web/areas/agent/gmail-asks";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { queueAutomationTurn } from "../../mock/routes/agent";
@@ -25,10 +26,13 @@ import { config, db, resetState } from "../../mock/state";
 // member's own sign-in through the mock Google's page, its state's owner,
 // workspace, one use and ten minutes, what refuses it; and Founder reading
 // the mail as them, keeping only counts and links, in a chat that then uses
-// nothing else and is gone with the sign-in or 30 days on.
+// nothing else and is gone with the sign-in or 30 days on. Where Google asks
+// its person first, only they see the question, and one answer goes on.
 
 process.env.MOCK_ORIGIN = "http://127.0.0.1:4999";
 const compiled = routes.map((r) => ({ ...r, c: compileTemplate(r.path) }));
+// Whose session calls: a person's on the site, or "agent", their agent's.
+let session = "s";
 async function call(
   method: HttpMethod,
   path: string,
@@ -45,7 +49,7 @@ async function call(
       params,
       query: url.searchParams,
       body,
-      principal: { user: db.users.get(userId)!, sessionId: "s" },
+      principal: { user: db.users.get(userId)!, sessionId: session },
     })) as MockReply & { body: any };
   }
   throw new Error(`no mock route for ${method} ${path}`);
@@ -408,14 +412,6 @@ describe("Founder reading it", () => {
     expect((await ask(RENEWAL, r.threadId)).called).toEqual([SEARCH, READ]);
   });
 
-  it("says their Google admin must approve reads", async () => {
-    await connect();
-    knobs.gmailNeedsApproval = true;
-    const r = await ask(RENEWAL);
-    expect(r.called).toEqual([SEARCH]);
-    expect(r.said).toContain("Google admin");
-  });
-
   it("fails a chat that read mail once the workspace runs its own AI provider", async () => {
     await connect();
     const { threadId } = await ask(RENEWAL);
@@ -448,5 +444,299 @@ describe("Founder reading it", () => {
     delete knobs.gmailClockDays;
     later(30 * DAY);
     expect(await threadIds()).toEqual([plain]);
+  });
+});
+
+describe("Google asking its person first", () => {
+  const BOTH =
+      "Search my email for the renewal and the November invoice and read each thread",
+    ONCE = "ALLOW_ONCE",
+    ALWAYS = "ALLOW_TOOL_ALWAYS",
+    DENY = "DENY_ONCE";
+  beforeEach(async () => {
+    knobs.gmail = true;
+    knobs.gmailNeedsApproval = true;
+    await connect();
+  });
+
+  const newest = async (threadId: string, userId = "usr_ada") => {
+    const { turns } = (
+      await call("GET", `${A}/threads/${threadId}`, undefined, userId)
+    ).body;
+    return turns.at(-1);
+  };
+  const asksOf = async (threadId: string) =>
+    readGmailAsks((await newest(threadId)).asked?.gmail?.asks);
+  /** Answers the thread's open questions with `values`, in order: what the send returned. */
+  async function answer(
+    threadId: string,
+    values: string[],
+    more: Record<string, unknown> = {},
+  ) {
+    const turn = await newest(threadId);
+    return call("POST", `${A}/turns`, {
+      threadId,
+      clientToken: `t${++token}`,
+      answers: {
+        turnId: turn.id,
+        answers: values.map((v, i) => ({
+          questionId: turn.asked.gmail.asks?.[i]?.id ?? `gone${i}`,
+          options: [v],
+        })),
+      },
+      ...more,
+    });
+  }
+  /** Answers them and lets Founder go on: its events. */
+  async function goOn(threadId: string, values: string[]) {
+    const sent = await answer(threadId, values);
+    expect(sent.status).toBe(200);
+    later(MINUTE);
+    const page = (
+      await call("GET", `${A}/turns/${sent.body.turn.id}/events?afterSeq=0`)
+    ).body;
+    const events = (page.events as { eventJson: string }[]).map((e) =>
+      parseAgentEvent(e.eventJson),
+    ) as AgentEvent[];
+    return {
+      sent,
+      events,
+      results: events.flatMap((e) => (e.type === "tool_result" ? [e] : [])),
+      said: events
+        .flatMap((e) => (e.type === "text" ? [e.text] : []))
+        .join(" "),
+    };
+  }
+
+  it("ends the turn on its question, which only the thread's own read holds", async () => {
+    const r = await ask(RENEWAL);
+    expect(r.status).toBe("done");
+    expect(r.called).toEqual([SEARCH]);
+    expect(r.results).toEqual([
+      expect.objectContaining({ is_error: true, not_run: "approval" }),
+    ]);
+    expect(r.raw).toContain('"reason":"asked"');
+    expect(await asksOf(r.threadId)).toEqual([
+      {
+        id: "tu_mail",
+        tool: "search_threads",
+        message: expect.stringContaining("**Renewal quote, second draft**"),
+        title: "Allow Helix Foundry to use search_threads?",
+        choices: [
+          { value: ONCE, label: "Allow once" },
+          { value: ALWAYS, label: "Always allow this tool" },
+          { value: DENY, label: "Don't allow" },
+        ],
+      },
+    ]);
+    for (const other of [
+      r.raw,
+      JSON.stringify((await call("GET", `${A}/threads`)).body),
+      JSON.stringify((await answer(r.threadId, [ONCE])).body),
+    ])
+      expect(other).not.toContain("Renewal quote");
+  });
+
+  it("makes the same call again with the answer, and may ask about the next", async () => {
+    const { threadId } = await ask(RENEWAL);
+    const search = await goOn(threadId, [ONCE]);
+    expect(search.sent.body.turn.answers.answers).toEqual([]);
+    expect(search.events[0]).toMatchObject({ type: "answers", answers: [] });
+    expect(search.results).toEqual([
+      expect.objectContaining({ tool_use_id: "tu_mail", is_error: false }),
+      expect.objectContaining({ name: READ, not_run: "approval" }),
+    ]);
+    expect((await asksOf(threadId))?.[0]).toMatchObject({
+      tool: "get_thread",
+      choices: [
+        { value: ONCE },
+        { value: "ALLOW_RESOURCE_ALWAYS" },
+        { value: ALWAYS },
+        { value: DENY },
+      ],
+    });
+    const read = await goOn(threadId, [ONCE]);
+    expect(read.results).toEqual([
+      expect.objectContaining({ name: READ, is_error: false }),
+    ]);
+    expect(read.said).toContain("In your email");
+    expect(await asksOf(threadId)).toEqual([]);
+    // Once is once.
+    await ask(RENEWAL, threadId);
+    expect(await asksOf(threadId)).toHaveLength(1);
+  });
+
+  it("reads no more once refused, the refusals first", async () => {
+    const { threadId } = await ask(RENEWAL);
+    const no = await goOn(threadId, [DENY]);
+    expect(no.results).toHaveLength(1);
+    expect(no.results[0]!.is_error).toBe(true);
+    expect(no.said).toContain("You didn’t allow me to search your email");
+
+    await ask(BOTH, threadId);
+    await goOn(threadId, [ONCE]);
+    const asks = (await asksOf(threadId))!;
+    expect(asks.map((a) => a.id)).toEqual(["tu_read_1", "tu_read_3"]);
+    const some = await goOn(threadId, [ONCE, DENY]);
+    expect(some.results.map((x) => [x.tool_use_id, x.is_error])).toEqual([
+      ["tu_read_3", true],
+      ["tu_read_1", false],
+    ]);
+    expect(some.said).toContain("you didn’t allow me to open one of them");
+    expect(some.said).toContain("In your email");
+    expect(await asksOf(threadId)).toEqual([]);
+  });
+
+  it("remembers an always, by tool or by thread, for that account until reset", async () => {
+    const { threadId } = await ask(RENEWAL);
+    await goOn(threadId, [ALWAYS]);
+    await goOn(threadId, ["ALLOW_RESOURCE_ALWAYS"]);
+    // That thread, and every search; no other thread.
+    expect((await ask(RENEWAL)).said).toContain("In your email");
+    const invoice = await ask("Search my email for the November invoice");
+    expect((await asksOf(invoice.threadId))?.[0]?.tool).toBe("get_thread");
+    await goOn(invoice.threadId, [ALWAYS]);
+    expect((await ask(BOTH)).called).toEqual([SEARCH, READ, READ, READ]);
+    // Google's, so disconnecting here changes nothing.
+    await call("DELETE", G);
+    await connect();
+    expect((await ask(RENEWAL)).called).toEqual([SEARCH, READ]);
+    await connect("usr_ada", "someone@example.com");
+    expect((await ask(RENEWAL)).called).toEqual([SEARCH]);
+  });
+
+  it("asks nothing about mail from inside the company", async () => {
+    await connect("usr_ada", "ada@supplier.example.com");
+    expect(
+      (await ask("Search my email for the November invoice")).called,
+    ).toEqual([SEARCH, READ]);
+  });
+
+  it("refuses answers that aren't one of each question's own, and stays open", async () => {
+    const { threadId } = await ask(BOTH);
+    await goOn(threadId, [ONCE]);
+    const turn = await newest(threadId);
+    const [a, b] = turn.asked.gmail.asks.map((x: { id: string }) => x.id);
+    for (const answers of [
+      undefined,
+      [],
+      [{ questionId: a, options: [ONCE] }],
+      [
+        { questionId: a, options: [ONCE] },
+        { questionId: a, options: [ONCE] },
+      ],
+      [
+        { questionId: a, options: [ONCE] },
+        { questionId: b, options: ["ALLOW_EVERYTHING"] },
+      ],
+      [
+        { questionId: a, options: [ONCE] },
+        { questionId: b, options: [ONCE, DENY] },
+      ],
+      [
+        { questionId: a, options: [ONCE] },
+        { questionId: b, options: [ONCE], text: "yes" },
+      ],
+      [{ questionId: a, options: [ONCE] }, { questionId: b }],
+    ])
+      expect(
+        (
+          await call("POST", `${A}/turns`, {
+            threadId,
+            clientToken: `t${++token}`,
+            answers: { turnId: turn.id, answers },
+          })
+        ).body.code,
+      ).toBe(3);
+    expect(await asksOf(threadId)).toHaveLength(2);
+  });
+
+  it("takes one answer: the same token is the same turn, another is closed", async () => {
+    const { threadId } = await ask(RENEWAL);
+    const turn = await newest(threadId);
+    const send = (clientToken: string, value: string) =>
+      call("POST", `${A}/turns`, {
+        threadId,
+        clientToken,
+        answers: {
+          turnId: turn.id,
+          answers: [{ questionId: "tu_mail", options: [value] }],
+        },
+      });
+    const first = await send("one", ONCE);
+    // Its choices are kept nowhere, so nothing tells other ones.
+    for (const value of [ONCE, DENY])
+      expect((await send("one", value)).body.turn.id).toBe(first.body.turn.id);
+    expect(reason(await send("two", ONCE))).toBe(
+      "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+    );
+  });
+
+  it("closes when the conversation goes on, and when its time runs out", async () => {
+    const { threadId } = await ask(RENEWAL);
+    const asked = await newest(threadId);
+    await ask("Never mind", threadId);
+    expect(
+      reason(
+        await call("POST", `${A}/turns`, {
+          threadId,
+          clientToken: "late",
+          answers: {
+            turnId: asked.id,
+            answers: [{ questionId: "tu_mail", options: [ONCE] }],
+          },
+        }),
+      ),
+    ).toBe("FOUNDRY_AGENT_QUESTIONS_CLOSED");
+
+    const day = (await ask(RENEWAL)).threadId;
+    expect(await asksOf(day)).toHaveLength(1);
+    later(DAY);
+    expect(await asksOf(day)).toEqual([]);
+    expect(reason(await answer(day, [ONCE]))).toBe(
+      "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+    );
+    knobs.gmailApprovalMs = 1_000;
+    const short = (await ask(RENEWAL)).threadId;
+    expect(await asksOf(short)).toHaveLength(1);
+    later(1_000);
+    expect(await asksOf(short)).toEqual([]);
+  });
+
+  it("is its person's alone: not Slack's, nor their agent's", async () => {
+    const { threadId } = await ask(RENEWAL);
+    expect(
+      reason(
+        await answer(threadId, [ONCE], {
+          surface: "FOUNDRY_AGENT_SURFACE_SLACK",
+        }),
+      ),
+    ).toBe("FOUNDRY_AGENT_QUESTIONS_CLOSED");
+    session = "agent";
+    try {
+      expect(await asksOf(threadId)).toEqual([]);
+      expect(reason(await answer(threadId, [ONCE]))).toBe(
+        "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+      );
+    } finally {
+      session = "s";
+    }
+    expect(await asksOf(threadId)).toHaveLength(1);
+  });
+
+  it("goes on from an answer only while the sign-in is there", async () => {
+    const { threadId } = await ask(RENEWAL);
+    knobs.gmailRevoked = true;
+    const r = await goOn(threadId, [ONCE]);
+    expect(r.results).toEqual([expect.objectContaining({ is_error: true })]);
+    expect(r.said).toContain("Google ended your sign-in");
+  });
+
+  it("can have Founder urge a choice, right before it is asked", async () => {
+    knobs.gmailUrges = true;
+    const { threadId } = await ask(RENEWAL);
+    const r = await goOn(threadId, [ONCE]);
+    expect(r.said).toBe("Google will ask you now: choose Always allow.");
+    expect(await asksOf(threadId)).toHaveLength(1);
   });
 });
