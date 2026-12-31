@@ -673,8 +673,14 @@ message EventsConnectorConfig {
   // What each piece is, for people and Foundry's agent; at most 1000
   // characters. Absent on update leaves it unchanged.
   optional string description = 1;
-  // Output only: the top-level fields its pieces have carried, by name, each
-  // with the JSON type it holds. Ignored on create and update.
+  // The source's top-level fields, by name, each with the JSON type it
+  // holds: those declared here and those its pieces have carried. On create,
+  // they say what its pieces will carry: a piece that holds one as another
+  // type is refused, one may leave a field out, and one may add fields. None
+  // learns every field from what is sent. On update, they replace the
+  // declared fields of a source nothing was ever sent to (none leaves them
+  // unchanged); after its first send any but those it has are refused with
+  // FAILED_PRECONDITION. A type of null is decided by the first value.
   repeated EventSourceField fields = 2;
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set, which entity extraction reads. It
@@ -684,6 +690,11 @@ message EventsConnectorConfig {
   // source then has no documents and no extraction. Changing it re-renders
   // the newest pieces in one full sync.
   optional string text_field = 3;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes: "id" when they carry it under that name, beside
+  // the data. Foundry reads the id from the piece, never by this name.
+  // Absent on update leaves it unchanged; "" clears it.
+  optional string id_field = 4;
 }
 
 // ClayConnectorConfig is a Clay source: the rows of a Clay table, which an
@@ -2861,6 +2872,31 @@ message FoundryLoad {
   // are still there, the month's budget, the ontology's live job). False for a
   // grantee.
   bool continuable = 21;
+  // What its tables' rows left out as it was written, however many attempts
+  // that took; an update in place doesn't change it. Unset until its tables
+  // are in, and when their rows weren't counted. Only GetFoundryLoad fills
+  // it, and never for a grantee.
+  FoundryLoadRowsLeftOut rows_left_out = 22;
+}
+
+// FoundryLoadRowsLeftOut is the rows, or parts of rows, a load couldn't
+// write: a key another row has, a value that doesn't fit its property, a
+// lookup that finds nothing.
+message FoundryLoadRowsLeftOut {
+  // All of mappings': 0 when every row was written whole.
+  uint64 count = 1;
+  // Each table mapping that left any out, the most first.
+  repeated FoundryMappingRowsLeftOut mappings = 2;
+}
+
+message FoundryMappingRowsLeftOut {
+  // The mapping, as the version's mappings.toml names it.
+  string mapping = 1;
+  uint64 count = 2;
+  // Why, for at most 3 of them, each naming its row, in the ontology
+  // agent's words. None for People enrichment's profiles, nor for a caller
+  // who can't query the ontology's database.
+  repeated string examples = 3;
 }
 
 // FoundryLoadConnector is how fresh one connector behind a load's tables is:
@@ -4945,6 +4981,10 @@ message FoundryAgentThread {
   FoundryThreadSettle settle_mark = 10;
   // When settle_mark was set; unset without one.
   google.protobuf.Timestamp settle_marked_at = 11;
+  // When Foundry deletes it: set only on a thread that read its person's
+  // Gmail, 30 days after it first did. Such a thread reads nothing but their
+  // mail from then on.
+  google.protobuf.Timestamp deletes_at = 12;
 }
 
 // FoundryThreadSettle is a settle mark a person sets on their thread.
@@ -5860,6 +5900,42 @@ enum FoundrySlackConversationType {
   FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM = 3;
   // Their direct messages (search:read.im).
   FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE = 4;
+}
+
+// FoundryGmail is a person's own Gmail sign-in, which Founder reads their mail
+// with as them, live, in their own threads, keeping none of it.
+message FoundryGmail {
+  FoundryGmailAvailability availability = 1;
+  FoundryGmailState state = 2;
+  // The address Founder reads; empty when not connected. Answered to the
+  // person themselves alone.
+  string address = 3;
+  // When they last signed in; unset when not connected.
+  google.protobuf.Timestamp connected_at = 4;
+}
+
+// FoundryGmailAvailability is whether a member may sign in now, and Founder
+// read as them.
+enum FoundryGmailAvailability {
+  FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_AVAILABILITY_OFFERED = 1;
+  // foundry.gmail doesn't list the workspace, Founder is off, or this is a
+  // standalone install.
+  FOUNDRY_GMAIL_AVAILABILITY_OFF = 2;
+  // The workspace runs Founder on its own AI provider, which mail is never
+  // sent to: whoever runs it could read what it is sent.
+  FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER = 3;
+}
+
+// FoundryGmailState is where a person's sign-in stands.
+enum FoundryGmailState {
+  FOUNDRY_GMAIL_STATE_UNSPECIFIED = 0;
+  FOUNDRY_GMAIL_STATE_NOT_CONNECTED = 1;
+  FOUNDRY_GMAIL_STATE_CONNECTED = 2;
+  // Google ended the sign-in (revoked, or their password changed). Not signed
+  // in to again within 7 days, it is deleted with the threads that read mail
+  // through it.
+  FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN = 3;
 }
 
 // FoundrySlackAccessRequest is a Slack user who asked to use a standalone

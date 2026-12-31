@@ -209,6 +209,7 @@ import { sourceId } from "./ontology-agent";
 // ingest's first write: the attempt fails, and the load waits, queued with
 // the worker's words, to try again three steps later. `indexesPending` n
 // has the next n ingests find an index still building, which waits so too.
+// `rowsLeftOut` n has a load read alone say its tables left n rows out.
 //
 // A load of a version with an [enrichments] item looks people up at its
 // first step: it plans from the people the mappings
@@ -310,6 +311,9 @@ type Knobs = {
   // with it set bills them, and its version's invoices mapping creates them
   // (`missing = "create"`), so Customer has two sources.
   invoiceOnlyCustomers?: number;
+  // How many rows each load's tables left out, as a load read alone says:
+  // repeats of the first mapping's key, equal once trimmed.
+  rowsLeftOut?: number;
   // Subgraph reloads (the Subgraph reloads section below). How reloads
   // queued from now on end; false: foundry.graph.remap_in_place off (no
   // `remapVersionId`, and a reload with a `versionId` is refused); by
@@ -563,6 +567,7 @@ onReset(() => {
   delete knobs.readsBusy;
   delete knobs.indexesPending;
   delete knobs.invoiceOnlyCustomers;
+  delete knobs.rowsLeftOut;
   delete knobs.nameInPlace;
 });
 
@@ -3497,7 +3502,30 @@ const toLoadAlone = (l: StoredLoad): FoundryLoad => {
   const documentSets = loadDocumentSets(l.id, (setId) =>
     isRouted(mappings, setId),
   );
-  return documentSets.length ? { ...toLoad(l), documentSets } : toLoad(l);
+  const count = knobs.rowsLeftOut || 0,
+    mapping = /^\[mappings\.(\w+)\]/m.exec(mappings)?.[1];
+  return {
+    ...toLoad(l),
+    ...(documentSets.length ? { documentSets } : {}),
+    ...(count && mapping && l.status !== "writing"
+      ? {
+          rowsLeftOut: {
+            count: String(count),
+            mappings: [
+              {
+                mapping,
+                count: String(count),
+                examples: Array.from(
+                  { length: Math.min(count, 3) },
+                  (_, i) =>
+                    `mapping \`${mapping}\`, row \`A${i + 1}\`, row_key: an earlier row has the same row key, equal after trimming surrounding whitespace: the source holds "A${i + 1}" and "A${i + 1} "`,
+                ),
+              },
+            ],
+          },
+        }
+      : {}),
+  };
 };
 
 /**

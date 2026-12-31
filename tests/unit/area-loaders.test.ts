@@ -45,6 +45,7 @@ describe("pageLoads", () => {
   it.each([
     ["/data/connections/c1", "data"],
     ["/connect/callback", "data"],
+    ["/gmail/connected", "data"],
     ["/dashboards/d1", "dashboards"],
     ["/agents/new", "automations"],
     ["/settings/members", "workspace"],

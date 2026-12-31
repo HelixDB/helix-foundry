@@ -1,8 +1,9 @@
-// What Slack's and Helix's ways back to the site carry, kept in this tab
+// What Slack's, Google's and Helix's ways back to the site carry, kept in this tab
 // before any call, and the URL then cleaned: Slack's return from adding the
 // app (/slack/installed?code=&state=, or ?error=&state= when the person
 // cancelled), its return from a person's own sign-in for Founder's search
-// (/slack/connected, the same), the one-time link the app sends a person in
+// (/slack/connected, the same), Google's from their own Gmail sign-in
+// (/gmail/connected, the same), the one-time link the app sends a person in
 // Slack
 // (/slack/link?workspace=<id>#t=<token>), a local install's request to link
 // it to Helix (the hosted site's /relay/link?state=&code_challenge=
@@ -31,8 +32,8 @@ const MAX = 512;
 /**
  * What a way back carried: a finished install, a cancelled one (with its
  * state when Slack sent it, so the WFE can say where the install was
- * started), a person's sign-in for search or its cancel (likewise), a
- * link, a
+ * started), a person's sign-in for search or to their Gmail, or its cancel
+ * (likewise), a link, a
  * local install asking to be linked to Helix (its state, PKCE challenge,
  * Connectors › Slack and name, as it sent them), or Helix's answer to it on
  * the local install: a code for its state, or a cancel.
@@ -42,6 +43,8 @@ export type SlackReturn =
   | { kind: "install_error"; error: string; state?: string; at: number }
   | { kind: "connected"; code: string; state: string; at: number }
   | { kind: "connect_error"; error: string; state?: string; at: number }
+  | { kind: "gmail_connected"; code: string; state: string; at: number }
+  | { kind: "gmail_error"; error: string; state?: string; at: number }
   | { kind: "link"; token: string; at: number }
   | {
       kind: "relay_link";
@@ -65,7 +68,7 @@ export type SlackReturn =
 
 const fits = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX;
-/** Slack's OAuth error codes (access_denied, invalid_scope, ...). */
+/** Slack's and Google's OAuth error codes (access_denied, invalid_scope, ...). */
 const ERROR_CODE = /^[a-z_]{1,64}$/;
 /** A local install's state for its link (backend api relayStatePattern). */
 const RELAY_STATE = /^[A-Za-z0-9._~-]{16,256}$/;
@@ -79,12 +82,12 @@ export const APP_SCOPE = /^[a-z.]+( [a-z.]+)*$/;
 export const APP_SCOPE_MAX = 64;
 
 /**
- * Keeps what a way back from Slack or Helix carried in `storage` and
+ * Keeps what a way back from Slack, Google or Helix carried in `storage` and
  * replaces the URL with one without it (the link's ?workspace= stays, for
  * the app to open that workspace). Any other URL, or one already cleaned
  * (Connectors › Slack without a code, state or error), is left alone.
  * Returns whether something was kept; a malformed return (an error that
- * isn't one of Slack's codes, a token without its prefix, a link request
+ * isn't one of theirs, a token without its prefix, a link request
  * whose state or challenge isn't one an install makes) is cleaned and kept
  * as nothing, which the page then says.
  *
@@ -129,6 +132,22 @@ export function captureSlackReturn(
               : { kind: "install_error", error, at: now }
           : null;
     replace(url.pathname);
+  } else if (url.pathname === "/gmail/connected") {
+    // Google also sends scope, authuser and hd: dropped with the URL.
+    if (!url.search) return false;
+    const q = new URLSearchParams(url.search),
+      code = q.get("code"),
+      state = q.get("state"),
+      error = q.get("error");
+    kept =
+      ok(code) && ok(state)
+        ? { kind: "gmail_connected", code, state, at: now }
+        : ok(error) && /^[a-z_]{1,64}$/.test(error)
+          ? ok(state)
+            ? { kind: "gmail_error", error, state, at: now }
+            : { kind: "gmail_error", error, at: now }
+          : null;
+    replace("/gmail/connected");
   } else if (url.pathname === "/slack/link") {
     if (!url.hash) return false;
     const token = new URLSearchParams(url.hash.slice(1)).get("t");
@@ -263,10 +282,12 @@ export function readSlackReturn<K extends SlackReturn["kind"]>(
   const well =
     r.kind === "installed" ||
     r.kind === "connected" ||
+    r.kind === "gmail_connected" ||
     r.kind === "relay_return"
       ? fits(r.code) && fits(r.state)
       : r.kind === "install_error" ||
           r.kind === "connect_error" ||
+          r.kind === "gmail_error" ||
           r.kind === "relay_error"
         ? fits(r.error) &&
           ERROR_CODE.test(r.error) &&

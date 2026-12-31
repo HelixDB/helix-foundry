@@ -137,14 +137,32 @@ func TestSlackSearchIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 			assert.False(t, offers(h), name)
 		}
 	})
+	// An agent's run keeps one thread for its Founder steps, and its owner's
+	// own turns there are theirs: the next step goes on from what they were
+	// told, and may send it on.
+	t.Run("in an automation run's thread, its owner's own turns", func(t *testing.T) {
+		result := message("act1")
+		result.Kind = model.FoundryAgentTurnActionResult
+		for name, turn := range map[string]*model.FoundryAgentTurn{"a message": message("Hi"), "an action's result": result} {
+			h := newHarness(t, say("Hello."))
+			withSlack(h)
+			h.db.thread("thread1").Kind = model.FoundryAgentThreadAutomation
+			h.db.actions = []*model.FoundryAgentAction{{ID: "act1", Operation: "create_load", Status: model.FoundryAgentActionSucceeded,
+				Result: json.RawMessage(`{"result":{"id":"load1"}}`)}}
+			_, err := h.runner.Run(context.Background(), turn)
+			require.NoError(t, err, name)
+			assert.False(t, offers(h), name)
+		}
+	})
 	t.Run("a thread that can't be read", func(t *testing.T) {
 		h := newHarness(t, say("Hello."))
 		withSlack(h)
 		h.db.threadErr = errors.New("down")
-		a, err := h.runner.Run(context.Background(), message("Hi"))
-		require.NoError(t, err)
-		assert.Equal(t, StopAnswered, a.Stop, "the turn runs without it")
-		assert.False(t, offers(h))
+		_, err := h.runner.Run(context.Background(), message("Hi"))
+		var f *Failure
+		require.ErrorAs(t, err, &f)
+		assert.False(t, f.Permanent, "it may have read mail: the attempt waits until that can be told")
+		assert.Empty(t, h.model.requests)
 	})
 	t.Run("search off", func(t *testing.T) {
 		h := newHarness(t, say("Hello."))

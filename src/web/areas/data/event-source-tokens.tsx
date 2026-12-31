@@ -27,7 +27,7 @@ import {
 } from "./data-api";
 import { errorText } from "../../api";
 
-// An API source's send tokens, after helix-foundry's Ingestion API token
+// An API source's API keys (the WFE's send tokens), after helix-foundry's Ingestion API token
 // (connection-form.tsx): owners and admins make one, shown once in a
 // read-only field with Copy, and revoke them; members see the list. A token
 // is in this component's state only, from its create until Done: the WFE
@@ -36,18 +36,19 @@ import { errorText } from "../../api";
 
 /** The WFE's cap on a source's live tokens. */
 const MAX_LIVE = 10;
-// Set per stamp in next.config.ts: empty where API sources take pieces only
-// over the Helix MCP (prod, local mode).
-const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 const COL = 150;
 
 export function EventSourceTokens({
   source,
   focusCreate = false,
   gateway = false,
+  fresh,
 }: {
   source: Connector;
-  // Focus "Create a send token" when a dialog opens on it (?token=new).
+  // The key its setup just made (null when that failed): shown first, with
+  // no more said than it needs, and the list only once it holds others.
+  fresh?: CreateFoundryEventSourceTokenResponse | null;
+  // Focus "Create an API key" when a dialog opens on it (?token=new).
   focusCreate?: boolean;
   // The tokens of a SharePoint Server connection, which its Helix Gateway
   // pushes with.
@@ -68,12 +69,15 @@ export function EventSourceTokens({
   const tokens = useQuery(eventTokensQuery(id, source.id)),
     // Who made each, by name: the first page of Settings › Members.
     members = useInfiniteQuery(membersQuery(id));
-  const [made, setMade] = useState<CreateFoundryEventSourceTokenResponse>(),
+  const [made, setMade] = useState<
+      CreateFoundryEventSourceTokenResponse | undefined
+    >(fresh ?? undefined),
     [creating, setCreating] = useState(false),
     [error, setError] = useState(""),
     [revoking, setRevoking] = useState<FoundryEventSourceToken>(),
     [revokePending, setRevokePending] = useState(false);
-  const list = tokens.data?.tokens || [],
+  const setup = fresh !== undefined,
+    list = tokens.data?.tokens || [],
     live = list.filter((t) => !t.revokedAt).length;
   const maker = (userId?: string) => {
     if (userId && userId === user.id) return "You";
@@ -105,7 +109,7 @@ export function EventSourceTokens({
       // The token just shown can be revoked before Done.
       if (made?.token.id === t.id) setMade(undefined);
       await refresh();
-      notify("Send token revoked");
+      notify("API key revoked");
       setRevoking(undefined);
     } catch (e) {
       notify(errorText(e), true);
@@ -115,11 +119,13 @@ export function EventSourceTokens({
   };
   return (
     <div className="dc-event-tokens" ref={root}>
-      <p>
-        {gateway
-          ? "Your Helix Gateway pushes with a send token. It can only push to this connection."
-          : "An app or agent that sends on its own uses a send token as its Helix MCP bearer. It can only send pieces to this source."}
-      </p>
+      {!setup && (
+        <p>
+          {gateway
+            ? "Your Helix Gateway pushes with an API key. It can only push to this connection."
+            : "Your code sends with an API key. It can only send records to this source."}
+        </p>
+      )}
       {manage && !made && (
         <div className="dc-event-actions">
           <Button
@@ -129,11 +135,11 @@ export function EventSourceTokens({
             data-autofocus={focusCreate ? "" : undefined}
             onClick={() => void create()}
           >
-            Create a send token
+            Create an API key
           </Button>
           {live >= MAX_LIVE && (
             <small className="muted">
-              A source has at most {MAX_LIVE} live tokens: revoke one to make
+              A source has at most {MAX_LIVE} live keys: revoke one to make
               another.
             </small>
           )}
@@ -141,7 +147,7 @@ export function EventSourceTokens({
       )}
       {!manage && (
         <p className="muted small">
-          An owner or admin of the workspace makes send tokens.
+          An owner or admin of the workspace makes API keys.
         </p>
       )}
       {error && (
@@ -150,23 +156,9 @@ export function EventSourceTokens({
         </p>
       )}
       {made && (
-        <div
-          className="dc-event-secret"
-          role="group"
-          aria-label="New send token"
-        >
+        <div className="dc-event-secret" role="group" aria-label="New API key">
           <label htmlFor={`token-${made.token.id}`}>
-            Copy it now: Foundry shows it once. Put it in your{" "}
-            {gateway
-              ? "gateway’s secrets.env"
-              : OVER_HTTP
-                ? "app’s or agent’s environment"
-                : "agent’s environment"}{" "}
-            as{" "}
-            <code>
-              {gateway ? "SP_MCP_FOUNDRY_TOKEN" : "HELIX_EVENT_TOKEN"}
-            </code>
-            , never in a chat.
+            Copy your API key now: it’s shown once.
           </label>
           <div className="dc-copy-field">
             <input
@@ -179,97 +171,115 @@ export function EventSourceTokens({
             />
             <CopyButton
               size="sm"
-              variant="ghost"
-              aria-label="Copy send token"
+              aria-label="Copy API key"
               text={made.secret}
-              what="the send token"
+              what="the API key"
             >
               Copy
             </CopyButton>
           </div>
           <small className="muted">
-            {gateway
-              ? "Anyone with this token can add, replace and delete this connection’s documents and say who may read them. Keep it on the gateway’s host alone."
-              : "Anyone with this token can add pieces to this source and replace any piece in it by its id. Give each app or agent that sends on its own a source of its own."}
+            {gateway ? (
+              <>
+                Put it in your gateway’s secrets.env as{" "}
+                <code>SP_MCP_FOUNDRY_TOKEN</code>, never in a chat. Anyone with
+                it can add, replace and delete this connection’s documents and
+                say who may read them.
+              </>
+            ) : (
+              <>
+                Set it as <code>HELIX_EVENT_TOKEN</code> where your code runs,
+                never in a chat or a browser. Anyone with it can add and replace
+                records here.
+              </>
+            )}
           </small>
-          <div className="dc-event-actions">
-            <Button size="sm" onClick={() => setMade(undefined)}>
-              Done
-            </Button>
-          </div>
+          {!setup && (
+            <div className="dc-event-actions">
+              <Button size="sm" onClick={() => setMade(undefined)}>
+                Done
+              </Button>
+            </div>
+          )}
         </div>
       )}
-      <DataGrid<FoundryEventSourceToken>
-        label="Send tokens"
-        typeIcons={false}
-        loading={tokens.isPending}
-        rows={list}
-        getRowKey={(t) => t.id}
-        maxHeight={260}
-        emptyText={
-          tokens.error
-            ? `Couldn’t load the send tokens. ${errorText(tokens.error)}`
-            : "No send tokens yet."
-        }
-        columns={[
-          {
-            key: "prefix",
-            label: "Token",
-            width: COL,
-            render: (t) => <span className="hf-mono">{t.prefix}…</span>,
-          },
-          {
-            key: "createdByUserId",
-            label: "Made by",
-            width: COL,
-            render: (t) => (
-              <span className="dc-clip">{maker(t.createdByUserId)}</span>
-            ),
-          },
-          {
-            key: "createdAt",
-            label: "Made",
-            type: "timestamp",
-            width: COL,
-            render: (t) =>
-              t.createdAt ? <RelativeTime value={t.createdAt} /> : <NoValue />,
-          },
-          {
-            key: "lastUsedAt",
-            label: "Last used",
-            type: "timestamp",
-            width: COL,
-            render: (t) =>
-              t.lastUsedAt ? <RelativeTime value={t.lastUsedAt} /> : "Never",
-          },
-          {
-            key: "revokedAt",
-            label: "Revoked",
-            width: COL,
-            sortable: false,
-            render: (t) =>
-              t.revokedAt ? (
-                <RelativeTime value={t.revokedAt} />
-              ) : manage ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Revoke ${t.prefix}…`}
-                  onClick={() => setRevoking(t)}
-                >
-                  Revoke
-                </Button>
-              ) : (
-                "Live"
+      {(!setup || list.some((t) => t.id !== made?.token.id)) && (
+        <DataGrid<FoundryEventSourceToken>
+          label="API keys"
+          typeIcons={false}
+          loading={tokens.isPending}
+          rows={list}
+          getRowKey={(t) => t.id}
+          maxHeight={260}
+          emptyText={
+            tokens.error
+              ? `Couldn’t load the API keys. ${errorText(tokens.error)}`
+              : "No API keys yet."
+          }
+          columns={[
+            {
+              key: "prefix",
+              label: "Key",
+              width: COL,
+              render: (t) => <span className="hf-mono">{t.prefix}…</span>,
+            },
+            {
+              key: "createdByUserId",
+              label: "Made by",
+              width: COL,
+              render: (t) => (
+                <span className="dc-clip">{maker(t.createdByUserId)}</span>
               ),
-          },
-        ]}
-      />
+            },
+            {
+              key: "createdAt",
+              label: "Made",
+              type: "timestamp",
+              width: COL,
+              render: (t) =>
+                t.createdAt ? (
+                  <RelativeTime value={t.createdAt} />
+                ) : (
+                  <NoValue />
+                ),
+            },
+            {
+              key: "lastUsedAt",
+              label: "Last used",
+              type: "timestamp",
+              width: COL,
+              render: (t) =>
+                t.lastUsedAt ? <RelativeTime value={t.lastUsedAt} /> : "Never",
+            },
+            {
+              key: "revokedAt",
+              label: "Revoked",
+              width: COL,
+              sortable: false,
+              render: (t) =>
+                t.revokedAt ? (
+                  <RelativeTime value={t.revokedAt} />
+                ) : manage ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Revoke ${t.prefix}…`}
+                    onClick={() => setRevoking(t)}
+                  >
+                    Revoke
+                  </Button>
+                ) : (
+                  "Live"
+                ),
+            },
+          ]}
+        />
+      )}
       {revoking && (
         <ConfirmDialog
           title={`Revoke ${revoking.prefix}…?`}
-          description="Anything using this token is refused immediately."
-          confirmLabel="Revoke token"
+          description="Anything using this key is refused immediately."
+          confirmLabel="Revoke key"
           permanent
           tone="danger"
           pending={revokePending}

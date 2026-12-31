@@ -136,6 +136,15 @@
   font-size: var(--hf-text-base);
   line-height: 1.5;
 }
+.on-left-out,
+.on-goes {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .on-card > .hf-btn,
 .on-card-actions {
   align-self: center;

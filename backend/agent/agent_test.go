@@ -110,8 +110,9 @@ type memStore struct {
 	continued *model.FoundryAgentTurn
 	first     json.RawMessage
 	live      bool
-	// threadErr fails every read of a thread.
-	threadErr error
+	// threadErr fails every read of a thread, and markErr every mark of one
+	// as reading mail.
+	threadErr, markErr error
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -202,6 +203,24 @@ func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id 
 		return foundrystore.ErrNotFound
 	}
 	s.thread(id).SlackSearched = true
+	return nil
+}
+
+// MarkFoundryAgentThreadMailRead marks a thread as reading mail through
+// accountID, as the store does: once, for good, and never through two.
+func (s *memStore) MarkFoundryAgentThreadMailRead(_ context.Context, _, id, accountID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.markErr != nil {
+		return s.markErr
+	}
+	t := s.thread(id)
+	switch {
+	case s.lost, t.MailRead != nil && t.MailRead.AccountID != accountID:
+		return foundrystore.ErrNotFound
+	case t.MailRead == nil:
+		t.MailRead = &model.FoundryThreadMailRead{AccountID: accountID, At: time.Now()}
+	}
 	return nil
 }
 
@@ -998,11 +1017,13 @@ func (h *sessions) Session(ctx context.Context, actor ports.Actor, confirm integ
 type fixedAI struct {
 	err   error
 	check ai.AssistantCheck
+	// source is whose provider it is: Helix's own unless a test says.
+	source ai.Source
 }
 
 func (f fixedAI) Resolve(context.Context, string) (ai.Resolved, error) {
 	return ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}},
-		Report: ai.ProbeReport{Assistant: f.check}}, f.err
+		Source: f.source, Report: ai.ProbeReport{Assistant: f.check}}, f.err
 }
 
 type harness struct {
@@ -1091,10 +1112,11 @@ func TestToolsAreAClosedList(t *testing.T) {
 		assert.NotContains(t, offered, name)
 	}
 	// Every name the list allows is a tool a full session offers, so none is
-	// misspelled; the report is an automation's turn's alone, and Slack's
-	// search a person's who connected Slack (slacksearch_test.go).
+	// misspelled; the report is an automation's turn's alone, Slack's search
+	// a person's who connected Slack (slacksearch_test.go), and mail's tools
+	// one's who connected Gmail (mail_test.go).
 	for name := range Tools {
-		if name == toolReport || name == toolSlackSearch {
+		if name == toolReport || personalTool(name) {
 			assert.NotContains(t, offered, name)
 			continue
 		}
@@ -1477,7 +1499,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-27", PromptVersion)
+	assert.Equal(t, "assistant-29", PromptVersion)
 }
 
 // The limits on questions differ by deployment (an install has none), so

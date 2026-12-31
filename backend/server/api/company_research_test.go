@@ -19,6 +19,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/host/ports"
 	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch"
+	"github.com/helixdb/helix-foundry/backend/onboarding/companyresearch/calls"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -341,7 +342,7 @@ func TestResearchFoundryCompanyModelFailure(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Nil(t, rows[0].Result)
 			assert.Positive(t, rows[0].USDMicros, "what was spent counts")
-			assert.LessOrEqual(t, len(model.requests), researchCalls)
+			assert.LessOrEqual(t, len(model.requests), calls.Max)
 		})
 	}
 

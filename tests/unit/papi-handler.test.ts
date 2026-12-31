@@ -428,6 +428,10 @@ describe("the /papi BFF", () => {
         "/v1/workspaces/ws_1/foundry/documents/doc_1:deep-read",
       ),
     ).toBe(false);
+    // A Gmail sign-in's code works once: its finish runs to its end.
+    expect(
+      await upstreamSignal("/v1/workspaces/ws_1/foundry/gmail:finish"),
+    ).toBe(false);
   });
 
   it("answers its own error when the retry after a refresh fails", async () => {

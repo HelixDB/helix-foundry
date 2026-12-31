@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -600,6 +601,35 @@ func TestReloadReportKeepsWhatItSettled(t *testing.T) {
 		}
 		if got := settledIn(t, outcome.Report); got != 3 {
 			t.Fatalf("unsettled = %d in %s", got, outcome.Report)
+		}
+	})
+	t.Run("a report cut to its statuses keeps the rows it left out", func(t *testing.T) {
+		mapping := func(name, example string) string {
+			errors := strings.TrimSuffix(strings.Repeat(strconv.Quote(example)+",", 20), ",")
+			return `{"mapping":"` + name + `","create":{"loaded":2,"row_errors":{"count":120,"examples":[` + errors + `]}},"resolve":{"row_errors":{"count":0,"examples":[]}}}`
+		}
+		for name, mappings := range map[string]int{"with why": 40, "their counts alone": 800} {
+			t.Run(name, func(t *testing.T) {
+				var all []string
+				for i := range mappings {
+					all = append(all, mapping(fmt.Sprintf("m%d", i), strings.Repeat("x", 400)))
+				}
+				a := &attempt{results: map[string]json.RawMessage{
+					"ingest":  json.RawMessage(`{"status":"done","report":{"mappings":[` + strings.Join(all, ",") + `]}}`),
+					"extract": json.RawMessage(`{"status":"done"}`),
+				}}
+				report := a.report()
+				if len(report) > maxReportBytes {
+					t.Fatalf("report of %d bytes", len(report))
+				}
+				left := engine.LoadRowsLeftOut(report)
+				if left == nil || left.Count != uint64(mappings)*120 || len(left.Mappings) != mappings {
+					t.Fatalf("left out = %+v", left)
+				}
+				if why := len(left.Mappings[0].Examples) > 0; why != (name == "with why") {
+					t.Fatalf("examples = %q", left.Mappings[0].Examples)
+				}
+			})
 		}
 	})
 	t.Run("a report cut to its statuses keeps it", func(t *testing.T) {

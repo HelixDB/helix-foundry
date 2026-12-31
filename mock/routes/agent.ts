@@ -148,6 +148,19 @@ import { heldValueOf, reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
 import { searchSlackAs, slackSearchConnected } from "./slack";
+import {
+  gmailDeletesAt,
+  gmailExpired,
+  gmailOffer,
+  gmailSignInId,
+  mailLink,
+  ownProvider,
+  readMail,
+  searchMail,
+  type GmailAccount,
+  type GmailOffer,
+  type MailRead,
+} from "./gmail";
 import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
@@ -232,6 +245,14 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   connected their Slack for search (./slack.ts, `slackUserSearch`), on the
 //   site: helix_foundry_slack_search as them, whoever they are, its event
 //   keeping only how many, where and the permalinks (slackSearch);
+// - "search my email for …" ("check my inbox …"), where Gmail is offered
+//   (./gmail.ts, `gmail`), on the site: helix_foundry_gmail_search as them,
+//   then helix_foundry_gmail_read_thread on the newest thread found, their
+//   events keeping only how many and the links (mailSearch); not connected,
+//   it says where to connect it. The search marks the thread first, whatever
+//   comes of it: from then on it uses nothing but their mail (a call of
+//   anything else shows as not run, "mail_read"), says when it is deleted,
+//   and is gone 30 days on, or with the sign-in it read through;
 // - on a local install, "run new threads on my Claude subscription" (or
 //   "on Codex", once its owner confirmed it in Settings, or "on Foundry's
 //   model") and "revoke the helper" (set_assistant_runtime,
@@ -371,6 +392,9 @@ type StoredThread = {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  // The Gmail sign-in it read its person's mail through, and when first;
+  // null for one that read none (model.FoundryAgentThread.MailRead).
+  mailRead: { signInId: string; at: number } | null;
   // How its person keeps it (PATCH threads/{id}), none of it activity:
   // pinned when, its group ("" none), and its settle mark.
   pinnedAt: string | null;
@@ -720,6 +744,7 @@ const toThread = (t: StoredThread): FoundryAgentThread => {
     runtime: t.runtime,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    ...(t.mailRead && { deletesAt: iso(gmailDeletesAt(t.mailRead.at)) }),
     live: state.turns.some((x) => x.threadId === t.id && live(x)),
     ...(first?.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && {
       surface: first.surface,
@@ -802,7 +827,17 @@ const granteeReads = (t: StoredThread, grantee?: MockGrantee) =>
     grantee.seesItems(t.grantedItems) &&
     (!grantee.limit || t.createdAt >= grantee.limit.narrowedAt));
 
-/** The person's thread, unless deleted or not the grantee's to read. */
+/**
+ * Whether the thread is gone: deleted, or it read its person's mail 30 days
+ * ago, or through a Gmail sign-in they have since removed or replaced.
+ */
+const gone = (t: StoredThread) =>
+  !!t.deletedAt ||
+  (!!t.mailRead &&
+    (gmailExpired(t.mailRead.at) ||
+      gmailSignInId(t.workspaceId, t.userId) !== t.mailRead.signInId));
+
+/** The person's thread, unless gone or not the grantee's to read. */
 function threadOf(
   workspaceId: string,
   userId: string,
@@ -814,7 +849,7 @@ function threadOf(
       t.id === threadId &&
       t.workspaceId === workspaceId &&
       t.userId === userId &&
-      !t.deletedAt &&
+      !gone(t) &&
       granteeReads(t, grantee),
   );
 }
@@ -1579,8 +1614,10 @@ type Ask = {
   text: string;
   page: AgentPageContext | null;
   // The turn offers helix_foundry_slack_search: search is on, the person
-  // connected their Slack, and it runs on the site.
+  // connected their Slack, and it runs on the site, in a chat.
   searchSlack?: boolean;
+  // What the turn may do with the person's mail; none on a continuation.
+  mail?: GmailOffer;
 };
 
 /** A plan on an ontology's target. */
@@ -1935,6 +1972,9 @@ function reviewAdvice(a: Ask): Step[] | undefined {
 
 /** What the agent does with a person's message. */
 function messageScript(a: Ask, who: Who): Step[] {
+  // Asked about their email, or in a chat that read it: whoever they are too.
+  const mail = mailScript(a);
+  if (mail) return mail;
   // Asked about their Slack: searched as them, whoever they are (a
   // grantee too), once they connected it.
   if (a.searchSlack && SLACK_WORDS.test(a.text)) return slackSearch(a);
@@ -4141,6 +4181,7 @@ export function queueAutomationTurn(p: {
       createdAt: now(),
       updatedAt: now(),
       deletedAt: null,
+      mailRead: null,
       pinnedAt: null,
       groupId: "",
       settle: null,
@@ -5014,13 +5055,15 @@ function execute(req: MockRequest, userId: string) {
     },
   );
   continuation.script = ending(
-    continuationScript(a, {
-      ws,
-      userId,
-      threadId: thread.id,
-      text: "",
-      page: null,
-    }),
+    thread.mailRead
+      ? mailClosed
+      : continuationScript(a, {
+          ws,
+          userId,
+          threadId: thread.id,
+          text: "",
+          page: null,
+        }),
   );
   return ok({
     action: toAction(a),
@@ -5370,6 +5413,7 @@ export const agentRoutes: MockRoute[] = [
           createdAt: now(),
           updatedAt: now(),
           deletedAt: null,
+          mailRead: null,
           pinnedAt: null,
           groupId: "",
           settle: null,
@@ -5465,7 +5509,8 @@ export const agentRoutes: MockRoute[] = [
       // tool check failed: it fails the turn for good, before it starts,
       // in its words (agent.checkFailure). A held message's is written once
       // it is queued, from its text then.
-      const threadId = thread.id,
+      const chat = thread,
+        threadId = thread.id,
         who = p.grantee ? "grantee" : manages(p.m) ? "manager" : "member";
       const compose = (said: string): Step[] => {
         const unusable =
@@ -5476,6 +5521,10 @@ export const agentRoutes: MockRoute[] = [
           // the worker words a pick it can't run.
           (model && knobs.agentModelsRefused?.includes(model)
             ? `The workspace's AI setting no longer offers ${model} at the effort picked: pick another model and send again.`
+            : undefined) ||
+          // Every call sends the chat's earlier answers.
+          (chat.mailRead && ownProvider(ws)
+            ? "This conversation read your Gmail, and the workspace now runs Founder on its own AI provider, which would be sent what it says: start a new chat."
             : undefined);
         if (unusable)
           return [
@@ -5486,17 +5535,25 @@ export const agentRoutes: MockRoute[] = [
               error: unusable,
             }),
           ];
-        const a = {
+        const onSite = turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK";
+        const a: Ask = {
           ws,
           userId: p.userId,
           threadId,
           text: said,
           page: pageContext,
-          // Founder's Slack search, on the site only here: the mock tells
-          // no Slack turn's direct message from a channel's.
+          // Founder's Slack search and mail, on the site only here: the
+          // mock tells no Slack turn's direct message from a channel's.
+          // Never in an agent's run's thread: its next step goes on from
+          // what was said there.
           searchSlack:
-            turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK" &&
+            onSite &&
+            chat.kind === "chat" &&
             slackSearchConnected(ws, p.userId),
+          mail:
+            onSite && chat.kind === "chat"
+              ? gmailOffer(ws, p.userId)
+              : { kind: "off" },
         };
         return reply
           ? ending(answersScript(a, reply.asking, reply.answers))
@@ -5524,7 +5581,7 @@ export const agentRoutes: MockRoute[] = [
           t.workspaceId === req.params.workspaceId &&
           t.userId === p.userId &&
           t.kind === "chat" &&
-          !t.deletedAt &&
+          !gone(t) &&
           granteeReads(t, p.grantee),
       );
       // As the worker has them now: live, titled, active.
@@ -5950,6 +6007,150 @@ function slackSearch(a: Ask): Step[] {
         .join(
           ", ",
         )}. Open them in Slack for what they say: Foundry keeps none of their text.`;
+    }),
+  ];
+}
+
+// ---------------------------------------------------------------- Gmail
+
+/** helix_foundry_gmail_search and helix_foundry_gmail_read_thread (backend agent/mail.go). */
+const GMAIL_SEARCH = "helix_foundry_gmail_search",
+  GMAIL_READ = "helix_foundry_gmail_read_thread";
+/** A message that asks Founder to look in the person's mail. */
+const MAIL_WORDS =
+  /\b(?:search|check|read|look|in|through|from)\s+(?:in\s+|through\s+)?my\s+(?:e-?mails?|gmail|inbox|mail)\b/i;
+
+/** A thread that read mail, asked for anything else: the call isn't run, and it says so. */
+const mailClosed: Step[] = [
+  started,
+  call("tu_list", LIST, {}),
+  () => ({
+    type: "tool_result",
+    tool_use_id: "tu_list",
+    name: LIST,
+    is_error: true,
+    not_run: "mail_read",
+  }),
+  said(
+    () =>
+      "This chat read your email, so I can only use Gmail in it. Start a new chat and ask me there.",
+  ),
+];
+
+/** What a message about the person's mail, or in a thread that read it, gets; undefined for any other. */
+function mailScript(a: Ask): Step[] | undefined {
+  const closed = !!state.threads.find((t) => t.id === a.threadId)?.mailRead,
+    asks = MAIL_WORDS.test(a.text);
+  if (asks && a.mail?.kind === "connected")
+    return mailSearch(a.text, a.mail.account);
+  if (closed && asks)
+    return [
+      started,
+      said(
+        () =>
+          "I can’t read your Gmail now: Google ended your sign-in. Sign in again on /data/gmail, then ask me again.",
+      ),
+    ];
+  if (closed) return mailClosed;
+  if (asks && a.mail?.kind === "not_connected")
+    return [
+      started,
+      said(
+        () =>
+          "I can’t read your email yet: you haven’t connected your Gmail. Connect it on /data/gmail, then ask me again.",
+      ),
+    ];
+  return undefined;
+}
+
+/**
+ * The person's mail searched as them, and the newest thread found read: two
+ * calls whose events keep what the backend's do (agent.MailSearchSummary,
+ * agent.MailThreadSummary: how many, and the links), never a subject, a
+ * sender or a word of the mail, then an answer in Founder's own words that
+ * links the threads. The thread is marked before anything is read. A
+ * refusal is the tool's error, and the answer says what the person can do.
+ */
+function mailSearch(text: string, account: GmailAccount): Step[] {
+  const query =
+    text
+      .replace(MAIL_WORDS, " ")
+      .replace(/[?!.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500) || text.slice(0, 500);
+  let found: MailRead = { kind: "found", threads: [] };
+  const newest = () => (found.kind === "found" ? found.threads[0] : undefined);
+  const refusedResult = (
+    toolUseId: string,
+    name: string,
+    why: string,
+  ): Scripted => ({
+    type: "tool_result",
+    tool_use_id: toolUseId,
+    name,
+    is_error: true,
+    error: why,
+  });
+  return [
+    started,
+    call("tu_mail", GMAIL_SEARCH, { query }),
+    (c) => {
+      const thread = state.threads.find((t) => t.id === c.turn.threadId)!;
+      thread.mailRead ??= { signInId: account.id, at: Date.now() };
+      found = searchMail(c.workspaceId, c.userId, account.id, query);
+      if (found.kind === "refused")
+        return refusedResult("tu_mail", GMAIL_SEARCH, found.why);
+      return {
+        type: "tool_result",
+        tool_use_id: "tu_mail",
+        name: GMAIL_SEARCH,
+        is_error: false,
+        output: {
+          found: found.threads.length,
+          ...(found.threads.length && {
+            links: found.threads.map((t) => mailLink(account.address, t.id)),
+          }),
+        },
+      };
+    },
+    (c) => {
+      const t = newest();
+      return t ? call("tu_read", GMAIL_READ, { thread_id: t.id })(c) : null;
+    },
+    (c) => {
+      const t = newest();
+      if (!t) return null;
+      const read = readMail(c.workspaceId, c.userId, account.id, t.id);
+      if (read.kind === "refused") {
+        found = read;
+        return refusedResult("tu_read", GMAIL_READ, read.why);
+      }
+      return {
+        type: "tool_result",
+        tool_use_id: "tu_read",
+        name: GMAIL_READ,
+        is_error: false,
+        output: {
+          messages: t.messages,
+          links: [mailLink(account.address, t.id)],
+        },
+      };
+    },
+    said((c) => {
+      if (found.kind === "refused")
+        return gmailOffer(c.workspaceId, c.userId).kind === "connected"
+          ? "I couldn’t read your Gmail: your Google admin asks for approval first, which Foundry can’t give. Ask them to allow Helix Foundry."
+          : "I couldn’t read your Gmail: Google ended your sign-in. Sign in again on /data/gmail, then ask me again.";
+      const [first, ...rest] = found.threads;
+      if (!first)
+        return `I searched your Gmail for “${query}” and found nothing. Try other words, or a sender.`;
+      return [
+        `In your email, ${first.gist}: ${mailLink(account.address, first.id)}.`,
+        ...rest
+          .slice(0, 2)
+          .map((t) => `Also, ${t.gist}: ${mailLink(account.address, t.id)}.`),
+      ].join(" ");
     }),
   ];
 }

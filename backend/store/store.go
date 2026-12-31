@@ -354,6 +354,10 @@ type ReadStore interface {
 	// How a person keeps their threads: groups and auto-settle (foundry_agent_organize.go)
 	GetFoundryAgentThreadKeeping(ctx context.Context, workspaceID, userID string) (model.FoundryAgentThreadKeeping, error)
 
+	// Each person's own Gmail sign-in, which Founder reads their mail with (foundry_gmail.go)
+	GetFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
+	CountFoundryGmailSub(ctx context.Context, googleSub string) (int, error)
+
 	// Helix Foundry for Slack: installs, links, threads and replies (foundry_slack.go)
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
 	GetFoundrySlackInstallByTeam(ctx context.Context, teamID string) (*model.SlackInstall, error)
@@ -741,6 +745,7 @@ type Store interface {
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
+	MarkFoundryAgentThreadMailRead(ctx context.Context, workspaceID, id, accountID string) error
 	// How a person keeps their threads: pins, groups, settle marks and
 	// auto-settle (foundry_agent_organize.go)
 	UpdateFoundryAgentThread(ctx context.Context, workspaceID, userID, id string, change model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error)
@@ -781,6 +786,18 @@ type Store interface {
 	DismissFoundryAgentProposal(ctx context.Context, workspaceID, id, deciderID string) (*model.FoundryAgentAction, error)
 	RefreshFoundryAgentAction(ctx context.Context, workspaceID, userID, id, payloadHash string, display json.RawMessage, confirmationID string,
 		sealed []byte, keyID string, expiresAt time.Time) (*model.FoundryAgentAction, error)
+
+	// Each person's own Gmail sign-in: its OAuth states, its end, and the
+	// erasing of the Founder threads that read mail (foundry_gmail.go)
+	CreateFoundryGmailState(ctx context.Context, st *model.GmailState, ttl time.Duration) error
+	SpendFoundryGmailState(ctx context.Context, workspaceID, userID, stateHash string) (*model.GmailState, error)
+	ConnectFoundryGmail(ctx context.Context, c model.GmailConnection, seal func(id string) (model.GmailLive, error)) (stored, replaced *model.GmailAccount, err error)
+	EndFoundryGmailAccount(ctx context.Context, a *model.GmailAccount) error
+	RemoveFoundryGmailAccount(ctx context.Context, workspaceID, userID string) (*model.GmailAccount, error)
+	SweepFoundryGmail(ctx context.Context, limit int) (int, error)
+	// PurgeFoundryGmail deletes a deleted workspace's Gmail sign-ins; its
+	// host calls it when it deletes the workspace.
+	PurgeFoundryGmail(ctx context.Context, workspaceID string) error
 
 	// Helix Foundry for Slack: installs and their OAuth states, links, the
 	// Founder threads Slack threads continue, intake and replies under

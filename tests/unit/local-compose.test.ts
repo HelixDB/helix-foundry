@@ -677,7 +677,7 @@ describe.skipIf(!compose)("local/beta.env", () => {
       expect(services[name].image).toBe("ghcr.io/helixdb/foundry:beta");
     // beta-images.yml checks that this agent speaks the backend's contract.
     expect(services["ontology-agent"].image).toMatch(
-      /^ghcr\.io\/helixdb\/ontology-agent:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
+      /^ghcr\.io\/helixdb\/ontology-agent:(\d+\.\d+\.\d+|beta-[0-9a-f]{12})@sha256:[0-9a-f]{64}$/,
     );
     for (const name of ["helix", "mysql", "storage"])
       expect(services[name].image).toBe(release[name].image);

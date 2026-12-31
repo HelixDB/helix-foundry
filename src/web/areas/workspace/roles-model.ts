@@ -270,8 +270,8 @@ export function scopeOf(
  * (Personal settings, Slack's link pages, sign-in callbacks): its level
  * decides whether the page shows. / and /ask are Founder's in a build with
  * Founder, else the Analyst's; an ontology's use cases and Settings' Usage
- * and Observability are Usage's; Founder in Slack (/data/slack) is a
- * person's own.
+ * and Observability are Usage's; Founder in Slack (/data/slack) and Gmail
+ * (/data/gmail) are a person's own.
  *
  * @example
  * areaOfPath("/ontology/o1/usage"); // "usage"
@@ -295,7 +295,9 @@ export function areaOfPath(pathname: string): AreaKey | undefined {
     case "explore":
       return "ontologies";
     case "data":
-      return second === "slack" ? undefined : "connectors";
+      return second === "slack" || second === "gmail"
+        ? undefined
+        : "connectors";
     case "settings":
       if (second === "usage" || second === "observability") return "usage";
       return second === "appearance" ||

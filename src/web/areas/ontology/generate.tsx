@@ -84,7 +84,8 @@ import { useSampleOntology } from "./use-sample-ontology";
 // hosted), and drafts the routes that say what they fill. An API source's own set is
 // never among them: the API sources start the same way
 // (startingEventSources), a link's (`event_sources=`, none for none), else
-// those the current version's generation read, through mappings (its
+// those the current version's generation read (and, beside either, the one a
+// source's setup adds, `add_event_source=`), through mappings (its
 // tables) or by extraction (its sets), once the connectors, the sets, the
 // version and its generation have loaded. A generation that can't be read
 // starts with none. Connecting by signing in leaves the page: its callback
@@ -170,8 +171,17 @@ export function GeneratePage() {
   // the prefill's, else those the current version's generation read; null
   // until what they come from has loaded.
   const eventsPrefill = params.get("event_sources");
-  const eventsLoaded =
-    !!connectors.data && !!sets.data && (eventsPrefill !== null || draftedRead);
+  // A source just made may be missing from the connectors read before it.
+  const eventsAdded = params.get("add_event_source"),
+    eventsLoaded =
+      !!connectors.data &&
+      !!sets.data &&
+      (eventsPrefill !== null || draftedRead) &&
+      (!connectors.isFetching ||
+        !eventsAdded ||
+        !!connectors.data.connectors?.some((c) =>
+          eventsAdded.startsWith(`${c.id}:`),
+        ));
   const [chosenEvents, setChosenEvents] = useState<EventChoices | null>(() =>
     back?.eventSources ? new Map(back.eventSources) : null,
   );
@@ -183,6 +193,7 @@ export function GeneratePage() {
           (eventsPrefill === null && drafted.data?.generation) || undefined,
           connectors.data!.connectors || [],
           sets.data!,
+          eventsAdded,
         ),
       );
   }, [eventsLoaded]);

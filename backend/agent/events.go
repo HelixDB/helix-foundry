@@ -117,6 +117,12 @@ const (
 	// them, as an action keeps its payload and the workspace reads its
 	// questions.
 	NotRunSearched NotRunReason = "searched"
+	// NotRunMailRead is a call of anything but mailThreadTools in a thread
+	// that read its person's Gmail.
+	NotRunMailRead NotRunReason = "mail_read"
+	// NotRunMailCalls is a search or read of Gmail past a turn's
+	// maxMailSearchesPerTurn or maxMailReadsPerTurn.
+	NotRunMailCalls NotRunReason = "mail_calls"
 )
 
 // ActionCard is an action the agent prepared, for its person to run or

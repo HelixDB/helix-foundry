@@ -2023,7 +2023,9 @@ function Answer({
   // Where it read (ScopeRow), after its text and visuals.
   where?: ReactNode;
 }) {
-  const result = view.result;
+  const result = view.result,
+    // Founder's chat read its person's Gmail: no answer of it is pinned.
+    closed = !!useTurnTrace()?.closed;
   const { blocks, sources } = answerView(
     result.answer.blocks,
     result.citations,
@@ -2108,12 +2110,16 @@ function Answer({
                 naming={naming}
                 onShowQuery={() => showStep(visual.evidence_id)}
                 actions={
-                  <PinVisual
-                    ontologyId={ctx.ontologyId}
-                    questionId={q.id}
-                    evidenceId={visual.evidence_id}
-                    title={visualPlan(d.output, d.query, visual, naming).title}
-                  />
+                  !closed && (
+                    <PinVisual
+                      ontologyId={ctx.ontologyId}
+                      questionId={q.id}
+                      evidenceId={visual.evidence_id}
+                      title={
+                        visualPlan(d.output, d.query, visual, naming).title
+                      }
+                    />
+                  )
                 }
               />
             );

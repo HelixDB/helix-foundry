@@ -241,7 +241,7 @@ export function planSourceOptions(facts: SourceFacts): SourceOption[] {
               },
               `${name(c)} as records`,
               "API sources",
-              count(Number(eventsTable(c)!.rowCount), "piece"),
+              count(Number(eventsTable(c)!.rowCount), "record"),
             ),
           ]
         : []),

@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import { Cable, FileText, Table2 } from "lucide-react";
 import { connectorLabel, plural } from "../../kit";
-import { TEAM } from "../../../shared/deployment";
+import { SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import type { AreaShell } from "../../shell/types";
 import { paths } from "../../paths";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../documents/documents-api";
 import { formatBytes } from "../documents/model";
 import { connectorsQuery } from "./data-api";
+import { gmailQuery, showsGmail } from "./gmail-api";
 
 // The Connectors panel and command palette groups for the Data area
 // (Connectors in the sidebar). The panel lists the section's pages beside
@@ -41,7 +42,7 @@ export const dataShell: AreaShell = {
       id: "connector-pages",
       label: "Connectors",
       icon: Cable,
-      load: async () =>
+      load: async (workspaceId) =>
         [
           [
             "Databases",
@@ -63,6 +64,16 @@ export const dataShell: AreaShell = {
                   "Slack’s connections and Founder in Slack",
                 ],
               ]),
+          // The caller's own, where the workspace offers it (hosted). A read
+          // of it that fails takes no other page with it.
+          ...(!SELF_HOSTED &&
+          showsGmail(
+            await gmailQuery(workspaceId)
+              .queryFn()
+              .catch(() => undefined),
+          )
+            ? [["Gmail", paths.dataGmail(), "Your own email, for Founder"]]
+            : []),
           ["Documents", paths.dataDocuments(), "Document sets and uploads"],
         ].map(([title, href, subtitle]) => ({
           id: href!,

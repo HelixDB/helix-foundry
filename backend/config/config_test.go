@@ -1648,3 +1648,74 @@ func ExampleHost_Hold() {
 	fmt.Println(Host{}.Hold(20) == 20, Host{Local: true}.Hold(20) == model.NoCap)
 	// Output: true true
 }
+
+// gmailOn is a hosted config that offers Gmail to one workspace.
+func gmailOn() Config {
+	c := Defaults()
+	c.Foundry.AI.Default = helixClaude()
+	c.Foundry.Agent.Enabled = true
+	c.Foundry.Gmail = GmailConfig{Workspaces: []string{"ws1"}, ClientID: "client-id", ClientSecret: "client-secret", SiteURL: "https://foundry.helix-db.com"}
+	return c
+}
+
+// Nobody has Gmail until the list names their workspace, and then the API
+// and the agent worker need its client, its site and Founder.
+func TestGmail(t *testing.T) {
+	if g := Defaults().Foundry.Gmail; g.On() || g.Offered("ws1") || g.Offered("") {
+		t.Fatalf("Gmail is offered by default: %+v", g)
+	}
+	on := gmailOn()
+	if g := on.Foundry.Gmail; !g.On() || !g.Offered("ws1") || g.Offered("ws2") || g.Offered("*") {
+		t.Fatalf("offered beyond the list: %+v", g)
+	}
+	roles := []Roles{{API: true}, {AgentWorker: true}}
+	for _, r := range roles {
+		c := Defaults()
+		c.Foundry.AI.Default = helixClaude()
+		if err := c.Foundry.Gmail.validate(r, c.Foundry.Agent); err != nil {
+			t.Fatalf("no workspace listed needs a credential (%+v): %v", r, err)
+		}
+		if err := on.Foundry.Gmail.validate(r, on.Foundry.Agent); err != nil {
+			t.Fatalf("a listed workspace (%+v): %v", r, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*Foundry)
+		want   string
+	}{
+		"no client id":     {func(f *Foundry) { f.Gmail.ClientID = " " }, "foundry.gmail.client_id must be set"},
+		"no client secret": {func(f *Foundry) { f.Gmail.ClientSecret = "" }, "foundry.gmail.client_secret must be set"},
+		"no site":          {func(f *Foundry) { f.Gmail.SiteURL = "" }, "foundry.gmail.site_url must be set"},
+		"a site's path":    {func(f *Foundry) { f.Gmail.SiteURL += "/gmail" }, "foundry.gmail.site_url"},
+		"a trailing slash": {func(f *Foundry) { f.Gmail.SiteURL += "/" }, "must be an origin"},
+		"a plain site":     {func(f *Foundry) { f.Gmail.SiteURL = "http://foundry.helix-db.com" }, "must use HTTPS"},
+		"a blank id":       {func(f *Foundry) { f.Gmail.Workspaces = []string{""} }, "must be a workspace id"},
+		"a spaced id":      {func(f *Foundry) { f.Gmail.Workspaces = []string{" ws1"} }, "must be a workspace id"},
+		"an id twice":      {func(f *Foundry) { f.Gmail.Workspaces = []string{"ws1", "ws2", "ws1"} }, `lists "ws1" twice`},
+		"no Founder":       {func(f *Foundry) { f.Agent.Enabled = false }, "needs foundry.agent.enabled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := gmailOn()
+			tc.mutate(&c.Foundry)
+			for _, r := range roles {
+				if err := c.Foundry.Gmail.validate(r, c.Foundry.Agent); err == nil || !contains(err.Error(), tc.want) {
+					t.Fatalf("%+v: validate = %v, want %q", r, err, tc.want)
+				}
+			}
+			if err := c.Foundry.Gmail.validate(Roles{Events: true, SyncWorker: true}, c.Foundry.Agent); err != nil {
+				t.Fatalf("a role that never reads mail: %v", err)
+			}
+		})
+	}
+	// An install has no Google client of its own, whatever the roles.
+	c := gmailOn()
+	c.Host.Local = true
+	c.Foundry.Sync.DataBucket = "foundry-data"
+	c.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "local", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	c.Read.Address = "127.0.0.1:50068"
+	plans := DefaultPlans()
+	c.Billing.Plans = []PlanConfig{{Code: "local", DisplayName: "Local", Kinds: plans[len(plans)-1].Kinds, Sync: plans[len(plans)-1].Sync}}
+	if err := c.Validate(Roles{}); err == nil || !contains(err.Error(), "local mode reads no one's Gmail") {
+		t.Fatalf("Gmail on an install: %v", err)
+	}
+}

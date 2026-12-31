@@ -643,5 +643,20 @@
     "key": "load_retried",
     "area": "ontology",
     "label": "Continued a load"
+  },
+  {
+    "key": "gmail_connect_started",
+    "area": "gmail",
+    "label": "Started connecting Gmail"
+  },
+  {
+    "key": "gmail_connected",
+    "area": "gmail",
+    "label": "Connected Gmail"
+  },
+  {
+    "key": "gmail_disconnected",
+    "area": "gmail",
+    "label": "Disconnected Gmail"
   }
 ]

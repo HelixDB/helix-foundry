@@ -730,7 +730,8 @@ export type FoundryAuditArea =
   | "FOUNDRY_AUDIT_AREA_ACCESS"
   | "FOUNDRY_AUDIT_AREA_SLACK"
   | "FOUNDRY_AUDIT_AREA_SETTINGS"
-  | "FOUNDRY_AUDIT_AREA_AUDIT";
+  | "FOUNDRY_AUDIT_AREA_AUDIT"
+  | "FOUNDRY_AUDIT_AREA_GMAIL";
 
 /**
  * v1FoundryAuditResourceType: the kind of thing an event changed. A
@@ -773,7 +774,8 @@ export type FoundryAuditResourceType =
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK"
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY"
   | "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
-  | "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN";
+  | "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_PLAN"
+  | "FOUNDRY_AUDIT_RESOURCE_TYPE_GMAIL_ACCOUNT";
 
 /**
  * v1FoundryAuditAction: what a change did, one value per action in
@@ -912,7 +914,10 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_PLAN_RUN"
   | "FOUNDRY_AUDIT_ACTION_ONTOLOGY_SUBGRAPH_VERIFIED"
   | "FOUNDRY_AUDIT_ACTION_LOAD_RELOADED"
-  | "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED";
+  | "FOUNDRY_AUDIT_ACTION_LOAD_RETRIED"
+  | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECT_STARTED"
+  | "FOUNDRY_AUDIT_ACTION_GMAIL_CONNECTED"
+  | "FOUNDRY_AUDIT_ACTION_GMAIL_DISCONNECTED";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -1929,8 +1934,10 @@ export type EventsConnectorConfig = {
   // What each piece is; at most 1000 characters. Left out of an update, it
   // stays as it is.
   description?: string;
-  // Output only: the fields its pieces have carried, by byte order of name.
-  // Ignored on create and update.
+  // Its fields, by byte order of name: those declared here and those its
+  // pieces have carried. A create may declare them, so a piece that holds one
+  // as another type is refused from the first; an update replaces the
+  // declared ones until something is sent, then is FAILED_PRECONDITION.
   fields?: EventSourceField[];
   // The top-level field holding each piece's text: the body of the piece's
   // document in the source's own set ("Pieces"), which entity extraction
@@ -1941,6 +1948,10 @@ export type EventsConnectorConfig = {
   // Changing it queues one full sync, which re-renders the newest pieces,
   // and is FAILED_PRECONDITION while a sync of the source is live.
   textField?: string;
+  // The field of its maker's records whose value is each piece's id, for the
+  // code its page writes; "id" for one beside the data. Left out of an
+  // update, it stays; "" clears it. No Clay source has one.
+  idField?: string;
 };
 /**
  * v1ClayConnectorConfig: a Clay source (kind clay), an event source a Clay
@@ -1949,7 +1960,7 @@ export type EventsConnectorConfig = {
  * foundry-events door, its one table `events` and, with a text field, its
  * Pieces set. It has no credential.
  */
-export type ClayConnectorConfig = EventsConnectorConfig & {
+export type ClayConnectorConfig = Omit<EventsConnectorConfig, "idField"> & {
   // The Clay column whose value is each row's piece id, as the source's send
   // steps write it into the body Clay sends; at most 100 characters. Foundry
   // reads a piece's id from the piece, never by this name. Left out of an
@@ -4606,6 +4617,10 @@ export type FoundryLoad = {
   // counted them; unset while it writes them, or when a retried ingest
   // couldn't count every chunk. Extraction changes the live records.
   ingestViolations?: string;
+  // The rows, or parts of rows, its tables' ingest couldn't write. Only
+  // GetFoundryLoad fills it, never for a grantee; unset until its tables are
+  // in, and when their rows weren't counted.
+  rowsLeftOut?: FoundryLoadRowsLeftOut | null;
   // Its People enrichment step; unset when its version enriches no one.
   enrichment?: FoundryLoadEnrichment | null;
   // What it made of its documents, by document set, in set id order. Only
@@ -4734,6 +4749,18 @@ export type FoundryLoadSubgraph = {
   // FAILED after the reload may have written: the full load Helix queued
   // in its place (its status is the loads list's).
   refreshLoadId?: string;
+};
+
+/**
+ * The rows a load left out, whole or in part (`count`, uint64), by the table
+ * mapping they are of, the most first: a key another row has, a value that
+ * doesn't fit its property, a lookup that finds nothing. `examples` say why
+ * for at most 3 of a mapping's, each naming its row, quoted from the tables:
+ * none for a caller who can't query the ontology's database.
+ */
+export type FoundryLoadRowsLeftOut = {
+  count?: string;
+  mappings?: { mapping?: string; count?: string; examples?: string[] }[];
 };
 
 /**
@@ -5581,6 +5608,9 @@ export type FoundryAgentThread = {
   // to work out from this, updatedAt and the auto-settle setting.
   settleMark?: "FOUNDRY_THREAD_SETTLE_SETTLED" | "FOUNDRY_THREAD_SETTLE_KEPT";
   settleMarkedAt?: string | null;
+  // When Foundry deletes it: set only on a thread that read its person's
+  // Gmail, which reads nothing but their mail from then on.
+  deletesAt?: string | null;
 };
 
 /**
@@ -6262,7 +6292,9 @@ export type AgentStopReason =
  * time ran out, one the reply was writing at its length limit, one whose
  * input isn't JSON, one after the turn asked its person, a turn's Slack
  * searches past its 5, or a prepare or Analyst question after the turn
- * searched Slack.
+ * searched Slack; `mail_read`, any call but the two that read Gmail in a
+ * thread that read its person's mail; `mail_calls`, a turn's searches of Gmail
+ * past its 5 or thread reads past its 10.
  */
 export type AgentNotRunReason =
   | "calls"
@@ -6272,7 +6304,9 @@ export type AgentNotRunReason =
   | "input"
   | "asked"
   | "searches"
-  | "searched";
+  | "searched"
+  | "mail_read"
+  | "mail_calls";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as
@@ -9340,6 +9374,89 @@ export type StartFoundrySlackUserSearchResponse = { authorizeUrl?: string };
 export type FinishFoundrySlackUserSearchRequest =
   | { code: string; state: string }
   | { error: string; state: string };
+
+/**
+ * v1FoundryGmailAvailability: whether a member may sign in to Gmail now, and
+ * Founder read as them. OFF: foundry.gmail doesn't list the workspace, Founder
+ * is off, or this is a standalone install. OWN_AI_PROVIDER: the workspace runs
+ * Founder on its own AI provider, which mail is never sent to.
+ */
+export type FoundryGmailAvailability =
+  | "FOUNDRY_GMAIL_AVAILABILITY_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_AVAILABILITY_OFFERED"
+  | "FOUNDRY_GMAIL_AVAILABILITY_OFF"
+  | "FOUNDRY_GMAIL_AVAILABILITY_OWN_AI_PROVIDER";
+
+/**
+ * v1FoundryGmailState: where a person's sign-in stands. NEEDS_SIGN_IN: Google
+ * ended it; not signed in to again within 7 days, it is deleted with the
+ * threads that read mail through it.
+ */
+export type FoundryGmailState =
+  | "FOUNDRY_GMAIL_STATE_UNSPECIFIED"
+  | "FOUNDRY_GMAIL_STATE_NOT_CONNECTED"
+  | "FOUNDRY_GMAIL_STATE_CONNECTED"
+  | "FOUNDRY_GMAIL_STATE_NEEDS_SIGN_IN";
+
+/**
+ * v1FoundryGmail: a person's own Gmail sign-in (foundry.gmail, hosted only),
+ * which Founder reads their mail with as them, live, in their own threads,
+ * keeping none of it. No one else's is ever answered, to owners and admins
+ * either.
+ */
+export type FoundryGmail = {
+  availability?: FoundryGmailAvailability;
+  state?: FoundryGmailState;
+  // The address Founder reads; empty when not connected.
+  address?: string;
+  connectedAt?: string | null;
+};
+
+/**
+ * v1FoundryGmailResponse: GET and DELETE .../foundry/gmail, and POST
+ * .../foundry/gmail:finish, every member for themselves. GET and DELETE answer
+ * while Gmail is off, so a sign-in kept from before shows and can be removed;
+ * DELETE deletes the threads that read mail too, NOT_FOUND without a sign-in.
+ */
+export type FoundryGmailResponse = { gmail?: FoundryGmail };
+
+/**
+ * v1StartFoundryGmailResponse: POST .../foundry/gmail:start (body {}): Google's
+ * page asking to read their mail, returning to the site's /gmail/connected with
+ * a code and the state, which is bound to the caller and the workspace for ten
+ * minutes, once. FAILED_PRECONDITION: FOUNDRY_GMAIL_DISABLED,
+ * FOUNDRY_AGENT_DISABLED, FOUNDRY_GMAIL_OWN_AI_PROVIDER.
+ */
+export type StartFoundryGmailResponse = { authorizeUrl?: string };
+
+/**
+ * FoundryServiceFinishFoundryGmailBody: POST .../foundry/gmail:finish, what
+ * Google returned to /gmail/connected: the state with a code, or with Google's
+ * error (spends the state: FOUNDRY_GMAIL_CANCELLED, or
+ * FOUNDRY_GMAIL_BLOCKED_BY_ADMIN when their Google administrator refuses the
+ * app). FAILED_PRECONDITION, besides Start's: FOUNDRY_GMAIL_CONNECT_EXPIRED,
+ * FOUNDRY_GMAIL_REFUSED, FOUNDRY_GMAIL_SCOPES (reading mail wasn't ticked).
+ * Signing in to another Google account deletes the threads that read the old
+ * one's mail.
+ */
+export type FinishFoundryGmailRequest =
+  | { code: string; state: string }
+  | { error: string; state: string };
+
+/**
+ * helix_foundry_gmail_search's output as the ToolReturned event keeps it
+ * (backend agent.MailSearchSummary): how many threads it found and their links
+ * in the person's Gmail, never a subject, an address or a word of the mail.
+ * Parsed without trust.
+ */
+export type AgentMailSearchSummary = { found: number; links?: string[] };
+
+/**
+ * helix_foundry_gmail_read_thread's output as the ToolReturned event keeps it
+ * (backend agent.MailThreadSummary): how many messages it read and the thread's
+ * link. Parsed without trust.
+ */
+export type AgentMailThreadSummary = { messages: number; links?: string[] };
 
 /**
  * helix_foundry_slack_search's output as the ToolReturned event keeps it

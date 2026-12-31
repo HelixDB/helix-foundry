@@ -19,7 +19,14 @@
 // Strings here are JavaScript's (UTF-16); every size is counted in UTF-8
 // bytes, as the backend counts it.
 
-import type { ClayConnectorConfig, ConnectorConfig } from "../src/shared/wfe";
+import type {
+  ClayConnectorConfig,
+  ConnectorConfig,
+  EventsConnectorConfig,
+} from "../src/shared/wfe";
+
+/** What an API source or a Clay source stores, each its own fields of it. */
+export type PieceSettings = EventsConnectorConfig & ClayConnectorConfig;
 
 /**
  * A kind people push pieces to: an API source (events) or a Clay source
@@ -33,9 +40,7 @@ export const takesPieces = (kind: string) =>
  * An event source's stored settings (an API source's `events`, a Clay
  * source's `clay`); undefined for any other kind's.
  */
-export const pieceSettings = (
-  s: ConnectorConfig,
-): ClayConnectorConfig | undefined =>
+export const pieceSettings = (s: ConnectorConfig): PieceSettings | undefined =>
   "events" in s ? s.events : "clay" in s ? s.clay : undefined;
 
 /** The JSON type a field holds; "null" until its first non-null value locks one. */
@@ -656,6 +661,48 @@ export function withText(
     };
   return new Map(schema).set(name, "string");
 }
+
+/**
+ * The schema of a source whose maker declares its fields (the backend's
+ * declaredFields and events.Declare), with its text field, if it has one,
+ * locked in it; none declared is `held` as it is. A type that is no JSON
+ * type's name, a name no piece could carry and one given twice are refused
+ * as invalid, more fields than a source may have as fields.
+ */
+export function declare(
+  held: Schema,
+  fields: readonly { name?: string; type?: string }[] | undefined,
+  textField = "",
+  maxFields = LIMITS.maxFields,
+): Schema | Refusal {
+  if (!fields?.length) return held;
+  const schema = new Map<string, FieldType>();
+  for (const { name = "", type = "" } of fields)
+    if (!TYPES.has(type))
+      return invalid(
+        `field ${quote(name)} has the type ${quote(type)}; use string, number, boolean, object, array, or null for one its first value decides`,
+      );
+  if (fields.length > maxFields)
+    return {
+      refused: "fields",
+      message: `a source may have ${maxFields} fields; this one declares ${fields.length}`,
+    };
+  for (const { name = "", type } of fields) {
+    const problem = textFieldProblem(name);
+    if (problem) return invalid(problem);
+    if (schema.has(name)) return invalid(`${quote(name)} is declared twice`);
+    schema.set(name, type as FieldType);
+  }
+  return textField ? withText(schema, textField, maxFields) : schema;
+}
+const TYPES: ReadonlySet<string> = new Set([
+  "null",
+  "string",
+  "number",
+  "boolean",
+  "object",
+  "array",
+] satisfies FieldType[]);
 
 // ---------------------------------------------------------------- Documents
 

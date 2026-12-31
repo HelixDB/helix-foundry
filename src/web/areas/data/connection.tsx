@@ -644,7 +644,7 @@ function details(
         : []),
       { label: "Campaigns by day", value: tw.campaigns ? "Read" : "Not read" },
       {
-        label: "Order discounts, fees and refunds",
+        label: "Order discounts, fees, refunds and cost of goods",
         value: tw.orderCosts ? "Read" : "Not read",
       },
       { label: "Ad bids by day", value: tw.adBids ? "Read" : "Not read" },

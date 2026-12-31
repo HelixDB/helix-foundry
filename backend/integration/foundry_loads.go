@@ -141,6 +141,12 @@ func (s *Service) GetFoundryLoad(
 		Jobs:      make([]FoundryJobOutput, 0, len(load.GetJobs())),
 	}
 	out.Sources = FoundryLoadSources(load)
+	if left := load.GetRowsLeftOut(); left != nil {
+		out.RowsLeftOut = &FoundryLoadRowsLeftOutOutput{Count: left.GetCount(), Mappings: []FoundryMappingRowsLeftOutOutput{}}
+		for _, m := range left.GetMappings()[:min(len(left.GetMappings()), maxRowsLeftOutMappings)] {
+			out.RowsLeftOut.Mappings = append(out.RowsLeftOut.Mappings, FoundryMappingRowsLeftOutOutput{Mapping: m.GetMapping(), Count: m.GetCount(), Examples: m.GetExamples()})
+		}
+	}
 	for _, job := range load.GetJobs() {
 		out.Jobs = append(out.Jobs, FoundryJobOutput{
 			ID: job.GetId(), Kind: job.GetKind(), Status: job.GetStatus(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress()),

@@ -167,6 +167,8 @@ export const mock = {
     // How many customers only Stripe's invoices table states, in a load
     // written from now on: Customer then has two sources.
     invoiceOnlyCustomers?: number;
+    // How many rows each load read alone says its tables left out.
+    rowsLeftOut?: number;
     readsBusy?: number;
     // A load's reads with rules: parts that fail in entity reads, by pred
     // ("derived:x", or "violations") and code (budget, hub or invalid).
@@ -383,6 +385,15 @@ export const mock = {
     slackSearchScopes?: string[];
     slackSearchRevoked?: boolean;
     slackConnectUser?: string;
+    // A person's own Gmail for Founder: offered, the workspace on its own AI
+    // provider, Google ending the sign-in at the next read, their Google
+    // admin asking for approval of each, and how many days ahead a chat's 30
+    // are read (mock/routes/gmail.ts).
+    gmail?: boolean;
+    gmailOwnProvider?: boolean;
+    gmailRevoked?: boolean;
+    gmailNeedsApproval?: boolean;
+    gmailClockDays?: number;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>

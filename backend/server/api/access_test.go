@@ -889,20 +889,24 @@ func TestGranteeAnswers(t *testing.T) {
 		if c := granted.GetOntology().GetCurrentLoad(); err != nil || c.GetVersion() != "foundry-v6" || c.GetVersionId() != "ver-1" {
 			t.Fatalf("a moved load on its ontology: %+v, %v", c, err)
 		}
-		// What the load made of its documents counts every set it holds, which
-		// a grantee may not see: only the host's caller gets it.
-		documents, members := store.documents, store.members["load-1"]
-		defer func() { store.documents, store.members["load-1"] = documents, members }()
+		// What the load made of its documents and rows counts every set and
+		// table it holds, which a grantee may not see: only the host's caller
+		// gets it.
+		documents, members, jobs := store.documents, store.members["load-1"], store.jobs
+		defer func() { store.documents, store.members["load-1"], store.jobs = documents, members, jobs }()
+		store.jobs = append(slices.Clone(jobs), &foundrymodel.FoundryGraphJob{ID: "load-1", LoadID: "load-1", OntologyID: "ont-1", Kind: foundrymodel.FoundryGraphJobLoad,
+			Status: foundrymodel.FoundryGraphJobSucceeded, Report: json.RawMessage(`{"ingest":{"status":"done","report":{"mappings":[` +
+				`{"mapping":"people","create":{"row_errors":{"count":2,"examples":["row 4: the same key"]}},"resolve":{"row_errors":{"count":0,"examples":[]}}}]}}}`)})
 		store.documents = append(slices.Clone(documents), &foundrymodel.FoundryDocument{ID: "doc-counted", WorkspaceID: "ws-1", SetID: "set-counted",
 			Status: foundrymodel.FoundryDocumentUploaded})
 		store.members["load-1"] = append(slices.Clone(members), "doc-counted")
 		one, err := client.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "load-1"})
-		if err != nil || one.GetLoad().GetId() != "load-1" || one.GetLoad().GetDocumentSets() != nil {
+		if err != nil || one.GetLoad().GetId() != "load-1" || one.GetLoad().GetDocumentSets() != nil || one.GetLoad().GetRowsLeftOut() != nil {
 			t.Fatalf("%+v, %v", one, err)
 		}
 		host, err := client.GetFoundryLoad(as(person), &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "load-1"})
-		if err != nil || len(host.GetLoad().GetDocumentSets()) == 0 {
-			t.Fatalf("the host's caller counts the load's documents: %+v, %v", host, err)
+		if err != nil || len(host.GetLoad().GetDocumentSets()) == 0 || host.GetLoad().GetRowsLeftOut().GetCount() != 2 {
+			t.Fatalf("the host's caller counts the load's documents and the rows it left out: %+v, %v", host, err)
 		}
 		if _, err := client.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "load-0"}); status.Code(err) != codes.NotFound {
 			t.Fatal(err)

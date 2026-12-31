@@ -274,7 +274,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-27", PromptVersion)
+	assert.Equal(t, "assistant-29", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -332,7 +332,7 @@ func TestFounderSearchesTheRestOfAnAnswerNotFound(t *testing.T) {
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-27", PromptVersion)
+	assert.Equal(t, "assistant-29", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",
@@ -352,4 +352,12 @@ func TestFounderIsToldHowItSounds(t *testing.T) {
 		assert.Contains(t, systemPrompt, rule)
 	}
 	assert.NotContains(t, systemPrompt, "—")
+}
+
+// A version of fewer tables is a revision Founder can prepare, not a new
+// draft.
+func TestFounderIsToldHowToRemoveATable(t *testing.T) {
+	assert.Contains(t, systemPrompt, "For a version of fewer tables, remove each table's mapping together with")
+	assert.Contains(t, systemPrompt, "preview with dry_run first, then name to the person everything that goes")
+	assert.NotContains(t, systemPrompt, "It adds no type or table mapping, removes none")
 }
