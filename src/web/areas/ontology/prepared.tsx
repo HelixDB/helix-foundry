@@ -2,7 +2,7 @@ import "./prepared.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Upload } from "lucide-react";
+import { FileText, RotateCcw, Upload } from "lucide-react";
 import {
   DOCUMENTS,
   parsePreparedSetup,
@@ -19,8 +19,10 @@ import {
   StatusBadge,
   Tag,
   formatNumber,
+  plural,
 } from "../../kit";
 import { trackEvent } from "../../analytics";
+import { errorText } from "../../api";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { ConnectData, useAddableKinds } from "../data/connect-data";
@@ -28,14 +30,16 @@ import { connectorsQuery } from "../data/data-api";
 import {
   catalogSlug,
   connectorBadge,
-  connectorProvider,
   isEventSource,
+  isLiveSync,
+  isOfEntry,
 } from "../data/model";
 import { useDataUpload } from "../data/upload";
 import {
   documentQueries,
   documentSetQueries,
 } from "../documents/documents-api";
+import { fileRead } from "../documents/model";
 import { keepNewOntology } from "./new-ontology";
 import { savedFrom } from "./prepared-model";
 import { isSampleConnector, isSampleSet } from "./sample";
@@ -102,36 +106,49 @@ export function PreparingSetup({ token }: { token: string }) {
 /**
  * The sources step of a prepared setup: what to connect first and what each
  * gives, one button each (a connector's form over the page, a file chooser
- * for documents), and what is connected already said in its place. A kind
- * this deployment doesn't offer is left out. What is connected or uploaded
- * here is chosen, so the step's own pickers (`children`) stay folded under
- * it.
+ * for documents, or taking the documents the workspace already has), and
+ * what is chosen already said in its place. A kind this deployment doesn't
+ * offer is left out, as is an API source, which needs more than a form. The
+ * step's own pickers (`children`) stay folded under it until the step is
+ * blocked by what only they show: a sync that failed, too many tables.
  */
 export function StartWith({
   sources,
+  chosenSets,
+  blocked,
   onConnected,
-  onUploaded,
+  onChooseSet,
   children,
 }: {
   sources: readonly PreparedSource[];
+  chosenSets: ReadonlySet<string> | null;
+  /** Whether what is chosen keeps the step from going on. */
+  blocked: boolean;
   onConnected: (c: Connector) => void;
-  onUploaded: (setId: string) => void;
+  onChooseSet: (setId: string) => void;
   children: ReactNode;
 }) {
   const { id } = useWorkspace(),
     [connecting, setConnecting] = useState<string | null>(null),
+    [open, setOpen] = useState(false),
     { query, kinds } = useAddableKinds({}),
-    files = useDataUpload(onUploaded);
+    files = useDataUpload(onChooseSet);
   const connectors = (
       useQuery(connectorsQuery(id)).data?.connectors || []
     ).filter((c) => !isSampleConnector(c)),
-    sets = (useQuery(documentSetQueries.list(id)).data || []).filter(
-      (s) => !isSampleSet(s) && !s.connector,
-    ),
-    uploaded = (useQuery(documentQueries.workspace(id)).data || []).filter(
-      (d) => sets.some((s) => s.id === d.setId),
-    ).length;
-  const rows = sources.flatMap((s) => {
+    documents = useQuery(documentQueries.workspace(id)).data || [],
+    // The sets people made that hold documents, and how many.
+    held = (useQuery(documentSetQueries.list(id)).data || [])
+      .filter((s) => !isSampleSet(s) && !s.connector)
+      .map((s) => ({
+        id: s.id,
+        documents: documents.filter((d) => d.setId === s.id).length,
+      }))
+      .filter((s) => s.documents > 0),
+    count = (sets: typeof held) => sets.reduce((n, s) => n + s.documents, 0),
+    chosen = count(held.filter((s) => chosenSets?.has(s.id))),
+    others = held.filter((s) => !chosenSets?.has(s.id));
+  const rows = sources.flatMap((s): Row[] => {
     if (s.kind === DOCUMENTS)
       return [
         {
@@ -143,33 +160,39 @@ export function StartWith({
           ),
           title: "Documents",
           for: s.for,
-          done: uploaded ? (
-            <StatusBadge
-              status="healthy"
-              size="sm"
-              label={`${formatNumber(uploaded)} uploaded`}
-            />
-          ) : undefined,
           action: (
-            <Button
-              size="sm"
-              icon={Upload}
-              disabled={!files.ready}
-              aria-label="Upload documents"
-              onClick={() => files.choose()}
-            >
-              Upload
-            </Button>
+            <>
+              {chosen > 0 && (
+                <StatusBadge
+                  status="healthy"
+                  size="sm"
+                  label={`${formatNumber(chosen)} chosen`}
+                />
+              )}
+              {!chosen && others.length > 0 && (
+                <Button
+                  size="sm"
+                  onClick={() => others.forEach((o) => onChooseSet(o.id))}
+                >
+                  Use {plural(count(others), "uploaded document")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                icon={Upload}
+                disabled={!files.ready}
+                aria-label="Upload documents"
+                onClick={() => files.choose()}
+              >
+                Upload
+              </Button>
+            </>
           ),
         },
       ];
     const entry = kinds.find((k) => catalogSlug(k) === s.kind);
-    if (!entry) return [];
-    const made = connectors.find(
-        (c) =>
-          c.kind === entry.kind &&
-          (!entry.provider || connectorProvider(c) === entry.provider),
-      ),
+    if (!entry || isEventSource(entry.kind)) return [];
+    const made = connectors.find((c) => isOfEntry(entry, c)),
       badge = made && connectorBadge(made);
     return [
       {
@@ -177,10 +200,9 @@ export function StartWith({
         logo: <SourceLogo source={s.kind} size={28} />,
         title: entry.title,
         for: s.for,
-        done: badge && (
+        action: badge ? (
           <StatusBadge status={badge.status} label={badge.label} size="sm" />
-        ),
-        action: !made && (
+        ) : (
           <>
             {!entry.available && <Tag tone="info">Pro</Tag>}
             <Button
@@ -195,10 +217,13 @@ export function StartWith({
       },
     ];
   });
-  // None this deployment offers, or its kinds couldn't be read: the step as
-  // it always is.
-  if (!query.isPending && !rows.length) return children;
-  const hasData = connectors.length > 0 || sets.length > 0;
+  // None this deployment offers: the step as it always is.
+  if (query.isSuccess && !rows.length) return children;
+  const hasData = connectors.length > 0 || held.length > 0,
+    // A first sync or a file being read ends on its own.
+    waiting =
+      connectors.some((c) => isLiveSync(c.lastSync)) ||
+      documents.some((d) => fileRead(d).state === "reading");
   return (
     <>
       <Panel padded={false}>
@@ -207,28 +232,44 @@ export function StartWith({
             <SkeletonText lines={3} />
           </div>
         ) : (
-          <ul className="on-connectors" aria-label="Connect first">
-            {rows.map((r) => (
-              <li key={r.key} className="on-connector">
-                <div className="on-connector-row on-start-with">
-                  {r.logo}
-                  <span className="on-connector-text">
-                    <strong>{r.title}</strong>
-                    <small>{r.for}</small>
-                  </span>
-                  <span className="on-start-with-action">
-                    {r.done}
-                    {r.action}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            {!kinds.length && query.error && (
+              <p className="on-pad hf-form-error" role="alert">
+                Couldn’t read which connectors you can add.{" "}
+                {errorText(query.error)}{" "}
+                <Button
+                  size="sm"
+                  icon={RotateCcw}
+                  onClick={() => void query.refetch()}
+                >
+                  Retry
+                </Button>
+              </p>
+            )}
+            <ul className="on-connectors" aria-label="Connect first">
+              {rows.map((r) => (
+                <li key={r.key} className="on-connector">
+                  <div className="on-connector-row on-start-with">
+                    {r.logo}
+                    <span className="on-connector-text">
+                      <strong>{r.title}</strong>
+                      <small>{r.for}</small>
+                    </span>
+                    <span className="on-start-with-action">{r.action}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Panel>
       {files.chooser}
       {files.list}
-      <details className="on-advanced">
+      <details
+        className="on-advanced"
+        open={open || (blocked && hasData && !waiting)}
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
         <summary>
           {hasData ? "Change what’s chosen" : "Use something else"}
         </summary>
@@ -246,3 +287,12 @@ export function StartWith({
     </>
   );
 }
+
+/** One source to connect first, with what it takes or what became of it. */
+type Row = {
+  key: string;
+  logo: ReactNode;
+  title: string;
+  for: string;
+  action: ReactNode;
+};

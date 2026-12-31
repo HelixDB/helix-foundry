@@ -102,7 +102,7 @@ test("opens the wizard filled in, on what to connect first, through sign-in and 
   await rows.nth(2).getByRole("button", { name: "Upload documents" }).click();
   await (await chooser).setFiles(file("contract.md", "# Penalty\n\nNone."));
   await expect(uploadCard(page, "contract.md")).toBeVisible();
-  await expect(rows.nth(2)).toContainText("1 uploaded");
+  await expect(rows.nth(2)).toContainText("1 chosen");
   await page.getByRole("button", { name: "Continue" }).click();
   // The goal is the setup's, written by no model call.
   await expect(page.getByRole("textbox", { name: /goal/i })).toHaveValue(
@@ -118,10 +118,8 @@ test("opens the wizard filled in, on what to connect first, through sign-in and 
   await finishOntology(page);
 });
 
-test("writes the goal again from an answer the company corrected", async ({
-  page,
-}) => {
-  await setUp(page);
+/** Corrects when an order is late, and presses Write the goal. */
+async function correctAnswer(page: Page) {
   await page.getByRole("button", { name: "Edit Your company" }).click();
   const right = page.getByRole("button", { name: "This looks right to me" });
   await expect(page.getByText(MOCK_SETUP.summary)).toBeVisible();
@@ -132,13 +130,106 @@ test("writes the goal again from an answer the company corrected", async ({
   await page
     .getByRole("textbox", { name: "When does an order count as late?" })
     .fill("A week after its promised date");
-  const drafted = page.waitForRequest(
+  await page.getByRole("button", { name: "Write the goal" }).click();
+}
+const draft = (page: Page) =>
+  page.waitForRequest(
     (r) => r.method() === "POST" && DRAFT.test(new URL(r.url()).pathname),
   );
-  await page.getByRole("button", { name: "Write the goal" }).click();
+const upload = async (page: Page) => {
+  const chooser = page.waitForEvent("filechooser");
+  await connectFirst(page)
+    .getByRole("button", { name: "Upload documents" })
+    .click();
+  await (await chooser).setFiles(file("contract.md", "# Penalty\n\nNone."));
+  await expect(connectFirst(page)).toContainText("1 chosen");
+};
+
+test("writes the goal again from an answer the company corrected", async ({
+  page,
+}) => {
+  await setUp(page);
+  const drafted = draft(page);
+  await correctAnswer(page);
   // Real research in this workspace, then a draft that reads the answers.
   const body = (await drafted).postDataJSON() as Record<string, unknown>;
   expect(body).toMatchObject({ answers: [], summary: MOCK_SETUP.summary });
   expect(body.data).toContain("A week after its promised date");
   await expect(connectFirst(page)).toBeVisible();
+});
+
+test("writes it on the goal step when the page was left before the draft landed, and once", async ({
+  page,
+}) => {
+  await setUp(page);
+  await upload(page);
+  await mock.configure({ companyResearchMs: 20_000 });
+  await correctAnswer(page);
+  await expect(connectFirst(page)).toBeVisible();
+  await page.reload();
+  await mock.configure({ companyResearchMs: 50 });
+  await expect(connectFirst(page)).toBeVisible();
+  const drafted = draft(page);
+  await page.getByRole("button", { name: "Continue" }).click();
+  expect((await drafted).postData()).toContain("A week after");
+  const goal = page.getByRole("textbox", { name: /goal/i });
+  await expect(goal).not.toHaveValue(MOCK_SETUP.goal);
+  await expect(goal).not.toHaveValue("");
+  // Written: a refresh keeps it, and writes nothing again.
+  const written = await goal.inputValue();
+  const drafts = async () =>
+    (await mock.stats()).requests.filter((r) => r.includes(":draft-goal"))
+      .length;
+  const before = await drafts();
+  await page.reload();
+  await expect(goal).toHaveValue(written);
+  expect(await drafts()).toBe(before);
+});
+
+test("offers the documents a workspace already has, and chooses them only when asked", async ({
+  page,
+}) => {
+  await setUp(page);
+  await upload(page);
+  // The link again starts over, with the documents still there.
+  await page.goto(`/ontology/new?setup=${MOCK_SETUP_TOKEN}`);
+  const rows = connectFirst(page);
+  await expect(rows).toBeVisible();
+  await expect(rows).not.toContainText("chosen");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
+  await rows.getByRole("button", { name: "Use 1 uploaded document" }).click();
+  await expect(rows).toContainText("1 chosen");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
+test("opens the pickers when a first sync failed, which only they can retry", async ({
+  page,
+}) => {
+  await page.route(/\/foundry\/connectors$/, (route) =>
+    route.fulfill({
+      json: {
+        connectors: [
+          {
+            id: "conn_1",
+            kind: "postgres",
+            name: "Orders",
+            config: { postgres: { host: "db.example.com" } },
+            lastSync: {
+              id: "sync_1",
+              status: "CONNECTOR_SYNC_STATUS_FAILED",
+              error: "permission denied for table orders",
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await setUp(page);
+  await expect(connectFirst(page).getByRole("listitem").first()).toContainText(
+    "Failed",
+  );
+  await expect(
+    page.getByText("permission denied for table orders"),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync again" })).toBeVisible();
 });

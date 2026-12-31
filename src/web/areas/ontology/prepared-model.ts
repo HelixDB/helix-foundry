@@ -53,6 +53,7 @@ export function savedFrom(
     domain: setup.domain,
     company: { research, summary, answers: [...answers] },
     drafted: { goal: setup.goal, name: setup.name },
+    writtenFrom: answersKey({ research, summary, answers }),
     name: "",
     database: null,
     connectorIds: null,

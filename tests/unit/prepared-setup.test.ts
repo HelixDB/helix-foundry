@@ -19,7 +19,7 @@ import {
   keepNewOntology,
   readNewOntology,
 } from "@/web/areas/ontology/new-ontology";
-import { catalogEntry } from "@/web/areas/data/model";
+import { catalogEntry, isOfEntry } from "@/web/areas/data/model";
 import { MOCK_SETUP, MOCK_SETUP_TOKEN } from "../../mock/prepared-setups";
 
 // Setups Helix prepared for a company: their file, where the site reads it
@@ -243,4 +243,22 @@ describe("the wizard's choices", () => {
 it("the mock's setup names kinds the catalog has", () => {
   for (const { kind } of SETUP.sources)
     expect(kind === "documents" || !!catalogEntry(kind)).toBe(true);
+});
+
+it("a connection is its catalog entry's by its host or by reading Teams, as well as its kind", () => {
+  const mysql = {
+      kind: "mysql",
+      config: { mysql: { host: "db.abc.eu-west-1.rds.amazonaws.com" } },
+    } as Parameters<typeof isOfEntry>[1],
+    teams = (on: boolean) =>
+      ({
+        kind: "microsoft365",
+        config: { microsoft365: { teams: on } },
+      }) as Parameters<typeof isOfEntry>[1];
+  expect(isOfEntry(catalogEntry("rds")!, mysql)).toBe(true);
+  expect(isOfEntry(catalogEntry("supabase")!, mysql)).toBe(false);
+  expect(isOfEntry(catalogEntry("mysql")!, mysql)).toBe(true);
+  expect(isOfEntry(catalogEntry("teams")!, teams(true))).toBe(true);
+  expect(isOfEntry(catalogEntry("teams")!, teams(false))).toBe(false);
+  expect(isOfEntry(catalogEntry("microsoft365")!, teams(false))).toBe(true);
 });

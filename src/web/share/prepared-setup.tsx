@@ -8,7 +8,7 @@ import {
   type PreparedSetupRead,
 } from "../../shared/prepared-setup";
 import { EmptyState, SourceLogo } from "../kit";
-import { catalogTitle } from "../areas/data/model";
+import { catalogTitle, isEventSource } from "../areas/data/model";
 
 // The page of a setup Helix prepared for a company (/for/<token>), read
 // before signing in, mostly on a phone from a message: what the company
@@ -28,9 +28,15 @@ const setUpHref = (token: string) =>
 
 function Setup({ token, setup }: { token: string; setup: PreparedSetup }) {
   const questions = goalQuestions(setup.goal).slice(0, SHOWN_QUESTIONS),
-    // A kind this build doesn't know is left out.
+    // A kind this build doesn't know is left out, as is an API source,
+    // which the wizard's list leaves out too.
     sources = setup.sources.flatMap((s) => {
-      const title = s.kind === DOCUMENTS ? "Documents" : catalogTitle(s.kind);
+      const title =
+        s.kind === DOCUMENTS
+          ? "Documents"
+          : isEventSource(s.kind)
+            ? undefined
+            : catalogTitle(s.kind);
       return title ? [{ ...s, title }] : [];
     });
   return (

@@ -83,12 +83,7 @@ import {
   correctedSummary,
 } from "./model";
 import { Callout, type Arrival } from "./parts";
-import {
-  answersKey,
-  asResearched,
-  isPrepared,
-  preparedGoalData,
-} from "./prepared-model";
+import { answersKey, isPrepared, preparedGoalData } from "./prepared-model";
 import { PreparingSetup, StartWith } from "./prepared";
 import { SAMPLE, isSampleConnector, isSampleSet } from "./sample";
 import {
@@ -167,6 +162,9 @@ export type Saved = {
   // The goal a draft from the research wrote, and the name it came with:
   // null until one is drafted for this research.
   drafted: { goal: string; name: string } | null;
+  // The answers that goal was written from (answersKey), to write it again
+  // when they changed and a draft from them never landed; null when unknown.
+  writtenFrom: string | null;
   // Advanced's overrides: "" and null are the derived name and a new
   // database.
   name: string;
@@ -329,6 +327,8 @@ export function readNewOntology(ws: string): Saved | null {
         company && drafted
           ? { goal: text(drafted.goal), name: text(drafted.name) }
           : null,
+      writtenFrom:
+        company && drafted && isText(s.writtenFrom) ? s.writtenFrom : null,
       name: text(s.name),
       database,
       connectorIds: texts(s.connectorIds) ? s.connectorIds : null,
@@ -469,6 +469,7 @@ function Wizard() {
           domain: LOCAL ? "" : companyDomain(user.email),
           company: null,
           drafted: null,
+          writtenFrom: null,
           name: "",
           database: null,
           connectorIds: null,
@@ -516,7 +517,8 @@ function Wizard() {
       new Set(saved.setIds),
     ),
     [made, setMade] = useState(saved.made),
-    [planMode, setPlanMode] = useState<PlanMode>(saved.planMode);
+    [planMode, setPlanMode] = useState<PlanMode>(saved.planMode),
+    [writtenFrom, setWrittenFrom] = useState(saved.writtenFrom);
   const [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Advanced: name and database, open on the review.
@@ -540,6 +542,7 @@ function Wizard() {
       answers: [...company.answers],
     },
     drafted,
+    writtenFrom,
     name,
     database,
     connectorIds: chosen && [...chosen],
@@ -555,6 +558,7 @@ function Wizard() {
     if (!created.current) keepNewOntology(id, entry);
   }, [
     planMode,
+    writtenFrom,
     id,
     domain,
     company,
@@ -647,7 +651,8 @@ function Wizard() {
       return false;
     const { researchId } = next.draft;
     setFlow(next);
-    const data = goalData(sources),
+    const from = answersKey(company),
+      data = goalData(sources),
       written =
         company && isPrepared(company.research)
           ? // Research no workspace holds: the company's is made first, once,
@@ -685,7 +690,8 @@ function Wizard() {
                 : {}),
             });
     written.then(
-      (r) =>
+      (r) => {
+        setWrittenFrom(from);
         setFlow((f) =>
           companyFlow(f, {
             type: "draft-done",
@@ -693,7 +699,8 @@ function Wizard() {
             goal: r.goal || "",
             name: r.name || "",
           }),
-        ),
+        );
+      },
       (error: unknown) =>
         setFlow((f) =>
           companyFlow(f, { type: "draft-failed", researchId, error }),
@@ -706,12 +713,7 @@ function Wizard() {
   // when they changed since and the goal is still the drafted one (or none).
   // A draft that can't start yet (the data still being read) starts on the
   // goal step.
-  // A prepared setup's goal was written from its own answers.
-  const draftedFrom = useRef(
-    saved.company && isPrepared(saved.company.research)
-      ? answersKey(asResearched(saved.company.research))
-      : null,
-  );
+  const draftedFrom = useRef(saved.writtenFrom);
   const finishCompany = () => {
     const answers = answersKey(company);
     const edited =
@@ -733,6 +735,25 @@ function Wizard() {
       return;
     if (writeGoal(true)) autoStarted.current = researchId;
   }, [step.id, company?.research.id, !!sources]);
+  // Answers changed since the goal nobody edited was written, and no draft
+  // from them landed (the page left for a sign-in, a refresh): it is written
+  // again here, once.
+  const rewroteFrom = useRef<string | null>(null);
+  useEffect(() => {
+    const from = answersKey(company);
+    if (
+      step.id !== "goal" ||
+      !company ||
+      !drafted ||
+      goal !== drafted.goal ||
+      writtenFrom === null ||
+      writtenFrom === from ||
+      rewroteFrom.current === from ||
+      flow.draft.kind === "failed"
+    )
+      return;
+    if (writeGoal(false)) rewroteFrom.current = from;
+  }, [step.id, flow, writtenFrom, !!sources]);
   // A draft that lands puts the cursor in the goal it wrote.
   const goalField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -967,10 +988,12 @@ function Wizard() {
         return prepared ? (
           <StartWith
             sources={saved.startWith}
+            chosenSets={chosenSets}
+            blocked={step.state.kind === "blocked"}
             onConnected={(c) =>
               setChosen((prev) => prev && new Set([...prev, c.id]))
             }
-            onUploaded={(set) =>
+            onChooseSet={(set) =>
               setChosenSets((prev) => new Set([...(prev || []), set]))
             }
           >
@@ -1095,7 +1118,7 @@ function Wizard() {
   const copy: (typeof STEP_COPY)[WizardStepId] =
     step.id === "sources" && prepared
       ? {
-          title: "Connect one of these to start",
+          title: "Connect your data to start",
           text: `${company.research.companyName || "Your company"}’s details and goal are filled in already. You can add more data later.`,
         }
       : STEP_COPY[step.id];
