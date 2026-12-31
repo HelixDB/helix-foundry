@@ -49,9 +49,10 @@ import (
 // counts are read again (tripleWhaleReads) before the read fails. A read
 // that fails stores nothing. triple-whale.md says more.
 var (
-	_ PassKind      = (*tripleWhaleKind)(nil)
-	_ ChangeReader  = (*tripleWhaleKind)(nil)
-	_ IntervalFloor = (*tripleWhaleKind)(nil)
+	_ PassKind       = (*tripleWhaleKind)(nil)
+	_ ChangeReader   = (*tripleWhaleKind)(nil)
+	_ IntervalFloor  = (*tripleWhaleKind)(nil)
+	_ FullReadSpacer = (*tripleWhaleKind)(nil)
 )
 
 // errTripleWhaleMoved is a window whose rows and counts disagree: a row came
@@ -63,9 +64,10 @@ var errTripleWhaleMoved = errors.New("triple whale: a report's rows don't match 
 // and a day is read in pages. Tests lower it.
 var tripleWhalePage = 10_000
 
-// tripleWhalePace keeps a connector under Triple Whale's 600 queries a
-// minute. Tests raise it.
-var tripleWhalePace = rate.Limit(8)
+// tripleWhalePace is Triple Whale's limit of queries a second, for a user's
+// every key. Past its other one, 100 a minute, a 429 says when to go on
+// (Retry-After). Tests raise it.
+var tripleWhalePace = rate.Limit(5)
 
 // tripleWhaleInteractiveTimeout bounds a query a person waits on: the site
 // gives up on the answer after 60 seconds. Tests shorten it.
@@ -154,10 +156,10 @@ func (*tripleWhaleKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// Discover lists the two tables, and the campaign ones where chosen. A test also reads yesterday's rows of every
-// report but those of reports, which proves the key, the shop and each query, and counts each
-// table's rows since the history start (EstimatedRows), where Triple Whale
-// answers that in time.
+// Discover lists the two tables, and the optional ones chosen. A test also
+// reads yesterday's rows of every report but tripleWhaleExtras, which proves
+// the key, the shop and each query, and counts the two tables' rows since the
+// history start (EstimatedRows), where Triple Whale answers that in time.
 func (k *tripleWhaleKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	tables := []Table{
 		{Name: "daily_spend", PrimaryKey: []string{"shop_id", "account_id", "channel", "day"},
@@ -252,8 +254,8 @@ func (k *tripleWhaleKind) SyncPass(ctx context.Context, src Source, tables []Tab
 // for order_attribution. control counts them per day.
 type tripleWhaleReport struct {
 	table, model, query, control string
-	// earlier is order_costs with only the columns it first had.
-	earlier bool
+	// noRefunds is order_costs without tripleWhaleRefund.
+	noRefunds bool
 }
 
 var tripleWhaleTouchFields = []string{"campaign_id", "adset_id", "ad_id", "campaign_name", "adset_name", "ad_name", "click_ts"}
@@ -285,14 +287,14 @@ func (r tripleWhaleReport) page(offset int) string {
 		columns = 7
 	case "order_costs":
 		columns = 2 + len(tripleWhaleOrderFields) + len(tripleWhaleProductFields)
-		if r.earlier {
-			columns = 2 + tripleWhaleEarlierOrderFields + tripleWhaleEarlierProductFields
+		if r.noRefunds {
+			columns--
 		}
 	case "order_attribution":
 		columns = 7 + len(tripleWhaleTouchFields)
 	}
 	if e, ok := tripleWhaleExtraOf(r.table); ok {
-		columns = 1 + len(strings.Fields(e.keys)) + len(e.fields())
+		columns = 1 + len(strings.Fields(e.keys+" "+e.text+" "+e.numbers))
 	}
 	order := make([]string, columns)
 	for i := range order {
@@ -305,7 +307,7 @@ func (r tripleWhaleReport) page(offset int) string {
 // of a grouped report may round otherwise each time it is asked; its keys and
 // names may not.
 func (r tripleWhaleReport) sameRow(a, b map[string]any) bool {
-	if e, ok := tripleWhaleExtraOf(r.table); ok && e.summed {
+	if e, ok := tripleWhaleExtraOf(r.table); ok {
 		a, b = maps.Clone(a), maps.Clone(b)
 		for _, field := range strings.Fields(e.numbers) {
 			delete(a, "sum_"+field)
@@ -506,9 +508,9 @@ type tripleWhaleClient struct {
 	// campaignErr ends the campaign report alone: the other tables go on.
 	campaignErr   error
 	financeErrors map[string]error
-	// earlierCosts is set once Triple Whale didn't answer order_costs' newer
-	// columns: the sync reads the rest without them.
-	earlierCosts bool
+	// noRefunds is set once Triple Whale didn't answer order_costs with its
+	// refunds: the sync reads the rest without them.
+	noRefunds bool
 }
 
 func (k *tripleWhaleKind) client(src Source, s TripleWhaleSettings) *tripleWhaleClient {
@@ -573,8 +575,8 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 	if !wanted(r.table) {
 		return nil
 	}
-	if r.table == "order_costs" && c.earlierCosts && !r.earlier {
-		r = tripleWhaleEarlierOrderCosts()
+	if r.table == "order_costs" && c.noRefunds {
+		r = tripleWhaleOrderCosts(false)
 	}
 	first, last := start.Format(time.DateOnly), until.AddDate(0, 0, -1).Format(time.DateOnly)
 	for read := range tripleWhaleReads {
@@ -587,7 +589,7 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 		}
 		counts, total, err := c.count(ctx, r, first, last)
 		if err != nil {
-			if c.dropNewerCosts(ctx, r, err) {
+			if c.dropRefunds(ctx, r, err) {
 				return c.readWindow(ctx, r, start, until, write, wanted)
 			}
 			return err
@@ -604,7 +606,7 @@ func (c *tripleWhaleClient) readWindow(ctx context.Context, r tripleWhaleReport,
 			continue
 		}
 		if err != nil {
-			if c.dropNewerCosts(ctx, r, err) {
+			if c.dropRefunds(ctx, r, err) {
 				return c.readWindow(ctx, r, start, until, write, wanted)
 			}
 			return err
@@ -762,11 +764,11 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 				return nil, tripleWhaleUnread(what, "an order without its ID")
 			}
 			row["order_id"] = order
-			for i, field := range tripleWhaleOrderFields {
+			for _, field := range tripleWhaleOrderFields {
 				value, exists := input[field]
 				row[field] = nil
-				if r.earlier && i >= tripleWhaleEarlierOrderFields {
-					continue
+				if r.noRefunds && field == tripleWhaleRefund {
+					continue // unknown, not zero
 				}
 				if !exists {
 					return nil, tripleWhaleUnread(what, "missing "+field)
@@ -779,15 +781,11 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					row[field] = amount
 				}
 			}
-			for i, field := range tripleWhaleProductFields {
+			for _, field := range tripleWhaleProductFields {
 				name := "products_" + field
-				if r.earlier && i >= tripleWhaleEarlierProductFields {
-					row[name] = []any{}
-					continue
-				}
 				list, ok := input[name].([]any)
 				if !ok {
-					return nil, tripleWhaleUnread(what, "a product amount that is not an array")
+					return nil, tripleWhaleUnread(what, "a product discount that is not an array")
 				}
 				for i, value := range list {
 					if value == nil {
@@ -795,7 +793,7 @@ func (c *tripleWhaleClient) rows(ctx context.Context, r tripleWhaleReport, first
 					}
 					amount, ok := tripleWhaleNumber(value)
 					if !ok {
-						return nil, tripleWhaleUnread(what, "a product amount that is not a number")
+						return nil, tripleWhaleUnread(what, "a product discount that is not a number")
 					}
 					list[i] = amount
 				}

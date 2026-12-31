@@ -19,7 +19,7 @@ import (
 // watchRows has f write its progress at every row it counts, the clock
 // moving progressEvery at each look, and forgets what it wrote before.
 func watchRows(f fixture) {
-	start := time.Now().UTC()
+	start := f.syncer.now() // no sync starts before the last one ended
 	var looks atomic.Int64
 	f.syncer.Now = func() time.Time { return start.Add(time.Duration(looks.Add(1)) * progressEvery) }
 	f.store.states, f.store.progress = nil, nil

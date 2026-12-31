@@ -11220,6 +11220,7 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
             "discount_amount_for_product",
             "fees",
             "handling_fees",
+            "refund_money",
             "products_discount_amount_for_product",
             "products_net_discount_amount_for_product",
           ],
@@ -11285,36 +11286,50 @@ const tripleWhaleTables = (s: TripleWhaleConnectorConfig): ApiObject[] => [
         ),
       ]
     : []),
-  // triple_whale_reports.go's tables, with their keys only.
+  // triple_whale_report_columns.go's tables: their keys, then their values.
   ...(s.reports
     ? (
         [
           [
             "ad_delivery",
             ["channel", "account_id", "campaign_id", "adset_id", "ad_id"],
+            ["campaign_name", "adset_name", "ad_name", "impressions", "clicks"],
           ],
-          ["creatives", ["asset_type", "channel", "ad_id", "asset_id"]],
-          ["keywords", ["channel", "account_id", "adset_id", "keyword_id"]],
+          [
+            "creatives",
+            ["asset_type", "channel", "ad_id", "asset_id"],
+            ["ad_title", "spend", "orders_quantity"],
+          ],
+          [
+            "keywords",
+            ["channel", "account_id", "adset_id", "keyword_id"],
+            ["keyword_text", "spend", "all_conversions", "conversion_value"],
+          ],
           [
             "custom_spend",
+            ["channel", "category", "title", "is_ad_spend"],
+            ["amount"],
+          ],
+          [
+            "summary_metrics",
+            ["platform"],
             [
-              "channel",
-              "category",
-              "title",
-              "campaign_id",
-              "metric",
-              "rate",
-              "is_ad_spend",
-              "is_recurring",
+              "spend",
+              "gross_product_sales",
+              "discount_amount_for_product",
+              "total_refunded_price",
             ],
           ],
-          ["web_analytics", ["landing_page", "device", "country"]],
-          ["summary_metrics", ["platform"]],
-          ["product_analytics", ["entity", "id"]],
-        ] as [string, string[]][]
-      ).map(([name, keys]) => {
+          ["product_analytics", ["entity", "id"], ["name", "revenue"]],
+        ] as [string, string[], string[]][]
+      ).map(([name, keys, values]) => {
         const key = ["shop_id", "day", ...keys];
-        return object(name, key, [...key, "currency", "timezone"], 2460);
+        return object(
+          name,
+          key,
+          [...key, "currency", "timezone", ...values],
+          2460,
+        );
       })
     : []),
 ];

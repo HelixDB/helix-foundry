@@ -295,7 +295,7 @@ func testTripleWhaleOverLimit(t *testing.T, limits connector.Limits) {
 func tripleWhaleFinanceFixture(query, day string) json.RawMessage {
 	switch {
 	case strings.Contains(query, "products_info."):
-		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"payment_gateway_costs":0,"additional_revenue":0,"currency_rate":0,"custom_expenses":0,"custom_gross_profit":0,"custom_gross_sales":0,"custom_net_revenue":0,"custom_orders_quantity":0,"custom_total_items_quantity":0,"refund_money":null,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2],"products_single_product_cost":[2]}`, day, "order-"+day))
+		return json.RawMessage(fmt.Sprintf(`{"day":%q,"order_id":%q,"discount_amount":2,"discount_amount_for_shipping":0,"discount_amount_for_product":2,"fees":0,"handling_fees":0,"refund_money":null,"products_discount_amount_for_product":[2],"products_net_discount_amount_for_product":[2]}`, day, "order-"+day))
 	case strings.Contains(query, "ad_bid_amount"):
 		return json.RawMessage(fmt.Sprintf(`{"day":%q,"spend_account":"a","spend_channel":"search","bid_adset":"s","bid_ad":"ad","ad_bid":"15","adset_bid":null}`, day))
 	}
@@ -389,6 +389,54 @@ func TestTripleWhaleFinancePublication(t *testing.T) {
 					t.Fatalf("%s HTTP %d: %s did not publish new rows: %s", failureCase.failed, code, table, got)
 				}
 			}
+		}
+	}
+}
+
+// The reports ask for their whole history at each read, so a sync that
+// follows changes leaves them alone until six hours after their last one.
+func TestTripleWhaleReportsSpaced(t *testing.T) {
+	t.Parallel()
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if !strings.Contains(req.Query, "custom_spend_table") {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		if strings.Contains(req.Query, "row_count") {
+			fmt.Fprintf(w, `[{"day":%q,"row_count":1}]`, day)
+			return
+		}
+		fmt.Fprintf(w, `[{"day":%q,"key_channel":"","key_category":"","key_title":"Rent","key_is_ad_spend":"false","sum_amount":%d}]`, day, asked.Add(1))
+	}))
+	defer server.Close()
+	endpoints := connector.DefaultEndpoints()
+	endpoints.TripleWhale = server.URL
+	k, err := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{}).Kind("triple_whale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newChangeFixture(t, k, "pro")
+	c := f.store.connectors["conn-1"]
+	c.Kind = "triple_whale"
+	c.Config = json.RawMessage(fmt.Sprintf(`{"shop_id":"example.myshopify.com","currency":"JPY","timezone":"UTC","history_start":%q,"reports":true}`, day))
+	now := time.Now().UTC()
+	f.syncer.Now = func() time.Time { return now }
+	for i, sync := range []struct {
+		after time.Duration
+		reads int32
+	}{{0, 1}, {time.Hour, 1}, {4 * time.Hour, 1}, {time.Hour, 2}, {time.Hour, 2}} {
+		now = now.Add(sync.after)
+		if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%d", i))); err != nil {
+			t.Fatal(err)
+		}
+		if rows := strings.Join(f.snapshotRows(t, "custom_spend"), " "); asked.Load() != sync.reads || !strings.Contains(rows, fmt.Sprintf(`"amount":%d`, sync.reads)) {
+			t.Fatalf("sync %d: %d reads, %s", i, asked.Load(), rows)
 		}
 	}
 }

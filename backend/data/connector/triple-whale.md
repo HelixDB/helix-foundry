@@ -6,25 +6,26 @@ The connector reads one shop through Triple Whale's read-only [SQL API](https://
 
 ## Tables
 
-Independent options, off by default, add full-history reports after the base reports. Each uses one count and one initial page per nonempty month, with extra requests for day splits, paging and retries; `creatives` uses three of each, and `order_costs` one more a sync to ask whether the account has `refund_money`. The tables of `reports` share half the time the sync has left when it reaches them. Failure of an optional report keeps that table's last snapshot.
+Independent options, off by default, add full-history reports after the base reports. Each uses one count and one initial page per nonempty month, with extra requests for day splits, paging and retries; `creatives` uses three of each. The tables of `reports` share half the time the sync has left when it reaches them. Failure of an optional report keeps that table's last snapshot.
 
-- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees and refunds, with per-product discount and unit cost arrays, without touch dimensions. `cost_of_goods` is left out: Triple Whale can return several for the same order. The report still rejects repeated order keys. If Triple Whale refuses the query (HTTP 400) or answers an order twice, the rest of the sync reads the table with only its discounts, fees and product discounts. `refund_money` is then empty and `products_single_product_cost` is `[]`: unknown, not zero. Any other failure keeps the table's last snapshot.
+- `order_costs`: one row per `shop_id` and `order_id`; Triple Attribution's order discounts, fees and refund (`refund_money`), with per-product discount arrays, without touch dimensions. `cost_of_goods` is left out: Triple Whale can return several for the same order. The report rejects repeated order keys. If Triple Whale refuses the query (HTTP 400) or answers an order twice, the rest of the sync reads the table without refunds: an empty `refund_money` is unknown, not zero. Any other failure keeps the table's last snapshot.
 - `ad_bids`: one row per shop, account, channel, day, ad set and ad with a bid. `ad_bid_amount` and `adset_bid_amount` are each the day's highest, so where a bid changed within the day they need not have applied together. Bids are in the smallest unit of the ad account's currency, such as cents, and Triple Whale does not convert them to `currency` as it does spend.
 
 - `daily_spend`: what each ad account of a channel spent on a shop day (`amount`), from [Pixel Joined](https://triplewhale.readme.io/docs/pixel-joined-table). Keyed by `shop_id`, `account_id`, `channel` and `day`. An account or channel Triple Whale leaves out is `(none)`; a row of no account and no spend, such as Direct's, isn't kept.
 - `order_attribution`: one row per touch an order is attributed to, by shop, day, order and model, from [Pixel Orders](https://triplewhale.readme.io/docs/pixel-orders-table) with the lifetime window. Keyed by `shop_id`, `day`, `order_id`, `model` and `touch_key`. No buyer field is read.
 
-With `reports` set, these tables are read too, one row per shop and:
+With `reports` set, these tables are read too, one row per shop, day and:
 
-- `ad_delivery`: day, channel, account_id, campaign_id, adset_id, ad_id; impressions and clicks. Rows without an ad ID aren't kept, so totals can be below Triple Whale's.
-- `creatives`: day, asset_type, channel, ad_id, asset_id; spend, delivery and attributed orders.
-- `keywords`: day, channel, account_id, adset_id, keyword_id; spend, delivery and conversions.
-- `custom_spend`: day, channel, category, title, campaign_id, metric, rate, is_ad_spend, is_recurring; amount.
-- `web_analytics`: day, landing_page, device, country; sessions, page views, bounces and orders.
-- `summary_metrics`: day, platform; spend, sales, refunds and costs.
-- `product_analytics`: day, entity, id; revenue, orders, items sold and ad delivery.
+- `ad_delivery`: channel, account_id, campaign_id, adset_id, ad_id; their names, impressions and clicks. First Click with the one-day window. Rows without an ad ID aren't kept, so totals can be below Triple Whale's.
+- `creatives`: asset_type, channel, ad_id, asset_id; ad title, spend and attributed orders. Triple Attribution with the lifetime window, so an order counts for every ad it touched. An ad with several assets has a row for each: never add spend or orders up over asset types.
+- `keywords`: channel, account_id, adset_id, keyword_id; the keyword, spend, conversions and their value.
+- `custom_spend`: channel, category, title, is_ad_spend; amount.
+- `summary_metrics`: platform; spend, gross product sales, product discounts and refunded sales. Triple Whale's net sales are `gross_product_sales` less `discount_amount_for_product` less `total_refunded_price`. Its `net_revenue` is another figure and isn't read.
+- `product_analytics`: entity, id; name and revenue. Filter to one `entity`: a sale of a variant is also its product's.
 
-`ad_delivery`, `custom_spend` and `web_analytics` are grouped to that grain: their numbers add up, and a name that changed within the day is the highest in alphabetical order. The others are read as they are: rows that repeat a key fail that table alone, and the other tables go on. `ad_delivery` is First Click with the one-day window, `creatives` Triple Attribution with the lifetime window. Triple Whale answers for one asset type at a time, so `creatives` takes three times the requests, one set each for images, videos and copy. `web_analytics` leaves out visitors: Triple Whale counts them again for each browser and city, so they don't add up. `product_analytics` leaves out customers: a day's count changes with the days asked for. A report's own `currency` is `source_currency`.
+Each query groups to that grain: numbers are summed, and a name that changed within the day is the highest in alphabetical order. A report that still repeats a key fails alone. Triple Whale answers for one asset type at a time, so `creatives` takes three times the requests, one set each for images, videos and copy.
+
+These tables always read their whole history. On a plan that follows changes they are read at most every six hours; on another, at every sync.
 
 A connection test doesn't read these tables. One this account can't read fails alone at the sync.
 
@@ -48,7 +49,7 @@ Triple Whale gives a touch no ID. `touch_key` is the day, order, channel, campai
 
 ## How it reads
 
-Each report is read a calendar month at a time: one query counts its rows per day, another reads them. A window of more than 10,000 rows is split down to single days, and a larger day is read in pages, in a fixed order, each starting on the last row of the one before. Rows that don't match their counts, because something changed in between or the reply was cut short, are read again up to four times; then the read fails and the next sync tries again. A query that takes over two minutes is sent once more before the read fails, without reading earlier windows again; a connection test gives each query 30 seconds and one try. A read that fails stores nothing. Two years are 240 requests before splits and pages, at most eight a second.
+Each report is read a calendar month at a time: one query counts its rows per day, another reads them. A window of more than 10,000 rows is split down to single days, and a larger day is read in pages, in a fixed order, each starting on the last row of the one before. Rows that don't match their counts, because something changed in between or the reply was cut short, are read again up to four times; then the read fails and the next sync tries again. A query that takes over two minutes is sent once more before the read fails, without reading earlier windows again; a connection test gives each query 30 seconds and one try. A read that fails stores nothing. Two years are 240 requests before splits and pages; `reports` adds 384. The connector sends at most five a second, Triple Whale's limit, and waits as told when it passes the other one, 100 a minute over all of a user's keys.
 
 A sync runs at most once an hour. A plan that doesn't follow changes has both tables read in full every time. On one that does, a table is followed once the connector has read all of it and seen that it fits (below): each sync then replaces at least the last 90 days, and the daily full read catches what changed further back. So the sync after a full one reads everything twice, once to measure it and once to store it. It is measured again after 30 days, or when a longer outage ends. Other settings read everything again.
 

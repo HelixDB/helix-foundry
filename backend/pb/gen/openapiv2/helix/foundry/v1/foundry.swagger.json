@@ -22262,7 +22262,7 @@
         },
         "reports": {
           "type": "boolean",
-          "description": "Also read ad delivery, creative, keyword, custom spend, web, summary and product reports."
+          "description": "Also read ad delivery, creative, keyword, custom spend, summary and product reports."
         }
       },
       "description": "TripleWhaleConnectorConfig is one Triple Whale shop's daily ad spend and\norder attribution, read with an API key through its SQL API up to\nyesterday."

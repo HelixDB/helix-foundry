@@ -8,18 +8,15 @@ import (
 )
 
 var (
-	// Triple Whale can return several order-level costs for the same order.
-	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", "refund_money"}
-	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product", "single_product_cost"}
+	// cost_of_goods isn't among them: Triple Whale can return several for the
+	// same order.
+	tripleWhaleOrderFields   = []string{"discount_amount", "discount_amount_for_shipping", "discount_amount_for_product", "fees", "handling_fees", tripleWhaleRefund}
+	tripleWhaleProductFields = []string{"discount_amount_for_product", "net_discount_amount_for_product"}
 )
 
-// The fields above that order_costs had first. A shop whose newer ones Triple
-// Whale doesn't answer keeps the table with these.
-const tripleWhaleEarlierOrderFields, tripleWhaleEarlierProductFields = 5, 2
-
-const tripleWhaleCostsFrom = " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
-	" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
-const tripleWhaleRefundProbe = "SELECT refund_money" + tripleWhaleCostsFrom + " LIMIT 1"
+// tripleWhaleRefund is the order field order_costs can do without: a shop
+// Triple Whale doesn't answer it for keeps the others.
+const tripleWhaleRefund = "refund_money"
 
 // tripleWhaleColumnsError is a refusal the columns asked for can cause.
 type tripleWhaleColumnsError struct{ error }
@@ -62,37 +59,28 @@ func tripleWhaleFinanceTables(s TripleWhaleSettings) []Table {
 func tripleWhaleOrderCosts(refunds bool) tripleWhaleReport {
 	fields := []string{"event_date AS day", "order_id"}
 	for _, field := range tripleWhaleOrderFields {
-		if field == "refund_money" && !refunds {
-			field = "NULL AS refund_money"
+		if refunds || field != tripleWhaleRefund {
+			fields = append(fields, field)
 		}
-		fields = append(fields, field)
 	}
-	return tripleWhaleCosts(fields, tripleWhaleProductFields, false)
-}
-
-func tripleWhaleEarlierOrderCosts() tripleWhaleReport {
-	fields := append([]string{"event_date AS day", "order_id"}, tripleWhaleOrderFields[:tripleWhaleEarlierOrderFields]...)
-	return tripleWhaleCosts(fields, tripleWhaleProductFields[:tripleWhaleEarlierProductFields], true)
-}
-
-func tripleWhaleCosts(fields, products []string, earlier bool) tripleWhaleReport {
-	for _, field := range products {
+	for _, field := range tripleWhaleProductFields {
 		fields = append(fields, "products_info."+field+" AS products_"+field)
 	}
-	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + tripleWhaleCostsFrom
-	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day", earlier}
+	query := "SELECT DISTINCT " + strings.Join(fields, ", ") + " FROM pixel_orders_table WHERE " + tripleWhaleDateFilter +
+		" AND attribution_window = 'lifetime' AND model = 'Triple Attribution'"
+	return tripleWhaleReport{"order_costs", "", query, "SELECT day, COUNT(*) AS row_count FROM (" + query + ") AS costs GROUP BY day", !refunds}
 }
 
-// dropNewerCosts says whether to ask a window of order_costs again without
-// its newer columns: Triple Whale refused the query or answered an order
-// twice. An outage or a slow answer isn't proof against the columns, and
-// dropping them would empty values the table holds.
-func (c *tripleWhaleClient) dropNewerCosts(ctx context.Context, r tripleWhaleReport, err error) bool {
+// dropRefunds says whether to ask a window of order_costs again without its
+// refunds: Triple Whale refused the query or answered an order twice. An
+// outage or a slow answer isn't proof against the column, and dropping it
+// would empty values the table holds.
+func (c *tripleWhaleClient) dropRefunds(ctx context.Context, r tripleWhaleReport, err error) bool {
 	var columns tripleWhaleColumnsError
-	if ctx.Err() != nil || r.table != "order_costs" || r.earlier || !errors.As(err, &columns) {
+	if ctx.Err() != nil || r.table != "order_costs" || r.noRefunds || !errors.As(err, &columns) {
 		return false
 	}
-	c.earlierCosts = true
+	c.noRefunds = true
 	return true
 }
 
@@ -142,17 +130,6 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 		if deadline, ok := bound.Deadline(); ok {
 			reading, cancel = context.WithDeadline(bound, deadline.Add(-time.Until(deadline)/2))
 		}
-		var probeErr error
-		if r.table == "order_costs" && first.Before(until) {
-			// Check support before writing any window so the whole read uses the
-			// same projection. A missing field is unknown, not a zero refund.
-			day := until.AddDate(0, 0, -1).Format(time.DateOnly)
-			_, probeErr = c.query(reading, "order_costs refund column", day, day, tripleWhaleRefundProbe)
-			var columns tripleWhaleColumnsError
-			if errors.As(probeErr, &columns) {
-				r, probeErr = tripleWhaleOrderCosts(false), nil
-			}
-		}
 		seen := map[string]bool{}
 		for start := first; start.Before(until); {
 			next := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC)
@@ -160,20 +137,17 @@ func (c *tripleWhaleClient) readFinance(ctx context.Context, first, until time.T
 				next = until
 			}
 			var writeErr error
-			err := probeErr
-			if err == nil {
-				err = c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
-					if table == "order_costs" {
-						order := row["order_id"].(string)
-						if seen[order] {
-							return refused(nil, "Triple Whale returned conflicting costs for an order")
-						}
-						seen[order] = true
+			err := c.readWindow(reading, r, start, next, func(table string, row map[string]any) error {
+				if table == "order_costs" {
+					order := row["order_id"].(string)
+					if seen[order] {
+						return refused(nil, "Triple Whale returned conflicting costs for an order")
 					}
-					writeErr = write(table, row)
-					return writeErr
-				}, wanted)
-			}
+					seen[order] = true
+				}
+				writeErr = write(table, row)
+				return writeErr
+			}, wanted)
 			if writeErr != nil {
 				cancel()
 				return writeErr
